@@ -571,7 +571,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 response_body_size: exchange.response_body_size,
                 response_storage_type: exchange.response_storage_type,
                 response_is_truncated: exchange.response_is_truncated,
-                response_time_ms: exchange.response_time_ms,
+                response_time_us: exchange.response_time_us,
                 response_delay_ms: 0,
                 assertions: %{},
                 client_ip: exchange.client_ip,
@@ -1500,7 +1500,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       failure_reason: execution.failure_reason,
       matching_duration_ms: execution.matching_duration_ms,
       execution_duration_ms: execution.execution_duration_ms,
-      response_time_ms: execution.response_time_ms,
+      response_time_us: execution.response_time_us,
       inserted_at: execution.inserted_at
     }
   end

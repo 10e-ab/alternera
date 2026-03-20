@@ -68,9 +68,9 @@ defmodule ReactiveProxy.Search.TimelineSatellitesTest do
       now = DateTime.utc_now()
       from = DateTime.add(now, -1, :hour)
 
-      create_exchange(tenant, DateTime.add(now, -50, :minute), response_time_ms: 100)
-      create_exchange(tenant, DateTime.add(now, -40, :minute), response_time_ms: 200)
-      create_exchange(tenant, DateTime.add(now, -30, :minute), response_time_ms: 900)
+      create_exchange(tenant, DateTime.add(now, -50, :minute), response_time_us: 100)
+      create_exchange(tenant, DateTime.add(now, -40, :minute), response_time_us: 200)
+      create_exchange(tenant, DateTime.add(now, -30, :minute), response_time_us: 900)
 
       request = build_request(tenant, from, now, :hours)
 
@@ -94,13 +94,13 @@ defmodule ReactiveProxy.Search.TimelineSatellitesTest do
       assert_in_delta max, 900.0, 1.0
     end
 
-    test "excludes nil response_time_ms from aggregates", %{tenant: tenant} do
+    test "excludes nil response_time_us from aggregates", %{tenant: tenant} do
       now = DateTime.utc_now()
       from = DateTime.add(now, -1, :hour)
 
       # Exchange with no response time (e.g. connection reset before response)
-      create_exchange(tenant, DateTime.add(now, -50, :minute), response_time_ms: nil)
-      create_exchange(tenant, DateTime.add(now, -40, :minute), response_time_ms: 500)
+      create_exchange(tenant, DateTime.add(now, -50, :minute), response_time_us: nil)
+      create_exchange(tenant, DateTime.add(now, -40, :minute), response_time_us: 500)
 
       request = build_request(tenant, from, now, :hours)
 
@@ -230,7 +230,7 @@ defmodule ReactiveProxy.Search.TimelineSatellitesTest do
       status_code: Keyword.get(attrs, :status_code, 200),
       requested_at: requested_at,
       responded_at: DateTime.add(requested_at, 100, :millisecond),
-      response_time_ms: Keyword.get(attrs, :response_time_ms, 100),
+      response_time_us: Keyword.get(attrs, :response_time_us, 100),
       request_body_size: Keyword.get(attrs, :request_body_size, 0),
       response_body_size: Keyword.get(attrs, :response_body_size, 0),
       client_ip: "127.0.0.1"

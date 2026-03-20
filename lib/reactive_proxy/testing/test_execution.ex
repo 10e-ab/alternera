@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :failure_reason,
         :matching_duration_ms,
         :execution_duration_ms,
-        :response_time_ms,
+        :response_time_us,
         :request_snapshot,
         :response_snapshot,
         :variables_used,
@@ -80,7 +80,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :assertion_results,
         :failure_reason,
         :execution_duration_ms,
-        :response_time_ms
+        :response_time_us
       ]
     end
 
@@ -206,7 +206,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
       description "Time taken to execute the test in milliseconds"
     end
 
-    attribute :response_time_ms, :integer do
+    attribute :response_time_us, :integer do
       description "Actual response time for assert-type tests"
     end
 

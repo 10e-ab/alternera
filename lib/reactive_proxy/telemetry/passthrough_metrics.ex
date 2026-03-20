@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
       request_count: 0,
       bytes_sent: measurements[:bytes_sent] || 0,
       bytes_received: measurements[:bytes_received] || 0,
-      response_time_ms: measurements[:response_time_ms] || 0
+      response_time_us: measurements[:response_time_us] || 0
     }
 
     PassthroughStatsCollector.record_passthrough_request(metadata[:tenant_id], metrics)
@@ -106,7 +106,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
       request_count: measurements[:count] || 1,
       bytes_sent: measurements[:bytes_sent] || 0,
       bytes_received: measurements[:bytes_received] || 0,
-      response_time_ms: measurements[:response_time_ms] || 0,
+      response_time_us: measurements[:response_time_us] || 0,
       status_code: metadata[:status_code]
     }
 
@@ -126,7 +126,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
       request_count: 0,
       bytes_sent: measurements[:bytes_sent] || 0,
       bytes_received: measurements[:bytes_received] || 0,
-      response_time_ms: measurements[:response_time_ms] || 0,
+      response_time_us: measurements[:response_time_us] || 0,
       reason: metadata[:reason]
     }
 

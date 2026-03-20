@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
       # Test HTTP event
       :telemetry.execute(
         [:reactive_proxy, :passthrough, :http],
-        %{count: 1, response_time_ms: 100},
+        %{count: 1, response_time_us: 100},
         %{
           tenant_id: tenant_id,
           host: "api.com",

@@ -498,7 +498,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
     details = %{
       execution_id: execution.id,
-      response_time_ms: execution.response_time_ms,
+      response_time_us: execution.response_time_us,
       assertion_results: execution.assertion_results,
       test_name: test_info.name,
       target_url: test_info.target_url,

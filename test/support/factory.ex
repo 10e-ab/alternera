@@ -80,7 +80,7 @@ defmodule ReactiveProxy.Factory do
       status_code: 200,
       response_headers: %{"Content-Type" => "application/json"},
       response_text_body: "{\"success\": true}",
-      response_time_ms: 125,
+      response_time_us: 125,
       tenant_id: build(:tenant).id,
       proxy_user_id: build(:proxy_user).id
     }

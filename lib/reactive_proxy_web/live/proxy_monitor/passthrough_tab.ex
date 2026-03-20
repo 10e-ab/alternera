@@ -499,7 +499,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       intentional: %{connections: 0, bytes_sent: 0, bytes_received: 0, hosts: %{}},
       http: %{
         requests: 0,
-        avg_response_time_ms: 0,
+        avg_response_time_us: 0,
         requests_per_second: 0.0,
         status_codes: %{},
         hosts: %{},

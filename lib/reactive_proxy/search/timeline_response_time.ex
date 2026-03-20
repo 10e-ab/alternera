@@ -44,15 +44,15 @@ defmodule ReactiveProxy.Search.TimelineResponseTime do
       |> select([e], %{
         count: count(e.id),
         avg_response_time:
-          fragment("AVG(?) FILTER (WHERE ? IS NOT NULL)", e.response_time_ms, e.response_time_ms),
+          fragment("AVG(?) FILTER (WHERE ? IS NOT NULL)", e.response_time_us, e.response_time_us),
         p95_response_time:
           fragment(
             "PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ?) FILTER (WHERE ? IS NOT NULL)",
-            e.response_time_ms,
-            e.response_time_ms
+            e.response_time_us,
+            e.response_time_us
           ),
         max_response_time:
-          fragment("MAX(?) FILTER (WHERE ? IS NOT NULL)", e.response_time_ms, e.response_time_ms)
+          fragment("MAX(?) FILTER (WHERE ? IS NOT NULL)", e.response_time_us, e.response_time_us)
       })
 
     {time_us, result} =

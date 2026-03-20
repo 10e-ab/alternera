@@ -40,7 +40,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :response_content_type,
       :request_body_size,
       :response_body_size,
-      :response_time_ms,
+      :response_time_us,
       :requested_at,
       :responded_at,
       :client_ip,
@@ -107,7 +107,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :response_storage_type,
         :response_is_truncated,
         :response_body_decompressed,
-        :response_time_ms,
+        :response_time_us,
+        :outbound_time_us,
         :retry_count,
         :responded_at,
         # Routing rules tracking
@@ -133,7 +134,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :http2_multiplexed,
         # Connection tracking
         :inbound_connection_id,
-        :outbound_connection_id
+        :outbound_connection_id,
+        # Performance tracking
+        :proxy_overhead_us
       ]
     end
 
@@ -391,8 +394,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     defp apply_response_time_filter(query, min, max) do
       import Ash.Query
 
-      query = if min, do: filter(query, response_time_ms >= ^min), else: query
-      if max, do: filter(query, response_time_ms <= ^max), else: query
+      # Filter arguments are in milliseconds (user-facing), convert to microseconds
+      min_us = if min, do: min * 1000
+      max_us = if max, do: max * 1000
+      query = if min_us, do: filter(query, response_time_us >= ^min_us), else: query
+      if max_us, do: filter(query, response_time_us <= ^max_us), else: query
     end
 
     defp apply_request_body_size_filter(query, nil), do: query
@@ -677,8 +683,18 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       default false
     end
 
-    attribute :response_time_ms, :integer do
-      description "Time taken to receive response in milliseconds"
+    attribute :response_time_us, :integer do
+      description "Total time from request arrival to response send start in microseconds"
+    end
+
+    attribute :outbound_time_us, :integer do
+      allow_nil? true
+      description "Time spent on the outbound upstream request in microseconds"
+    end
+
+    attribute :proxy_overhead_us, :integer do
+      allow_nil? true
+      description "Proxy processing overhead in microseconds (response_time - outbound_time)"
     end
 
     attribute :retry_count, :integer do

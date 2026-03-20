@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
             <:metric label="Total Requests" value={format_number(@stats.http.requests)} />
             <:metric
               label="Avg Response Time"
-              value={format_duration(@stats.http.avg_response_time_ms)}
+              value={format_duration(@stats.http.avg_response_time_us)}
             />
             <:metric label="Requests/sec" value={format_rate(@stats.http.requests_per_second)} />
             <:breakdown :if={map_size(@stats.http.status_codes) > 0} title="Status Codes">

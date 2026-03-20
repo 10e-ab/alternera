@@ -1450,15 +1450,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp exchange_response_time_matches?(exchange, filters) do
-    min_time = parse_integer(filters["response_time_min"])
-    max_time = parse_integer(filters["response_time_max"])
-    response_time = Map.get(exchange, :response_time_ms)
+    # Filter values are in ms (user-facing), convert to µs for comparison
+    min_time_us =
+      case parse_integer(filters["response_time_min"]) do
+        nil -> nil
+        ms -> ms * 1000
+      end
+
+    max_time_us =
+      case parse_integer(filters["response_time_max"]) do
+        nil -> nil
+        ms -> ms * 1000
+      end
+
+    response_time = Map.get(exchange, :response_time_us)
 
     cond do
-      is_nil(min_time) and is_nil(max_time) -> true
+      is_nil(min_time_us) and is_nil(max_time_us) -> true
       is_nil(response_time) -> true
-      not is_nil(min_time) and response_time < min_time -> false
-      not is_nil(max_time) and response_time > max_time -> false
+      not is_nil(min_time_us) and response_time < min_time_us -> false
+      not is_nil(max_time_us) and response_time > max_time_us -> false
       true -> true
     end
   end
@@ -1951,7 +1962,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :request_is_truncated,
       :request_body_decompressed,
       :status_code,
-      :response_time_ms,
+      :response_time_us,
       :responded_at,
       :response_body_size,
       :response_storage_type,
@@ -2323,7 +2334,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       response_body_size: exchange.response_body_size,
       response_storage_type: exchange.response_storage_type,
       response_is_truncated: exchange.response_is_truncated,
-      response_time_ms: exchange.response_time_ms,
+      response_time_us: exchange.response_time_us,
       response_delay_ms: 0,
       assertions: %{},
       client_ip: exchange.client_ip,

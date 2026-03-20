@@ -1660,7 +1660,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_connect_request(socket, request_data, _connection_id) do
-    request_start_time = System.monotonic_time(:millisecond)
+    request_start_time = System.monotonic_time(:microsecond)
 
     user_id = Map.get(request_data, :user_id)
     auth_info = Map.get(request_data, :auth_info, %{})
@@ -2693,12 +2693,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
     inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
 
-    # Capture process_start_time for tunneled HTTPS requests (before parsing)
-    process_start_time = System.monotonic_time(:microsecond)
-
     case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
       {:ok, request_data} ->
-        # Add process_start_time to request_data for request_complete telemetry
+        # Set process_start_time AFTER parsing — parsing blocks on socket read
+        # for keep-alive connections, so including it would inflate overhead
+        process_start_time = System.monotonic_time(:microsecond)
+
         request_data =
           request_data
           |> prepare_ssl_request_data(host, port)
@@ -2762,7 +2762,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          conn_stats
        ) do
     Logger.debug("[SSL] Processing as HTTP/1.1 for #{host}")
-    start_time = System.monotonic_time(:millisecond)
+    start_time = System.monotonic_time(:microsecond)
 
     # Skip test matching for bypassed hosts
     test_result =
@@ -2835,7 +2835,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          tenant_id,
          conn_stats
        ) do
-    response_time_ms = System.monotonic_time(:millisecond) - start_time
+    response_time_us = System.monotonic_time(:microsecond) - start_time
     response = TestExecutor.create_response(mock_response)
 
     Logger.debug(
@@ -2848,7 +2848,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     record_mock_exchange(
       request_data,
       response,
-      response_time_ms,
+      response_time_us,
       tenant_id,
       user_id,
       mock_response,
@@ -3036,7 +3036,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       |> Map.put(:scheme, "http")
 
     # Try condition-based test matching first (skip for bypassed hosts)
-    start_time = System.monotonic_time(:millisecond)
+    start_time = System.monotonic_time(:microsecond)
 
     test_result =
       if should_ignore_host?(host, tenant_id) do
@@ -3048,7 +3048,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case test_result do
       {:ok, mock_response} ->
         # Found a matching test based on conditions
-        response_time_ms = System.monotonic_time(:millisecond) - start_time
+        response_time_us = System.monotonic_time(:microsecond) - start_time
         response = TestExecutor.create_response(mock_response)
 
         Logger.debug(
@@ -3061,7 +3061,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         record_mock_exchange(
           request_data,
           response,
-          response_time_ms,
+          response_time_us,
           tenant_id,
           user_id,
           mock_response,
@@ -3168,7 +3168,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       %{host: host, port: port, recording: should_record, tenant_id: tenant_id}
     )
 
-    request_start_time = System.monotonic_time(:millisecond)
+    request_start_time = System.monotonic_time(:microsecond)
     Logger.debug("About to make upstream HTTPS request for #{final_host}")
 
     upstream_result =
@@ -3504,14 +3504,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          auth_ctx,
          conn_stats
        ) do
-    response_time = System.monotonic_time(:millisecond) - request_start_time
-
-    # Emit total request time telemetry (convert to microseconds for consistency)
-    :telemetry.execute(
-      [:reactive_proxy, :hot_path, :total_request],
-      %{duration: response_time * 1000},
-      %{host: host, port: port, status: response.status, tenant_id: tenant_id}
-    )
+    # response_time here is the outbound (upstream) time only
+    response_time = System.monotonic_time(:microsecond) - request_start_time
 
     # Start measuring response processing phase
     resp_proc_start = System.monotonic_time(:microsecond)
@@ -3563,32 +3557,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Add assertion result headers to the response BEFORE recording
     response_to_record = maybe_add_assertion_headers(final_response, assertion_result)
 
-    # Measure recording preparation
-    record_start = System.monotonic_time(:microsecond)
-
-    # Record the exchange with headers included
-    maybe_record_exchange(
-      should_record,
-      prepared_request,
-      response_to_record,
-      response_time,
-      retry_count,
-      assertion_result
-    )
-
-    record_duration = System.monotonic_time(:microsecond) - record_start
-
-    # Log passthrough stats if not recording
-    if not should_record do
-      record_passthrough_stats(
-        tenant_id,
-        prepared_request,
-        final_response,
-        response_time,
-        "rate_limited_http"
-      )
-    end
-
     # Emit response processing telemetry
     resp_proc_duration = System.monotonic_time(:microsecond) - resp_proc_start
 
@@ -3598,7 +3566,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         total: resp_proc_duration,
         body_capture: body_capture_duration,
         spy_eval: spy_eval_duration,
-        record_async: record_duration
+        record_async: 0
       },
       %{
         host: host,
@@ -3610,6 +3578,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     # Send response to client (unless already streamed)
+    # Compute response_time_us just before sending (full proxy time)
+    full_response_time_us = compute_response_time_us(request_data_with_rules)
+
     unless Map.get(final_response, :headers_sent, false) do
       response_to_send = retrieve_body_from_capture(final_response)
 
@@ -3637,6 +3608,52 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       # Emit request_complete telemetry AFTER response is sent to client
       emit_request_complete_telemetry(request_data_with_rules, host, port, response.status)
+    end
+
+    # Compute proxy overhead
+    proxy_overhead_us = compute_proxy_overhead_us(full_response_time_us, response_time)
+
+    if proxy_overhead_us do
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :proxy_overhead],
+        %{duration: proxy_overhead_us},
+        %{tenant_id: tenant_id, protocol: :http1}
+      )
+    end
+
+    # Emit total_request telemetry with full proxy time
+    if full_response_time_us do
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :total_request],
+        %{duration: full_response_time_us},
+        %{host: host, port: port, status: response.status, tenant_id: tenant_id}
+      )
+    end
+
+    # Record exchange async
+    prepared_request_with_timing =
+      prepared_request
+      |> Map.put(:proxy_overhead_us, proxy_overhead_us)
+      |> Map.put(:response_time_us, full_response_time_us)
+
+    maybe_record_exchange(
+      should_record,
+      prepared_request_with_timing,
+      response_to_record,
+      response_time,
+      retry_count,
+      assertion_result
+    )
+
+    # Log passthrough stats if not recording
+    if not should_record do
+      record_passthrough_stats(
+        tenant_id,
+        prepared_request,
+        final_response,
+        response_time,
+        "rate_limited_http"
+      )
     end
 
     # Accumulate inbound stats and continue handling more requests on this SSL connection
@@ -3732,6 +3749,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp response_body_size(body) when is_list(body), do: IO.iodata_length(body)
   defp response_body_size(_body), do: 0
 
+  # Compute full proxy time in microseconds (from request arrival to now).
+  # Call just before starting to send the response to the client.
+  defp compute_response_time_us(request_data) do
+    case Map.get(request_data, :process_start_time) do
+      nil -> nil
+      process_start_time_us -> System.monotonic_time(:microsecond) - process_start_time_us
+    end
+  end
+
+  # Compute proxy overhead in microseconds.
+  defp compute_proxy_overhead_us(response_time_us, outbound_time_us)
+       when is_integer(response_time_us) and is_integer(outbound_time_us) do
+    max(response_time_us - outbound_time_us, 0)
+  end
+
+  defp compute_proxy_overhead_us(_, _), do: nil
+
   defp emit_request_complete_telemetry(request_data_with_rules, host, port, status) do
     case Map.get(request_data_with_rules, :process_start_time) do
       nil ->
@@ -3754,21 +3788,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          request_data,
          prepared_request,
          should_record,
-         tenant_id,
+         _tenant_id,
          request_start_time,
          host,
          port,
          auth_ctx,
          conn_stats
        ) do
-    response_time = System.monotonic_time(:millisecond) - request_start_time
-
-    # Emit total request time telemetry (convert to microseconds for consistency)
-    :telemetry.execute(
-      [:reactive_proxy, :hot_path, :total_request],
-      %{duration: response_time * 1000},
-      %{host: host, port: port, status: 502, tenant_id: tenant_id}
-    )
+    # response_time here is the outbound (upstream) time only
+    response_time = System.monotonic_time(:microsecond) - request_start_time
 
     # Protocol rejections are policy-driven (already logged as warnings at rejection site)
     unless reason in [:protocol_not_allowed, :bridge_not_allowed] do
@@ -3784,10 +3812,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     error_body = format_error_body(status_code, status_text, reason, format)
 
+    # Compute full proxy time before sending error response
+    full_response_time_us = compute_response_time_us(request_data)
+
     # Only record failure if recording is enabled
     if should_record do
+      prepared_request_with_timing =
+        prepared_request
+        |> Map.put(:response_time_us, full_response_time_us)
+        |> Map.put(
+          :proxy_overhead_us,
+          compute_proxy_overhead_us(full_response_time_us, response_time)
+        )
+
       HttpExchangeRecorder.record_failed_exchange_async(
-        prepared_request,
+        prepared_request_with_timing,
         reason,
         response_time,
         status_code,
@@ -3974,18 +4013,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       %{host: host, recording: should_record, tenant_id: tenant_id}
     )
 
-    request_start_time = System.monotonic_time(:millisecond)
+    request_start_time = System.monotonic_time(:microsecond)
 
     case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
       {:ok, {response, retry_count}} ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
-
-        # Emit total request time telemetry for HTTP (convert to microseconds)
-        :telemetry.execute(
-          [:reactive_proxy, :hot_path, :total_request],
-          %{duration: response_time * 1000},
-          %{url: url, status: response.status, tenant_id: tenant_id}
-        )
+        # response_time here is the outbound (upstream) time only
+        response_time = System.monotonic_time(:microsecond) - request_start_time
 
         handle_http_success(
           socket,
@@ -4000,14 +4033,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
       {:error, reason} ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
-
-        # Emit total request time telemetry for failed HTTP (convert to microseconds)
-        :telemetry.execute(
-          [:reactive_proxy, :hot_path, :total_request],
-          %{duration: response_time * 1000},
-          %{url: url, status: 502, tenant_id: tenant_id}
-        )
+        # response_time here is the outbound (upstream) time only
+        response_time = System.monotonic_time(:microsecond) - request_start_time
 
         handle_http_error(
           socket,
@@ -4088,29 +4115,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     response_to_record = maybe_add_assertion_headers(final_response, assertion_result)
 
-    # Measure recording
-    record_start = System.monotonic_time(:microsecond)
-
-    record_http_exchange_if_enabled(
-      prepared_request,
-      response_to_record,
-      assertion_result,
-      response_time,
-      retry_count,
-      tenant_id,
-      should_record
-    )
-
-    record_duration = System.monotonic_time(:microsecond) - record_start
-
-    record_passthrough_if_not_recording(
-      tenant_id,
-      prepared_request,
-      final_response,
-      response_time,
-      should_record
-    )
-
     # Emit response processing telemetry
     resp_proc_duration = System.monotonic_time(:microsecond) - resp_proc_start
     host = extract_host_from_url(build_url(request_data))
@@ -4121,7 +4125,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         total: resp_proc_duration,
         body_capture: body_capture_duration,
         spy_eval: spy_eval_duration,
-        record_async: record_duration
+        record_async: 0
       },
       %{
         host: host,
@@ -4130,6 +4134,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         tenant_id: tenant_id
       }
     )
+
+    # Compute full proxy time just before sending response to client
+    full_response_time_us = compute_response_time_us(request_data)
 
     # Measure response send
     send_start = System.monotonic_time(:microsecond)
@@ -4152,6 +4159,50 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         %{host: host, status: response.status, tenant_id: tenant_id}
       )
     end
+
+    # Compute proxy overhead
+    proxy_overhead_us = compute_proxy_overhead_us(full_response_time_us, response_time)
+
+    if proxy_overhead_us do
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :proxy_overhead],
+        %{duration: proxy_overhead_us},
+        %{tenant_id: tenant_id, protocol: :http1}
+      )
+    end
+
+    # Emit total_request telemetry with full proxy time
+    if full_response_time_us do
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :total_request],
+        %{duration: full_response_time_us},
+        %{url: build_url(request_data), status: response.status, tenant_id: tenant_id}
+      )
+    end
+
+    # Record exchange async
+    prepared_request_with_timing =
+      prepared_request
+      |> Map.put(:proxy_overhead_us, proxy_overhead_us)
+      |> Map.put(:response_time_us, full_response_time_us)
+
+    record_http_exchange_if_enabled(
+      prepared_request_with_timing,
+      response_to_record,
+      assertion_result,
+      response_time,
+      retry_count,
+      tenant_id,
+      should_record
+    )
+
+    record_passthrough_if_not_recording(
+      tenant_id,
+      prepared_request,
+      final_response,
+      response_time,
+      should_record
+    )
 
     # Track inbound connection stats
     conn_stats = accumulate_inbound_stats(conn_stats, request_data, final_response)
@@ -4725,7 +4776,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       host: host,
       port: port,
       client_ip: get_client_ip(socket),
-      request_start_time: if(tenant_id, do: System.monotonic_time(:millisecond), else: nil)
+      request_start_time: if(tenant_id, do: System.monotonic_time(:microsecond), else: nil)
     }
 
     case make_upstream_request(request_data, url, tenant_id, client_socket: socket) do
@@ -4796,7 +4847,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        do: :ok
 
   defp emit_passthrough_telemetry(ctx, request_data, url, response, status) do
-    response_time_ms = System.monotonic_time(:millisecond) - ctx.request_start_time
+    response_time_us = System.monotonic_time(:microsecond) - ctx.request_start_time
 
     {bytes_sent, bytes_received, status_code} =
       case status do
@@ -4813,7 +4864,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       [:reactive_proxy, :passthrough, :http],
       %{
         count: 1,
-        response_time_ms: response_time_ms,
+        response_time_us: response_time_us,
         bytes_sent: bytes_sent,
         bytes_received: bytes_received
       },
@@ -7711,7 +7762,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:          request_id,
   # UNUSED:          request_data,
   # UNUSED:          error_reason,
-  # UNUSED:          response_time_ms,
+  # UNUSED:          response_time_us,
   # UNUSED:          user_id \\ nil,
   # UNUSED:          formatted_body \\ nil,
   # UNUSED:          content_type \\ nil,
@@ -7753,7 +7804,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:             # Use provided status code or default to 502 Bad Gateway
   # UNUSED:             status_code: status_code || 502,
   # UNUSED:             headers: %{"x-proxy-error" => "upstream_connection_failed"},
-  # UNUSED:             response_time_ms: response_time_ms,
+  # UNUSED:             response_time_us: response_time_us,
   # UNUSED:             # Assume max retries were attempted
   # UNUSED:             retry_count: 0,
   # UNUSED:             responded_at: DateTime.utc_now()
@@ -7785,7 +7836,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:          request_id,
   # UNUSED:          request_data,
   # UNUSED:          response,
-  # UNUSED:          response_time_ms,
+  # UNUSED:          response_time_us,
   # UNUSED:          retry_count,
   # UNUSED:          user_id \\ nil
   # UNUSED:        ) do
@@ -7860,7 +7911,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:                 request_id: request_id,
   # UNUSED:                 status_code: response.status,
   # UNUSED:                 headers: redacted_headers,
-  # UNUSED:                 response_time_ms: response_time_ms,
+  # UNUSED:                 response_time_us: response_time_us,
   # UNUSED:                 retry_count: retry_count,
   # UNUSED:                 responded_at: DateTime.utc_now(),
   # UNUSED:                 user_id: user_id
@@ -7882,7 +7933,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:                 body_size: 0,
   # UNUSED:                 storage_type: :inline_text,
   # UNUSED:                 is_truncated: false,
-  # UNUSED:                 response_time_ms: response_time_ms,
+  # UNUSED:                 response_time_us: response_time_us,
   # UNUSED:                 retry_count: retry_count,
   # UNUSED:                 responded_at: DateTime.utc_now(),
   # UNUSED:                 user_id: user_id
@@ -9411,7 +9462,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     |> String.replace("'", "&apos;")
   end
 
-  defp record_passthrough_stats(tenant_id, prepared_request, response, response_time_ms, reason) do
+  defp record_passthrough_stats(tenant_id, prepared_request, response, response_time_us, reason) do
     # Handle both full structure (from broadcast_request) and minimal structure
     # In minimal structure: %{request_data: ..., url: ..., user_id: ...}
     # In full structure: method/headers/body at top level
@@ -9465,7 +9516,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         status_code: response.status,
         bytes_sent: bytes_sent,
         bytes_received: bytes_received,
-        response_time_ms: response_time_ms,
+        response_time_us: response_time_us,
         request_count: 1,
         reason: reason
       }
@@ -9963,7 +10014,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp record_mock_exchange(
          request_data,
          response,
-         response_time_ms,
+         response_time_us,
          tenant_id,
          user_id,
          mock_response,
@@ -10027,7 +10078,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       response_body_size: response_storage.size,
       response_storage_type: response_storage.storage_type,
       response_is_truncated: response_storage.is_truncated,
-      response_time_ms: response_time_ms,
+      response_time_us: response_time_us,
       responded_at: DateTime.utc_now(),
 
       # Mock/Test tracking
@@ -10218,7 +10269,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp extract_content_type(_), do: nil
 
   # Build a snapshot of the response for spy test executions
-  defp build_response_snapshot_for_spy(response, response_time_ms) when is_map(response) do
+  defp build_response_snapshot_for_spy(response, response_time_us) when is_map(response) do
     body = Map.get(response, :body) || Map.get(response, "body")
     headers = Map.get(response, :headers) || Map.get(response, "headers") || %{}
 
@@ -10234,7 +10285,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       headers: normalize_headers_for_snapshot(headers),
       body: truncated_body,
       body_truncated: is_binary(body) && byte_size(body) > 10_000,
-      response_time_ms: response_time_ms,
+      response_time_us: response_time_us,
       timestamp: DateTime.utc_now()
     }
   end

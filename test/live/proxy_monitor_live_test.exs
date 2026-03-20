@@ -19,7 +19,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
     request_text_body: nil,
     response_headers: %{"content-type" => "application/json"},
     response_text_body: ~s({"message": "success"}),
-    response_time_ms: 150,
+    response_time_us: 150,
     client_ip: "127.0.0.1"
   }
 
@@ -321,7 +321,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLiveTest do
       method: "GET",
       url: "https://example.com",
       status_code: 200,
-      response_time_ms: 100,
+      response_time_us: 100,
       client_ip: "127.0.0.1",
       requested_at: DateTime.utc_now(),
       responded_at: DateTime.utc_now()
