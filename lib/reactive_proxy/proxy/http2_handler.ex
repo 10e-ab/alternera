@@ -235,12 +235,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
 
     base =
-      case Map.get(settings, :outbound_protocol_preference, :auto) do
+      case Map.get(settings, :outbound_protocol_preference, :http1) do
         :http1 ->
           ReactiveProxy.Settings.get_pool_setting(tenant_id, :http1_pool_size)
 
         _other ->
-          # For HTTP/2 or auto outbound, use the configured fallback as starting point.
+          # For HTTP/2 outbound, use the configured fallback as starting point.
           # This avoids the conservative default of 10 which severely limits throughput.
           pool_config = Application.get_env(:reactive_proxy, :proxy_defaults, [])
           Keyword.get(pool_config, :http2_max_concurrent_streams_fallback, 100)

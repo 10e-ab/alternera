@@ -465,7 +465,7 @@ defmodule ReactiveProxy.Proxy.MintPoolHttpClient do
          opts
        ) do
     # For plain HTTP with explicit :http2 preference, enable h2c (HTTP/2 cleartext)
-    # Only force h2c when explicitly configured - :auto defaults to HTTP/1.1
+    # Only force h2c when explicitly configured as :http2
     # since h2c is rarely supported by servers
     protocol_pref = Keyword.get(opts, :protocol_preference)
     force_http2 = scheme == :http and protocol_pref == :http2

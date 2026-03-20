@@ -435,8 +435,9 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp protocol_control_settings(tenant, allowed_inbound, allowed_outbound) do
     %{
-      outbound_protocol_preference: tenant.outbound_protocol_preference || :auto,
-      inbound_protocol_preference: tenant.inbound_protocol_preference || :http1_only,
+      # Normalize :auto → :http1/:http1_only for backwards compatibility with existing DB records
+      outbound_protocol_preference: normalize_outbound_pref(tenant.outbound_protocol_preference),
+      inbound_protocol_preference: normalize_inbound_pref(tenant.inbound_protocol_preference),
       websocket_enabled: tenant.websocket_enabled || false,
       allowed_inbound_protocols: allowed_inbound,
       allowed_outbound_protocols: allowed_outbound,
@@ -446,6 +447,15 @@ defmodule ReactiveProxy.SettingsCache do
       allowed_outbound_protocols_set: MapSet.new(allowed_outbound)
     }
   end
+
+  defp normalize_outbound_pref(:auto), do: :http1
+  defp normalize_outbound_pref(nil), do: :http1
+  defp normalize_outbound_pref(pref), do: pref
+
+  defp normalize_inbound_pref(:auto), do: :http1
+  defp normalize_inbound_pref(:http1_only), do: :http1
+  defp normalize_inbound_pref(nil), do: :http1
+  defp normalize_inbound_pref(pref), do: pref
 
   defp ssl_and_retry_settings(tenant, active_certificate_id) do
     %{

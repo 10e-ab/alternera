@@ -40,7 +40,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     allowed_inbound_protocols: @all_inbound_protocols,
     allowed_outbound_protocols: @all_outbound_protocols,
     protocol_bridging: :any,
-    inbound_protocol_preference: :http1_only,
+    inbound_protocol_preference: :http1,
     outbound_protocol_preference: :http1,
     websocket_enabled: false,
     allowed_protocol_bridges: [],
@@ -85,14 +85,18 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   @doc """
   Configures the load test tenant for a specific protocol.
-  - :http      → outbound: :http1, inbound: :http1_only
-  - :https     → outbound: :http1, inbound: :http1_only
-  - :http2     → outbound: :auto, inbound: :auto (allows HTTP/2 both directions)
-  - :http1_http2   → outbound: :auto, inbound: :http1_only (HTTP/1 inbound → HTTP/2 outbound)
-  - :http2_http1   → outbound: :http1, inbound: :auto (HTTP/2 inbound → HTTP/1 outbound)
-  - :https1_https2 → outbound: :auto, inbound: :http1_only (HTTPS/1 inbound → HTTP/2 outbound)
-  - :https2_https1 → outbound: :http1, inbound: :auto (HTTPS/2 inbound → HTTP/1 outbound)
-  - :websocket → outbound: :http1, inbound: :http1_only (WebSocket uses CONNECT tunnels)
+
+  Protocol settings (allowed_inbound → allowed_outbound):
+  - :http            → [:http1] → [:http1]
+  - :https           → [:https1] → [:https1]
+  - :http2           → all → all
+  - :http1_http2     → [:http1, :https1] → all (HTTP/1 inbound → HTTP/2 outbound)
+  - :http2_http1     → all → [:http1, :https1] (HTTP/2 inbound → HTTP/1 outbound)
+  - :https1_https2   → [:http1, :https1] → all (HTTPS/1 inbound → HTTP/2 outbound)
+  - :https2_https1   → all → [:http1, :https1] (HTTPS/2 inbound → HTTP/1 outbound)
+  - :websocket       → [:http1, :https1, :ws, :wss] → [:http1, :https1]
+  - :http_passthrough  → [:http1] → [:http1]
+  - :https_passthrough → [:https1] → [:https1]
   """
   def configure_for_protocol(protocol)
       when protocol in [
@@ -132,8 +136,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               protocol_bridging: :any,
               allowed_protocol_bridges: [],
               http2_fallback_to_http1: !disable_fallback,
-              outbound_protocol_preference: legacy_outbound_preference(protocol),
-              inbound_protocol_preference: legacy_inbound_preference(protocol)
+              outbound_protocol_preference: derive_outbound_preference(allowed_outbound),
+              inbound_protocol_preference: derive_inbound_preference(allowed_inbound)
             },
             authorize?: false
           )
@@ -342,8 +346,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # HTTP: only HTTP/1.1 cleartext
   defp protocol_settings(:http), do: {[:http1], [:http1]}
 
-  # HTTPS: HTTP/1.1 cleartext + TLS
-  defp protocol_settings(:https), do: {[:http1, :https1], [:http1, :https1]}
+  # HTTPS: HTTPS/1.1 only (TLS with HTTP/1.1)
+  defp protocol_settings(:https), do: {[:https1], [:https1]}
 
   # HTTP/2: all protocols both directions
   defp protocol_settings(:http2), do: {@all_inbound_protocols, @all_outbound_protocols}
@@ -365,28 +369,24 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   # Passthrough protocols: same as regular HTTP/HTTPS
   defp protocol_settings(:http_passthrough), do: {[:http1], [:http1]}
-  defp protocol_settings(:https_passthrough), do: {[:http1, :https1], [:http1, :https1]}
+  defp protocol_settings(:https_passthrough), do: {[:https1], [:https1]}
 
-  # Legacy outbound_protocol_preference for protocol selection logic
-  # Use :http2 only for HTTPS-based protocols where h2 ALPN negotiation works.
-  # For cleartext (:http scheme), :http2 would force h2c which fails on HTTP/1.1-only servers.
-  # Load tests use dedicated h2c-capable servers so :http2 is safe for them.
-  defp legacy_outbound_preference(protocol)
-       when protocol in [:http2, :http1_http2, :https1_https2],
-       do: :http2
+  # Derive outbound_protocol_preference from allowed_outbound_protocols.
+  # The proxy code still reads this field for protocol selection and pool sizing.
+  defp derive_outbound_preference(allowed_outbound) do
+    has_h2 = :h2 in allowed_outbound or :h2c in allowed_outbound
 
-  defp legacy_outbound_preference(protocol)
-       when protocol in [:http, :http_passthrough, :http2_http1, :https2_https1, :websocket],
-       do: :http1
+    if has_h2, do: :http2, else: :http1
+  end
 
-  defp legacy_outbound_preference(_protocol), do: :auto
+  # Derive inbound_protocol_preference from allowed_inbound_protocols.
+  # This field is largely superseded by allowed_inbound_protocols_set but is
+  # still persisted on the tenant for backwards compatibility.
+  defp derive_inbound_preference(allowed_inbound) do
+    has_h2 = :h2 in allowed_inbound or :h2c in allowed_inbound
 
-  # Legacy inbound_protocol_preference for code paths that still use it
-  defp legacy_inbound_preference(protocol)
-       when protocol in [:http, :http_passthrough, :http1_http2, :websocket],
-       do: :http1_only
-
-  defp legacy_inbound_preference(_protocol), do: :auto
+    if has_h2, do: :http2, else: :http1
+  end
 
   @doc """
   Cleans up load test data (HTTP exchanges) but keeps tenant/user.
@@ -637,8 +637,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               protocol_bridging: :any,
               allowed_protocol_bridges: [],
               http2_fallback_to_http1: !disable_fallback,
-              outbound_protocol_preference: legacy_outbound_preference(protocol),
-              inbound_protocol_preference: legacy_inbound_preference(protocol)
+              outbound_protocol_preference: derive_outbound_preference(allowed_outbound),
+              inbound_protocol_preference: derive_inbound_preference(allowed_inbound)
             },
             authorize?: false
           )

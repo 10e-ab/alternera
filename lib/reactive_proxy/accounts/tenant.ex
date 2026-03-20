@@ -425,17 +425,17 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     attribute :outbound_protocol_preference, :atom do
-      description "HTTP protocol preference for outbound connections to backend servers (auto, http1, http2)"
-      default :auto
+      description "HTTP protocol preference for outbound connections to backend servers"
+      default :http1
       public? true
-      constraints one_of: [:auto, :http1, :http2]
+      constraints one_of: [:http1, :http2]
     end
 
     attribute :inbound_protocol_preference, :atom do
-      description "HTTP protocol preference for inbound connections to the proxy (auto, http1_only)"
-      default :http1_only
+      description "HTTP protocol preference for inbound connections to the proxy"
+      default :http1
       public? true
-      constraints one_of: [:auto, :http1_only]
+      constraints one_of: [:http1, :http2]
     end
 
     attribute :websocket_enabled, :boolean do

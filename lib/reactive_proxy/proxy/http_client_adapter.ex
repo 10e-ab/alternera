@@ -31,7 +31,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
       if Keyword.has_key?(opts, :protocol_preference) do
         opts
       else
-        protocol_pref = Map.get(settings, :outbound_protocol_preference, :auto)
+        protocol_pref = Map.get(settings, :outbound_protocol_preference, :http1)
 
         Logger.debug(
           "HttpClientAdapter: Tenant #{tenant_id} has outbound_protocol_preference: #{inspect(protocol_pref)}"
@@ -85,7 +85,7 @@ defmodule ReactiveProxy.Proxy.HttpClientAdapter do
       if Keyword.has_key?(opts, :protocol_preference) do
         opts
       else
-        protocol_pref = Map.get(settings, :outbound_protocol_preference, :auto)
+        protocol_pref = Map.get(settings, :outbound_protocol_preference, :http1)
         Keyword.put(opts, :protocol_preference, protocol_pref)
       end
 

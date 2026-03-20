@@ -334,16 +334,35 @@ defmodule LoadTest.Http2Client do
             Tracker.increment_requests()
             Tracker.add_request_time((end_time - info.start_time) * 1_000_000)
 
-            %{
-              status: :success,
-              response_time: end_time - info.start_time,
-              status_code: info.status || 200,
-              bytes_received: info.bytes_received,
-              port: port,
-              path: info.path,
-              worker_id: worker_id,
-              request_id: info.request_id
-            }
+            status_code = info.status || 200
+            is_success = status_code >= 200 and status_code < 300
+
+            if is_success do
+              %{
+                status: :success,
+                response_time: end_time - info.start_time,
+                status_code: status_code,
+                bytes_received: info.bytes_received,
+                port: port,
+                path: info.path,
+                worker_id: worker_id,
+                request_id: info.request_id
+              }
+            else
+              %{
+                status: :error,
+                response_time: end_time - info.start_time,
+                error: "HTTP #{status_code}",
+                error_type: :http_error,
+                status_code: status_code,
+                bytes_received: info.bytes_received,
+                port: port,
+                path: info.path,
+                worker_id: worker_id,
+                request_id: info.request_id,
+                mode: mode
+              }
+            end
 
           true ->
             # Deadline exceeded without any response or reset — true upstream timeout
