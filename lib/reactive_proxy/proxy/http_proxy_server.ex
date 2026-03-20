@@ -9858,7 +9858,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp parse_protocol(nil), do: nil
   defp parse_protocol("http1"), do: :http1
+  defp parse_protocol("http1_only"), do: :http1
   defp parse_protocol("http2"), do: :http2
+  defp parse_protocol("prefer_http2"), do: :http2
+  defp parse_protocol("auto"), do: :http1
   defp parse_protocol(_), do: nil
 
   defp parse_boolean(nil), do: nil

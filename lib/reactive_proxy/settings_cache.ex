@@ -449,11 +449,13 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   defp normalize_outbound_pref(:auto), do: :http1
+  defp normalize_outbound_pref(:prefer_http2), do: :http2
   defp normalize_outbound_pref(nil), do: :http1
   defp normalize_outbound_pref(pref), do: pref
 
   defp normalize_inbound_pref(:auto), do: :http1
   defp normalize_inbound_pref(:http1_only), do: :http1
+  defp normalize_inbound_pref(:prefer_http2), do: :http2
   defp normalize_inbound_pref(nil), do: :http1
   defp normalize_inbound_pref(pref), do: pref
 
