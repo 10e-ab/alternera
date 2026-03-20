@@ -352,8 +352,8 @@ defmodule LoadTest.Http2Client do
               %{
                 status: :error,
                 response_time: end_time - info.start_time,
-                error: "HTTP #{status_code}",
-                error_type: :http_error,
+                error: if(is_integer(status_code), do: "HTTP #{status_code}", else: "no_status_received"),
+                error_type: if(is_integer(status_code), do: :http_error, else: :no_status),
                 status_code: status_code,
                 bytes_received: info.bytes_received,
                 port: port,
