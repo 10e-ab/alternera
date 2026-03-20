@@ -220,33 +220,53 @@ defmodule LoadTest.LargeFileClient do
       start_time = System.monotonic_time(:millisecond)
 
       case download_file(conn, path, start_time, verify_integrity) do
-        {:ok, conn, bytes_received, ttfb, actual_hash} ->
+        {:ok, conn, status_code, bytes_received, ttfb, actual_hash} ->
           end_time = System.monotonic_time(:millisecond)
           increment_reused(protocol)
 
-          # Verify payload integrity (only if enabled)
-          {hash_valid, integrity_verified} =
-            if verify_integrity do
-              {actual_hash == expected_hash, true}
-            else
-              {nil, false}
-            end
-
           elapsed = end_time - start_time
 
-          result = %{
-            status: :success,
-            bytes_received: bytes_received,
-            time_to_first_byte: ttfb,
-            total_time: elapsed,
-            response_time: elapsed,
-            endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
-            worker_id: worker_id,
-            request_id: i,
-            # Integrity verification
-            hash_valid: hash_valid,
-            integrity_verified: integrity_verified
-          }
+          # Treat non-2xx HTTP status codes as errors
+          is_success = is_integer(status_code) and status_code >= 200 and status_code < 300
+
+          result =
+            if is_success do
+              # Verify payload integrity (only if enabled)
+              {hash_valid, integrity_verified} =
+                if verify_integrity do
+                  {actual_hash == expected_hash, true}
+                else
+                  {nil, false}
+                end
+
+              %{
+                status: :success,
+                bytes_received: bytes_received,
+                time_to_first_byte: ttfb,
+                total_time: elapsed,
+                response_time: elapsed,
+                endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
+                worker_id: worker_id,
+                request_id: i,
+                hash_valid: hash_valid,
+                integrity_verified: integrity_verified
+              }
+            else
+              %{
+                status: :error,
+                bytes_received: bytes_received,
+                time_to_first_byte: ttfb,
+                total_time: elapsed,
+                response_time: elapsed,
+                error: if(is_integer(status_code), do: "HTTP #{status_code}", else: "no_status_received"),
+                error_type: if(is_integer(status_code), do: :http_error, else: :no_status),
+                endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
+                worker_id: worker_id,
+                request_id: i,
+                hash_valid: false,
+                integrity_verified: false
+              }
+            end
 
           {[result | results], conn}
 
@@ -383,49 +403,47 @@ defmodule LoadTest.LargeFileClient do
       {:ok, conn, ref} ->
         # Initialize streaming hash for integrity verification (only if enabled)
         hash_state = if verify_integrity, do: :crypto.hash_init(:sha256), else: nil
-        receive_download(conn, ref, start_time, 0, nil, hash_state)
+        receive_download(conn, ref, start_time, 0, nil, hash_state, nil, 0)
 
       {:error, conn, reason} ->
         {:error, conn, reason, nil}
     end
   end
 
-  defp receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, retries \\ 0)
-
-  defp receive_download(conn, _ref, _start_time, _bytes_received, _ttfb, _hash_state, retries)
+  defp receive_download(conn, _ref, _start_time, _bytes_received, _ttfb, _hash_state, _status_code, retries)
        when retries > 1000 do
     {:error, conn, :timeout, nil}
   end
 
-  defp receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, retries) do
+  defp receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, status_code, retries) do
     # Use longer timeout for large files (60 seconds)
     case Mint.HTTP.recv(conn, 0, 60_000) do
       {:ok, conn, []} ->
         # No data yet, retry
-        receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, retries + 1)
+        receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, status_code, retries + 1)
 
       {:ok, conn, responses} ->
-        {conn, bytes_received, ttfb, hash_state, done?} =
-          Enum.reduce(responses, {conn, bytes_received, ttfb, hash_state, false}, fn
-            {:status, ^ref, _status}, {conn, bytes, ttfb, hash, done?} ->
+        {conn, status_code, bytes_received, ttfb, hash_state, done?} =
+          Enum.reduce(responses, {conn, status_code, bytes_received, ttfb, hash_state, false}, fn
+            {:status, ^ref, new_status}, {conn, _status, bytes, ttfb, hash, done?} ->
               # Record time to first byte on status
               new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
-              {conn, bytes, new_ttfb, hash, done?}
+              {conn, new_status, bytes, new_ttfb, hash, done?}
 
-            {:headers, ^ref, _headers}, {conn, bytes, ttfb, hash, done?} ->
+            {:headers, ^ref, _headers}, {conn, status, bytes, ttfb, hash, done?} ->
               # Record time to first byte on headers if not already set
               new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
-              {conn, bytes, new_ttfb, hash, done?}
+              {conn, status, bytes, new_ttfb, hash, done?}
 
-            {:data, ^ref, data}, {conn, bytes, ttfb, hash, done?} ->
+            {:data, ^ref, data}, {conn, status, bytes, ttfb, hash, done?} ->
               # Record time to first byte on first data if not already set
               new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
               # Update streaming hash with this chunk (only if enabled)
               new_hash = if hash, do: :crypto.hash_update(hash, data), else: nil
-              {conn, bytes + byte_size(data), new_ttfb, new_hash, done?}
+              {conn, status, bytes + byte_size(data), new_ttfb, new_hash, done?}
 
-            {:done, ^ref}, {conn, bytes, ttfb, hash, _} ->
-              {conn, bytes, ttfb, hash, true}
+            {:done, ^ref}, {conn, status, bytes, ttfb, hash, _} ->
+              {conn, status, bytes, ttfb, hash, true}
 
             _, acc ->
               acc
@@ -434,9 +452,9 @@ defmodule LoadTest.LargeFileClient do
         if done? do
           # Finalize the hash (only if enabled)
           final_hash = if hash_state, do: :crypto.hash_final(hash_state), else: nil
-          {:ok, conn, bytes_received, ttfb || 0, final_hash}
+          {:ok, conn, status_code, bytes_received, ttfb || 0, final_hash}
         else
-          receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, 0)
+          receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, status_code, 0)
         end
 
       {:error, conn, reason, _responses} ->

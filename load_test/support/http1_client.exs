@@ -117,15 +117,34 @@ defmodule LoadTest.Http1Client do
           end_time = System.monotonic_time(:millisecond)
           Tracker.increment_reused()
 
-          result = %{
-            status: :success,
-            response_time: end_time - start_time,
-            status_code: status_code,
-            bytes_received: bytes_received,
-            endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
-            worker_id: worker_id,
-            request_id: i
-          }
+          # Treat non-2xx HTTP status codes as errors
+          is_success = is_integer(status_code) and status_code >= 200 and status_code < 300
+
+          result =
+            if is_success do
+              %{
+                status: :success,
+                response_time: end_time - start_time,
+                status_code: status_code,
+                bytes_received: bytes_received,
+                endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
+                worker_id: worker_id,
+                request_id: i
+              }
+            else
+              %{
+                status: :error,
+                response_time: end_time - start_time,
+                error: "HTTP #{status_code}",
+                error_type: :http_error,
+                status_code: status_code,
+                bytes_received: bytes_received,
+                endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
+                worker_id: worker_id,
+                request_id: i,
+                mode: mode
+              }
+            end
 
           {[result | results], conn}
 

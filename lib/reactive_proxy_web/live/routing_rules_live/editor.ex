@@ -1186,24 +1186,27 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   >
                     <option value="">Use Tenant Default</option>
                     <option
-                      value="http1_only"
-                      selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "http1_only"}
-                    >
-                      HTTP/1.1 Only
-                    </option>
-                    <option
-                      value="prefer_http2"
+                      value="http1"
                       selected={
-                        Map.get(@rule.metadata || %{}, "protocol_preference") == "prefer_http2"
+                        Map.get(@rule.metadata || %{}, "protocol_preference") in [
+                          "http1",
+                          "http1_only"
+                        ]
                       }
                     >
-                      Prefer HTTP/2
+                      HTTP/1.1
                     </option>
                     <option
-                      value="auto"
-                      selected={Map.get(@rule.metadata || %{}, "protocol_preference") == "auto"}
+                      value="http2"
+                      selected={
+                        Map.get(@rule.metadata || %{}, "protocol_preference") in [
+                          "http2",
+                          "prefer_http2",
+                          "auto"
+                        ]
+                      }
                     >
-                      Auto
+                      HTTP/2
                     </option>
                   </select>
                 </div>

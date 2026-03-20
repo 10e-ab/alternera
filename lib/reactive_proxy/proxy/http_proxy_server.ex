@@ -3849,32 +3849,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_h2c_upgrade_request(socket, request_data, tenant_id, conn_stats) do
-    # Check tenant's inbound protocol preference
-    settings = Settings.get_settings(tenant_id)
-    inbound_protocol_preference = Map.get(settings, :inbound_protocol_preference, :http1_only)
+    # Check if h2c is allowed for this tenant via allowed_inbound_protocols
+    allowed_inbound = Settings.get_allowed_inbound_protocols_set(tenant_id)
 
-    case inbound_protocol_preference do
-      :auto ->
-        # Perform h2c upgrade (RFC 7540 Section 3.2)
-        Logger.info("[h2c] Performing h2c upgrade for tenant #{tenant_id}")
-        perform_h2c_upgrade(socket, request_data)
+    if MapSet.member?(allowed_inbound, :h2c) do
+      # Perform h2c upgrade (RFC 7540 Section 3.2)
+      Logger.info("[h2c] Performing h2c upgrade for tenant #{tenant_id}")
+      perform_h2c_upgrade(socket, request_data)
+    else
+      # Reject HTTP/2 upgrade, strip headers and process as HTTP/1.1
+      Logger.debug("[HTTP/2] Rejecting h2c upgrade for tenant #{tenant_id} (h2c not allowed)")
 
-      _ ->
-        # Reject HTTP/2 upgrade, strip headers and process as HTTP/1.1
-        Logger.debug("[HTTP/2] Rejecting h2c upgrade for tenant #{tenant_id} (http1_only mode)")
+      # Remove HTTP/2 upgrade headers
+      filtered_headers =
+        Enum.reject(request_data.headers, fn {key, _value} ->
+          String.downcase(key) in ["upgrade", "http2-settings", "connection"]
+        end)
 
-        # Remove HTTP/2 upgrade headers
-        filtered_headers =
-          Enum.reject(request_data.headers, fn {key, _value} ->
-            String.downcase(key) in ["upgrade", "http2-settings", "connection"]
-          end)
+      # Add back Connection: keep-alive for HTTP/1.1
+      updated_headers = [{"connection", "keep-alive"} | filtered_headers]
 
-        # Add back Connection: keep-alive for HTTP/1.1
-        updated_headers = [{"connection", "keep-alive"} | filtered_headers]
-
-        # Continue processing as regular HTTP/1.1 request
-        updated_request_data = %{request_data | headers: updated_headers}
-        handle_regular_http_request(socket, updated_request_data, conn_stats)
+      # Continue processing as regular HTTP/1.1 request
+      updated_request_data = %{request_data | headers: updated_headers}
+      handle_regular_http_request(socket, updated_request_data, conn_stats)
     end
   end
 
@@ -9860,9 +9857,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp parse_timeout(_), do: nil
 
   defp parse_protocol(nil), do: nil
-  defp parse_protocol("http1_only"), do: :http1_only
-  defp parse_protocol("prefer_http2"), do: :prefer_http2
-  defp parse_protocol("auto"), do: :auto
+  defp parse_protocol("http1"), do: :http1
+  defp parse_protocol("http1_only"), do: :http1
+  defp parse_protocol("http2"), do: :http2
+  defp parse_protocol("prefer_http2"), do: :http2
+  defp parse_protocol("auto"), do: :http1
   defp parse_protocol(_), do: nil
 
   defp parse_boolean(nil), do: nil

@@ -2688,8 +2688,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         IO.puts("      read_timeout: #{read_timeout}ms#{read_indicator}")
 
         # Also show protocol and rate limit settings
-        protocol_pref = Map.get(settings, :outbound_protocol_preference, :auto)
-        inbound_pref = Map.get(settings, :inbound_protocol_preference, :http1_only)
+        protocol_pref = Map.get(settings, :outbound_protocol_preference, :http1)
+        inbound_pref = Map.get(settings, :inbound_protocol_preference, :http1)
         rate_limit_enabled = Map.get(settings, :rate_limit_enabled, false)
 
         rate_limit_str =
