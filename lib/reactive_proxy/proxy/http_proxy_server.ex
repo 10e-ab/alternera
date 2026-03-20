@@ -3566,6 +3566,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         total: resp_proc_duration,
         body_capture: body_capture_duration,
         spy_eval: spy_eval_duration,
+        # Recording moved to after response send — always 0 here
         record_async: 0
       },
       %{
@@ -4125,6 +4126,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         total: resp_proc_duration,
         body_capture: body_capture_duration,
         spy_eval: spy_eval_duration,
+        # Recording moved to after response send — always 0 here
         record_async: 0
       },
       %{
@@ -10269,6 +10271,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp extract_content_type(_), do: nil
 
   # Build a snapshot of the response for spy test executions
+  # Note: response_time_us here is the outbound (upstream) time, not the full proxy time.
+  # This is intentional — spy assertions evaluate upstream latency, not proxy overhead.
   defp build_response_snapshot_for_spy(response, response_time_us) when is_map(response) do
     body = Map.get(response, :body) || Map.get(response, "body")
     headers = Map.get(response, :headers) || Map.get(response, "headers") || %{}

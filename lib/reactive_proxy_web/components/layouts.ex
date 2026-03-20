@@ -486,13 +486,19 @@ defmodule ReactiveProxyWeb.Layouts do
           end
         end)
       end)
-      |> assign_new(:tenant_switch_paths, fn assigns ->
-        # Pre-compute tenant switch paths for each tenant
+      |> then(fn assigns ->
+        # Compute tenant switch paths from current URI so they reflect latest URL params
         current_uri = assigns[:current_uri] || "/"
+        tenants = assigns[:user_tenants] || []
 
-        Enum.into(assigns.user_tenants, %{}, fn membership ->
-          {membership.tenant_id, UrlHelpers.tenant_switch_path(current_uri, membership.tenant_id)}
-        end)
+        assign(
+          assigns,
+          :tenant_switch_paths,
+          Enum.into(tenants, %{}, fn membership ->
+            {membership.tenant_id,
+             UrlHelpers.tenant_switch_path(current_uri, membership.tenant_id)}
+          end)
+        )
       end)
 
     ~H"""

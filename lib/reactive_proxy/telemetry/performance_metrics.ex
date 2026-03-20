@@ -1387,6 +1387,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     tenant_id = meta[:tenant_id]
     # Use arrival time (now - duration) so RPS reflects when requests arrived,
     # not when they completed. Prevents artificial spikes from batched completions.
+    # Note: mixes wall clock (system_time) with monotonic duration — may drift
+    # slightly during NTP adjustments, but acceptable for RPS approximation.
     arrival_second = System.system_time(:second) - div(round(d), 1_000_000)
 
     metrics
@@ -1402,6 +1404,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp record_metric(metrics, [:reactive_proxy, :hot_path, :total_request], %{duration: d}, meta)
        when not is_map_key(meta, :protocol) or meta.protocol != :http2 do
     tenant_id = meta[:tenant_id]
+    # See H2 handler comment above re: wall clock + monotonic approximation
     arrival_second = System.system_time(:second) - div(round(d), 1_000_000)
 
     metrics
