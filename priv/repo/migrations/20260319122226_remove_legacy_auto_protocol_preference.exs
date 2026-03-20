@@ -20,6 +20,9 @@ defmodule ReactiveProxy.Repo.Migrations.RemoveLegacyAutoProtocolPreference do
   end
 
   def down do
+    # NOTE: The original :auto/:http1_only values cannot be fully restored
+    # because the up migration collapsed them both to :http1.
+    # This restores only the column defaults; existing row data is not reversed.
     alter table(:tenants) do
       modify :outbound_protocol_preference, :text, default: "auto"
       modify :inbound_protocol_preference, :text, default: "http1_only"

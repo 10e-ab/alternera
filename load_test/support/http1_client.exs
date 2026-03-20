@@ -118,7 +118,7 @@ defmodule LoadTest.Http1Client do
           Tracker.increment_reused()
 
           # Treat non-2xx HTTP status codes as errors
-          is_success = status_code >= 200 and status_code < 300
+          is_success = is_integer(status_code) and status_code >= 200 and status_code < 300
 
           result =
             if is_success do

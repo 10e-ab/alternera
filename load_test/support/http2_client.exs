@@ -334,8 +334,8 @@ defmodule LoadTest.Http2Client do
             Tracker.increment_requests()
             Tracker.add_request_time((end_time - info.start_time) * 1_000_000)
 
-            status_code = info.status || 200
-            is_success = status_code >= 200 and status_code < 300
+            status_code = info.status
+            is_success = is_integer(status_code) and status_code >= 200 and status_code < 300
 
             if is_success do
               %{
