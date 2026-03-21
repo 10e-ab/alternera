@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
         [:reactive_proxy, :passthrough, :http],
         %{
           count: 1,
-          response_time_us: 234,
+          response_time_ms: 234,
           request_size: 512,
           response_size: 2048
         },
@@ -58,7 +58,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
 
       # Check measurements
       assert measurements.count == 1
-      assert measurements.response_time_us == 234
+      assert measurements.response_time_ms == 234
       assert measurements.request_size == 512
       assert measurements.response_size == 2048
 
@@ -81,7 +81,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
           [:reactive_proxy, :passthrough, :http],
           %{
             count: 1,
-            response_time_us: 100,
+            response_time_ms: 100,
             request_size: 256,
             response_size: 512
           },
@@ -112,7 +112,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
           [:reactive_proxy, :passthrough, :http],
           %{
             count: 1,
-            response_time_us: 50,
+            response_time_ms: 50,
             request_size: 128,
             response_size: 256
           },
@@ -141,7 +141,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
         [:reactive_proxy, :passthrough, :http],
         %{
           count: 1,
-          response_time_us: 1234,
+          response_time_ms: 1234,
           request_size: 1024,
           response_size: 8192
         },
@@ -158,7 +158,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       )
 
       assert_receive {:telemetry_event, _, measurements, _}
-      assert measurements.response_time_us == 1234
+      assert measurements.response_time_ms == 1234
       assert measurements.request_size == 1024
       assert measurements.response_size == 8192
     end
@@ -167,7 +167,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       # Telemetry should not be processed with nil tenant_id
       :telemetry.execute(
         [:reactive_proxy, :passthrough, :http],
-        %{count: 1, response_time_us: 100},
+        %{count: 1, response_time_ms: 100},
         %{
           test_key: test_key,
           tenant_id: nil,
@@ -191,7 +191,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       # Without user_agent
       :telemetry.execute(
         [:reactive_proxy, :passthrough, :http],
-        %{count: 1, response_time_us: 50},
+        %{count: 1, response_time_ms: 50},
         %{
           test_key: test_key,
           tenant_id: tenant_id,
@@ -210,7 +210,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughHttpTest do
       # With user_agent
       :telemetry.execute(
         [:reactive_proxy, :passthrough, :http],
-        %{count: 1, response_time_us: 50},
+        %{count: 1, response_time_ms: 50},
         %{
           test_key: test_key,
           tenant_id: tenant_id,

@@ -21,7 +21,7 @@
     </div>
 
     <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
-    <%= if @active_tab in ["mocks", "spies"] do %>
+    <%= if @active_tab in ["mocks", "spies"] and ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do %>
       <div
         data-palette-section="Actions"
         class="flex flex-wrap items-center gap-3 bg-gray-50 dark:bg-gray-800 rounded-lg px-4 py-3 border border-gray-200 dark:border-gray-700"

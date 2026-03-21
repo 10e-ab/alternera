@@ -328,7 +328,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       scheme: scheme,
       port: port,
       client_ip: Map.get(snapshot, "client_ip") || "",
-      response_time_us: Map.get(snapshot, "response_time_us"),
+      response_time_ms: Map.get(snapshot, "response_time_ms"),
       request_headers: request_headers,
       response_headers: response_headers,
       query_params: query_params,
@@ -382,7 +382,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       scheme: scheme,
       port: port,
       client_ip: Map.get(exchange, :client_ip) || "",
-      response_time_us: Map.get(exchange, :response_time_us),
+      response_time_ms: Map.get(exchange, :response_time_ms),
       request_headers: request_headers,
       response_headers: response_headers,
       query_params: query_params,
@@ -435,7 +435,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       scheme: "https",
       port: nil,
       client_ip: "",
-      response_time_us: nil,
+      response_time_ms: nil,
       request_headers: request_headers,
       response_headers: response_headers,
       query_params: %{},
@@ -456,7 +456,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       scheme: "https",
       port: nil,
       client_ip: "",
-      response_time_us: nil,
+      response_time_ms: nil,
       request_headers: %{},
       response_headers: %{},
       query_params: %{},
@@ -1197,9 +1197,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         # Convert structured response_headers back to flat map (only enabled headers)
         response_headers = convert_headers_to_flat_map(test.response_headers)
 
-        # Get request_headers and query_params from socket.assigns.test (for request tests)
-        request_headers = test.request_headers || %{}
-        query_params = test.query_params || %{}
+        # Get request_headers and query_params from socket.assigns.test (for request/mock tests, not spies)
+        request_headers = Map.get(test, :request_headers) || %{}
+        query_params = Map.get(test, :query_params) || %{}
 
         # Prepare final params
         final_params =
@@ -2685,10 +2685,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Get defaults for assertion type with exchange data
   defp get_defaults_for_type("response_time", exchange_data) do
-    # Use actual response time from exchange (convert µs to ms for config), or default to 500ms
-    default_value =
-      if exchange_data.response_time_us, do: div(exchange_data.response_time_us, 1000), else: 500
-
+    # Use actual response time from exchange, or default to 500ms
+    default_value = exchange_data.response_time_ms || 500
     {"less_than", default_value}
   end
 
@@ -2778,7 +2776,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "response_body_size",
       "response_storage_type",
       "response_is_truncated",
-      "response_time_us",
+      "response_time_ms",
       "client_ip",
       "user_agent",
       "created_from_request_id"

@@ -178,9 +178,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :connection_admission, :rejected],
     [:reactive_proxy, :accept_worker, :rejected],
     # Connection closed events (for debugging)
-    [:reactive_proxy, :connection, :closed],
-    # Per-request proxy overhead (computed as total - outbound)
-    [:reactive_proxy, :hot_path, :proxy_overhead]
+    [:reactive_proxy, :connection, :closed]
   ]
 
   # DB Connection telemetry events
@@ -389,14 +387,19 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         report_queue_pressure_inline(queue_history.analysis)
       end
 
-      # Report proxy overhead from direct per-request samples
-      overhead_samples = extract_values(Map.get(metrics, :proxy_overhead, []))
-      report_proxy_overhead(overhead_samples)
+      # Calculate and report proxy overhead at the very end
+      # (combine HTTP/1.1 and HTTP/2 request samples)
+      # Extract values from tuples for global reporting
+      outbound_samples = extract_values(metrics.request_http1 ++ metrics.request_http2)
+      total_samples = extract_values(metrics.total_request)
+      report_proxy_overhead(total_samples, outbound_samples)
 
       # Per-protocol overhead comparison
-      h1_overhead = extract_values(Map.get(metrics, :proxy_overhead_h1, []))
-      h2_overhead = extract_values(Map.get(metrics, :proxy_overhead_h2, []))
-      report_per_protocol_overhead(h1_overhead, h2_overhead)
+      h1_total = extract_values(metrics.total_request_h1)
+      h2_total = extract_values(metrics.total_request_h2)
+      h1_outbound = extract_values(metrics.request_http1)
+      h2_outbound = extract_values(metrics.request_http2)
+      report_per_protocol_overhead(h1_total, h1_outbound, h2_total, h2_outbound)
 
       IO.puts(String.duplicate("=", 70) <> "\n")
       :ok
@@ -1017,9 +1020,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       resp_proc_record_async: [],
       response_send: [],
       request_complete: [],
-      proxy_overhead: [],
-      proxy_overhead_h1: [],
-      proxy_overhead_h2: [],
       connect_setup: [],
       routing_rules: [],
       # Detailed routing rules evaluation breakdown
@@ -1385,17 +1385,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          %{protocol: :http2} = meta
        ) do
     tenant_id = meta[:tenant_id]
-    # Use arrival time (now - duration) so RPS reflects when requests arrived,
-    # not when they completed. Prevents artificial spikes from batched completions.
-    # Note: mixes wall clock (system_time) with monotonic duration — may drift
-    # slightly during NTP adjustments, but acceptable for RPS approximation.
-    arrival_second = System.system_time(:second) - div(round(d), 1_000_000)
+    current_second = System.system_time(:second)
 
     metrics
     |> update_in([:total_request], &[{tenant_id, d} | &1])
     |> update_in([:total_request_h2], &[{tenant_id, d} | &1])
     |> update_in([:rps_buckets], fn buckets ->
-      key = {tenant_id, arrival_second}
+      key = {tenant_id, current_second}
       Map.update(buckets, key, 1, &(&1 + 1))
     end)
   end
@@ -1404,45 +1400,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp record_metric(metrics, [:reactive_proxy, :hot_path, :total_request], %{duration: d}, meta)
        when not is_map_key(meta, :protocol) or meta.protocol != :http2 do
     tenant_id = meta[:tenant_id]
-    # See H2 handler comment above re: wall clock + monotonic approximation
-    arrival_second = System.system_time(:second) - div(round(d), 1_000_000)
+    current_second = System.system_time(:second)
 
     metrics
     |> update_in([:total_request], &[{tenant_id, d} | &1])
     |> update_in([:total_request_h1], &[{tenant_id, d} | &1])
     |> update_in([:rps_buckets], fn buckets ->
-      key = {tenant_id, arrival_second}
+      key = {tenant_id, current_second}
       Map.update(buckets, key, 1, &(&1 + 1))
     end)
-  end
-
-  # HTTP/2 proxy_overhead (protocol: :http2 in metadata) - must come before generic clause
-  defp record_metric(
-         metrics,
-         [:reactive_proxy, :hot_path, :proxy_overhead],
-         %{duration: d},
-         %{protocol: :http2} = meta
-       ) do
-    tenant_id = meta[:tenant_id]
-
-    metrics
-    |> update_in([:proxy_overhead], &[{tenant_id, d} | &1])
-    |> update_in([:proxy_overhead_h2], &[{tenant_id, d} | &1])
-  end
-
-  # HTTP/1.1 proxy_overhead (no :protocol key or protocol: :http1 in metadata)
-  defp record_metric(
-         metrics,
-         [:reactive_proxy, :hot_path, :proxy_overhead],
-         %{duration: d},
-         meta
-       )
-       when not is_map_key(meta, :protocol) or meta.protocol != :http2 do
-    tenant_id = meta[:tenant_id]
-
-    metrics
-    |> update_in([:proxy_overhead], &[{tenant_id, d} | &1])
-    |> update_in([:proxy_overhead_h1], &[{tenant_id, d} | &1])
   end
 
   # Special handler for test_matching with detailed metrics
@@ -3608,43 +3574,51 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
-  defp report_proxy_overhead([_ | _] = overhead_samples) do
-    stats = calculate_stats(overhead_samples)
+  defp report_proxy_overhead([_ | _] = total_samples, [_ | _] = outbound_samples) do
+    avg_total = Enum.sum(total_samples) / length(total_samples)
+    avg_outbound = Enum.sum(outbound_samples) / length(outbound_samples)
+    avg_overhead = avg_total - avg_outbound
 
-    IO.puts("\n  PROXY OVERHEAD (per-request, direct measurement)")
+    # Calculate percentiles for overhead estimation
+    sorted_total = Enum.sort(total_samples)
+    sorted_outbound = Enum.sort(outbound_samples)
+    total_p95 = Enum.at(sorted_total, round(length(sorted_total) * 0.95) - 1) || 0
+    outbound_p95 = Enum.at(sorted_outbound, round(length(sorted_outbound) * 0.95) - 1) || 0
+    overhead_p95 = total_p95 - outbound_p95
+
+    IO.puts("\n  PROXY OVERHEAD (Total - Outbound Request/Response)")
     IO.puts("  " <> String.duplicate("-", 40))
-    IO.puts("  #{length(overhead_samples)} samples")
-    IO.puts("  Average overhead: #{format_us(stats.avg)}")
-    IO.puts("  P95 overhead:     #{format_us(stats.p95)}")
-    IO.puts("  Max overhead:     #{format_us(stats.max)}")
+    IO.puts("  Average overhead: #{format_us(avg_overhead)}")
+    IO.puts("  P95 overhead:     #{format_us(overhead_p95)}")
+    IO.puts("  (Overhead = Total Request Time - Outbound Request/Response)")
   end
 
-  defp report_proxy_overhead(_) do
-    IO.puts("\n  PROXY OVERHEAD: No per-request overhead samples yet")
+  defp report_proxy_overhead(_, _) do
+    IO.puts("\n  PROXY OVERHEAD: Insufficient data (need both total and outbound samples)")
   end
 
-  defp report_per_protocol_overhead(h1_overhead, h2_overhead) do
+  defp report_per_protocol_overhead(h1_total, h1_outbound, h2_total, h2_outbound) do
     IO.puts("\n  PER-PROTOCOL OVERHEAD")
     IO.puts("  " <> String.duplicate("-", 40))
 
-    case h1_overhead do
-      [_ | _] ->
-        h1_stats = calculate_stats(h1_overhead)
+    case {h1_total, h1_outbound} do
+      {[_ | _], [_ | _]} ->
+        h1_stats = calculate_overhead_stats(h1_total, h1_outbound)
 
         IO.puts(
-          "  HTTP/1.1: #{length(h1_overhead)} requests — avg #{format_us(h1_stats.avg)}, p95 #{format_us(h1_stats.p95)}"
+          "  HTTP/1.1: #{length(h1_total)} requests — avg #{format_us(h1_stats.avg)}, p95 #{format_us(h1_stats.p95)}"
         )
 
       _ ->
         IO.puts("  HTTP/1.1: No data")
     end
 
-    case h2_overhead do
-      [_ | _] ->
-        h2_stats = calculate_stats(h2_overhead)
+    case {h2_total, h2_outbound} do
+      {[_ | _], [_ | _]} ->
+        h2_stats = calculate_overhead_stats(h2_total, h2_outbound)
 
         IO.puts(
-          "  HTTP/2:   #{length(h2_overhead)} requests — avg #{format_us(h2_stats.avg)}, p95 #{format_us(h2_stats.p95)}"
+          "  HTTP/2:   #{length(h2_total)} requests — avg #{format_us(h2_stats.avg)}, p95 #{format_us(h2_stats.p95)}"
         )
 
       _ ->
@@ -4402,10 +4376,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       resp_proc_total: filter_samples(metrics.resp_proc_total, tenant_id),
       response_send: filter_samples(metrics.response_send, tenant_id),
       test_matching: filter_samples(metrics.test_matching, tenant_id),
-      # Per-request overhead samples
-      proxy_overhead: filter_samples(Map.get(metrics, :proxy_overhead, []), tenant_id),
-      proxy_overhead_h1: filter_samples(Map.get(metrics, :proxy_overhead_h1, []), tenant_id),
-      proxy_overhead_h2: filter_samples(Map.get(metrics, :proxy_overhead_h2, []), tenant_id),
       # HTTP/2 hot path metrics
       hpax_decode: filter_samples(Map.get(metrics, :hpax_decode, []), tenant_id),
       hpax_direct_headers: filter_samples(Map.get(metrics, :hpax_direct_headers, []), tenant_id),
@@ -4594,17 +4564,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     response_send_stats = calculate_stats(extract_values(metrics.response_send))
     test_matching_stats = calculate_stats(extract_values(metrics.test_matching))
 
-    # Per-request overhead (direct samples, not derived)
-    proxy_overhead_samples = extract_values(Map.get(metrics, :proxy_overhead, []))
-    proxy_overhead_h1_samples = extract_values(Map.get(metrics, :proxy_overhead_h1, []))
-    proxy_overhead_h2_samples = extract_values(Map.get(metrics, :proxy_overhead_h2, []))
-    total_overhead_stats = calculate_stats(proxy_overhead_samples)
-    h1_overhead_stats = calculate_stats(proxy_overhead_h1_samples)
-    h2_overhead_stats = calculate_stats(proxy_overhead_h2_samples)
+    outbound_samples = request_http1 ++ request_http2
+    total_overhead_stats = calculate_overhead_stats(total_request, outbound_samples)
 
-    # Per-protocol latency
+    # Per-protocol overhead and latency
     total_request_h1 = extract_values(Map.get(metrics, :total_request_h1, []))
     total_request_h2 = extract_values(Map.get(metrics, :total_request_h2, []))
+    h1_overhead_stats = calculate_overhead_stats(total_request_h1, request_http1)
+    h2_overhead_stats = calculate_overhead_stats(total_request_h2, request_http2)
     h1_response_time_stats = calculate_stats(total_request_h1)
     h2_response_time_stats = calculate_stats(total_request_h2)
 
@@ -5473,23 +5440,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     response_send_stats = calculate_stats(response_send)
     test_matching_stats = calculate_stats(test_matching)
 
-    # Per-request overhead (direct samples, not derived)
-    proxy_overhead_samples =
-      extract_values_for_tenant(Map.get(metrics, :proxy_overhead, []), tenant_id)
+    # Calculate total overhead (total - outbound request time)
+    outbound_samples = request_http1 ++ request_http2
+    total_overhead_stats = calculate_overhead_stats(total_request, outbound_samples)
 
-    proxy_overhead_h1_samples =
-      extract_values_for_tenant(Map.get(metrics, :proxy_overhead_h1, []), tenant_id)
-
-    proxy_overhead_h2_samples =
-      extract_values_for_tenant(Map.get(metrics, :proxy_overhead_h2, []), tenant_id)
-
-    total_overhead_stats = calculate_stats(proxy_overhead_samples)
-    h1_overhead_stats = calculate_stats(proxy_overhead_h1_samples)
-    h2_overhead_stats = calculate_stats(proxy_overhead_h2_samples)
-
-    # Per-protocol latency
+    # Per-protocol overhead and latency
     total_request_h1 = extract_values_for_tenant(metrics.total_request_h1, tenant_id)
     total_request_h2 = extract_values_for_tenant(metrics.total_request_h2, tenant_id)
+    h1_overhead_stats = calculate_overhead_stats(total_request_h1, request_http1)
+    h2_overhead_stats = calculate_overhead_stats(total_request_h2, request_http2)
     h1_response_time_stats = calculate_stats(total_request_h1)
     h2_response_time_stats = calculate_stats(total_request_h2)
 
@@ -5638,6 +5597,31 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       p95: p95 / 1.0,
       p99: p99 / 1.0,
       max: max / 1.0
+    }
+  end
+
+  defp calculate_overhead_stats([], _), do: %{avg: 0.0, p95: 0.0, max: 0.0}
+  defp calculate_overhead_stats(_, []), do: %{avg: 0.0, p95: 0.0, max: 0.0}
+
+  defp calculate_overhead_stats(total_samples, outbound_samples) do
+    avg_total = Enum.sum(total_samples) / length(total_samples)
+    avg_outbound = Enum.sum(outbound_samples) / length(outbound_samples)
+    avg_overhead = avg_total - avg_outbound
+
+    sorted_total = Enum.sort(total_samples)
+    sorted_outbound = Enum.sort(outbound_samples)
+    total_p95 = Enum.at(sorted_total, round(length(sorted_total) * 0.95) - 1) || 0
+    outbound_p95 = Enum.at(sorted_outbound, round(length(sorted_outbound) * 0.95) - 1) || 0
+    overhead_p95 = total_p95 - outbound_p95
+
+    # Max overhead: max total time minus average outbound time
+    max_total = List.last(sorted_total) || 0
+    overhead_max = max_total - avg_outbound
+
+    %{
+      avg: max(avg_overhead / 1.0, 0.0),
+      p95: max(overhead_p95 / 1.0, 0.0),
+      max: max(overhead_max / 1.0, 0.0)
     }
   end
 

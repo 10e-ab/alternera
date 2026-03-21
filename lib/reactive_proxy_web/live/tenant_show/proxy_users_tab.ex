@@ -687,9 +687,13 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
   defp has_any_versions?(available_versions, rule_available_versions)
        when is_map(available_versions) do
-    Enum.any?(available_versions, fn {_type, versions} -> versions != [] end) or
-      rule_available_versions != []
+    ReactiveProxy.Licensing.feature_enabled?(:compiled_proxy_users) and
+      (Enum.any?(available_versions, fn {_type, versions} -> versions != [] end) or
+         rule_available_versions != [])
   end
 
-  defp has_any_versions?(_, rule_available_versions), do: rule_available_versions != []
+  defp has_any_versions?(_, rule_available_versions) do
+    ReactiveProxy.Licensing.feature_enabled?(:compiled_proxy_users) and
+      rule_available_versions != []
+  end
 end

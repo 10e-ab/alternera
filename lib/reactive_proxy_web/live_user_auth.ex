@@ -130,10 +130,10 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   @doc """
   Checks if user has access to a specific tenant.
-  Super admins have access to all tenants.
+  Super admins have access to all tenants (PRO only).
   """
   def has_tenant_access?(user, tenant_id) do
-    user.is_super_admin ||
+    (user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)) ||
       Enum.any?(user.tenant_memberships || [], &(&1.tenant_id == tenant_id))
   end
 
@@ -144,13 +144,21 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       |> Ash.Query.filter(user_id == ^current_user.id)
       |> Ash.Query.load(tenant: Ash.Query.select(ReactiveProxy.Accounts.Tenant, [:id, :name]))
 
-    case Ash.read(query, actor: current_user) do
-      {:ok, memberships} ->
-        memberships
+    memberships =
+      case Ash.read(query, actor: current_user) do
+        {:ok, memberships} ->
+          memberships
 
-      {:error, error} ->
-        Logger.error("Failed to load tenant memberships in on_mount: #{inspect(error)}")
-        []
+        {:error, error} ->
+          Logger.error("Failed to load tenant memberships in on_mount: #{inspect(error)}")
+          []
+      end
+
+    # On Free tier, limit to only the first tenant
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do
+      memberships
+    else
+      Enum.take(memberships, 1)
     end
   end
 
@@ -309,6 +317,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     socket
     |> assign(:current_user, user)
     |> assign(:current_tenant, user.current_tenant)
+    |> assign(:current_tenant_id, user.current_tenant_id)
   end
 
   defp ensure_user_has_tenant(socket, user) do
@@ -338,6 +347,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
         socket
         |> assign(:current_user, updated_user)
         |> assign(:current_tenant, updated_user.current_tenant)
+        |> assign(:current_tenant_id, updated_user.current_tenant_id)
 
       _ ->
         socket

@@ -10,6 +10,8 @@ config :test_server,
 # Development-specific configuration
 # Proxy defaults are in config.exs under :proxy_defaults
 config :reactive_proxy,
+  # Set to false to test Free tier behavior; true to enable PRO features
+  pro: false,
   # Test mode exposes test API endpoints - only enable when running system/load tests
   test_mode_enabled: System.get_env("TEST_MODE_ENABLED") == "true",
   # Allow CONNECT tunnels to localhost in dev (for system tests with TestServer)

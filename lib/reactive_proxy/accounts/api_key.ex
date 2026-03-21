@@ -84,7 +84,7 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       authorize_if always()
     end
 
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 
@@ -92,8 +92,22 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       authorize_if always()
     end
 
-    # Users can manage their own API keys
-    policy actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.User) do
+    # Users can create their own API keys.
+    # Ownership is enforced by the create action's change callback which
+    # force-sets user_id from the actor (line 40) — not via policy filter,
+    # because expr() filters cannot reference data on create actions in Ash.
+    policy [
+      actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.User),
+      action_type(:create)
+    ] do
+      authorize_if always()
+    end
+
+    # Users can read/update/destroy their own API keys
+    policy [
+      actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.User),
+      action_type([:read, :update, :destroy])
+    ] do
       authorize_if expr(user_id == ^actor(:id))
     end
   end

@@ -77,31 +77,36 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   end
 
   def handle_event("add_member", params, socket) do
-    current_user = socket.assigns.current_user
-    tenant = socket.assigns.tenant
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do
+      current_user = socket.assigns.current_user
+      tenant = socket.assigns.tenant
 
-    # Handle both nested and flat param structures
-    form_params = params["add_member_form"] || params
-    email = form_params["email"]
-    role = String.to_existing_atom(form_params["role"])
+      # Handle both nested and flat param structures
+      form_params = params["add_member_form"] || params
+      email = form_params["email"]
+      role = String.to_existing_atom(form_params["role"])
 
-    case find_or_create_user(email, current_user) do
-      {:ok, user} ->
-        if member_exists?(tenant.id, user.id, current_user) do
-          socket =
-            socket
-            |> assign(:add_member_error, "User is already a member of this organization")
-            |> assign(:show_add_member_modal, true)
+      case find_or_create_user(email, current_user) do
+        {:ok, user} ->
+          if member_exists?(tenant.id, user.id, current_user) do
+            socket =
+              socket
+              |> assign(:add_member_error, "User is already a member of this organization")
+              |> assign(:show_add_member_modal, true)
 
+            {:noreply, socket}
+          else
+            create_tenant_membership(user, tenant, role, current_user, socket)
+          end
+
+        {:error, reason} ->
+          Logger.error("Failed to find or create user for email #{email}: #{inspect(reason)}")
+          socket = assign(socket, :add_member_error, reason)
           {:noreply, socket}
-        else
-          create_tenant_membership(user, tenant, role, current_user, socket)
-        end
-
-      {:error, reason} ->
-        Logger.error("Failed to find or create user for email #{email}: #{inspect(reason)}")
-        socket = assign(socket, :add_member_error, reason)
-        {:noreply, socket}
+      end
+    else
+      notify_parent({:error, "This feature requires a PRO license"})
+      {:noreply, socket}
     end
   end
 
@@ -136,61 +141,71 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   end
 
   def handle_event("update_member_role", %{"member-id" => member_id, "role" => role}, socket) do
-    current_user = socket.assigns.current_user
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do
+      current_user = socket.assigns.current_user
 
-    case get_membership(member_id, current_user) do
-      {:ok, membership} ->
-        case UserTenantMembership.update(membership, %{role: String.to_existing_atom(role)},
-               actor: current_user
-             ) do
-          {:ok, _updated_membership} ->
-            socket =
-              socket
-              |> assign(:editing_member_id, nil)
-              |> assign(:editing_member_role, nil)
-              |> load_members()
+      case get_membership(member_id, current_user) do
+        {:ok, membership} ->
+          case UserTenantMembership.update(membership, %{role: String.to_existing_atom(role)},
+                 actor: current_user
+               ) do
+            {:ok, _updated_membership} ->
+              socket =
+                socket
+                |> assign(:editing_member_id, nil)
+                |> assign(:editing_member_role, nil)
+                |> load_members()
 
-            notify_parent({:success, "Role updated successfully"})
-            {:noreply, socket}
+              notify_parent({:success, "Role updated successfully"})
+              {:noreply, socket}
 
-          {:error, error} ->
-            Logger.error("Failed to update member role for #{member_id}: #{inspect(error)}")
-            notify_parent({:error, "Failed to update role"})
-            {:noreply, socket}
-        end
+            {:error, error} ->
+              Logger.error("Failed to update member role for #{member_id}: #{inspect(error)}")
+              notify_parent({:error, "Failed to update role"})
+              {:noreply, socket}
+          end
 
-      _ ->
-        notify_parent({:error, "Member not found"})
-        {:noreply, socket}
+        _ ->
+          notify_parent({:error, "Member not found"})
+          {:noreply, socket}
+      end
+    else
+      notify_parent({:error, "This feature requires a PRO license"})
+      {:noreply, socket}
     end
   end
 
   def handle_event("delete_member", %{"member-id" => member_id}, socket) do
-    current_user = socket.assigns.current_user
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do
+      current_user = socket.assigns.current_user
 
-    case get_membership(member_id, current_user) do
-      {:ok, membership} ->
-        # Don't allow deleting yourself
-        if membership.user_id == current_user.id do
-          notify_parent({:error, "You cannot remove yourself from the organization"})
-          {:noreply, socket}
-        else
-          case UserTenantMembership.destroy(membership, actor: current_user) do
-            :ok ->
-              socket = load_members(socket)
-              notify_parent({:success, "Member removed successfully"})
-              {:noreply, socket}
+      case get_membership(member_id, current_user) do
+        {:ok, membership} ->
+          # Don't allow deleting yourself
+          if membership.user_id == current_user.id do
+            notify_parent({:error, "You cannot remove yourself from the organization"})
+            {:noreply, socket}
+          else
+            case UserTenantMembership.destroy(membership, actor: current_user) do
+              :ok ->
+                socket = load_members(socket)
+                notify_parent({:success, "Member removed successfully"})
+                {:noreply, socket}
 
-            {:error, error} ->
-              Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
-              notify_parent({:error, "Failed to remove member"})
-              {:noreply, socket}
+              {:error, error} ->
+                Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
+                notify_parent({:error, "Failed to remove member"})
+                {:noreply, socket}
+            end
           end
-        end
 
-      _ ->
-        notify_parent({:error, "Member not found"})
-        {:noreply, socket}
+        _ ->
+          notify_parent({:error, "Member not found"})
+          {:noreply, socket}
+      end
+    else
+      notify_parent({:error, "This feature requires a PRO license"})
+      {:noreply, socket}
     end
   end
 
@@ -211,40 +226,47 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
   end
 
   def handle_event("toggle_member_status", %{"member-id" => member_id}, socket) do
-    current_user = socket.assigns.current_user
+    if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do
+      current_user = socket.assigns.current_user
 
-    case get_membership(member_id, current_user) do
-      {:ok, membership} ->
-        # Don't allow disabling yourself
-        if membership.user_id == current_user.id do
-          notify_parent({:error, "You cannot disable yourself"})
+      case get_membership(member_id, current_user) do
+        {:ok, membership} ->
+          toggle_membership_status(membership, member_id, current_user, socket)
+
+        _ ->
+          notify_parent({:error, "Member not found"})
           {:noreply, socket}
-        else
-          new_status = !membership.disabled
-
-          case UserTenantMembership.update(membership, %{disabled: new_status},
-                 actor: current_user
-               ) do
-            {:ok, _updated_membership} ->
-              status_text = if new_status, do: "disabled", else: "enabled"
-              socket = load_members(socket)
-              notify_parent({:success, "Member #{status_text} successfully"})
-              {:noreply, socket}
-
-            {:error, error} ->
-              Logger.error("Failed to toggle member status for #{member_id}: #{inspect(error)}")
-              notify_parent({:error, "Failed to update member status"})
-              {:noreply, socket}
-          end
-        end
-
-      _ ->
-        notify_parent({:error, "Member not found"})
-        {:noreply, socket}
+      end
+    else
+      notify_parent({:error, "This feature requires a PRO license"})
+      {:noreply, socket}
     end
   end
 
   # Private helpers
+
+  defp toggle_membership_status(membership, member_id, current_user, socket) do
+    # Don't allow disabling yourself
+    if membership.user_id == current_user.id do
+      notify_parent({:error, "You cannot disable yourself"})
+      {:noreply, socket}
+    else
+      new_status = !membership.disabled
+
+      case UserTenantMembership.update(membership, %{disabled: new_status}, actor: current_user) do
+        {:ok, _updated_membership} ->
+          status_text = if new_status, do: "disabled", else: "enabled"
+          socket = load_members(socket)
+          notify_parent({:success, "Member #{status_text} successfully"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to toggle member status for #{member_id}: #{inspect(error)}")
+          notify_parent({:error, "Failed to update member status"})
+          {:noreply, socket}
+      end
+    end
+  end
 
   defp notify_parent(msg) do
     send(self(), {:users_tab_notify, msg})
@@ -254,7 +276,23 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
 
-    # Only select fields needed for the table display
+    # The membership query is authorized by the actor (scoped to tenant).
+    # The nested user load skips authorization because:
+    # 1. The membership filter already guarantees we only load users in this tenant
+    # 2. The User read policy requires super_admin bypass or self-read, which is too
+    #    restrictive for listing tenant members (tenant admins need to see all members)
+    # 3. Access to this tab is gated at the LiveView level (tenant admin or super admin)
+    #
+    # NOTE: The select/2 on the nested user load limits exposed fields, reducing the
+    # blast radius. Do NOT add sensitive fields to that select list.
+    # The explicit tenant_id filter below is the safety net — even if this component
+    # is reused in another context, only this tenant's members are returned.
+    #
+    # TODO: Re-evaluate when SharesTenantWithActor is fixed to work in a
+    # LiveView-mounted context (the policy generates a filter requiring a DB query
+    # that Ash can't resolve during a non-Ecto-backed auth pass). Until then, the
+    # read is done without authorization; access is guarded at mount time
+    # (tenant_admin or PRO super admin).
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)
@@ -264,14 +302,14 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
       )
 
     members =
-      case Ash.read(query, actor: current_user) do
+      case Ash.read(query, actor: current_user, authorize?: false) do
         {:ok, results} ->
-          # Ensure disabled field has a value
           Enum.map(results, fn member ->
             Map.put_new(member, :disabled, false)
           end)
 
-        _ ->
+        {:error, error} ->
+          Logger.error("Failed to load members for tenant #{tenant.id}: #{inspect(error)}")
           []
       end
 

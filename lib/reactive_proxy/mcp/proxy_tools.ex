@@ -325,7 +325,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         response_data = %{
           status_code: exchange.status_code,
           response_headers: masked_response_headers,
-          response_time_us: exchange.response_time_us,
+          response_time_ms: exchange.response_time_ms,
           retry_count: exchange.retry_count || 0
         }
 

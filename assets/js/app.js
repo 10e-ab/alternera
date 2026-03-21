@@ -1318,10 +1318,15 @@ const SortableSteps = {
 
 // Sortable Hook for drag and drop reordering of conditions in advanced search
 const SortableConditions = {
-  mounted() {
+  _initSortable() {
+    // Destroy previous instance if it exists
+    if (this._sortable) {
+      this._sortable.destroy();
+    }
+
     const hook = this;
 
-    this.sortable = new Sortable(this.el, {
+    this._sortable = new Sortable(this.el, {
       group: 'conditions',  // Enable cross-group dragging
       animation: 150,
       delay: 0,
@@ -1362,11 +1367,15 @@ const SortableConditions = {
       }
     });
   },
-
+  mounted() {
+    this._initSortable();
+  },
+  updated() {
+    this._initSortable();
+  },
   destroyed() {
-    if (this.sortable) {
-      this.sortable.destroy();
-      this.sortable = null;
+    if (this._sortable) {
+      this._sortable.destroy();
     }
   }
 };

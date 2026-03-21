@@ -34,7 +34,7 @@ defmodule ReactiveProxy.Contract.TestSnapshotsTest do
       assert snapshot["request_text_body"] == exchange.request_text_body
       assert snapshot["response_text_body"] == exchange.response_text_body
       assert snapshot["status_code"] == exchange.status_code
-      assert snapshot["response_time_us"] == exchange.response_time_us
+      assert snapshot["response_time_ms"] == exchange.response_time_ms
       assert snapshot["client_ip"] == exchange.client_ip
       assert is_binary(snapshot["requested_at"])
     end
@@ -203,7 +203,7 @@ defmodule ReactiveProxy.Contract.TestSnapshotsTest do
         "request_text_body" => ~s({"key": "value"}),
         "response_text_body" => ~s({"result": "ok"}),
         "status_code" => 200,
-        "response_time_us" => 50,
+        "response_time_ms" => 50,
         "client_ip" => "127.0.0.1",
         "requested_at" => "2025-01-01T12:00:00Z"
       }
@@ -248,7 +248,7 @@ defmodule ReactiveProxy.Contract.TestSnapshotsTest do
       request_text_body: ~s({"name": "John"}),
       response_text_body: ~s({"id": 1, "name": "John"}),
       status_code: 201,
-      response_time_us: 145,
+      response_time_ms: 145,
       client_ip: "192.168.1.100",
       requested_at: DateTime.utc_now()
     }

@@ -204,7 +204,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     end
 
     # Super admins can do anything — but not when using a role-limited API key
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:super_admin]}
       authorize_if always()
     end

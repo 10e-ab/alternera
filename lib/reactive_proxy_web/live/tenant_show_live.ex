@@ -41,9 +41,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     current_user = socket.assigns.current_user
     current_uri = build_tenant_uri(tenant_id, params)
 
-    # Check if user is a super admin or tenant admin for this specific tenant
+    # Check if user is a super admin (PRO only) or tenant admin for this specific tenant
     cond do
-      current_user.is_super_admin ->
+      current_user.is_super_admin and
+          ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) ->
         mount_tenant_page(tenant_id, current_user, socket, true, current_uri, params)
 
       tenant_admin_for?(current_user, tenant_id) ->
@@ -594,6 +595,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     {:noreply, notify_warning(socket, message)}
   end
 
+  defp handle_component_notification(socket, {:info, message}) do
+    {:noreply, notify_info(socket, message)}
+  end
+
   defp handle_component_notification(socket, {:tenant_updated, updated_tenant}) do
     {:noreply, assign(socket, :tenant, updated_tenant)}
   end
@@ -627,8 +632,9 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
 
-    # Manual authorization check - only super admins can delete tenants
-    if current_user.is_super_admin do
+    # Only PRO super admins can delete tenants
+    if current_user.is_super_admin and
+         ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
       # Check if tenant has any users
       query =
         UserTenantMembership
@@ -668,7 +674,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
 
-    if current_user.is_super_admin do
+    if current_user.is_super_admin and
+         ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
       toggle_tenant_status(socket, tenant)
     else
       {:noreply, notify_error(socket, "You must be a super admin to perform this action")}

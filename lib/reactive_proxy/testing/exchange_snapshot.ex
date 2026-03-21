@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
       "request_text_body" => truncate_body(exchange.request_text_body),
       "response_text_body" => truncate_body(exchange.response_text_body),
       "status_code" => exchange.status_code,
-      "response_time_us" => exchange.response_time_us,
+      "response_time_ms" => exchange.response_time_ms,
       "client_ip" => exchange.client_ip,
       "requested_at" => format_datetime(exchange.requested_at)
     }
@@ -66,7 +66,7 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
       request_text_body: snapshot["request_text_body"],
       response_text_body: snapshot["response_text_body"],
       status_code: snapshot["status_code"],
-      response_time_us: snapshot["response_time_us"],
+      response_time_ms: snapshot["response_time_ms"],
       client_ip: snapshot["client_ip"],
       requested_at: parse_datetime(snapshot["requested_at"])
     }
@@ -89,7 +89,7 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
       request_text_body: nil,
       response_text_body: nil,
       status_code: nil,
-      response_time_us: nil,
+      response_time_ms: nil,
       client_ip: nil,
       requested_at: nil
     }

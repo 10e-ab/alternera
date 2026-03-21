@@ -94,9 +94,21 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
     end
   end
 
-  defp validate_user_tenant_access(%{is_super_admin: true}, _tenant_id), do: {:ok, :authorized}
+  defp validate_user_tenant_access(%{is_super_admin: true} = actor, tenant_id) do
+    if ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
+      {:ok, :authorized}
+    else
+      # On Free tier, super admin cross-tenant bypass is disabled.
+      # Fall through to normal membership check.
+      validate_user_tenant_membership(actor, tenant_id)
+    end
+  end
 
   defp validate_user_tenant_access(actor, tenant_id) do
+    validate_user_tenant_membership(actor, tenant_id)
+  end
+
+  defp validate_user_tenant_membership(actor, tenant_id) do
     # Check for active membership in the tenant
     # User can read their own memberships per UserTenantMembership policies
     case UserTenantMembership.by_user_and_tenant(actor.id, tenant_id, actor: actor) do

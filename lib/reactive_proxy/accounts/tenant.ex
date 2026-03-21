@@ -273,7 +273,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     # Super admins can do anything
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 

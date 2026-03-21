@@ -22,7 +22,7 @@
     timezone={@timezone}
     resizable={false}
   >
-    <:col :let={api_key} label="Name" class="flex-1 min-w-[160px]">
+    <:col :let={api_key} label="Name" class="flex-1 min-w-[120px]">
       <div>
         <div class="font-medium text-gray-900 dark:text-gray-100">
           {api_key.name || "Unnamed Key"}
@@ -32,9 +32,9 @@
         </div>
       </div>
     </:col>
-    <:col :let={api_key} label="Client ID" class="w-96 hidden lg:block">
+    <:col :let={api_key} label="Client ID" class="w-52 hidden xl:block">
       <div class="flex items-center gap-1">
-        <code class="text-xs font-mono bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded text-gray-900 dark:text-gray-100">
+        <code class="text-xs font-mono bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded text-gray-900 dark:text-gray-100 truncate">
           {api_key.id}
         </code>
         <.copy_button
@@ -44,7 +44,12 @@
         />
       </div>
     </:col>
-    <:col :let={api_key} label="Tenant" class="w-36 hidden md:block">
+    <:col
+      :let={api_key}
+      :if={ReactiveProxy.Licensing.feature_enabled?(:multi_tenant)}
+      label="Tenant"
+      class="w-36 hidden md:block"
+    >
       <%= if api_key.tenant do %>
         <span class="text-sm text-gray-900 dark:text-gray-100">{api_key.tenant.name}</span>
       <% else %>
@@ -71,7 +76,7 @@
         end}
       </.reactive_badge>
     </:col>
-    <:col label="Expires" class="w-44 hidden md:block" type="datetime" field={:expires_at}></:col>
+    <:col label="Expires" class="w-40 hidden lg:block" type="datetime" field={:expires_at}></:col>
     <:col :let={api_key} label="Status" class="w-24">
       <%= cond do %>
         <% api_key.disabled -> %>
@@ -153,6 +158,21 @@
   >
     <:body>
       <%= if @edit_api_key do %>
+        <div class="mb-4">
+          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+            Client ID
+          </label>
+          <div class="mt-1 flex items-center gap-2">
+            <code class="flex-1 block px-3 py-2 text-sm font-mono bg-gray-100 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300 select-all truncate">
+              {@edit_api_key.id}
+            </code>
+            <.copy_button
+              id={"copy-edit-client-id-#{@edit_api_key.id}"}
+              text={@edit_api_key.id}
+              title="Copy Client ID"
+            />
+          </div>
+        </div>
         <form
           phx-submit="update_api_key"
           phx-change="edit_form_change"
@@ -183,33 +203,41 @@
               />
             </div>
 
-            <div>
-              <label
-                for="edit_api_key_tenant"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-              >
-                Tenant
-              </label>
-              <select
-                id="edit_api_key_tenant"
+            <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
+              <div>
+                <label
+                  for="edit_api_key_tenant"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Tenant
+                </label>
+                <select
+                  id="edit_api_key_tenant"
+                  name="edit_api_key[tenant_id]"
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <%= if @current_user.is_super_admin do %>
+                    <option value="" selected={is_nil(@edit_form_selected_tenant_id)}>
+                      — No tenant (Super Admin key) —
+                    </option>
+                  <% end %>
+                  <%= for membership <- @user_memberships do %>
+                    <option
+                      value={membership.tenant_id}
+                      selected={@edit_form_selected_tenant_id == membership.tenant_id}
+                    >
+                      {membership.tenant.name}
+                    </option>
+                  <% end %>
+                </select>
+              </div>
+            <% else %>
+              <input
+                type="hidden"
                 name="edit_api_key[tenant_id]"
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <%= if @current_user.is_super_admin do %>
-                  <option value="" selected={is_nil(@edit_form_selected_tenant_id)}>
-                    — No tenant (Super Admin key) —
-                  </option>
-                <% end %>
-                <%= for membership <- @user_memberships do %>
-                  <option
-                    value={membership.tenant_id}
-                    selected={@edit_form_selected_tenant_id == membership.tenant_id}
-                  >
-                    {membership.tenant.name}
-                  </option>
-                <% end %>
-              </select>
-            </div>
+                value={@current_user.current_tenant_id}
+              />
+            <% end %>
 
             <div>
               <label
@@ -231,8 +259,8 @@
               </select>
             </div>
 
-            <%!-- Default tenant selector: only shown for super admin keys --%>
-            <%= if is_nil(@edit_form_selected_tenant_id) and @current_user.is_super_admin do %>
+            <%!-- Default tenant selector: only shown for super admin keys on PRO --%>
+            <%= if is_nil(@edit_form_selected_tenant_id) and @current_user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
               <div>
                 <label
                   for="edit_api_key_default_tenant"
@@ -408,31 +436,39 @@
               />
             </div>
 
-            <div>
-              <label
-                for="create_api_key_tenant"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-              >
-                Tenant
-              </label>
-              <select
-                id="create_api_key_tenant"
+            <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
+              <div>
+                <label
+                  for="create_api_key_tenant"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  Tenant
+                </label>
+                <select
+                  id="create_api_key_tenant"
+                  name="create_api_key[tenant_id]"
+                  class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <%= if @current_user.is_super_admin do %>
+                    <option value="">— No tenant (Super Admin key) —</option>
+                  <% end %>
+                  <%= for membership <- @user_memberships do %>
+                    <option
+                      value={membership.tenant_id}
+                      selected={@create_form_selected_tenant_id == membership.tenant_id}
+                    >
+                      {membership.tenant.name}
+                    </option>
+                  <% end %>
+                </select>
+              </div>
+            <% else %>
+              <input
+                type="hidden"
                 name="create_api_key[tenant_id]"
-                class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <%= if @current_user.is_super_admin do %>
-                  <option value="">— No tenant (Super Admin key) —</option>
-                <% end %>
-                <%= for membership <- @user_memberships do %>
-                  <option
-                    value={membership.tenant_id}
-                    selected={@create_form_selected_tenant_id == membership.tenant_id}
-                  >
-                    {membership.tenant.name}
-                  </option>
-                <% end %>
-              </select>
-            </div>
+                value={@current_user.current_tenant_id}
+              />
+            <% end %>
 
             <div>
               <label
@@ -454,8 +490,8 @@
               </select>
             </div>
 
-            <%!-- Default tenant selector: only shown when creating a super admin key (no tenant selected) --%>
-            <%= if is_nil(@create_form_selected_tenant_id) and @current_user.is_super_admin do %>
+            <%!-- Default tenant selector: only shown when creating a super admin key on PRO --%>
+            <%= if is_nil(@create_form_selected_tenant_id) and @current_user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
               <div>
                 <label
                   for="create_api_key_default_tenant"

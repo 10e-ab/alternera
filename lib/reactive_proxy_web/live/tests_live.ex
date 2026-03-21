@@ -117,6 +117,10 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:available_versions, [])
       |> assign(:active_version, nil)
       |> assign(:selected_version, nil)
+      |> assign(:current_page, 1)
+      |> assign(:per_page, 20)
+      |> assign(:sort_field, :priority)
+      |> assign(:sort_direction, :asc)
       |> load_compilation_status()
 
     # Don't load tests here - handle_params will be called next and will load
@@ -1129,61 +1133,67 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Test Compilation Event Handlers
 
   def handle_event("compile_mocks", _params, socket) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
+      tenant_id = socket.assigns.tenant_id
+      current_user = socket.assigns.current_user
 
-    # Mark as compiling (button shows progress indicator)
-    socket = assign(socket, :compiling, true)
+      socket = assign(socket, :compiling, true)
+      liveview_pid = self()
 
-    # Run compilation in a Task to avoid blocking the LiveView
-    liveview_pid = self()
+      Task.start(fn ->
+        result = do_compile_tests(tenant_id, :mock, current_user)
+        send(liveview_pid, {:compilation_complete, result})
+      end)
 
-    Task.start(fn ->
-      result = do_compile_tests(tenant_id, :mock, current_user)
-      send(liveview_pid, {:compilation_complete, result})
-    end)
-
-    {:noreply, socket}
+      {:noreply, socket}
+    else
+      {:noreply, notify_error(socket, "Compilation requires a PRO license")}
+    end
   end
 
   def handle_event("compile_spies", _params, socket) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
+      tenant_id = socket.assigns.tenant_id
+      current_user = socket.assigns.current_user
 
-    # Mark as compiling (button shows progress indicator)
-    socket = assign(socket, :compiling, true)
+      socket = assign(socket, :compiling, true)
+      liveview_pid = self()
 
-    # Run compilation in a Task to avoid blocking the LiveView
-    liveview_pid = self()
+      Task.start(fn ->
+        result = do_compile_tests(tenant_id, :spy, current_user)
+        send(liveview_pid, {:compilation_complete, result})
+      end)
 
-    Task.start(fn ->
-      result = do_compile_tests(tenant_id, :spy, current_user)
-      send(liveview_pid, {:compilation_complete, result})
-    end)
-
-    {:noreply, socket}
+      {:noreply, socket}
+    else
+      {:noreply, notify_error(socket, "Compilation requires a PRO license")}
+    end
   end
 
   def handle_event("toggle_compiled_enabled", _params, socket) do
-    tenant_id = socket.assigns.tenant_id
-    current_status = socket.assigns.compilation_status
-    current_enabled = (current_status && current_status.compiled_enabled) || false
-    new_enabled = !current_enabled
+    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
+      tenant_id = socket.assigns.tenant_id
+      current_status = socket.assigns.compilation_status
+      current_enabled = (current_status && current_status.compiled_enabled) || false
+      new_enabled = !current_enabled
 
-    case TestsStorage.set_compiled_enabled(tenant_id, new_enabled) do
-      {:ok, status} ->
-        socket =
-          socket
-          |> assign(:compilation_status, status)
-          |> notify_success(
-            if(new_enabled, do: "Compiled tests enabled", else: "Compiled tests disabled")
-          )
+      case TestsStorage.set_compiled_enabled(tenant_id, new_enabled) do
+        {:ok, status} ->
+          socket =
+            socket
+            |> assign(:compilation_status, status)
+            |> notify_success(
+              if(new_enabled, do: "Compiled tests enabled", else: "Compiled tests disabled")
+            )
 
-        {:noreply, socket}
+          {:noreply, socket}
 
-      {:error, error} ->
-        Logger.error("Failed to toggle compiled_enabled: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to toggle compilation")}
+        {:error, error} ->
+          Logger.error("Failed to toggle compiled_enabled: #{inspect(error)}")
+          {:noreply, notify_error(socket, "Failed to toggle compilation")}
+      end
+    else
+      {:noreply, notify_error(socket, "Compilation requires a PRO license")}
     end
   end
 

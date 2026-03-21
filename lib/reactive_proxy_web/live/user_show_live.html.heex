@@ -7,14 +7,16 @@
 >
   <%!-- Header --%>
   <div class="mb-4">
-    <nav class="mb-2">
-      <.link
-        navigate={"/admin#{@query_string}"}
-        class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
-      >
-        ← Back to Admin
-      </.link>
-    </nav>
+    <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
+      <nav class="mb-2">
+        <.link
+          navigate={"/admin#{@query_string}"}
+          class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
+        >
+          ← Back to Admin
+        </.link>
+      </nav>
+    <% end %>
 
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div class="min-w-0">

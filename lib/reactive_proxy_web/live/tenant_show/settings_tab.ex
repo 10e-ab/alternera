@@ -98,15 +98,19 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   @impl true
   def handle_event("edit_section", %{"section" => section}, socket) do
-    form_data = build_section_form_data(section, socket.assigns.tenant, socket.assigns.defaults)
+    if pro_only_section?(section) and not section_feature_enabled?(section) do
+      {:noreply, socket}
+    else
+      form_data = build_section_form_data(section, socket.assigns.tenant, socket.assigns.defaults)
 
-    socket =
-      socket
-      |> assign(:editing_section, section)
-      |> assign(:form_data, form_data)
-      |> assign(:error, nil)
+      socket =
+        socket
+        |> assign(:editing_section, section)
+        |> assign(:form_data, form_data)
+        |> assign(:error, nil)
 
-    {:noreply, socket}
+      {:noreply, socket}
+    end
   end
 
   def handle_event("cancel_edit", _params, socket) do
@@ -129,6 +133,14 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     current_user = socket.assigns.current_user
     section = socket.assigns.editing_section
 
+    if pro_only_section?(section) and not section_feature_enabled?(section) do
+      {:noreply, assign(socket, :error, "This feature requires a PRO license")}
+    else
+      save_section(socket, tenant, current_user, section, form_params)
+    end
+  end
+
+  defp save_section(socket, tenant, current_user, section, form_params) do
     update_params = build_section_update_params(section, form_params)
 
     case Tenant.update(tenant, update_params, actor: current_user) do
@@ -322,17 +334,25 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp build_section_update_params("proxy", params) do
-    %{
+    base = %{
       recording_mode: safe_to_existing_atom(params["recording_mode"]),
       ignored_hosts: parse_list_field(params["ignored_hosts"]),
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
       allowed_inbound_protocols: parse_atom_list_field(params["allowed_inbound_protocols"]),
       allowed_outbound_protocols: parse_atom_list_field(params["allowed_outbound_protocols"]),
-      protocol_bridging: safe_to_existing_atom(params["protocol_bridging"]),
-      allowed_protocol_bridges: parse_atom_list_field(params["allowed_protocol_bridges"]),
       retry_policy: safe_to_existing_atom(params["retry_policy"]),
       enable_response_decompression: params["enable_response_decompression"] == "true"
     }
+
+    # Protocol bridging is a PRO feature — strip from params on Free tier
+    if ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging) do
+      Map.merge(base, %{
+        protocol_bridging: safe_to_existing_atom(params["protocol_bridging"]),
+        allowed_protocol_bridges: parse_atom_list_field(params["allowed_protocol_bridges"])
+      })
+    else
+      base
+    end
   end
 
   defp build_section_update_params("file_storage", params) do
@@ -556,4 +576,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp format_changeset_errors(_), do: "Unknown error"
 
   defp format_bytes(bytes), do: FormatHelpers.format_bytes(bytes)
+
+  defp pro_only_section?(section) when section in ~w(rate_limits), do: true
+  defp pro_only_section?(_), do: false
+
+  defp section_feature_enabled?("rate_limits"),
+    do: ReactiveProxy.Licensing.feature_enabled?(:rate_limiting)
+
+  defp section_feature_enabled?(_), do: true
 end

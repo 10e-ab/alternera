@@ -358,14 +358,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         :let={exchange}
         label="Time"
         class="hidden sm:block w-[6.5rem]"
-        field={:response_time_us}
+        field={:response_time_ms}
         sortable
       >
-        <span :if={Map.has_key?(exchange, :response_time_us) && exchange.response_time_us}>
-          {format_duration(exchange.response_time_us)}
+        <span :if={Map.has_key?(exchange, :response_time_ms) && exchange.response_time_ms}>
+          {format_duration(exchange.response_time_ms)}
         </span>
         <span
-          :if={!Map.has_key?(exchange, :response_time_us) && !exchange.status_code}
+          :if={!Map.has_key?(exchange, :response_time_ms) && !exchange.status_code}
           id={"pending-timer-#{exchange.id}"}
           phx-hook="PendingTimer"
           data-requested-at={exchange.requested_at && DateTime.to_iso8601(exchange.requested_at)}
@@ -373,7 +373,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         >
           ~0s
         </span>
-        <span :if={!Map.get(exchange, :response_time_us) && exchange.status_code}>
+        <span :if={!Map.get(exchange, :response_time_ms) && exchange.status_code}>
           -
         </span>
       </:col>
@@ -506,7 +506,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </.details_field>
 
           <.details_field
-            label={"Requested At (#{timezone_abbrev(@timezone)})"}
+            label="Requested At"
             value={format_timestamp(@request.requested_at, @timezone)}
             monospace
           />
@@ -732,46 +732,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </.details_field>
 
             <.details_field
-              label={"Responded At (#{timezone_abbrev(@timezone)})"}
+              label="Responded At"
               value={format_timestamp(@response.responded_at, @timezone)}
               monospace
             />
 
             <.details_field
               label="Response Time"
-              value={format_response_time(@response.response_time_us)}
+              value={format_response_time(@response.response_time_ms)}
             />
-
-            <.details_field
-              :if={
-                @response &&
-                  Map.has_key?(@response, :outbound_time_us) &&
-                  @response.outbound_time_us
-              }
-              label="Outbound Time"
-              value={format_response_time(@response.outbound_time_us)}
-            />
-
-            <div :if={
-              @response &&
-                Map.has_key?(@response, :proxy_overhead_us) &&
-                @response.proxy_overhead_us
-            }>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Proxy Overhead:
-                <span
-                  class="inline-flex align-text-bottom ml-0.5 cursor-help"
-                  title="Proxy processing time: response_time minus outbound_time. Includes auth, routing, test matching, response processing. Excludes async recording and network time."
-                >
-                  <.icon name="hero-information-circle" class="w-4 h-4 text-gray-400" />
-                </span>
-              </span>
-              <div class="mt-1">
-                <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {format_overhead_us(@response.proxy_overhead_us)}
-                </p>
-              </div>
-            </div>
 
             <.details_field
               :if={
@@ -934,57 +903,32 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_query_params_for_copy(_), do: ""
 
-  defp timezone_abbrev("UTC"), do: "UTC"
-
-  defp timezone_abbrev(timezone) do
-    case DateTime.now(timezone) do
-      {:ok, dt} -> Calendar.strftime(dt, "%Z")
-      {:error, _} -> timezone
-    end
-  end
-
   defp format_timestamp(nil, _timezone), do: "-"
 
   defp format_timestamp(timestamp, timezone) do
     case DateTime.shift_zone(timestamp, timezone) do
       {:ok, shifted} ->
-        format_timestamp_with_usec(shifted)
+        Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
 
       {:error, _} ->
-        format_timestamp_with_usec(timestamp)
+        Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
     end
-  end
-
-  defp format_timestamp_with_usec(%DateTime{microsecond: {usec, _}} = dt) when usec > 0 do
-    Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S") <>
-      ".#{String.pad_leading(Integer.to_string(usec), 6, "0")}"
-  end
-
-  defp format_timestamp_with_usec(dt) do
-    Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
   end
 
   defp format_duration(nil), do: "-"
 
-  defp format_duration(us) when is_number(us) do
+  defp format_duration(ms) when is_number(ms) do
     cond do
-      us < 1000 -> "#{round(us)}µs"
-      us < 1_000_000 -> "#{Float.round(us / 1000, 1)}ms"
-      us < 60_000_000 -> "#{Float.round(us / 1_000_000, 1)}s"
-      true -> "#{Float.round(us / 60_000_000, 1)}m"
+      ms < 1000 -> "#{round(ms)}ms"
+      ms < 60_000 -> "#{Float.round(ms / 1000, 1)}s"
+      true -> "#{Float.round(ms / 60_000, 1)}m"
     end
   end
 
   defp format_duration(_), do: "-"
 
   defp format_response_time(nil), do: ""
-  defp format_response_time(us) when us < 1000, do: "#{us}µs"
-  defp format_response_time(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
-  defp format_response_time(us), do: "#{Float.round(us / 1_000_000, 2)}s"
-
-  defp format_overhead_us(nil), do: ""
-  defp format_overhead_us(us) when us < 1000, do: "#{us}µs"
-  defp format_overhead_us(us), do: "#{Float.round(us / 1000, 1)}ms"
+  defp format_response_time(ms), do: "#{ms}ms"
 
   defp format_evaluation_time(nil), do: "-"
 
@@ -1165,9 +1109,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     %{
       id: ex.id,
       status_code: ex.status_code,
-      response_time_us: ex.response_time_us,
-      outbound_time_us: Map.get(ex, :outbound_time_us),
-      proxy_overhead_us: Map.get(ex, :proxy_overhead_us),
+      response_time_ms: ex.response_time_ms,
       responded_at: ex.responded_at,
       headers: ex.response_headers || %{},
       body_size: ex.response_body_size || 0,
@@ -1200,9 +1142,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       %{
         id: Map.get(ex, :id),
         status_code: Map.get(ex, :status_code),
-        response_time_us: Map.get(ex, :response_time_us),
-        outbound_time_us: Map.get(ex, :outbound_time_us),
-        proxy_overhead_us: Map.get(ex, :proxy_overhead_us),
+        response_time_ms: Map.get(ex, :response_time_ms),
         responded_at: Map.get(ex, :responded_at),
         headers: Map.get(ex, :response_headers, %{}),
         body_size: Map.get(ex, :response_body_size, 0),

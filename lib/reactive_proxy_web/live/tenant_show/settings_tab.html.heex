@@ -694,7 +694,7 @@
               </p>
             </div>
 
-            <div>
+            <div :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Protocol Bridging
               </label>
@@ -1041,7 +1041,10 @@
               <% end %>
             </div>
           </:item>
-          <:item label="Protocol Bridging">
+          <:item
+            :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}
+            label="Protocol Bridging"
+          >
             <%= case @tenant.protocol_bridging || :any do %>
               <% :any -> %>
                 <.reactive_badge color="green" variant="small">
@@ -1252,8 +1255,12 @@
     </div>
   </div>
 
-  <%!-- Rate Limiting Settings --%>
-  <div data-palette-section="Rate Limiting" class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <%!-- Rate Limiting Settings (PRO) --%>
+  <div
+    :if={ReactiveProxy.Licensing.feature_enabled?(:rate_limiting)}
+    data-palette-section="Rate Limiting"
+    class="bg-white dark:bg-gray-800 shadow rounded-lg"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>

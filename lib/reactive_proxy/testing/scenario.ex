@@ -138,7 +138,7 @@ defmodule ReactiveProxy.Testing.Scenario do
       authorize_if always()
     end
 
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 

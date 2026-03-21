@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
     |> Map.put_new(:failure_reason, nil)
     |> Map.put_new(:matching_duration_ms, nil)
     |> Map.put_new(:execution_duration_ms, nil)
-    |> Map.put_new(:response_time_us, nil)
+    |> Map.put_new(:response_time_ms, nil)
     |> Map.put_new(:request_snapshot, %{})
     |> Map.put_new(:response_snapshot, %{})
     |> Map.put_new(:variables_used, %{})

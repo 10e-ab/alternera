@@ -257,11 +257,11 @@ defmodule ReactiveProxy.Search.QueryBuilderTest do
       assert %Ash.Query{} = query
     end
 
-    test "builds query with response_time_us greater than" do
+    test "builds query with response_time_ms greater than" do
       query_structure = %{
         "combinator" => "and",
         "conditions" => [
-          %{"field" => "response_time_us", "operator" => "gt", "value" => "1000"}
+          %{"field" => "response_time_ms", "operator" => "gt", "value" => "1000"}
         ]
       }
 

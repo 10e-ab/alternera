@@ -2,6 +2,8 @@ import Config
 
 config :reactive_proxy,
   token_signing_secret: "5mMEiUTkroU3kTSCk01pTfQ7YLRdXIoR",
+  # Enable PRO features in test so super admin bypasses work
+  pro: true,
   # Enable test mode for testing features
   test_mode_enabled: true,
   # Enable dev routes in test so we can verify they require authentication

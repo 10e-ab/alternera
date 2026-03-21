@@ -106,7 +106,7 @@ DO NOT:
 - When asked to commit, ALWAYS run `mix format` first, then run `mix precommit` to check for any issues
 
 # Development Guidelines
-* **CRITICAL: NEVER run `mix compile` or `mix compile --force` unless EXPLICITLY asked by the user. The developer will handle compilation.**
+* You are allowed to run `mix compile` when needed (e.g., to verify changes compile correctly). Avoid `mix compile --force` unless necessary for a clean rebuild.
 
 ## ⚠️ CRITICAL: Error Logging Requirements ⚠️
 

@@ -148,6 +148,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   @impl true
   def update(%{refresh: true}, socket) do
+    # Handle refresh request when tab becomes visible again
+    # Reload pool and timeline data
     socket =
       socket
       |> load_pool_data()
@@ -166,20 +168,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def update(%{timeline_zoom: %{"from" => from_iso, "to" => to_iso}}, socket) do
     # Forwarded from parent LiveView (JS hooks pushEvent to parent, not component)
     socket = handle_timeline_zoom(socket, from_iso, to_iso)
-    {:ok, socket}
-  end
-
-  def update(%{set_time_range: time_range}, socket) when is_integer(time_range) do
-    socket =
-      socket
-      |> assign(:time_range, time_range)
-      |> assign(:custom_range, false)
-      |> assign(:time_range_minutes, time_range)
-      |> assign(:filter_errors, %{})
-      |> assign(:timeline_cache, %{})
-      |> load_pool_data()
-      |> load_timeline_data()
-
     {:ok, socket}
   end
 
@@ -214,20 +202,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     socket =
       socket
       |> assign(:id, assigns.id)
-      |> then(fn s ->
-        # Only assign these on initial mount (when passed from parent).
-        # send_update calls (e.g. set_time_range) won't include them.
-        if Map.has_key?(assigns, :tenant_id) do
-          s
-          |> assign(:tenant_id, assigns.tenant_id)
-          |> assign(:current_user, assigns.current_user)
-          |> assign(:timezone, assigns[:timezone] || "UTC")
-          |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
-          |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
-        else
-          s
-        end
-      end)
+      |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
+      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       |> maybe_initialize(assigns)
 
     {:ok, socket}
@@ -497,61 +476,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     notify_parent({:url_params_changed, %{"metric_timeline_graph" => graph_type}})
 
     {:noreply, socket}
-  end
-
-  @impl true
-  def handle_async(:load_timeline, {:ok, {:ok, result}}, socket) do
-    %{graph_type: graph_type, buckets: buckets, from: from, to: to} = result
-    total_count = length(buckets)
-
-    socket =
-      socket
-      |> push_event("timeline:init", %{
-        graph_type: graph_type,
-        resolution: "minutes",
-        bucket_duration_seconds: 60,
-        from: DateTime.to_iso8601(from),
-        to: DateTime.to_iso8601(to),
-        theme: "light"
-      })
-      |> push_event("timeline:data", %{
-        graph_type: graph_type,
-        buckets: buckets,
-        mode: "replace",
-        has_more: false,
-        total_count: total_count
-      })
-      |> assign(:timeline_loading, false)
-      |> assign(:timeline_has_data, buckets != [])
-      |> assign(:timeline_resolution, :minutes)
-      |> assign(:timeline_bucket_duration, 60)
-      |> assign(:timeline_total_count, total_count)
-      |> cache_timeline_data(graph_type, %{
-        buckets: buckets,
-        from: from,
-        to: to,
-        total_count: total_count
-      })
-
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_async(:load_timeline, {:ok, {:error, reason}}, socket) do
-    Logger.error("Failed to load metric snapshots: #{inspect(reason)}")
-
-    socket =
-      socket
-      |> assign(:timeline_loading, false)
-      |> push_event("timeline:error", %{message: "Failed to load timeline data"})
-
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_async(:load_timeline, {:exit, reason}, socket) do
-    Logger.error("Timeline load task crashed: #{inspect(reason)}")
-    {:noreply, assign(socket, :timeline_loading, false)}
   end
 
   defp validate_atom(value, allowlist) do
@@ -1011,20 +935,51 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
     if tenant_id && connected?(socket) do
       graph_type = socket.assigns.timeline_graph
+
       {from, to} = get_timeline_date_range(socket)
 
-      socket
-      |> assign(:timeline_loading, true)
-      |> start_async(:load_timeline, fn ->
-        case load_metric_snapshots(tenant_id, from, to) do
-          {:ok, snapshots} ->
-            buckets = format_snapshots_as_buckets(graph_type, snapshots)
-            {:ok, %{graph_type: graph_type, buckets: buckets, from: from, to: to}}
+      # Load snapshots from database
+      case load_metric_snapshots(tenant_id, from, to) do
+        {:ok, snapshots} ->
+          buckets = format_snapshots_as_buckets(graph_type, snapshots)
+          total_count = length(snapshots)
 
-          {:error, reason} ->
-            {:error, reason}
-        end
-      end)
+          # Push data to chart
+          socket
+          |> push_event("timeline:init", %{
+            graph_type: graph_type,
+            resolution: "minutes",
+            bucket_duration_seconds: 60,
+            from: DateTime.to_iso8601(from),
+            to: DateTime.to_iso8601(to),
+            theme: "light"
+          })
+          |> push_event("timeline:data", %{
+            graph_type: graph_type,
+            buckets: buckets,
+            mode: "replace",
+            has_more: false,
+            total_count: total_count
+          })
+          |> assign(:timeline_loading, false)
+          |> assign(:timeline_has_data, buckets != [])
+          |> assign(:timeline_resolution, :minutes)
+          |> assign(:timeline_bucket_duration, 60)
+          |> assign(:timeline_total_count, total_count)
+          |> cache_timeline_data(graph_type, %{
+            buckets: buckets,
+            from: from,
+            to: to,
+            total_count: total_count
+          })
+
+        {:error, reason} ->
+          Logger.error("Failed to load metric snapshots: #{inspect(reason)}")
+
+          socket
+          |> assign(:timeline_loading, false)
+          |> push_event("timeline:error", %{message: "Failed to load timeline data"})
+      end
     else
       socket
     end

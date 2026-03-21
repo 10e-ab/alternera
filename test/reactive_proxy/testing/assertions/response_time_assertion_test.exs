@@ -5,31 +5,30 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseTimeAssertionTest do
 
   describe "evaluate/3 with less_than operator" do
     test "passes when response time is under limit" do
-      # Config value is in ms, response_time_us is in µs
       config = %{"operator" => "less_than", "value" => 500}
-      response = %{response_time_us: 250_000}
+      response = %{response_time_ms: 250}
 
       assert {:ok, result} = ResponseTimeAssertion.evaluate(config, %{}, response)
-      assert result.actual == 250_000
+      assert result.actual == 250
       assert result.expected == "< 500ms"
       assert result.passed == true
     end
 
     test "fails when response time equals limit" do
       config = %{"operator" => "less_than", "value" => 500}
-      response = %{response_time_us: 500_000}
+      response = %{response_time_ms: 500}
 
       assert {:error, reason} = ResponseTimeAssertion.evaluate(config, %{}, response)
-      assert reason =~ "500"
+      assert reason =~ "500ms"
       assert reason =~ "exceeds"
     end
 
     test "fails when response time exceeds limit" do
       config = %{"operator" => "less_than", "value" => 100}
-      response = %{response_time_us: 250_000}
+      response = %{response_time_ms: 250}
 
       assert {:error, reason} = ResponseTimeAssertion.evaluate(config, %{}, response)
-      assert reason =~ "250"
+      assert reason =~ "250ms"
       assert reason =~ "exceeds"
       assert reason =~ "100ms"
     end
@@ -38,28 +37,28 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseTimeAssertionTest do
   describe "evaluate/3 with less_than_or_equal operator" do
     test "passes when response time is under limit" do
       config = %{"operator" => "less_than_or_equal", "value" => 500}
-      response = %{response_time_us: 250_000}
+      response = %{response_time_ms: 250}
 
       assert {:ok, result} = ResponseTimeAssertion.evaluate(config, %{}, response)
-      assert result.actual == 250_000
+      assert result.actual == 250
       assert result.expected == "<= 500ms"
     end
 
     test "passes when response time equals limit" do
       config = %{"operator" => "less_than_or_equal", "value" => 500}
-      response = %{response_time_us: 500_000}
+      response = %{response_time_ms: 500}
 
       assert {:ok, result} = ResponseTimeAssertion.evaluate(config, %{}, response)
-      assert result.actual == 500_000
+      assert result.actual == 500
       assert result.expected == "<= 500ms"
     end
 
     test "fails when response time exceeds limit" do
       config = %{"operator" => "less_than_or_equal", "value" => 100}
-      response = %{response_time_us: 250_000}
+      response = %{response_time_ms: 250}
 
       assert {:error, reason} = ResponseTimeAssertion.evaluate(config, %{}, response)
-      assert reason =~ "250"
+      assert reason =~ "250ms"
     end
   end
 
@@ -74,7 +73,7 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseTimeAssertionTest do
 
     test "fails when response time is nil" do
       config = %{"operator" => "less_than", "value" => 500}
-      response = %{response_time_us: nil}
+      response = %{response_time_ms: nil}
 
       assert {:error, reason} = ResponseTimeAssertion.evaluate(config, %{}, response)
       assert reason =~ "Response time not available"
@@ -82,7 +81,7 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseTimeAssertionTest do
 
     test "fails with unknown operator" do
       config = %{"operator" => "equals", "value" => 500}
-      response = %{response_time_us: 500}
+      response = %{response_time_ms: 500}
 
       assert {:error, reason} = ResponseTimeAssertion.evaluate(config, %{}, response)
       assert reason =~ "Unknown operator"

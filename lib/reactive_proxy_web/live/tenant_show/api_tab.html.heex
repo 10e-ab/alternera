@@ -37,7 +37,12 @@
         />
       </div>
     </:col>
-    <:col :let={api_key} label="Tenant" class="w-36 hidden md:block">
+    <:col
+      :let={api_key}
+      :if={ReactiveProxy.Licensing.feature_enabled?(:multi_tenant)}
+      label="Tenant"
+      class="w-36 hidden md:block"
+    >
       <%= if api_key.tenant do %>
         <span class="text-sm text-gray-900 dark:text-gray-100">{api_key.tenant.name}</span>
       <% else %>

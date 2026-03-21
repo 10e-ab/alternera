@@ -80,7 +80,7 @@ defmodule ReactiveProxy.Integration.RateLimiting.PassthroughStatsDisplayIntegrat
       PassthroughStatsCollector.record_passthrough_request(tenant.id, %{
         type: :http_passthrough,
         host: "normal-host.example.com",
-        response_time_us: 150,
+        response_time_ms: 150,
         status_code: 200,
         request_count: 1
       })

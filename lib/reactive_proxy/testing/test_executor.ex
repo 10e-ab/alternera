@@ -346,8 +346,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   - `test` - The test resource with assertion configuration
   - `request` - The request data map
-  - `response` - The response data map (including status, headers, body, response_time_us)
-  - `response_time_us` - The time taken to receive the response
+  - `response` - The response data map (including status, headers, body, response_time_ms)
+  - `response_time_ms` - The time taken to receive the response
   - `tenant_id` - The tenant ID for multi-tenancy
 
   ## Returns
@@ -359,13 +359,13 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   The caller should handle recording the execution asynchronously to avoid blocking the response.
   """
-  def evaluate_assertions_post_response(test, request, response, response_time_us, tenant_id) do
+  def evaluate_assertions_post_response(test, request, response, response_time_ms, tenant_id) do
     start_time = System.monotonic_time(:millisecond)
 
     Logger.debug("[TestExecutor] Evaluating assertions for test: #{test.name || test.id}")
 
     # Add response time to response data for ResponseTimeAssertion
-    response_with_time = Map.put(response, :response_time_us, response_time_us)
+    response_with_time = Map.put(response, :response_time_ms, response_time_ms)
 
     # Add body fields for ResponseBodyAssertion
     # The response from the proxy has a :body field, but ResponseBodyAssertion
@@ -991,8 +991,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       headers: normalize_response_headers(headers),
       body: truncate_body_for_snapshot(body),
       body_truncated: is_binary(body) && byte_size(body) > 10_000,
-      response_time_us:
-        Map.get(response, :response_time_us) || Map.get(response, "response_time_us"),
+      response_time_ms:
+        Map.get(response, :response_time_ms) || Map.get(response, "response_time_ms"),
       timestamp: DateTime.utc_now()
     }
   end

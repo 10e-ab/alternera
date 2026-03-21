@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Testing.Assertions.Assertion do
   @typedoc "Request data including method, headers, body, etc."
   @type request :: map()
 
-  @typedoc "Response data including status, headers, body, response_time_us, etc."
+  @typedoc "Response data including status, headers, body, response_time_ms, etc."
   @type response :: map() | nil
 
   @typedoc "Evaluation result with success details or error message"
@@ -60,11 +60,11 @@ defmodule ReactiveProxy.Testing.Assertions.Assertion do
   ## Examples
 
       # Response time assertion passes
-      iex> evaluate(%{"operator" => "less_than", "value" => 500}, %{}, %{response_time_us: 250})
+      iex> evaluate(%{"operator" => "less_than", "value" => 500}, %{}, %{response_time_ms: 250})
       {:ok, %{actual: 250, expected: "< 500ms", passed: true}}
 
       # Response time assertion fails
-      iex> evaluate(%{"operator" => "less_than", "value" => 100}, %{}, %{response_time_us: 250})
+      iex> evaluate(%{"operator" => "less_than", "value" => 100}, %{}, %{response_time_ms: 250})
       {:error, "Response time 250ms exceeds limit 100ms"}
   """
   @callback evaluate(config :: assertion_config, request :: request, response :: response) ::

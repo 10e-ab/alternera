@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "phoenix",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": ["-c", "PORT=4009 REACTIVE_PROXY_PORT=8889 mix phx.server"],
+      "port": 4009
+    }
+  ]
+}

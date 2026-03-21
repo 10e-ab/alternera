@@ -25,7 +25,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
         method: "GET",
         url: "https://example.com/api/test",
         status_code: 200,
-        response_time_us: 50,
+        response_time_ms: 50,
         protocol_version: "HTTP/2",
         client_protocol: "HTTP/1.1",
         request_headers: %{"content-type" => "application/json"},
@@ -134,24 +134,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
   end
 
   describe "response_time filter" do
-    test "matches when response_time_us is within range" do
-      # Filter values are in ms, response_time_us is in µs
-      assert passes?(make_exchange(%{response_time_us: 100_000}), %{
+    test "matches when response_time_ms is within range" do
+      assert passes?(make_exchange(%{response_time_ms: 100}), %{
                "response_time_min" => "50",
                "response_time_max" => "200"
              })
     end
 
-    test "rejects when response_time_us is below min" do
-      refute passes?(make_exchange(%{response_time_us: 10_000}), %{"response_time_min" => "50"})
+    test "rejects when response_time_ms is below min" do
+      refute passes?(make_exchange(%{response_time_ms: 10}), %{"response_time_min" => "50"})
     end
 
-    test "rejects when response_time_us is above max" do
-      refute passes?(make_exchange(%{response_time_us: 300_000}), %{"response_time_max" => "200"})
+    test "rejects when response_time_ms is above max" do
+      refute passes?(make_exchange(%{response_time_ms: 300}), %{"response_time_max" => "200"})
     end
 
-    test "passes when response_time_us is nil (pending request)" do
-      assert passes?(make_exchange(%{response_time_us: nil}), %{"response_time_min" => "50"})
+    test "passes when response_time_ms is nil (pending request)" do
+      assert passes?(make_exchange(%{response_time_ms: nil}), %{"response_time_min" => "50"})
     end
   end
 
@@ -322,7 +321,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
           method: "POST",
           url: "https://api.example.com/users",
           status_code: 201,
-          response_time_us: 150,
+          response_time_ms: 150,
           protocol_version: "HTTP/2",
           request_body_preview: ~s({"name": "alice"}),
           request_body_size: 2048
@@ -344,7 +343,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
           method: "POST",
           url: "https://api.example.com/users",
           status_code: 201,
-          response_time_us: 150
+          response_time_ms: 150
         })
 
       # Method doesn't match

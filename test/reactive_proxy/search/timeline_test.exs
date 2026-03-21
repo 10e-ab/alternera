@@ -282,7 +282,7 @@ defmodule ReactiveProxy.Search.TimelineTest do
       status_code: Map.get(attrs, :status_code, 200),
       requested_at: requested_at,
       responded_at: DateTime.add(requested_at, 100, :millisecond),
-      response_time_us: 100,
+      response_time_ms: 100,
       client_ip: "127.0.0.1"
     }
 

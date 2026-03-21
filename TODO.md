@@ -1,7 +1,10 @@
 # TODO List
 - [ ] The proxy overhead seams to high for my local tenant
-- [ ] Add support for partition by day and by month
+- [-] Add support for partition by day and by month
+  - [ ] Test day partitioning
+  - [ ] Test month partitioning
 - [ ] Remove Experimental notice for http2
+- [ ] Create a PRO and Free version
 
 ## UI/Frontend
 - [ ] Manually test body transformers

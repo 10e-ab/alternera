@@ -10,7 +10,7 @@
   <div phx-hook="PageVisibility" id="page-visibility"></div>
   <%!-- Header --%>
   <div class="mb-4">
-    <%= if @is_super_admin do %>
+    <%= if @is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
       <nav class="mb-2">
         <.link
           navigate={"/admin#{@query_string}"}
@@ -124,7 +124,11 @@
     >
       <:tab id="settings" label="Configuration" />
       <:tab id="api" label="API & Integration" />
-      <:tab id="users" label="Organization Users" />
+      <:tab
+        :if={ReactiveProxy.Licensing.feature_enabled?(:multi_tenant)}
+        id="users"
+        label="Organization Users"
+      />
       <:tab id="proxy" label="Proxy Users" />
       <:tab id="certificates" label="Certificates" />
       <:tab id="ssl_verification" label="SSL Verification" />
@@ -152,13 +156,15 @@
         timezone={@timezone}
       />
     <% "users" -> %>
-      <.live_component
-        module={UsersTab}
-        id="users-tab"
-        tenant={@tenant}
-        current_user={@current_user}
-        timezone={@timezone}
-      />
+      <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
+        <.live_component
+          module={UsersTab}
+          id="users-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+          timezone={@timezone}
+        />
+      <% end %>
     <% "proxy" -> %>
       <.live_component
         module={ProxyUsersTab}

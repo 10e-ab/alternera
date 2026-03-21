@@ -302,7 +302,7 @@ defmodule ReactiveProxy.Accounts.User do
     end
 
     # Super admins can do anything with users
-    bypass actor_attribute_equals(:is_super_admin, true) do
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 
@@ -311,9 +311,10 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if always()
     end
 
-    # Allow users to read themselves
+    # Allow users to read themselves or users who share a tenant with them
     policy action_type(:read) do
       authorize_if expr(id == ^actor(:id))
+      authorize_if ReactiveProxy.Policies.SharesTenantWithActor
     end
 
     # Allow users to update their own preferences (actor must be the same user)

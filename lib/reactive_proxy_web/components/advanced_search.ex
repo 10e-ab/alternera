@@ -317,7 +317,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       class={[
         "condition-row flex flex-wrap items-center gap-2 p-3 rounded-md border transition-colors cursor-grab active:cursor-grabbing",
         @enabled &&
-          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600",
+          "bg-gray-50 dark:bg-gray-800 border-gray-300 dark:border-gray-700 hover:border-gray-400 dark:hover:border-gray-600",
         !@enabled && "bg-gray-100 dark:bg-gray-900 border-gray-300 dark:border-gray-800 opacity-60"
       ]}
       data-condition-index={@index}
@@ -368,7 +368,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         <select
           name="field"
           size="1"
-          class="w-full h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
           <option
             :for={{field_key, field_info} <- QueryBuilder.supported_fields()}
@@ -393,7 +393,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           <select
             name="operator"
             size="1"
-            class="w-full h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             title={"Available operators: #{inspect(@available_operators)}"}
           >
             <option
@@ -424,7 +424,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               name="key"
               value={if is_map(@value), do: Map.get(@value, "key", ""), else: ""}
               placeholder="Key (optional)"
-              class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
             <span class="flex-shrink-0 text-gray-500 dark:text-gray-400">=</span>
             <input
@@ -432,7 +432,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               name="value_field"
               value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
               placeholder="Value (optional)"
-              class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="flex-1 min-w-[100px] max-w-[150px] h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
           </div>
         </form>
@@ -451,7 +451,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               <select
                 name="value[]"
                 multiple
-                class="w-full rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+                class="w-full rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
                 size="3"
               >
                 <option
@@ -476,7 +476,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               <select
                 name="value"
                 size="1"
-                class="w-full h-9 px-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+                class="w-full h-9 px-1 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
               >
                 <option value="">Select...</option>
                 <option :for={val <- @enum_values} value={val} selected={val == @value}>
@@ -500,7 +500,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
               name="value"
               value={if is_map(@value), do: Map.get(@value, "value", ""), else: @value}
               placeholder={get_placeholder(@field_type, @operator)}
-              class="w-full h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="w-full h-9 px-2 rounded-md border-gray-400 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
           </form>
         <% end %>

@@ -71,7 +71,8 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
       can_delete =
         if is_nil(api_key.tenant_id) and api_key.role == :super_admin do
           # Super admin keys can only be deleted by super admins
-          current_user.is_super_admin == true
+          current_user.is_super_admin == true and
+            ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)
         else
           # Tenant-scoped keys can be deleted by any tenant admin (policy enforced by Ash)
           true
@@ -105,7 +106,8 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
     can_edit =
       api_key &&
         (!is_nil(api_key.tenant_id) ||
-           (is_nil(api_key.tenant_id) && current_user.is_super_admin))
+           (is_nil(api_key.tenant_id) && current_user.is_super_admin &&
+              ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)))
 
     if can_edit do
       socket =
@@ -317,7 +319,8 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
     # Super admin keys are only visible to super admins — non-super-admins always get []
     # due to Ash policies, so skip the query entirely for them.
     super_admin_keys =
-      if current_user.is_super_admin do
+      if current_user.is_super_admin and
+           ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
         load_super_admin_keys_for_tenant(tenant, current_user)
       else
         []

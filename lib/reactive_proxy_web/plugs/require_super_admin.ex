@@ -5,6 +5,7 @@ defmodule ReactiveProxyWeb.Plugs.RequireSuperAdmin do
   Redirects to sign-in if not authenticated.
   Returns 403 Forbidden if authenticated but not a super admin.
   """
+  use ReactiveProxyWeb, :verified_routes
   import Plug.Conn
   import Phoenix.Controller, only: [redirect: 2, put_flash: 3]
 
@@ -13,12 +14,19 @@ defmodule ReactiveProxyWeb.Plugs.RequireSuperAdmin do
   def call(conn, _opts) do
     case conn.assigns[:current_user] do
       %{is_super_admin: true} ->
-        conn
+        if ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
+          conn
+        else
+          conn
+          |> put_flash(:error, "Admin panel requires a PRO license")
+          |> redirect(to: ~p"/")
+          |> halt()
+        end
 
       nil ->
         conn
         |> put_flash(:error, "You must be logged in to access this page")
-        |> redirect(to: "/sign-in")
+        |> redirect(to: ~p"/sign-in")
         |> halt()
 
       _user ->

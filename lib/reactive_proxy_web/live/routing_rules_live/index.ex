@@ -1230,8 +1230,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   defp has_compile_permission?(user, tenant_id) do
-    # Check if user is super admin or tenant admin
-    user && (user.is_super_admin || tenant_admin?(user, tenant_id))
+    # Compilation requires the compiled_rules feature (PRO by default)
+    ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) &&
+      user && (user.is_super_admin || tenant_admin?(user, tenant_id))
   end
 
   defp tenant_admin?(user, tenant_id) do

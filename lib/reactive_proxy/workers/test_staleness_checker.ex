@@ -66,8 +66,17 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   - %{"tenant_id" => uuid}: Processes staleness check for specific tenant
   """
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"tenant_id" => tenant_id, "test_id" => test_id}} = _job)
-      when is_binary(tenant_id) and is_binary(test_id) do
+  def perform(%Oban.Job{} = job) do
+    # Skip on Free tier
+    if ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
+      do_perform(job)
+    else
+      :ok
+    end
+  end
+
+  defp do_perform(%Oban.Job{args: %{"tenant_id" => tenant_id, "test_id" => test_id}})
+       when is_binary(tenant_id) and is_binary(test_id) do
     Logger.info("Starting mock staleness check for test #{test_id} in tenant #{tenant_id}")
     start_time = System.monotonic_time(:millisecond)
 
@@ -91,7 +100,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     {:ok, result}
   end
 
-  def perform(%Oban.Job{args: %{"tenant_id" => tenant_id}} = _job) when is_binary(tenant_id) do
+  defp do_perform(%Oban.Job{args: %{"tenant_id" => tenant_id}}) when is_binary(tenant_id) do
     Logger.info("Starting mock staleness check for tenant #{tenant_id}")
     start_time = System.monotonic_time(:millisecond)
 
@@ -114,7 +123,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
-  def perform(%Oban.Job{args: _args} = _job) do
+  defp do_perform(%Oban.Job{args: _args}) do
     Logger.info("Queuing mock staleness check jobs for all tenants")
 
     # Queue individual jobs for each tenant

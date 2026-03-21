@@ -478,7 +478,8 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
   # Compute available roles based on selected tenant and the user's membership level
   defp compute_available_roles(nil, _memberships, current_user) do
-    if current_user.is_super_admin do
+    if current_user.is_super_admin and
+         ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
       # No tenant selected + super admin: only super admin role available
       [{"Super Admin", "super_admin"}]
     else

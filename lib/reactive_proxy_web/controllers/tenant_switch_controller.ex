@@ -6,47 +6,57 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
   def switch(conn, %{"tenant_id" => tenant_id}) do
     current_user = conn.assigns[:current_user]
 
-    if current_user do
-      # Verify user has access to this tenant
-      user_id = current_user.id
+    cond do
+      is_nil(current_user) ->
+        conn
+        |> put_flash(:error, "You must be logged in to switch tenants")
+        |> redirect(to: ~p"/sign-in")
 
-      query =
-        ReactiveProxy.Accounts.UserTenantMembership
-        |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id)
+      not ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) and
+          tenant_id != current_user.current_tenant_id ->
+        conn
+        |> put_flash(:error, "Tenant switching requires a PRO license")
+        |> redirect(to: ~p"/")
 
-      case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
-        {:ok, [_membership | _]} ->
-          # Update user's current tenant
-          case Ash.update(
-                 current_user,
-                 %{current_tenant_id: tenant_id},
-                 action: :set_current_tenant,
-                 actor: ReactiveProxy.SystemActor.new()
-               ) do
-            {:ok, _updated_user} ->
-              conn
-              |> put_flash(:info, "Switched tenant successfully")
-              |> redirect(to: get_return_path(conn))
+      true ->
+        do_switch_tenant(conn, current_user, tenant_id)
+    end
+  end
 
-            {:error, error} ->
-              Logger.error(
-                "Failed to switch tenant for user #{current_user.id} to tenant #{tenant_id}: #{inspect(error)}"
-              )
+  defp do_switch_tenant(conn, current_user, tenant_id) do
+    user_id = current_user.id
 
-              conn
-              |> put_flash(:error, "Failed to switch tenant")
-              |> redirect(to: get_return_path(conn))
-          end
+    query =
+      ReactiveProxy.Accounts.UserTenantMembership
+      |> Ash.Query.filter(user_id == ^user_id and tenant_id == ^tenant_id)
 
-        _ ->
-          conn
-          |> put_flash(:error, "You don't have access to this tenant")
-          |> redirect(to: get_return_path(conn))
-      end
-    else
-      conn
-      |> put_flash(:error, "You must be logged in to switch tenants")
-      |> redirect(to: ~p"/sign-in")
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [_membership | _]} ->
+        case Ash.update(
+               current_user,
+               %{current_tenant_id: tenant_id},
+               action: :set_current_tenant,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
+          {:ok, _updated_user} ->
+            conn
+            |> put_flash(:info, "Switched tenant successfully")
+            |> redirect(to: get_return_path(conn))
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to switch tenant for user #{current_user.id} to tenant #{tenant_id}: #{inspect(error)}"
+            )
+
+            conn
+            |> put_flash(:error, "Failed to switch tenant")
+            |> redirect(to: get_return_path(conn))
+        end
+
+      _ ->
+        conn
+        |> put_flash(:error, "You don't have access to this tenant")
+        |> redirect(to: get_return_path(conn))
     end
   end
 

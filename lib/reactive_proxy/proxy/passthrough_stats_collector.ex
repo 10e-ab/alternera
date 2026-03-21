@@ -264,7 +264,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp update_stats(stats, %{type: :http_passthrough} = metrics) do
     http = stats.http
-    response_time = Map.get(metrics, :response_time_us, 0)
+    response_time = Map.get(metrics, :response_time_ms, 0)
     status_code = Map.get(metrics, :status_code, 0)
     reason = Map.get(metrics, :reason)
 
@@ -341,7 +341,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         time_range_end: now
       })
 
-    # Format the aggregated stats for response (adds fallback_rate, avg_response_time_us, etc.)
+    # Format the aggregated stats for response (adds fallback_rate, avg_response_time_ms, etc.)
     format_stats_for_response(aggregated_with_time)
   end
 
@@ -454,9 +454,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       base
       | http: %{
           requests: db_stat.request_count || 0,
-          total_response_time: db_stat.total_response_time_us || 0,
-          min_response_time: db_stat.min_response_time_us,
-          max_response_time: db_stat.max_response_time_us,
+          total_response_time: db_stat.total_response_time_ms || 0,
+          min_response_time: db_stat.min_response_time_ms,
+          max_response_time: db_stat.max_response_time_ms,
           status_codes: db_stat.status_codes || %{},
           hosts: %{host => db_stat.request_count || 0},
           reasons: db_stat.fallback_reasons || %{}
@@ -580,7 +580,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         }),
       http:
         Map.merge(stats.http, %{
-          avg_response_time_us: calculate_avg_response_time(stats.http),
+          avg_response_time_ms: calculate_avg_response_time(stats.http),
           requests_per_second:
             calculate_requests_per_second(
               stats.http,
@@ -773,11 +773,11 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         request_count: count,
         bytes_sent: host_bytes_sent,
         bytes_received: host_bytes_received,
-        total_response_time_us: host_total_time,
+        total_response_time_ms: host_total_time,
         # Use global min/max for now
-        min_response_time_us: data.min_response_time,
-        max_response_time_us: data.max_response_time,
-        avg_response_time_us: host_avg,
+        min_response_time_ms: data.min_response_time,
+        max_response_time_ms: data.max_response_time,
+        avg_response_time_ms: host_avg,
         # Could be refined to per-host
         status_codes: data.status_codes,
         # Use per-host reasons instead of global reasons

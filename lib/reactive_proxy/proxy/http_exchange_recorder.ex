@@ -160,7 +160,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   recording is done synchronously so verification steps can find the execution.
   Otherwise, recording is async to not block the proxy response.
   """
-  def record_exchange_async(prepared_request, response, response_time_us, retry_count \\ 0) do
+  def record_exchange_async(prepared_request, response, response_time_ms, retry_count \\ 0) do
     # Rate limit check is now done earlier in the request flow (before broadcast)
     # This function is only called when recording is allowed
 
@@ -170,7 +170,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
     record_fn = fn ->
       try do
-        record_exchange(prepared_request, response, response_time_us, retry_count)
+        record_exchange(prepared_request, response, response_time_ms, retry_count)
       rescue
         error ->
           Logger.error("Error recording HTTP exchange: #{inspect(error)}")
@@ -193,7 +193,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   def record_failed_exchange_async(
         prepared_request,
         error_reason,
-        response_time_us,
+        response_time_ms,
         status_code \\ 0,
         error_body \\ nil,
         content_type \\ "text/plain"
@@ -203,7 +203,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         record_failed_exchange(
           prepared_request,
           error_reason,
-          response_time_us,
+          response_time_ms,
           status_code,
           error_body,
           content_type
@@ -312,7 +312,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp record_exchange(prepared_request, response, response_time_us, retry_count) do
+  defp record_exchange(prepared_request, response, response_time_ms, retry_count) do
     record_id = prepared_request.record_id
 
     # Get tenant_id for redaction
@@ -335,7 +335,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         request_storage,
         response,
         response_storage,
-        response_time_us,
+        response_time_ms,
         retry_count
       )
 
@@ -466,7 +466,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp record_failed_exchange(
          prepared_request,
          error_reason,
-         response_time_us,
+         response_time_ms,
          status_code,
          error_body,
          content_type
@@ -505,7 +505,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         prepared_request,
         request_storage,
         error_storage,
-        response_time_us,
+        response_time_ms,
         status_code
       )
 
@@ -833,7 +833,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
          request_storage,
          response,
          response_storage,
-         response_time_us,
+         response_time_ms,
          retry_count
        ) do
     # Get tenant_id for redaction
@@ -862,8 +862,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Response fields
       status_code: response.status,
       response_headers: redacted_response_headers,
-      response_time_us: Map.get(prepared_request, :response_time_us, response_time_us),
-      outbound_time_us: response_time_us,
+      response_time_ms: response_time_ms,
       retry_count: retry_count,
       responded_at: DateTime.utc_now(),
       # Common
@@ -881,9 +880,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       executed_test_id: get_executed_test_id(prepared_request),
       test_execution_id: get_test_execution_id(prepared_request),
       # Connection tracking (captured eagerly in broadcast_request)
-      inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
-      # Performance tracking (computed per-request at call site)
-      proxy_overhead_us: Map.get(prepared_request, :proxy_overhead_us)
+      inbound_connection_id: Map.get(prepared_request, :inbound_connection_id)
     }
     |> Map.merge(protocol_info)
     |> Map.merge(convert_request_storage(request_storage))
@@ -894,7 +891,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
          prepared_request,
          request_storage,
          error_storage,
-         response_time_us,
+         response_time_ms,
          status_code
        ) do
     %{
@@ -914,8 +911,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Use provided status code (e.g., 502 for Bad Gateway)
       status_code: status_code,
       response_headers: %{"content-type" => error_storage[:content_type] || "text/plain"},
-      response_time_us: Map.get(prepared_request, :response_time_us, response_time_us),
-      outbound_time_us: response_time_us,
+      response_time_ms: response_time_ms,
       retry_count: 0,
       responded_at: DateTime.utc_now(),
       # Common
@@ -933,9 +929,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       executed_test_id: get_executed_test_id(prepared_request),
       test_execution_id: get_test_execution_id(prepared_request),
       # Connection tracking (captured eagerly in broadcast_request)
-      inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
-      # Performance tracking (computed per-request at call site)
-      proxy_overhead_us: Map.get(prepared_request, :proxy_overhead_us)
+      inbound_connection_id: Map.get(prepared_request, :inbound_connection_id)
     }
     |> Map.merge(convert_request_storage(request_storage))
     |> Map.merge(convert_response_storage(error_storage))

@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
       ...>     %{"type" => "response_time", "operator" => "less_than", "value" => 500, "enabled" => true}
       ...>   ]
       ...> }
-      iex> evaluate(assertions, %{}, %{response_time_us: 250})
+      iex> evaluate(assertions, %{}, %{response_time_ms: 250})
       {:success, %{total: 1, passed: 1, failed: 0, ...}}
   """
   def evaluate(assertions_structure, request, response, opts \\ [])

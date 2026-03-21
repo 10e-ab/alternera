@@ -139,7 +139,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       assertion_results: assertion_results,
       failure_reason: failure_reason,
       execution_duration_ms: execution_duration_ms,
-      response_time_us: execution_duration_ms * 1000,
+      response_time_ms: execution_duration_ms,
       request_snapshot: response_snapshot,
       triggered_by: triggered_by,
       request_sent_at: request_sent_at,
@@ -263,12 +263,12 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     # - :status (StatusCodeAssertion)
     # - :response_text_body (ResponseBodyAssertion)
     # - :headers (ResponseHeaderAssertion)
-    # - :response_time_us (ResponseTimeAssertion)
+    # - :response_time_ms (ResponseTimeAssertion)
     response_map = %{
       status: response.status,
       headers: Map.new(response.headers),
       response_text_body: response.body,
-      response_time_us: 0
+      response_time_ms: 0
     }
 
     # Build response snapshot for debugging
@@ -447,7 +447,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       assertion_results: %{},
       failure_reason: "Missing variable: {{#{missing_var}}}",
       execution_duration_ms: 0,
-      response_time_us: 0,
+      response_time_ms: 0,
       request_snapshot: %{},
       triggered_by: triggered_by,
       request_sent_at: now,

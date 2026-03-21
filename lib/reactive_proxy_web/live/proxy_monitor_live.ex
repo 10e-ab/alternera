@@ -75,12 +75,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     tab_changed = new_tab != socket.assigns.active_tab
 
     # Check for time_range parameter change
-    # Preserve current time_range when not in URL params (e.g. tenant switch)
-    default_time_range = socket.assigns[:time_range] || 60
-
-    new_time_range =
-      DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), default_time_range)
-
+    new_time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 60)
     time_range_changed = new_time_range != socket.assigns.time_range
 
     # Check for custom date range parameter changes

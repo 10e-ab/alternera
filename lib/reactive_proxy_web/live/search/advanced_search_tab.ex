@@ -330,8 +330,15 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   @impl true
   def handle_event("save_search", params, socket) do
     %{"name" => name, "description" => description} = params
-    shared = params["shared"] == "true"
-    tenant_id = socket.assigns.current_tenant_id
+
+    # Only allow shared searches on PRO with multi_tenant enabled
+    shared =
+      params["shared"] == "true" and
+        ReactiveProxy.Licensing.feature_enabled?(:multi_tenant)
+
+    tenant_id =
+      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
+
     user_id = socket.assigns.current_user.id
 
     result =
@@ -346,7 +353,8 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
         }
 
         SavedSearch.update(socket.assigns.current_saved_search, attrs,
-          actor: socket.assigns.current_user
+          actor: socket.assigns.current_user,
+          tenant: tenant_id
         )
       else
         attrs = %{
@@ -360,7 +368,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
           shared: shared
         }
 
-        SavedSearch.create(attrs, actor: socket.assigns.current_user)
+        SavedSearch.create(attrs, actor: socket.assigns.current_user, tenant: tenant_id)
       end
 
     case result do

@@ -70,6 +70,9 @@ config :spark,
   ]
 
 config :reactive_proxy,
+  # Set to true only with a valid ReactiveProxy PRO license.
+  # See https://reactiveproxy.io/licensing
+  pro: false,
   ecto_repos: [ReactiveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
   # Enable/disable PerformanceMetrics collection (pool stats, timing, queue pressure)

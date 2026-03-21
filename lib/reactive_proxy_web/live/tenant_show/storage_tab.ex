@@ -282,7 +282,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("drop_partition", %{"partition" => partition_name}, socket) do
-    if socket.assigns.current_user.is_super_admin do
+    if socket.assigns.is_super_admin do
       case PartitionNaming.parse_partition_name(partition_name) do
         {:ok, %{table_type: table_type, period: %Period{} = period}} ->
           if partition_droppable?(partition_name, socket.assigns.current_week) do
@@ -328,7 +328,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("truncate_partition", %{"partition" => partition_name}, socket) do
-    if socket.assigns.current_user.is_super_admin do
+    if socket.assigns.is_super_admin do
       case PartitionNaming.parse_partition_name(partition_name) do
         {:ok, %{table_type: table_type, period: %Period{} = period}} ->
           if partition_truncatable?(partition_name, socket.assigns.current_week) do

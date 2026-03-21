@@ -38,37 +38,22 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseTimeAssertion do
 
   @impl true
   def evaluate(config, _request, response) do
-    actual_time_us = Map.get(response, :response_time_us)
-    # Config value is in milliseconds (user-facing), convert to µs for comparison
-    max_time_ms = Map.get(config, "value")
-    max_time_us = if max_time_ms, do: max_time_ms * 1000
+    actual_time = Map.get(response, :response_time_ms)
+    max_time = Map.get(config, "value")
     operator = Map.get(config, "operator", "less_than")
-    actual_ms = if actual_time_us, do: Float.round(actual_time_us / 1000, 1)
 
     cond do
-      actual_time_us == nil ->
+      actual_time == nil ->
         {:error, "Response time not available"}
 
-      operator == "less_than" and actual_time_us < max_time_us ->
-        {:ok,
-         %{
-           actual: actual_time_us,
-           actual_ms: actual_ms,
-           expected: "< #{max_time_ms}ms",
-           passed: true
-         }}
+      operator == "less_than" and actual_time < max_time ->
+        {:ok, %{actual: actual_time, expected: "< #{max_time}ms", passed: true}}
 
-      operator == "less_than_or_equal" and actual_time_us <= max_time_us ->
-        {:ok,
-         %{
-           actual: actual_time_us,
-           actual_ms: actual_ms,
-           expected: "<= #{max_time_ms}ms",
-           passed: true
-         }}
+      operator == "less_than_or_equal" and actual_time <= max_time ->
+        {:ok, %{actual: actual_time, expected: "<= #{max_time}ms", passed: true}}
 
       operator in ["less_than", "less_than_or_equal"] ->
-        {:error, "Response time #{actual_ms}ms exceeds limit #{max_time_ms}ms"}
+        {:error, "Response time #{actual_time}ms exceeds limit #{max_time}ms"}
 
       true ->
         {:error, "Unknown operator: #{operator}"}

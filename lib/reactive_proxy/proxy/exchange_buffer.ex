@@ -485,7 +485,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       method: exchange.method,
       url: exchange.url,
       status_code: exchange.status_code,
-      response_time_us: exchange.response_time_us,
+      response_time_ms: exchange.response_time_ms,
       requested_at: exchange.requested_at,
       responded_at: exchange.responded_at,
       client_ip: exchange.client_ip,

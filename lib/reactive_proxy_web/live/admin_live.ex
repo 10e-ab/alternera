@@ -23,7 +23,8 @@ defmodule ReactiveProxyWeb.AdminLive do
   def mount(_params, _session, socket) do
     current_user = socket.assigns.current_user
 
-    if current_user.is_super_admin do
+    if current_user.is_super_admin and
+         ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) do
       # Attach visibility hook for hibernation support
       socket =
         if connected?(socket) do
