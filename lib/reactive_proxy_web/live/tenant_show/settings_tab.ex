@@ -140,22 +140,6 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end
   end
 
-  defp save_section(socket, tenant, current_user, section, form_params) do
-    update_params = build_section_update_params(section, form_params)
-
-    case Tenant.update(tenant, update_params, actor: current_user) do
-      {:ok, updated_tenant} ->
-        handle_successful_section_update(socket, updated_tenant, section, update_params, tenant)
-
-      {:error, changeset} ->
-        Logger.error(
-          "Failed to update tenant #{tenant.id} section #{section}: #{inspect(changeset)}"
-        )
-
-        {:noreply, assign(socket, :error, format_changeset_errors(changeset))}
-    end
-  end
-
   def handle_event("load_defaults", %{"section" => section}, socket) do
     case validate_section(section) do
       {:ok, section_atom} ->
@@ -188,6 +172,22 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     notify_parent({:success, "Pool settings applied. #{removed_count} pools cleared."})
 
     {:noreply, socket}
+  end
+
+  defp save_section(socket, tenant, current_user, section, form_params) do
+    update_params = build_section_update_params(section, form_params)
+
+    case Tenant.update(tenant, update_params, actor: current_user) do
+      {:ok, updated_tenant} ->
+        handle_successful_section_update(socket, updated_tenant, section, update_params, tenant)
+
+      {:error, changeset} ->
+        Logger.error(
+          "Failed to update tenant #{tenant.id} section #{section}: #{inspect(changeset)}"
+        )
+
+        {:noreply, assign(socket, :error, format_changeset_errors(changeset))}
+    end
   end
 
   # Safely converts section string to atom, preventing atom table exhaustion
