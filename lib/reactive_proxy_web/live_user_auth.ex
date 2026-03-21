@@ -137,14 +137,15 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       tenant_membership_includes?(user, tenant_id)
   end
 
-  defp tenant_membership_includes?(%{tenant_memberships: %Ash.NotLoaded{}}, _tenant_id), do: false
+  defp tenant_membership_includes?(user, tenant_id) do
+    memberships =
+      case user.tenant_memberships do
+        list when is_list(list) -> list
+        _ -> load_user_tenants(user)
+      end
 
-  defp tenant_membership_includes?(%{tenant_memberships: memberships}, tenant_id)
-       when is_list(memberships) do
-    Enum.any?(memberships, &(&1.tenant_id == tenant_id))
+    Enum.any?(memberships, &(to_string(&1.tenant_id) == to_string(tenant_id)))
   end
-
-  defp tenant_membership_includes?(_, _), do: false
 
   defp load_user_tenants(current_user) do
     query =
