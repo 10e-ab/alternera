@@ -186,7 +186,7 @@ defmodule ReactiveProxyWeb.Layouts do
         class="flex-1 flex items-center justify-end gap-1"
         data-palette-section="Navigation"
       >
-        <%= if @current_user && @current_user.current_tenant_id do %>
+        <%= if @current_user && @current_user.current_tenant_id && ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
           <.tenant_switcher
             current_user={@current_user}
             current_uri={@current_uri}
