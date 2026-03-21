@@ -212,10 +212,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
             request_count: aggregated.request_count,
             bytes_sent: aggregated.bytes_sent,
             bytes_received: aggregated.bytes_received,
-            total_response_time_ms: aggregated.total_response_time_ms,
-            min_response_time_ms: aggregated.min_response_time_ms,
-            max_response_time_ms: aggregated.max_response_time_ms,
-            avg_response_time_ms: aggregated.avg_response_time_ms,
+            total_response_time_us: aggregated.total_response_time_us,
+            min_response_time_us: aggregated.min_response_time_us,
+            max_response_time_us: aggregated.max_response_time_us,
+            avg_response_time_us: aggregated.avg_response_time_us,
             status_codes: aggregated.status_codes,
             fallback_reasons: aggregated.fallback_reasons,
             last_request_at: aggregated.last_request_at,
@@ -267,10 +267,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
             request_count: aggregated.request_count,
             bytes_sent: aggregated.bytes_sent,
             bytes_received: aggregated.bytes_received,
-            total_response_time_ms: aggregated.total_response_time_ms,
-            min_response_time_ms: aggregated.min_response_time_ms,
-            max_response_time_ms: aggregated.max_response_time_ms,
-            avg_response_time_ms: aggregated.avg_response_time_ms,
+            total_response_time_us: aggregated.total_response_time_us,
+            min_response_time_us: aggregated.min_response_time_us,
+            max_response_time_us: aggregated.max_response_time_us,
+            avg_response_time_us: aggregated.avg_response_time_us,
             status_codes: aggregated.status_codes,
             fallback_reasons: aggregated.fallback_reasons,
             last_request_at: aggregated.last_request_at,
@@ -299,9 +299,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
         request_count: 0,
         bytes_sent: 0,
         bytes_received: 0,
-        total_response_time_ms: 0,
-        min_response_time_ms: nil,
-        max_response_time_ms: nil,
+        total_response_time_us: 0,
+        min_response_time_us: nil,
+        max_response_time_us: nil,
         status_codes: %{},
         fallback_reasons: %{},
         last_request_at: nil,
@@ -313,9 +313,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
           request_count: acc.request_count + (stat.request_count || 0),
           bytes_sent: acc.bytes_sent + (stat.bytes_sent || 0),
           bytes_received: acc.bytes_received + (stat.bytes_received || 0),
-          total_response_time_ms: acc.total_response_time_ms + (stat.total_response_time_ms || 0),
-          min_response_time_ms: min_value(acc.min_response_time_ms, stat.min_response_time_ms),
-          max_response_time_ms: max_value(acc.max_response_time_ms, stat.max_response_time_ms),
+          total_response_time_us: acc.total_response_time_us + (stat.total_response_time_us || 0),
+          min_response_time_us: min_value(acc.min_response_time_us, stat.min_response_time_us),
+          max_response_time_us: max_value(acc.max_response_time_us, stat.max_response_time_us),
           status_codes: merge_maps(acc.status_codes, stat.status_codes || %{}),
           fallback_reasons: merge_maps(acc.fallback_reasons, stat.fallback_reasons || %{}),
           last_request_at: latest_timestamp(acc.last_request_at, stat.last_request_at),
@@ -329,12 +329,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
         }
       end
     )
-    |> Map.put(:avg_response_time_ms, calculate_avg_response_time(stats))
+    |> Map.put(:avg_response_time_us, calculate_avg_response_time(stats))
   end
 
   defp calculate_avg_response_time(stats) do
     total_requests = Enum.sum(Enum.map(stats, &(&1.request_count || 0)))
-    total_time = Enum.sum(Enum.map(stats, &(&1.total_response_time_ms || 0)))
+    total_time = Enum.sum(Enum.map(stats, &(&1.total_response_time_us || 0)))
 
     if total_requests > 0 do
       div(total_time, total_requests)
@@ -409,9 +409,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
       :request_count,
       :bytes_sent,
       :bytes_received,
-      :total_response_time_ms,
-      :min_response_time_ms,
-      :max_response_time_ms,
+      :total_response_time_us,
+      :min_response_time_us,
+      :max_response_time_us,
       :status_codes,
       :fallback_reasons,
       :last_request_at,

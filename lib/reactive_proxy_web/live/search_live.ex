@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     :request_is_truncated,
     :request_body_decompressed,
     :status_code,
-    :response_time_ms,
+    :response_time_us,
     :responded_at,
     :response_body_size,
     :response_storage_type,
@@ -1554,7 +1554,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Allowed sort fields for search results
-  @sort_fields ~w(requested_at method url status_code response_time_ms)a
+  @sort_fields ~w(requested_at method url status_code response_time_us)a
 
   defp maybe_prettify_body(socket, _body_id, nil), do: socket
 
@@ -2588,7 +2588,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       response_body_size: exchange.response_body_size,
       response_storage_type: exchange.response_storage_type,
       response_is_truncated: exchange.response_is_truncated,
-      response_time_ms: exchange.response_time_ms,
+      response_time_us: exchange.response_time_us,
       response_delay_ms: 0,
       assertions: %{},
       client_ip: exchange.client_ip,
@@ -3992,7 +3992,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     import Ecto.Query
 
     case Integer.parse(min) do
-      {min_val, _} -> where(query, [e], e.response_time_ms >= ^min_val)
+      # User enters ms, convert to µs for comparison
+      {min_val, _} -> where(query, [e], e.response_time_us >= ^(min_val * 1000))
       :error -> query
     end
   end
@@ -4001,7 +4002,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     import Ecto.Query
 
     case Integer.parse(max) do
-      {max_val, _} -> where(query, [e], e.response_time_ms <= ^max_val)
+      # User enters ms, convert to µs for comparison
+      {max_val, _} -> where(query, [e], e.response_time_us <= ^(max_val * 1000))
       :error -> query
     end
   end

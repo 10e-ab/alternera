@@ -115,7 +115,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
               type: :http_passthrough,
               host: "concurrent.com",
               request_count: 1,
-              response_time_ms: i
+              response_time_us: i
             })
           end)
         end

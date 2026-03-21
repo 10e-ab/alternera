@@ -379,11 +379,11 @@
                     {format_duration(@selected_execution.execution_duration_ms)}
                   </dd>
                 </div>
-                <%= if @selected_execution.response_time_ms do %>
+                <%= if @selected_execution.response_time_us do %>
                   <div class="flex justify-between">
                     <dt class="text-gray-500 dark:text-gray-400">Response Time:</dt>
                     <dd class="text-gray-900 dark:text-gray-100">
-                      {format_duration(@selected_execution.response_time_ms)}
+                      {format_duration(@selected_execution.response_time_us)}
                     </dd>
                   </div>
                 <% end %>
