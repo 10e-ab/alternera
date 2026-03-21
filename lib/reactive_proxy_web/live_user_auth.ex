@@ -134,8 +134,17 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   """
   def has_tenant_access?(user, tenant_id) do
     (user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)) ||
-      Enum.any?(user.tenant_memberships || [], &(&1.tenant_id == tenant_id))
+      tenant_membership_includes?(user, tenant_id)
   end
+
+  defp tenant_membership_includes?(%{tenant_memberships: %Ash.NotLoaded{}}, _tenant_id), do: false
+
+  defp tenant_membership_includes?(%{tenant_memberships: memberships}, tenant_id)
+       when is_list(memberships) do
+    Enum.any?(memberships, &(&1.tenant_id == tenant_id))
+  end
+
+  defp tenant_membership_includes?(_, _), do: false
 
   defp load_user_tenants(current_user) do
     query =
