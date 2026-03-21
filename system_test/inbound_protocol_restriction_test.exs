@@ -243,8 +243,9 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
 
   describe "Default behavior (backwards compatibility)" do
     test "all protocols allowed by default — HTTP/1.1 works", %{tenant: tenant} do
-      # Ensure defaults are set (all protocols allowed)
+      # Ensure defaults are set (all protocols allowed, HTTP/1.1 outbound)
       {:ok, _} = SystemTestHelper.update_tenant_allowed_inbound_protocols(tenant, @all_inbound)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       Process.sleep(300)
 
       TestServer.start(scheme: :http)

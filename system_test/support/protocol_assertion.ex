@@ -288,9 +288,9 @@ defmodule ReactiveProxy.SystemTest.ProtocolAssertion do
     # Check body sizes are reasonable (not buffered entirely in memory)
     if exchange.request_body_size && exchange.request_body_size > max_window do
       # Large body - should have used streaming/flow control
-      assert exchange.response_time_ms < 30_000,
+      assert exchange.response_time_us < 30_000_000,
              """
-             Large body (#{exchange.request_body_size} bytes) took too long (#{exchange.response_time_ms}ms)
+             Large body (#{exchange.request_body_size} bytes) took too long (#{if exchange.response_time_us, do: div(exchange.response_time_us, 1000), else: "nil"}ms)
 
              This might indicate flow control buffering instead of streaming
              """

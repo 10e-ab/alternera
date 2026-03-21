@@ -76,7 +76,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
 
     test "switching between all protocol preferences rapidly", %{tenant: tenant} do
       # Cycle through protocol preferences rapidly
-      protocols = [:auto, :http2, :http1, :auto, :http2, :http1]
+      protocols = [:http2, :http1, :http2, :http1, :http2, :http1]
 
       results =
         for {pref, idx} <- Enum.with_index(protocols, 1) do
@@ -108,7 +108,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
 
       Logger.info("""
       ✓ Rapid protocol switching survived
-        Switches: 6 (auto → http2 → http1 → auto → http2 → http1)
+        Switches: 6 (http2 → http1 → http2 → http1 → http2 → http1)
         All requests succeeded
         Protocols used: #{inspect(Enum.uniq(results))}
       """)
@@ -132,7 +132,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
       switch_task =
         Task.async(fn ->
           for i <- 1..100 do
-            pref = Enum.at([:auto, :http1, :auto], rem(i, 3))
+            pref = Enum.at([:http2, :http1, :http2], rem(i, 3))
             SystemTestHelper.update_tenant_outbound_protocol(tenant, pref)
             Process.sleep(10)
           end
@@ -332,7 +332,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
 
       Logger.info("""
       ✓ Connection pool invalidated and recreated
-        Phase 1: auto (5 requests)
+        Phase 1: http2 (5 requests)
         Phase 2: http1 (5 requests)
         All requests succeeded
       """)
@@ -437,7 +437,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
     end
 
     test "protocol switch with connection errors recovers", %{tenant: tenant} do
-      # Start with auto
+      # Start with http2
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       # Try to connect to non-existent server
@@ -516,7 +516,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
 
       # Switch protocols many times
       for i <- 1..50 do
-        pref = Enum.at([:auto, :http1, :http2], rem(i, 3))
+        pref = Enum.at([:http2, :http1, :http2], rem(i, 3))
         {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, pref)
 
         # Make request after each switch
@@ -578,7 +578,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
           Task.async(fn ->
             Enum.map(Enum.with_index(tenant_urls, 1), fn {url, i} ->
               # Each "tenant" switches independently
-              pref = Enum.at([:auto, :http1, :auto], rem(tenant_id + i, 3))
+              pref = Enum.at([:http2, :http1, :http2], rem(tenant_id + i, 3))
               SystemTestHelper.update_tenant_outbound_protocol(tenant, pref)
 
               # Make request
@@ -674,7 +674,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
       """)
     end
 
-    test "protocol auto → auto transition is no-op", %{tenant: tenant} do
+    test "protocol http2 → http2 transition is no-op", %{tenant: tenant} do
       # Add unique routes for both requests
       TestServer.add("/auto-auto-1",
         via: :get,
@@ -690,7 +690,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
         end
       )
 
-      # Set to auto
+      # Set to http2
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       # Make request
@@ -701,7 +701,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
 
       assert response1.status == 200
 
-      # "Switch" to auto again (no-op)
+      # "Switch" to http2 again (no-op)
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       # Make another request
@@ -713,7 +713,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolSwitchingStressTest do
       assert response2.status == 200
 
       Logger.info("""
-      ✓ auto → auto transition is safe no-op
+      ✓ http2 → http2 transition is safe no-op
         Both requests succeeded
         No unnecessary connection churn
       """)

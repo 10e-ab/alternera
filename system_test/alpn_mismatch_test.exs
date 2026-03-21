@@ -311,7 +311,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       %{tenant: tenant, server_pid: server_pid}
     end
 
-    test "prefers HTTP/2 when both available with :auto", %{tenant: tenant} do
+    test "prefers HTTP/2 when both available with :http2", %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       {response, test_id} =
@@ -324,7 +324,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      # With :auto, should prefer HTTP/2
+      # With :http2, should prefer HTTP/2
       # Note: Actual negotiation depends on ALPN implementation
       assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"],
              "Expected valid protocol, got #{exchange.protocol_version}"
@@ -332,7 +332,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       Logger.info("""
       ✓ Both protocols ALPN scenario:
         Upstream: Both h2 and http/1.1 advertised
-        Preference: :auto
+        Preference: :http2
         Result: #{exchange.protocol_version}
       """)
     end

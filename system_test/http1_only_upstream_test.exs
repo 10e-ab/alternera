@@ -7,14 +7,15 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
   @moduledoc """
-  System tests for plain HTTP proxying with :auto outbound protocol preference.
+  System tests for plain HTTP proxying with :http2 outbound protocol preference.
 
   Tests two scenarios:
   1. HTTP/1.1-only upstream (h2c disabled) - proxy must fall back to HTTP/1.1
   2. HTTP/2-capable upstream (h2c enabled) - proxy should use HTTP/2
 
-  This prevents regression of a bug where :auto preference would unconditionally
-  try h2c, causing 502 errors for servers that don't support it.
+  This prevents regression of a bug where the "try HTTP/2, fall back to HTTP/1.1"
+  preference (previously called :auto, now :http2) would unconditionally try h2c,
+  causing 502 errors for servers that don't support it.
 
   Run with: ./system_test/run_system_test.sh system_test/http1_only_upstream_test.exs
   Requires: Proxy server running on port 8888
@@ -42,15 +43,15 @@ defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
 
     Authenticator.init_cache()
 
-    # Set :auto protocol preference - this is the key setting under test
+    # Set :http2 protocol preference - this is the key setting under test
     tenant = SystemTestHelper.get_system_test_tenant()
-    {:ok, _updated} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
-    Logger.info("Set outbound protocol preference to :auto for tenant #{tenant.id}")
+    {:ok, _updated} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+    Logger.info("Set outbound protocol preference to :http2 for tenant #{tenant.id}")
 
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
-      Logger.info("Restored outbound protocol preference to :auto for tenant #{tenant.id}")
+      SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+      Logger.info("Restored outbound protocol preference to :http2 for tenant #{tenant.id}")
     end)
 
     :ok
@@ -211,7 +212,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      # With :auto and h2c-capable upstream, proxy should negotiate HTTP/2
+      # With :http2 and h2c-capable upstream, proxy should negotiate HTTP/2
       assert exchange.protocol_version in ["HTTP/2", "HTTP/1.1"],
              "Expected HTTP/2 or HTTP/1.1, got #{exchange.protocol_version}"
     end

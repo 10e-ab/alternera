@@ -40,7 +40,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
 
     # Ensure HTTP/1.1 only mode for inbound
     tenant = SystemTestHelper.get_system_test_tenant()
-    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
     Logger.info("Set inbound HTTP/1.1 only mode for tenant #{tenant.id}")
 
     :ok

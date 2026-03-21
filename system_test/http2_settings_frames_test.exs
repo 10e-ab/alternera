@@ -520,7 +520,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       """)
     end
 
-    test "auto selection negotiates SETTINGS once", %{tenant: tenant} do
+    test "http2 selection negotiates SETTINGS once", %{tenant: tenant} do
       # HTTP/2-capable server
       TestServer.start(
         scheme: :http,
@@ -558,7 +558,7 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
 
       Logger.info("""
       ✓ Auto selection negotiates SETTINGS once
-        10 requests via auto selection
+        10 requests via http2 selection
         All used HTTP/2
         SETTINGS exchanged once per connection
       """)

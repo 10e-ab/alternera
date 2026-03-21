@@ -31,13 +31,13 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
       %{
         protocol: :http1,
         protocol_name: "HTTP/1.1",
-        inbound_protocol: :http1_only,
+        inbound_protocol: :http1,
         expected_client_protocol: "HTTP/1.1"
       },
       %{
         protocol: :h2c,
         protocol_name: "HTTP/2 (h2c)",
-        inbound_protocol: :auto,
+        inbound_protocol: :http2,
         expected_client_protocol: "HTTP/2"
       }
     ]
@@ -78,8 +78,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
 
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
-      SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
+      SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
       # Clean up any rules/tests we created
       cleanup_test_artifacts(tenant.id)
     end)

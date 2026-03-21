@@ -48,9 +48,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
     # - Inbound HTTP/2 allows client to negotiate HTTP/2 with proxy via ALPN
     # - Outbound HTTP/2 allows proxy to use HTTP/2 when connecting to upstream servers
     tenant = SystemTestHelper.get_system_test_tenant()
-    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-    {:ok, _updated} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
-    Logger.info("Enabled HTTP/2 (inbound: auto, outbound: auto) for tenant #{tenant.id}")
+    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
+    {:ok, _updated} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+    Logger.info("Enabled HTTP/2 (inbound: http2, outbound: http2) for tenant #{tenant.id}")
 
     # Add localhost to SSL skip verification list for TestServer HTTPS tests
     {:ok, _updated} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
@@ -59,7 +59,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
     on_exit(fn ->
       # Restore HTTP/1.1 only mode and clear SSL skip hosts
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
       Logger.info("Restored HTTP/1.1 only mode for tenant #{tenant.id}")

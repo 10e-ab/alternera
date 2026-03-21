@@ -313,8 +313,8 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
-      assert exchange.response_time_ms >= delay_ms
-      assert exchange.response_time_ms < delay_ms + 500
+      assert exchange.response_time_us >= delay_ms * 1000
+      assert exchange.response_time_us < (delay_ms + 500) * 1000
     end
 
     test "records responded_at timestamp", %{tenant: tenant} do

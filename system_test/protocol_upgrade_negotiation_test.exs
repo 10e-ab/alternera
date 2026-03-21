@@ -81,7 +81,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       %{tenant: tenant}
     end
 
-    test "negotiates HTTP/2 with :auto preference", %{tenant: tenant} do
+    test "negotiates HTTP/2 with :http2 preference", %{tenant: tenant} do
       TestServer.add("/auto-h2",
         via: :get,
         to: fn conn ->
@@ -100,12 +100,12 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      # With :auto, proxy should prefer HTTP/2 if available
+      # With :http2, proxy should prefer HTTP/2 if available
       # (though this depends on implementation details)
       assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
-      ✓ Protocol negotiation with :auto preference:
+      ✓ Protocol negotiation with :http2 preference:
         Selected protocol: #{exchange.protocol_version}
       """)
     end
@@ -216,7 +216,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
-      # With :auto and both protocols available, behavior depends on implementation
+      # With :http2 and both protocols available, behavior depends on implementation
       assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""

@@ -65,9 +65,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant_2, :http1)
 
     on_exit(fn ->
-      # Restore auto protocol
-      SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
-      SystemTestHelper.update_tenant_outbound_protocol(tenant_2, :auto)
+      # Restore http2 protocol
+      SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+      SystemTestHelper.update_tenant_outbound_protocol(tenant_2, :http2)
     end)
 
     %{
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
   describe "HTTP/2 connection pooling" do
     test "handles concurrent HTTP/2 requests with stream multiplexing", %{tenant: tenant} do
       # Enable HTTP/2 for this test
-      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
       # Add localhost to SSL skip list for TestServer
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 

@@ -269,10 +269,10 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
-      assert exchange.response_time_ms >= 200
+      assert exchange.response_time_us >= 200_000
 
-      # Search for slow responses (>100ms)
-      results = search_exchanges(tenant.id, %{response_time_min: 100})
+      # Search for slow responses (>100ms = 100_000µs)
+      results = search_exchanges(tenant.id, %{response_time_min: 100_000})
       assert Enum.any?(results, fn ex -> ex.id == exchange.id end)
     end
   end
@@ -604,8 +604,8 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
       assert exchange.query_params["param"] == "value"
       assert exchange.request_headers != nil
       assert exchange.response_headers != nil
-      assert exchange.response_time_ms != nil
-      assert exchange.response_time_ms >= 0
+      assert exchange.response_time_us != nil
+      assert exchange.response_time_us >= 0
       assert exchange.request_body_size != nil
       assert exchange.response_body_size != nil
       assert exchange.client_ip != nil
@@ -664,10 +664,10 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
           end
 
         :response_time_min ->
-          Ash.Query.filter(q, response_time_ms >= ^value)
+          Ash.Query.filter(q, response_time_us >= ^value)
 
         :response_time_max ->
-          Ash.Query.filter(q, response_time_ms <= ^value)
+          Ash.Query.filter(q, response_time_us <= ^value)
 
         :request_body ->
           Ash.Query.filter(q, contains(request_text_body, ^value))

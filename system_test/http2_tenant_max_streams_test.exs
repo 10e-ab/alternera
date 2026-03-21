@@ -51,8 +51,8 @@ defmodule ReactiveProxy.SystemTest.Http2TenantMaxStreamsTest do
     original_value = tenant.inbound_http2_max_concurrent_streams
 
     # Enable inbound HTTP/2
-    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
+    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 
     # IMPORTANT: Restore defaults on exit, even if test crashes
@@ -67,7 +67,7 @@ defmodule ReactiveProxy.SystemTest.Http2TenantMaxStreamsTest do
       SystemTestHelper.refresh_remote_settings_cache()
 
       # Restore protocol defaults
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
       Logger.info("Restored tenant settings to defaults")

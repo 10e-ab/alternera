@@ -27,7 +27,6 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     - `:http1` - Force HTTP/1.1 connection
     - `:http2` - Force HTTP/2 connection (requires HTTPS upstream or h2c support)
     - `:h2c` - HTTP/2 over cleartext (prior knowledge mode)
-    - `:auto` - Let the client negotiate (prefers HTTP/2 for HTTPS)
   """
 
   require Logger
@@ -57,7 +56,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
 
   ## Options
 
-    - `:protocol` - `:http1`, `:http2`, or `:auto` (required)
+    - `:protocol` - `:http1` or `:http2` (required)
     - `:method` - HTTP method as atom (default: `:get`)
     - `:url` - Target URL (required)
     - `:headers` - Additional headers as keyword list (default: [])
@@ -108,13 +107,6 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
             client_ip
           )
 
-        :auto ->
-          # For HTTPS, try HTTP/2 first; for HTTP, use HTTP/1.1
-          if uri.scheme == "https" do
-            make_http2_request(uri, method, headers, body, timeout, client_ip)
-          else
-            make_http1_request(uri, method, headers, body, timeout, client_ip)
-          end
       end
 
     case result do
@@ -203,7 +195,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       %{
         protocol: :http1_http1,
         protocol_name: "HTTP/1.1 → HTTP/1.1",
-        inbound_protocol: :http1_only,
+        inbound_protocol: :http1,
         outbound_protocol: :http1,
         upstream_scheme: :http,
         expected_client_protocol: "HTTP/1.1",
@@ -214,7 +206,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       %{
         protocol: :http2_http1,
         protocol_name: "HTTP/2 → HTTP/1.1",
-        inbound_protocol: :auto,
+        inbound_protocol: :http2,
         outbound_protocol: :http1,
         upstream_scheme: :http,
         expected_client_protocol: "HTTP/2",
@@ -222,12 +214,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       },
       # HTTP/1.1 inbound, HTTP/2 outbound (HTTP/1.1 client → h2c upstream)
       # Tests: HTTP/1.1 inbound + h2c outbound support
-      # Note: Must use :http2 explicitly for h2c, not :auto
-      # (:auto defaults to HTTP/1.1 for cleartext HTTP)
+      # Note: Must use :http2 explicitly to enable h2c (HTTP/2 over cleartext)
       %{
         protocol: :http1_http2,
         protocol_name: "HTTP/1.1 → HTTP/2",
-        inbound_protocol: :http1_only,
+        inbound_protocol: :http1,
         outbound_protocol: :http2,
         upstream_scheme: :h2c,
         expected_client_protocol: "HTTP/1.1",
@@ -238,7 +229,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       %{
         protocol: :http1_https,
         protocol_name: "HTTP/1.1 CONNECT → HTTPS/1.1",
-        inbound_protocol: :http1_only,
+        inbound_protocol: :http1,
         outbound_protocol: :http1,
         upstream_scheme: :https,
         expected_client_protocol: "HTTP/1.1",
@@ -249,7 +240,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       %{
         protocol: :https2_https1,
         protocol_name: "HTTPS/2 → HTTPS/1.1",
-        inbound_protocol: :auto,
+        inbound_protocol: :http2,
         outbound_protocol: :http1,
         upstream_scheme: :https,
         # CONNECT is always HTTP/1.1
@@ -269,7 +260,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       %{
         protocol: :http1_http1,
         protocol_name: "HTTP/1.1 → HTTP/1.1",
-        inbound_protocol: :http1_only,
+        inbound_protocol: :http1,
         outbound_protocol: :http1,
         upstream_scheme: :http,
         expected_client_protocol: "HTTP/1.1",
@@ -278,7 +269,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       %{
         protocol: :http2_http1,
         protocol_name: "HTTP/2 → HTTP/1.1",
-        inbound_protocol: :auto,
+        inbound_protocol: :http2,
         outbound_protocol: :http1,
         upstream_scheme: :http,
         expected_client_protocol: "HTTP/2",

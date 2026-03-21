@@ -727,21 +727,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Update tenant's inbound protocol preference.
 
   ## Options
-    - `:auto` - Allow HTTP/2 and HTTP/1.1 (ALPN negotiation)
-    - `:http1_only` - Force HTTP/1.1 only
+    - `:http1` - HTTP/1.1 only
+    - `:http2` - Allow HTTP/2 and HTTP/1.1
 
   Returns the updated tenant.
   """
   def update_tenant_inbound_protocol(tenant, preference)
-      when preference in [:auto, :http1_only] do
-    # Map legacy preference to new allowed_inbound_protocols field
+      when preference in [:http1, :http2] do
     protocols =
       case preference do
-        :auto -> [:http1, :https1, :h2c, :h2, :ws, :wss]
-        :http1_only -> [:http1, :https1]
+        :http2 -> [:http1, :https1, :h2c, :h2, :ws, :wss]
+        :http1 -> [:http1, :https1]
       end
 
-    # Also set legacy inbound_protocol_preference for code paths that still use it
     case update_tenant_via_api(tenant.id, %{
            allowed_inbound_protocols: protocols,
            inbound_protocol_preference: preference
@@ -751,7 +749,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
 
         Logger.info(
-          "Updated allowed_inbound_protocols to #{inspect(protocols)} (from #{preference}) for tenant #{tenant.id}"
+          "Updated allowed_inbound_protocols to #{inspect(protocols)} (pref=#{preference}) for tenant #{tenant.id}"
         )
 
         {:ok, updated_tenant}
@@ -772,23 +770,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Update tenant's outbound protocol preference.
 
   ## Options
-    - `:auto` - Allow HTTP/2 and HTTP/1.1 (ALPN negotiation)
-    - `:http1` - Force HTTP/1.1 only
+    - `:http1` - HTTP/1.1 only
+    - `:http2` - Allow HTTP/2 and HTTP/1.1
 
   Returns the updated tenant.
   """
   def update_tenant_outbound_protocol(tenant, preference)
-      when preference in [:auto, :http1, :http2] do
-    # Map legacy preference to new allowed_outbound_protocols field
+      when preference in [:http1, :http2] do
     protocols =
       case preference do
-        :auto -> [:http1, :https1, :h2c, :h2]
         :http1 -> [:http1, :https1]
         :http2 -> [:http1, :https1, :h2c, :h2]
       end
 
-    # Also set legacy outbound_protocol_preference for protocol selection logic,
-    # and ensure http2_fallback_to_http1 is true for graceful downgrade
     case update_tenant_via_api(tenant.id, %{
            allowed_outbound_protocols: protocols,
            outbound_protocol_preference: preference,
@@ -2314,8 +2308,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       allowed_outbound_protocols: [:http1, :https1, :h2c, :h2],
       protocol_bridging: :any,
       allowed_protocol_bridges: [],
-      inbound_protocol_preference: :auto,
-      outbound_protocol_preference: :auto,
+      inbound_protocol_preference: :http1,
+      outbound_protocol_preference: :http1,
       websocket_enabled: true,
       ssl_skip_verification_hostnames: [],
       recording_mode: :record_all,

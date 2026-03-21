@@ -439,8 +439,8 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
 
     setup %{tenant: tenant} do
       # Enable HTTP/2 for both inbound (client->proxy) and outbound (proxy->upstream) connections
-      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 
       # Start Http2MockServer which uses Bandit directly
@@ -450,7 +450,7 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
         ReactiveProxy.SystemTest.Http2MockServer.stop()
         # Restore HTTP/1.1 mode
         tenant = SystemTestHelper.get_system_test_tenant()
-        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
         SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       end)
 
@@ -576,8 +576,8 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
     alias ReactiveProxy.SystemTest.Http2Client
 
     setup %{tenant: tenant} do
-      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 
       {:ok, h2_port} = Http2MockServer.start()
@@ -585,7 +585,7 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       on_exit(fn ->
         ReactiveProxy.SystemTest.Http2MockServer.stop()
         tenant = SystemTestHelper.get_system_test_tenant()
-        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
         SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       end)
 

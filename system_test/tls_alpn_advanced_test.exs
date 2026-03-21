@@ -96,7 +96,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      # With :auto preference and both protocols available,
+      # With :http2 preference and both protocols available,
       # proxy should prefer HTTP/2 (modern protocol)
       assert exchange.protocol_version in ["HTTP/1.1", "HTTP/2"]
 
@@ -453,7 +453,7 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
       """)
     end
 
-    test "auto selects best protocol from server ALPN list", %{tenant: tenant} do
+    test "http2 selects best protocol from server ALPN list", %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       {:ok, server_pid} = AlpnSimulator.start_scenario(:both, port: 9461)

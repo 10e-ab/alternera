@@ -40,7 +40,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
 
     # Enable inbound HTTP/2 for the system test tenant
     tenant = SystemTestHelper.get_system_test_tenant()
-    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+    {:ok, _updated} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
 
     Logger.info(
       "Enabled inbound HTTP/2 (allowed_inbound_protocols includes :h2c) for tenant #{tenant.id}"
@@ -49,7 +49,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
     on_exit(fn ->
       # Restore HTTP/1.1 only mode and clear SSL skip hosts
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
 
       Logger.info(

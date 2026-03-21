@@ -16,12 +16,12 @@ defmodule ReactiveProxy.SystemTest.HTTP2OnlyUpstreamTest do
   with no HTTP/1.1 fallback available.
 
   Scenarios:
-  1. Proxy with :auto preference should successfully use h2c
+  1. Proxy with :http2 preference should successfully use h2c
   2. Proxy with :http1 forced should fail gracefully with clear error
   3. Connection pool should not try to reuse HTTP/1.1 connections for h2c-only upstream
 
   This is the opposite scenario of http1_only_upstream_test.exs (commit 5f21f40).
-  That test found a gap where :auto would unconditionally try h2c on HTTP/1.1-only servers.
+  That test found a gap where :http2 would unconditionally try h2c on HTTP/1.1-only servers.
   This test ensures the opposite gap doesn't exist: forcing HTTP/1.1 on HTTP/2-only servers.
 
   Prevents regression of protocol negotiation failures.
@@ -64,7 +64,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2OnlyUpstreamTest do
     :ok
   end
 
-  describe "HTTP/2-only upstream with :auto preference" do
+  describe "HTTP/2-only upstream with :http2 preference" do
     setup do
       # Configure TestServer timeout for large payloads (must be set before starting)
       Application.put_env(:test_server, :dispatch_timeout, 120_000)

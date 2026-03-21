@@ -185,14 +185,14 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
     setup do
       tenant = SystemTestHelper.get_system_test_tenant()
       # Enable inbound HTTP/2 for h2c support
-      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
 
       TestServer.start(scheme: :http)
       Process.sleep(100)
 
       on_exit(fn ->
         tenant = SystemTestHelper.get_system_test_tenant()
-        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       end)
 
       %{tenant: tenant}

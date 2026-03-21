@@ -283,7 +283,7 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
       assert exchange.request_headers["content-type"] == "application/json"
       assert exchange.request_headers["x-custom"] == "header-value"
       assert exchange.client_ip == "127.0.0.3"
-      assert exchange.response_time_ms >= 0
+      assert exchange.response_time_us >= 0
     end
   end
 end
