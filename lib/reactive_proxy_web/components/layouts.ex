@@ -183,7 +183,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
       <%!-- Navigation (fills remaining space, right-aligned) --%>
       <nav
-        class="flex-1 flex items-center justify-end gap-1 ml-4"
+        class="flex-1 flex items-center justify-end gap-1"
         data-palette-section="Navigation"
       >
         <%= if @current_user && @current_user.current_tenant_id do %>
@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <%= if @current_user do %>
           <%= cond do %>
-            <% @current_user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) -> %>
+            <% @current_user.is_super_admin -> %>
               <.nav_link
                 navigate={"/admin" <> @admin_query}
                 active={
@@ -472,8 +472,6 @@ defmodule ReactiveProxyWeb.Layouts do
               []
           end
 
-        # Free-tier membership cap is applied in LiveUserAuth.load_tenant_memberships/1
-        # (single source of truth). No additional filtering needed here.
         assign(assigns, :user_tenants, memberships)
       else
         assigns
@@ -488,18 +486,23 @@ defmodule ReactiveProxyWeb.Layouts do
           end
         end)
       end)
-      |> assign_new(:tenant_switch_paths, fn assigns ->
-        # Pre-compute tenant switch paths for each tenant
+      |> then(fn assigns ->
+        # Compute tenant switch paths from current URI so they reflect latest URL params
         current_uri = assigns[:current_uri] || "/"
+        tenants = assigns[:user_tenants] || []
 
-        Enum.into(assigns.user_tenants, %{}, fn membership ->
-          {membership.tenant_id, UrlHelpers.tenant_switch_path(current_uri, membership.tenant_id)}
-        end)
+        assign(
+          assigns,
+          :tenant_switch_paths,
+          Enum.into(tenants, %{}, fn membership ->
+            {membership.tenant_id,
+             UrlHelpers.tenant_switch_path(current_uri, membership.tenant_id)}
+          end)
+        )
       end)
 
     ~H"""
-    <%= if length(@user_tenants) > 1 do %>
-      <%!--
+    <%!--
       phx-update="ignore" prevents LiveView from re-rendering the tenant switcher
       after mount. This means mid-session tenant membership changes (gaining or
       losing access to a tenant) won't appear until the user reloads the page.
@@ -509,43 +512,48 @@ defmodule ReactiveProxyWeb.Layouts do
       initial render is always correct. Workaround: reload the page to pick up
       any membership changes.
     --%>
-      <div
-        data-palette-section="Actions"
-        class="relative"
-        phx-update="ignore"
-        id="tenant-switcher"
-        x-data="tenantSwitcher"
-        x-on:keydown="handleKey($event)"
+    <div
+      data-palette-section="Actions"
+      class="relative"
+      phx-update="ignore"
+      id="tenant-switcher"
+      x-data="tenantSwitcher"
+      x-on:keydown="handleKey($event)"
+    >
+      <button
+        x-on:click="toggle()"
+        type="button"
+        id="tenant-switcher-button"
+        aria-label="Change tenant"
+        data-focus-target="#tenant-switcher-button"
+        data-palette-order="998"
+        class="flex items-center px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
       >
-        <button
-          x-on:click="toggle()"
-          type="button"
-          id="tenant-switcher-button"
-          aria-label="Change tenant"
-          data-focus-target="#tenant-switcher-button"
-          data-palette-order="998"
-          class="flex items-center px-3 py-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
-        >
-          <.icon name="hero-building-office" class="w-4 h-4 mr-2" />
-          <span class="hidden sm:inline whitespace-nowrap">
-            {if @current_tenant, do: @current_tenant.name, else: "Select Tenant"}
-          </span>
-          <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
-        </button>
+        <.icon name="hero-building-office" class="w-4 h-4 mr-2" />
+        <span class="hidden sm:inline whitespace-nowrap">
+          {if @current_tenant, do: @current_tenant.name, else: "Select Tenant"}
+        </span>
+        <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
+      </button>
 
-        <div
-          x-show="open"
-          x-on:click.away="close()"
-          x-transition:enter="transition ease-out duration-100"
-          x-transition:enter-start="transform opacity-0 scale-95"
-          x-transition:enter-end="transform opacity-100 scale-100"
-          x-transition:leave="transition ease-in duration-75"
-          x-transition:leave-start="transform opacity-100 scale-100"
-          x-transition:leave-end="transform opacity-0 scale-95"
-          style="display: none;"
-          class="absolute left-0 sm:left-auto sm:right-0 top-full z-50 mt-1 w-56 min-w-[200px] rounded-md bg-white dark:bg-gray-800 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
-        >
-          <div class="py-1">
+      <div
+        x-show="open"
+        x-on:click.away="close()"
+        x-transition:enter="transition ease-out duration-100"
+        x-transition:enter-start="transform opacity-0 scale-95"
+        x-transition:enter-end="transform opacity-100 scale-100"
+        x-transition:leave="transition ease-in duration-75"
+        x-transition:leave-start="transform opacity-100 scale-100"
+        x-transition:leave-end="transform opacity-0 scale-95"
+        style="display: none;"
+        class="absolute left-0 sm:left-auto sm:right-0 top-full z-50 mt-1 w-56 min-w-[200px] rounded-md bg-white dark:bg-gray-800 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
+      >
+        <div class="py-1">
+          <%= if @user_tenants == [] do %>
+            <div class="px-4 py-2 text-sm text-gray-500 dark:text-gray-400">
+              No tenants available
+            </div>
+          <% else %>
             <%= for {membership, i} <- Enum.with_index(Enum.filter(@user_tenants, fn m -> not is_nil(m.tenant) end)) do %>
               <div
                 data-tenant-item="true"
@@ -574,10 +582,10 @@ defmodule ReactiveProxyWeb.Layouts do
                 </.link>
               </div>
             <% end %>
-          </div>
+          <% end %>
         </div>
       </div>
-    <% end %>
+    </div>
     """
   end
 

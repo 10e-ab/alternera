@@ -257,8 +257,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_field_condition(query, "status_code", operator, value, negate),
     do: apply_numeric_field(query, :status_code, operator, value, negate)
 
-  defp apply_field_condition(query, "response_time_ms", operator, value, _negate),
-    do: apply_numeric_comparison(query, :response_time_ms, operator, value)
+  defp apply_field_condition(query, "response_time_us", operator, value, _negate),
+    do: apply_numeric_comparison(query, :response_time_us, operator, value)
 
   defp apply_field_condition(query, "request_body_size", operator, value, _negate),
     do: apply_numeric_comparison(query, :request_body_size, operator, value)
@@ -426,7 +426,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     end
   end
 
-  # Numeric comparison handler (response_time_ms, request_body_size, response_body_size)
+  # Numeric comparison handler (response_time_us, request_body_size, response_body_size)
   defp apply_numeric_comparison(query, field, operator, value) do
     num = parse_integer(value)
 
@@ -882,7 +882,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       "query_params",
       "request_body",
       "response_body",
-      "response_time_ms",
+      "response_time_us",
       "request_body_size",
       "response_body_size",
       "client_protocol",
@@ -949,7 +949,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
         operators: [:contains, :not_contains],
         label: "Response Body"
       },
-      "response_time_ms" => %{
+      "response_time_us" => %{
         type: :integer,
         operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
         label: "Response Time (ms)"
@@ -1344,15 +1344,19 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     min_ms = parse_integer_value(min)
     max_ms = parse_integer_value(max)
 
+    # Convert ms input to µs for comparison against response_time_us
+    min_us = if min_ms, do: min_ms * 1000
+    max_us = if max_ms, do: max_ms * 1000
+
     query =
-      if min_ms do
-        filter(query, response_time_ms >= ^min_ms)
+      if min_us do
+        filter(query, response_time_us >= ^min_us)
       else
         query
       end
 
-    if max_ms do
-      filter(query, response_time_ms <= ^max_ms)
+    if max_us do
+      filter(query, response_time_us <= ^max_us)
     else
       query
     end

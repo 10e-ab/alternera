@@ -49,10 +49,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
         :request_count,
         :bytes_sent,
         :bytes_received,
-        :total_response_time_ms,
-        :min_response_time_ms,
-        :max_response_time_ms,
-        :avg_response_time_ms,
+        :total_response_time_us,
+        :min_response_time_us,
+        :max_response_time_us,
+        :avg_response_time_us,
         :status_codes,
         :fallback_reasons,
         :last_request_at,
@@ -68,10 +68,10 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
         :request_count,
         :bytes_sent,
         :bytes_received,
-        :total_response_time_ms,
-        :min_response_time_ms,
-        :max_response_time_ms,
-        :avg_response_time_ms,
+        :total_response_time_us,
+        :min_response_time_us,
+        :max_response_time_us,
+        :avg_response_time_us,
         :status_codes,
         :fallback_reasons,
         :last_request_at,
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
     end
 
     # Super admins can do everything
-    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
+    bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()
     end
 
@@ -235,20 +235,20 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
     end
 
     # Performance metrics (HTTP only)
-    attribute :total_response_time_ms, :integer do
-      description "Total response time in milliseconds (for calculating averages)"
+    attribute :total_response_time_us, :integer do
+      description "Total response time in microseconds (for calculating averages)"
     end
 
-    attribute :min_response_time_ms, :integer do
-      description "Minimum response time in milliseconds"
+    attribute :min_response_time_us, :integer do
+      description "Minimum response time in microseconds"
     end
 
-    attribute :max_response_time_ms, :integer do
-      description "Maximum response time in milliseconds"
+    attribute :max_response_time_us, :integer do
+      description "Maximum response time in microseconds"
     end
 
-    attribute :avg_response_time_ms, :integer do
-      description "Average response time in milliseconds"
+    attribute :avg_response_time_us, :integer do
+      description "Average response time in microseconds"
     end
 
     # Status distribution (HTTP only)

@@ -965,7 +965,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
         status: Map.get(exchange_data, :status_code),
         headers: Map.get(exchange_data, :response_headers, %{}),
         response_text_body: Map.get(exchange_data, :response_body, ""),
-        response_time_ms: Map.get(exchange_data, :response_time_ms, 0)
+        response_time_us: Map.get(exchange_data, :response_time_us, 0)
       }
 
       # Call the evaluator

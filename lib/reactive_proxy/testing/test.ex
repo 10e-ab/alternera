@@ -51,7 +51,7 @@ defmodule ReactiveProxy.Testing.Test do
     :response_body_size,
     :response_storage_type,
     :response_is_truncated,
-    :response_time_ms,
+    :response_time_us,
     :client_ip,
     :user_agent,
     :created_from_request_id,
@@ -397,7 +397,7 @@ defmodule ReactiveProxy.Testing.Test do
                   :response_is_truncated,
                   exchange.response_is_truncated
                 )
-                |> Ash.Changeset.change_attribute(:response_time_ms, exchange.response_time_ms)
+                |> Ash.Changeset.change_attribute(:response_time_us, exchange.response_time_us)
                 |> Ash.Changeset.change_attribute(:response_delay_ms, 0)
                 |> Ash.Changeset.change_attribute(:client_ip, exchange.client_ip)
                 |> Ash.Changeset.change_attribute(:user_agent, exchange.user_agent)
@@ -493,7 +493,7 @@ defmodule ReactiveProxy.Testing.Test do
     end
 
     # Super admins can manage all tests
-    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
+    bypass actor_attribute_equals(:is_super_admin, true) do
       authorize_if always()
     end
 
@@ -786,7 +786,7 @@ defmodule ReactiveProxy.Testing.Test do
       description "Whether the response body was truncated due to size limits"
     end
 
-    attribute :response_time_ms, :integer do
+    attribute :response_time_us, :integer do
       public? true
       description "Time taken to receive response in milliseconds"
     end

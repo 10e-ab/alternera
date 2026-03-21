@@ -808,7 +808,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     )
 
     updated_state =
-      handle_stream_complete_direct(state, stream_id, result, task_metadata)
+      handle_stream_complete_direct(
+        state,
+        stream_id,
+        result,
+        Map.put(task_metadata, :response_sent_at, task_complete_time)
+      )
 
     # Batch-drain any other pending completions before returning to GenServer loop
     updated_state = drain_pending_completions(updated_state)
@@ -850,7 +855,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Reuse the same completion handler - result format is compatible
     updated_state =
-      handle_stream_complete_direct(state, stream_id, result, writer_result)
+      handle_stream_complete_direct(
+        state,
+        stream_id,
+        result,
+        Map.put(writer_result, :response_sent_at, task_complete_time)
+      )
 
     # Batch-drain any other pending completions before returning to GenServer loop
     updated_state = drain_pending_completions(updated_state)
@@ -2648,7 +2658,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           }
         )
 
-        state = handle_stream_complete_direct(state, stream_id, result, writer_result)
+        state =
+          handle_stream_complete_direct(
+            state,
+            stream_id,
+            result,
+            Map.put(writer_result, :response_sent_at, task_complete_time)
+          )
+
         drain_pending_completions(state, remaining - 1)
 
       {:stream_complete_direct, stream_id, result, task_complete_time, task_metadata} ->
@@ -2665,7 +2682,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           }
         )
 
-        state = handle_stream_complete_direct(state, stream_id, result, task_metadata)
+        state =
+          handle_stream_complete_direct(
+            state,
+            stream_id,
+            result,
+            Map.put(task_metadata, :response_sent_at, task_complete_time)
+          )
+
         drain_pending_completions(state, remaining - 1)
     after
       0 -> state
@@ -2686,8 +2710,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       prepared_request: task_metadata.prepared_request,
       request_start_time: task_metadata.request_start_time,
       process_start_time: task_metadata.process_start_time,
+      response_sent_at: task_metadata[:response_sent_at],
       bytes_sent: task_metadata.bytes_sent,
       authority: if(stream, do: stream.authority, else: "unknown"),
+      tenant_id: task_metadata[:tenant_id],
       response_collector: task_metadata[:response_collector],
       response_headers: task_metadata[:response_headers]
     }
@@ -2830,7 +2856,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          stream_id
        )
        when not is_nil(prepared_request) do
-    response_time = calculate_stream_response_time(stream_data)
+    outbound_time = calculate_stream_response_time(stream_data)
+    full_response_time = compute_response_time_us(stream_data)
+    proxy_overhead_us = compute_proxy_overhead_us(full_response_time, outbound_time)
+
+    prepared_request_with_timing =
+      prepared_request
+      |> Map.put(:proxy_overhead_us, proxy_overhead_us)
+      |> Map.put(:response_time_us, full_response_time)
 
     # Add raw collector to response (finalize happens in the async recording Task)
     response_with_body =
@@ -2843,12 +2876,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       end
 
     HttpExchangeRecorder.record_exchange_async(
-      prepared_request,
+      prepared_request_with_timing,
       response_with_body,
-      response_time,
+      outbound_time,
       0
     )
 
+    emit_proxy_overhead_telemetry(stream_data, proxy_overhead_us)
     Logger.debug("[HTTP/2] Stream #{stream_id} exchange recorded (direct)")
   end
 
@@ -2896,7 +2930,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          response,
          stream_id
        ) do
-    response_time = calculate_stream_response_time(stream_data)
+    outbound_time = calculate_stream_response_time(stream_data)
+    full_response_time = compute_response_time_us(stream_data)
+    proxy_overhead_us = compute_proxy_overhead_us(full_response_time, outbound_time)
+
+    prepared_request_with_timing =
+      prepared_request
+      |> Map.put(:proxy_overhead_us, proxy_overhead_us)
+      |> Map.put(:response_time_us, full_response_time)
 
     # Pass raw collector to the async recording Task (finalize happens there, not in GenServer)
     response_with_collector =
@@ -2906,12 +2947,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       end
 
     HttpExchangeRecorder.record_exchange_async(
-      prepared_request,
+      prepared_request_with_timing,
       response_with_collector,
-      response_time,
+      outbound_time,
       0
     )
 
+    emit_proxy_overhead_telemetry(stream_data, proxy_overhead_us)
     Logger.debug("[HTTP/2] Stream #{stream_id} exchange recorded")
   end
 
@@ -2919,10 +2961,45 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp calculate_stream_response_time(%{request_start_time: start_time})
        when not is_nil(start_time) do
-    System.monotonic_time(:millisecond) - start_time
+    System.monotonic_time(:microsecond) - start_time
   end
 
   defp calculate_stream_response_time(_stream_data), do: nil
+
+  # Compute full proxy time in microseconds.
+  # Uses response_sent_at (writer completion time) to avoid GenServer mailbox delay.
+  defp compute_response_time_us(stream_data) do
+    case Map.get(stream_data, :process_start_time) do
+      nil ->
+        nil
+
+      process_start_time_us ->
+        end_time_us =
+          Map.get(stream_data, :response_sent_at) || System.monotonic_time(:microsecond)
+
+        end_time_us - process_start_time_us
+    end
+  end
+
+  # Compute proxy overhead in microseconds.
+  defp compute_proxy_overhead_us(response_time_us, outbound_time_us)
+       when is_integer(response_time_us) and is_integer(outbound_time_us) do
+    max(response_time_us - outbound_time_us, 0)
+  end
+
+  defp compute_proxy_overhead_us(_, _), do: nil
+
+  defp emit_proxy_overhead_telemetry(_stream_data, nil), do: :ok
+
+  defp emit_proxy_overhead_telemetry(stream_data, proxy_overhead_us) do
+    tenant_id = Map.get(stream_data, :tenant_id)
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :proxy_overhead],
+      %{duration: proxy_overhead_us},
+      %{tenant_id: tenant_id, protocol: :http2}
+    )
+  end
 
   # Emit request_complete telemetry for HTTP/2 streams (measures from process_start_time)
   defp emit_request_complete_telemetry(%{process_start_time: start_time} = stream_data, status)
@@ -3744,7 +3821,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       }
     )
 
-    request_start_time = System.monotonic_time(:millisecond)
+    request_start_time = System.monotonic_time(:microsecond)
 
     if stream_callback,
       do: stream_callback.({:recording_info, prepared_request, request_start_time})
@@ -3754,7 +3831,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     case match_test(stream.authority, request_data_with_rules, tenant_id) do
       {:ok, mock_response} ->
         # Found a matching mock - return mock response
-        response_time_ms = System.monotonic_time(:millisecond) - request_start_time
+        response_time_us = System.monotonic_time(:microsecond) - request_start_time
         response = TestExecutor.create_response(mock_response)
 
         Logger.info(
@@ -3766,12 +3843,23 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # already has prepared_request and will record via the completion handler.
         # Recording here too would cause a duplicate key violation.
         if should_record && stream_callback == nil do
+          mock_stream = %{stream | request_start_time: request_start_time}
+          full_response_time = compute_response_time_us(mock_stream)
+          proxy_overhead_us = compute_proxy_overhead_us(full_response_time, response_time_us)
+
+          prepared_request_with_timing =
+            prepared_request
+            |> Map.put(:proxy_overhead_us, proxy_overhead_us)
+            |> Map.put(:response_time_us, full_response_time)
+
           HttpExchangeRecorder.record_exchange_async(
-            prepared_request,
+            prepared_request_with_timing,
             response,
-            response_time_ms,
+            response_time_us,
             0
           )
+
+          emit_proxy_overhead_telemetry(%{tenant_id: tenant_id}, proxy_overhead_us)
         end
 
         {:ok, response}
@@ -3862,12 +3950,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
        ) do
     case make_upstream_request(request_data_with_rules, final_url, tenant_id, stream_callback) do
       {:ok, response} ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
+        response_time = System.monotonic_time(:microsecond) - request_start_time
 
         handle_upstream_http2_success(
           response,
           response_time,
-          stream,
+          %{stream | request_start_time: request_start_time},
           url,
           tenant_id,
           request_data_with_rules,
@@ -3877,7 +3965,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         )
 
       {:error, reason} ->
-        response_time = System.monotonic_time(:millisecond) - request_start_time
+        response_time = System.monotonic_time(:microsecond) - request_start_time
 
         handle_upstream_http2_error(
           reason,
@@ -3902,22 +3990,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          should_record,
          stream_callback
        ) do
-    # Note: [:reactive_proxy, :pool, :request] telemetry is emitted by MintHttp2Pool
-    # to avoid double-counting. Only emit total_request here.
-    :telemetry.execute(
-      [:reactive_proxy, :hot_path, :total_request],
-      %{duration: response_time * 1000},
-      %{
-        host: stream.authority,
-        port: 443,
-        status: response.status,
-        protocol: :http2,
-        tenant_id: tenant_id
-      }
-    )
-
     Logger.debug(
-      "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{response_time}ms)"
+      "[HTTP/2] Stream #{stream.id} got response: #{response.status} from #{url} (#{div(response_time, 1000)}ms)"
     )
 
     transformed_response =
@@ -3932,6 +4006,26 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         tenant_id
       )
 
+    full_response_time = compute_response_time_us(stream)
+    proxy_overhead_us = compute_proxy_overhead_us(full_response_time, response_time)
+
+    # Emit total_request telemetry with full proxy time
+    if full_response_time do
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :total_request],
+        %{duration: full_response_time},
+        %{
+          host: stream.authority,
+          port: 443,
+          status: response.status,
+          protocol: :http2,
+          tenant_id: tenant_id
+        }
+      )
+    end
+
+    emit_proxy_overhead_telemetry(%{tenant_id: tenant_id}, proxy_overhead_us)
+
     if should_record && stream_callback == nil do
       prepared_request_with_assertion =
         add_assertion_to_prepared_request_h2(
@@ -3940,6 +4034,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           final_response,
           response_time
         )
+        |> Map.put(:proxy_overhead_us, proxy_overhead_us)
+        |> Map.put(:response_time_us, full_response_time)
 
       HttpExchangeRecorder.record_exchange_async(
         prepared_request_with_assertion,
@@ -3962,18 +4058,21 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          stream_callback
        ) do
     error_status = upstream_error_status(reason)
+    full_response_time = compute_response_time_us(stream)
 
-    :telemetry.execute(
-      [:reactive_proxy, :hot_path, :total_request],
-      %{duration: response_time * 1000},
-      %{
-        host: stream.authority,
-        port: 443,
-        status: error_status,
-        protocol: :http2,
-        tenant_id: tenant_id
-      }
-    )
+    if full_response_time do
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :total_request],
+        %{duration: full_response_time},
+        %{
+          host: stream.authority,
+          port: 443,
+          status: error_status,
+          protocol: :http2,
+          tenant_id: tenant_id
+        }
+      )
+    end
 
     report_stream_budget_pressure(reason, tenant_id)
 
@@ -4749,7 +4848,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       status_code: response.status,
       headers: response.headers,
       body_size: byte_size(response.body || ""),
-      response_time_ms: response_time
+      response_time_us: response_time
     }
 
     spy_test_info = %{

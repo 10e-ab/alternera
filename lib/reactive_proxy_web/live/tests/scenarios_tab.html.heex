@@ -644,10 +644,12 @@
                             <span class="font-mono font-bold">{details["status_code"]}</span>
                           </div>
                         <% end %>
-                        <%= if details["response_time_ms"] do %>
+                        <%= if details["response_time_us"] do %>
                           <div class="flex items-center gap-2">
                             <span class="text-gray-500 dark:text-gray-400">Response Time:</span>
-                            <span class="font-mono">{details["response_time_ms"]}ms</span>
+                            <span class="font-mono">
+                              {Float.round(details["response_time_us"] / 1000, 1)}ms
+                            </span>
                           </div>
                         <% end %>
                       </div>
