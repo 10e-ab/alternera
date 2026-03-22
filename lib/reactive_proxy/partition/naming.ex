@@ -168,7 +168,12 @@ defmodule ReactiveProxy.Partition.Naming do
   end
 
   @doc """
-  Returns the timestamp column used for partitioning a given table type.
+  Returns the primary timestamp column for a given table type.
+
+  Note: This is the display/filter timestamp, NOT the partition key.
+  Since the UUIDv7 migration, partitioning uses `id` (which encodes
+  millisecond timestamps). This column is retained for display in the
+  UI and for domain-specific filtering (e.g. `period_start` for stats).
 
   ## Examples
 

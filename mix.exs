@@ -132,6 +132,7 @@ defmodule ReactiveProxy.MixProject do
       {:plug_cowboy, "~> 2.7", only: [:test, :dev]},
       {:floki, "~> 0.35", only: :test},
       {:excoveralls, "~> 0.17", only: :test},
+      {:uniq, "~> 0.6"},
       {:stream_data, "~> 1.0"},
       {:benchee, "~> 1.2", only: [:dev, :test]},
       {:sobelow, "~> 0.13", only: [:dev, :test]},

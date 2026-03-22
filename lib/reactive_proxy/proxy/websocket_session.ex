@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Partition.UUIDv7
+
   postgres do
     table "websocket_sessions"
     repo ReactiveProxy.Repo
@@ -58,8 +60,15 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
 
     read :recent_sessions do
       argument :hours_ago, :integer, default: 24
-      filter expr(connected_at > ago(^arg(:hours_ago), :hour))
-      prepare build(sort: [connected_at: :desc])
+
+      prepare fn query, _context ->
+        hours = Ash.Query.get_argument(query, :hours_ago)
+        cutoff = DateTime.add(DateTime.utc_now(), -hours, :hour)
+        cutoff_id = UUIDv7.from_datetime(cutoff)
+        Ash.Query.do_filter(query, id: [greater_than_or_equal: cutoff_id])
+      end
+
+      prepare build(sort: [id: :desc])
     end
 
     create :create do

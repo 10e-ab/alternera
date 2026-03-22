@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Partition.Period
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Repo
 
   import Ecto.Query
@@ -209,13 +210,21 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   @spec move_misrouted_rows_for_table(atom()) :: {:ok, integer()} | {:error, term()}
   def move_misrouted_rows_for_table(table_type) do
     default_table = Naming.default_partition(table_type)
-    timestamp_col = timestamp_column_for(table_type)
 
-    # Query distinct tenant/time groups from the default partition.
-    # We get the raw date so we can determine the correct period per tenant's interval.
+    # Query distinct tenant/date groups from the default partition.
+    # For most tables, extract date from UUIDv7 id (encodes insertion time).
+    # For passthrough_stats, use period_start instead — aggregate records have
+    # IDs encoding creation time, not the period they represent.
+    date_expr =
+      if table_type == :passthrough_stats do
+        "period_start::date"
+      else
+        "uuid_extract_timestamp(id)::date"
+      end
+
     sql = """
     SELECT DISTINCT tenant_id::text,
-           #{timestamp_col}::date AS row_date
+           #{date_expr} AS row_date
     FROM #{default_table}
     LIMIT 1000
     """
@@ -238,18 +247,6 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
         error
     end
   end
-
-  # Returns the timestamp column name for each table type
-  defp timestamp_column_for(:http_exchanges), do: "requested_at"
-  defp timestamp_column_for(:websocket_sessions), do: "connected_at"
-  defp timestamp_column_for(:websocket_messages), do: "timestamp"
-  defp timestamp_column_for(:rule_executions), do: "inserted_at"
-  defp timestamp_column_for(:test_executions), do: "inserted_at"
-  defp timestamp_column_for(:passthrough_stats), do: "period_start"
-  defp timestamp_column_for(:certificate_errors), do: "occurred_at"
-  defp timestamp_column_for(:performance_metrics), do: "snapshot_at"
-  defp timestamp_column_for(:inbound_connections), do: "connected_at"
-  defp timestamp_column_for(:outbound_connections), do: "connected_at"
 
   # Private helpers
 
@@ -284,13 +281,10 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   defp move_partition_rows(table_type, tenant_id, %Period{} = period) do
     default_table = Naming.default_partition(table_type)
     parent_table = Naming.parent_table(table_type)
-    timestamp_col = timestamp_column_for(table_type)
 
     {range_start, range_end} = Period.date_range(period)
-
-    # Convert dates to NaiveDateTime for timestamp columns
-    period_start = NaiveDateTime.new!(range_start, ~T[00:00:00])
-    period_end = NaiveDateTime.new!(range_end, ~T[00:00:00])
+    uuid_start = UUIDv7.from_date(range_start)
+    uuid_end = UUIDv7.from_date(range_end)
 
     # Convert string UUID to binary for Postgrex parameterized queries
     {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
@@ -300,11 +294,11 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     SELECT COUNT(*)
     FROM #{default_table}
     WHERE tenant_id = $1
-      AND #{timestamp_col} >= $2
-      AND #{timestamp_col} < $3
+      AND id >= $2::uuid
+      AND id < $3::uuid
     """
 
-    case Repo.query(count_sql, [tenant_uuid_binary, period_start, period_end]) do
+    case Repo.query(count_sql, [tenant_uuid_binary, uuid_start, uuid_end]) do
       {:ok, %{rows: [[0]]}} ->
         # No rows to move, just ensure partitions exist
         with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
@@ -325,9 +319,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
           period,
           default_table,
           parent_table,
-          timestamp_col,
-          period_start,
-          period_end
+          uuid_start,
+          uuid_end
         )
 
       {:error, _} = error ->
@@ -348,9 +341,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
          %Period{} = period,
          default_table,
          parent_table,
-         timestamp_col,
-         period_start,
-         period_end
+         uuid_start,
+         uuid_end
        ) do
     staging_table = "partition_staging_#{:erlang.unique_integer([:positive])}"
 
@@ -370,9 +362,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
               default_table,
               staging_table,
               tenant_uuid_binary,
-              timestamp_col,
-              period_start,
-              period_end,
+              uuid_start,
+              uuid_end,
               0
             )
 
@@ -386,7 +377,6 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
               insert_from_staging_in_batches(
                 staging_table,
                 parent_table,
-                timestamp_col,
                 0
               )
 
@@ -417,9 +407,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
          default_table,
          staging_table,
          tenant_uuid_binary,
-         timestamp_col,
-         week_start,
-         week_end,
+         uuid_start,
+         uuid_end,
          total_moved
        ) do
     # Stop if we've reached the per-run limit
@@ -434,8 +423,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
         WHERE id IN (
           SELECT id FROM #{default_table}
           WHERE tenant_id = $1
-            AND #{timestamp_col} >= $2
-            AND #{timestamp_col} < $3
+            AND id >= $2::uuid
+            AND id < $3::uuid
           LIMIT #{@batch_size}
         )
         RETURNING *
@@ -444,7 +433,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
       SELECT * FROM moved
       """
 
-      case Repo.query(move_sql, [tenant_uuid_binary, week_start, week_end], timeout: 60_000) do
+      case Repo.query(move_sql, [tenant_uuid_binary, uuid_start, uuid_end], timeout: 60_000) do
         {:ok, %{num_rows: 0}} ->
           total_moved
 
@@ -456,9 +445,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
             default_table,
             staging_table,
             tenant_uuid_binary,
-            timestamp_col,
-            week_start,
-            week_end,
+            uuid_start,
+            uuid_end,
             new_total
           )
 
@@ -470,7 +458,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   end
 
   # Insert rows from staging back to parent in batches
-  defp insert_from_staging_in_batches(staging_table, parent_table, timestamp_col, total_inserted) do
+  defp insert_from_staging_in_batches(staging_table, parent_table, total_inserted) do
     # Use CTE to atomically delete from staging and insert to parent
     insert_sql = """
     WITH batch AS (
@@ -483,7 +471,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     )
     INSERT INTO #{parent_table}
     SELECT * FROM batch
-    ON CONFLICT (id, tenant_id, #{timestamp_col}) DO NOTHING
+    ON CONFLICT (tenant_id, id) DO NOTHING
     """
 
     case Repo.query(insert_sql, [], timeout: 60_000) do
@@ -498,7 +486,6 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
         insert_from_staging_in_batches(
           staging_table,
           parent_table,
-          timestamp_col,
           total_inserted + inserted
         )
 

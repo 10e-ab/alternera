@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
@@ -472,7 +473,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
         nil,
         [
           table: "certificate_errors",
-          timestamp_column: :occurred_at,
           active_filter_count: count_active_filters(filters)
         ],
         tenant_id
@@ -648,7 +648,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
     query =
       build_error_query(time_range_minutes, filters, current_user)
-      |> Ash.Query.sort(occurred_at: :desc)
+      |> Ash.Query.sort(id: :desc)
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
 
@@ -679,9 +679,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp build_error_query(time_range_minutes, filters, current_user) do
     cutoff_time = DateTime.add(DateTime.utc_now(), -time_range_minutes, :minute)
+    cutoff_id = UUIDv7.from_datetime(cutoff_time)
 
     CertificateError
-    |> Ash.Query.filter(occurred_at >= ^cutoff_time)
+    |> Ash.Query.filter(id >= ^cutoff_id)
     |> Ash.Query.select(certificate_error_display_fields())
     |> apply_error_host_filter(filters)
     |> apply_error_message_filter(filters)

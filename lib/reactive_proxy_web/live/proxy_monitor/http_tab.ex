@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.QueryBuilder
@@ -34,7 +35,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # are active. Without this cap, an ILIKE filter over a 7-day range could scan millions
   # of rows since those columns aren't indexed. The cap works by finding the timestamp
   # at the Nth most recent row and using it to tighten the date range — the PK index
-  # (tenant_id, requested_at, id) makes this lookup fast.
+  # (tenant_id, id) makes this lookup fast.
   # Configurable per tenant via Settings.get_monitor_max_scan_rows/1 (default: 1,000,000).
 
   @impl true
@@ -1715,14 +1716,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     # When column filters are active (URL, headers, body, etc.), cap the scan window
     # to the configured max scan rows. This prevents slow full-partition scans
-    # since those columns aren't indexed — only (tenant_id, requested_at) is.
+    # since those columns aren't indexed — only (tenant_id, id) is.
     {from_date, scan_capped_from, scan_cap_limit} =
       ScanCap.maybe_tighten_date_range(
         from_date,
         to_date,
         [
           table: "http_exchanges",
-          timestamp_column: :requested_at,
           active_filter_count: count_active_filters(filters)
         ],
         socket.assigns.tenant_id
@@ -1910,7 +1910,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # when rows are expanded. Filters can still query body fields without selecting them.
     HttpExchange
     |> apply_date_range_filter(from_date, to_date)
-    |> Ash.Query.sort(requested_at: :desc, id: :desc)
+    |> Ash.Query.sort(id: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page)
     |> Ash.Query.select(exchange_base_fields())
@@ -1927,9 +1927,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     # NOTE: Always select only base fields for display - body fields are fetched on-demand
     # when rows are expanded. Filters can still query body fields without selecting them.
+    cutoff_id = UUIDv7.from_datetime(cutoff_time)
+
     HttpExchange
-    |> Ash.Query.filter(requested_at >= ^cutoff_time)
-    |> Ash.Query.sort(requested_at: :desc, id: :desc)
+    |> Ash.Query.filter(id >= ^cutoff_id)
+    |> Ash.Query.sort(id: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page)
     |> Ash.Query.select(exchange_base_fields())
@@ -1979,10 +1981,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp apply_date_range_filter(query, from_date, to_date) do
     query
     |> then(fn q ->
-      if from_date, do: Ash.Query.filter(q, requested_at >= ^from_date), else: q
+      if from_date do
+        from_id = UUIDv7.from_datetime(from_date)
+        Ash.Query.filter(q, id >= ^from_id)
+      else
+        q
+      end
     end)
     |> then(fn q ->
-      if to_date, do: Ash.Query.filter(q, requested_at <= ^to_date), else: q
+      if to_date do
+        to_id = UUIDv7.upper_bound(to_date)
+        Ash.Query.filter(q, id <= ^to_id)
+      else
+        q
+      end
     end)
   end
 
@@ -2576,16 +2588,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp fetch_exchange_by_id(socket, exchange_id, current_user, tenant_id) do
-    # Use a filtered query instead of Ash.get to include requested_at range.
-    # The http_exchanges table is partitioned by (tenant_id, requested_at),
-    # so without a requested_at filter, Postgres scans ALL partitions (~165ms).
-    # With partition pruning this drops to ~1ms.
-    {from_date, to_date} = calculate_date_range(socket, socket.assigns[:timezone])
-
+    # With UUIDv7 partitioning on (tenant_id, id), filtering by id automatically
+    # prunes to the correct partition — no separate date range filter needed.
     result =
       HttpExchange
       |> Ash.Query.filter(id == ^exchange_id)
-      |> Ash.Query.filter(requested_at >= ^from_date and requested_at <= ^to_date)
       |> Ash.Query.load([
         :request_text_body,
         :request_binary_body,

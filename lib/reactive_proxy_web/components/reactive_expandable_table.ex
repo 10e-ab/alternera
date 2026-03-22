@@ -147,7 +147,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   Enum.map(@col, fn col ->
                     effectively_sortable =
                       col[:sortable] && @sort_event &&
-                        (!@sort_restricted || col[:field] == :requested_at)
+                        (!@sort_restricted || col[:field] == :id)
 
                     disabled =
                       col[:sortable] && @sort_event && @sort_restricted &&

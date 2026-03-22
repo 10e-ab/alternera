@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   """
   @spec record_inbound_open(map()) :: binary()
   def record_inbound_open(attrs) do
-    id = Ecto.UUID.generate()
+    id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record =
@@ -173,7 +173,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   """
   @spec record_outbound_open(map()) :: binary()
   def record_outbound_open(attrs) do
-    id = Ecto.UUID.generate()
+    id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record =

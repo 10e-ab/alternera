@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   use ReactiveProxyWeb.PaletteAction
   require Logger
   require Ash.Query
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
@@ -260,8 +261,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:timeline_graph, changes.new_timeline_graph)
       |> assign(:search_filters_collapsed, search_filters_collapsed)
       |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
-      # Always reset sort to requested_at on new search (PK, fast)
-      |> assign(:sort_field, :requested_at)
+      # Always reset sort to id on new search (PK, fast)
+      |> assign(:sort_field, :id)
       |> assign(:sort_direction, :desc)
       |> maybe_load_data()
       |> then(fn s ->
@@ -347,10 +348,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     socket =
       socket
       # Clear expanded rows and reset to page 1 on new search
-      # Always reset sort to requested_at (PK, fast) — user can re-sort after count arrives
+      # Always reset sort to id (PK, fast) — user can re-sort after count arrives
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:current_page, 1)
-      |> assign(:sort_field, :requested_at)
+      |> assign(:sort_field, :id)
       |> assign(:sort_direction, :desc)
       |> assign(:current_uri, path)
       |> assign(:filter_form, to_form(filters))
@@ -605,7 +606,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     sort_direction = parse_sort_direction(direction)
     Logger.info("[Search] Parsed sort: field=#{sort_field}, direction=#{sort_direction}")
 
-    if sort_field != :requested_at and sort_restricted?(socket) do
+    if sort_field != :id and sort_restricted?(socket) do
       Logger.info("[Search] Sort blocked: result set too large for non-PK sort")
 
       {:noreply,
@@ -1554,7 +1555,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Allowed sort fields for search results
-  @sort_fields ~w(requested_at method url status_code response_time_us)a
+  @sort_fields ~w(id method url status_code response_time_us)a
 
   defp maybe_prettify_body(socket, _body_id, nil), do: socket
 
@@ -1591,8 +1592,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp parse_sort_field(nil), do: :requested_at
-  defp parse_sort_field(""), do: :requested_at
+  defp parse_sort_field(nil), do: :id
+  defp parse_sort_field(""), do: :id
 
   defp parse_sort_field(field) when is_binary(field) do
     field_atom = String.to_existing_atom(field)
@@ -1600,10 +1601,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     if field_atom in @sort_fields do
       field_atom
     else
-      :requested_at
+      :id
     end
   rescue
-    ArgumentError -> :requested_at
+    ArgumentError -> :id
   end
 
   defp parse_sort_direction("asc"), do: :asc
@@ -1762,7 +1763,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       assigns_snapshot = %{
         sort_restricted: true,
-        sort_field: :requested_at,
+        sort_field: :id,
         sort_direction: :desc
       }
 
@@ -2209,10 +2210,20 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     query
     |> then(fn q ->
-      if chunk_from, do: filter(q, requested_at >= ^chunk_from), else: q
+      if chunk_from do
+        from_id = UUIDv7.from_datetime(chunk_from)
+        filter(q, id >= ^from_id)
+      else
+        q
+      end
     end)
     |> then(fn q ->
-      if chunk_to, do: filter(q, requested_at <= ^chunk_to), else: q
+      if chunk_to do
+        to_id = UUIDv7.upper_bound(chunk_to)
+        filter(q, id <= ^to_id)
+      else
+        q
+      end
     end)
   end
 
@@ -2358,7 +2369,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       mode: mode,
       has_more: next_continuation != nil
     })
-    # If sort just became restricted and we're on a non-PK field, reset to requested_at.
+    # If sort just became restricted and we're on a non-PK field, reset to id.
     # Also rotate search_ref so any in-flight async search task (which was built with
     # sort_restricted: false in its assigns_snapshot) is rejected when it completes —
     # otherwise it could overwrite the correctly-sorted re-query results.
@@ -2369,11 +2380,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp maybe_activate_sort_restriction(socket, was_restricted) do
     now_restricted = socket.assigns.sort_restricted
 
-    if now_restricted and not was_restricted and socket.assigns.sort_field != :requested_at do
+    if now_restricted and not was_restricted and socket.assigns.sort_field != :id do
       running_count = socket.assigns.timeline_count_accumulator
 
       Logger.info(
-        "[Search] Sort restriction activated (#{running_count} > #{socket.assigns.sort_row_threshold}), resetting to requested_at"
+        "[Search] Sort restriction activated (#{running_count} > #{socket.assigns.sort_row_threshold}), resetting to id"
       )
 
       if pid = socket.assigns.search_task_pid do
@@ -2396,7 +2407,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       # timeline_task_pid is nilled by apply_timeline_batch_result immediately after
       # this function returns (before the next {:load_timeline_batch} send), so a
       # cancel_search arriving in that window will see nil and skip terminate_child.
-      |> assign(:sort_field, :requested_at)
+      |> assign(:sort_field, :id)
       |> assign(:sort_direction, :desc)
       |> assign(:current_page, 1)
       |> assign(:search_ref, {:pk_sort_reset, make_ref()})
@@ -2839,23 +2850,35 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     case Ecto.UUID.dump(tenant_id) do
       {:ok, tenant_uuid} ->
+        upper_id = UUIDv7.upper_bound(chunk_upper)
+
         query =
           from(e in "http_exchanges",
             where: e.tenant_id == ^tenant_uuid,
-            where: e.requested_at <= ^chunk_upper,
-            order_by: [desc: e.requested_at],
+            where: e.id <= type(^upper_id, :binary_id),
+            order_by: [desc: e.id],
             offset: ^chunk_size,
             limit: 1,
-            select: e.requested_at
+            select: e.id
           )
 
         query =
-          if from_date, do: from(e in query, where: e.requested_at >= ^from_date), else: query
+          if from_date do
+            from_id = UUIDv7.from_datetime(from_date)
+            from(e in query, where: e.id >= type(^from_id, :binary_id))
+          else
+            query
+          end
 
         case ReactiveProxy.SearchRepo.one(query, timeout: 30_000) do
-          nil -> nil
-          %NaiveDateTime{} = ndt -> DateTime.from_naive!(ndt, "Etc/UTC")
-          %DateTime{} = dt -> dt
+          nil ->
+            nil
+
+          id when is_binary(id) ->
+            case UUIDv7.to_datetime(id) do
+              {:ok, dt} -> dt
+              {:error, _} -> nil
+            end
         end
 
       :error ->
@@ -3010,7 +3033,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     Logger.info("[Search] Date range: from=#{inspect(from)} to_rounded=#{inspect(to_rounded)}")
 
     import Ash.Query
-    filter(query, requested_at >= ^from and requested_at <= ^to_rounded)
+    from_id = UUIDv7.from_datetime(from)
+    to_id = UUIDv7.upper_bound(to_rounded)
+    filter(query, id >= ^from_id and id <= ^to_id)
   end
 
   defp apply_date_range_to_query(query, _), do: query
@@ -3043,8 +3068,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp build_paginated_query(query, assigns, per_page, offset) do
     # Enforce PK sort when restricted, regardless of what sort_field says
     {sort_field, sort_direction} =
-      if assigns.sort_restricted and assigns.sort_field != :requested_at do
-        {:requested_at, :desc}
+      if assigns.sort_restricted and assigns.sort_field != :id do
+        {:id, :desc}
       else
         {assigns.sort_field, assigns.sort_direction}
       end
@@ -3361,18 +3386,17 @@ defmodule ReactiveProxyWeb.SearchLive do
     query
     |> then(fn q ->
       if from_date do
-        # Use Ash filter macro syntax
-        filter(q, requested_at >= ^from_date)
+        from_id = UUIDv7.from_datetime(from_date)
+        filter(q, id >= ^from_id)
       else
         q
       end
     end)
     |> then(fn q ->
       if to_date do
-        # Round up to end of minute if seconds are 0
         to_date = round_up_to_end_of_minute(to_date)
-        # Use Ash filter macro syntax
-        filter(q, requested_at <= ^to_date)
+        to_id = UUIDv7.upper_bound(to_date)
+        filter(q, id <= ^to_id)
       else
         q
       end
@@ -3795,7 +3819,13 @@ defmodule ReactiveProxyWeb.SearchLive do
       )
 
     if from && to do
-      from(e in base, where: e.requested_at >= ^from, where: e.requested_at <= ^to)
+      from_id = UUIDv7.from_datetime(from)
+      to_id = UUIDv7.upper_bound(to)
+
+      from(e in base,
+        where: e.id >= type(^from_id, :binary_id),
+        where: e.id <= type(^to_id, :binary_id)
+      )
     else
       base
     end
@@ -3843,7 +3873,9 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp apply_date_range_to_ash_query(ash_query, from, to) do
     import Ash.Query
-    filter(ash_query, requested_at >= ^from and requested_at <= ^to)
+    from_id = UUIDv7.from_datetime(from)
+    to_id = UUIDv7.upper_bound(to)
+    filter(ash_query, id >= ^from_id and id <= ^to_id)
   end
 
   defp convert_ash_to_ecto_with_tenant(ash_query, tenant_id_binary, base_query) do
@@ -4309,7 +4341,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:per_page, @page_size)
     |> assign(:has_more_pages, false)
     |> assign(:expanded_rows, MapSet.new())
-    |> assign(:sort_field, :requested_at)
+    |> assign(:sort_field, :id)
     |> assign(:sort_direction, :desc)
     # Start unlocked — consistent with the "start unlocked" invariant in load_timeline_data.
     # The first search activates restriction if the count exceeds sort_row_threshold.

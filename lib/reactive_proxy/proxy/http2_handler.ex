@@ -1219,7 +1219,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     new_data =
       if stream do
         # Generate record ID for this exchange
-        record_id = Ecto.UUID.generate()
+        record_id = Uniq.UUID.uuid7()
 
         # Get tenant_id from prepared_request if available (recording_info arrives first)
         tenant_id = get_in(existing_stream_data, [:prepared_request, :tenant_id]) || "unknown"
@@ -1836,7 +1836,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           if end_stream do
             nil
           else
-            record_id = Ecto.UUID.generate()
+            record_id = Uniq.UUID.uuid7()
 
             collector_opts = [
               content_type: content_type,

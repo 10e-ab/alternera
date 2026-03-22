@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   Returns `{:ok, execution_id}` on success, `{:error, reason}` on failure.
   """
   def create(attrs) when is_map(attrs) do
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record = attrs_to_db_record(attrs, record_id, now)
@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Testing.TestExecutionRecorder do
   Returns `{record_id, db_record}` for use in bulk inserts.
   """
   def build_db_record(attrs) when is_map(attrs) do
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
     db_record = attrs_to_db_record(attrs, record_id, now)
     {record_id, db_record}

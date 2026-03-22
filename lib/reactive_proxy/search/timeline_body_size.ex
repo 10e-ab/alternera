@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Search.TimelineBodySize do
   import Ecto.Query
   require Logger
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Search.Timeline
 
   @type body_size_bucket :: %{
@@ -41,7 +42,11 @@ defmodule ReactiveProxy.Search.TimelineBodySize do
       |> exclude(:order_by)
       |> exclude(:limit)
       |> exclude(:offset)
-      |> where([e], e.requested_at >= ^bucket_start and e.requested_at < ^bucket_end)
+      |> where(
+        [e],
+        e.id >= type(^UUIDv7.from_datetime(bucket_start), :binary_id) and
+          e.id < type(^UUIDv7.from_datetime(bucket_end), :binary_id)
+      )
       |> select([e], %{
         count: count(e.id),
         avg_request_size: avg(coalesce(e.request_body_size, 0)),

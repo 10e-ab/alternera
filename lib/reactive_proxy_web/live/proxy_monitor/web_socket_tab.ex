@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   import ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   import Ecto.Query, only: [dynamic: 1, dynamic: 2, from: 2, select: 3]
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
@@ -680,7 +681,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
         to_date,
         [
           table: "websocket_sessions",
-          timestamp_column: :connected_at,
           active_filter_count: count_active_filters(filters)
         ],
         tenant_id
@@ -729,17 +729,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   defp build_session_query(start_time, to_date, filters, page, per_page) do
     offset = (page - 1) * per_page
 
+    start_id = UUIDv7.from_datetime(start_time)
+
     WebSocketSession
     |> Ash.Query.new()
-    |> Ash.Query.filter(connected_at > ^start_time)
+    |> Ash.Query.filter(id >= ^start_id)
     |> then(fn query ->
       if to_date do
-        Ash.Query.filter(query, connected_at <= ^to_date)
+        to_id = UUIDv7.upper_bound(to_date)
+        Ash.Query.filter(query, id <= ^to_id)
       else
         query
       end
     end)
-    |> Ash.Query.sort(connected_at: :desc)
+    |> Ash.Query.sort(id: :desc)
     |> apply_session_filters(filters)
     |> Ash.Query.select(websocket_session_display_fields())
     |> Ash.Query.limit(per_page + 1)
@@ -842,27 +845,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     # Convert tenant_id to binary UUID for Ecto
     {:ok, tenant_id_binary} = Ecto.UUID.dump(tenant_id)
 
-    # Convert DateTime to NaiveDateTime for database comparison
-    # The database stores connected_at as timestamp without timezone
-    from_date_naive = if from_date, do: DateTime.to_naive(from_date), else: nil
-    to_date_naive = if to_date, do: DateTime.to_naive(to_date), else: nil
-
     # Build base query with time range
     base_query =
       from ws in "websocket_sessions",
         where: ws.tenant_id == ^tenant_id_binary
 
-    # Apply date range filters
+    # Apply date range filters using UUIDv7 bounds for partition pruning
     base_query =
-      if from_date_naive do
-        from ws in base_query, where: ws.connected_at > ^from_date_naive
+      if from_date do
+        from_id = UUIDv7.from_datetime(from_date)
+        from ws in base_query, where: ws.id >= type(^from_id, :binary_id)
       else
         base_query
       end
 
     base_query =
-      if to_date_naive do
-        from ws in base_query, where: ws.connected_at <= ^to_date_naive
+      if to_date do
+        to_id = UUIDv7.upper_bound(to_date)
+        from ws in base_query, where: ws.id <= type(^to_id, :binary_id)
       else
         base_query
       end

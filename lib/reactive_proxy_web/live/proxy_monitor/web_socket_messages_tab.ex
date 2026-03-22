@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -788,7 +789,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         nil,
         [
           table: "websocket_messages",
-          timestamp_column: :timestamp,
           active_filter_count: count_active_filters(filters)
         ],
         tenant_id
@@ -800,9 +800,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     # Build paginated query with per_page + 1 (sentinel pattern - no COUNT query needed)
     query =
       WebSocketMessage
-      |> Ash.Query.filter(session.connected_at > ^cutoff or session.disconnected_at > ^cutoff)
+      |> Ash.Query.filter(id >= ^UUIDv7.from_datetime(cutoff))
       |> apply_message_filters(filters, timezone)
-      |> Ash.Query.sort(timestamp: :desc)
+      |> Ash.Query.sort(id: :desc)
       |> Ash.Query.limit(per_page + 1)
       |> Ash.Query.offset(offset)
       |> Ash.Query.select(ws_message_base_fields())
@@ -976,7 +976,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
        when is_binary(time_range_str) and time_range_str != "" do
     minutes = String.to_integer(time_range_str)
     cutoff = DateTime.utc_now() |> DateTime.add(-minutes * 60, :second)
-    Ash.Query.filter(query, timestamp > ^cutoff)
+    cutoff_id = UUIDv7.from_datetime(cutoff)
+    Ash.Query.filter(query, id >= ^cutoff_id)
   rescue
     _ -> query
   end
@@ -988,7 +989,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {from_date, to_date} = calculate_date_range(:custom, date_from, date_to, timezone)
 
     if from_date && to_date do
-      Ash.Query.filter(query, timestamp >= ^from_date and timestamp <= ^to_date)
+      from_id = UUIDv7.from_datetime(from_date)
+      to_id = UUIDv7.upper_bound(to_date)
+      Ash.Query.filter(query, id >= ^from_id and id <= ^to_id)
     else
       query
     end

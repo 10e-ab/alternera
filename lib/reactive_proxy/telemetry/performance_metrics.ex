@@ -4361,18 +4361,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp load_all_db_snapshots(from_time, to_time) do
     import Ash.Query
 
+    alias ReactiveProxy.Partition.UUIDv7
+    from_id = UUIDv7.from_datetime(from_time)
+
     query =
       PerformanceMetricSnapshot
-      |> filter(snapshot_at >= ^from_time)
+      |> filter(id >= ^from_id)
 
     query =
       if to_time do
-        filter(query, snapshot_at <= ^to_time)
+        to_id = UUIDv7.upper_bound(to_time)
+        filter(query, id <= ^to_id)
       else
         query
       end
 
-    query = sort(query, snapshot_at: :asc)
+    query = sort(query, id: :asc)
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, snapshots} ->

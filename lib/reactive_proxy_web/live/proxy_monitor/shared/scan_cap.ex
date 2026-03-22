@@ -4,13 +4,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
 
   When column filters are active, limits the query window to the most recent N rows
   (configurable per-tenant via `monitor_max_scan_rows`). This uses the PK index
-  (tenant_id, timestamp, id) so the lookup itself is fast — it just reads the index,
-  not row data.
+  (tenant_id, id) so the lookup itself is fast — it just reads the index, not row data.
   """
 
   require Logger
   import Ecto.Query, only: [from: 2]
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Settings
 
   # Allowlist of tables that may be passed to scan_cap_cutoff/5.
@@ -28,7 +28,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
 
   ## Options
   - `:table` — the raw table name (e.g. "websocket_sessions")
-  - `:timestamp_column` — the timestamp column atom (e.g. :connected_at)
   - `:active_filter_count` — number of active column filters (required)
   """
   def maybe_tighten_date_range(from_date, _to_date, _opts, tenant_id)
@@ -43,8 +42,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
       max_scan_rows = Settings.get_monitor_max_scan_rows(tenant_id)
 
       scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows,
-        table: Keyword.fetch!(opts, :table),
-        timestamp_column: Keyword.fetch!(opts, :timestamp_column)
+        table: Keyword.fetch!(opts, :table)
       )
     else
       {from_date, nil, nil}
@@ -52,23 +50,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
   end
 
   @doc """
-  Find the timestamp at the Nth most recent row and use it as a tighter from_date.
+  Find the ID at the Nth most recent row, extract its timestamp, and use it as a tighter from_date.
   """
   def scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, opts) do
     table = Keyword.fetch!(opts, :table)
-    ts_col = Keyword.fetch!(opts, :timestamp_column)
 
     if table in @allowed_tables do
-      do_scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, table, ts_col)
+      do_scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, table)
     else
       raise ArgumentError, "[ScanCap] disallowed table: #{inspect(table)}"
     end
   end
 
-  defp do_scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, table, ts_col) do
+  defp do_scan_cap_cutoff(from_date, to_date, tenant_id, max_scan_rows, table) do
     case Ecto.UUID.dump(tenant_id) do
       {:ok, tenant_uuid} ->
-        do_scan_cap_query(from_date, to_date, tenant_uuid, max_scan_rows, table, ts_col)
+        do_scan_cap_query(from_date, to_date, tenant_uuid, max_scan_rows, table)
 
       :error ->
         Logger.warning("[ScanCap] Invalid tenant_id #{inspect(tenant_id)}, skipping scan cap")
@@ -76,44 +73,49 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
     end
   end
 
-  defp do_scan_cap_query(from_date, to_date, tenant_uuid, max_scan_rows, table, ts_col) do
+  defp do_scan_cap_query(from_date, to_date, tenant_uuid, max_scan_rows, table) do
+    # Use id (UUIDv7, time-ordered) for ordering and boundary detection
     query =
       from(e in table,
         where: e.tenant_id == ^tenant_uuid,
-        order_by: [{:desc, field(e, ^ts_col)}],
+        order_by: [desc: e.id],
         offset: ^max_scan_rows,
         limit: 1,
-        select: field(e, ^ts_col)
+        select: e.id
       )
 
     query =
-      if from_date,
-        do: from(e in query, where: field(e, ^ts_col) >= ^from_date),
-        else: query
+      if from_date do
+        from_id = UUIDv7.from_datetime(from_date)
+        from(e in query, where: e.id >= type(^from_id, :binary_id))
+      else
+        query
+      end
 
     query =
-      if to_date,
-        do: from(e in query, where: field(e, ^ts_col) <= ^to_date),
-        else: query
+      if to_date do
+        to_id = UUIDv7.upper_bound(to_date)
+        from(e in query, where: e.id <= type(^to_id, :binary_id))
+      else
+        query
+      end
 
     case ReactiveProxy.SearchRepo.one(query, timeout: 2_000) do
       nil ->
         # Fewer than max_scan_rows in range — no cap needed
         {from_date, nil, nil}
 
-      cutoff_at ->
-        # Raw Ecto may return NaiveDateTime or DateTime depending on column type.
-        cutoff_dt =
-          case cutoff_at do
-            %NaiveDateTime{} = ndt -> DateTime.from_naive!(ndt, "Etc/UTC")
-            %DateTime{} = dt -> dt
-          end
+      cutoff_id when is_binary(cutoff_id) ->
+        case UUIDv7.to_datetime(cutoff_id) do
+          {:ok, cutoff_dt} ->
+            if from_date && DateTime.compare(from_date, cutoff_dt) == :gt do
+              {from_date, nil, nil}
+            else
+              {cutoff_dt, cutoff_dt, max_scan_rows}
+            end
 
-        # Use the tighter boundary (most recent of from_date and cutoff)
-        if from_date && DateTime.compare(from_date, cutoff_dt) == :gt do
-          {from_date, nil, nil}
-        else
-          {cutoff_dt, cutoff_dt, max_scan_rows}
+          {:error, _} ->
+            {from_date, nil, nil}
         end
     end
   rescue

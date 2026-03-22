@@ -10,6 +10,8 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     authorizers: [Ash.Policy.Authorizer],
     primary_read_warning?: false
 
+  alias ReactiveProxy.Partition.UUIDv7
+
   postgres do
     table "websocket_messages"
     repo ReactiveProxy.Repo
@@ -43,7 +45,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     read :read do
       primary? true
       pagination keyset?: true, offset?: true, required?: false
-      prepare build(sort: [timestamp: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :by_session do
@@ -55,29 +57,36 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     read :by_direction do
       argument :direction, :string, allow_nil?: false
       filter expr(direction == ^arg(:direction))
-      prepare build(sort: [timestamp: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :by_message_type do
       argument :message_type, :string, allow_nil?: false
       filter expr(message_type == ^arg(:message_type))
-      prepare build(sort: [timestamp: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :recent_messages do
       argument :minutes_ago, :integer, default: 60
-      filter expr(timestamp > ago(^arg(:minutes_ago), :minute))
-      prepare build(sort: [timestamp: :desc])
+
+      prepare fn query, _context ->
+        minutes = Ash.Query.get_argument(query, :minutes_ago)
+        cutoff = DateTime.add(DateTime.utc_now(), -minutes, :minute)
+        cutoff_id = UUIDv7.from_datetime(cutoff)
+        Ash.Query.do_filter(query, id: [greater_than_or_equal: cutoff_id])
+      end
+
+      prepare build(sort: [id: :desc])
     end
 
     read :control_frames do
       filter expr(message_type in ["close", "ping", "pong"])
-      prepare build(sort: [timestamp: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :data_frames do
       filter expr(message_type in ["text", "binary", "continuation"])
-      prepare build(sort: [timestamp: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     create :create do
@@ -281,7 +290,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
 
   preparations do
     # Default to ordering by timestamp descending (newest first)
-    prepare build(sort: [timestamp: :desc])
+    prepare build(sort: [id: :desc])
   end
 
   changes do

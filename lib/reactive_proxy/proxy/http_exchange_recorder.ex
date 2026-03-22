@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     query_redact_duration = System.monotonic_time(:microsecond) - query_redact_start
 
     # Generate the record ID upfront - used for both UI and database
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
 
     # Prepare request data for broadcast (include headers and query_params for filtering)
     request_for_broadcast = %{
@@ -257,7 +257,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # Private functions
 
   defp record_mock_exchange(exchange_data) do
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     # The exchange_data already has all fields from the caller.

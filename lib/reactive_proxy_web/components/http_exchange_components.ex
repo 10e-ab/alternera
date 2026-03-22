@@ -279,7 +279,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :show_filter_buttons, :boolean, default: true
   attr :return_to, :string, default: nil
   attr :probes_enabled, :boolean, default: false
-  attr :sort_field, :atom, default: :requested_at
+  attr :sort_field, :atom, default: :id
   attr :sort_direction, :atom, default: :desc
   attr :sort_event, :string, default: nil
   attr :sort_restricted, :boolean, default: false

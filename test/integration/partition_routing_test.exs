@@ -196,6 +196,8 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
   defp create_exchange(tenant, opts \\ []) do
     requested_at = Keyword.get(opts, :requested_at, DateTime.utc_now())
 
+    id = ReactiveProxy.UUIDv7TestHelper.uuid7_from_datetime(requested_at)
+
     HttpExchange
     |> Ash.Changeset.for_create(:create, %{
       method: "GET",
@@ -203,6 +205,7 @@ defmodule ReactiveProxy.Integration.PartitionRoutingTest do
       tenant_id: tenant.id,
       requested_at: requested_at
     })
+    |> Ash.Changeset.force_change_attribute(:id, id)
     |> Ash.create(authorize?: false, tenant: tenant.id)
   end
 

@@ -508,7 +508,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
         nil,
         [
           table: "rule_executions",
-          timestamp_column: :inserted_at,
           active_filter_count: count_active_filters(filters)
         ],
         tenant_id

@@ -1438,7 +1438,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
     |> apply_test_id_filter(arguments[:test_id])
     |> apply_execution_result_filter(arguments[:execution_result])
     |> apply_execution_type_filter(arguments[:execution_type])
-    |> sort(inserted_at: :desc)
+    |> sort(id: :desc)
     |> limit(limit)
   end
 

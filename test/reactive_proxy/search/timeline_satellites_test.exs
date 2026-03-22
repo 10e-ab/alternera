@@ -223,6 +223,8 @@ defmodule ReactiveProxy.Search.TimelineSatellitesTest do
   end
 
   defp create_exchange(tenant, requested_at, attrs) do
+    id = ReactiveProxy.UUIDv7TestHelper.uuid7_from_datetime(requested_at)
+
     base = %{
       tenant_id: tenant.id,
       method: "GET",
@@ -239,6 +241,7 @@ defmodule ReactiveProxy.Search.TimelineSatellitesTest do
     {:ok, exchange} =
       HttpExchange
       |> Ash.Changeset.for_create(:create, base)
+      |> Ash.Changeset.force_change_attribute(:id, id)
       |> Ash.create(authorize?: false, tenant: tenant.id)
 
     exchange

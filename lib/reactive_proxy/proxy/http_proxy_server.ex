@@ -916,7 +916,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     # Generate unique record ID for this collection
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
 
     # Get content type from headers
     content_type = get_content_type(headers)
@@ -6099,7 +6099,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp setup_response_streaming(opts, client_socket, url, tenant_id) do
     request_host = extract_host_from_url(url)
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
     save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
     decompression_enabled = ReactiveProxy.Settings.get_enable_response_decompression(tenant_id)
 
@@ -7658,7 +7658,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:     redacted_query_params = ReactiveProxy.DataRedactor.redact_query_params(query_params)
   # UNUSED:
   # UNUSED:     # Create a unique record ID for body storage
-  # UNUSED:     record_id = Ecto.UUID.generate()
+  # UNUSED:     record_id = Uniq.UUID.uuid7()
   # UNUSED:
   # UNUSED:     # Handle body storage using the new system
   # UNUSED:     body_storage_result =
@@ -7773,7 +7773,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:     Task.start(fn ->
   # UNUSED:       try do
   # UNUSED:         # Create a unique record ID for body storage
-  # UNUSED:         record_id = Ecto.UUID.generate()
+  # UNUSED:         record_id = Uniq.UUID.uuid7()
   # UNUSED:
   # UNUSED:         # Use the formatted body if provided, otherwise fall back to plain text
   # UNUSED:         {body_to_store, content_type_to_store} =
@@ -7845,7 +7845,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # UNUSED:     Task.start(fn ->
   # UNUSED:       try do
   # UNUSED:         # Create a unique record ID for body storage
-  # UNUSED:         record_id = Ecto.UUID.generate()
+  # UNUSED:         record_id = Uniq.UUID.uuid7()
   # UNUSED:
   # UNUSED:         # Normalize headers - keep Set-Cookie headers as separate entries
   # UNUSED:         normalized_headers =
@@ -10024,7 +10024,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     # Build the URL from request data
     url = build_url_from_request(request_data)
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
 
     # Extract test metadata from mock_response (mock_response is a map, not a struct)
     metadata = Map.get(mock_response, :metadata, %{})

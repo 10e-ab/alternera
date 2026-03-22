@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.RoutingRules.Runtime, as: RoutingRulesRuntime
   alias ReactiveProxy.Testing.{TestsRuntime, TestsStorage}
@@ -529,21 +530,24 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   end
 
   # Efficient single query for all proxy user stats (bounded to last 24 hours).
-  # The PK (tenant_id, requested_at, id) covers this query with the time bound,
-  # so no dedicated proxy_user_id index is needed.
+  # The PK (tenant_id, id) covers this query — UUIDv7 id encodes time,
+  # so the id bound provides partition pruning.
   defp fetch_proxy_user_stats(tenant_id) do
+    cutoff_id =
+      UUIDv7.from_datetime(DateTime.add(DateTime.utc_now(), -24, :hour))
+
     sql = """
     SELECT proxy_user_id, COUNT(*) as total_requests, MAX(requested_at) as last_used_at
     FROM http_exchanges
     WHERE tenant_id = $1 AND proxy_user_id IS NOT NULL
-      AND requested_at >= NOW() - INTERVAL '24 hours'
+      AND id >= $2::uuid
     GROUP BY proxy_user_id
     """
 
     # Convert UUID to binary format for Postgrex
     {:ok, tenant_uuid_binary} = Ecto.UUID.dump(to_string(tenant_id))
 
-    case ReactiveProxy.Repo.query(sql, [tenant_uuid_binary]) do
+    case ReactiveProxy.Repo.query(sql, [tenant_uuid_binary, cutoff_id]) do
       {:ok, %{rows: rows}} ->
         rows
         |> Enum.into(%{}, fn [proxy_user_id_binary, total_requests, last_used_at] ->
