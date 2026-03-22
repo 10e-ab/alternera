@@ -121,7 +121,7 @@ defmodule ReactiveProxyWeb.Layouts do
       end
 
     ~H"""
-    <header class="flex items-center px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+    <header class="flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
       <%!-- Logo (never shrinks) --%>
       <div class="flex-1 flex items-center gap-3 min-w-0">
         <.link
@@ -171,7 +171,7 @@ defmodule ReactiveProxyWeb.Layouts do
         type="button"
         x-data="{ isMac: window.ReactiveProxy?.isMac }"
         x-on:click="$dispatch('palette:open')"
-        class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 hover:text-gray-600 dark:hover:text-gray-300 transition-colors whitespace-nowrap shrink-0"
+        class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-gray-400 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 border border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-600 dark:hover:text-gray-300 transition-colors whitespace-nowrap shrink-0"
         title="Open command palette"
         data-palette-exclude
       >
@@ -186,7 +186,7 @@ defmodule ReactiveProxyWeb.Layouts do
         class="flex-1 flex items-center justify-end gap-1"
         data-palette-section="Navigation"
       >
-        <%= if @current_user && @current_user.current_tenant_id do %>
+        <%= if @current_user && @current_user.current_tenant_id && ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
           <.tenant_switcher
             current_user={@current_user}
             current_uri={@current_uri}
@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <%= if @current_user do %>
           <%= cond do %>
-            <% @current_user.is_super_admin -> %>
+            <% @current_user.is_super_admin && ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) -> %>
               <.nav_link
                 navigate={"/admin" <> @admin_query}
                 active={

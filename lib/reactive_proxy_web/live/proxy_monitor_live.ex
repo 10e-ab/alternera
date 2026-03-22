@@ -1387,7 +1387,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:recording_mode, tenant_settings.recording_mode)
     |> assign(
       :performance_metrics_enabled,
-      Application.get_env(:reactive_proxy, :performance_metrics_enabled, true)
+      ReactiveProxy.Licensing.feature_enabled?(:metrics)
     )
     |> assign(:rate_limit_stats, tenant_settings.rate_limit_stats)
     |> assign(:auto_pause_enabled, user_prefs.auto_pause_enabled)

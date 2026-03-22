@@ -119,8 +119,7 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   end
 
   defp performance_metrics_child do
-    # Only start PerformanceMetrics when enabled (default: true for backward compatibility)
-    if Application.get_env(:reactive_proxy, :performance_metrics_enabled, true) do
+    if ReactiveProxy.Licensing.feature_enabled?(:metrics) do
       [ReactiveProxy.Telemetry.PerformanceMetrics]
     else
       []
