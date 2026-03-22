@@ -249,9 +249,15 @@ defmodule ReactiveProxy.SystemTest.DbVerifier do
   Verify response time is within acceptable range.
   """
   def verify_response_time(exchange, max_ms) do
-    actual_ms = exchange.response_time_ms
+    actual_us = exchange.response_time_us
+    actual_ms = if actual_us, do: div(actual_us, 1000)
 
-    unless actual_ms && actual_ms <= max_ms do
+    if is_nil(actual_ms) do
+      raise ExUnit.AssertionError,
+        message: "response_time_us is nil — exchange may not be fully recorded yet"
+    end
+
+    unless actual_ms <= max_ms do
       raise ExUnit.AssertionError,
         message: """
         Response time exceeds maximum

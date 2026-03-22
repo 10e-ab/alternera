@@ -86,7 +86,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
     on_exit(fn ->
       # Restore HTTP/1.1 only mode and clear SSL skip hosts
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
     end)
@@ -827,8 +827,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id)
 
-      assert exchange.response_time_ms >= 50,
-             "#{ctx.protocol_name}: Response time should be >= 50ms, got #{exchange.response_time_ms}ms"
+      assert exchange.response_time_us >= 50_000,
+             "#{ctx.protocol_name}: Response time should be >= 50ms, got #{div(exchange.response_time_us, 1000)}ms"
     end
 
     test "records tenant_id correctly", ctx do

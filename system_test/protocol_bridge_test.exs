@@ -60,12 +60,14 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
     tenant = SystemTestHelper.get_system_test_tenant()
 
     # Reset to permissive defaults before each test
+    # Use :http1 outbound preference so bridge tests have predictable protocol combinations
     {:ok, _} =
       SystemTestHelper.update_tenant_via_api(tenant.id, %{
         allowed_inbound_protocols: @all_inbound,
         allowed_outbound_protocols: @all_outbound,
         protocol_bridging: :any,
-        allowed_protocol_bridges: []
+        allowed_protocol_bridges: [],
+        outbound_protocol_preference: :http1
       })
 
     Process.sleep(300)
@@ -77,7 +79,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
         allowed_inbound_protocols: @all_inbound,
         allowed_outbound_protocols: @all_outbound,
         protocol_bridging: :any,
-        allowed_protocol_bridges: []
+        allowed_protocol_bridges: [],
+        outbound_protocol_preference: :http1
       })
 
       Process.sleep(200)

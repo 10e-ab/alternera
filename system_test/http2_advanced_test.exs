@@ -52,14 +52,14 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
 
     # Enable inbound HTTP/2 for the system test tenant
     tenant = SystemTestHelper.get_system_test_tenant()
-    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
+    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
-    Logger.info("Enabled HTTP/2 (inbound: auto, outbound: auto) for tenant #{tenant.id}")
+    Logger.info("Enabled HTTP/2 (inbound: http2, outbound: http2) for tenant #{tenant.id}")
 
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
       Logger.info("Restored HTTP/1.1 only mode for tenant #{tenant.id}")
@@ -779,7 +779,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
       )
     end
 
-    test "rejects h2c upgrade when tenant is http1_only mode", %{tenant: tenant} do
+    test "rejects h2c upgrade when tenant is http1 mode", %{tenant: tenant} do
       test_id = "h2c-reject-#{System.unique_integer([:positive])}"
 
       TestServer.add("/h2c-reject-test",
@@ -791,8 +791,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
 
       uri = URI.parse(TestServer.url("/h2c-reject-test"))
 
-      # Temporarily set tenant to http1_only mode
-      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      # Temporarily set tenant to http1 mode
+      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
 
       try do
         # Open raw TCP connection
@@ -834,8 +834,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
         assert exchange.status_code == 200
         assert exchange.client_protocol == "HTTP/1.1"
       after
-        # Restore auto mode
-        SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+        # Restore http2 mode
+        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
       end
     end
 

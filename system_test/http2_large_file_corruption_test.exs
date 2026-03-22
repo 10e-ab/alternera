@@ -76,7 +76,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
     original_outbound = tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2]
     original_ssl_skip = tenant.ssl_skip_verification_hostnames || []
 
-    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 

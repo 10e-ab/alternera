@@ -186,8 +186,8 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
       assert exchange != nil
 
       # Response time should be recorded and reasonable (< total elapsed time)
-      if exchange.response_time_ms do
-        assert exchange.response_time_ms <= elapsed + 100
+      if exchange.response_time_us do
+        assert exchange.response_time_us <= (elapsed + 100) * 1000
       end
     end
   end

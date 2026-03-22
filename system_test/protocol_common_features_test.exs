@@ -63,11 +63,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
 
     case context.protocol do
       :http1 ->
-        {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+        {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
 
       :h2c ->
         # Enable HTTP/2 inbound for h2c tests
-        {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+        {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
 
       _ ->
         :ok
@@ -78,7 +78,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
     on_exit(fn ->
       # Restore HTTP/1.1 only mode
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
     end)
 
     :ok

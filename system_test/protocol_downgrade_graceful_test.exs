@@ -90,7 +90,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolDowngradeGracefulTest do
         end
       )
 
-      # With :auto, proxy should try HTTP/2 first, then fall back to HTTP/1.1
+      # With :http2, proxy should try HTTP/2 first, then fall back to HTTP/1.1
       {response, test_id} =
         SystemTestHelper.make_proxy_request(
           to: TestServer.url("/fallback-test")

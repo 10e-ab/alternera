@@ -58,13 +58,13 @@ defmodule ReactiveProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
 
     # Configure tenant for HTTP/2 on both inbound and outbound
     tenant = SystemTestHelper.get_system_test_tenant()
-    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
     Logger.info("Enabled HTTP/2 for both inbound and outbound")
 
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
     end)
 

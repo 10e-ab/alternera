@@ -260,7 +260,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
 
       on_exit(fn ->
         tenant = SystemTestHelper.get_system_test_tenant()
-        SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+        SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
       end)
 
       %{tenant: tenant}
@@ -305,8 +305,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       assert exchange1.method == "GET"
       ProtocolAssertion.assert_protocol_used(exchange1, "HTTP/1.1", field: :protocol_version)
 
-      # Switch to auto (will still use HTTP/1.1 for this server)
-      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      # Switch to http2 (will still use HTTP/1.1 for this server)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       {response2, test_id2} =
         SystemTestHelper.make_proxy_request(to: TestServer.url("/protocol-switch-2"))
@@ -323,7 +323,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
 
       Logger.info("""
       ✓ Protocol preference switch handled
-        HTTP/1.1 → auto
+        HTTP/1.1 → http2
         Connections managed correctly
       """)
     end
@@ -347,7 +347,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
         )
       end
 
-      # Use auto (may use HTTP/2 or HTTP/1.1)
+      # Use http2 (may use HTTP/2 or HTTP/1.1)
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       # Pre-generate URLs before spawning tasks (TestServer is process-local)
@@ -371,7 +371,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionCloseProtocolMismatchTest do
       assert success_count == 20
 
       Logger.info("""
-      ✓ Concurrent requests with protocol auto-selection
+      ✓ Concurrent requests with protocol http2 selection
         20 concurrent requests
         All succeeded
         No connection interference

@@ -62,7 +62,7 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
     original_outbound_protocols =
       tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2]
 
-    # Reset outbound protocol to HTTP/1.1 at start (in case previous runs left it on auto)
+    # Reset outbound protocol to HTTP/1.1 at start (in case previous runs left it on http2)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
 
     on_exit(fn ->
@@ -661,8 +661,8 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
     setup %{tenant: tenant} do
       # Enable HTTP/2 for both inbound (client->proxy) and outbound (proxy->upstream) connections
       # Both are needed for true HTTP/2 end-to-end through MITM proxy
-      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
-      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 
       # Start Http2MockServer which uses Bandit directly (no 5s dispatch timeout)
@@ -672,7 +672,7 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
         Http2MockServer.stop()
         # Restore HTTP/1.1 mode
         tenant = SystemTestHelper.get_system_test_tenant()
-        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+        SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
         SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       end)
 

@@ -72,7 +72,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
     Logger.warning("Set flow control threshold to 100KB (> 64KB window) to prove bug!")
 
     tenant = SystemTestHelper.get_system_test_tenant()
-    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
     Logger.info("Enabled HTTP/2 for flow control tests")
@@ -83,7 +83,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
       Logger.info("Restored original flow control config")
 
       tenant = SystemTestHelper.get_system_test_tenant()
-      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1_only)
+      SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
     end)

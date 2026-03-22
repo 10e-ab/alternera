@@ -154,7 +154,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
     end
 
     test "concurrent requests with different protocols use separate pools", %{tenant: tenant} do
-      # Set to auto (can use both protocols)
+      # Set to http2 (prefer HTTP/2, fallback to HTTP/1.1)
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       # Add unique routes for each of the 10 concurrent requests
@@ -174,7 +174,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
       urls = for i <- 1..10, do: TestServer.url("/concurrent-pool-#{i}")
 
       # Make concurrent requests
-      # Note: With :auto, all requests will likely use the same protocol (HTTP/2)
+      # Note: With :http2, all requests will likely use the same protocol (HTTP/2)
       # unless we can control client protocol preference
       tasks =
         for url <- urls do
@@ -424,7 +424,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
       end
 
       # Rapidly switch protocols while making requests
-      protocols = [:http1, :http2, :http1, :http2, :auto, :http1, :http2]
+      protocols = [:http1, :http2, :http1, :http2, :http2, :http1, :http2]
 
       # Create unique routes for each request
       for i <- 1..length(protocols) do
@@ -599,7 +599,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolProtocolIsolationTest do
       end
 
       # Make requests
-      # With :auto, proxy will choose protocol (likely HTTP/2)
+      # With :http2, proxy will choose protocol (likely HTTP/2)
       for i <- 1..10 do
         {response, _test_id} =
           SystemTestHelper.make_proxy_request(

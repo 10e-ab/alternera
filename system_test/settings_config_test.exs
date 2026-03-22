@@ -193,7 +193,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       assert settings.allowed_inbound_protocols == [:http1, :https1]
     end
 
-    test "can set allowed inbound protocols to all (auto equivalent)", %{tenant: tenant} do
+    test "can set allowed inbound protocols to all", %{tenant: tenant} do
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"]

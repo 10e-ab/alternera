@@ -98,7 +98,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
           """)
 
           # Cleanup
-          SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+          SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
 
         {:error, reason} ->
           # HTTP/2-only mode not implemented, skip test
@@ -111,9 +111,9 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       end
     end
 
-    test "accepts HTTP/1.1 client with inbound=:auto (default)", %{} do
+    test "accepts HTTP/1.1 client with inbound=:http2 (allows both)", %{} do
       tenant = SystemTestHelper.get_system_test_tenant()
-      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :auto)
+      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
 
       TestServer.start(scheme: :http)
 
@@ -136,7 +136,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       assert exchange.client_protocol in ["HTTP/1.1", "HTTP/2"]
 
       Logger.info("""
-      ✓ HTTP/1.1 client accepted with inbound=:auto
+      ✓ HTTP/1.1 client accepted with inbound=:http2
         Protocol used: #{exchange.client_protocol}
       """)
     end
@@ -279,10 +279,10 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
     end
   end
 
-  describe "Auto preference behavior" do
+  describe "HTTP/2 preference behavior" do
     setup do
       tenant = SystemTestHelper.get_system_test_tenant()
-      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       on_exit(fn ->
         tenant = SystemTestHelper.get_system_test_tenant()
@@ -292,7 +292,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       %{tenant: tenant}
     end
 
-    test "auto selects HTTP/2 when upstream supports it", %{tenant: tenant} do
+    test "http2 selects HTTP/2 when upstream supports it", %{tenant: tenant} do
       # Start HTTP/2-capable upstream
       TestServer.start(
         scheme: :http,
@@ -317,16 +317,16 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      # Auto should try HTTP/2 first if available
+      # HTTP/2 pref should try HTTP/2 first if available
       assert exchange.protocol_version in ["HTTP/2", "HTTP/1.1"]
 
       Logger.info("""
-      ✓ Auto preference with HTTP/2-capable upstream
+      ✓ HTTP/2 preference with HTTP/2-capable upstream
         Selected protocol: #{exchange.protocol_version}
       """)
     end
 
-    test "auto falls back to HTTP/1.1 when upstream doesn't support HTTP/2", %{tenant: tenant} do
+    test "http2 falls back to HTTP/1.1 when upstream doesn't support HTTP/2", %{tenant: tenant} do
       # Start HTTP/1.1-only upstream
       TestServer.start(
         scheme: :http,
@@ -355,16 +355,16 @@ defmodule ReactiveProxy.SystemTest.ProtocolPreferenceConflictsTest do
         )
 
       assert response.status == 200,
-             "Expected auto preference to succeed with HTTP/1.1-only upstream, got #{response.status}"
+             "Expected http2 preference to succeed with HTTP/1.1-only upstream, got #{response.status}"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       assert exchange != nil
 
-      # Auto preference falls back to HTTP/1.1 when h2c upgrade fails
+      # HTTP/2 preference falls back to HTTP/1.1 when h2c upgrade fails
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
 
       Logger.info("""
-      ✓ Auto preference gracefully falls back to HTTP/1.1
+      ✓ HTTP/2 preference gracefully falls back to HTTP/1.1
       """)
     end
   end
