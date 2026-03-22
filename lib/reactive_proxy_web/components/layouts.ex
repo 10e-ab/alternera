@@ -121,7 +121,7 @@ defmodule ReactiveProxyWeb.Layouts do
       end
 
     ~H"""
-    <header class="flex items-center px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+    <header class="flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
       <%!-- Logo (never shrinks) --%>
       <div class="flex-1 flex items-center gap-3 min-w-0">
         <.link
