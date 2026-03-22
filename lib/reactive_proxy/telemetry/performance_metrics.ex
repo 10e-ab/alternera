@@ -403,7 +403,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     else
       IO.puts("\n" <> String.duplicate("=", 70))
       IO.puts("  PERFORMANCE METRICS DISABLED")
-      IO.puts("  Set config :reactive_proxy, :performance_metrics_enabled, true")
+      IO.puts("  Requires PRO license or config :reactive_proxy, :features, %{metrics: true}")
       IO.puts(String.duplicate("=", 70) <> "\n")
       :disabled
     end
@@ -466,7 +466,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           IO.puts("No queue samples available. Call enable() first.")
         else
           IO.puts(
-            "PerformanceMetrics disabled. Set config :reactive_proxy, :performance_metrics_enabled, true"
+            "PerformanceMetrics disabled. Requires PRO license or config :reactive_proxy, :features, %{metrics: true}"
           )
         end
 
@@ -5676,7 +5676,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp enabled? do
-    Application.get_env(:reactive_proxy, :performance_metrics_enabled, true)
+    ReactiveProxy.Licensing.feature_enabled?(:metrics)
   end
 
   defp ensure_started do

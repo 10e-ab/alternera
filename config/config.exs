@@ -75,9 +75,6 @@ config :reactive_proxy,
   pro: false,
   ecto_repos: [ReactiveProxy.Repo],
   generators: [timestamp_type: :utc_datetime],
-  # Enable/disable PerformanceMetrics collection (pool stats, timing, queue pressure)
-  # Set to false to reduce CPU usage when not needed
-  performance_metrics_enabled: true,
   # Test mode enables /api/test/* endpoints for remote system testing.
   #
   # When false (default): all /api/test/* endpoints return 403 Forbidden.
