@@ -30,7 +30,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17
+        image: postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -43,6 +43,7 @@ jobs:
     env:
       MIX_ENV: test
       DATABASE_HOST: postgres
+      CONFIRM_DATA_LOSS: "yes"
 
     steps:
     - uses: actions/checkout@v4

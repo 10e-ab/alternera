@@ -19,6 +19,8 @@ defmodule ReactiveProxy.Search.Timeline do
   import Ecto.Query
   require Logger
 
+  alias ReactiveProxy.Partition.UUIDv7
+
   @query_timeout 30_000
   @slow_query_threshold_ms 500
 
@@ -166,7 +168,11 @@ defmodule ReactiveProxy.Search.Timeline do
       |> exclude(:order_by)
       |> exclude(:limit)
       |> exclude(:offset)
-      |> where([e], e.requested_at >= ^bucket_start and e.requested_at < ^bucket_end)
+      |> where(
+        [e],
+        e.id >= type(^UUIDv7.from_datetime(bucket_start), :binary_id) and
+          e.id < type(^UUIDv7.from_datetime(bucket_end), :binary_id)
+      )
       |> select([e], count(e.id))
 
     {time_us, result} = :timer.tc(fn -> repo().one(query, timeout: @query_timeout) end)
@@ -193,10 +199,13 @@ defmodule ReactiveProxy.Search.Timeline do
 
       tenant_id_binary = ensure_uuid_binary(request.tenant_id)
 
+      from_id = UUIDv7.from_datetime(request.from)
+      to_id = UUIDv7.upper_bound(request.to)
+
       from(e in "http_exchanges",
         where: e.tenant_id == ^tenant_id_binary,
-        where: e.requested_at >= ^request.from,
-        where: e.requested_at <= ^request.to
+        where: e.id >= type(^from_id, :binary_id),
+        where: e.id <= type(^to_id, :binary_id)
       )
     end
   end

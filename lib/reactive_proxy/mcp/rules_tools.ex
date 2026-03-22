@@ -476,7 +476,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
     RuleExecution
     |> apply_rule_id_filter(arguments[:rule_id])
     |> apply_success_filter(arguments[:success])
-    |> sort(inserted_at: :desc)
+    |> sort(id: :desc)
     |> limit(limit)
   end
 

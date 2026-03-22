@@ -222,7 +222,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       query =
         TestExecution
         |> Ash.Query.load([:test_name, :test_type])
-        |> Ash.Query.sort(inserted_at: :desc)
+        |> Ash.Query.sort(id: :desc)
         |> apply_execution_filters(filters)
         |> filter_by_time_range(from_date, to_date)
 
@@ -279,7 +279,10 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   defp filter_by_time_range(query, _from_date, nil), do: query
 
   defp filter_by_time_range(query, from_date, to_date) do
-    Ash.Query.filter(query, inserted_at >= ^from_date and inserted_at <= ^to_date)
+    alias ReactiveProxy.Partition.UUIDv7
+    from_id = UUIDv7.from_datetime(from_date)
+    to_id = UUIDv7.upper_bound(to_date)
+    Ash.Query.filter(query, id >= ^from_id and id <= ^to_id)
   end
 
   defp calculate_date_range(socket, timezone) do

@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   import Ecto.Query, except: [update: 3]
   import ReactiveProxyWeb.Components.ConnectionComponents
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -891,7 +892,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
     if is_integer(time_range) and time_range > 0 do
       cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
-      where(query, [c], c.connected_at >= ^cutoff)
+      cutoff_id = UUIDv7.from_datetime(cutoff)
+      where(query, [c], c.id >= type(^cutoff_id, :binary_id))
     else
       query
     end
@@ -902,7 +904,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
     if is_integer(time_range) and time_range > 0 do
       cutoff = DateTime.add(DateTime.utc_now(), -time_range, :minute)
-      where(query, [c], c.connected_at >= ^cutoff)
+      cutoff_id = UUIDv7.from_datetime(cutoff)
+      where(query, [c], c.id >= type(^cutoff_id, :binary_id))
     else
       query
     end

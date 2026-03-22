@@ -3387,8 +3387,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           <button
             type="button"
             phx-hook="CopyContent"
-            id={"copy-test-id-#{@test.id}"}
+            id={"copy-test-id-editor-#{@test.id}"}
             data-copy-text={@test.id}
+            data-no-expand="true"
             class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
             title="Copy test ID to clipboard"
           >

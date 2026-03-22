@@ -17,6 +17,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Partition.UUIDv7
+
   postgres do
     table "performance_metric_snapshots"
     repo ReactiveProxy.Repo
@@ -145,13 +147,24 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         allow_nil? true
       end
 
-      filter expr(
-               tenant_id == ^arg(:tenant_id) and
-                 snapshot_at >= ^arg(:from_time) and
-                 (is_nil(^arg(:to_time)) or snapshot_at <= ^arg(:to_time))
-             )
+      filter expr(tenant_id == ^arg(:tenant_id))
 
-      prepare build(sort: [snapshot_at: :asc])
+      prepare fn query, _context ->
+        from_time = Ash.Query.get_argument(query, :from_time)
+        to_time = Ash.Query.get_argument(query, :to_time)
+        from_id = UUIDv7.from_datetime(from_time)
+
+        query = Ash.Query.do_filter(query, id: [greater_than_or_equal: from_id])
+
+        if to_time do
+          to_id = UUIDv7.upper_bound(to_time)
+          Ash.Query.do_filter(query, id: [less_than_or_equal: to_id])
+        else
+          query
+        end
+      end
+
+      prepare build(sort: [id: :asc])
     end
   end
 

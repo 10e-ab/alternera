@@ -69,7 +69,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   """
   def record_session_buffered(attrs) do
     # Generate ID and build db_record for raw insert
-    id = Ecto.UUID.generate()
+    id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     # Build session attrs with generated ID
@@ -461,7 +461,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp record_message_async(session, direction, message_type, payload, payload_size, sequence) do
     # Generate a unique message ID for file storage (before we create the DB record)
-    message_id = Ecto.UUID.generate()
+    message_id = Uniq.UUID.uuid7()
 
     {payload_attrs, is_truncated} =
       store_payload(payload, session.tenant_id, session.upstream_url, message_id)

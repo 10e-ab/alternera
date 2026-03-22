@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Proxy.CertificateErrorRecorder do
   Returns `{:ok, error_id}` on success, `{:error, reason}` on failure.
   """
   def create(attrs) when is_map(attrs) do
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record = attrs_to_db_record(attrs, record_id, now)

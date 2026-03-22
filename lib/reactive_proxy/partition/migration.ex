@@ -121,7 +121,8 @@ defmodule ReactiveProxy.Partition.Migration do
       {:ok, %{rows: rows}} ->
         {:ok, Enum.map(rows, fn [id] -> id end)}
 
-      {:error, _} = error ->
+      {:error, reason} = error ->
+        Logger.error("Failed to get tenant IDs from legacy table: #{inspect(reason)}")
         error
     end
   end
@@ -144,7 +145,8 @@ defmodule ReactiveProxy.Partition.Migration do
         weeks = Enum.map(rows, fn [year, week] -> {trunc(year), trunc(week)} end)
         {:ok, weeks}
 
-      {:error, _} = error ->
+      {:error, reason} = error ->
+        Logger.error("Failed to get tenant weeks for tenant #{tenant_id}: #{inspect(reason)}")
         error
     end
   end
@@ -205,43 +207,112 @@ defmodule ReactiveProxy.Partition.Migration do
       # Already fully migrated
       {:ok, total_new}
     else
-      # Use INSERT ... SELECT with LIMIT and OFFSET for batching
-      sql = """
-      INSERT INTO #{@partitioned_table}
-      SELECT * FROM #{@legacy_table}
-      WHERE tenant_id = $1
-        AND requested_at >= $2
-        AND requested_at < $3
-      ORDER BY requested_at, id
-      LIMIT $4
-      OFFSET $5
-      ON CONFLICT (id, tenant_id, requested_at) DO NOTHING
-      """
+      # Use keyset pagination for O(n) batching instead of OFFSET which is O(n²).
+      # Track last (requested_at, id) from previous batch to skip already-migrated rows.
+      migrate_week_keyset(
+        tenant_id,
+        tenant_uuid_binary,
+        week_start,
+        week_end,
+        batch_size,
+        nil,
+        nil,
+        0
+      )
+    end
+  end
 
-      case Repo.query(sql, [tenant_uuid_binary, week_start, week_end, batch_size, offset]) do
-        {:ok, %{num_rows: _}} ->
-          new_offset = offset + batch_size
-
-          if rem(new_offset, @progress_interval) < batch_size do
-            Logger.debug("Migration progress",
-              tenant_id: tenant_id,
-              week: "#{week_start}",
-              rows: new_offset
-            )
-          end
-
-          # Continue batching
-          migrate_week_batches(tenant_id, week_start, week_end, batch_size, new_offset)
-
-        {:error, reason} = error ->
-          Logger.error("Migration batch failed",
-            tenant_id: tenant_id,
-            week_start: week_start,
-            error: inspect(reason)
-          )
-
-          error
+  defp migrate_week_keyset(
+         tenant_id,
+         tenant_uuid_binary,
+         week_start,
+         week_end,
+         batch_size,
+         last_ts,
+         last_id,
+         total_migrated
+       ) do
+    # Build WHERE clause with keyset pagination
+    {where_clause, params} =
+      if last_ts && last_id do
+        {"WHERE tenant_id = $1 AND requested_at >= $2 AND requested_at < $3 AND (requested_at, id) > ($5, $6)",
+         [tenant_uuid_binary, week_start, week_end, batch_size, last_ts, last_id]}
+      else
+        {"WHERE tenant_id = $1 AND requested_at >= $2 AND requested_at < $3",
+         [tenant_uuid_binary, week_start, week_end, batch_size]}
       end
+
+    # First, get the last row of this batch for the next keyset cursor
+    select_sql = """
+    SELECT requested_at, id FROM #{@legacy_table}
+    #{where_clause}
+    ORDER BY requested_at, id
+    LIMIT $4
+    """
+
+    case Repo.query(select_sql, params) do
+      {:ok, %{rows: []}} ->
+        {:ok, total_migrated}
+
+      {:ok, %{rows: rows}} ->
+        batch_count = length(rows)
+        [new_last_ts, new_last_id] = List.last(rows)
+
+        # Insert the batch
+        insert_sql = """
+        INSERT INTO #{@partitioned_table}
+        SELECT * FROM #{@legacy_table}
+        #{where_clause}
+        ORDER BY requested_at, id
+        LIMIT $4
+        ON CONFLICT (tenant_id, id) DO NOTHING
+        """
+
+        case Repo.query(insert_sql, params) do
+          {:ok, _} ->
+            new_total = total_migrated + batch_count
+
+            if rem(new_total, @progress_interval) < batch_size do
+              Logger.debug("Migration progress",
+                tenant_id: tenant_id,
+                week: "#{week_start}",
+                rows: new_total
+              )
+            end
+
+            if batch_count < batch_size do
+              {:ok, new_total}
+            else
+              migrate_week_keyset(
+                tenant_id,
+                tenant_uuid_binary,
+                week_start,
+                week_end,
+                batch_size,
+                new_last_ts,
+                new_last_id,
+                new_total
+              )
+            end
+
+          {:error, reason} = error ->
+            Logger.error("Migration batch failed",
+              tenant_id: tenant_id,
+              week_start: week_start,
+              error: inspect(reason)
+            )
+
+            error
+        end
+
+      {:error, reason} = error ->
+        Logger.error("Migration select failed",
+          tenant_id: tenant_id,
+          week_start: week_start,
+          error: inspect(reason)
+        )
+
+        error
     end
   end
 end

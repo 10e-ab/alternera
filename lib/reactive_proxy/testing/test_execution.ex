@@ -89,7 +89,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
 
       filter expr(test_id == ^arg(:test_id))
 
-      prepare build(sort: [inserted_at: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :list_by_tenant do
@@ -97,19 +97,19 @@ defmodule ReactiveProxy.Testing.TestExecution do
 
       filter expr(tenant_id == ^arg(:tenant_id))
 
-      prepare build(sort: [inserted_at: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :list_recent do
       argument :limit, :integer, default: 100
 
-      prepare build(sort: [inserted_at: :desc], limit: arg(:limit))
+      prepare build(sort: [id: :desc], limit: arg(:limit))
     end
 
     read :by_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [inserted_at: :desc], limit: 100)
+      prepare build(sort: [id: :desc], limit: 100)
     end
   end
 

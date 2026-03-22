@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       filter expr(tenant_id == ^arg(:tenant_id))
 
       prepare fn query, _context ->
-        Ash.Query.sort(query, connected_at: :desc)
+        Ash.Query.sort(query, id: :desc)
       end
     end
   end

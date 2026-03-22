@@ -15,6 +15,7 @@ defmodule Mix.Tasks.TestLiveviewLoad do
   require Logger
   import Ecto.Query
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Repo
@@ -131,7 +132,14 @@ defmodule Mix.Tasks.TestLiveviewLoad do
 
     recent_count =
       Repo.one(
-        from r in HttpExchange, where: r.requested_at > ago(1, "minute"), select: count(r.id)
+        from r in HttpExchange,
+          where:
+            r.id >=
+              type(
+                ^UUIDv7.from_datetime(DateTime.add(DateTime.utc_now(), -1, :minute)),
+                :binary_id
+              ),
+          select: count(r.id)
       )
 
     total_count = Repo.one(from r in HttpExchange, select: count(r.id))

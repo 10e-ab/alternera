@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   import Ash.Expr
   require Logger
 
+  alias ReactiveProxy.Partition.UUIDv7
+
   @doc """
   Builds an Ash query from a query structure.
 
@@ -1430,14 +1432,16 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   def apply_date_range_filter(query, from_date, to_date) do
     query =
       if from_date do
-        filter(query, requested_at >= ^from_date)
+        from_id = UUIDv7.from_datetime(from_date)
+        filter(query, id >= ^from_id)
       else
         query
       end
 
     if to_date do
       to_date = round_up_to_end_of_minute(to_date)
-      filter(query, requested_at <= ^to_date)
+      to_id = UUIDv7.upper_bound(to_date)
+      filter(query, id <= ^to_id)
     else
       query
     end

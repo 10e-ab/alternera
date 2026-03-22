@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Partition.Manager do
 
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Partition.Period
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Repo
 
   # Default table for backward compatibility
@@ -47,13 +48,12 @@ defmodule ReactiveProxy.Partition.Manager do
       when is_atom(table_type) and is_binary(tenant_id) do
     partition_name = Naming.tenant_partition_name(table_type, tenant_id)
     parent_table = Naming.parent_table(table_type)
-    timestamp_column = Naming.timestamp_column(table_type)
 
     sql = """
     CREATE TABLE IF NOT EXISTS "#{partition_name}"
     PARTITION OF "#{parent_table}"
     FOR VALUES IN ('#{tenant_id}')
-    PARTITION BY RANGE ("#{timestamp_column}")
+    PARTITION BY RANGE (id)
     """
 
     case Repo.query(sql) do
@@ -190,14 +190,16 @@ defmodule ReactiveProxy.Partition.Manager do
     tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
     week_partition = Naming.week_partition_name(table_type, tenant_id, year, week)
 
-    # Calculate week boundaries
+    # Calculate week boundaries as UUID bounds
     week_start = Naming.week_start_date(year, week)
     week_end = Date.add(week_start, 7)
+    uuid_start = date_to_uuidv7_bound(week_start)
+    uuid_end = date_to_uuidv7_bound(week_end)
 
     sql = """
     CREATE TABLE IF NOT EXISTS "#{week_partition}"
     PARTITION OF "#{tenant_partition}"
-    FOR VALUES FROM ('#{week_start}') TO ('#{week_end}')
+    FOR VALUES FROM ('#{uuid_start}') TO ('#{uuid_end}')
     """
 
     case Repo.query(sql) do
@@ -250,11 +252,13 @@ defmodule ReactiveProxy.Partition.Manager do
     tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
     partition_name = Naming.partition_name(table_type, tenant_id, period)
     {range_start, range_end} = Period.date_range(period)
+    uuid_start = date_to_uuidv7_bound(range_start)
+    uuid_end = date_to_uuidv7_bound(range_end)
 
     sql = """
     CREATE TABLE IF NOT EXISTS "#{partition_name}"
     PARTITION OF "#{tenant_partition}"
-    FOR VALUES FROM ('#{range_start}') TO ('#{range_end}')
+    FOR VALUES FROM ('#{uuid_start}') TO ('#{uuid_end}')
     """
 
     case Repo.query(sql) do
@@ -772,5 +776,9 @@ defmodule ReactiveProxy.Partition.Manager do
       w1 > w2 -> :gt
       true -> :eq
     end
+  end
+
+  defp date_to_uuidv7_bound(%Date{} = date) do
+    UUIDv7.from_date(date)
   end
 end

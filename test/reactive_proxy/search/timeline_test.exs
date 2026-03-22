@@ -275,6 +275,8 @@ defmodule ReactiveProxy.Search.TimelineTest do
 
   # Helper function to create test exchanges
   defp create_test_exchange(tenant, requested_at, attrs \\ %{}) do
+    id = ReactiveProxy.UUIDv7TestHelper.uuid7_from_datetime(requested_at)
+
     base_attrs = %{
       tenant_id: tenant.id,
       method: "GET",
@@ -289,6 +291,7 @@ defmodule ReactiveProxy.Search.TimelineTest do
     {:ok, exchange} =
       HttpExchange
       |> Ash.Changeset.for_create(:create, Map.merge(base_attrs, attrs))
+      |> Ash.Changeset.force_change_attribute(:id, id)
       |> Ash.create(authorize?: false, tenant: tenant.id)
 
     exchange

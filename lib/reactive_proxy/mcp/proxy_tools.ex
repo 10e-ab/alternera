@@ -245,7 +245,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     HttpExchange
     |> apply_request_id_filter(arguments[:request_id])
     |> QueryBuilder.apply_date_range_filter(from_date, to_date)
-    |> sort(requested_at: :desc, id: :desc)
+    |> sort(id: :desc)
     |> limit(limit)
     |> QueryBuilder.apply_method_filter(arguments[:methods])
     |> QueryBuilder.apply_url_filter(arguments[:url_contains])

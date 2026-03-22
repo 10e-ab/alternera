@@ -903,7 +903,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
         nil
 
       execution_data ->
-        execution_id = Ecto.UUID.generate()
+        execution_id = Uniq.UUID.uuid7()
 
         db_record = %{
           id: Ecto.UUID.dump!(execution_id),

@@ -3,8 +3,9 @@
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     container_name: reactive_proxy_postgres
+    command: postgres -c max_connections=200 -c max_locks_per_transaction=512
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres

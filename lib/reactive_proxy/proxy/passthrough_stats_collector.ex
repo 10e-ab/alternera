@@ -367,6 +367,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     # - Last 24 hours: minute-level data
     # - 24h-7d: hourly aggregates
     # - 7d-30d: daily aggregates
+    # Note: passthrough_stats aggregate records have IDs encoding creation time,
+    # not their period_start. Use period_start for correctness.
     base_query =
       ReactiveProxy.Proxy.PassthroughStats
       |> filter(tenant_id == ^tenant_id)
@@ -791,7 +793,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
 
   defp create_stats_record(attrs) when is_map(attrs) do
     # Generate ID and timestamp
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     # Handle both structs and plain maps
@@ -986,6 +988,8 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
        ) do
     import Ash.Query
 
+    # Note: passthrough_stats aggregate records have IDs encoding creation time,
+    # not their period_start. Use period_start for correctness.
     base_query =
       ReactiveProxy.Proxy.PassthroughStats
       |> filter(tenant_id == ^tenant_id)

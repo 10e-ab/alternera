@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
   require Logger
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Testing.{ProbeExecutor, Scenario, ScenarioExecution, Test, TestExecution}
 
   @doc """
@@ -621,7 +622,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     # Count executions for this test since the scenario started
     query =
       TestExecution
-      |> filter(test_id == ^test_id and inserted_at >= ^since)
+      |> filter(test_id == ^test_id and id >= ^UUIDv7.from_datetime(since))
       |> filter(execution_type == ^execution_type)
 
     case Ash.count(query, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do

@@ -11,6 +11,8 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Partition.UUIDv7
+
   postgres do
     table "rule_executions"
     repo ReactiveProxy.Repo
@@ -45,43 +47,51 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
     read :by_rule do
       argument :routing_rule_id, :uuid, allow_nil?: false
       filter expr(routing_rule_id == ^arg(:routing_rule_id))
-      prepare build(sort: [inserted_at: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :by_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [inserted_at: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :recent_executions do
       argument :tenant_id, :uuid, allow_nil?: false
       argument :hours, :integer, default: 24
 
-      filter expr(
-               tenant_id == ^arg(:tenant_id) and
-                 inserted_at > ago(^arg(:hours), :hour)
-             )
+      filter expr(tenant_id == ^arg(:tenant_id))
 
-      prepare build(sort: [inserted_at: :desc])
+      prepare fn query, _context ->
+        hours = Ash.Query.get_argument(query, :hours)
+        cutoff = DateTime.add(DateTime.utc_now(), -hours, :hour)
+        cutoff_id = UUIDv7.from_datetime(cutoff)
+        Ash.Query.do_filter(query, id: [greater_than_or_equal: cutoff_id])
+      end
+
+      prepare build(sort: [id: :desc])
     end
 
     read :recent_executions_minutes do
       argument :tenant_id, :uuid, allow_nil?: false
       argument :minutes, :integer, default: 5
 
-      filter expr(
-               tenant_id == ^arg(:tenant_id) and
-                 inserted_at > ago(^arg(:minutes), :minute)
-             )
+      filter expr(tenant_id == ^arg(:tenant_id))
 
-      prepare build(sort: [inserted_at: :desc], limit: 500)
+      prepare fn query, _context ->
+        minutes = Ash.Query.get_argument(query, :minutes)
+        cutoff = DateTime.add(DateTime.utc_now(), -minutes, :minute)
+        cutoff_id = UUIDv7.from_datetime(cutoff)
+        Ash.Query.do_filter(query, id: [greater_than_or_equal: cutoff_id])
+      end
+
+      prepare build(sort: [id: :desc], limit: 500)
     end
 
     read :failed_executions do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id) and success == false)
-      prepare build(sort: [inserted_at: :desc])
+      prepare build(sort: [id: :desc])
     end
 
     read :execution_stats do

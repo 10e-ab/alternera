@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Monitoring.CleanupStats
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Settings.Defaults
 
   alias ReactiveProxy.Proxy.{
@@ -195,10 +196,12 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
 
+      cutoff_id = UUIDv7.from_datetime(cutoff_date)
+
       total_deleted =
         delete_in_batches(
           WebSocketSession,
-          expr(tenant_id == ^tenant.id and connected_at < ^cutoff_date),
+          expr(tenant_id == ^tenant.id and id < ^cutoff_id),
           tenant.id,
           "WebSocket sessions"
         )
@@ -216,21 +219,11 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
     if retention_days && retention_days > 0 do
       cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
+      cutoff_id = UUIDv7.from_datetime(cutoff_date)
 
-      # First get session IDs for this tenant
-      session_ids =
-        WebSocketSession
-        |> Ash.Query.filter(expr(tenant_id == ^tenant.id))
-        |> Ash.Query.select([:id])
-        |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
-        |> Enum.map(& &1.id)
-
+      # Filter directly by tenant_id + id (both in the PK) — no need to load session IDs
       {total_deleted, files_deleted, storage_freed} =
-        if session_ids == [] do
-          {0, 0, 0.0}
-        else
-          delete_messages_in_batches(session_ids, cutoff_date)
-        end
+        delete_messages_in_batches(tenant.id, cutoff_id)
 
       {:ok,
        Map.merge(stats, %{
@@ -243,15 +236,16 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     end
   end
 
-  defp delete_messages_in_batches(session_ids, cutoff_date, acc \\ {0, 0, 0.0}) do
+  defp delete_messages_in_batches(tenant_id, cutoff_id, acc \\ {0, 0, 0.0}) do
     {total_deleted, total_files, total_storage} = acc
     batch_size = 1000
 
+    # Filter directly by tenant_id + id (both in PK) — no session ID indirection needed
     batch =
       WebSocketMessage
-      |> Ash.Query.filter(expr(session_id in ^session_ids and timestamp < ^cutoff_date))
+      |> Ash.Query.filter(expr(tenant_id == ^tenant_id and id < ^cutoff_id))
       |> Ash.Query.limit(batch_size)
-      |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
+      |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
 
     if batch == [] do
       {total_deleted, total_files, total_storage}
@@ -271,8 +265,8 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
           )
 
           delete_messages_in_batches(
-            session_ids,
-            cutoff_date,
+            tenant_id,
+            cutoff_id,
             {total_deleted + batch_count, total_files + files_deleted,
              total_storage + storage_freed}
           )
@@ -282,17 +276,15 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
             "Failed to delete #{length(errors)} WebSocket messages in batch: #{inspect(Enum.take(errors, 3))}"
           )
 
-          delete_messages_in_batches(
-            session_ids,
-            cutoff_date,
-            {total_deleted + batch_count - length(errors), total_files + files_deleted,
-             total_storage + storage_freed}
-          )
+          # Stop recursing on errors — failing rows would match the filter again,
+          # causing an infinite loop
+          {total_deleted + batch_count - length(errors), total_files + files_deleted,
+           total_storage + storage_freed}
 
         _ ->
           delete_messages_in_batches(
-            session_ids,
-            cutoff_date,
+            tenant_id,
+            cutoff_id,
             {total_deleted + batch_count, total_files + files_deleted,
              total_storage + storage_freed}
           )
@@ -323,7 +315,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       total_deleted =
         delete_in_batches(
           RuleExecution,
-          expr(tenant_id == ^tenant.id and inserted_at < ^cutoff_date),
+          expr(
+            tenant_id == ^tenant.id and
+              id < ^UUIDv7.from_datetime(cutoff_date)
+          ),
           tenant.id,
           "rule executions"
         )
@@ -363,7 +358,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       total_deleted =
         delete_in_batches(
           CertificateError,
-          expr(tenant_id == ^tenant.id and occurred_at < ^cutoff_date),
+          expr(
+            tenant_id == ^tenant.id and
+              id < ^UUIDv7.from_datetime(cutoff_date)
+          ),
           tenant.id,
           "certificate errors"
         )
@@ -383,7 +381,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       total_deleted =
         delete_in_batches(
           TestExecution,
-          expr(tenant_id == ^tenant.id and inserted_at < ^cutoff_date),
+          expr(
+            tenant_id == ^tenant.id and
+              id < ^UUIDv7.from_datetime(cutoff_date)
+          ),
           tenant.id,
           "test executions"
         )
@@ -403,7 +404,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
       total_deleted =
         delete_in_batches(
           PerformanceMetricSnapshot,
-          expr(tenant_id == ^tenant.id and snapshot_at < ^cutoff_date),
+          expr(
+            tenant_id == ^tenant.id and
+              id < ^UUIDv7.from_datetime(cutoff_date)
+          ),
           tenant.id,
           "performance metric snapshots"
         )
@@ -450,13 +454,9 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
             "Failed to delete #{length(errors)} #{resource_name} in batch: #{inspect(Enum.take(errors, 3))}"
           )
 
-          delete_in_batches(
-            resource,
-            filter_expr,
-            tenant_id,
-            resource_name,
-            total_deleted + batch_count - length(errors)
-          )
+          # Stop recursing on errors — failing rows would match the filter again,
+          # causing an infinite loop
+          total_deleted + batch_count - length(errors)
 
         _ ->
           delete_in_batches(

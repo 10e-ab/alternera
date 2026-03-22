@@ -80,6 +80,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
     # Query minute-level data that needs to be aggregated
     import Ash.Query
 
+    # Note: passthrough_stats aggregate records have IDs encoding creation time ("now"),
+    # NOT the period they represent. So id-based filtering would exclude historical aggregates.
+    # Use period_start for correctness; partition pruning relies on tenant_id (LIST partition).
     query =
       PassthroughStats
       |> filter(tenant_id == ^tenant_id)

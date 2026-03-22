@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Partition.Period
+  alias ReactiveProxy.Partition.UUIDv7
 
   @tenant_id "88db662f-f514-439a-b1cc-11c0c67085bb"
 
@@ -485,6 +486,10 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
   end
 
   defp partition_has_date_range?(partition_name, expected_start, expected_end) do
+    # Partition bounds are now UUIDv7 values encoding dates as midnight UTC
+    expected_uuid_start = UUIDv7.from_date(expected_start)
+    expected_uuid_end = UUIDv7.from_date(expected_end)
+
     query = """
     SELECT pg_get_expr(c.relpartbound, c.oid)
     FROM pg_class c
@@ -493,18 +498,8 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
 
     case ReactiveProxy.Repo.query(query, [partition_name]) do
       {:ok, %{rows: [[expr]]}} when is_binary(expr) ->
-        case Regex.run(
-               ~r/FOR VALUES FROM \('(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2}:\d{2})?'\) TO \('(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2}:\d{2})?'\)/,
-               expr
-             ) do
-          [_, from_str, to_str] ->
-            actual_start = Date.from_iso8601!(from_str)
-            actual_end = Date.from_iso8601!(to_str)
-            actual_start == expected_start and actual_end == expected_end
-
-          _ ->
-            false
-        end
+        String.contains?(expr, expected_uuid_start) and
+          String.contains?(expr, expected_uuid_end)
 
       _ ->
         false
@@ -512,39 +507,8 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
   end
 
   defp partition_has_week_range?(partition_name, year, week) do
-    # Query PostgreSQL for the partition bounds expression
-    query = """
-    SELECT pg_get_expr(c.relpartbound, c.oid)
-    FROM pg_class c
-    WHERE c.relname = $1
-    """
-
-    case ReactiveProxy.Repo.query(query, [partition_name]) do
-      {:ok, %{rows: [[expr]]}} when is_binary(expr) ->
-        # Parse the partition bounds: "FOR VALUES FROM ('2026-01-05 00:00:00') TO ('2026-01-12 00:00:00')"
-        # PostgreSQL returns datetime format, we extract just the date portion
-        case Regex.run(
-               ~r/FOR VALUES FROM \('(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2}:\d{2})?'\) TO \('(\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2}:\d{2})?'\)/,
-               expr
-             ) do
-          [_, from_str, to_str] ->
-            # Calculate expected dates
-            expected_start = Naming.week_start_date(year, week)
-            expected_end = Date.add(expected_start, 7)
-
-            # Parse actual dates from partition bounds
-            actual_start = Date.from_iso8601!(from_str)
-            actual_end = Date.from_iso8601!(to_str)
-
-            # Verify bounds match
-            actual_start == expected_start and actual_end == expected_end
-
-          _ ->
-            false
-        end
-
-      _ ->
-        false
-    end
+    expected_start = Naming.week_start_date(year, week)
+    expected_end = Date.add(expected_start, 7)
+    partition_has_date_range?(partition_name, expected_start, expected_end)
   end
 end

@@ -19,6 +19,8 @@ defmodule ReactiveProxy.Proxy.CertificateError do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Partition.UUIDv7
+
   require Logger
 
   @doc """
@@ -131,7 +133,7 @@ defmodule ReactiveProxy.Proxy.CertificateError do
       filter expr(tenant_id == ^arg(:tenant_id))
 
       prepare fn query, _context ->
-        Ash.Query.sort(query, occurred_at: :desc)
+        Ash.Query.sort(query, id: :desc)
       end
     end
 
@@ -147,7 +149,7 @@ defmodule ReactiveProxy.Proxy.CertificateError do
       filter expr(tenant_id == ^arg(:tenant_id) and host == ^arg(:host))
 
       prepare fn query, _context ->
-        Ash.Query.sort(query, occurred_at: :desc)
+        Ash.Query.sort(query, id: :desc)
       end
     end
 
@@ -161,15 +163,16 @@ defmodule ReactiveProxy.Proxy.CertificateError do
         default 24
       end
 
+      filter expr(tenant_id == ^arg(:tenant_id))
+
       prepare fn query, _context ->
         hours = Ash.Query.get_argument(query, :hours)
-        threshold_datetime = DateTime.add(DateTime.utc_now(), -hours, :hour)
+        cutoff = DateTime.add(DateTime.utc_now(), -hours, :hour)
+        cutoff_id = UUIDv7.from_datetime(cutoff)
 
         query
-        |> Ash.Query.filter(
-          expr(tenant_id == ^arg(:tenant_id) and occurred_at >= ^threshold_datetime)
-        )
-        |> Ash.Query.sort(occurred_at: :desc)
+        |> Ash.Query.do_filter(id: [greater_than_or_equal: cutoff_id])
+        |> Ash.Query.sort(id: :desc)
       end
     end
   end

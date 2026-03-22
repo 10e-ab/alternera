@@ -779,7 +779,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
 
   # Initialize response collector for body capture
   defp init_collector(state, headers) do
-    record_id = Ecto.UUID.generate()
+    record_id = Uniq.UUID.uuid7()
     content_type = get_header(headers, "content-type")
     content_encoding = get_header(headers, "content-encoding")
 

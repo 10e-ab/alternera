@@ -1,11 +1,8 @@
 # TODO List
-- [ ] The proxy overhead seams to high for my local tenant
 - [-] Add support for partition by day and by month
   - [ ] Test day partitioning
   - [ ] Test month partitioning
-- [ ] Remove Experimental notice for http2
-- [ ] Create a PRO and Free version
-- [ ] Single-user auto-login mode: skip auth when `pro: false` and exactly one user exists. Use `Application.compile_env` so the code is compiled out entirely in PRO builds — no runtime flag to exploit.
+- [ ] Make API and MCP support "complete" All features that is present in the UI should be accessible via API
 
 ## UI/Frontend
 - [ ] Manually test body transformers
@@ -36,12 +33,6 @@
 - [ ] Can we start fresh with one migration?
 
 ## Database
-- [ ] Upgrade to PostgreSQL 18 and start using native UUIDv7 (`uuidv7()`) for http_exchanges IDs
-  - PG 18 has built-in `uuidv7()` - time-ordered UUIDs that encode a millisecond timestamp
-  - Enables partitioning directly on the UUID column (PK becomes `(tenant_id, id)` instead of `(tenant_id, requested_at, id)`)
-  - Single ID lookup gives automatic partition pruning (no need for separate `requested_at` filter)
-  - `requested_at` stays as a display column, just not in the partition key
-  - See: https://minervadb.xyz/uuidv7-and-time-based-partitioning-in-postgresql-18/
 
 ## Maybe/Future Ideas
 Ideas and features that might be worth exploring but aren't committed yet:
@@ -94,6 +85,14 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+- [x] Upgrade to PostgreSQL 18 and start using native UUIDv7 (`uuidv7()`) for http_exchanges IDs
+  - PG 18 has built-in `uuidv7()` - time-ordered UUIDs that encode a millisecond timestamp
+  - Enables partitioning directly on the UUID column (PK becomes `(tenant_id, id)` instead of `(tenant_id, requested_at, id)`)
+  - Single ID lookup gives automatic partition pruning (no need for separate `requested_at` filter)
+  - `requested_at` stays as a display column, just not in the partition key
+  - See: https://minervadb.xyz/uuidv7-and-time-based-partitioning-in-postgresql-18/
+- [x] Remove Experimental notice for http2
+- [x] The proxy overhead seams to high for my local tenant
 - [x] Investigate solution for helping user to install certificates
 - [x] Should we add "same as inbound" option for http2 outbound support?
 - [x] Should we add "http/2" only for inbound Protocol?

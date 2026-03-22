@@ -209,7 +209,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       # Filter by tenant at action level
       filter expr(tenant_id == ^arg(:tenant_id))
 
-      prepare build(sort: [requested_at: :desc, id: :desc], limit: arg(:limit))
+      prepare build(sort: [id: :desc], limit: arg(:limit))
 
       # Apply custom filters in preparation
       prepare __MODULE__.PrepareSearchFilters
@@ -339,12 +339,17 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     defp apply_date_range_filter(query, date_from, date_to) do
       import Ash.Query
+      alias ReactiveProxy.Partition.UUIDv7
 
       query =
         if date_from do
           case parse_datetime(date_from) do
-            {:ok, from_dt} -> filter(query, requested_at >= ^from_dt)
-            _ -> query
+            {:ok, from_dt} ->
+              from_id = UUIDv7.from_datetime(from_dt)
+              filter(query, id >= ^from_id)
+
+            _ ->
+              query
           end
         else
           query
@@ -355,7 +360,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
           {:ok, to_dt} ->
             # Round up to end of minute if seconds are 0 (input lacked seconds)
             to_dt = round_up_to_end_of_minute(to_dt)
-            filter(query, requested_at <= ^to_dt)
+            to_id = UUIDv7.upper_bound(to_dt)
+            filter(query, id <= ^to_id)
 
           _ ->
             query

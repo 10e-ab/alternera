@@ -1,5 +1,5 @@
 ---
-description: Check current PR for unresolved review threads, implement relevant feedback, commit, push, and resolve threads. Accepts an optional max runs argument.
+description: Check current PR for failing CI, unresolved review threads, AND actionable general comments. Fix issues, commit, push, and resolve threads. Accepts an optional max runs argument.
 ---
 
 Review the open PR for the current branch and act on any unresolved feedback.
@@ -33,7 +33,18 @@ If a max runs number was given in `$ARGUMENTS`:
    gh repo view --json nameWithOwner
    ```
 
-3. Fetch all review threads and general comments via GraphQL. Use pagination to ensure **all** items are retrieved — do not stop after the first page.
+3. **Check CI status** — this is critical, do NOT skip this step or report "clean" if checks are failing:
+   ```
+   gh pr checks PR_NUMBER
+   ```
+   - If ANY check has status `fail`, investigate immediately:
+     - Run `gh run view RUN_ID --log-failed` to get the failure details
+     - Diagnose the root cause and fix it
+     - Commit, push, and wait for CI to re-run before proceeding
+   - If checks are `pending` or `in_progress`, note this in the report
+   - Only proceed to thread review after CI is passing or pending
+
+4. Fetch all review threads and general comments via GraphQL. Use pagination to ensure **all** items are retrieved — do not stop after the first page.
 
    **First page:**
    ```
@@ -93,17 +104,25 @@ If a max runs number was given in `$ARGUMENTS`:
 
    Accumulate all nodes across pages before proceeding.
 
-4. For each **unresolved** review thread:
+5. For each **unresolved** review thread:
    - Read the referenced file and line to understand context
    - Decide: actionable feedback → implement it; disagreement/question → draft a reply
    - Skip threads that are already resolved (`isResolved: true`)
 
-5. If any code changes were made:
+6. **Review general comments for actionable feedback** — do NOT skip this step:
+   - Read ALL general comments (the `comments` nodes from step 4)
+   - Skip CI bot output that is purely informational (Credo reports with only style warnings, test result summaries)
+   - For each comment that contains actionable code review feedback (bug reports, suggestions with file/line references, "Critical:", "Medium:", "Fix:" labels):
+     - Check if a **reply already exists** on that comment confirming it was addressed. If yes, skip it.
+     - If not yet addressed: read the referenced file and line, implement the fix if valid
+   - A comment is considered **addressed** only when a reply exists on it. Changed code alone is not enough — you must reply.
+
+7. If any code changes were made:
    - Run `mix precommit` and fix any issues
    - Commit with a descriptive message referencing the feedback
    - Push the branch
 
-6. Reply to each addressed thread:
+8. Reply to each addressed review thread:
    ```
    gh api graphql -f query='
    mutation {
@@ -116,7 +135,7 @@ If a max runs number was given in `$ARGUMENTS`:
    }'
    ```
 
-7. Resolve each addressed thread:
+9. Resolve each addressed thread:
    ```
    gh api graphql -f query='
    mutation {
@@ -126,4 +145,16 @@ If a max runs number was given in `$ARGUMENTS`:
    }'
    ```
 
-8. Report: threads found, implemented, replied to, resolved.
+10. **Reply to each addressed general comment** — this marks the feedback as handled so future runs can skip it:
+    ```
+    gh api repos/OWNER/REPO/issues/PR_NUMBER/comments \
+      -f body="REPLY_BODY" \
+      --method POST
+    ```
+    The reply should summarize what was done (e.g. "Fixed in commit abc1234: updated ON CONFLICT clause, clarified docs, added PG18 note to README.").
+
+11. Report — MUST include ALL of the following:
+    - **CI status**: passing / failing / pending (if failing, what was fixed)
+    - **Review threads**: found, implemented, replied to, resolved
+    - **General comments**: total, actionable items found, items addressed (with reply links)
+    - **Verdict**: "PR is clean" ONLY if CI is passing AND 0 unresolved threads AND 0 unaddressed actionable comments. Otherwise state what remains.
