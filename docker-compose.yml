@@ -13,7 +13,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_18_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -72,7 +72,8 @@ services:
     tty: true
 
 volumes:
-  postgres_data:
+  postgres_18_data:
+    external: true
   deps:
   build:
   proxy_data:
