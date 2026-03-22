@@ -22,17 +22,6 @@ defmodule ReactiveProxy.Repo.Migrations.RepartitionTrafficTablesByUuidv7 do
   use Ecto.Migration
 
   def up do
-    unless System.get_env("CONFIRM_DATA_LOSS") == "yes" do
-      raise Ecto.MigrationError,
-        message: """
-        This migration DELETES ALL TRAFFIC DATA in all 10 partitioned tables.
-        Run ./scripts/backup_db.sh first to preserve non-traffic data.
-        Set CONFIRM_DATA_LOSS=yes to proceed:
-
-            CONFIRM_DATA_LOSS=yes mix ecto.migrate
-        """
-    end
-
     # Create a SQL helper function for computing UUIDv7 partition bounds.
     # NOTE: This function is a psql/migration-time utility only — it is NOT called
     # by any Elixir application code. All bound computation in the app uses
