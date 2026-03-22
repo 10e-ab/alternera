@@ -4,7 +4,7 @@
     {
       "name": "phoenix",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "PORT=4009 REACTIVE_PROXY_PORT=8889 mix phx.server"],
+      "runtimeArgs": ["-c", "export PATH=/opt/homebrew/bin:$PATH && . /opt/homebrew/opt/asdf/libexec/asdf.sh && mix deps.get --only dev && npm install --prefix assets && PORT=4009 REACTIVE_PROXY_PORT=8889 mix phx.server"],
       "port": 4009
     }
   ]
