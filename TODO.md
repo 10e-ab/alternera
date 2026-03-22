@@ -5,6 +5,7 @@
   - [ ] Test month partitioning
 - [ ] Remove Experimental notice for http2
 - [ ] Create a PRO and Free version
+- [ ] Single-user auto-login mode: skip auth when `pro: false` and exactly one user exists. Use `Application.compile_env` so the code is compiled out entirely in PRO builds — no runtime flag to exploit.
 
 ## UI/Frontend
 - [ ] Manually test body transformers

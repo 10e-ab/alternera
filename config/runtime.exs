@@ -131,7 +131,6 @@ if env = System.get_env("TEST_MODE_ENABLED") do
   config :reactive_proxy, test_mode_enabled: env == "true"
 end
 
-
 # Proxy server configuration (client -> proxy)
 # Only set when environment variables are explicitly provided.
 # Defaults are in config.exs under :proxy_defaults.
