@@ -150,7 +150,14 @@ defmodule ReactiveProxy.RateLimiting.RateLimitCheckerContractTest do
     end
 
     test "returns counter values for all configured windows", %{tenant: tenant, server: server} do
-      # Make 5 requests
+      # Wait until we're early in a fresh second to avoid boundary rollover
+      ms_into_second = rem(System.system_time(:millisecond), 1000)
+
+      if ms_into_second > 900 do
+        Process.sleep(1100 - ms_into_second)
+      end
+
+      # Make 5 requests (all within the same second)
       for _ <- 1..5 do
         RateLimitChecker.check_http_limit(tenant.id)
       end
