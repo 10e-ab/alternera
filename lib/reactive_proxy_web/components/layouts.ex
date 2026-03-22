@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.Layouts do
         />
         <%= if @current_user do %>
           <%= cond do %>
-            <% @current_user.is_super_admin -> %>
+            <% @current_user.is_super_admin && ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) -> %>
               <.nav_link
                 navigate={"/admin" <> @admin_query}
                 active={
