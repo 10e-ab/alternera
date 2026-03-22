@@ -60,15 +60,15 @@ mix phx.server
 ## 📋 Prerequisites
 
 - **Elixir** 1.15+ and **Erlang/OTP** 25+
-- **PostgreSQL** 14+
+- **PostgreSQL** 18+ (required for native `uuidv7()` and `uuid_extract_timestamp()`)
 - **Docker** and **Docker Compose** (optional)
 
 ### Installing Prerequisites
 
 **macOS:**
 ```bash
-brew install elixir postgresql@16
-brew services start postgresql@16
+brew install elixir postgresql@18
+brew services start postgresql@18
 ```
 
 **Ubuntu/Debian:**
