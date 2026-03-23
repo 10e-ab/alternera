@@ -9,7 +9,8 @@ defmodule ReactiveProxy.Observatory.TestRun do
   use Ash.Resource,
     domain: ReactiveProxy.Observatory,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   @doc """
   Marks any runs stuck in :running or :pending status as :failed.
@@ -89,6 +90,16 @@ defmodule ReactiveProxy.Observatory.TestRun do
   postgres do
     table "observatory_test_runs"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "test_run"
+
+    routes do
+      base "/observatory/test-runs"
+      index :read
+      get :read
+    end
   end
 
   code_interface do

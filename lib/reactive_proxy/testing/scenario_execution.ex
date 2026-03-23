@@ -13,11 +13,22 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "scenario_executions"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "scenario_execution"
+
+    routes do
+      base "/tenants/:tenant_id/scenario-executions"
+      index :read
+      get :read
+    end
   end
 
   code_interface do
@@ -201,7 +212,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
       description "Human-readable description of why the scenario failed"
     end
 
-    create_timestamp :inserted_at
+    create_timestamp :inserted_at, public?: true
   end
 
   relationships do

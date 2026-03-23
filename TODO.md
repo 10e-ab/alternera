@@ -2,7 +2,8 @@
 - [-] Add support for partition by day and by month
   - [ ] Test day partitioning
   - [ ] Test month partitioning
-- [ ] Make API and MCP support "complete" All features that is present in the UI should be accessible via API
+- [x] Make API and MCP support "complete" All features that is present in the UI should be accessible via API
+- [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
 
 ## UI/Frontend
 - [ ] Manually test body transformers

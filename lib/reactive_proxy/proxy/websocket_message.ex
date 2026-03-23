@@ -8,7 +8,8 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     domain: ReactiveProxy.Proxy,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    primary_read_warning?: false
+    primary_read_warning?: false,
+    extensions: [AshJsonApi.Resource]
 
   alias ReactiveProxy.Partition.UUIDv7
 
@@ -19,6 +20,32 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
     references do
       reference :session, on_delete: :delete, on_update: :update
     end
+  end
+
+  json_api do
+    derive_filter? false
+    derive_sort? false
+    type "websocket_message"
+
+    routes do
+      base "/tenants/:tenant_id/websocket-messages"
+      index :read
+      get :read
+    end
+
+    default_fields [
+      :id,
+      :session_id,
+      :direction,
+      :message_type,
+      :payload_size,
+      :payload_preview,
+      :is_masked,
+      :is_compressed,
+      :is_fragmented,
+      :sequence_number,
+      :timestamp
+    ]
   end
 
   code_interface do
@@ -46,6 +73,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       primary? true
       pagination keyset?: true, offset?: true, required?: false
       prepare build(sort: [id: :desc])
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
     end
 
     read :by_session do
@@ -449,7 +477,8 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       public? true
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

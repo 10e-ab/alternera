@@ -16,13 +16,27 @@ defmodule ReactiveProxy.Testing.Scenario do
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Testing,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   require Logger
 
   postgres do
     table "scenarios"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "scenario"
+
+    routes do
+      base "/tenants/:tenant_id/scenarios"
+      index :read
+      get :read
+      post :create
+      patch :update
+      delete :destroy
+    end
   end
 
   code_interface do
@@ -251,7 +265,8 @@ defmodule ReactiveProxy.Testing.Scenario do
       description "Environment IDs to run this scenario against. If empty, uses only global variables. If multiple, runs once per environment."
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

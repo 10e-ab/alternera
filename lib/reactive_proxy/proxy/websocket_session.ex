@@ -7,7 +7,9 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
   use Ash.Resource,
     domain: ReactiveProxy.Proxy,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    primary_read_warning?: false,
+    extensions: [AshJsonApi.Resource]
 
   alias ReactiveProxy.Partition.UUIDv7
 
@@ -18,6 +20,37 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
     references do
       reference :tenant, on_delete: :delete, on_update: :update
     end
+  end
+
+  json_api do
+    derive_filter? false
+    derive_sort? false
+    type "websocket_session"
+
+    routes do
+      base "/tenants/:tenant_id/websocket-sessions"
+      index :read
+      get :read
+    end
+
+    default_fields [
+      :id,
+      :session_id,
+      :client_ip,
+      :upstream_url,
+      :upstream_host,
+      :protocol,
+      :status,
+      :connected_at,
+      :disconnected_at,
+      :messages_sent,
+      :messages_received,
+      :bytes_sent,
+      :bytes_received,
+      :close_code,
+      :close_reason,
+      :inserted_at
+    ]
   end
 
   code_interface do
@@ -42,6 +75,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
     read :read do
       primary? true
       pagination keyset?: true, offset?: true, required?: false
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
     end
 
     read :active_sessions do
@@ -309,7 +343,8 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       public? true
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

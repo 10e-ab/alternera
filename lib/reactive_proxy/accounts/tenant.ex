@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     domain: ReactiveProxy.Accounts,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshAuthentication]
+    extensions: [AshAuthentication, AshJsonApi.Resource]
 
   alias ReactiveProxy.Settings.Defaults
 
@@ -138,6 +138,41 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     migration_defaults allowed_inbound_protocols: "nil",
                        allowed_outbound_protocols: "nil"
+  end
+
+  json_api do
+    type "tenant"
+
+    routes do
+      base "/tenants"
+      index :read
+      get :read
+      patch :update
+      patch :update_basic, route: "/:id/basic"
+      patch :update_masking, route: "/:id/masking"
+      patch :update_recording, route: "/:id/recording"
+      patch :update_protocol, route: "/:id/protocol"
+      patch :update_retention, route: "/:id/retention"
+      patch :update_rate_limits, route: "/:id/rate-limits"
+      patch :update_pool_settings, route: "/:id/pool"
+      patch :update_storage_settings, route: "/:id/storage"
+      patch :update_connection_quota, route: "/:id/connection-quota"
+    end
+
+    default_fields [
+      :id,
+      :name,
+      :disabled,
+      :recording_mode,
+      :outbound_protocol_preference,
+      :inbound_protocol_preference,
+      :websocket_enabled,
+      :ssl_verification_mode,
+      :rate_limit_enabled,
+      :max_concurrent_connections,
+      :inserted_at,
+      :updated_at
+    ]
   end
 
   code_interface do

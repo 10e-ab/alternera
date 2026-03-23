@@ -43,6 +43,11 @@ defmodule ReactiveProxyWeb.Router do
     plug :load_from_session
   end
 
+  pipeline :api_public do
+    plug :accepts, ["json"]
+    plug :put_secure_browser_headers
+  end
+
   pipeline :api do
     plug :accepts, ["json"]
     plug :load_from_bearer
@@ -165,7 +170,7 @@ defmodule ReactiveProxyWeb.Router do
   scope "/mcp" do
     pipe_through :mcp
 
-    forward "/", AshAi.Mcp.Router,
+    forward "/", ReactiveProxyWeb.Plugs.McpNormalizeInput,
       tools: [
         # Proxy monitoring tools
         :search_http_proxy_logs,
@@ -193,6 +198,81 @@ defmodule ReactiveProxyWeb.Router do
         :update_rule,
         :delete_rule,
         :list_rule_executions,
+        # Rule compilation tools
+        :compile_rules,
+        :get_compilation_status,
+        :set_active_rule_version,
+        :deactivate_rules,
+        # Admin tools - User Management
+        :search_users,
+        :create_user,
+        :update_user_admin_status,
+        # Admin tools - Proxy Users
+        :list_proxy_users,
+        :create_proxy_user,
+        :update_proxy_user,
+        :delete_proxy_user,
+        :regenerate_proxy_user,
+        # Admin tools - Tenant Members
+        :list_tenant_members,
+        :add_tenant_member,
+        :update_member_role,
+        :remove_tenant_member,
+        # Admin tools - Variables
+        :list_variables,
+        :get_variable,
+        :create_variable,
+        :update_variable,
+        :delete_variable,
+        # Settings tools
+        :get_tenant_settings,
+        :update_tenant_basic,
+        :update_tenant_masking,
+        :update_tenant_recording,
+        :update_tenant_protocol,
+        :update_tenant_retention,
+        :update_tenant_rate_limits,
+        :update_tenant_pool,
+        :update_tenant_storage,
+        :update_tenant_connection_quota,
+        # Certificate tools
+        :list_tenant_certificates,
+        :get_tenant_certificate,
+        :activate_tenant_certificate,
+        :deactivate_tenant_certificate,
+        :delete_tenant_certificate,
+        :list_upstream_ca_certs,
+        :create_upstream_ca_cert,
+        :delete_upstream_ca_cert,
+        # Super admin tools
+        :list_tenants,
+        :create_tenant,
+        :delete_tenant,
+        # Observability tools
+        :search_websocket_sessions,
+        :search_websocket_messages,
+        :search_rule_executions,
+        :search_certificate_errors,
+        :get_passthrough_stats,
+        :search_inbound_connections,
+        :search_outbound_connections,
+        :list_notifications,
+        :acknowledge_notification,
+        # Metrics & Storage tools
+        :get_pool_stats,
+        :get_system_memory,
+        :get_stream_budget,
+        :get_partition_stats,
+        :trigger_data_cleanup,
+        # Observatory tools
+        :list_system_test_files,
+        :run_system_tests,
+        :list_load_test_options,
+        :run_load_test,
+        :list_test_runs,
+        :get_test_run,
+        :get_test_run_failures,
+        :get_test_run_metrics,
         # Session tools
         :list_my_tenants,
         :get_current_tenant,
@@ -202,12 +282,21 @@ defmodule ReactiveProxyWeb.Router do
       otp_app: :reactive_proxy
   end
 
+  # Swagger UI and OpenAPI spec - no auth required (documentation)
   scope "/api/json" do
-    pipe_through [:api]
+    pipe_through [:api_public]
 
     forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
       path: "/api/json/open_api",
       default_model_expand_depth: 4
+
+    # OpenAPI spec served without auth for SwaggerUI to fetch
+    forward "/open_api", ReactiveProxyWeb.OpenApiPlug
+  end
+
+  # JSON:API - authenticated
+  scope "/api/json" do
+    pipe_through [:api]
 
     forward "/", ReactiveProxyWeb.AshJsonApiRouter
   end

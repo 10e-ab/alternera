@@ -6,7 +6,8 @@ defmodule ReactiveProxy.Observatory.PerformanceMetric do
   use Ash.Resource,
     domain: ReactiveProxy.Observatory,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "observatory_performance_metrics"
@@ -15,6 +16,16 @@ defmodule ReactiveProxy.Observatory.PerformanceMetric do
     custom_indexes do
       index [:test_run_id]
       index [:metric_name, :scenario_number]
+    end
+  end
+
+  json_api do
+    type "performance_metric"
+
+    routes do
+      base "/observatory/performance-metrics"
+      index :read
+      get :read
     end
   end
 

@@ -9,11 +9,36 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Accounts,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "proxy_users"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "proxy_user"
+
+    routes do
+      base "/tenants/:tenant_id/proxy-users"
+      index :read
+      get :read
+      patch :update
+    end
+
+    default_fields [
+      :id,
+      :username,
+      :display_name,
+      :active,
+      :auth_mode,
+      :mock_version,
+      :spy_version,
+      :rule_version,
+      :inserted_at,
+      :updated_at
+    ]
   end
 
   code_interface do
@@ -262,7 +287,8 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       description "Override compiled rule version: nil=tenant default, 0=interpreted, N=specific version"
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

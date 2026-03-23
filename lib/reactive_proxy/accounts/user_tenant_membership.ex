@@ -8,11 +8,33 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.Accounts,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "user_tenant_memberships"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "membership"
+
+    routes do
+      base "/tenants/:tenant_id/memberships"
+      index :by_tenant
+      get :read
+      patch :update
+    end
+
+    default_fields [
+      :id,
+      :role,
+      :disabled,
+      :user_id,
+      :tenant_id,
+      :joined_at,
+      :updated_at
+    ]
   end
 
   code_interface do
@@ -35,6 +57,12 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     update :update do
       primary? true
       accept [:role, :disabled]
+    end
+
+    read :by_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [joined_at: :asc])
     end
 
     read :by_user_and_tenant do
@@ -100,8 +128,8 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       description "Whether this membership is disabled"
     end
 
-    create_timestamp :joined_at
-    update_timestamp :updated_at
+    create_timestamp :joined_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

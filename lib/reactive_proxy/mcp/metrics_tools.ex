@@ -1,0 +1,243 @@
+defmodule ReactiveProxy.Mcp.MetricsTools do
+  @moduledoc """
+  MCP tools for proxy pool metrics, memory stats, stream budgets, and storage management.
+  """
+
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  alias ReactiveProxy.Partition.Manager, as: PartitionManager
+  alias ReactiveProxy.Proxy.{MemoryPressure, MintPoolHttpClient, StreamBudget}
+  alias ReactiveProxy.Workers.DataCleanupWorker
+  require Logger
+
+  actions do
+    # ── Pool Metrics ──────────────────────────────────────────────────
+
+    action :get_pool_stats, :map do
+      description """
+      Get HTTP connection pool statistics.
+
+      Returns HTTP/1 and HTTP/2 pool counts, per-host connection details,
+      and capacity information. Useful for monitoring proxy health.
+      """
+
+      run fn _input, _context ->
+        try do
+          stats = MintPoolHttpClient.get_stats()
+          h2_stats = MintPoolHttpClient.get_http2_connection_stats()
+
+          pools_by_protocol =
+            stats.pools
+            |> Enum.group_by(fn p -> to_string(p.protocol) end)
+            |> Enum.map(fn {protocol, pools} ->
+              %{
+                protocol: protocol,
+                count: length(pools),
+                hosts:
+                  pools
+                  |> Enum.map(fn p ->
+                    %{
+                      tenant_id: p.tenant_id,
+                      host: p.host,
+                      port: p.port,
+                      pool_name: inspect(p.pool_name)
+                    }
+                  end)
+                  |> Enum.uniq_by(fn p -> {p.host, p.port, p.tenant_id} end)
+              }
+            end)
+
+          {:ok,
+           %{
+             total_pools: stats.pool_count,
+             pools_by_protocol: pools_by_protocol,
+             http2_connections: format_h2_stats(h2_stats)
+           }}
+        rescue
+          error ->
+            Logger.error("Error in get_pool_stats: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_system_memory, :map do
+      description """
+      Get system memory statistics.
+
+      Returns free and total memory in bytes and as human-readable strings.
+      Used for monitoring memory pressure on the proxy server.
+      """
+
+      run fn _input, _context ->
+        try do
+          {free_bytes, total_bytes} = MemoryPressure.read_system_memory()
+          used_bytes = total_bytes - free_bytes
+
+          usage_pct =
+            if total_bytes > 0,
+              do: Float.round(used_bytes / total_bytes * 100, 1),
+              else: 0.0
+
+          {:ok,
+           %{
+             free_bytes: free_bytes,
+             total_bytes: total_bytes,
+             used_bytes: used_bytes,
+             usage_percent: usage_pct,
+             free_human: format_bytes(free_bytes),
+             total_human: format_bytes(total_bytes),
+             used_human: format_bytes(used_bytes)
+           }}
+        rescue
+          error ->
+            Logger.error("Error in get_system_memory: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_stream_budget, :map do
+      description """
+      Get stream budget configuration and current utilization.
+
+      The stream budget limits concurrent HTTP/2 streams per tenant to prevent
+      resource exhaustion. Returns the configuration and current usage.
+      """
+
+      run fn _input, _context ->
+        try do
+          config = StreamBudget.get_config()
+          {:ok, %{config: config}}
+        rescue
+          error ->
+            Logger.error("Error in get_stream_budget: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    # ── Storage Management ────────────────────────────────────────────
+
+    action :get_partition_stats, :map do
+      description """
+      Get partition row counts for the current tenant.
+
+      Returns estimated row counts per table type (http_exchanges, websocket_sessions,
+      rule_executions, etc.) using fast pg_class statistics. Useful for monitoring
+      storage growth and planning cleanup.
+      """
+
+      run fn _input, context ->
+        try do
+          tenant_id = context.tenant
+
+          unless tenant_id do
+            throw({:error, "Tenant context required"})
+          end
+
+          counts = PartitionManager.count_default_partition_rows(tenant_id)
+
+          formatted =
+            counts
+            |> Enum.map(fn {table, count} -> %{table: to_string(table), row_count: count} end)
+            |> Enum.sort_by(& &1.row_count, :desc)
+
+          total = Enum.reduce(counts, 0, fn {_table, count}, acc -> acc + count end)
+
+          {:ok, %{tables: formatted, total_rows: total, tenant_id: tenant_id}}
+        rescue
+          error ->
+            Logger.error("Error in get_partition_stats: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    action :trigger_data_cleanup, :map do
+      description """
+      Trigger a manual data cleanup job for the current tenant.
+
+      Queues an Oban job that removes data older than the configured retention
+      periods. Rate-limited to once per 60 seconds per tenant.
+      """
+
+      run fn _input, context ->
+        try do
+          tenant_id = context.tenant
+
+          unless tenant_id do
+            throw({:error, "Tenant context required"})
+          end
+
+          case DataCleanupWorker.new(
+                 %{tenant_id: tenant_id, manual_trigger: true},
+                 unique: [period: 60]
+               )
+               |> Oban.insert() do
+            {:ok, job} ->
+              Logger.info("MCP: manually triggered cleanup job #{job.id} for tenant #{tenant_id}")
+              {:ok, %{status: "queued", job_id: job.id, tenant_id: tenant_id}}
+
+            {:error, reason} ->
+              Logger.error("MCP: failed to enqueue cleanup for #{tenant_id}: #{inspect(reason)}")
+              {:error, "Failed to enqueue cleanup: #{inspect(reason)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in trigger_data_cleanup: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Read-only metrics: any authenticated role
+    policy action([:get_pool_stats, :get_system_memory, :get_stream_budget, :get_partition_stats]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # Destructive operations: tenant_admin only
+    policy action(:trigger_data_cleanup) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+  end
+
+  # ── Private Helpers ───────────────────────────────────────────────
+
+  defp format_bytes(bytes) when bytes >= 1_073_741_824,
+    do: "#{Float.round(bytes / 1_073_741_824, 1)} GB"
+
+  defp format_bytes(bytes) when bytes >= 1_048_576,
+    do: "#{Float.round(bytes / 1_048_576, 1)} MB"
+
+  defp format_bytes(bytes) when bytes >= 1_024,
+    do: "#{Float.round(bytes / 1_024, 1)} KB"
+
+  defp format_bytes(bytes), do: "#{bytes} B"
+
+  defp format_h2_stats(h2_stats) do
+    case h2_stats do
+      %{connections: connections} ->
+        Enum.map(connections, fn c ->
+          Map.take(c, [:tenant_id, :host, :port, :connection_count, :capacity])
+        end)
+
+      list when is_list(list) ->
+        list
+
+      _ ->
+        []
+    end
+  end
+end

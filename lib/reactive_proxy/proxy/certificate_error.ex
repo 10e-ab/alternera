@@ -17,11 +17,23 @@ defmodule ReactiveProxy.Proxy.CertificateError do
   use Ash.Resource,
     domain: ReactiveProxy.Proxy,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    primary_read_warning?: false,
+    extensions: [AshJsonApi.Resource]
 
   alias ReactiveProxy.Partition.UUIDv7
 
   require Logger
+
+  postgres do
+    table "certificate_errors"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+      reference :http_exchange, on_delete: :nilify
+    end
+  end
 
   @doc """
   Maps Erlang SSL handshake error reasons to our error_type atoms and human-readable messages.
@@ -85,14 +97,27 @@ defmodule ReactiveProxy.Proxy.CertificateError do
   # Generic catch-all
   defp do_classify_ssl_error(error), do: {:unknown, "SSL handshake failed: #{inspect(error)}"}
 
-  postgres do
-    table "certificate_errors"
-    repo ReactiveProxy.Repo
+  json_api do
+    derive_filter? false
+    derive_sort? false
+    type "certificate_error"
 
-    references do
-      reference :tenant, on_delete: :delete
-      reference :http_exchange, on_delete: :nilify
+    routes do
+      base "/tenants/:tenant_id/certificate-errors"
+      index :read
+      get :read
     end
+
+    default_fields [
+      :id,
+      :host,
+      :port,
+      :error_direction,
+      :error_type,
+      :error_message,
+      :occurred_at,
+      :inserted_at
+    ]
   end
 
   code_interface do
@@ -105,7 +130,12 @@ defmodule ReactiveProxy.Proxy.CertificateError do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:destroy]
+
+    read :read do
+      primary? true
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
+    end
 
     create :create do
       primary? true
@@ -273,8 +303,8 @@ defmodule ReactiveProxy.Proxy.CertificateError do
       allow_nil? false
     end
 
-    create_timestamp :inserted_at
-    update_timestamp :updated_at
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

@@ -8,13 +8,42 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
     otp_app: :reactive_proxy,
     domain: ReactiveProxy.SSL,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "tenant_certificates"
     repo ReactiveProxy.Repo
 
     identity_wheres_to_sql unique_active_per_tenant: "active = TRUE"
+  end
+
+  json_api do
+    type "tenant_certificate"
+
+    routes do
+      base "/tenants/:tenant_id/certificates"
+      index :read
+      get :read
+      patch :activate
+      patch :deactivate, route: "/:id/deactivate"
+      delete :destroy
+    end
+
+    default_fields [
+      :id,
+      :name,
+      :description,
+      :active,
+      :cert_type,
+      :valid_from,
+      :valid_until,
+      :fingerprint,
+      :subject_info,
+      :issuer_info,
+      :inserted_at,
+      :updated_at
+    ]
   end
 
   code_interface do
