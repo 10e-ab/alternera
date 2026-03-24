@@ -5,6 +5,8 @@ defmodule ReactiveProxy.Mcp.RulesTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.RoutingRules.CompilationStatus
+  alias ReactiveProxy.RoutingRules.CompilationSupervisor
   alias ReactiveProxy.RoutingRules.RoutingRule
   alias ReactiveProxy.RoutingRules.RuleExecution
   require Ash.Query
@@ -187,7 +189,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
           tenant_id = context.tenant
 
           unless tenant_id do
-            throw({:error, "Tenant context required for creating rules"})
+            raise "Tenant context required"
           end
 
           # Build create attributes - pass through conditions and transformations as-is
@@ -222,8 +224,6 @@ defmodule ReactiveProxy.Mcp.RulesTools do
           error ->
             Logger.error("Error in create_rule: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
-        catch
-          {:error, msg} -> {:error, msg}
         end
       end
     end
@@ -378,6 +378,209 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       end
     end
 
+    action :compile_rules, :map do
+      description """
+      Trigger compilation of routing rules for the current tenant.
+
+      Compiles enabled rules into a runtime module for faster evaluation.
+      Returns the compilation status. Use get_compilation_status to check progress.
+      """
+
+      argument :force, :boolean do
+        description "Force compilation even if already in progress"
+        default false
+      end
+
+      run fn input, context ->
+        try do
+          tenant_id = context.tenant
+
+          unless tenant_id do
+            raise "Tenant context required"
+          end
+
+          case CompilationSupervisor.compile_tenant(tenant_id,
+                 load_after_compile: false,
+                 force: input.arguments[:force] || false
+               ) do
+            {:ok, result} ->
+              {:ok,
+               %{
+                 status: "compiling",
+                 message: "Compilation started",
+                 result: inspect(result)
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to compile rules: #{inspect(error)}")
+              {:error, "Failed to compile rules: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in compile_rules: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_compilation_status, :map do
+      description """
+      Get the current rule compilation status for the current tenant.
+
+      Returns: status (idle/compiling/compiled/failed), compiled_at, compilation_time_ms,
+      active_version, available_versions, error_message.
+      """
+
+      run fn _input, context ->
+        try do
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
+
+          unless tenant_id do
+            raise "Tenant context required"
+          end
+
+          read_opts = [actor: actor, tenant: tenant_id]
+
+          import Ash.Query
+
+          query =
+            CompilationStatus
+            |> Ash.Query.do_filter(tenant_id: tenant_id)
+
+          case Ash.read(query, read_opts) do
+            {:ok, [status | _]} ->
+              {:ok, format_compilation_status(status)}
+
+            {:ok, []} ->
+              {:ok, %{status: "idle", message: "No compilation status found"}}
+
+            {:error, error} ->
+              Logger.error("Failed to get compilation status: #{inspect(error)}")
+              {:error, "Failed to get compilation status: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_compilation_status: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :set_active_rule_version, :map do
+      description """
+      Switch the active compiled rule version for the current tenant.
+
+      Set to null to switch back to interpreted mode.
+      Use get_compilation_status to see available_versions.
+      """
+
+      argument :version, :integer do
+        description "Version number to activate (null for interpreted mode)"
+      end
+
+      run fn input, context ->
+        try do
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
+
+          unless tenant_id do
+            raise "Tenant context required"
+          end
+
+          read_opts = [actor: actor, tenant: tenant_id]
+
+          import Ash.Query
+
+          query =
+            CompilationStatus
+            |> Ash.Query.do_filter(tenant_id: tenant_id)
+
+          case Ash.read(query, read_opts) do
+            {:ok, [status | _]} ->
+              case Ash.update(status, %{active_version: input.arguments[:version]},
+                     actor: ReactiveProxy.SystemActor.new(),
+                     action: :set_active_version
+                   ) do
+                {:ok, updated} ->
+                  {:ok, format_compilation_status(updated)}
+
+                {:error, error} ->
+                  Logger.error("Failed to set active version: #{inspect(error)}")
+                  {:error, "Failed to set active version: #{inspect(error)}"}
+              end
+
+            {:ok, []} ->
+              {:error, "No compilation status found for tenant"}
+
+            {:error, error} ->
+              Logger.error("Failed to get compilation status: #{inspect(error)}")
+              {:error, "Failed to get compilation status: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in set_active_rule_version: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :deactivate_rules, :map do
+      description """
+      Deactivate compiled rules, reverting to interpreted mode.
+
+      This is equivalent to setting active_version to null.
+      """
+
+      run fn _input, context ->
+        try do
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
+
+          unless tenant_id do
+            raise "Tenant context required"
+          end
+
+          read_opts = [actor: actor, tenant: tenant_id]
+
+          import Ash.Query
+
+          query =
+            CompilationStatus
+            |> Ash.Query.do_filter(tenant_id: tenant_id)
+
+          case Ash.read(query, read_opts) do
+            {:ok, [status | _]} ->
+              case Ash.update(status, %{active_version: nil},
+                     actor: ReactiveProxy.SystemActor.new(),
+                     action: :set_active_version
+                   ) do
+                {:ok, updated} ->
+                  {:ok,
+                   Map.merge(format_compilation_status(updated), %{
+                     message: "Rules deactivated, using interpreted mode"
+                   })}
+
+                {:error, error} ->
+                  Logger.error("Failed to deactivate rules: #{inspect(error)}")
+                  {:error, "Failed to deactivate rules: #{inspect(error)}"}
+              end
+
+            {:ok, []} ->
+              {:ok, %{status: "idle", message: "No compiled rules to deactivate"}}
+
+            {:error, error} ->
+              Logger.error("Failed to get compilation status: #{inspect(error)}")
+              {:error, "Failed to get compilation status: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in deactivate_rules: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
     action :list_rule_executions, :map do
       description """
       List rule execution history with optional filtering.
@@ -437,13 +640,20 @@ defmodule ReactiveProxy.Mcp.RulesTools do
     end
 
     # Read operations: any authenticated role can view rules and executions
-    policy action([:list_rules, :get_rule, :list_rule_executions]) do
+    policy action([:list_rules, :get_rule, :list_rule_executions, :get_compilation_status]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
     # Write operations: tenant_admin only
-    policy action([:create_rule, :update_rule, :delete_rule]) do
+    policy action([
+             :create_rule,
+             :update_rule,
+             :delete_rule,
+             :compile_rules,
+             :set_active_rule_version,
+             :deactivate_rules
+           ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end
@@ -529,6 +739,20 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       metadata: rule.metadata,
       inserted_at: rule.inserted_at,
       updated_at: rule.updated_at
+    }
+  end
+
+  defp format_compilation_status(status) do
+    %{
+      status: status.status,
+      compiled_at: status.compiled_at,
+      compilation_time_ms: status.compilation_time_ms,
+      rules_hash: status.rules_hash,
+      module_version: status.module_version,
+      active_version: status.active_version,
+      available_versions: status.available_versions || [],
+      error_message: status.error_message,
+      updated_at: status.updated_at
     }
   end
 

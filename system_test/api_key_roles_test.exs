@@ -280,7 +280,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     end
 
     test "can call search_http_proxy_logs", %{tenant_admin_key: key} do
-      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5}}, key)
+      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5, hours: 1}}, key)
       assert mcp_allowed?(resp), "tenant_admin should be able to call search_http_proxy_logs"
     end
 
@@ -434,7 +434,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     end
 
     test "can call search_http_proxy_logs", %{test_admin_key: key} do
-      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5}}, key)
+      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5, hours: 1}}, key)
       assert mcp_allowed?(resp), "test_admin should be able to call search_http_proxy_logs"
     end
 
@@ -582,7 +582,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     end
 
     test "can call search_http_proxy_logs", %{log_viewer_key: key} do
-      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5}}, key)
+      resp = mcp_tool_call("search_http_proxy_logs", %{input: %{limit: 5, hours: 1}}, key)
       assert mcp_allowed?(resp), "log_viewer should be able to call search_http_proxy_logs"
     end
 

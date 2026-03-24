@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Accounts.User do
     domain: ReactiveProxy.Accounts,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshAuthentication]
+    extensions: [AshAuthentication, AshJsonApi.Resource]
 
   alias ReactiveProxy.Accounts.UserTenantMembership
 
@@ -60,6 +60,25 @@ defmodule ReactiveProxy.Accounts.User do
   postgres do
     table "users"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "user"
+
+    routes do
+      base "/users"
+      index :search_users, route: "/search"
+    end
+
+    default_fields [
+      :id,
+      :email,
+      :name,
+      :is_super_admin,
+      :disabled,
+      :last_signed_in_at,
+      :inserted_at
+    ]
   end
 
   actions do
@@ -293,6 +312,35 @@ defmodule ReactiveProxy.Accounts.User do
     read :sign_in_with_api_key do
       argument :api_key, :string, allow_nil?: false
       prepare AshAuthentication.Strategy.ApiKey.SignInPreparation
+    end
+
+    read :search_users do
+      description "Search users by email or name. Supports partial matching."
+
+      argument :email, :string do
+        description "Filter by email (partial match, case-insensitive)"
+      end
+
+      argument :name, :string do
+        description "Filter by name (partial match, case-insensitive)"
+      end
+
+      prepare fn query, _context ->
+        require Ash.Query
+
+        query = Ash.Query.sort(query, email: :asc)
+
+        query =
+          case Ash.Query.get_argument(query, :email) do
+            nil -> query
+            email -> Ash.Query.filter(query, contains(email, ^email))
+          end
+
+        case Ash.Query.get_argument(query, :name) do
+          nil -> query
+          name -> Ash.Query.filter(query, contains(name, ^name))
+        end
+      end
     end
   end
 

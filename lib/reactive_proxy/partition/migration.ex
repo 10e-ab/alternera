@@ -178,7 +178,7 @@ defmodule ReactiveProxy.Partition.Migration do
     end
   end
 
-  defp migrate_week_batches(tenant_id, week_start, week_end, batch_size, offset) do
+  defp migrate_week_batches(tenant_id, week_start, week_end, batch_size, _offset) do
     # Convert string UUID to binary for Postgrex
     {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
 

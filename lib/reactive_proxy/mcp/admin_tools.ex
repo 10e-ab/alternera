@@ -1,0 +1,992 @@
+defmodule ReactiveProxy.Mcp.AdminTools do
+  @moduledoc """
+  MCP tools for proxy user management, tenant membership, and variables.
+  """
+
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Testing.Variable
+  require Ash.Query
+  require Logger
+
+  actions do
+    # --- User Lookup ---
+
+    action :search_users, :map do
+      description """
+      Search for users by email or name. Requires super_admin role.
+
+      Useful for finding user IDs when adding tenant members.
+      Returns matching users with their ID, email, name, and admin status.
+      """
+
+      argument :email, :string do
+        description "Filter by email (partial match, case-insensitive)"
+      end
+
+      argument :name, :string do
+        description "Filter by name (partial match, case-insensitive)"
+      end
+
+      argument :limit, :integer do
+        description "Maximum number of results"
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        try do
+          actor = Map.get(context, :actor)
+          opts = [actor: actor]
+
+          import Ash.Query
+
+          query =
+            User
+            |> sort(email: :asc)
+            |> limit(input.arguments[:limit] || 20)
+
+          query =
+            case input.arguments[:email] do
+              nil -> query
+              email -> filter query, contains(email, ^email)
+            end
+
+          query =
+            case input.arguments[:name] do
+              nil -> query
+              name -> filter query, contains(name, ^name)
+            end
+
+          case Ash.read(query, opts) do
+            {:ok, users} ->
+              {:ok,
+               %{
+                 users:
+                   Enum.map(users, fn u ->
+                     %{
+                       id: u.id,
+                       email: to_string(u.email),
+                       name: u.name,
+                       is_super_admin: u.is_super_admin,
+                       disabled: u.disabled,
+                       last_signed_in_at: u.last_signed_in_at,
+                       inserted_at: u.inserted_at
+                     }
+                   end),
+                 count: length(users)
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to search users: #{inspect(error)}")
+              {:error, "Failed to search users: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in search_users: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_user, :map do
+      description """
+      Create a new user account. Requires super_admin role.
+
+      The user will receive an email confirmation link.
+      Returns the created user's ID, email, and admin status.
+      """
+
+      argument :email, :string do
+        description "Email address for the new user"
+        allow_nil? false
+      end
+
+      argument :password, :string do
+        description "Initial password (min 8 characters)"
+        allow_nil? false
+      end
+
+      argument :name, :string do
+        description "Display name"
+      end
+
+      argument :is_super_admin, :boolean do
+        description "Whether user should be a super admin"
+        default false
+      end
+
+      run fn input, context ->
+        try do
+          actor = Map.get(context, :actor)
+
+          case Ash.create(
+                 User,
+                 %{
+                   email: input.arguments[:email],
+                   password: input.arguments[:password],
+                   password_confirmation: input.arguments[:password],
+                   name: input.arguments[:name]
+                 },
+                 action: :register_with_password,
+                 actor: actor,
+                 upsert?: false
+               ) do
+            {:ok, user} ->
+              # Set admin status if requested
+              {user, admin_warning} =
+                if input.arguments[:is_super_admin] do
+                  case Ash.update(user, %{is_super_admin: true},
+                         action: :update_admin_status,
+                         actor: actor
+                       ) do
+                    {:ok, updated} ->
+                      {updated, nil}
+
+                    {:error, error} ->
+                      Logger.error("Failed to set admin status for #{user.id}: #{inspect(error)}")
+                      {user, "User created but admin promotion failed: #{inspect(error)}"}
+                  end
+                else
+                  {user, nil}
+                end
+
+              result =
+                %{
+                  id: user.id,
+                  email: to_string(user.email),
+                  name: user.name,
+                  is_super_admin: user.is_super_admin,
+                  disabled: user.disabled
+                }
+
+              result =
+                if admin_warning, do: Map.put(result, :warning, admin_warning), else: result
+
+              {:ok, result}
+
+            {:error, error} ->
+              Logger.error("Failed to create user: #{inspect(error)}")
+              {:error, "Failed to create user: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_user: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :update_user_admin_status, :map do
+      description """
+      Update a user's admin status or disable/enable their account. Requires super_admin role.
+      """
+
+      argument :user_id, :string do
+        description "UUID of the user to update"
+        allow_nil? false
+      end
+
+      argument :is_super_admin, :boolean do
+        description "Set super admin status"
+      end
+
+      argument :disabled, :boolean do
+        description "Disable or enable the user account"
+      end
+
+      run fn input, context ->
+        try do
+          actor = Map.get(context, :actor)
+
+          case Ash.get(User, input.arguments[:user_id], actor: actor) do
+            {:ok, user} ->
+              attrs =
+                %{}
+                |> maybe_put(:is_super_admin, input.arguments[:is_super_admin])
+                |> maybe_put(:disabled, input.arguments[:disabled])
+
+              case Ash.update(user, attrs, action: :update_admin_status, actor: actor) do
+                {:ok, updated} ->
+                  {:ok,
+                   %{
+                     id: updated.id,
+                     email: to_string(updated.email),
+                     name: updated.name,
+                     is_super_admin: updated.is_super_admin,
+                     disabled: updated.disabled
+                   }}
+
+                {:error, error} ->
+                  Logger.error("Failed to update user admin status: #{inspect(error)}")
+                  {:error, "Failed to update: #{inspect(error)}"}
+              end
+
+            {:error, _} ->
+              {:error, "User not found"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in update_user_admin_status: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    # --- Proxy Users ---
+
+    action :list_proxy_users, :map do
+      description """
+      List proxy users for the current tenant.
+
+      Returns proxy users with their display names, auth modes, and activity status.
+      """
+
+      argument :active, :boolean do
+        description "Filter by active status"
+      end
+
+      argument :limit, :integer do
+        description "Maximum number of results"
+        default 100
+        constraints max: 1000, min: 1
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          import Ash.Query
+
+          query =
+            ProxyUser
+            |> filter(tenant_id == ^tenant_id)
+            |> sort(display_name: :asc)
+            |> limit(input.arguments[:limit] || 100)
+
+          query =
+            case input.arguments[:active] do
+              nil -> query
+              active -> filter query, active == ^active
+            end
+
+          case Ash.read(query, opts) do
+            {:ok, users} ->
+              {:ok, %{proxy_users: Enum.map(users, &format_proxy_user/1), count: length(users)}}
+
+            {:error, error} ->
+              Logger.error("Failed to list proxy users: #{inspect(error)}")
+              {:error, "Failed to list proxy users: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_proxy_users: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_proxy_user, :map do
+      description """
+      Create a new proxy user for proxy authentication.
+
+      Returns the created user including the generated username and plaintext password
+      (password is only available at creation time).
+      """
+
+      argument :display_name, :string do
+        description "Display name shown in logs"
+        allow_nil? false
+      end
+
+      argument :auth_mode, :atom do
+        description "Authentication mode: basic (password), ip (IP address), or both"
+        default :basic
+        constraints one_of: [:basic, :ip, :both]
+      end
+
+      argument :active, :boolean do
+        description "Whether the user is active"
+        default true
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          attrs = %{
+            tenant_id: tenant_id,
+            display_name: input.arguments[:display_name],
+            auth_mode: input.arguments[:auth_mode] || :basic,
+            active: input.arguments[:active]
+          }
+
+          case Ash.create(ProxyUser, attrs, opts) do
+            {:ok, user} ->
+              result = format_proxy_user(user)
+
+              # Include plaintext password if available (only at creation)
+              result =
+                case user.__metadata__[:plaintext_password] do
+                  nil -> result
+                  password -> Map.put(result, :password, password)
+                end
+
+              {:ok, result}
+
+            {:error, error} ->
+              Logger.error("Failed to create proxy user: #{inspect(error)}")
+              {:error, "Failed to create proxy user: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_proxy_user: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :update_proxy_user, :map do
+      description "Update a proxy user's display name, active status, or auth mode."
+
+      argument :proxy_user_id, :string do
+        description "UUID of the proxy user"
+        allow_nil? false
+      end
+
+      argument :display_name, :string, description: "Updated display name"
+      argument :active, :boolean, description: "Updated active status"
+
+      argument :auth_mode, :atom do
+        description "Updated auth mode"
+        constraints one_of: [:basic, :ip, :both]
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], opts) do
+            {:ok, nil} ->
+              {:error, "Proxy user not found"}
+
+            {:ok, user} ->
+              attrs =
+                input.arguments
+                |> Map.drop([:proxy_user_id])
+                |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+              case Ash.update(user, attrs, opts) do
+                {:ok, updated} ->
+                  {:ok, format_proxy_user(updated)}
+
+                {:error, error} ->
+                  Logger.error("Failed to update proxy user: #{inspect(error)}")
+                  {:error, "Failed to update proxy user: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get proxy user: #{inspect(error)}")
+              {:error, "Failed to get proxy user: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in update_proxy_user: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_proxy_user, :map do
+      description """
+      Delete a proxy user. Fails if the user has been used (has recorded exchanges).
+      Disable instead to preserve audit trail.
+      """
+
+      argument :proxy_user_id, :string do
+        description "UUID of the proxy user"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], opts) do
+            {:ok, nil} ->
+              {:error, "Proxy user not found"}
+
+            {:ok, user} ->
+              case Ash.destroy(user, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, proxy_user_id: input.arguments[:proxy_user_id]}}
+
+                {:error, error} ->
+                  Logger.error("Failed to delete proxy user: #{inspect(error)}")
+                  {:error, "Failed to delete proxy user: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get proxy user: #{inspect(error)}")
+              {:error, "Failed to get proxy user: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_proxy_user: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :regenerate_proxy_user, :map do
+      description """
+      Regenerate credentials for a proxy user.
+      Returns the new plaintext password (only available at this time).
+      """
+
+      argument :proxy_user_id, :string do
+        description "UUID of the proxy user"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], opts) do
+            {:ok, nil} ->
+              {:error, "Proxy user not found"}
+
+            {:ok, user} ->
+              case Ash.update(user, %{}, Keyword.put(opts, :action, :regenerate)) do
+                {:ok, updated} ->
+                  result = format_proxy_user(updated)
+
+                  result =
+                    case updated.__metadata__[:plaintext_password] do
+                      nil -> result
+                      password -> Map.put(result, :password, password)
+                    end
+
+                  {:ok, result}
+
+                {:error, error} ->
+                  Logger.error("Failed to regenerate proxy user: #{inspect(error)}")
+                  {:error, "Failed to regenerate: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get proxy user: #{inspect(error)}")
+              {:error, "Failed to get proxy user: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in regenerate_proxy_user: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    # --- Tenant Members ---
+
+    action :list_tenant_members, :map do
+      description "List members of the current tenant with their roles."
+
+      run fn _input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          import Ash.Query
+
+          query =
+            UserTenantMembership
+            |> filter(tenant_id == ^tenant_id)
+            |> load([:user])
+            |> sort(joined_at: :asc)
+
+          case Ash.read(query, opts) do
+            {:ok, members} ->
+              {:ok,
+               %{
+                 members: Enum.map(members, &format_membership/1),
+                 count: length(members)
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to list members: #{inspect(error)}")
+              {:error, "Failed to list members: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_tenant_members: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :add_tenant_member, :map do
+      description """
+      Add a user to the current tenant with a specific role.
+
+      Roles: tenant_admin, test_admin, log_viewer.
+      """
+
+      argument :user_id, :string do
+        description "UUID of the user to add"
+        allow_nil? false
+      end
+
+      argument :role, :atom do
+        description "Role: tenant_admin, test_admin, or log_viewer"
+        allow_nil? false
+        constraints one_of: [:tenant_admin, :test_admin, :log_viewer]
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          attrs = %{
+            user_id: input.arguments[:user_id],
+            tenant_id: tenant_id,
+            role: input.arguments[:role]
+          }
+
+          case Ash.create(UserTenantMembership, attrs, opts) do
+            {:ok, membership} ->
+              {:ok, format_membership(membership)}
+
+            {:error, error} ->
+              Logger.error("Failed to add member: #{inspect(error)}")
+              {:error, "Failed to add member: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in add_tenant_member: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :update_member_role, :map do
+      description "Update a tenant member's role or disabled status."
+
+      argument :membership_id, :string do
+        description "UUID of the membership to update"
+        allow_nil? false
+      end
+
+      argument :role, :atom do
+        description "New role"
+        constraints one_of: [:tenant_admin, :test_admin, :log_viewer]
+      end
+
+      argument :disabled, :boolean do
+        description "Whether the membership is disabled"
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          case Ash.get(UserTenantMembership, input.arguments[:membership_id], opts) do
+            {:ok, membership} when not is_nil(membership) ->
+              # Verify membership belongs to current tenant
+              if membership.tenant_id != tenant_id do
+                {:error, "Membership not found"}
+              else
+                attrs =
+                  input.arguments
+                  |> Map.drop([:membership_id])
+                  |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+                case Ash.update(membership, attrs, opts) do
+                  {:ok, updated} ->
+                    {:ok, format_membership(updated)}
+
+                  {:error, error} ->
+                    Logger.error("Failed to update member: #{inspect(error)}")
+                    {:error, "Failed to update member"}
+                end
+              end
+
+            _ ->
+              {:error, "Membership not found"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in update_member_role: #{Exception.message(error)}")
+            {:error, "Error processing request"}
+        end
+      end
+    end
+
+    action :remove_tenant_member, :map do
+      description "Remove a member from the current tenant."
+
+      argument :membership_id, :string do
+        description "UUID of the membership to remove"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          case Ash.get(UserTenantMembership, input.arguments[:membership_id], opts) do
+            {:ok, membership} when not is_nil(membership) ->
+              # Verify membership belongs to current tenant
+              if membership.tenant_id != tenant_id do
+                {:error, "Membership not found"}
+              else
+                case Ash.destroy(membership, opts) do
+                  :ok ->
+                    {:ok, %{deleted: true, membership_id: input.arguments[:membership_id]}}
+
+                  {:error, error} ->
+                    Logger.error("Failed to remove member: #{inspect(error)}")
+                    {:error, "Failed to remove member"}
+                end
+              end
+
+            _ ->
+              {:error, "Membership not found"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in remove_tenant_member: #{Exception.message(error)}")
+            {:error, "Error processing request"}
+        end
+      end
+    end
+
+    # --- Variables ---
+
+    action :list_variables, :map do
+      description """
+      List variables for the current tenant.
+
+      Secret variable values are masked. Use get_variable for individual access.
+      """
+
+      argument :limit, :integer do
+        description "Maximum number of results"
+        default 100
+        constraints max: 1000, min: 1
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          import Ash.Query
+
+          query =
+            Variable
+            |> filter(tenant_id == ^tenant_id)
+            |> sort(key: :asc)
+            |> limit(input.arguments[:limit] || 100)
+
+          case Ash.read(query, opts) do
+            {:ok, vars} ->
+              {:ok, %{variables: Enum.map(vars, &format_variable/1), count: length(vars)}}
+
+            {:error, error} ->
+              Logger.error("Failed to list variables: #{inspect(error)}")
+              {:error, "Failed to list variables: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_variables: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_variable, :map do
+      description "Get a variable by ID."
+
+      argument :variable_id, :string do
+        description "UUID of the variable"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(Variable, input.arguments[:variable_id], opts) do
+            {:ok, nil} ->
+              {:error, "Variable not found"}
+
+            {:ok, var} ->
+              {:ok, format_variable(var)}
+
+            {:error, error} ->
+              Logger.error("Failed to get variable: #{inspect(error)}")
+              {:error, "Failed to get variable: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_variable: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_variable, :map do
+      description """
+      Create a variable. Secret variables have their values encrypted at rest.
+
+      Variables are referenced in tests as {{VARIABLE_NAME}}.
+      """
+
+      argument :key, :string do
+        description "Variable name (used as {{KEY}} in tests)"
+        allow_nil? false
+      end
+
+      argument :value, :string do
+        description "Variable value"
+        allow_nil? false
+      end
+
+      argument :description, :string, description: "Optional description"
+      argument :is_secret, :boolean, description: "Encrypt value at rest (default: false)"
+      argument :is_global, :boolean, description: "Global variable (default: true)"
+      argument :environment_id, :string, description: "Environment ID (for non-global)"
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          attrs =
+            %{
+              tenant_id: tenant_id,
+              key: input.arguments[:key],
+              value: input.arguments[:value],
+              description: input.arguments[:description],
+              is_secret: input.arguments[:is_secret],
+              is_global: input.arguments[:is_global],
+              environment_id: input.arguments[:environment_id]
+            }
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+          case Ash.create(Variable, attrs, opts) do
+            {:ok, var} ->
+              {:ok, format_variable(var)}
+
+            {:error, error} ->
+              Logger.error("Failed to create variable: #{inspect(error)}")
+              {:error, "Failed to create variable: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_variable: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :update_variable, :map do
+      description "Update a variable's key, value, description, or secret status."
+
+      argument :variable_id, :string do
+        description "UUID of the variable"
+        allow_nil? false
+      end
+
+      argument :key, :string, description: "Updated key"
+      argument :value, :string, description: "Updated value"
+      argument :description, :string, description: "Updated description"
+      argument :is_secret, :boolean, description: "Updated secret status"
+      argument :is_global, :boolean, description: "Updated global status"
+      argument :environment_id, :string, description: "Updated environment ID"
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(Variable, input.arguments[:variable_id], opts) do
+            {:ok, nil} ->
+              {:error, "Variable not found"}
+
+            {:ok, var} ->
+              attrs =
+                input.arguments
+                |> Map.drop([:variable_id])
+                |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+              case Ash.update(var, attrs, opts) do
+                {:ok, updated} ->
+                  {:ok, format_variable(updated)}
+
+                {:error, error} ->
+                  Logger.error("Failed to update variable: #{inspect(error)}")
+                  {:error, "Failed to update variable: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get variable: #{inspect(error)}")
+              {:error, "Failed to get variable: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in update_variable: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_variable, :map do
+      description "Delete a variable."
+
+      argument :variable_id, :string do
+        description "UUID of the variable"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(Variable, input.arguments[:variable_id], opts) do
+            {:ok, nil} ->
+              {:error, "Variable not found"}
+
+            {:ok, var} ->
+              case Ash.destroy(var, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, variable_id: input.arguments[:variable_id]}}
+
+                {:error, error} ->
+                  Logger.error("Failed to delete variable: #{inspect(error)}")
+                  {:error, "Failed to delete variable: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get variable: #{inspect(error)}")
+              {:error, "Failed to get variable: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_variable: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Read: any authenticated role
+    policy action([
+             :list_proxy_users,
+             :list_tenant_members,
+             :list_variables,
+             :get_variable
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # User management: super_admin only
+    policy action([:search_users, :create_user, :update_user_admin_status]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:super_admin]}
+    end
+
+    # Proxy user management: tenant_admin
+    policy action([
+             :create_proxy_user,
+             :update_proxy_user,
+             :delete_proxy_user,
+             :regenerate_proxy_user
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+
+    # Membership management: tenant_admin
+    policy action([:add_tenant_member, :update_member_role, :remove_tenant_member]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+
+    # Variable management: test_admin or tenant_admin
+    policy action([:create_variable, :update_variable, :delete_variable]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+    end
+  end
+
+  # Shared context extraction
+  # Uses SystemActor for underlying Ash operations since MCP policy already verified access
+  defp extract_context(context) do
+    actor = Map.get(context, :actor)
+    tenant_id = context.tenant
+
+    unless tenant_id do
+      raise "Tenant context required"
+    end
+
+    opts = [actor: actor, tenant: tenant_id, authorize?: false, not_found_error?: false]
+    {actor, tenant_id, opts}
+  end
+
+  # Formatters
+
+  defp format_proxy_user(user) do
+    %{
+      id: user.id,
+      username: user.username,
+      display_name: user.display_name,
+      active: user.active,
+      auth_mode: to_string(user.auth_mode),
+      mock_version: user.mock_version,
+      spy_version: user.spy_version,
+      rule_version: user.rule_version,
+      inserted_at: user.inserted_at,
+      updated_at: user.updated_at
+    }
+  end
+
+  defp format_membership(membership) do
+    base = %{
+      id: membership.id,
+      user_id: membership.user_id,
+      tenant_id: membership.tenant_id,
+      role: to_string(membership.role),
+      disabled: membership.disabled,
+      joined_at: membership.joined_at
+    }
+
+    # Add user info if loaded
+    case membership.user do
+      %{email: email, name: name} ->
+        Map.merge(base, %{user_email: email, user_name: name})
+
+      _ ->
+        base
+    end
+  end
+
+  defp format_variable(var) do
+    %{
+      id: var.id,
+      key: var.key,
+      value: if(var.is_secret, do: "********", else: var.value),
+      description: var.description,
+      is_secret: var.is_secret,
+      is_global: var.is_global,
+      environment_id: var.environment_id,
+      inserted_at: var.inserted_at,
+      updated_at: var.updated_at
+    }
+  end
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
+end

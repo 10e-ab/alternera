@@ -9,11 +9,40 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
   use Ash.Resource,
     domain: ReactiveProxy.SSL,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "upstream_ca_certificates"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    type "upstream_ca_certificate"
+
+    routes do
+      base "/tenants/:tenant_id/upstream-ca-certificates"
+      index :read
+      get :read
+      post :create
+      patch :update
+      delete :destroy
+    end
+
+    default_fields [
+      :id,
+      :name,
+      :description,
+      :subject,
+      :issuer,
+      :valid_from,
+      :valid_until,
+      :fingerprint_sha256,
+      :key_type,
+      :key_size,
+      :inserted_at,
+      :updated_at
+    ]
   end
 
   code_interface do
@@ -145,8 +174,8 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
       public? true
     end
 
-    create_timestamp :inserted_at
-    update_timestamp :updated_at
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

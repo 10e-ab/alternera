@@ -10,7 +10,9 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
   use Ash.Resource,
     domain: ReactiveProxy.Proxy,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    primary_read_warning?: false,
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "inbound_connections"
@@ -19,6 +21,38 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     references do
       reference :tenant, on_delete: :delete
     end
+  end
+
+  json_api do
+    derive_filter? false
+    derive_sort? false
+    type "inbound_connection"
+
+    routes do
+      base "/tenants/:tenant_id/inbound-connections"
+      index :read
+      get :read
+    end
+
+    default_fields [
+      :id,
+      :connection_id,
+      :connection_type,
+      :client_ip,
+      :target_host,
+      :target_port,
+      :tls_version,
+      :alpn_protocol,
+      :sni_hostname,
+      :connected_at,
+      :disconnected_at,
+      :close_reason,
+      :handshake_duration_us,
+      :total_request_count,
+      :bytes_sent,
+      :bytes_received,
+      :inserted_at
+    ]
   end
 
   code_interface do
@@ -30,7 +64,10 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
   end
 
   actions do
-    defaults [:read]
+    read :read do
+      primary? true
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
+    end
 
     create :create do
       primary? true
@@ -86,7 +123,8 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
                       :error,
                       :killed,
                       :handshake_error,
-                      :upstream_connection_failed
+                      :upstream_connection_failed,
+                      :server_restart
                     ]
       end
 
@@ -225,7 +263,8 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
                     :error,
                     :killed,
                     :handshake_error,
-                    :upstream_connection_failed
+                    :upstream_connection_failed,
+                    :server_restart
                   ]
     end
 
@@ -252,8 +291,8 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       default 0
     end
 
-    create_timestamp :inserted_at
-    update_timestamp :updated_at
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

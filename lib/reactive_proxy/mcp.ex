@@ -122,6 +122,35 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    # Scenario tools
+    tool :list_scenarios, ReactiveProxy.Mcp.TestingTools, :list_scenarios do
+      description "List test scenarios with optional filtering."
+    end
+
+    tool :get_scenario, ReactiveProxy.Mcp.TestingTools, :get_scenario do
+      description "Get a specific scenario by ID."
+    end
+
+    tool :create_scenario, ReactiveProxy.Mcp.TestingTools, :create_scenario do
+      description "Create a new test scenario."
+    end
+
+    tool :update_scenario, ReactiveProxy.Mcp.TestingTools, :update_scenario do
+      description "Update an existing scenario."
+    end
+
+    tool :delete_scenario, ReactiveProxy.Mcp.TestingTools, :delete_scenario do
+      description "Delete a scenario by ID."
+    end
+
+    tool :run_scenario, ReactiveProxy.Mcp.TestingTools, :run_scenario do
+      description "Execute a test scenario."
+    end
+
+    tool :list_scenario_executions, ReactiveProxy.Mcp.TestingTools, :list_scenario_executions do
+      description "List scenario execution history."
+    end
+
     # Routing Rules tools
     tool :list_rules, ReactiveProxy.Mcp.RulesTools, :list_rules do
       description """
@@ -179,6 +208,364 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    # Admin tools - User Lookup
+    tool :search_users, ReactiveProxy.Mcp.AdminTools, :search_users do
+      description "Search users by email or name. Requires super_admin role."
+    end
+
+    tool :create_user, ReactiveProxy.Mcp.AdminTools, :create_user do
+      description "Create a new user account. Requires super_admin role."
+    end
+
+    tool :update_user_admin_status, ReactiveProxy.Mcp.AdminTools, :update_user_admin_status do
+      description "Update user admin status or disable/enable account. Requires super_admin."
+    end
+
+    # Admin tools - Proxy Users
+    tool :list_proxy_users, ReactiveProxy.Mcp.AdminTools, :list_proxy_users do
+      description "List proxy users for the current tenant."
+    end
+
+    tool :create_proxy_user, ReactiveProxy.Mcp.AdminTools, :create_proxy_user do
+      description "Create a proxy user. Returns generated username and password."
+    end
+
+    tool :update_proxy_user, ReactiveProxy.Mcp.AdminTools, :update_proxy_user do
+      description "Update a proxy user's display name, active status, or auth mode."
+    end
+
+    tool :delete_proxy_user, ReactiveProxy.Mcp.AdminTools, :delete_proxy_user do
+      description "Delete a proxy user (fails if used in exchanges)."
+    end
+
+    tool :regenerate_proxy_user, ReactiveProxy.Mcp.AdminTools, :regenerate_proxy_user do
+      description "Regenerate proxy user credentials. Returns new password."
+    end
+
+    # Admin tools - Tenant Members
+    tool :list_tenant_members, ReactiveProxy.Mcp.AdminTools, :list_tenant_members do
+      description "List members of the current tenant with roles."
+    end
+
+    tool :add_tenant_member, ReactiveProxy.Mcp.AdminTools, :add_tenant_member do
+      description "Add a user to the current tenant with a role (tenant_admin, test_admin, log_viewer)."
+    end
+
+    tool :update_member_role, ReactiveProxy.Mcp.AdminTools, :update_member_role do
+      description "Update a tenant member's role or disabled status."
+    end
+
+    tool :remove_tenant_member, ReactiveProxy.Mcp.AdminTools, :remove_tenant_member do
+      description "Remove a member from the current tenant."
+    end
+
+    # Admin tools - Variables
+    tool :list_variables, ReactiveProxy.Mcp.AdminTools, :list_variables do
+      description "List variables for the current tenant. Secret values are masked."
+    end
+
+    tool :get_variable, ReactiveProxy.Mcp.AdminTools, :get_variable do
+      description "Get a variable by ID."
+    end
+
+    tool :create_variable, ReactiveProxy.Mcp.AdminTools, :create_variable do
+      description "Create a variable. Referenced in tests as {{KEY}}. Can be secret (encrypted)."
+    end
+
+    tool :update_variable, ReactiveProxy.Mcp.AdminTools, :update_variable do
+      description "Update a variable's key, value, description, or secret status."
+    end
+
+    tool :delete_variable, ReactiveProxy.Mcp.AdminTools, :delete_variable do
+      description "Delete a variable."
+    end
+
+    # Settings tools
+    tool :get_tenant_settings, ReactiveProxy.Mcp.SettingsTools, :get_tenant_settings do
+      description """
+      Read all settings for the current tenant, grouped by category.
+
+      Returns settings organized into: basic, masking, recording, protocol,
+      retention, rate_limits, pool, storage, connection_quota.
+      """
+    end
+
+    tool :update_tenant_basic, ReactiveProxy.Mcp.SettingsTools, :update_tenant_basic do
+      description "Update basic tenant settings: name, disabled."
+    end
+
+    tool :update_tenant_masking, ReactiveProxy.Mcp.SettingsTools, :update_tenant_masking do
+      description """
+      Update data masking and redaction settings.
+      Fields: mask_headers, mask_query_params, mask_body_patterns,
+      allow_filter_on_masked_data, redaction_enabled, redact_headers,
+      redact_query_params, redact_body_patterns.
+      """
+    end
+
+    tool :update_tenant_recording, ReactiveProxy.Mcp.SettingsTools, :update_tenant_recording do
+      description """
+      Update recording mode and host settings.
+      Fields: recording_mode, recorded_hosts, ignored_hosts,
+      save_large_payload_to_file_domains.
+      """
+    end
+
+    tool :update_tenant_protocol, ReactiveProxy.Mcp.SettingsTools, :update_tenant_protocol do
+      description """
+      Update protocol preferences and SSL settings.
+      Includes SSL skip-list via ssl_skip_verification_hostnames.
+      Fields: outbound/inbound_protocol_preference, websocket_enabled,
+      allowed_inbound/outbound_protocols, protocol_bridging, retry_policy,
+      ssl_verification_mode, ssl_skip_verification_hostnames.
+      """
+    end
+
+    tool :update_tenant_retention, ReactiveProxy.Mcp.SettingsTools, :update_tenant_retention do
+      description """
+      Update data retention settings (periods in weeks).
+      Fields: http_exchanges_retention, websocket_sessions_retention,
+      rule/test_executions_retention, passthrough_stats_retention,
+      certificate_errors_retention, max storage MB, cleanup_interval_hours.
+      """
+    end
+
+    tool :update_tenant_rate_limits,
+         ReactiveProxy.Mcp.SettingsTools,
+         :update_tenant_rate_limits do
+      description """
+      Update rate limiting configuration.
+      Toggle with rate_limit_enabled. Set per-protocol limits
+      (rate_limit_http_per_second, etc.). Set to null to remove a limit.
+      """
+    end
+
+    tool :update_tenant_pool, ReactiveProxy.Mcp.SettingsTools, :update_tenant_pool do
+      description """
+      Update connection pool tuning. Set to null for global defaults.
+      Fields: http1_pool_size, http2_max_connections_per_host,
+      timeouts, retry settings, fallback options.
+      """
+    end
+
+    tool :update_tenant_storage, ReactiveProxy.Mcp.SettingsTools, :update_tenant_storage do
+      description """
+      Update body storage size limits.
+      Fields: body_max_size_bytes, websocket_max_body_size_bytes.
+      """
+    end
+
+    tool :update_tenant_connection_quota,
+         ReactiveProxy.Mcp.SettingsTools,
+         :update_tenant_connection_quota do
+      description """
+      Update max concurrent proxy connections. Set to null/0 for unlimited.
+      """
+    end
+
+    # Rule compilation tools
+    tool :compile_rules, ReactiveProxy.Mcp.RulesTools, :compile_rules do
+      description """
+      Trigger compilation of routing rules for faster evaluation.
+      Use get_compilation_status to check progress.
+      """
+    end
+
+    tool :get_compilation_status, ReactiveProxy.Mcp.RulesTools, :get_compilation_status do
+      description """
+      Get the current rule compilation status.
+      Returns: status, compiled_at, active_version, available_versions.
+      """
+    end
+
+    tool :set_active_rule_version, ReactiveProxy.Mcp.RulesTools, :set_active_rule_version do
+      description """
+      Switch the active compiled rule version. Set to null for interpreted mode.
+      Use get_compilation_status to see available_versions.
+      """
+    end
+
+    tool :deactivate_rules, ReactiveProxy.Mcp.RulesTools, :deactivate_rules do
+      description "Deactivate compiled rules, reverting to interpreted mode."
+    end
+
+    # Certificate tools
+    tool :list_tenant_certificates,
+         ReactiveProxy.Mcp.CertificateTools,
+         :list_tenant_certificates do
+      description "List SSL certificates for the current tenant."
+    end
+
+    tool :get_tenant_certificate,
+         ReactiveProxy.Mcp.CertificateTools,
+         :get_tenant_certificate do
+      description "Get a specific tenant certificate by ID with full details."
+    end
+
+    tool :activate_tenant_certificate,
+         ReactiveProxy.Mcp.CertificateTools,
+         :activate_tenant_certificate do
+      description "Activate a tenant SSL certificate."
+    end
+
+    tool :deactivate_tenant_certificate,
+         ReactiveProxy.Mcp.CertificateTools,
+         :deactivate_tenant_certificate do
+      description "Deactivate a tenant SSL certificate."
+    end
+
+    tool :delete_tenant_certificate,
+         ReactiveProxy.Mcp.CertificateTools,
+         :delete_tenant_certificate do
+      description "Delete a tenant SSL certificate."
+    end
+
+    tool :list_upstream_ca_certs,
+         ReactiveProxy.Mcp.CertificateTools,
+         :list_upstream_ca_certs do
+      description "List upstream CA certificates for verifying upstream servers."
+    end
+
+    tool :create_upstream_ca_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :create_upstream_ca_cert do
+      description "Add an upstream CA certificate (PEM format)."
+    end
+
+    tool :delete_upstream_ca_cert,
+         ReactiveProxy.Mcp.CertificateTools,
+         :delete_upstream_ca_cert do
+      description "Delete an upstream CA certificate."
+    end
+
+    # Super admin tools
+    tool :list_tenants, ReactiveProxy.Mcp.CertificateTools, :list_tenants do
+      description "List all tenants. Requires super_admin role."
+    end
+
+    tool :create_tenant, ReactiveProxy.Mcp.CertificateTools, :create_tenant do
+      description "Create a new tenant. Requires super_admin role."
+    end
+
+    tool :delete_tenant, ReactiveProxy.Mcp.CertificateTools, :delete_tenant do
+      description "Delete a tenant. Requires super_admin role. Destructive."
+    end
+
+    # Observability tools
+    tool :search_websocket_sessions,
+         ReactiveProxy.Mcp.ObservabilityTools,
+         :search_websocket_sessions do
+      description "Search WebSocket sessions. Requires date range or session_id. Supports url, status, upstream_host filters."
+    end
+
+    tool :search_websocket_messages,
+         ReactiveProxy.Mcp.ObservabilityTools,
+         :search_websocket_messages do
+      description "Search WebSocket messages. Requires date range or message id. Supports payload, direction, message_type, size_min/size_max filters."
+    end
+
+    tool :search_rule_executions,
+         ReactiveProxy.Mcp.ObservabilityTools,
+         :search_rule_executions do
+      description "Search rule execution history. Requires date range, execution_id, or rule_id. Supports method, url filters."
+    end
+
+    tool :search_certificate_errors,
+         ReactiveProxy.Mcp.ObservabilityTools,
+         :search_certificate_errors do
+      description "Search SSL/TLS certificate errors. Requires date range or error_id. Supports host, direction, message, error_type filters."
+    end
+
+    tool :get_passthrough_stats, ReactiveProxy.Mcp.ObservabilityTools, :get_passthrough_stats do
+      description "Get passthrough traffic stats by host. Requires date range or hours."
+    end
+
+    tool :search_inbound_connections,
+         ReactiveProxy.Mcp.ObservabilityTools,
+         :search_inbound_connections do
+      description "Search inbound proxy connections. Requires date range or connection_id. Supports host, status, connection_type, client_ip filters."
+    end
+
+    tool :search_outbound_connections,
+         ReactiveProxy.Mcp.ObservabilityTools,
+         :search_outbound_connections do
+      description "Search outbound proxy connections. Requires date range or connection_id. Supports host, status, pool_type, connection_type filters."
+    end
+
+    tool :list_notifications, ReactiveProxy.Mcp.ObservabilityTools, :list_notifications do
+      description "List pending notifications for the current tenant."
+    end
+
+    tool :acknowledge_notification,
+         ReactiveProxy.Mcp.ObservabilityTools,
+         :acknowledge_notification do
+      description "Acknowledge a notification by ID."
+    end
+
+    # Observatory tools - System Tests
+    tool :list_system_test_files,
+         ReactiveProxy.Mcp.ObservatoryTools,
+         :list_system_test_files do
+      description "List available system test files."
+    end
+
+    tool :run_system_tests, ReactiveProxy.Mcp.ObservatoryTools, :run_system_tests do
+      description "Run system tests: all, failed, or specific files. Returns run_id to poll."
+    end
+
+    # Observatory tools - Load Tests
+    tool :list_load_test_options,
+         ReactiveProxy.Mcp.ObservatoryTools,
+         :list_load_test_options do
+      description "List available load test protocols, scenarios, payloads, and warmup options."
+    end
+
+    tool :run_load_test, ReactiveProxy.Mcp.ObservatoryTools, :run_load_test do
+      description "Run load tests with protocols, payloads, warmup, and multiplier options."
+    end
+
+    # Observatory tools - Run History & Results
+    tool :list_test_runs, ReactiveProxy.Mcp.ObservatoryTools, :list_test_runs do
+      description "List test runs with optional filtering by type (system/load) and status."
+    end
+
+    tool :get_test_run, ReactiveProxy.Mcp.ObservatoryTools, :get_test_run do
+      description "Get full test run details including results (system) or metrics (load)."
+    end
+
+    tool :get_test_run_failures,
+         ReactiveProxy.Mcp.ObservatoryTools,
+         :get_test_run_failures do
+      description "Get failures/errors for a test run with error messages and stacktraces."
+    end
+
+    tool :get_test_run_metrics,
+         ReactiveProxy.Mcp.ObservatoryTools,
+         :get_test_run_metrics do
+      description "Get performance metrics for a load test run, grouped by scenario."
+    end
+
+    # Metrics & Storage tools
+    tool :get_pool_stats, ReactiveProxy.Mcp.MetricsTools, :get_pool_stats do
+      description "Get HTTP connection pool statistics (HTTP/1 and HTTP/2 pools)."
+    end
+
+    tool :get_system_memory, ReactiveProxy.Mcp.MetricsTools, :get_system_memory do
+      description "Get system memory usage (free, used, total) with percentages."
+    end
+
+    tool :get_stream_budget, ReactiveProxy.Mcp.MetricsTools, :get_stream_budget do
+      description "Get HTTP/2 stream budget configuration and limits."
+    end
+
+    tool :get_partition_stats, ReactiveProxy.Mcp.MetricsTools, :get_partition_stats do
+      description "Get estimated row counts per data table for the current tenant."
+    end
+
+    tool :trigger_data_cleanup, ReactiveProxy.Mcp.MetricsTools, :trigger_data_cleanup do
+      description "Trigger manual data cleanup for the current tenant. Rate-limited to once per 60s."
+    end
+
     # Session tools
     tool :list_my_tenants, ReactiveProxy.Mcp.SessionTools, :list_my_tenants do
       description """
@@ -217,5 +604,11 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.TestingTools
     resource ReactiveProxy.Mcp.RulesTools
     resource ReactiveProxy.Mcp.SessionTools
+    resource ReactiveProxy.Mcp.SettingsTools
+    resource ReactiveProxy.Mcp.AdminTools
+    resource ReactiveProxy.Mcp.ObservabilityTools
+    resource ReactiveProxy.Mcp.CertificateTools
+    resource ReactiveProxy.Mcp.ObservatoryTools
+    resource ReactiveProxy.Mcp.MetricsTools
   end
 end

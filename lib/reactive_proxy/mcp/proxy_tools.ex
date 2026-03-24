@@ -6,17 +6,22 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Mcp.QueryGuards
   alias ReactiveProxy.Proxy.HttpExchange
   require Ash.Query
+  require Logger
 
   actions do
     action :search_http_proxy_logs, :map do
       description """
       Search HTTP proxy traffic logs with advanced filtering.
 
+      REQUIRED: Either request_id, date range (date_from/date_to), or hours must be provided.
+
       Supports filtering by:
       - Request ID (string - exact match)
       - Date range (ISO 8601 format strings for date_from and date_to)
+      - Hours (integer - convenience for "last N hours")
       - HTTP methods (array of strings like ["GET", "POST"])
       - Status codes (string like "200", "2xx", "4xx")
       - URL content (string, supports | for OR: "google|microsoft")
@@ -90,6 +95,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
       end
 
+      argument :hours, :integer do
+        description "Convenience: filter to last N hours (alternative to date_from/date_to)"
+      end
+
       argument :limit, :integer do
         description "Maximum number of results to return"
         default 100
@@ -97,36 +106,38 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       end
 
       run fn input, context ->
-        try do
-          # Get the actor and tenant from the context
-          actor = Map.get(context, :actor)
-          tenant_id = context.tenant
+        with :ok <- QueryGuards.validate_bounded_query(input.arguments, [:request_id]) do
+          try do
+            # Get the actor and tenant from the context
+            actor = Map.get(context, :actor)
+            tenant_id = context.tenant
 
-          # Build the query with filters
-          query = build_filtered_query(input.arguments)
+            # Build the query with filters and scan cap
+            query = build_filtered_query(input.arguments, tenant_id)
 
-          # Execute the query with tenant context
-          read_opts =
-            if tenant_id do
-              [actor: actor, tenant: tenant_id]
-            else
-              [actor: ReactiveProxy.SystemActor.new()]
+            # Execute the query with tenant context
+            read_opts =
+              if tenant_id do
+                [actor: actor, tenant: tenant_id]
+              else
+                [actor: ReactiveProxy.SystemActor.new()]
+              end
+
+            case Ash.read(query, read_opts) do
+              {:ok, logs} ->
+                # Transform to response format
+                results = format_results(logs, tenant_id)
+                {:ok, %{logs: results, count: length(results)}}
+
+              {:error, error} ->
+                Logger.error("Failed to fetch HTTP logs: #{inspect(error)}")
+                {:error, "Failed to fetch HTTP logs: #{inspect(error)}"}
             end
-
-          case Ash.read(query, read_opts) do
-            {:ok, logs} ->
-              # Transform to response format
-              results = format_results(logs, tenant_id)
-              {:ok, %{logs: results, count: length(results)}}
-
-            {:error, error} ->
-              Logger.error("Failed to fetch HTTP logs: #{inspect(error)}")
-              {:error, "Failed to fetch HTTP logs: #{inspect(error)}"}
+          rescue
+            error ->
+              Logger.error("Error in search_http_proxy_logs: #{Exception.message(error)}")
+              {:error, "Error processing request: #{Exception.message(error)}"}
           end
-        rescue
-          error ->
-            Logger.error("Error in search_http_proxy_logs: #{Exception.message(error)}")
-            {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
@@ -231,16 +242,40 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Build the Ash query with all filters applied using QueryBuilder
-  defp build_filtered_query(arguments) do
+  defp build_filtered_query(arguments, tenant_id) do
     import Ash.Query
     alias ReactiveProxy.Search.QueryBuilder
 
     # Ensure limit is extracted properly
     limit = Map.get(arguments, :limit) || Map.get(arguments, "limit") || 100
 
-    # Parse date strings to DateTime
-    from_date = parse_date_arg(arguments[:date_from])
-    to_date = parse_date_arg(arguments[:date_to])
+    # Parse date strings to DateTime, with hours fallback
+    {from_date, to_date} =
+      QueryGuards.resolve_date_range(arguments, &parse_date_arg/1)
+
+    # Apply scan cap when column filters are active
+    filter_count =
+      [
+        :methods,
+        :status,
+        :url_contains,
+        :query_params_contain,
+        :headers_contain,
+        :body_contains,
+        :response_time_min,
+        :response_time_max,
+        :request_body_size,
+        :response_body_size,
+        :client_protocol,
+        :all
+      ]
+      |> Enum.count(fn field ->
+        val = arguments[field]
+        val != nil and val != "" and val != []
+      end)
+
+    {from_date, to_date} =
+      QueryGuards.apply_scan_cap(from_date, to_date, tenant_id, "http_exchanges", filter_count)
 
     HttpExchange
     |> apply_request_id_filter(arguments[:request_id])

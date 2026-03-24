@@ -10,7 +10,9 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
   use Ash.Resource,
     domain: ReactiveProxy.Proxy,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    primary_read_warning?: false,
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "outbound_connections"
@@ -21,6 +23,37 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
     end
   end
 
+  json_api do
+    derive_filter? false
+    derive_sort? false
+    type "outbound_connection"
+
+    routes do
+      base "/tenants/:tenant_id/outbound-connections"
+      index :read
+      get :read
+    end
+
+    default_fields [
+      :id,
+      :pool_type,
+      :host,
+      :port,
+      :connection_type,
+      :tls_version,
+      :alpn_protocol,
+      :connected_at,
+      :disconnected_at,
+      :close_reason,
+      :handshake_duration_us,
+      :max_concurrent_streams,
+      :total_request_count,
+      :bytes_sent,
+      :bytes_received,
+      :inserted_at
+    ]
+  end
+
   code_interface do
     define :create
     define :read
@@ -29,7 +62,10 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
   end
 
   actions do
-    defaults [:read]
+    read :read do
+      primary? true
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
+    end
 
     create :create do
       primary? true
@@ -76,6 +112,7 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
                       :error,
                       :http1_fallback,
                       :disconnected,
+                      :server_restart,
                       :request_failed
                     ]
       end
@@ -209,7 +246,8 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
                     :error,
                     :http1_fallback,
                     :disconnected,
-                    :request_failed
+                    :request_failed,
+                    :server_restart
                   ]
     end
 
@@ -250,8 +288,8 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
       default 0
     end
 
-    create_timestamp :inserted_at
-    update_timestamp :updated_at
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

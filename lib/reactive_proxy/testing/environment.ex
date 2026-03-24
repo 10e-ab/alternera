@@ -241,7 +241,8 @@ defmodule ReactiveProxy.Testing.Environment do
       description "Optional color code for UI display (e.g., #22C55E)"
     end
 
-    timestamps()
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

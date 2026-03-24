@@ -11,7 +11,8 @@ defmodule ReactiveProxy.Accounts.Notification do
   use Ash.Resource,
     domain: ReactiveProxy.Accounts,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "notifications"
@@ -21,6 +22,32 @@ defmodule ReactiveProxy.Accounts.Notification do
       reference :tenant, on_delete: :delete
       reference :acknowledged_by, on_delete: :nilify
     end
+  end
+
+  json_api do
+    type "notification"
+
+    routes do
+      base "/tenants/:tenant_id/notifications"
+      index :read
+      get :read
+      patch :acknowledge
+    end
+
+    default_fields [
+      :id,
+      :category,
+      :severity,
+      :title,
+      :message,
+      :link,
+      :link_text,
+      :acknowledged,
+      :acknowledged_at,
+      :reference_id,
+      :metadata,
+      :inserted_at
+    ]
   end
 
   code_interface do
@@ -193,8 +220,8 @@ defmodule ReactiveProxy.Accounts.Notification do
       public? false
     end
 
-    create_timestamp :inserted_at
-    update_timestamp :updated_at
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
   end
 
   relationships do

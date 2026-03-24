@@ -17,6 +17,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
   end
 
   json_api do
+    derive_filter? false
+    derive_sort? false
     type "http_exchange"
 
     routes do

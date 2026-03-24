@@ -288,11 +288,10 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
     # The explicit tenant_id filter below is the safety net — even if this component
     # is reused in another context, only this tenant's members are returned.
     #
-    # TODO: Re-evaluate when SharesTenantWithActor is fixed to work in a
-    # LiveView-mounted context (the policy generates a filter requiring a DB query
-    # that Ash can't resolve during a non-Ecto-backed auth pass). Until then, the
-    # read is done without authorization; access is guarded at mount time
-    # (tenant_admin or PRO super admin).
+    # Authorization is skipped here because SharesTenantWithActor generates a filter
+    # that Ash can't resolve in a LiveView context. Access is guarded at mount time
+    # (tenant_admin or PRO super admin), and the explicit tenant_id filter below
+    # ensures tenant isolation.
     query =
       UserTenantMembership
       |> Ash.Query.filter(tenant_id == ^tenant.id)

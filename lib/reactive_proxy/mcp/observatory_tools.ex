@@ -1,0 +1,561 @@
+defmodule ReactiveProxy.Mcp.ObservatoryTools do
+  @moduledoc """
+  MCP tools for Observatory: system test and load test execution, run history, and metrics.
+  """
+
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias ReactiveProxy.Observatory.{PullWorker, TestWorker}
+  require Ash.Query
+  require Logger
+
+  @load_test_protocols ~w(http https http2 http1_http2 http2_http1 https1_https2 https2_https1 websocket http_passthrough https_passthrough)
+  @load_test_scenarios %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
+  @valid_payloads ~w(small medium large)
+  @warmup_options ~w(0 1 2 3)
+
+  actions do
+    # ── System Tests ──────────────────────────────────────────────────
+
+    action :list_system_test_files, :map do
+      description """
+      List available system test files.
+
+      Returns sorted list of test file paths (e.g. "system_test/proxy_flow_test.exs").
+      """
+
+      run fn _input, _context ->
+        files = TestWorker.list_system_test_files() |> Enum.sort()
+        {:ok, %{files: files, count: length(files)}}
+      end
+    end
+
+    action :run_system_tests, :map do
+      description """
+      Run system tests. Returns immediately with a run_id to poll via get_test_run.
+
+      Modes:
+      - all: run all system test files (default)
+      - failed: re-run files that failed in the last run
+      - files: run specific files (provide test_files array)
+      """
+
+      argument :mode, :atom do
+        description "Run mode: all, failed, or files"
+        default :all
+        constraints one_of: [:all, :failed, :files]
+      end
+
+      argument :test_files, {:array, :string} do
+        description "Specific test files to run (only used when mode is 'files')"
+      end
+
+      run fn input, _context ->
+        try do
+          if TestRun.has_active_run?(:system) do
+            {:error, "A system test is already running"}
+          else
+            config =
+              case input.arguments[:mode] || :all do
+                :all ->
+                  %{}
+
+                :failed ->
+                  case last_failed_system_test_files() do
+                    [] -> throw({:error, "No failed tests found in last run"})
+                    files -> %{"test_files" => files}
+                  end
+
+                :files ->
+                  case input.arguments[:test_files] do
+                    nil -> throw({:error, "test_files required when mode is 'files'"})
+                    [] -> throw({:error, "test_files cannot be empty"})
+                    files -> %{"test_files" => files}
+                  end
+              end
+
+            args = Map.merge(config, %{"test_type" => "system", "trigger" => "manual"})
+
+            case args |> PullWorker.new() |> Oban.insert() do
+              {:ok, _job} ->
+                {:ok,
+                 %{
+                   status: "queued",
+                   message: "System tests queued. Use list_test_runs to check progress."
+                 }}
+
+              {:error, reason} ->
+                Logger.error(
+                  "Observatory MCP: failed to enqueue system tests: #{inspect(reason)}"
+                )
+
+                {:error, "Failed to start system tests: #{inspect(reason)}"}
+            end
+          end
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    # ── Load Tests ────────────────────────────────────────────────────
+
+    action :list_load_test_options, :map do
+      description """
+      List available load test configuration options.
+
+      Returns protocols, scenarios, payload sizes, and warmup options.
+      """
+
+      run fn _input, _context ->
+        {:ok,
+         %{
+           protocols: @load_test_protocols,
+           scenarios:
+             Enum.map(@load_test_scenarios, fn {num, name} -> %{number: num, name: name} end)
+             |> Enum.sort_by(& &1.number),
+           payloads: @valid_payloads,
+           warmup_options: @warmup_options
+         }}
+      end
+    end
+
+    action :run_load_test, :map do
+      description """
+      Run load tests. Returns immediately with status to poll via list_test_runs / get_test_run.
+
+      Parameters:
+      - protocols: list of protocols to test (use list_load_test_options to see available)
+      - payloads: list of payload sizes (small, medium, large). Default: ["small"]
+      - warmup: warmup rounds before measuring (0-3). Default: "1"
+      - multiplier: request count multiplier (e.g. "2.0" doubles requests). Default: "1"
+      """
+
+      argument :protocols, {:array, :string} do
+        description "Protocols to test (e.g. ['http', 'https', 'http2'])"
+        allow_nil? false
+      end
+
+      argument :payloads, {:array, :string} do
+        description "Payload sizes: small, medium, large"
+        default ["small"]
+      end
+
+      argument :warmup, :string do
+        description "Warmup rounds: 0, 1, 2, or 3"
+        default "1"
+      end
+
+      argument :multiplier, :string do
+        description "Request multiplier (e.g. '1', '2.0', '0.5')"
+        default "1"
+      end
+
+      run fn input, _context ->
+        try do
+          protocols = input.arguments[:protocols] || []
+          payloads = input.arguments[:payloads] || ["small"]
+
+          if protocols == [], do: throw({:error, "Select at least one protocol"})
+
+          invalid = Enum.reject(protocols, &(&1 in @load_test_protocols))
+          if invalid != [], do: throw({:error, "Invalid protocols: #{Enum.join(invalid, ", ")}"})
+
+          invalid_payloads = Enum.reject(payloads, &(&1 in @valid_payloads))
+
+          if invalid_payloads != [],
+            do: throw({:error, "Invalid payloads: #{Enum.join(invalid_payloads, ", ")}"})
+
+          warmup = input.arguments[:warmup] || "1"
+
+          if warmup not in @warmup_options,
+            do: throw({:error, "Invalid warmup: #{warmup}. Must be 0-3"})
+
+          if TestRun.has_active_run?(:load) do
+            {:error, "A load test is already running"}
+          else
+            load_config = %{
+              "protocols" => protocols,
+              "payloads" => payloads,
+              "warmup" => warmup,
+              "multiplier" => input.arguments[:multiplier] || "1"
+            }
+
+            args = Map.merge(load_config, %{"test_type" => "load", "trigger" => "manual"})
+
+            case args |> PullWorker.new() |> Oban.insert() do
+              {:ok, _job} ->
+                {:ok,
+                 %{
+                   status: "queued",
+                   config: load_config,
+                   message: "Load tests queued. Use list_test_runs to check progress."
+                 }}
+
+              {:error, reason} ->
+                Logger.error("Observatory MCP: failed to enqueue load tests: #{inspect(reason)}")
+                {:error, "Failed to start load tests: #{inspect(reason)}"}
+            end
+          end
+        catch
+          {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    # ── Test Runs ─────────────────────────────────────────────────────
+
+    action :list_test_runs, :map do
+      description """
+      List test runs with optional filtering.
+
+      Returns run history with status, counts, timing, and config.
+      """
+
+      argument :type, :atom do
+        description "Filter by type: system or load"
+        constraints one_of: [:system, :load]
+      end
+
+      argument :status, :atom do
+        description "Filter by status: pending, running, passed, failed, error"
+        constraints one_of: [:pending, :running, :passed, :failed, :error]
+      end
+
+      argument :limit, :integer do
+        description "Maximum number of results"
+        default 25
+        constraints max: 100, min: 1
+      end
+
+      run fn input, _context ->
+        try do
+          import Ash.Query
+          actor = ReactiveProxy.SystemActor.new()
+
+          query =
+            TestRun
+            |> sort(inserted_at: :desc)
+            |> limit(input.arguments[:limit] || 25)
+
+          query =
+            case input.arguments[:type] do
+              nil -> query
+              type -> filter query, type == ^type
+            end
+
+          query =
+            case input.arguments[:status] do
+              nil -> query
+              status -> filter query, status == ^status
+            end
+
+          case Ash.read(query, actor: actor) do
+            {:ok, runs} ->
+              {:ok,
+               %{
+                 runs: Enum.map(runs, &format_run_summary/1),
+                 count: length(runs)
+               }}
+
+            {:error, error} ->
+              Logger.error("Observatory MCP: failed to list test runs: #{inspect(error)}")
+              {:error, "Failed to list test runs: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_test_runs: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_test_run, :map do
+      description """
+      Get full details for a test run.
+
+      For system test runs: includes individual test results (pass/fail/error per test).
+      For load test runs: includes performance metrics grouped by scenario.
+      Also includes raw_output, failure_summary, git info, and server_metrics.
+      """
+
+      argument :run_id, :string do
+        description "UUID of the test run"
+        allow_nil? false
+      end
+
+      run fn input, _context ->
+        try do
+          actor = ReactiveProxy.SystemActor.new()
+
+          case Ash.get(TestRun, input.arguments[:run_id], actor: actor) do
+            {:ok, run} ->
+              details = load_run_details(run, actor)
+              {:ok, details}
+
+            {:error, _} ->
+              {:error, "Test run not found"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_test_run: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_test_run_failures, :map do
+      description """
+      Get failures and errors for a specific test run.
+
+      Returns only failed/errored test results with error messages and stacktraces.
+      Useful for quickly seeing what went wrong without fetching all results.
+      """
+
+      argument :run_id, :string do
+        description "UUID of the test run"
+        allow_nil? false
+      end
+
+      run fn input, _context ->
+        try do
+          actor = ReactiveProxy.SystemActor.new()
+
+          case Ash.get(TestRun, input.arguments[:run_id], actor: actor) do
+            {:ok, run} ->
+              failures =
+                TestResult
+                |> Ash.Query.filter(test_run_id == ^run.id and status in [:fail, :error])
+                |> Ash.Query.sort([:test_file])
+                |> Ash.read!(actor: actor)
+
+              {:ok,
+               %{
+                 run_id: run.id,
+                 type: to_string(run.type),
+                 status: to_string(run.status),
+                 failure_summary: run.failure_summary,
+                 failures:
+                   Enum.map(failures, fn r ->
+                     %{
+                       test_file: r.test_file,
+                       test_name: r.test_name,
+                       status: to_string(r.status),
+                       error_message: r.error_message,
+                       stacktrace: r.stacktrace,
+                       duration_ms: r.duration_ms
+                     }
+                   end),
+                 count: length(failures)
+               }}
+
+            {:error, _} ->
+              {:error, "Test run not found"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_test_run_failures: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_test_run_metrics, :map do
+      description """
+      Get performance metrics for a load test run, grouped by scenario.
+
+      Returns metrics like request_rate, latency_p50, latency_p99, error_rate, etc.
+      organized by scenario number (1=Light, 2=Medium, 3=Heavy, 4=Peak, 5=Overload).
+      """
+
+      argument :run_id, :string do
+        description "UUID of the test run"
+        allow_nil? false
+      end
+
+      run fn input, _context ->
+        try do
+          actor = ReactiveProxy.SystemActor.new()
+
+          case Ash.get(TestRun, input.arguments[:run_id], actor: actor) do
+            {:ok, run} ->
+              if run.type != :load do
+                {:error, "Run #{run.id} is a #{run.type} run, not a load test"}
+              else
+                metrics =
+                  PerformanceMetric
+                  |> Ash.Query.filter(test_run_id == ^run.id)
+                  |> Ash.Query.sort([:scenario_number, :metric_name])
+                  |> Ash.read!(actor: actor)
+
+                grouped =
+                  metrics
+                  |> Enum.group_by(& &1.scenario_number)
+                  |> Enum.map(fn {scenario_num, scenario_metrics} ->
+                    %{
+                      scenario_number: scenario_num,
+                      scenario_name:
+                        Map.get(@load_test_scenarios, scenario_num, "Scenario #{scenario_num}"),
+                      metrics:
+                        Enum.map(scenario_metrics, fn m ->
+                          %{
+                            name: m.metric_name,
+                            value: m.value,
+                            unit: m.unit
+                          }
+                        end)
+                    }
+                  end)
+                  |> Enum.sort_by(& &1.scenario_number)
+
+                {:ok,
+                 %{
+                   run_id: run.id,
+                   protocol: run.protocol,
+                   payload: run.payload,
+                   status: to_string(run.status),
+                   config: run.config,
+                   scenarios: grouped
+                 }}
+              end
+
+            {:error, _} ->
+              {:error, "Test run not found"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_test_run_metrics: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Read-only tools: any authenticated role
+    policy action([
+             :list_system_test_files,
+             :list_load_test_options,
+             :list_test_runs,
+             :get_test_run,
+             :get_test_run_failures,
+             :get_test_run_metrics
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # Execution tools: test_admin or tenant_admin
+    policy action([:run_system_tests, :run_load_test]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+    end
+  end
+
+  # ── Private Helpers ───────────────────────────────────────────────
+
+  defp format_run_summary(run) do
+    %{
+      id: run.id,
+      type: to_string(run.type),
+      status: to_string(run.status),
+      trigger: to_string(run.trigger),
+      protocol: run.protocol,
+      payload: run.payload,
+      config: run.config,
+      git_branch: run.git_branch,
+      git_sha: run.git_sha,
+      started_at: run.started_at,
+      finished_at: run.finished_at,
+      total_tests: run.total_tests,
+      passed_count: run.passed_count,
+      failed_count: run.failed_count,
+      skipped_count: run.skipped_count,
+      failure_summary: run.failure_summary,
+      inserted_at: run.inserted_at
+    }
+  end
+
+  defp load_run_details(run, actor) do
+    base = format_run_summary(run)
+
+    base =
+      Map.merge(base, %{
+        raw_output: run.raw_output,
+        server_metrics: run.server_metrics,
+        git_commit_message: run.git_commit_message
+      })
+
+    case run.type do
+      :system ->
+        results =
+          TestResult
+          |> Ash.Query.filter(test_run_id == ^run.id)
+          |> Ash.Query.sort([:status, :test_file])
+          |> Ash.read!(actor: actor)
+
+        Map.put(
+          base,
+          :test_results,
+          Enum.map(results, fn r ->
+            %{
+              test_file: r.test_file,
+              test_name: r.test_name,
+              status: to_string(r.status),
+              duration_ms: r.duration_ms,
+              error_message: r.error_message,
+              stacktrace: r.stacktrace
+            }
+          end)
+        )
+
+      :load ->
+        metrics =
+          PerformanceMetric
+          |> Ash.Query.filter(test_run_id == ^run.id)
+          |> Ash.Query.sort([:scenario_number, :metric_name])
+          |> Ash.read!(actor: actor)
+
+        grouped =
+          metrics
+          |> Enum.group_by(& &1.scenario_number)
+          |> Enum.map(fn {num, ms} ->
+            %{
+              scenario_number: num,
+              scenario_name: Map.get(@load_test_scenarios, num, "Scenario #{num}"),
+              metrics:
+                Enum.map(ms, fn m -> %{name: m.metric_name, value: m.value, unit: m.unit} end)
+            }
+          end)
+          |> Enum.sort_by(& &1.scenario_number)
+
+        Map.put(base, :performance_metrics, grouped)
+    end
+  end
+
+  defp last_failed_system_test_files do
+    actor = ReactiveProxy.SystemActor.new()
+
+    with {:ok, [run | _]} <-
+           TestRun
+           |> Ash.Query.filter(type == :system and status in [:failed, :passed])
+           |> Ash.Query.sort(finished_at: :desc)
+           |> Ash.Query.limit(1)
+           |> Ash.read(actor: actor),
+         {:ok, results} <-
+           TestResult
+           |> Ash.Query.filter(test_run_id == ^run.id and status in [:fail, :error])
+           |> Ash.read(actor: actor) do
+      results
+      |> Enum.map(& &1.test_file)
+      |> Enum.uniq()
+      |> Enum.sort()
+    else
+      _ -> []
+    end
+  end
+end

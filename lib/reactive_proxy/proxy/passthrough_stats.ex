@@ -16,11 +16,42 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
   use Ash.Resource,
     domain: ReactiveProxy.Proxy,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    primary_read_warning?: false,
+    extensions: [AshJsonApi.Resource]
 
   postgres do
     table "passthrough_stats"
     repo ReactiveProxy.Repo
+  end
+
+  json_api do
+    derive_filter? false
+    derive_sort? false
+    type "passthrough_stats"
+
+    routes do
+      base "/tenants/:tenant_id/passthrough-stats"
+      index :read
+      get :read
+    end
+
+    default_fields [
+      :id,
+      :host,
+      :stats_type,
+      :aggregation_level,
+      :period_start,
+      :period_end,
+      :connection_count,
+      :request_count,
+      :bytes_sent,
+      :bytes_received,
+      :avg_response_time_us,
+      :status_codes,
+      :last_request_at,
+      :inserted_at
+    ]
   end
 
   code_interface do
@@ -33,7 +64,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:destroy]
+
+    read :read do
+      primary? true
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
+    end
 
     create :create do
       primary? true
