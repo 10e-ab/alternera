@@ -1334,7 +1334,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       case socket_recv(socket, 0, read_timeout_ms, is_ssl) do
         {:ok, size_line} ->
           # Parse chunk size (hex number)
-          size_str = String.trim(size_line)
+          size_str = size_line |> :binary.split(";") |> hd() |> trim_binary()
 
           case Integer.parse(size_str, 16) do
             {0, _} ->
@@ -1469,7 +1469,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp process_tee_chunk_size(socket, size_line, collector, result_pid, is_ssl, read_timeout_ms) do
-    size_str = String.trim(size_line)
+    size_str = size_line |> :binary.split(";") |> hd() |> trim_binary()
 
     case Integer.parse(size_str, 16) do
       {0, _} ->
