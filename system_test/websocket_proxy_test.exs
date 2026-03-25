@@ -2,8 +2,9 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
-# Load WebSocket client helper
+# Load WebSocket client and echo server helpers
 Code.require_file("system_test/support/websocket_client.ex")
+Code.require_file("system_test/support/websocket_echo_server.ex")
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
@@ -367,15 +368,14 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
   end
 
   describe "WebSocket tenant isolation" do
-    @tag :skip
-    @tag :needs_test_server
     @tag :requires_loopback_aliases
-    test "sessions are isolated between tenants", %{ws_port: ws_port, tenant: tenant1} do
-      # SKIPPED: TestServer only supports 1 WebSocket connection per route.
-      # This test requires 2 concurrent WebSocket connections (one per tenant),
-      # which causes the second connection to fail with "No active routes".
-      # The proxy WebSocket functionality works correctly - this is a test
-      # infrastructure limitation.
+    test "sessions are isolated between tenants", %{tenant: tenant1} do
+      # Uses WebSocketEchoServer instead of TestServer to support concurrent connections
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start()
+
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
       tenant2 = SystemTestHelper.get_system_test_tenant_2()
 
       initial_count_t1 = length(get_tenant_sessions(tenant1.id))
@@ -518,7 +518,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
               # Wait for status to reach "connected" before closing, so the async
               # record_connection update has flushed to the DB
               connected_session =
-                Enum.reduce_while(1..50, session, fn _, acc ->
+                Enum.reduce_while(1..100, session, fn _, acc ->
                   if acc.status in ["connected", "closed"] do
                     {:halt, acc}
                   else

@@ -482,4 +482,6 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
 end
 
 # Run the tests
-ExUnit.run()
+# Run the tests and exit with proper code
+%{failures: failures} = ExUnit.run()
+System.halt(min(failures, 1))

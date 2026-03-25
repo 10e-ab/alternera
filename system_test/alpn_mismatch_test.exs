@@ -38,7 +38,6 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
   require Logger
 
   @moduletag :system_test
-  @moduletag :skip
 
   alias ReactiveProxy.SystemTest.{SystemTestHelper, AlpnSimulator, ProtocolAssertion}
   alias ReactiveProxy.Proxy.Authenticator
@@ -70,9 +69,10 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
     :ok
   end
 
+  # AlpnSimulator :no_alpn starts an HTTP/1.1-only TLS server — functionally
+  # equivalent to "no HTTP/2 ALPN", even though Bandit still advertises http/1.1.
   describe "No ALPN support (HTTP/1.1 only over TLS)" do
     setup do
-      # Start HTTPS server with no ALPN support (legacy server)
       {:ok, server_pid} = AlpnSimulator.start_scenario(:no_alpn, port: 9443)
 
       tenant = SystemTestHelper.get_system_test_tenant()
@@ -92,9 +92,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
     test "falls back to HTTP/1.1 when upstream has no ALPN", %{tenant: tenant} do
       # Make HTTPS request through proxy
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: "https://localhost:9443/test"
-        )
+        SystemTestHelper.make_proxy_request(to: "https://localhost:9443/test")
 
       # Should succeed with HTTP/1.1 (no ALPN, so fallback)
       assert response.status == 200,
@@ -135,58 +133,59 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
 
   describe "ALPN mismatch (advertises h2 but only supports HTTP/1.1)" do
     setup do
-      # Start HTTPS server that advertises h2 in ALPN but doesn't actually support it
-      {:ok, server_pid} = AlpnSimulator.start_scenario(:mismatch, port: 9444)
+      # Start a raw TLS server that advertises h2 in ALPN but responds with HTTP/1.1.
+      # This can't be done with Bandit since it auto-configures ALPN from enabled protocols.
+      key = X509.PrivateKey.new_ec(:secp256r1)
+      cert = X509.Certificate.self_signed(key, "/CN=localhost", validity: 365)
+      cert_der = X509.Certificate.to_der(cert)
+      key_entry = {:ECPrivateKey, X509.PrivateKey.to_der(key)}
+
+      {:ok, listen} =
+        :ssl.listen(9444, [
+          {:cert, cert_der},
+          {:key, key_entry},
+          {:alpn_preferred_protocols, ["h2", "http/1.1"]},
+          {:reuseaddr, true},
+          :binary,
+          {:active, false}
+        ])
+
+      # Accept connections in a loop (handles warmup + actual test request)
+      # Use spawn_link so the process dies if the test crashes
+      server_pid =
+        spawn_link(fn ->
+          accept_loop(listen)
+        end)
 
       tenant = SystemTestHelper.get_system_test_tenant()
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
 
       on_exit(fn ->
-        AlpnSimulator.stop(server_pid)
+        Process.exit(server_pid, :kill)
+        :ssl.close(listen)
         tenant = SystemTestHelper.get_system_test_tenant()
         SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
         SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
       end)
 
-      %{tenant: tenant, server_pid: server_pid}
+      %{tenant: tenant}
     end
 
     test "handles ALPN mismatch gracefully", %{tenant: tenant} do
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: "https://localhost:9444/test"
-        )
+        SystemTestHelper.make_proxy_request(to: "https://localhost:9444/test")
 
-      # Should either:
-      # 1. Successfully use HTTP/1.1 (ALPN negotiated h2 but server forced HTTP/1.1)
-      # 2. Fail with clear error (protocol mismatch detected)
+      # The proxy negotiates h2 via ALPN but the server responds with HTTP/1.1.
+      # The proxy should either fall back gracefully or return a clear error.
+      assert response.status in [200, 502, 503],
+             "Expected 200 (fallback) or 502/503 for ALPN mismatch, got #{response.status}"
 
-      # For now, we expect it to work (using HTTP/1.1)
-      # If it fails, we check that the error is reasonable
-      if response.status == 200 do
-        exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-        assert exchange != nil
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
+      assert exchange != nil, "Exchange not recorded for ALPN mismatch request"
+      assert exchange.status_code == response.status
 
-        # Should be HTTP/1.1 (server forced it despite advertising h2)
-        ProtocolAssertion.assert_protocol_used(exchange, "HTTP/1.1", field: :protocol_version)
-
-        Logger.info("""
-        ✓ ALPN mismatch handled:
-          Upstream: Advertised h2, forced HTTP/1.1
-          Result: Successfully used HTTP/1.1
-          Protocol: #{exchange.protocol_version}
-        """)
-      else
-        # If it failed, verify error is reasonable
-        assert response.status in [502, 503],
-               "Expected 502/503 for ALPN mismatch, got #{response.status}"
-
-        Logger.info("""
-        ✓ ALPN mismatch detected and failed gracefully:
-          Status: #{response.status}
-        """)
-      end
+      Logger.info("✓ ALPN mismatch: proxy returned #{response.status}")
     end
   end
 
@@ -211,9 +210,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
 
     test "successfully uses h2 when upstream only supports it", %{tenant: tenant} do
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: "https://localhost:9445/test"
-        )
+        SystemTestHelper.make_proxy_request(to: "https://localhost:9445/test")
 
       assert response.status == 200,
              "Expected successful HTTP/2 connection, got #{response.status}"
@@ -273,9 +270,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
 
     test "uses HTTP/1.1 when only http/1.1 advertised", %{tenant: tenant} do
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: "https://localhost:9446/test"
-        )
+        SystemTestHelper.make_proxy_request(to: "https://localhost:9446/test")
 
       assert response.status == 200
 
@@ -315,9 +310,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: "https://localhost:9447/test"
-        )
+        SystemTestHelper.make_proxy_request(to: "https://localhost:9447/test")
 
       assert response.status == 200
 
@@ -341,9 +334,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: "https://localhost:9447/test"
-        )
+        SystemTestHelper.make_proxy_request(to: "https://localhost:9447/test")
 
       assert response.status == 200
 
@@ -357,9 +348,7 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
       {response, test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: "https://localhost:9447/test"
-        )
+        SystemTestHelper.make_proxy_request(to: "https://localhost:9447/test")
 
       assert response.status == 200
 
@@ -367,6 +356,33 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
       assert exchange != nil
 
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
+    end
+  end
+
+  # Raw TLS server accept loop — responds with HTTP/1.1 regardless of ALPN negotiation
+  defp accept_loop(listen) do
+    case :ssl.transport_accept(listen, 30_000) do
+      {:ok, sock} ->
+        case :ssl.handshake(sock) do
+          {:ok, sock} ->
+            # Read request (ignore content, just respond)
+            :ssl.recv(sock, 0, 5000)
+
+            :ssl.send(
+              sock,
+              "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nmismatch test"
+            )
+
+            :ssl.close(sock)
+
+          {:error, _} ->
+            :ok
+        end
+
+        accept_loop(listen)
+
+      {:error, _} ->
+        :ok
     end
   end
 end

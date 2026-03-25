@@ -31,6 +31,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     path = Keyword.get(opts, :path, "/")
     client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
     timeout = Keyword.get(opts, :timeout, @default_timeout)
+    extra_headers = Keyword.get(opts, :headers, [])
 
     # First establish TCP connection to proxy
     tcp_opts = [:binary, active: false, ip: client_ip]
@@ -38,7 +39,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     with {:ok, socket} <- :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, timeout),
          :ok <- send_connect_request(socket, host, port),
          {:ok, _response} <- receive_connect_response(socket, timeout),
-         {:ok, conn} <- upgrade_to_websocket(socket, host, port, path, timeout) do
+         {:ok, conn} <- upgrade_to_websocket(socket, host, port, path, timeout, extra_headers) do
       {:ok, conn}
     else
       {:error, reason} -> {:error, reason}
@@ -172,37 +173,42 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
   end
 
   # Upgrade the tunneled connection to WebSocket
-  defp upgrade_to_websocket(socket, host, port, path, timeout) do
+  defp upgrade_to_websocket(socket, host, port, path, timeout, extra_headers \\ []) do
     # Generate WebSocket key
     key = :crypto.strong_rand_bytes(16) |> Base.encode64()
 
-    # Send WebSocket upgrade request through the tunnel
-    request = """
-    GET #{path} HTTP/1.1\r
-    Host: #{host}:#{port}\r
-    Upgrade: websocket\r
-    Connection: Upgrade\r
-    Sec-WebSocket-Key: #{key}\r
-    Sec-WebSocket-Version: 13\r
-    \r
-    """
+    extra_lines =
+      Enum.map(extra_headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
+      |> Enum.join("")
+
+    request =
+      "GET #{path} HTTP/1.1\r\n" <>
+        "Host: #{host}:#{port}\r\n" <>
+        "Upgrade: websocket\r\n" <>
+        "Connection: Upgrade\r\n" <>
+        "Sec-WebSocket-Key: #{key}\r\n" <>
+        "Sec-WebSocket-Version: 13\r\n" <>
+        extra_lines <>
+        "\r\n"
 
     with :ok <- :gen_tcp.send(socket, request),
          {:ok, response} <- :gen_tcp.recv(socket, 0, timeout) do
       response_str = IO.iodata_to_binary(response)
 
       if String.contains?(response_str, "101") do
-        # Parse accept key from response
         accept_key = extract_accept_key(response_str)
         expected_accept = compute_accept_key(key)
 
         if accept_key == expected_accept do
+          response_headers = parse_response_headers(response_str)
+
           {:ok,
            %{
              socket: socket,
              host: host,
              port: port,
-             path: path
+             path: path,
+             response_headers: response_headers
            }}
         else
           {:error, {:invalid_accept_key, accept_key, expected_accept}}
@@ -211,6 +217,22 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
         {:error, {:upgrade_failed, response_str}}
       end
     end
+  end
+
+  defp parse_response_headers(response_str) do
+    response_str
+    |> String.split("\r\n")
+    |> Enum.drop(1)
+    |> Enum.take_while(&(&1 != ""))
+    |> Enum.map(fn line ->
+      case String.split(line, ": ", parts: 2) do
+        [key, value] -> {String.downcase(key), value}
+        _ -> nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.group_by(fn {k, _} -> k end, fn {_, v} -> v end)
+    |> Map.new(fn {k, vs} -> {k, Enum.join(vs, ", ")} end)
   end
 
   defp extract_accept_key(response) do

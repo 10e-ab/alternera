@@ -398,14 +398,8 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       %{tenant: tenant}
     end
 
-    @tag :skip
     @tag timeout: 300_000
     test "large upload over h2c with flow control", %{tenant: tenant} do
-      # SKIPPED: h2c outbound flow control times out for 1MB uploads (>500KB).
-      # HTTPS HTTP/2 outbound handles up to 200KB correctly with active: 100 fix.
-      # The h2c code path (handle_h2c_upgrade_request) needs the same flow control improvements.
-      # for 1MB+ request bodies. The proxy works correctly but times out waiting
-      # for WINDOW_UPDATE frames that TestServer never sends.
       TestServer.add("/h2c-large-upload",
         via: :post,
         to: fn conn ->
@@ -539,11 +533,8 @@ defmodule ReactiveProxy.SystemTest.H2cCleartextAdvancedTest do
       %{tenant: tenant}
     end
 
-    @tag :skip
     @tag timeout: 300_000
     test "h2c WINDOW_UPDATE handling for large payloads", %{tenant: tenant} do
-      # SKIPPED: Same h2c outbound flow control issue - 1MB times out.
-      # The h2c code path needs the same flow control fix as HTTPS HTTP/2 outbound.
       TestServer.add("/h2c-window-update",
         via: :post,
         to: fn conn ->

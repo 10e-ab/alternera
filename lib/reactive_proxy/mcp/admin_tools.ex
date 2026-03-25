@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               name -> filter query, contains(name, ^name)
             end
 
-          case Ash.read(query, read_opts(opts)) do
+          case Ash.read(query, opts) do
             {:ok, users} ->
               {:ok,
                %{
@@ -273,7 +273,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               active -> filter query, active == ^active
             end
 
-          case Ash.read(query, read_opts(opts)) do
+          case Ash.read(query, opts) do
             {:ok, users} ->
               {:ok, %{proxy_users: Enum.map(users, &format_proxy_user/1), count: length(users)}}
 
@@ -369,7 +369,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], opts) do
+          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Proxy user not found"}
 
@@ -415,7 +415,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], opts) do
+          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Proxy user not found"}
 
@@ -456,7 +456,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], opts) do
+          case Ash.get(ProxyUser, input.arguments[:proxy_user_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Proxy user not found"}
 
@@ -507,7 +507,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
             |> load([:user])
             |> sort(joined_at: :asc)
 
-          case Ash.read(query, read_opts(opts)) do
+          case Ash.read(query, opts) do
             {:ok, members} ->
               {:ok,
                %{
@@ -592,7 +592,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         try do
           {_actor, tenant_id, opts} = extract_context(context)
 
-          case Ash.get(UserTenantMembership, input.arguments[:membership_id], opts) do
+          case Ash.get(UserTenantMembership, input.arguments[:membership_id], get_opts(opts)) do
             {:ok, membership} when not is_nil(membership) ->
               # Verify membership belongs to current tenant
               if membership.tenant_id != tenant_id do
@@ -636,7 +636,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         try do
           {_actor, tenant_id, opts} = extract_context(context)
 
-          case Ash.get(UserTenantMembership, input.arguments[:membership_id], opts) do
+          case Ash.get(UserTenantMembership, input.arguments[:membership_id], get_opts(opts)) do
             {:ok, membership} when not is_nil(membership) ->
               # Verify membership belongs to current tenant
               if membership.tenant_id != tenant_id do
@@ -690,7 +690,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
             |> sort(key: :asc)
             |> limit(input.arguments[:limit] || 100)
 
-          case Ash.read(query, read_opts(opts)) do
+          case Ash.read(query, opts) do
             {:ok, vars} ->
               {:ok, %{variables: Enum.map(vars, &format_variable/1), count: length(vars)}}
 
@@ -718,7 +718,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(Variable, input.arguments[:variable_id], opts) do
+          case Ash.get(Variable, input.arguments[:variable_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Variable not found"}
 
@@ -810,7 +810,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(Variable, input.arguments[:variable_id], opts) do
+          case Ash.get(Variable, input.arguments[:variable_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Variable not found"}
 
@@ -853,7 +853,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(Variable, input.arguments[:variable_id], opts) do
+          case Ash.get(Variable, input.arguments[:variable_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Variable not found"}
 
@@ -932,11 +932,13 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       raise "Tenant context required"
     end
 
-    opts = [actor: actor, tenant: tenant_id, authorize?: false, not_found_error?: false]
+    opts = [actor: actor, tenant: tenant_id, authorize?: false]
     {actor, tenant_id, opts}
   end
 
-  defp read_opts(opts), do: Keyword.delete(opts, :not_found_error?)
+  # Ash.get needs error?: false to return {:ok, nil} instead of {:error, NotFound}.
+  # This option is invalid for Ash.read/Ash.destroy, so only use for Ash.get calls.
+  defp get_opts(opts), do: Keyword.put(opts, :error?, false)
 
   # Formatters
 

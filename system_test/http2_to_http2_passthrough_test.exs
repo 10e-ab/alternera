@@ -366,7 +366,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
   end
 
   describe "Large payloads" do
-    @tag :skip  # TODO: Fix HTTP/2 flow control for large bodies in test client
+    @tag timeout: 300_000
     test "handles large request body (1MB)", %{tenant: tenant} do
       large_body = String.duplicate("x", 1_024 * 1024)
 

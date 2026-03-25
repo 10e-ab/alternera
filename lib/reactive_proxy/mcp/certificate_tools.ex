@@ -29,7 +29,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             |> filter(tenant_id == ^tenant_id)
             |> sort(inserted_at: :desc)
 
-          case Ash.read(query, read_opts(opts)) do
+          case Ash.read(query, opts) do
             {:ok, certs} ->
               {:ok, %{certificates: Enum.map(certs, &format_tenant_cert/1), count: length(certs)}}
 
@@ -57,7 +57,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(TenantCertificate, input.arguments[:certificate_id], opts) do
+          case Ash.get(TenantCertificate, input.arguments[:certificate_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Certificate not found"}
 
@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(TenantCertificate, input.arguments[:certificate_id], opts) do
+          case Ash.get(TenantCertificate, input.arguments[:certificate_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Certificate not found"}
 
@@ -126,7 +126,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(TenantCertificate, input.arguments[:certificate_id], opts) do
+          case Ash.get(TenantCertificate, input.arguments[:certificate_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Certificate not found"}
 
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(TenantCertificate, input.arguments[:certificate_id], opts) do
+          case Ash.get(TenantCertificate, input.arguments[:certificate_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Certificate not found"}
 
@@ -206,7 +206,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             |> filter(tenant_id == ^tenant_id)
             |> sort(inserted_at: :desc)
 
-          case Ash.read(query, read_opts(opts)) do
+          case Ash.read(query, opts) do
             {:ok, certs} ->
               {:ok,
                %{
@@ -286,7 +286,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(UpstreamCaCertificate, input.arguments[:certificate_id], opts) do
+          case Ash.get(UpstreamCaCertificate, input.arguments[:certificate_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Certificate not found"}
 
@@ -335,7 +335,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             |> sort(name: :asc)
             |> limit(input.arguments[:limit] || 100)
 
-          case Ash.read(query, read_opts(opts)) do
+          case Ash.read(query, opts) do
             {:ok, tenants} ->
               {:ok,
                %{
@@ -406,7 +406,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
           actor = Map.get(context, :actor)
           opts = [actor: actor]
 
-          case Ash.get(Tenant, input.arguments[:tenant_id], opts) do
+          case Ash.get(Tenant, input.arguments[:tenant_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Tenant not found"}
 
@@ -475,11 +475,10 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
       raise "Tenant context required"
     end
 
-    {actor, tenant_id,
-     [actor: actor, tenant: tenant_id, authorize?: false, not_found_error?: false]}
+    {actor, tenant_id, [actor: actor, tenant: tenant_id, authorize?: false]}
   end
 
-  defp read_opts(opts), do: Keyword.delete(opts, :not_found_error?)
+  defp get_opts(opts), do: Keyword.put(opts, :error?, false)
 
   # Formatters
 
