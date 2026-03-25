@@ -54,20 +54,23 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
          _ = Logger.debug("Parsed URI: #{inspect(uri)}"),
          {:ok, conn} <- establish_connection(uri, tenant_id),
          _ = Logger.debug("Mint connection established"),
+         # Extensions are disabled — the proxy uses a single Mint.WebSocket state for both
+         # directions, and permessage-deflate requires per-direction compression contexts.
          {:ok, conn, ref} <- send_upgrade_request(conn, uri, headers),
          _ = Logger.debug("Upgrade request sent, waiting for response..."),
-         {:ok, conn, websocket} <- await_upgrade_response(conn, ref) do
+         {:ok, conn, websocket, upstream_headers} <- await_upgrade_response(conn, ref) do
       Logger.debug("WebSocket upgrade successful!")
 
       # Generate the proper sec-websocket-accept header for the CLIENT
       client_accept_key = generate_accept_key(client_ws_key)
 
       # Build response headers for the client
-      client_response_headers = [
-        {"upgrade", "websocket"},
-        {"connection", "Upgrade"},
-        {"sec-websocket-accept", client_accept_key}
-      ]
+      client_response_headers =
+        [
+          {"upgrade", "websocket"},
+          {"connection", "Upgrade"},
+          {"sec-websocket-accept", client_accept_key}
+        ] ++ passthrough_ws_headers(upstream_headers)
 
       session = %{
         id: session_id,
@@ -268,6 +271,8 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     {:error, :missing_tenant_context}
   end
 
+  # Extension negotiation disabled: proxy uses single Mint.WebSocket state for both
+  # directions. Permessage-deflate needs per-direction states to avoid frame corruption.
   defp send_upgrade_request(conn, uri, headers) do
     path = uri.path || "/"
     query = if uri.query, do: "?#{uri.query}", else: ""
@@ -280,7 +285,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     ws_scheme = if uri.scheme == "wss", do: :wss, else: :ws
 
     # Use Mint.WebSocket.upgrade to send the upgrade request
-    case WebSocket.upgrade(ws_scheme, conn, full_path, upgrade_headers) do
+    case WebSocket.upgrade(ws_scheme, conn, full_path, upgrade_headers, []) do
       {:ok, conn, ref} ->
         Logger.debug("WebSocket upgrade request sent with ref: #{inspect(ref)}")
         {:ok, conn, ref}
@@ -309,8 +314,8 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
         case WebSocket.stream(conn, {tag, socket, data}) do
           {:ok, conn, responses} ->
             case process_upgrade_responses(conn, ref, responses) do
-              {:ok, conn, websocket} ->
-                {:ok, conn, websocket}
+              {:ok, conn, websocket, upstream_headers} ->
+                {:ok, conn, websocket, upstream_headers}
 
               :continue ->
                 # Need more data
@@ -346,7 +351,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
 
         case WebSocket.new(conn, ref, 101, headers) do
           {:ok, conn, websocket} ->
-            {:halt, {:ok, conn, websocket}}
+            {:halt, {:ok, conn, websocket, headers}}
 
           {:error, _conn, reason} ->
             Logger.error("Failed to create WebSocket: #{inspect(reason)}")
@@ -459,6 +464,16 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
       _ ->
         {:error, :invalid_websocket_url}
     end
+  end
+
+  # Headers from the upstream 101 response that should be forwarded to the client.
+  # Only subprotocol is safe to pass through; extensions are excluded until per-direction
+  # WebSocket states are implemented (compression context is stateful per direction).
+  @ws_passthrough_headers ["sec-websocket-protocol"]
+
+  defp passthrough_ws_headers(upstream_headers) do
+    # Mint normalizes upstream response header keys to lowercase already
+    Enum.filter(upstream_headers, fn {key, _value} -> key in @ws_passthrough_headers end)
   end
 
   defp prepare_upgrade_headers(headers, host) do

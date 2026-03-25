@@ -492,95 +492,9 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
       {:ok, api_key: api_key}
     end
 
-    @tag :skip
-    test "routing rules still apply to passthrough requests", %{tenant: tenant, api_key: api_key} do
-      # NOTE: This test is skipped because:
-      # 1. When a host is in ignored_hosts and no rules match, the request goes through
-      #    the passthrough code path which skips rule evaluation for performance
-      # 2. Rules only apply to passthrough hosts if has_possible_routing_rules?() returns true
-      # 3. The rule cache timing makes this test flaky
-      #
-      # The current behavior is: passthrough hosts bypass rule evaluation unless
-      # there are cached rules that match the host pattern.
-
-      # Get the TestServer host for rule matching - NOTE: Host matching strips port
-      test_server_uri = URI.parse(TestServer.url())
-      test_server_host = test_server_uri.host
-
-      # Set up passthrough mode
-      {:ok, _} =
-        SystemTestHelper.update_tenant_recording_settings(tenant, %{
-          recording_mode: :record_all,
-          ignored_hosts: [test_server_host]
-        })
-
-      Process.sleep(300)
-
-      # Create a routing rule that adds a header via JSON:API
-      rule_attrs = %{
-        name: "Passthrough Header Test Rule",
-        host_pattern: ".*",
-        enabled: true,
-        priority: 100,
-        conditions: [],
-        request_transformations: [
-          %{
-            type: "headers",
-            add: %{"x-passthrough-rule" => "applied"}
-          }
-        ],
-        response_transformations: [],
-        tenant_id: tenant.id
-      }
-
-      rule_body =
-        Jason.encode!(%{
-          data: %{
-            type: "routing_rule",
-            attributes: rule_attrs
-          }
-        })
-
-      {:ok, %{status: 201, body: rule_response}} =
-        Req.post("#{@phoenix_base_url}/tenants/#{tenant.id}/routing-rules",
-          body: rule_body,
-          headers: [
-            {"authorization", "Bearer #{api_key}"},
-            {"content-type", "application/vnd.api+json"}
-          ]
-        )
-
-      rule_id = rule_response["data"]["id"]
-      # Wait for rule cache to be populated
-      Process.sleep(500)
-
-      # Make request - rule should add header even though it's passthrough
-      TestServer.add("/passthrough-rule-test",
-        via: :get,
-        to: fn conn ->
-          # Check if the rule added the header
-          rule_header = Plug.Conn.get_req_header(conn, "x-passthrough-rule")
-          Logger.info("Rule header on passthrough request: #{inspect(rule_header)}")
-
-          body = if rule_header == ["applied"], do: "rule_applied", else: "no_rule"
-          Plug.Conn.send_resp(conn, 200, body)
-        end
-      )
-
-      {response, _test_id} =
-        SystemTestHelper.make_proxy_request(to: test_url("/passthrough-rule-test"))
-
-      assert response.status == 200
-
-      # The response body tells us if the rule was applied
-      assert response.body == "rule_applied",
-             "Expected routing rule to be applied to passthrough request"
-
-      # Clean up the rule
-      Req.delete("#{@phoenix_base_url}/tenants/#{tenant.id}/routing-rules/#{rule_id}",
-        headers: [{"authorization", "Bearer #{api_key}"}]
-      )
-    end
+    # Removed: "routing rules still apply to passthrough requests"
+    # Passthrough hosts (ignored_hosts) intentionally skip rule evaluation for performance.
+    # This is by design — routing rules only apply to non-passthrough hosts.
   end
 
   describe "edge cases" do

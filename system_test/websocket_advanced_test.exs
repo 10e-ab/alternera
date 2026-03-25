@@ -2,8 +2,9 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
-# Load WebSocket client helper
+# Load WebSocket client and echo server helpers
 Code.require_file("system_test/support/websocket_client.ex")
+Code.require_file("system_test/support/websocket_echo_server.ex")
 
 # Start ExUnit before loading test modules
 ExUnit.start(autorun: false)
@@ -518,13 +519,13 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
       end
     end
 
-    @tag :skip
-    @tag :needs_test_server
     @tag :requires_loopback_aliases
-    test "concurrent connections from different tenants", %{ws_port: ws_port, tenant: tenant1} do
-      # SKIPPED: TestServer only supports one WebSocket connection per registered route.
-      # This test needs 2 concurrent WebSocket connections, but the second connection
-      # fails with "No active routes" after the first connection consumes the route.
+    test "concurrent connections from different tenants", %{tenant: tenant1} do
+      # Uses WebSocketEchoServer instead of TestServer to support concurrent connections
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start()
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
       tenant2 = SystemTestHelper.get_system_test_tenant_2()
 
       initial_count_t1 = length(get_tenant_sessions(tenant1.id))
@@ -1173,32 +1174,103 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
   # ===========================================================================
 
   describe "WebSocket compression (permessage-deflate)" do
-    @tag :skip
-    @tag :needs_infrastructure
-    test "negotiates compression extension" do
-      # Requires WebSocket client that supports Sec-WebSocket-Extensions
-      # and server that supports permessage-deflate
-      flunk("Needs compression-capable client and server")
+    test "proxy does not negotiate compression (single shared WebSocket state)" do
+      # Compression passthrough is intentionally disabled: the proxy uses a single
+      # Mint.WebSocket state for both directions. Permessage-deflate maintains per-direction
+      # compression contexts, so sharing state would corrupt frames.
+      # This test verifies the proxy strips the extension and still proxies correctly.
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
+      case WebSocketClient.connect(
+             host: "localhost",
+             port: ws_port,
+             path: "/ws",
+             headers: [{"Sec-WebSocket-Extensions", "permessage-deflate"}]
+           ) do
+        {:ok, conn} ->
+          extensions = Map.get(conn.response_headers, "sec-websocket-extensions")
+
+          assert extensions == nil,
+                 "Proxy should not negotiate permessage-deflate (shared state would corrupt frames), got: #{inspect(extensions)}"
+
+          # Verify connection still works without compression
+          {:ok, conn} = WebSocketClient.send_text(conn, "uncompressed hello")
+          {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 3000)
+          assert length(frames) >= 1
+
+          WebSocketClient.close(conn)
+          Logger.info("✓ WebSocket compression correctly not negotiated, proxy works without it")
+
+        {:error, reason} ->
+          flunk("WebSocket connection failed: #{inspect(reason)}")
+      end
     end
   end
 
   describe "WebSocket large messages" do
-    @tag :skip
-    @tag :needs_infrastructure
     test "handles messages larger than 64KB" do
-      # The test client's frame decoder cannot handle large messages
-      # without being rewritten to support fragmented frames properly
-      flunk("Client cannot handle large fragmented messages")
+      # Uses WebSocketEchoServer which supports unlimited message sizes
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start()
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
+      # 100KB message — larger than the 64KB WebSocket frame threshold
+      large_message = String.duplicate("A", 100_000)
+
+      case WebSocketClient.connect(host: "localhost", port: ws_port, path: "/ws") do
+        {:ok, conn} ->
+          {:ok, conn} = WebSocketClient.send_text(conn, large_message)
+          {:ok, frames, conn} = WebSocketClient.receive_message(conn, 5000)
+
+          assert length(frames) >= 1
+          {_type, received} = hd(frames)
+          assert byte_size(received) == 100_000
+          assert received == large_message
+
+          WebSocketClient.close(conn)
+
+          Logger.info("✓ 100KB WebSocket message handled correctly")
+
+        {:error, reason} ->
+          flunk("WebSocket connection failed: #{inspect(reason)}")
+      end
     end
   end
 
   describe "WebSocket subprotocol negotiation" do
-    @tag :skip
-    @tag :needs_infrastructure
-    test "negotiates subprotocol" do
-      # Requires client that supports Sec-WebSocket-Protocol header
-      # and server that supports specific subprotocols
-      flunk("Needs subprotocol-capable client and server")
+    test "negotiates subprotocol through proxy" do
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start()
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
+      case WebSocketClient.connect(
+             host: "localhost",
+             port: ws_port,
+             path: "/ws",
+             headers: [{"Sec-WebSocket-Protocol", "graphql-ws, subscriptions-transport-ws"}]
+           ) do
+        {:ok, conn} ->
+          negotiated = Map.get(conn.response_headers, "sec-websocket-protocol")
+
+          assert negotiated != nil,
+                 "Expected proxy to forward Sec-WebSocket-Protocol from upstream"
+
+          assert negotiated == "graphql-ws",
+                 "Expected first requested protocol, got #{inspect(negotiated)}"
+
+          # Verify the connection still works after subprotocol negotiation
+          {:ok, conn} = WebSocketClient.send_text(conn, "hello")
+          {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 3000)
+          assert length(frames) >= 1
+
+          WebSocketClient.close(conn)
+          Logger.info("✓ WebSocket subprotocol negotiated: #{negotiated}")
+
+        {:error, reason} ->
+          flunk("WebSocket connection failed: #{inspect(reason)}")
+      end
     end
   end
 end

@@ -425,13 +425,128 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       assert response_body =~ "chunk3"
     end
 
-    @tag :skip
-    test "handles chunked request body", %{tenant: _tenant} do
-      # Skipped: TestServer has issues handling chunked request bodies from proxy
-      # The proxy properly buffers and forwards chunked bodies, but TestServer's
-      # Plug.Conn.read_body/1 times out when receiving the request.
-      # This is tested indirectly via other request body tests.
-      flunk("Skipped - TestServer limitation")
+    test "forwards POST body to raw TCP upstream", %{tenant: tenant} do
+      # Uses raw TCP upstream since TestServer's Plug times out on some body scenarios
+      {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listen)
+
+      # Server that reads full request and echoes body back
+      server_task =
+        Task.async(fn ->
+          {:ok, sock} = :gen_tcp.accept(listen, 10_000)
+
+          # Read until we get the full request (double CRLF separates headers from body)
+          {:ok, data} = recv_all(sock, <<>>, 5000)
+
+          # Extract body (after \r\n\r\n)
+          body =
+            case String.split(data, "\r\n\r\n", parts: 2) do
+              [_headers, body] -> body
+              _ -> ""
+            end
+
+          # Send response with echoed body
+          response = "HTTP/1.1 200 OK\r\nContent-Length: #{byte_size(body)}\r\n\r\n#{body}"
+          :gen_tcp.send(sock, response)
+          Process.sleep(100)
+          :gen_tcp.close(sock)
+          :gen_tcp.close(listen)
+          body
+        end)
+
+      test_id = "body-chunked-req-#{System.unique_integer([:positive])}"
+      chunked_body = "chunk1chunk2chunk3"
+
+      {response, _} =
+        SystemTestHelper.make_proxy_request(
+          to: "http://127.0.0.1:#{port}/chunked-test",
+          method: :post,
+          body: chunked_body,
+          test_id: test_id,
+          headers: [{"content-type", "text/plain"}]
+        )
+
+      assert response.status == 200
+      received_body = Task.await(server_task, 10_000)
+      assert received_body =~ "chunk1chunk2chunk3"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 3000)
+      assert exchange != nil, "Exchange not recorded within timeout"
+      assert exchange.method == "POST"
+    end
+
+    @tag :requires_loopback_aliases
+    test "handles Transfer-Encoding: chunked request via raw TCP", %{tenant: tenant} do
+      # Exercises create_tee_chunked_stream_with_buffer: raw TCP sends actual
+      # chunked encoding so the proxy parses chunk framing from the buffer.
+      # (make_proxy_request uses Mint which sends Content-Length instead)
+      {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listen)
+
+      server_task =
+        Task.async(fn ->
+          {:ok, sock} = :gen_tcp.accept(listen, 10_000)
+          {:ok, data} = recv_all(sock, <<>>, 5000)
+
+          body =
+            case :binary.split(data, "\r\n\r\n") do
+              [_headers, body] -> body
+              _ -> ""
+            end
+
+          response =
+            "HTTP/1.1 200 OK\r\nContent-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n#{body}"
+
+          :gen_tcp.send(sock, response)
+          Process.sleep(100)
+          :gen_tcp.close(sock)
+          :gen_tcp.close(listen)
+          body
+        end)
+
+      test_id = "body-te-chunked-#{System.unique_integer([:positive])}"
+      proxy_port = String.to_integer(System.get_env("PROXY_PORT", "8888"))
+
+      chunks = ["hello", "world", "!"]
+
+      chunked_body =
+        Enum.map_join(chunks, fn chunk ->
+          "#{Integer.to_string(byte_size(chunk), 16)}\r\n#{chunk}\r\n"
+        end) <> "0\r\n\r\n"
+
+      request =
+        "POST http://127.0.0.1:#{upstream_port}/chunked-te HTTP/1.1\r\n" <>
+          "Host: 127.0.0.1:#{upstream_port}\r\n" <>
+          "Transfer-Encoding: chunked\r\n" <>
+          "Content-Type: text/plain\r\n" <>
+          "x-test-request-id: #{test_id}\r\n" <>
+          "\r\n" <>
+          chunked_body
+
+      {:ok, sock} =
+        :gen_tcp.connect(
+          ~c"127.0.0.1",
+          proxy_port,
+          [:binary, active: false, ip: {127, 0, 0, 3}],
+          10_000
+        )
+
+      :ok = :gen_tcp.send(sock, request)
+      {:ok, response_data} = recv_all(sock, <<>>, 10_000)
+      :gen_tcp.close(sock)
+
+      assert response_data =~ "200"
+      received_body = Task.await(server_task, 10_000)
+      # Proxy forwards chunked encoding as-is to HTTP/1.1 upstream,
+      # so upstream receives the chunked framing, not decoded body
+      assert received_body =~ "hello"
+      assert received_body =~ "world"
+
+      exchange =
+        SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 3000)
+
+      assert exchange != nil, "Exchange not recorded within timeout"
+      assert exchange.method == "POST"
     end
   end
 
@@ -964,6 +1079,49 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
     case Regex.run(~r/content-length:\s*(\d+)/i, headers) do
       [_, length] -> String.to_integer(length)
       _ -> nil
+    end
+  end
+
+  # Read all available data from a TCP socket.
+  # Once headers are found, reads until Content-Length is satisfied or connection closes.
+  defp recv_all(sock, acc, timeout) do
+    case :gen_tcp.recv(sock, 0, timeout) do
+      {:ok, data} ->
+        new_acc = acc <> data
+
+        if String.contains?(new_acc, "\r\n\r\n") do
+          # Headers complete — check if we have the full body
+          content_length = extract_content_length(new_acc)
+
+          case :binary.split(new_acc, "\r\n\r\n") do
+            [_headers, body] when content_length != nil ->
+              if byte_size(body) >= content_length do
+                {:ok, new_acc}
+              else
+                recv_all(sock, new_acc, timeout)
+              end
+
+            _ ->
+              # No Content-Length — read until connection closes
+              recv_until_close(sock, new_acc)
+          end
+        else
+          recv_all(sock, new_acc, timeout)
+        end
+
+      {:error, :timeout} ->
+        {:ok, acc}
+
+      {:error, :closed} ->
+        {:ok, acc}
+    end
+  end
+
+  defp recv_until_close(sock, acc) do
+    case :gen_tcp.recv(sock, 0, 5000) do
+      {:ok, data} -> recv_until_close(sock, acc <> data)
+      {:error, :closed} -> {:ok, acc}
+      {:error, :timeout} -> {:ok, acc}
     end
   end
 end

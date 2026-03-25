@@ -27,6 +27,12 @@
 ### Performance & Scalability
 
 ### Features
+- [ ] WebSocket permessage-deflate compression passthrough — plumbing exists but disabled because the proxy uses a single shared `Mint.WebSocket` state for both directions. Needs per-direction WebSocket states in `websocket_handler.ex`
+- [ ] HTTP trailer forwarding — proxy currently drops trailers silently. See `docs/HTTP_TRAILER_SUPPORT.md` for full implementation plan
+
+### Bugs
+- [ ] Proxy doesn't record exchanges for connection-level upstream failures — client gets 502/503 but no exchange is saved to the database
+- [ ] Chunked body streaming fails for chunks > 64KB over HTTP/2 — `stream_body_chunk` exceeds the flow control window (65,535 bytes)
 
 ### Database
 - [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables.

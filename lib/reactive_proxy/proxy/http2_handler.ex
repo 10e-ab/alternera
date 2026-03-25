@@ -4157,13 +4157,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
        ) do
     # Calculate delay from headers received to task processing start
     task_start_time = System.monotonic_time(:microsecond)
-    task_schedule_delay = task_start_time - stream.process_start_time
 
-    :telemetry.execute(
-      [:reactive_proxy, :hot_path, :h2_task_schedule_delay],
-      %{delay: task_schedule_delay},
-      %{stream_id: stream.id, protocol: :http2}
-    )
+    if stream.process_start_time do
+      task_schedule_delay = task_start_time - stream.process_start_time
+
+      :telemetry.execute(
+        [:reactive_proxy, :hot_path, :h2_task_schedule_delay],
+        %{delay: task_schedule_delay},
+        %{stream_id: stream.id, protocol: :http2}
+      )
+    end
 
     url = build_full_url(stream)
     uri_path = extract_uri_path(stream)

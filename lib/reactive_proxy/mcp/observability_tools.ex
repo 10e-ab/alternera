@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
             query = apply_date_range(query, from_date, to_date)
 
-            case Ash.read(query, read_opts(opts)) do
+            case Ash.read(query, opts) do
               {:ok, sessions} ->
                 {:ok,
                  %{sessions: Enum.map(sessions, &format_ws_session/1), count: length(sessions)}}
@@ -172,7 +172,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
             query = apply_date_range(query, from_date, to_date)
 
-            case Ash.read(query, read_opts(opts)) do
+            case Ash.read(query, opts) do
               {:ok, msgs} ->
                 {:ok, %{messages: Enum.map(msgs, &format_ws_message/1), count: length(msgs)}}
 
@@ -256,7 +256,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
             query = apply_date_range(query, from_date, to_date)
 
-            case Ash.read(query, read_opts(opts)) do
+            case Ash.read(query, opts) do
               {:ok, execs} ->
                 {:ok,
                  %{
@@ -360,7 +360,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
 
             query = apply_date_range(query, from_date, to_date)
 
-            case Ash.read(query, read_opts(opts)) do
+            case Ash.read(query, opts) do
               {:ok, errors} ->
                 {:ok,
                  %{
@@ -472,7 +472,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                 query
               end
 
-            case Ash.read(query, read_opts(opts)) do
+            case Ash.read(query, opts) do
               {:ok, stats} ->
                 {:ok,
                  %{
@@ -564,7 +564,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
             query = apply_date_range(query, from_date, to_date)
 
-            case Ash.read(query, read_opts(opts)) do
+            case Ash.read(query, opts) do
               {:ok, conns} ->
                 {:ok,
                  %{
@@ -635,7 +635,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
             {from_date, to_date} = QueryGuards.resolve_date_range(input.arguments, &parse_date/1)
             query = apply_date_range(query, from_date, to_date)
 
-            case Ash.read(query, read_opts(opts)) do
+            case Ash.read(query, opts) do
               {:ok, conns} ->
                 {:ok,
                  %{
@@ -691,7 +691,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
               filter query, acknowledged == false
             end
 
-          case Ash.read(query, read_opts(opts)) do
+          case Ash.read(query, opts) do
             {:ok, notifs} ->
               {:ok,
                %{
@@ -737,7 +737,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
 
-          case Ash.get(Notification, input.arguments[:notification_id], opts) do
+          case Ash.get(Notification, input.arguments[:notification_id], get_opts(opts)) do
             {:ok, nil} ->
               {:error, "Notification not found"}
 
@@ -811,11 +811,10 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       raise "Tenant context required"
     end
 
-    {actor, tenant_id,
-     [actor: actor, tenant: tenant_id, authorize?: false, not_found_error?: false]}
+    {actor, tenant_id, [actor: actor, tenant: tenant_id, authorize?: false]}
   end
 
-  defp read_opts(opts), do: Keyword.delete(opts, :not_found_error?)
+  defp get_opts(opts), do: Keyword.put(opts, :error?, false)
 
   defp parse_date(nil), do: nil
   defp parse_date(""), do: nil

@@ -830,10 +830,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       method_upper in @no_body_methods ->
         {:ok, ""}
 
-      # Chunked encoding - delegate to streaming (can't easily use buffer)
+      # Chunked encoding - delegate to streaming with any pre-read buffer data
       opts[:transfer_encoding] == "chunked" ->
         Logger.debug("Client using chunked transfer encoding, enabling streaming with capture")
-        start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host)
+        start_streaming_with_collector(socket, :chunked, headers, tenant_id, request_host, buffer)
 
       # Has content-length
       is_integer(opts[:content_length]) and opts[:content_length] > 0 ->
@@ -953,8 +953,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # If buffer contains pre-read data, add it to the collector now
     # This ensures the bytes are counted in original_size for proper is_truncated calculation
+    # NOTE: For chunked encoding, the buffer contains raw chunked framing (size\r\ndata\r\n).
+    # Don't add it to the collector here — the tee stream function will add decoded chunks.
     {collector, initial_bytes_read} =
-      if byte_size(buffer) > 0 do
+      if byte_size(buffer) > 0 and size_or_chunked != :chunked do
         case ReactiveProxy.StreamingBodyCollector.add_chunk(collector, buffer) do
           {:ok, updated_collector} ->
             Logger.debug("[STREAMING] Added #{byte_size(buffer)} buffer bytes to collector")
@@ -1095,9 +1097,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Tee streaming with body capture
     case size_or_chunked do
       :chunked ->
-        # For chunked encoding, buffer handling is more complex - for now just use socket
-        # The buffer from initial parsing shouldn't contain chunked data typically
-        create_tee_chunked_stream(socket, collector, result_pid, read_timeout_ms)
+        if byte_size(buffer) > 0 do
+          # Buffer contains pre-read chunked data — parse chunks from buffer first,
+          # then fall back to socket when buffer is exhausted
+          create_tee_chunked_stream_with_buffer(
+            socket,
+            collector,
+            result_pid,
+            read_timeout_ms,
+            buffer
+          )
+        else
+          create_tee_chunked_stream(socket, collector, result_pid, read_timeout_ms)
+        end
 
       content_length when is_integer(content_length) ->
         # Use 16KB chunks to stay within the HTTP/2 default stream window size (65,535 bytes).
@@ -1177,6 +1189,139 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
 
       {:ok, chunk, next_fn}
+    end
+  end
+
+  # Parse chunked encoding from a pre-read buffer, yielding decoded chunks.
+  # Falls back to socket reading when buffer is exhausted.
+  defp create_tee_chunked_stream_with_buffer(
+         socket,
+         collector,
+         result_pid,
+         read_timeout_ms,
+         buffer
+       ) do
+    fn ->
+      case parse_next_chunk_from_buffer(buffer) do
+        {:chunk, data, rest} ->
+          # Tee to collector, threading updated state through
+          updated_collector =
+            case tee_to_collector(collector, data) do
+              {:ok, updated} -> updated
+              {:stop_collecting, _reason, updated} -> updated
+            end
+
+          next_fn =
+            if byte_size(rest) > 0 do
+              create_tee_chunked_stream_with_buffer(
+                socket,
+                updated_collector,
+                result_pid,
+                read_timeout_ms,
+                rest
+              )
+            else
+              create_tee_chunked_stream(socket, updated_collector, result_pid, read_timeout_ms)
+            end
+
+          {:ok, data, next_fn}
+
+        :eof ->
+          finalize_and_store(collector, result_pid)
+          :eof
+
+        :need_more_data ->
+          create_tee_chunked_stream_from_partial(
+            socket,
+            collector,
+            result_pid,
+            read_timeout_ms,
+            buffer
+          ).()
+
+        {:error, reason} ->
+          Logger.error("Chunked encoding parse error: #{inspect(reason)}")
+          cleanup_streaming_resources(collector, result_pid)
+          {:error, reason}
+      end
+    end
+  end
+
+  # Parse one chunk from a chunked-encoding buffer.
+  # Returns {:chunk, data, rest}, :eof, or :need_more_data
+  defp parse_next_chunk_from_buffer(buffer) do
+    # Chunk format: SIZE\r\nDATA\r\n
+    # Use :binary.split instead of String.split — bodies can contain non-UTF-8 data
+    case :binary.split(buffer, "\r\n") do
+      [size_str, rest] ->
+        # Strip chunk extensions (RFC 7230 §4.1.1: size ";" ext-name "=" ext-val)
+        # and leading/trailing whitespace. Use binary ops only — String.trim/1
+        # raises UnicodeConversionError on non-UTF-8 from malicious clients.
+        size_str = size_str |> :binary.split(";") |> hd() |> trim_binary()
+
+        case Integer.parse(size_str, 16) do
+          {0, _} ->
+            # Zero chunk terminates the body. Trailing CRLF and any trailer headers
+            # in `rest` are discarded — trailer forwarding is not yet implemented.
+            :eof
+
+          {size, _} when size > 0 ->
+            if byte_size(rest) >= size + 2 do
+              case rest do
+                <<data::binary-size(size), "\r\n", remaining::binary>> ->
+                  {:chunk, data, remaining}
+
+                _ ->
+                  :need_more_data
+              end
+            else
+              :need_more_data
+            end
+
+          _ ->
+            {:error, :invalid_chunk_size}
+        end
+
+      _ ->
+        :need_more_data
+    end
+  end
+
+  # Binary-safe whitespace trim (avoids String.trim UnicodeConversionError on non-UTF-8)
+  defp trim_binary(bin) do
+    bin
+    |> :binary.replace(<<" ">>, <<>>, [:global])
+    |> :binary.replace(<<"\t">>, <<>>, [:global])
+  end
+
+  # Handle partial buffer: read more from socket and continue parsing
+  defp create_tee_chunked_stream_from_partial(
+         socket,
+         collector,
+         result_pid,
+         read_timeout_ms,
+         partial_buffer
+       ) do
+    fn ->
+      is_ssl = ssl_socket?(socket)
+      set_packet_mode(socket, :raw, is_ssl)
+
+      case socket_recv(socket, 0, read_timeout_ms, is_ssl) do
+        {:ok, more_data} ->
+          combined = partial_buffer <> more_data
+
+          create_tee_chunked_stream_with_buffer(
+            socket,
+            collector,
+            result_pid,
+            read_timeout_ms,
+            combined
+          ).()
+
+        {:error, reason} ->
+          cleanup_streaming_resources(collector, result_pid)
+          {:error, reason}
+      end
     end
   end
 

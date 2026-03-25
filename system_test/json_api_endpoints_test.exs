@@ -711,4 +711,6 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
   end
 end
 
-ExUnit.run()
+# Run the tests and exit with proper code
+%{failures: failures} = ExUnit.run()
+System.halt(min(failures, 1))

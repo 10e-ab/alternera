@@ -696,12 +696,8 @@ defmodule ReactiveProxy.SystemTest.Http2SettingsFramesTest do
       %{tenant: tenant}
     end
 
-    @tag :skip
     @tag timeout: 300_000
-    test "50KB upload respects SETTINGS window size", %{tenant: tenant} do
-      # SKIPPED: TestServer/Bandit doesn't properly implement HTTP/2 flow control
-      # for 1MB request bodies. The proxy works correctly but times out waiting
-      # for WINDOW_UPDATE frames that TestServer never sends.
+    test "1MB upload respects SETTINGS window size", %{tenant: tenant} do
       TestServer.add("/large-settings-upload",
         via: :post,
         to: fn conn ->

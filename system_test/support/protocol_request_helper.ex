@@ -450,13 +450,19 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
 
     # For HTTP/2, use streaming for large bodies to handle flow control
     # Use 4KB chunks - smaller chunks are safer for flow control
+    use_streaming = is_binary(body) && byte_size(body) > @large_body_streaming_threshold &&
+           Mint.HTTP.protocol(conn) == :http2
+
     request_result =
-      if is_binary(body) && byte_size(body) > @large_body_streaming_threshold &&
-           Mint.HTTP.protocol(conn) == :http2 do
-        # Large HTTP/2 body - use streaming with 4KB chunks
+      if use_streaming do
+        # Large HTTP/2 body - use streaming with 2KB chunks.
+        # 2KB stays safely under minimum possible window sizes.
+        # Process pending WINDOW_UPDATEs from proxy before streaming
+        conn = drain_window_updates(conn)
+
         case Mint.HTTP.request(conn, method, path, headers, :stream) do
           {:ok, conn, ref} ->
-            send_body_streaming(conn, ref, body, 4_096)
+            send_body_streaming(conn, ref, body, 2_048)
 
           error ->
             error
@@ -485,13 +491,24 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   #
   # ALTERNATIVE: Use active mode (:once or :passive) which auto-processes WINDOW_UPDATEs,
   # but passive mode gives us more control over timing and is better for tests.
+  # Process pending frames (WINDOW_UPDATE, SETTINGS ACK) in passive mode.
+  # Without this, the connection window depletes across sequential requests.
+  defp drain_window_updates(conn) do
+    case Mint.HTTP.recv(conn, 0, 100) do
+      {:ok, conn, _responses} -> drain_window_updates(conn)
+      _ -> conn
+    end
+  end
+
   defp send_body_streaming(conn, ref, body, chunk_size) do
     # Use small chunks to avoid HTTP/2 flow control issues in passive mode
     # 512 bytes is very conservative and should always work
-    send_body_chunks(conn, ref, body, 0, byte_size(body), chunk_size)
+    send_body_chunks(conn, ref, body, 0, byte_size(body), chunk_size, 0)
   end
 
-  defp send_body_chunks(conn, ref, _body, offset, total, _chunk_size) when offset >= total do
+  @max_window_retries 100
+
+  defp send_body_chunks(conn, ref, _body, offset, total, _chunk_size, _retries) when offset >= total do
     # All data sent - send final EOF to signal end of stream
     case Mint.HTTP.stream_request_body(conn, ref, :eof) do
       {:ok, conn} -> {:ok, conn, ref}
@@ -499,7 +516,12 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     end
   end
 
-  defp send_body_chunks(conn, ref, body, offset, total, chunk_size) do
+  defp send_body_chunks(_conn, _ref, _body, _offset, _total, _chunk_size, retries)
+       when retries >= @max_window_retries do
+    {:error, :window_size_retries_exhausted}
+  end
+
+  defp send_body_chunks(conn, ref, body, offset, total, chunk_size, retries) do
     # Calculate how much to send (last chunk may be smaller)
     remaining = total - offset
     current_chunk_size = min(chunk_size, remaining)
@@ -509,21 +531,21 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
 
     case Mint.HTTP.stream_request_body(conn, ref, chunk) do
       {:ok, conn} ->
-        # Process WINDOW_UPDATE frames every 16KB to avoid window exhaustion
-        # This balances performance (not calling recv too often) with flow control
-        conn =
-          if rem(offset + current_chunk_size, 16_384) == 0 do
-            case Mint.HTTP.recv(conn, 0, 10) do
-              {:ok, new_conn, _responses} -> new_conn
-              {:error, _, :timeout} -> conn
-              _ -> conn
-            end
-          else
-            conn
-          end
+        new_offset = offset + current_chunk_size
+        # Drain WINDOW_UPDATEs periodically (every 8 chunks) to avoid blocking on every send
+        chunk_number = div(new_offset, chunk_size)
+        conn = if rem(chunk_number, 8) == 0, do: drain_window_updates(conn), else: conn
 
-        # Continue with next chunk
-        send_body_chunks(conn, ref, body, offset + current_chunk_size, total, chunk_size)
+        send_body_chunks(conn, ref, body, new_offset, total, chunk_size, 0)
+
+      {:error, _conn, %{reason: {:exceeds_window_size, _, _}}} ->
+        # Window exhausted — wait for WINDOW_UPDATE from server
+        conn = case Mint.HTTP.recv(conn, 0, 5000) do
+          {:ok, new_conn, _} -> new_conn
+          _ -> conn
+        end
+        # Retry the chunk with incremented counter
+        send_body_chunks(conn, ref, body, offset, total, chunk_size, retries + 1)
 
       error ->
         error
