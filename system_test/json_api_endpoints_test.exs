@@ -106,7 +106,18 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
     end
 
     test "update tenant basic settings", %{tenant: tenant, api_key: api_key} do
-      original_name = tenant.name
+      # Read the current name directly from API to avoid stale setup data
+      get_resp = json_api_get("/tenants/#{tenant.id}", api_key)
+      original_name = get_resp.body["data"]["attributes"]["name"]
+
+      on_exit(fn ->
+        # Always restore the original name, even if test fails
+        restore_body = %{
+          data: %{type: "tenant", id: tenant.id, attributes: %{name: original_name}}
+        }
+
+        json_api_patch("/tenants/#{tenant.id}/basic", restore_body, api_key)
+      end)
 
       update_body = %{
         data: %{
@@ -119,16 +130,17 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
       resp = json_api_patch("/tenants/#{tenant.id}/basic", update_body, api_key)
       assert resp.status == 200
       assert resp.body["data"]["attributes"]["name"] == "#{original_name} (api-test)"
-
-      # Restore
-      restore_body = %{
-        data: %{type: "tenant", id: tenant.id, attributes: %{name: original_name}}
-      }
-
-      json_api_patch("/tenants/#{tenant.id}/basic", restore_body, api_key)
     end
 
     test "update tenant recording settings", %{tenant: tenant, api_key: api_key} do
+      on_exit(fn ->
+        cleanup_body = %{
+          data: %{type: "tenant", id: tenant.id, attributes: %{ignored_hosts: []}}
+        }
+
+        json_api_patch("/tenants/#{tenant.id}/recording", cleanup_body, api_key)
+      end)
+
       update_body = %{
         data: %{
           type: "tenant",
@@ -139,16 +151,21 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
       resp = json_api_patch("/tenants/#{tenant.id}/recording", update_body, api_key)
       assert resp.status == 200
-
-      # Cleanup
-      cleanup_body = %{
-        data: %{type: "tenant", id: tenant.id, attributes: %{ignored_hosts: []}}
-      }
-
-      json_api_patch("/tenants/#{tenant.id}/recording", cleanup_body, api_key)
     end
 
     test "update tenant protocol settings", %{tenant: tenant, api_key: api_key} do
+      on_exit(fn ->
+        cleanup_body = %{
+          data: %{
+            type: "tenant",
+            id: tenant.id,
+            attributes: %{ssl_skip_verification_hostnames: []}
+          }
+        }
+
+        json_api_patch("/tenants/#{tenant.id}/protocol", cleanup_body, api_key)
+      end)
+
       update_body = %{
         data: %{
           type: "tenant",
@@ -159,17 +176,6 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
       resp = json_api_patch("/tenants/#{tenant.id}/protocol", update_body, api_key)
       assert resp.status == 200
-
-      # Cleanup
-      cleanup_body = %{
-        data: %{
-          type: "tenant",
-          id: tenant.id,
-          attributes: %{ssl_skip_verification_hostnames: []}
-        }
-      }
-
-      json_api_patch("/tenants/#{tenant.id}/protocol", cleanup_body, api_key)
     end
   end
 
@@ -237,7 +243,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "HTTP Exchanges JSON:API" do
     test "search http exchanges", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/http-exchanges", api_key)
+      resp = json_api_get("/tenants/#{tenant.id}/http-exchanges?page[size]=10", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
@@ -356,7 +362,22 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
     test "update proxy user via JSON:API", %{tenant: tenant, api_key: api_key} do
       proxy_user = SystemTestHelper.get_system_test_proxy_user()
 
-      # Update display name
+      on_exit(fn ->
+        restore_body = %{
+          data: %{
+            type: "proxy_user",
+            id: proxy_user.id,
+            attributes: %{display_name: proxy_user.display_name}
+          }
+        }
+
+        json_api_patch(
+          "/tenants/#{tenant.id}/proxy-users/#{proxy_user.id}",
+          restore_body,
+          api_key
+        )
+      end)
+
       update_body = %{
         data: %{
           type: "proxy_user",
@@ -374,21 +395,6 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
       assert patch_resp.status == 200
       assert patch_resp.body["data"]["attributes"]["display_name"] == "Updated via JSON:API"
-
-      # Restore original name
-      restore_body = %{
-        data: %{
-          type: "proxy_user",
-          id: proxy_user.id,
-          attributes: %{display_name: proxy_user.display_name}
-        }
-      }
-
-      json_api_patch(
-        "/tenants/#{tenant.id}/proxy-users/#{proxy_user.id}",
-        restore_body,
-        api_key
-      )
     end
   end
 
@@ -410,7 +416,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "WebSocket Sessions JSON:API" do
     test "list websocket sessions", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/websocket-sessions", api_key)
+      resp = json_api_get("/tenants/#{tenant.id}/websocket-sessions?page[size]=10", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
@@ -422,7 +428,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "WebSocket Messages JSON:API" do
     test "list websocket messages", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/websocket-messages", api_key)
+      resp = json_api_get("/tenants/#{tenant.id}/websocket-messages?page[size]=10", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
@@ -434,7 +440,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Passthrough Stats JSON:API" do
     test "list passthrough stats", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/passthrough-stats", api_key)
+      resp = json_api_get("/tenants/#{tenant.id}/passthrough-stats?page[size]=10", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
@@ -446,7 +452,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Certificate Errors JSON:API" do
     test "list certificate errors", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/certificate-errors", api_key)
+      resp = json_api_get("/tenants/#{tenant.id}/certificate-errors?page[size]=10", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
@@ -458,7 +464,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Inbound Connections JSON:API" do
     test "list inbound connections", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/inbound-connections", api_key)
+      resp = json_api_get("/tenants/#{tenant.id}/inbound-connections?page[size]=10", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
@@ -470,7 +476,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Outbound Connections JSON:API" do
     test "list outbound connections", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/outbound-connections", api_key)
+      resp = json_api_get("/tenants/#{tenant.id}/outbound-connections?page[size]=10", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end

@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
     routes do
       base "/tenants/:tenant_id/tests/compilation-status"
-      index :by_tenant
+      index :api_read
       patch :update
     end
   end
@@ -76,6 +76,12 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
     read :read do
       primary? true
+    end
+
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_tenant do

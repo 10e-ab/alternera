@@ -50,7 +50,7 @@ defmodule ReactiveProxy.Testing.Variable do
       post :create
       patch :update
       delete :destroy, read_action: :read_for_api
-      index :by_tenant
+      index :api_read
     end
 
     # Include display_value calculation in API responses
@@ -212,6 +212,13 @@ defmodule ReactiveProxy.Testing.Variable do
                VariableSubstitutor.invalidate_cache(record.tenant_id)
                {:ok, record}
              end)
+    end
+
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [key: :asc])
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_tenant do

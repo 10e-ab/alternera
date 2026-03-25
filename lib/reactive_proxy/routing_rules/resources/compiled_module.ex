@@ -30,7 +30,7 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
     routes do
       base "/tenants/:tenant_id/compiled-modules"
       get :read
-      index :by_tenant
+      index :api_read
       delete :destroy
     end
   end
@@ -64,6 +64,13 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
 
     read :read do
       primary? true
+    end
+
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [version: :desc])
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_tenant do

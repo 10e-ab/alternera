@@ -24,7 +24,7 @@ defmodule ReactiveProxy.Observatory.PerformanceMetric do
 
     routes do
       base "/observatory/performance-metrics"
-      index :read
+      index :api_read
       get :read
     end
   end
@@ -49,6 +49,10 @@ defmodule ReactiveProxy.Observatory.PerformanceMetric do
         :unit,
         :test_run_id
       ]
+    end
+
+    read :api_read do
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_run do

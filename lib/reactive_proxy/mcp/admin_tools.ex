@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               name -> filter query, contains(name, ^name)
             end
 
-          case Ash.read(query, opts) do
+          case Ash.read(query, read_opts(opts)) do
             {:ok, users} ->
               {:ok,
                %{
@@ -273,7 +273,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
               active -> filter query, active == ^active
             end
 
-          case Ash.read(query, opts) do
+          case Ash.read(query, read_opts(opts)) do
             {:ok, users} ->
               {:ok, %{proxy_users: Enum.map(users, &format_proxy_user/1), count: length(users)}}
 
@@ -507,7 +507,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
             |> load([:user])
             |> sort(joined_at: :asc)
 
-          case Ash.read(query, opts) do
+          case Ash.read(query, read_opts(opts)) do
             {:ok, members} ->
               {:ok,
                %{
@@ -690,7 +690,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
             |> sort(key: :asc)
             |> limit(input.arguments[:limit] || 100)
 
-          case Ash.read(query, opts) do
+          case Ash.read(query, read_opts(opts)) do
             {:ok, vars} ->
               {:ok, %{variables: Enum.map(vars, &format_variable/1), count: length(vars)}}
 
@@ -935,6 +935,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     opts = [actor: actor, tenant: tenant_id, authorize?: false, not_found_error?: false]
     {actor, tenant_id, opts}
   end
+
+  defp read_opts(opts), do: Keyword.delete(opts, :not_found_error?)
 
   # Formatters
 

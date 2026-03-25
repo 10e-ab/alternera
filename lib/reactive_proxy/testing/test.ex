@@ -89,7 +89,7 @@ defmodule ReactiveProxy.Testing.Test do
       post :create
       patch :update
       delete :destroy
-      index :by_tenant
+      index :api_read
       post :create_from_exchange, route: "/from-exchange"
     end
   end
@@ -205,6 +205,13 @@ defmodule ReactiveProxy.Testing.Test do
     read :list_enabled do
       filter expr(enabled == true)
       prepare build(sort: [priority: :asc, inserted_at: :asc])
+    end
+
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [priority: :asc, inserted_at: :asc])
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_tenant do

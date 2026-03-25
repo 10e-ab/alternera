@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
 
     routes do
       base "/tenants/:tenant_id/outbound-connections"
-      index :read
+      index :api_read
       get :read
     end
 
@@ -64,6 +64,18 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
   actions do
     read :read do
       primary? true
+
+      pagination offset?: true,
+                 keyset?: true,
+                 required?: false,
+                 default_limit: 100,
+                 max_page_size: 250
+
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
+    end
+
+    read :api_read do
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
       prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
     end
 

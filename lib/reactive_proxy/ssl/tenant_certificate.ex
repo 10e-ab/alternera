@@ -23,7 +23,7 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
 
     routes do
       base "/tenants/:tenant_id/certificates"
-      index :read
+      index :api_read
       get :read
       patch :activate
       patch :deactivate, route: "/:id/deactivate"
@@ -60,6 +60,10 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
 
   actions do
     defaults [:read, :destroy]
+
+    read :api_read do
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true

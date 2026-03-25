@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
 
     routes do
       base "/tenants/:tenant_id/memberships"
-      index :by_tenant
+      index :api_read
       get :read
       patch :update
     end
@@ -57,6 +57,13 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     update :update do
       primary? true
       accept [:role, :disabled]
+    end
+
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [joined_at: :asc])
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_tenant do

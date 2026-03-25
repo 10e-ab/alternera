@@ -31,7 +31,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       post :create
       patch :update
       delete :destroy
-      index :by_tenant
+      index :api_read
     end
   end
 
@@ -123,6 +123,14 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       require_atomic? false
       # Clear routing rule cache after deletion
       change {ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange, []}
+    end
+
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [priority: :asc, name: :asc])
+      prepare ReactiveProxy.RoutingRules.Preparations.SetTenantFromRoute
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_tenant do

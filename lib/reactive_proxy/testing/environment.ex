@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Testing.Environment do
       post :create
       patch :update
       delete :destroy
-      index :by_tenant
+      index :api_read
       route :post, "/:id/activate", :set_active
     end
 
@@ -160,6 +160,13 @@ defmodule ReactiveProxy.Testing.Environment do
             {:error, error}
         end
       end
+    end
+
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [inserted_at: :asc])
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_tenant do

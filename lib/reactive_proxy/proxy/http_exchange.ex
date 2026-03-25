@@ -24,7 +24,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     routes do
       base "/tenants/:tenant_id/http-exchanges"
       get :read
-      index :search
+      index :api_read
     end
 
     # Default fields to include in API responses
@@ -142,8 +142,93 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       ]
     end
 
+    read :api_read do
+      description "Paginated API read for HTTP exchanges with advanced filtering"
+
+      pagination offset?: true,
+                 keyset?: true,
+                 required?: false,
+                 default_limit: 100,
+                 max_page_size: 1000
+
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
+
+      argument :tenant_id, :uuid do
+        allow_nil? false
+        description "Tenant ID to search within"
+      end
+
+      argument :methods, {:array, :string} do
+        description "Filter by HTTP methods (e.g., ['GET', 'POST'])"
+      end
+
+      argument :status, :string do
+        description "Filter by status code or range (e.g., '200', '2xx', '4xx')"
+      end
+
+      argument :url_contains, :string do
+        description "Filter by URL content (case-insensitive partial match)"
+      end
+
+      argument :query_params_contain, :string do
+        description "Filter by query parameters content"
+      end
+
+      argument :headers_contain, :string do
+        description "Filter by headers content (searches both request and response)"
+      end
+
+      argument :body_contains, :string do
+        description "Filter by body content (searches both request and response)"
+      end
+
+      argument :client_protocol, :string do
+        description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
+      end
+
+      argument :date_from, :string do
+        description "Filter requests from this date (ISO 8601 format)"
+      end
+
+      argument :date_to, :string do
+        description "Filter requests until this date (ISO 8601 format)"
+      end
+
+      argument :response_time_min, :integer do
+        description "Minimum response time in milliseconds"
+      end
+
+      argument :response_time_max, :integer do
+        description "Maximum response time in milliseconds"
+      end
+
+      argument :request_body_size, :string do
+        description "Filter request body size (e.g., '>100KB', '<1MB')"
+      end
+
+      argument :response_body_size, :string do
+        description "Filter response body size (e.g., '>100KB', '<1MB')"
+      end
+
+      # Filter by tenant at action level
+      filter expr(tenant_id == ^arg(:tenant_id))
+
+      prepare build(sort: [id: :desc])
+
+      # Apply custom filters in preparation
+      prepare __MODULE__.PrepareSearchFilters
+    end
+
     read :search do
       description "Search HTTP exchanges with advanced filtering"
+
+      pagination offset?: true,
+                 keyset?: true,
+                 required?: false,
+                 default_limit: 100,
+                 max_page_size: 250
+
+      prepare ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange
 
       argument :tenant_id, :uuid do
         allow_nil? false

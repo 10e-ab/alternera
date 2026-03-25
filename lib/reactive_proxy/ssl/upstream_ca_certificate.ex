@@ -22,7 +22,7 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
 
     routes do
       base "/tenants/:tenant_id/upstream-ca-certificates"
-      index :read
+      index :api_read
       get :read
       post :create
       patch :update
@@ -54,6 +54,10 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
 
   actions do
     defaults [:read]
+
+    read :api_read do
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true

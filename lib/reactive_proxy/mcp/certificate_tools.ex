@@ -29,7 +29,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             |> filter(tenant_id == ^tenant_id)
             |> sort(inserted_at: :desc)
 
-          case Ash.read(query, opts) do
+          case Ash.read(query, read_opts(opts)) do
             {:ok, certs} ->
               {:ok, %{certificates: Enum.map(certs, &format_tenant_cert/1), count: length(certs)}}
 
@@ -206,7 +206,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             |> filter(tenant_id == ^tenant_id)
             |> sort(inserted_at: :desc)
 
-          case Ash.read(query, opts) do
+          case Ash.read(query, read_opts(opts)) do
             {:ok, certs} ->
               {:ok,
                %{
@@ -335,7 +335,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
             |> sort(name: :asc)
             |> limit(input.arguments[:limit] || 100)
 
-          case Ash.read(query, opts) do
+          case Ash.read(query, read_opts(opts)) do
             {:ok, tenants} ->
               {:ok,
                %{
@@ -478,6 +478,8 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
     {actor, tenant_id,
      [actor: actor, tenant: tenant_id, authorize?: false, not_found_error?: false]}
   end
+
+  defp read_opts(opts), do: Keyword.delete(opts, :not_found_error?)
 
   # Formatters
 

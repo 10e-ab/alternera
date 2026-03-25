@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
 
     routes do
       base "/tenants/:tenant_id/scenario-executions"
-      index :read
+      index :api_read
       get :read
     end
   end
@@ -43,6 +43,10 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
 
   actions do
     defaults [:read, :destroy]
+
+    read :api_read do
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
+    end
 
     create :create do
       primary? true

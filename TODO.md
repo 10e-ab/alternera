@@ -28,6 +28,9 @@
 
 ### Features
 
+### Database
+- [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables.
+
 ## Testing Infrastructure
 
 ## Code Quality & Refactoring

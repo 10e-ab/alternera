@@ -20,17 +20,18 @@ defmodule ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange do
   def prepare(query, _opts, _context) do
     tenant_id = query.tenant
 
-    if has_explicit_filter?(query) do
-      # Has user-supplied filters — apply scan cap to prevent overly broad scans
-      apply_scan_cap(query, tenant_id)
-    else
-      # No explicit filter — default to last 24 hours
-      cutoff = DateTime.add(DateTime.utc_now(), -@default_hours * 3600, :second)
-      cutoff_id = UUIDv7.from_datetime(cutoff)
+    query =
+      if has_explicit_filter?(query) do
+        query
+      else
+        # No explicit filter — default to last 24 hours
+        cutoff = DateTime.add(DateTime.utc_now(), -@default_hours * 3600, :second)
+        cutoff_id = UUIDv7.from_datetime(cutoff)
+        Ash.Query.do_filter(query, id: [greater_than_or_equal: cutoff_id])
+      end
 
-      query
-      |> Ash.Query.do_filter(id: [greater_than_or_equal: cutoff_id])
-    end
+    # Always apply scan cap to prevent unbounded queries
+    apply_scan_cap(query, tenant_id)
   end
 
   # Check if the query has explicit user-supplied filters beyond just tenant_id.
