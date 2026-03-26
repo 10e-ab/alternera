@@ -515,8 +515,25 @@ defmodule ReactiveProxy.StreamBuffer do
 
         new_config = %{subscriber_config | paused_streams: new_paused}
         new_subscribers = Map.put(state.subscribers, pid, new_config)
+        new_state = %{state | subscribers: new_subscribers}
 
-        {:noreply, %{state | subscribers: new_subscribers}}
+        # When unpausing, restart the batch timer if it was stopped
+        new_state =
+          if !paused do
+            case Map.get(new_state.buffers, stream_type) do
+              %{enabled: true, timer_scheduled: false} = buffer ->
+                Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
+                new_buffer = %{buffer | timer_scheduled: true}
+                %{new_state | buffers: Map.put(new_state.buffers, stream_type, new_buffer)}
+
+              _ ->
+                new_state
+            end
+          else
+            new_state
+          end
+
+        {:noreply, new_state}
     end
   end
 
@@ -682,6 +699,7 @@ defmodule ReactiveProxy.StreamBuffer do
     now = System.monotonic_time(:second)
     new_queue = :queue.in({message, now}, buffer.messages)
     new_buffer = %{buffer | messages: new_queue, count: :queue.len(new_queue)}
+    new_buffer = ensure_timer_scheduled(new_buffer, stream_type)
     new_buffers = Map.put(state.buffers, stream_type, new_buffer)
 
     emit_telemetry(:message_added, %{count: 1}, %{stream_type: stream_type})
