@@ -888,7 +888,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
   end
 
   # Handle streaming body chunk from body streamer process (synchronous with backpressure)
-  # When window is exhausted, the caller is queued and will be replied to when WINDOW_UPDATE arrives
+  # When window is exhausted, the caller is queued and will be replied to when WINDOW_UPDATE arrives.
+  # Chunks larger than the flow control window are split: the portion that fits is sent immediately,
+  # and the remainder is queued. This prevents deadlocks where an oversized chunk can never be sent
+  # because it always exceeds the window, even after WINDOW_UPDATE.
   def connected({:call, from}, {:stream_body_chunk, request_ref, chunk}, state) do
     case Map.get(state.requests, request_ref) do
       nil ->
@@ -900,24 +903,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         case Map.get(state.pending_body_chunks, request_ref) do
           nil ->
             # No pending chunks, try to send directly
-            case Mint.HTTP.stream_request_body(state.conn, request_ref, chunk) do
-              {:ok, conn} ->
-                {:keep_state, %{state | conn: conn}, [{:reply, from, :ok}]}
-
-              {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, type, size}}} ->
-                # Window exhausted - queue the caller, will reply when WINDOW_UPDATE arrives
-                Logger.debug(
-                  "[HTTP/2 Pool] Window exhausted (#{type}: #{size}), queueing body chunk"
-                )
-
-                queue = :queue.in({from, chunk}, :queue.new())
-                new_pending = Map.put(state.pending_body_chunks, request_ref, queue)
-                {:keep_state, %{state | conn: conn, pending_body_chunks: new_pending}}
-
-              {:error, conn, reason} ->
-                Logger.error("[HTTP/2 Pool] Failed to stream body chunk: #{inspect(reason)}")
-                {:keep_state, %{state | conn: conn}, [{:reply, from, {:error, reason}}]}
-            end
+            send_body_chunk_with_splitting(state, request_ref, from, chunk)
 
           queue ->
             # Already have pending chunks, must queue to maintain order
@@ -2571,11 +2557,20 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
               flush_request_body_queue(state, request_ref, rest_queue, new_actions)
             end
 
-          {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, _type, _size}}} ->
-            # Still blocked, put chunk back and stop flushing this request
-            new_queue = :queue.in_r({from, chunk}, rest_queue)
-            new_pending = Map.put(state.pending_body_chunks, request_ref, new_queue)
-            {%{state | conn: conn, pending_body_chunks: new_pending}, actions}
+          {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, type, size}}} ->
+            # Window too small for this chunk — try to split and send a partial
+            state = %{state | conn: conn}
+
+            flush_with_splitting(
+              state,
+              request_ref,
+              chunk,
+              from,
+              rest_queue,
+              actions,
+              type,
+              size
+            )
 
           {:error, conn, reason} ->
             # Other error, reply with error and continue with rest
@@ -2584,6 +2579,133 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
             state = %{state | conn: conn}
             flush_request_body_queue(state, request_ref, rest_queue, new_actions)
         end
+    end
+  end
+
+  # Handle split-and-send result during queue flushing.
+  # Extracted from flush_request_body_queue to reduce cyclomatic complexity.
+  defp flush_with_splitting(state, request_ref, chunk, from, rest_queue, actions, type, size) do
+    case split_and_send_partial(state, request_ref, chunk, type, size) do
+      {:full_sent, state} ->
+        # Window recovered — whole chunk sent, reply to caller and continue
+        new_actions = [{:reply, from, :ok} | actions]
+
+        if :queue.is_empty(rest_queue) do
+          new_pending = Map.delete(state.pending_body_chunks, request_ref)
+          {%{state | pending_body_chunks: new_pending}, new_actions}
+        else
+          flush_request_body_queue(state, request_ref, rest_queue, new_actions)
+        end
+
+      {:partial_sent, state, remaining} ->
+        # Sent what fits, queue remaining with same caller, stop flushing this request
+        new_queue = :queue.in_r({from, remaining}, rest_queue)
+        new_pending = Map.put(state.pending_body_chunks, request_ref, new_queue)
+        {%{state | pending_body_chunks: new_pending}, actions}
+
+      {:no_window, state} ->
+        # No window at all, re-queue original chunk and stop
+        new_queue = :queue.in_r({from, chunk}, rest_queue)
+        new_pending = Map.put(state.pending_body_chunks, request_ref, new_queue)
+        {%{state | pending_body_chunks: new_pending}, actions}
+
+      {:send_error, state, reason} ->
+        # Real error — reply with error to caller and continue with rest
+        new_actions = [{:reply, from, {:error, reason}} | actions]
+        flush_request_body_queue(state, request_ref, rest_queue, new_actions)
+    end
+  end
+
+  # Send a body chunk, splitting it when it exceeds the HTTP/2 flow control window.
+  # Returns a gen_statem action tuple for use in connected/3 callback handlers.
+  #
+  # When Mint rejects a chunk with {:exceeds_window_size, type, available_size}, the chunk
+  # is larger than the flow control window. Without splitting, the entire chunk gets queued
+  # and retried after WINDOW_UPDATE — but if the chunk is larger than the *initial* window
+  # (65,535 bytes), it will always exceed the window, causing a permanent deadlock.
+  #
+  # The fix: send the portion that fits within the available window, then queue the remainder.
+  defp send_body_chunk_with_splitting(state, request_ref, from, chunk) do
+    case Mint.HTTP.stream_request_body(state.conn, request_ref, chunk) do
+      {:ok, conn} ->
+        {:keep_state, %{state | conn: conn}, [{:reply, from, :ok}]}
+
+      {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, type, size}}} ->
+        state = %{state | conn: conn}
+
+        case split_and_send_partial(state, request_ref, chunk, type, size) do
+          {:full_sent, state} ->
+            # Window recovered — whole chunk sent successfully
+            {:keep_state, state, [{:reply, from, :ok}]}
+
+          {:partial_sent, state, remaining} ->
+            # Sent what fits, queue remaining — caller blocks until remaining is flushed
+            queue = :queue.in({from, remaining}, :queue.new())
+            new_pending = Map.put(state.pending_body_chunks, request_ref, queue)
+            {:keep_state, %{state | pending_body_chunks: new_pending}}
+
+          {:no_window, state} ->
+            # No window available at all — queue entire chunk
+            Logger.debug(
+              "[HTTP/2 Pool] Window exhausted (#{type}: #{size}), queueing #{byte_size(chunk)} byte body chunk"
+            )
+
+            queue = :queue.in({from, chunk}, :queue.new())
+            new_pending = Map.put(state.pending_body_chunks, request_ref, queue)
+            {:keep_state, %{state | pending_body_chunks: new_pending}}
+
+          {:send_error, state, reason} ->
+            {:keep_state, state, [{:reply, from, {:error, reason}}]}
+        end
+
+      {:error, conn, reason} ->
+        Logger.error("[HTTP/2 Pool] Failed to stream body chunk: #{inspect(reason)}")
+        {:keep_state, %{state | conn: conn}, [{:reply, from, {:error, reason}}]}
+    end
+  end
+
+  # Try to split a chunk and send the portion that fits in the available window.
+  # Uses Mint's get_window_size to determine the sendable amount, since the `size`
+  # from the error is the window size at rejection time (may be stale due to races).
+  # Returns {:full_sent, updated_state}, {:partial_sent, updated_state, remaining_binary},
+  # {:no_window, updated_state}, or {:send_error, updated_state, reason}.
+  defp split_and_send_partial(state, request_ref, chunk, _type, _error_size) do
+    # Check both stream and connection windows — take the minimum
+    conn_window = Mint.HTTP2.get_window_size(state.conn, :connection)
+
+    available =
+      try do
+        stream_window = Mint.HTTP2.get_window_size(state.conn, {:request, request_ref})
+        min(stream_window, conn_window)
+      catch
+        :error, %ArgumentError{} -> conn_window
+      end
+
+    if available > 0 do
+      sendable = min(available, byte_size(chunk))
+      <<to_send::binary-size(sendable), remaining::binary>> = chunk
+
+      case Mint.HTTP.stream_request_body(state.conn, request_ref, to_send) do
+        {:ok, conn} when remaining == <<>> ->
+          # Window recovered since the failed send — whole chunk went through
+          {:full_sent, %{state | conn: conn}}
+
+        {:ok, conn} ->
+          Logger.debug(
+            "[HTTP/2 Pool] Split oversized chunk: sent #{sendable}/#{byte_size(chunk)} bytes, #{byte_size(remaining)} remaining"
+          )
+
+          {:partial_sent, %{state | conn: conn}, remaining}
+
+        {:error, conn, reason} ->
+          Logger.error(
+            "[HTTP/2 Pool] Failed to send partial body chunk (#{sendable}/#{byte_size(chunk)} bytes): #{inspect(reason)}"
+          )
+
+          {:send_error, %{state | conn: conn}, reason}
+      end
+    else
+      {:no_window, state}
     end
   end
 

@@ -323,12 +323,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
       Logger.info("✓ Zero-length chunked body handled correctly")
     end
 
-    @tag :skip
     test "handles very large single chunk (> 64KB)", %{tenant: tenant} do
-      # SKIPPED: 100KB chunked body via raw TCP causes proxy transport error during
-      # HTTP/2 streaming. The proxy's chunked body forwarding works for bodies that fit
-      # in the initial read buffer but fails for large single chunks that exceed the
-      # HTTP/2 flow control window. Needs investigation in http_proxy_server.ex streaming path.
       large_chunk = String.duplicate("x", 100_000)
       chunks = [large_chunk]
 
