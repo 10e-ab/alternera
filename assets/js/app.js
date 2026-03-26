@@ -1333,6 +1333,7 @@ const SortableConditions = {
       delayOnTouchOnly: true,
       draggable: '.condition-row',  // Only these elements are draggable
       filter: 'input, select, button, label, .no-drag',  // Don't start drag from interactive elements
+      preventOnFilter: false,  // Allow native events (click, input) on filtered elements
       ghostClass: 'opacity-50',  // Class for the drop placeholder
       dragClass: 'opacity-75',  // Class for the item being dragged
       forceFallback: true,
