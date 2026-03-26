@@ -519,7 +519,9 @@ defmodule ReactiveProxy.StreamBuffer do
 
         # When unpausing, restart the batch timer if it was stopped
         new_state =
-          if !paused do
+          if paused do
+            new_state
+          else
             case Map.get(new_state.buffers, stream_type) do
               %{enabled: true, timer_scheduled: false} = buffer ->
                 Process.send_after(self(), {:process_batch, stream_type}, buffer.batch_interval)
@@ -529,8 +531,6 @@ defmodule ReactiveProxy.StreamBuffer do
               _ ->
                 new_state
             end
-          else
-            new_state
           end
 
         {:noreply, new_state}

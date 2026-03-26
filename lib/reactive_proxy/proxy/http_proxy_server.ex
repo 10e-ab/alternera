@@ -1976,7 +1976,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
   end
 
-  defp handle_passthrough_connect(socket, host, port, _user_id, auth_info, request_data) do
+  defp handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data) do
     # Track intentional passthrough (ignored hosts)
     tenant_id = Map.get(auth_info, :tenant_id)
     client_ip = get_client_ip(socket)
@@ -2002,7 +2002,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
       :ok ->
         # Host validation passed, proceed with connection
-        connect_to_upstream(socket, host, port, request_data, client_ip, tenant_id)
+        connect_to_upstream(
+          socket,
+          host,
+          port,
+          request_data,
+          client_ip,
+          tenant_id,
+          user_id,
+          auth_info
+        )
 
       {:error, reason} ->
         Logger.error(
@@ -2025,7 +2034,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Connect to upstream server (extracted for clarity after SSRF check)
   # Note: Initially passive for TLS handshake capture, then switched to active mode for tunnel
-  defp connect_to_upstream(socket, host, port, request_data, client_ip, tenant_id) do
+  defp connect_to_upstream(
+         socket,
+         host,
+         port,
+         request_data,
+         client_ip,
+         tenant_id,
+         user_id,
+         auth_info
+       ) do
+    connect_start = System.monotonic_time(:microsecond)
+
     case :gen_tcp.connect(
            String.to_charlist(host),
            port,
@@ -2084,6 +2104,36 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Send error response to client with details
         headers = Map.get(request_data, :headers, [])
         send_error_response(socket, 502, "Bad Gateway", headers, reason)
+
+        # Record the failed CONNECT exchange (after sending response to minimize client latency)
+        if tenant_id && should_record_exchange(request_data, tenant_id) &&
+             should_record_based_on_rate_limit(tenant_id) do
+          url = "https://#{host}:#{port}"
+          connect_duration = System.monotonic_time(:microsecond) - connect_start
+          # Normalize headers to lowercase for consistency with other exchange recordings
+          normalized_request_data = normalize_request_headers(request_data)
+
+          prepared_request =
+            HttpExchangeRecorder.broadcast_request(
+              normalized_request_data,
+              url,
+              user_id,
+              auth_info,
+              nil
+            )
+
+          error_message = "Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
+
+          HttpExchangeRecorder.record_failed_exchange_async(
+            prepared_request,
+            error_message,
+            connect_duration,
+            502,
+            "Connection failed",
+            "text/plain"
+          )
+        end
+
         :gen_tcp.close(socket)
     end
   end
@@ -2522,7 +2572,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          host,
          port,
          mock_id,
-         _request_start_time,
+         request_start_time,
          user_id,
          auth_info
        ) do
@@ -2578,7 +2628,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           {:error, reason} ->
             Logger.error("Failed to send CONNECT response for mock: #{inspect(reason)}")
-            # Don't record CONNECT failures
+            :gen_tcp.close(socket)
         end
 
       {:error, reason} ->
@@ -2587,6 +2637,37 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Send error to client with details
         headers = Map.get(request_data, :headers, [])
         send_error_response(socket, 502, "Bad Gateway", headers, reason)
+
+        # Record the failed mocked CONNECT exchange (after sending response)
+        if tenant_id && should_record_exchange(request_data, tenant_id) &&
+             should_record_based_on_rate_limit(tenant_id) do
+          url = "https://#{host}:#{port}"
+          response_time = System.monotonic_time(:microsecond) - request_start_time
+          # Normalize headers to lowercase for consistency with other exchange recordings
+          normalized_request_data = normalize_request_headers(request_data)
+
+          prepared_request =
+            HttpExchangeRecorder.broadcast_request(
+              normalized_request_data,
+              url,
+              user_id,
+              auth_info,
+              nil
+            )
+
+          error_reason = "Certificate generation failed for mocked host: #{inspect(reason)}"
+
+          HttpExchangeRecorder.record_failed_exchange_async(
+            prepared_request,
+            error_reason,
+            response_time,
+            502,
+            "Certificate generation failed",
+            "text/plain"
+          )
+        end
+
+        :gen_tcp.close(socket)
     end
   end
 
@@ -4931,7 +5012,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         handle_passthrough_success(socket, request_data, response, url, tracking_ctx, conn_stats)
 
       {:error, reason} ->
-        handle_passthrough_error(socket, request_data, reason, tracking_ctx, conn_stats)
+        handle_passthrough_error(
+          socket,
+          request_data,
+          reason,
+          tracking_ctx,
+          conn_stats,
+          auth_info
+        )
     end
   end
 
@@ -4960,7 +5048,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     handle_http_connection_loop(socket, request_data, conn_stats)
   end
 
-  defp handle_passthrough_error(socket, request_data, reason, tracking_ctx, conn_stats) do
+  defp handle_passthrough_error(socket, request_data, reason, tracking_ctx, conn_stats, auth_info) do
     # Protocol rejections are policy-driven (already logged as warnings at rejection site)
     unless reason in [:protocol_not_allowed, :bridge_not_allowed] do
       Logger.error("Failed to make passthrough request: #{inspect(reason)}")
@@ -4970,10 +5058,44 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     maybe_record_upstream_certificate_error(reason, request_data, nil)
 
     {status_code, status_text} = determine_error_status(reason)
-    {_content_type, format} = determine_error_content_type(request_data.headers)
+    {content_type, format} = determine_error_content_type(request_data.headers)
     error_body = format_error_body(status_code, status_text, reason, format)
 
     send_error_response(socket, status_code, status_text, request_data.headers, reason)
+
+    # Record the failed passthrough exchange (after sending response to minimize client latency)
+    tenant_id = tracking_ctx.tenant_id
+
+    if tenant_id && should_record_exchange(request_data, tenant_id) &&
+         should_record_based_on_rate_limit(tenant_id) do
+      user_id = Map.get(request_data, :user_id)
+      url = build_url(request_data)
+
+      response_time =
+        if tracking_ctx.request_start_time,
+          do: System.monotonic_time(:microsecond) - tracking_ctx.request_start_time,
+          else: nil
+
+      normalized_request_data = normalize_request_headers(request_data)
+
+      prepared_request =
+        HttpExchangeRecorder.broadcast_request(
+          normalized_request_data,
+          url,
+          user_id,
+          auth_info,
+          nil
+        )
+
+      HttpExchangeRecorder.record_failed_exchange_async(
+        prepared_request,
+        inspect(reason),
+        response_time,
+        status_code,
+        error_body,
+        content_type
+      )
+    end
 
     # Track inbound connection stats (passthrough error responses count too)
     conn_stats = accumulate_inbound_stats(conn_stats, request_data, %{body: error_body})
@@ -5279,6 +5401,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           request_data.headers,
           reason
         )
+
+        # Record the failed WebSocket upgrade (after sending response to minimize client latency)
+        if tenant_id && should_record_exchange(request_data, tenant_id) &&
+             should_record_based_on_rate_limit(tenant_id) do
+          upgrade_duration = System.monotonic_time(:microsecond) - upgrade_start
+          normalized_request_data = normalize_request_headers(request_data)
+
+          prepared_request =
+            HttpExchangeRecorder.broadcast_request(
+              normalized_request_data,
+              url,
+              user_id,
+              auth_info,
+              nil
+            )
+
+          error_message = "WebSocket upgrade failed: #{inspect(reason)}"
+
+          HttpExchangeRecorder.record_failed_exchange_async(
+            prepared_request,
+            error_message,
+            upgrade_duration,
+            502,
+            "WebSocket Upgrade Failed",
+            "text/plain"
+          )
+        end
     end
   end
 
@@ -5312,6 +5461,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp normalize_headers_to_map(headers) when is_list(headers), do: Map.new(headers)
   defp normalize_headers_to_map(headers), do: headers
+
+  # Normalize request headers to a lowercase-keyed map for consistent exchange recording.
+  # CONNECT and passthrough requests may have headers as a list of tuples with original case,
+  # but recorded exchanges expect a map with lowercase keys (matching HTTP/1.1 and HTTP/2 paths).
+  defp normalize_request_headers(%{headers: headers} = request_data)
+       when is_list(headers) or is_map(headers) do
+    normalized =
+      Enum.into(headers, %{}, fn {k, v} -> {String.downcase(to_string(k)), v} end)
+
+    %{request_data | headers: normalized}
+  end
+
+  defp normalize_request_headers(request_data), do: request_data
 
   defp parse_url_query_params(url) do
     case URI.parse(url) do
