@@ -209,12 +209,59 @@ defmodule ReactiveProxy.Proxy.HPAXWriterAgent do
     end)
   end
 
+  @doc """
+  Encode and write a trailing HEADERS frame (trailers) for a stream.
+
+  Trailers have no :status pseudo-header and the frame has both END_STREAM and END_HEADERS flags.
+  """
+  def encode_and_write_trailing_headers(connection_id, stream_id, trailers) do
+    case lookup(connection_id) do
+      {:ok, pid} -> do_encode_and_write_trailers(pid, stream_id, trailers)
+      :error -> {:error, :agent_not_found}
+    end
+  end
+
+  defp do_encode_and_write_trailers(pid, stream_id, trailers) do
+    {frame, socket, socket_type} =
+      Agent.get_and_update(pid, fn state ->
+        trailer_headers =
+          Enum.map(trailers, fn {k, v} ->
+            {:no_store, String.downcase(to_string(k)), to_string(v)}
+          end)
+
+        {encoded, new_hpack_state} = HPAX.encode(trailer_headers, state.hpack_state)
+        frame = build_trailing_headers_frame(stream_id, encoded)
+        new_state = %{state | hpack_state: new_hpack_state}
+        {{frame, state.socket, state.socket_type}, new_state}
+      end)
+
+    case socket_send(socket, socket_type, frame) do
+      :ok ->
+        {:ok, :written}
+
+      {:error, reason} ->
+        Logger.error(
+          "[HPAXWriterAgent] Trailing headers write failed for stream #{stream_id}: #{inspect(reason)}"
+        )
+
+        {:error, reason}
+    end
+  end
+
   # Build HEADERS frame
   # Flags: 0x04 = END_HEADERS (no END_STREAM, data follows)
   defp build_headers_frame(stream_id, encoded_headers) do
     payload = IO.iodata_to_binary(encoded_headers)
     length = byte_size(payload)
     <<length::24, @frame_type_headers::8, 0x04::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  # Build trailing HEADERS frame
+  # Flags: 0x05 = END_STREAM (0x01) | END_HEADERS (0x04)
+  defp build_trailing_headers_frame(stream_id, encoded_headers) do
+    payload = IO.iodata_to_binary(encoded_headers)
+    length = byte_size(payload)
+    <<length::24, @frame_type_headers::8, 0x05::8, 0::1, stream_id::31, payload::binary>>
   end
 
   defp socket_send(socket, :ssl, data) do

@@ -91,6 +91,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       status_code: ex["status"],
       request_headers: ex["request_headers"] || %{},
       response_headers: ex["response_headers"] || %{},
+      request_trailing_headers: ex["request_trailing_headers"] || %{},
+      response_trailing_headers: ex["response_trailing_headers"] || %{},
       request_text_body: Map.get(ex, "request_body"),
       response_text_body: Map.get(ex, "response_body"),
       request_is_truncated: ex["request_body_truncated"] || false,

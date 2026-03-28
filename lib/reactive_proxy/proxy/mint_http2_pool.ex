@@ -941,6 +941,31 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
     end
   end
 
+  # Handle streaming body EOF with trailing headers
+  def connected(:cast, {:stream_body_eof_with_trailers, request_ref, trailers}, state) do
+    case Map.get(state.requests, request_ref) do
+      nil ->
+        Logger.debug("[HTTP/2 Pool] Ignoring body EOF with trailers for unknown request")
+        :keep_state_and_data
+
+      request_state ->
+        case Mint.HTTP.stream_request_body(state.conn, request_ref, {:eof, trailers}) do
+          {:ok, conn} ->
+            Logger.debug("[HTTP/2 Pool] Body streaming with trailers complete for request")
+            updated_request_state = Map.put(request_state, :body_eof_sent, true)
+            updated_requests = Map.put(state.requests, request_ref, updated_request_state)
+            {:keep_state, %{state | conn: conn, requests: updated_requests}}
+
+          {:error, conn, reason} ->
+            Logger.error(
+              "[HTTP/2 Pool] Failed to send body EOF with trailers: #{inspect(reason)}"
+            )
+
+            {:keep_state, %{state | conn: conn}}
+        end
+    end
+  end
+
   # Handle streaming body error
   def connected(:cast, {:stream_body_error, request_ref, reason}, state) do
     case Map.get(state.requests, request_ref) do
@@ -2494,6 +2519,10 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         # Signal end of body (can use cast since EOF is lightweight)
         :gen_statem.cast(pool, {:stream_body_eof, request_ref})
 
+      {:eof, trailers} ->
+        # Signal end of body with trailing headers
+        :gen_statem.cast(pool, {:stream_body_eof_with_trailers, request_ref, trailers})
+
       {:error, reason} ->
         # Signal error
         Logger.error("[HTTP/2 Pool] Body stream error: #{inspect(reason)}")
@@ -2887,14 +2916,28 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
 
   defp handle_single_response({:headers, ref, headers}, state) do
     update_request(state, ref, fn request_state ->
-      if request_state.callback, do: request_state.callback.({:headers, headers})
-      existing_headers = Map.get(request_state.meta, :headers, [])
+      body_started = Map.get(request_state.meta, :body_started, false)
 
-      %{
-        request_state
-        | meta: Map.put(request_state.meta, :headers, existing_headers ++ headers),
-          responses: request_state.responses ++ [{:headers, headers}]
-      }
+      if body_started do
+        # Second headers event after data — these are trailers
+        if request_state.callback, do: request_state.callback.({:trailers, headers})
+        existing_trailers = Map.get(request_state.meta, :trailers, [])
+
+        %{
+          request_state
+          | meta: Map.put(request_state.meta, :trailers, existing_trailers ++ headers),
+            responses: request_state.responses ++ [{:trailers, headers}]
+        }
+      else
+        if request_state.callback, do: request_state.callback.({:headers, headers})
+        existing_headers = Map.get(request_state.meta, :headers, [])
+
+        %{
+          request_state
+          | meta: Map.put(request_state.meta, :headers, existing_headers ++ headers),
+            responses: request_state.responses ++ [{:headers, headers}]
+        }
+      end
     end)
   end
 
@@ -2933,13 +2976,16 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       chunk_size
     )
 
+    meta = Map.put(request_state.meta, :body_started, true)
+
     if request_state.callback do
-      %{request_state | bytes_received: request_state.bytes_received + chunk_size}
+      %{request_state | bytes_received: request_state.bytes_received + chunk_size, meta: meta}
     else
       %{
         request_state
         | responses: request_state.responses ++ [{:data, data}],
-          bytes_received: request_state.bytes_received + chunk_size
+          bytes_received: request_state.bytes_received + chunk_size,
+          meta: meta
       }
     end
   end
@@ -3626,6 +3672,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
           status: Map.get(meta, :status, 200),
           headers: headers_map,
           body: body,
+          trailers: Map.get(meta, :trailers, []),
           private: %{
             protocol_version: protocol,
             mint_detected: true,
@@ -3658,6 +3705,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
       headers: headers_map,
       # Empty body for streaming - body was sent via callback
       body: "",
+      trailers: Map.get(meta, :trailers, []),
       private: %{
         protocol_version: protocol,
         mint_detected: true,

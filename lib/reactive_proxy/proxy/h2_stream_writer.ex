@@ -72,6 +72,7 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     collector: nil,
     bytes_sent: 0,
     write_error: nil,
+    trailers: [],
     prepared_request: nil,
     request_start_time: nil,
     backpressure_sent: false,
@@ -214,6 +215,9 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
       {:upstream, {:headers, headers}} ->
         state = handle_headers(state, headers)
         loop(state)
+
+      {:upstream, {:trailers, trailers}} ->
+        loop(%{state | trailers: state.trailers ++ trailers})
 
       {:upstream, {:recording_info, prepared_request, request_start_time}} ->
         loop(%{
@@ -435,17 +439,23 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
   defp handle_done(state, upstream_result) do
     done_start = System.monotonic_time(:microsecond)
 
-    # Flush any remaining buffered data with END_STREAM flag on the last frame.
-    # Returns {state, :flushed | :empty} so we know if END_STREAM was already sent.
+    # If trailers are present, flush data WITHOUT END_STREAM, then send trailing HEADERS.
+    # Otherwise flush WITH END_STREAM as usual.
     #
     # IMPORTANT: Flush BEFORE notifying the parent. If we notify first, the
     # handler removes this writer from active_writers. Any WINDOW_UPDATEs
     # arriving during the flush would be silently dropped, causing a 10s
     # flow control timeout for payloads > 64KB.
-    {state, flush_result} = flush_write_buffer(state, end_stream: true)
+    has_trailers = state.trailers != [] and state.headers_written
+
+    {state, flush_result} = flush_write_buffer(state, end_stream: not has_trailers)
 
     state =
-      finalize_stream(state, flush_result, upstream_result)
+      if has_trailers do
+        write_trailing_headers(state, upstream_result)
+      else
+        finalize_stream(state, flush_result, upstream_result)
+      end
 
     # Notify parent AFTER all data (including END_STREAM) has been written.
     # This ordering (flush → notify) prevents WINDOW_UPDATE drops that cause
@@ -555,6 +565,43 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
     end
   end
 
+  # Write trailing HEADERS frame with END_STREAM after all DATA frames.
+  # Called from handle_done when upstream sent trailers.
+  # If the upstream result is an error, fall back to finalize_stream error handling
+  # (RST_STREAM) rather than writing trailing headers for a failed response.
+  defp write_trailing_headers(state, {:error, _} = upstream_result) do
+    finalize_stream(state, :empty, upstream_result)
+  end
+
+  defp write_trailing_headers(state, _upstream_result) do
+    case HPAXWriterAgent.encode_and_write_trailing_headers(
+           state.connection_id,
+           state.stream_id,
+           state.trailers
+         ) do
+      {:ok, :written} ->
+        state
+
+      {:error, :agent_not_found} ->
+        Logger.debug(
+          "[H2StreamWriter] Trailing headers skipped - connection closed for #{state.connection_id}:#{state.stream_id}"
+        )
+
+        %{state | write_error: :connection_closed}
+
+      {:error, reason} ->
+        Logger.error(
+          "[H2StreamWriter] Trailing headers write failed for stream #{state.stream_id}: #{inspect(reason)}" <>
+            " — sending RST_STREAM (DATA frames already flushed without END_STREAM)"
+        )
+
+        # DATA frames were already sent without END_STREAM; send RST_STREAM so
+        # the client doesn't hang waiting for stream termination.
+        write_rst_stream(state, 0x02)
+        %{state | write_error: reason}
+    end
+  end
+
   # Write a full response (for HTTP/1.1 fallback where streaming callback wasn't used)
   defp write_full_response(state, response) do
     headers = response_headers_to_list(response.headers)
@@ -568,13 +615,36 @@ defmodule ReactiveProxy.Proxy.H2StreamWriter do
         {state, collector, bytes_sent, write_error} =
           write_response_body(state, collector, response.body)
 
-        finalize_response_stream(state, write_error)
+        response_trailers = response.trailers || []
+
+        write_error =
+          if write_error == nil and response_trailers != [] do
+            # Send trailing HEADERS with END_STREAM instead of a bare END_STREAM frame
+            case HPAXWriterAgent.encode_and_write_trailing_headers(
+                   state.connection_id,
+                   state.stream_id,
+                   response_trailers
+                 ) do
+              {:ok, :written} ->
+                nil
+
+              {:error, reason} ->
+                # Trailing HEADERS write failed — send RST_STREAM so the client
+                # receives a clean error instead of the stream silently hanging open.
+                finalize_response_stream(state, reason)
+                reason
+            end
+          else
+            finalize_response_stream(state, write_error)
+            write_error
+          end
 
         %{
           state
           | status: status,
             headers: headers,
             headers_written: true,
+            trailers: response_trailers,
             collector: collector,
             bytes_sent: bytes_sent,
             write_error: write_error

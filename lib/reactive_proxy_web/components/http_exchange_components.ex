@@ -688,6 +688,27 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <.details_kv_list
             :if={
+              Map.has_key?(@request, :trailing_headers) &&
+                @request.trailing_headers &&
+                map_size(@request.trailing_headers) > 0
+            }
+            items={
+              mask_sensitive_data_with_list(
+                @request.trailing_headers,
+                @masking_enabled,
+                @mask_headers,
+                :headers
+              )
+            }
+            id={"request-trailing-headers-#{@request.id}"}
+            label="Trailing Headers"
+            show_filter_buttons={false}
+            format_for_copy={&format_headers_for_copy/1}
+            value_class_fn={&masked_value_class/1}
+          />
+
+          <.details_kv_list
+            :if={
               Map.has_key?(@request, :query_params) &&
                 not match?(%Ash.NotLoaded{}, @request.query_params) &&
                 @request.query_params &&
@@ -804,6 +825,28 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               }
               id={"response-headers-#{@response.id || @request.id}"}
               label="Headers"
+              show_filter_buttons={false}
+              format_for_copy={&format_headers_for_copy/1}
+              value_class_fn={&masked_value_class/1}
+            />
+
+            <.details_kv_list
+              :if={
+                @response &&
+                  Map.has_key?(@response, :trailing_headers) &&
+                  @response.trailing_headers &&
+                  map_size(@response.trailing_headers) > 0
+              }
+              items={
+                mask_sensitive_data_with_list(
+                  @response.trailing_headers,
+                  @masking_enabled,
+                  @mask_headers,
+                  :headers
+                )
+              }
+              id={"response-trailing-headers-#{@response.id || @request.id}"}
+              label="Trailing Headers"
               show_filter_buttons={false}
               format_for_copy={&format_headers_for_copy/1}
               value_class_fn={&masked_value_class/1}
@@ -1150,6 +1193,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       client_ip: ex.client_ip,
       user_agent: ex.user_agent,
       headers: ex.request_headers || %{},
+      trailing_headers: Map.get(ex, :request_trailing_headers) || %{},
       query_params: ex.query_params || %{},
       body_size: ex.request_body_size || 0,
       storage_type: ex.request_storage_type,
@@ -1170,6 +1214,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       proxy_overhead_us: Map.get(ex, :proxy_overhead_us),
       responded_at: ex.responded_at,
       headers: ex.response_headers || %{},
+      trailing_headers: Map.get(ex, :response_trailing_headers) || %{},
       body_size: ex.response_body_size || 0,
       storage_type: ex.response_storage_type,
       is_truncated: ex.response_is_truncated || false,
@@ -1186,6 +1231,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       client_ip: Map.get(ex, :client_ip),
       user_agent: Map.get(ex, :user_agent),
       headers: Map.get(ex, :request_headers, %{}),
+      trailing_headers: Map.get(ex, :request_trailing_headers, %{}),
       query_params: Map.get(ex, :query_params, %{}),
       body_size: Map.get(ex, :request_body_size, 0),
       storage_type: Map.get(ex, :request_storage_type),
@@ -1205,6 +1251,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         proxy_overhead_us: Map.get(ex, :proxy_overhead_us),
         responded_at: Map.get(ex, :responded_at),
         headers: Map.get(ex, :response_headers, %{}),
+        trailing_headers: Map.get(ex, :response_trailing_headers, %{}),
         body_size: Map.get(ex, :response_body_size, 0),
         storage_type: Map.get(ex, :response_storage_type),
         is_truncated: Map.get(ex, :response_is_truncated, false),

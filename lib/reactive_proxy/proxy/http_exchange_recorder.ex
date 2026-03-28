@@ -148,7 +148,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Original body size (for streaming uploads where body is a placeholder)
       original_body_size: original_body_size,
       # Connection tracking - passed explicitly via auth_info
-      inbound_connection_id: Map.get(auth_info, :inbound_connection_id)
+      inbound_connection_id: Map.get(auth_info, :inbound_connection_id),
+      # Request trailing headers (HTTP chunked or HTTP/2 trailing HEADERS)
+      request_trailing_headers: Map.get(request_data, :request_trailers, [])
     }
   end
 
@@ -883,7 +885,18 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Connection tracking (captured eagerly in broadcast_request)
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
       # Performance tracking (computed per-request at call site)
-      proxy_overhead_us: Map.get(prepared_request, :proxy_overhead_us)
+      proxy_overhead_us: Map.get(prepared_request, :proxy_overhead_us),
+      # Trailing headers (redacted like regular headers)
+      request_trailing_headers:
+        DataRedactor.redact_headers(
+          trailers_to_map(Map.get(prepared_request, :request_trailing_headers, [])),
+          tenant_id
+        ),
+      response_trailing_headers:
+        DataRedactor.redact_headers(
+          trailers_to_map(Map.get(response, :trailers, [])),
+          tenant_id
+        )
     }
     |> Map.merge(protocol_info)
     |> Map.merge(convert_request_storage(request_storage))
@@ -1013,6 +1026,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp normalize_response_headers(headers), do: headers
+
+  # Convert a list of {key, value} trailer tuples to a map.
+  # Duplicate keys are joined with ", " to match header map convention.
+  # Made public for testing; not part of the public API.
+  @doc false
+  def trailers_to_map([]), do: %{}
+
+  def trailers_to_map(trailers) when is_list(trailers) do
+    Enum.reduce(trailers, %{}, fn {k, v}, acc ->
+      key = String.downcase(to_string(k))
+      Map.update(acc, key, to_string(v), fn existing -> "#{existing}, #{v}" end)
+    end)
+  end
+
+  def trailers_to_map(_), do: %{}
 
   defp format_error_body(error_reason) do
     formatted_reason = format_error_reason(error_reason)

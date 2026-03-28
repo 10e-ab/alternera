@@ -206,7 +206,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       # Total bytes received on this stream (for metrics)
       total_received: 0,
       # Tenant ID at time of budget claim (nil if pre-auth h2c stream)
-      budget_tenant_id: nil
+      budget_tenant_id: nil,
+      # Request trailers (trailing HEADERS frame after DATA frames)
+      request_trailers: []
     ]
   end
 
@@ -1780,6 +1782,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Implementation of HEADERS frame handling after limit check
   defp handle_headers_frame_impl(stream_id, payload, flags, state) do
+    # Check for trailing HEADERS on an existing open stream before HPACK decode.
+    # HPACK must still be decoded in order to keep the dynamic table consistent.
+    existing_stream = Map.get(state.streams, stream_id)
     fragment = extract_header_fragment(flags, payload)
 
     Logger.debug(
@@ -1805,89 +1810,146 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
         Logger.debug("[HTTP/2] Decoded headers: #{inspect(headers)}")
 
-        # Parse pseudo-headers and regular headers
-        {pseudo_headers, regular_headers} = parse_http2_headers(headers)
+        # If this HEADERS frame arrives on an existing open stream, it is a
+        # trailing HEADERS frame (request trailers). RFC 7540 §8.1: a sender
+        # may send trailing headers after DATA frames with END_STREAM set.
+        if existing_stream != nil do
+          handle_request_trailer_headers(
+            stream_id,
+            headers,
+            flags,
+            state,
+            new_recv_hpack_state,
+            existing_stream
+          )
+        else
+          # Parse pseudo-headers and regular headers
+          {pseudo_headers, regular_headers} = parse_http2_headers(headers)
 
-        # Extract pseudo-headers
-        method = Map.get(pseudo_headers, ":method")
-        path = Map.get(pseudo_headers, ":path")
-        raw_authority = Map.get(pseudo_headers, ":authority")
-        scheme = Map.get(pseudo_headers, ":scheme")
+          # Extract pseudo-headers
+          method = Map.get(pseudo_headers, ":method")
+          path = Map.get(pseudo_headers, ":path")
+          raw_authority = Map.get(pseudo_headers, ":authority")
+          scheme = Map.get(pseudo_headers, ":scheme")
 
-        # For h2c forward proxy: if :authority points to the proxy itself,
-        # check the Host header for the actual target
-        authority = resolve_forward_proxy_authority(raw_authority, regular_headers, state)
+          # For h2c forward proxy: if :authority points to the proxy itself,
+          # check the Host header for the actual target
+          authority = resolve_forward_proxy_authority(raw_authority, regular_headers, state)
 
-        # Check if END_STREAM flag is set (0x01)
-        end_stream = (flags &&& 0x01) == 0x01
+          # Check if END_STREAM flag is set (0x01)
+          end_stream = (flags &&& 0x01) == 0x01
 
-        # Extract content-type from headers for collector
-        content_type =
-          regular_headers
-          |> Enum.find(fn {key, _value} -> String.downcase(key) == "content-type" end)
-          |> case do
-            {_key, value} -> value
-            nil -> "application/octet-stream"
-          end
+          # Extract content-type from headers for collector
+          content_type =
+            regular_headers
+            |> Enum.find(fn {key, _value} -> String.downcase(key) == "content-type" end)
+            |> case do
+              {_key, value} -> value
+              nil -> "application/octet-stream"
+            end
 
-        # Start StreamingBodyCollector for request body capture (only when body expected)
-        # For GET/HEAD/DELETE (end_stream=true), skip collector setup entirely.
-        request_collector =
-          if end_stream do
-            nil
-          else
-            record_id = Uniq.UUID.uuid7()
+          # Start StreamingBodyCollector for request body capture (only when body expected)
+          # For GET/HEAD/DELETE (end_stream=true), skip collector setup entirely.
+          request_collector =
+            if end_stream do
+              nil
+            else
+              record_id = Uniq.UUID.uuid7()
 
-            collector_opts = [
-              content_type: content_type,
-              tenant_id: "unknown",
-              request_host: authority
-            ]
+              collector_opts = [
+                content_type: content_type,
+                tenant_id: "unknown",
+                request_host: authority
+              ]
 
-            ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
-          end
+              ReactiveProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
+            end
 
-        # Create or update stream
-        # Capture process_start_time early for request_complete metric
-        process_start_time = System.monotonic_time(:microsecond)
+          # Create or update stream
+          # Capture process_start_time early for request_complete metric
+          process_start_time = System.monotonic_time(:microsecond)
 
-        stream = %Stream{
-          id: stream_id,
-          state: if(end_stream, do: :half_closed_remote, else: :open),
-          method: method,
-          path: path,
-          authority: authority,
-          scheme: scheme,
-          headers: regular_headers,
-          request_collector: request_collector,
-          process_start_time: process_start_time
-        }
+          stream = %Stream{
+            id: stream_id,
+            state: if(end_stream, do: :half_closed_remote, else: :open),
+            method: method,
+            path: path,
+            authority: authority,
+            scheme: scheme,
+            headers: regular_headers,
+            request_collector: request_collector,
+            process_start_time: process_start_time
+          }
 
-        new_state = %{
-          state
-          | streams: Map.put(state.streams, stream_id, stream),
-            recv_hpack_state: new_recv_hpack_state
-        }
+          new_state = %{
+            state
+            | streams: Map.put(state.streams, stream_id, stream),
+              recv_hpack_state: new_recv_hpack_state
+          }
 
-        Logger.debug(
-          "[HTTP/2] Stream #{stream_id}: #{method} #{scheme}://#{authority}#{path} (end_stream: #{end_stream})"
-        )
+          Logger.debug(
+            "[HTTP/2] Stream #{stream_id}: #{method} #{scheme}://#{authority}#{path} (end_stream: #{end_stream})"
+          )
 
-        # If we have a complete request (END_STREAM), process it
-        final_state =
-          if end_stream do
-            # Process HTTP/2 request asynchronously through existing proxy logic
-            process_http2_request_async(new_state, stream)
-          else
-            # More DATA frames expected, keep the stream open
-            new_state
-          end
+          # If we have a complete request (END_STREAM), process it
+          final_state =
+            if end_stream do
+              # Process HTTP/2 request asynchronously through existing proxy logic
+              process_http2_request_async(new_state, stream)
+            else
+              # More DATA frames expected, keep the stream open
+              new_state
+            end
 
-        {:continue, final_state}
+          {:continue, final_state}
+        end
 
       {:error, reason} ->
         Logger.error("[HTTP/2] HPACK decode error: #{inspect(reason)}")
         {:error, @compression_error, "HPACK decompression failed"}
+    end
+  end
+
+  # Handle a trailing HEADERS frame on an existing open stream (request trailers).
+  # RFC 7540 §8.1: a client may send HEADERS with END_STREAM after DATA frames
+  # to send trailing headers (e.g. gRPC status, checksums).
+  defp handle_request_trailer_headers(
+         stream_id,
+         headers,
+         flags,
+         state,
+         new_recv_hpack_state,
+         existing_stream
+       ) do
+    Logger.debug("[HTTP/2] Stream #{stream_id}: received request trailers #{inspect(headers)}")
+
+    # RFC 7540 §8.1: trailing HEADERS MUST have END_STREAM set (bit 0x01).
+    # A HEADERS frame without END_STREAM on an existing open stream is a PROTOCOL_ERROR;
+    # ignore the frame and advance only the HPACK state.
+    if (flags &&& 0x01) == 0x01 do
+      # Filter out any pseudo-headers (should not appear in trailers per RFC)
+      {_pseudo, trailer_headers} = parse_http2_headers(headers)
+
+      updated_stream = %{
+        existing_stream
+        | request_trailers: existing_stream.request_trailers ++ trailer_headers,
+          state: :half_closed_remote
+      }
+
+      new_state = %{
+        state
+        | streams: Map.put(state.streams, stream_id, updated_stream),
+          recv_hpack_state: new_recv_hpack_state
+      }
+
+      final_state = process_http2_request_async(new_state, updated_stream)
+      {:continue, final_state}
+    else
+      Logger.warning(
+        "[HTTP/2] Stream #{stream_id}: trailing HEADERS received without END_STREAM flag — PROTOCOL_ERROR, ignoring frame"
+      )
+
+      {:continue, %{state | recv_hpack_state: new_recv_hpack_state}}
     end
   end
 
@@ -4178,6 +4240,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       uri: uri_path,
       headers: headers_with_host,
       body: request_body_binary,
+      request_trailers: stream.request_trailers,
       client_ip: client_ip,
       client_protocol: "HTTP/2"
     }

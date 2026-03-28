@@ -6,12 +6,13 @@ defmodule ReactiveProxy.Proxy.Response do
   from the proxy hot path.
   """
 
-  defstruct [:status, :headers, :body, :private]
+  defstruct [:status, :headers, :body, :trailers, :private]
 
   @type t :: %__MODULE__{
           status: non_neg_integer() | nil,
           headers: %{String.t() => [String.t()]},
           body: binary() | nil,
+          trailers: [{String.t(), String.t()}] | nil,
           private: map()
         }
 

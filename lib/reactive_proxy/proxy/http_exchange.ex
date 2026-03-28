@@ -138,7 +138,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :inbound_connection_id,
         :outbound_connection_id,
         # Performance tracking
-        :proxy_overhead_us
+        :proxy_overhead_us,
+        # Trailing headers
+        :request_trailing_headers,
+        :response_trailing_headers
       ]
     end
 
@@ -858,6 +861,17 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :outbound_connection_id, :uuid do
       allow_nil? true
       description "The outbound upstream connection this exchange was sent over"
+    end
+
+    # Trailing headers (trailers sent after the body)
+    attribute :request_trailing_headers, :map do
+      description "HTTP request trailing headers (sent after the body) as key-value pairs"
+      default %{}
+    end
+
+    attribute :response_trailing_headers, :map do
+      description "HTTP response trailing headers (sent after the body) as key-value pairs"
+      default %{}
     end
 
     create_timestamp :created_at, public?: true

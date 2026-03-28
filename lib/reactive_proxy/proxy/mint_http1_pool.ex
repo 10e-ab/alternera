@@ -801,6 +801,10 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
         # End of stream
         Mint.HTTP1.stream_request_body(mint, request_ref, :eof)
 
+      {:eof, trailers} ->
+        # End of stream with trailing headers
+        Mint.HTTP1.stream_request_body(mint, request_ref, {:eof, trailers})
+
       {:error, reason} ->
         Logger.error("Stream function returned error: #{inspect(reason)}")
         {:error, mint, reason}
@@ -869,7 +873,15 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   # Calls callback for each chunk instead of buffering
   defp receive_streaming_responses(mint, ref, timeout, callback) do
     deadline = System.monotonic_time(:millisecond) + timeout
-    initial_state = %{status: nil, headers: [], bytes_received: 0}
+
+    initial_state = %{
+      status: nil,
+      headers: [],
+      bytes_received: 0,
+      trailers: [],
+      body_started: false
+    }
+
     receive_streaming_loop(mint, ref, deadline, callback, initial_state)
   end
 
@@ -926,14 +938,19 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
     do: {acc, cont}
 
   defp process_single_streaming_response({:headers, _ref, headers}, acc, cont, callback) do
-    new_state = %{acc | headers: acc.headers ++ headers}
-    callback.({:headers, headers})
-    {new_state, cont}
+    if acc.body_started do
+      # Second headers event after data — these are trailers
+      callback.({:trailers, headers})
+      {%{acc | trailers: acc.trailers ++ headers}, cont}
+    else
+      callback.({:headers, headers})
+      {%{acc | headers: acc.headers ++ headers}, cont}
+    end
   end
 
   defp process_single_streaming_response({:data, _ref, data}, acc, cont, callback) do
     callback.({:data, data})
-    {%{acc | bytes_received: acc.bytes_received + byte_size(data)}, cont}
+    {%{acc | bytes_received: acc.bytes_received + byte_size(data), body_started: true}, cont}
   end
 
   defp process_single_streaming_response({:done, _ref}, acc, _cont, _callback), do: {acc, false}
@@ -950,7 +967,8 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       status: state.status,
       headers: state.headers,
       body: "",
-      bytes_received: state.bytes_received
+      bytes_received: state.bytes_received,
+      trailers: state.trailers
     }
 
     {:ok, mint, response_summary}
@@ -959,28 +977,37 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
   defp process_responses(responses) do
     # Use iodata list for O(n) performance instead of O(n²) binary concatenation
     result =
-      Enum.reduce(responses, %{status: nil, headers: [], body: []}, fn
-        {:status, _ref, status}, acc when status >= 101 ->
-          # Record final status codes (101+), skip 100 Continue
-          %{acc | status: status}
+      Enum.reduce(
+        responses,
+        %{status: nil, headers: [], body: [], trailers: [], body_started: false},
+        fn
+          {:status, _ref, status}, acc when status >= 101 ->
+            # Record final status codes (101+), skip 100 Continue
+            %{acc | status: status}
 
-        {:status, _ref, _status}, acc ->
-          # Skip 100 Continue
-          acc
+          {:status, _ref, _status}, acc ->
+            # Skip 100 Continue
+            acc
 
-        {:headers, _ref, headers}, acc ->
-          %{acc | headers: acc.headers ++ headers}
+          {:headers, _ref, headers}, acc ->
+            if acc.body_started do
+              # Second headers event after data — these are trailers
+              %{acc | trailers: acc.trailers ++ headers}
+            else
+              %{acc | headers: acc.headers ++ headers}
+            end
 
-        {:data, _ref, data}, acc ->
-          # Accumulate as iodata list for O(n) performance
-          %{acc | body: [acc.body, data]}
+          {:data, _ref, data}, acc ->
+            # Accumulate as iodata list for O(n) performance
+            %{acc | body: [acc.body, data], body_started: true}
 
-        {:done, _ref}, acc ->
-          acc
+          {:done, _ref}, acc ->
+            acc
 
-        _, acc ->
-          acc
-      end)
+          _, acc ->
+            acc
+        end
+      )
 
     # Convert iodata to binary at the end (single operation)
     %{result | body: IO.iodata_to_binary(result.body)}
@@ -1008,6 +1035,7 @@ defmodule ReactiveProxy.Proxy.MintHttp1Pool do
       status: response.status,
       headers: headers_map,
       body: response.body,
+      trailers: Map.get(response, :trailers, []),
       private: %{
         protocol_version: protocol,
         mint_detected: true,

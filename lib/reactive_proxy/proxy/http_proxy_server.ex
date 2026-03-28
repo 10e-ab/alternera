@@ -1261,9 +1261,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         case Integer.parse(size_str, 16) do
           {0, _} ->
-            # Zero chunk terminates the body. Trailing CRLF and any trailer headers
-            # in `rest` are discarded — trailer forwarding is not yet implemented.
-            :eof
+            # Zero chunk terminates the body. Parse any trailer headers in `rest`.
+            trailers = parse_trailers_from_buffer(rest)
+            if trailers == [], do: :eof, else: {:eof, trailers}
 
           {size, _} when size > 0 ->
             if byte_size(rest) >= size + 2 do
@@ -1292,6 +1292,55 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     bin
     |> :binary.replace(<<" ">>, <<>>, [:global])
     |> :binary.replace(<<"\t">>, <<>>, [:global])
+  end
+
+  # Parse trailer headers from the remaining buffer after the zero chunk.
+  # Format: name: value\r\n ... \r\n
+  defp parse_trailers_from_buffer(rest) do
+    rest
+    |> :binary.split("\r\n", [:global])
+    |> Enum.take_while(fn line -> line != "" end)
+    |> Enum.flat_map(fn line ->
+      case :binary.split(line, ":") do
+        [name, value] ->
+          [{String.downcase(String.trim(name)), String.trim(value)}]
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  # Read trailer headers from the socket after the zero chunk terminator.
+  # Returns a (possibly empty) list of {name, value} tuples.
+  defp read_chunked_trailers(socket, is_ssl) do
+    set_packet_mode(socket, :line, is_ssl)
+    do_read_chunked_trailers(socket, is_ssl, [])
+  end
+
+  defp do_read_chunked_trailers(socket, is_ssl, acc) do
+    case socket_recv(socket, 0, 1000, is_ssl) do
+      {:ok, line} ->
+        # String.trim strips whitespace AND \r\n (which :line mode includes)
+        trimmed = String.trim(line)
+
+        if trimmed == "" do
+          Enum.reverse(acc)
+        else
+          case :binary.split(trimmed, ":") do
+            [name, value] ->
+              trailer = {String.downcase(String.trim(name)), String.trim(value)}
+              do_read_chunked_trailers(socket, is_ssl, [trailer | acc])
+
+            _ ->
+              do_read_chunked_trailers(socket, is_ssl, acc)
+          end
+        end
+
+      {:error, reason} ->
+        Logger.warning("[HttpProxyServer] Failed to read chunked trailers: #{inspect(reason)}")
+        Enum.reverse(acc)
+    end
   end
 
   # Handle partial buffer: read more from socket and continue parsing
@@ -1338,9 +1387,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           case Integer.parse(size_str, 16) do
             {0, _} ->
-              # Last chunk (size 0), read trailing CRLF and signal EOF
-              socket_recv(socket, 2, 1000, is_ssl)
-              :eof
+              # Last chunk (size 0). Read trailer headers (lines until blank line).
+              trailers = read_chunked_trailers(socket, is_ssl)
+              if trailers == [], do: :eof, else: {:eof, trailers}
 
             {size, _} when size > 0 ->
               # Read chunk data
@@ -1473,9 +1522,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case Integer.parse(size_str, 16) do
       {0, _} ->
-        socket_recv(socket, 2, 1000, is_ssl)
+        trailers = read_chunked_trailers(socket, is_ssl)
         finalize_and_store(collector, result_pid)
-        :eof
+        if trailers == [], do: :eof, else: {:eof, trailers}
 
       {size, _} when size > 0 ->
         read_and_tee_chunk(socket, size, collector, result_pid, is_ssl, read_timeout_ms)
@@ -6347,6 +6396,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     body = prepare_request_body(request_data.body)
     method = String.downcase(request_data.method)
 
+    # If the request has trailers, wrap the body in a stream function so the
+    # upstream pool can send {:eof, trailers} after the body data.
+    request_trailers = Map.get(request_data, :request_trailers, [])
+
+    body =
+      if request_trailers != [] do
+        wrap_body_with_trailers(body, request_trailers)
+      else
+        body
+      end
+
     request_opts = build_upstream_request_opts(request_data, tenant_id)
 
     {request_opts, streaming_state} =
@@ -6354,6 +6414,32 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     execute_upstream_request(method, url, headers, body, request_opts, streaming_state)
   end
+
+  # Wrap a binary body (or existing stream fn) so that it terminates with
+  # {:eof, trailers} instead of plain :eof, enabling trailer forwarding upstream.
+  defp wrap_body_with_trailers(body, trailers) when is_binary(body) do
+    fn ->
+      if body == "" do
+        {:eof, trailers}
+      else
+        {:ok, body, fn -> {:eof, trailers} end}
+      end
+    end
+  end
+
+  defp wrap_body_with_trailers(stream_fn, trailers) when is_function(stream_fn, 0) do
+    fn -> wrap_stream_fn_result(stream_fn.(), trailers) end
+  end
+
+  defp wrap_body_with_trailers(body, _trailers), do: body
+
+  defp wrap_stream_fn_result({:ok, chunk, next_fn}, trailers) do
+    {:ok, chunk, fn -> wrap_stream_fn_result(next_fn.(), trailers) end}
+  end
+
+  defp wrap_stream_fn_result(:eof, trailers), do: {:eof, trailers}
+  defp wrap_stream_fn_result({:eof, existing}, trailers), do: {:eof, existing ++ trailers}
+  defp wrap_stream_fn_result({:error, _} = err, _trailers), do: err
 
   defp prepare_upstream_headers(headers, body, is_streaming) do
     # Headers can be either a map (HTTP/1) or list of tuples (HTTP/2)
@@ -6615,30 +6701,42 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # HTTP/1.1 INLINE MODE - write directly to client socket
             handle_inline_data(streaming_request_id, client_socket, socket_type, chunk)
           else
-            # HTTP/2 mode - check streaming flag
-            streaming_enabled = :atomics.get(streaming_atomics, 1) == 1
-
-            if streaming_enabled do
-              # Async write path - send chunk to dedicated writer task
-              # This is NON-BLOCKING, allowing the callback to return immediately
-              # The writer task handles the blocking ssl.send in its own process
-
-              # 1. Send recording message (non-blocking)
-              send(target_pid, {:streaming_chunk, streaming_request_id, chunk})
-
-              # 2. Send chunk to writer task (non-blocking)
-              # The writer task does the blocking ssl.send, isolating slow clients
-              StreamWriter.write_chunk(streaming_request_id, chunk)
-
-              :ok
-            else
-              # Buffering mode - use existing message passing
-              send(target_pid, {:streaming_response, streaming_request_id, {:data, chunk}})
-              :ok
-            end
+            dispatch_h2_data_chunk(
+              target_pid,
+              streaming_request_id,
+              streaming_atomics,
+              chunk
+            )
           end
+
+        {:trailers, trailers} ->
+          dispatch_trailers(inline_mode, streaming_request_id, target_pid, trailers)
       end
     end
+  end
+
+  defp dispatch_trailers(true, streaming_request_id, _target_pid, trailers) do
+    existing = Process.get({:inline_trailers, streaming_request_id}, [])
+    Process.put({:inline_trailers, streaming_request_id}, existing ++ trailers)
+    :ok
+  end
+
+  defp dispatch_trailers(false, streaming_request_id, target_pid, trailers) do
+    send(target_pid, {:streaming_response, streaming_request_id, {:trailers, trailers}})
+    :ok
+  end
+
+  defp dispatch_h2_data_chunk(target_pid, streaming_request_id, streaming_atomics, chunk) do
+    alias ReactiveProxy.Proxy.StreamWriter
+
+    if :atomics.get(streaming_atomics, 1) == 1 do
+      send(target_pid, {:streaming_chunk, streaming_request_id, chunk})
+      StreamWriter.write_chunk(streaming_request_id, chunk)
+    else
+      send(target_pid, {:streaming_response, streaming_request_id, {:data, chunk}})
+    end
+
+    :ok
   end
 
   # Handle headers in HTTP/1.1 inline mode
@@ -6902,7 +7000,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       chunks_count: 0,
       error: nil,
       pool_info: nil,
-      pool_pid: pool_pid
+      pool_pid: pool_pid,
+      trailers: []
     }
 
     result = do_realtime_streaming_loop(loop_state, timeout)
@@ -6969,6 +7068,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         else
           do_realtime_streaming_loop(new_loop_state, timeout)
         end
+
+      {:streaming_response, ^current_request_id, {:trailers, trailers}} ->
+        new_loop_state = %{loop_state | trailers: loop_state.trailers ++ trailers}
+        do_realtime_streaming_loop(new_loop_state, timeout)
 
       {:streaming_pool_info, ^current_request_id, pool_pid, ref} ->
         # Store pool info so handle_forwarded_chunk can send :data_sent confirmations,
@@ -7210,9 +7313,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     case result do
       {:ok, response} ->
-        # Send terminator if we were streaming
+        # Send terminator if we were streaming, including any trailers
         if loop_state.headers_sent do
-          send_chunked_terminator(state.socket)
+          send_chunked_terminator(state.socket, loop_state.trailers)
         end
 
         Logger.debug(
@@ -7336,9 +7439,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Finalize HTTP/1.1 inline streaming
   defp finalize_inline_streaming(response, streaming_state, inline_state) do
-    # Send chunked terminator if headers were sent (streaming mode)
+    # Send chunked terminator if headers were sent (streaming mode), including any trailers
     if inline_state.headers_sent do
-      send_chunked_terminator(inline_state.socket)
+      trailers = Process.get({:inline_trailers, streaming_state.streaming_request_id}, [])
+      send_chunked_terminator(inline_state.socket, trailers)
     end
 
     # Calculate total bytes
@@ -7414,6 +7518,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Process.delete({:inline_collector, streaming_request_id})
     Process.delete({:inline_buffer, streaming_request_id})
     Process.delete({:inline_pool_info, streaming_request_id})
+    Process.delete({:inline_trailers, streaming_request_id})
   end
 
   defp reconstruct_response_body(response, %{headers_sent: true}), do: response
@@ -7523,6 +7628,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         process_streaming_loop(new_state, response, chunks_count + 1)
 
+      {:streaming_response, ^current_request_id, {:trailers, trailers}} ->
+        new_state = %{state | trailers: state.trailers ++ trailers}
+        process_streaming_loop(new_state, response, chunks_count)
+
       {:streaming_pool_info, ^current_request_id, pool_pid, ref} ->
         # Store pool info so we can send :data_sent confirmations after writing each chunk
         new_state = %{state | pool_info: {pool_pid, ref}}
@@ -7537,8 +7646,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       0 ->
         # No more messages in mailbox, streaming complete
         if state.headers_sent do
-          # Send final chunk to signal end
-          send_chunked_terminator(state.socket)
+          # Send final chunk to signal end, including any trailers
+          send_chunked_terminator(state.socket, state.trailers)
         end
 
         # Update collector's expected_size with total bytes received
@@ -7646,9 +7755,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     send_to_socket(socket, chunk)
   end
 
-  # Send final 0-size chunk to signal end of chunked response
-  defp send_chunked_terminator(socket) do
-    send_to_socket(socket, "0\r\n\r\n")
+  # Strip bare CR/LF from trailer names or values to prevent CRLF injection
+  # into the HTTP/1.1 wire format (malicious upstreams could inject headers).
+  defp sanitize_trailer_field(value) do
+    value |> to_string() |> String.replace(~r/[\r\n]/, "")
+  end
+
+  # Send final 0-size chunk to signal end of chunked response.
+  # If trailers are present, format is: 0\r\n<name: value\r\n>...\r\n
+  defp send_chunked_terminator(socket, trailers \\ []) do
+    if trailers == [] do
+      send_to_socket(socket, "0\r\n\r\n")
+    else
+      trailer_lines =
+        Enum.map(trailers, fn {k, v} ->
+          "#{sanitize_trailer_field(k)}: #{sanitize_trailer_field(v)}\r\n"
+        end)
+
+      send_to_socket(socket, ["0\r\n" | trailer_lines] ++ ["\r\n"])
+    end
   end
 
   defp send_response_to_client(socket, %Response{} = response) do
@@ -7658,6 +7783,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     status_line = "HTTP/1.1 #{response.status} #{get_status_text(response.status)}\r\n"
     send_to_socket(socket, status_line)
 
+    trailers = response.trailers || []
     {body_binary, stream_file_path} = prepare_response_body(response.body)
     upstream_content_length = extract_upstream_content_length(response.headers)
 
@@ -7667,13 +7793,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     connection_header =
       if response.status == 101, do: "Connection: close\r\n", else: "Connection: keep-alive\r\n"
 
-    send_response_body(
-      socket,
-      body_binary,
-      stream_file_path,
-      upstream_content_length,
-      connection_header
-    )
+    if trailers != [] and stream_file_path == nil do
+      send_response_body_with_trailers(socket, body_binary, connection_header, trailers)
+    else
+      send_response_body(
+        socket,
+        body_binary,
+        stream_file_path,
+        upstream_content_length,
+        connection_header
+      )
+    end
   end
 
   defp prepare_response_body(nil), do: {"", nil}
@@ -7725,6 +7855,32 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     if body_binary != "" do
       send_to_socket(socket, body_binary)
     end
+  end
+
+  # Send response body using chunked encoding with trailing headers.
+  # Format: Transfer-Encoding: chunked + Trailer header, body as single chunk, trailers after 0-chunk.
+  defp send_response_body_with_trailers(socket, body_binary, connection_header, trailers) do
+    trailer_names = Enum.map_join(trailers, ", ", fn {k, _v} -> sanitize_trailer_field(k) end)
+    send_to_socket(socket, "Transfer-Encoding: chunked\r\n")
+    send_to_socket(socket, "Trailer: #{trailer_names}\r\n")
+    send_to_socket(socket, connection_header)
+    send_to_socket(socket, "\r\n")
+
+    if body_binary != "" do
+      chunk_size = byte_size(body_binary)
+      send_to_socket(socket, [Integer.to_string(chunk_size, 16), "\r\n", body_binary, "\r\n"])
+    end
+
+    # Terminator chunk
+    send_to_socket(socket, "0\r\n")
+
+    # Trailing headers
+    Enum.each(trailers, fn {k, v} ->
+      send_to_socket(socket, "#{sanitize_trailer_field(k)}: #{sanitize_trailer_field(v)}\r\n")
+    end)
+
+    # Final blank line
+    send_to_socket(socket, "\r\n")
   end
 
   # Stream file to client using HTTP chunked transfer encoding
