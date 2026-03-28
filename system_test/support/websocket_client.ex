@@ -50,7 +50,12 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
   Send a text message over the WebSocket connection.
   """
   def send_text(conn, message) do
-    frame = encode_text_frame(message)
+    frame =
+      if Map.get(conn, :compressed) do
+        encode_compressed_text_frame(message, conn.deflate)
+      else
+        encode_text_frame(message)
+      end
 
     case :gen_tcp.send(conn.socket, frame) do
       :ok -> {:ok, conn}
@@ -62,7 +67,12 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
   Send a binary message over the WebSocket connection.
   """
   def send_binary(conn, data) do
-    frame = encode_binary_frame(data)
+    frame =
+      if Map.get(conn, :compressed) do
+        encode_compressed_binary_frame(data, conn.deflate)
+      else
+        encode_binary_frame(data)
+      end
 
     case :gen_tcp.send(conn.socket, frame) do
       :ok -> {:ok, conn}
@@ -81,16 +91,19 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     # Get any existing fragment buffer from the connection
     fragment = Map.get(conn, :fragment, nil)
     buffer = Map.get(conn, :buffer, <<>>)
+    inflate = Map.get(conn, :inflate)
 
-    receive_message_loop(conn, fragment, buffer, [], timeout)
+    receive_message_loop(conn, fragment, buffer, [], timeout, inflate)
   end
 
   # Loop to receive and accumulate fragments until we have complete messages
-  defp receive_message_loop(conn, fragment, buffer, complete_frames, timeout) do
+  defp receive_message_loop(conn, fragment, buffer, complete_frames, timeout, inflate) do
     case :gen_tcp.recv(conn.socket, 0, timeout) do
       {:ok, data} ->
         combined = buffer <> data
-        {frames, fragment, remaining} = decode_frames_with_fragmentation(combined, fragment, [])
+
+        {frames, fragment, remaining, inflate} =
+          decode_frames_with_fragmentation(combined, fragment, [], inflate)
 
         # Add any complete frames to our accumulator
         new_complete = complete_frames ++ frames
@@ -102,11 +115,12 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
             conn
             |> Map.put(:fragment, fragment)
             |> Map.put(:buffer, remaining)
+            |> Map.put(:inflate, inflate)
 
           {:ok, new_complete, updated_conn}
         else
           # No complete frames yet, keep receiving
-          receive_message_loop(conn, fragment, remaining, [], timeout)
+          receive_message_loop(conn, fragment, remaining, [], timeout, inflate)
         end
 
       {:error, reason} ->
@@ -145,8 +159,103 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     # Send close frame
     close_frame = encode_close_frame(code, reason)
     :gen_tcp.send(conn.socket, close_frame)
+
+    # Release zlib contexts before closing the socket to avoid port leaks
+    if Map.get(conn, :compressed) do
+      :zlib.close(conn.inflate)
+      :zlib.close(conn.deflate)
+    end
+
     :gen_tcp.close(conn.socket)
     :ok
+  end
+
+  @doc """
+  Connect to a WebSocket server through the proxy in forward-mode (no CONNECT tunnel).
+  The proxy processes the WebSocket upgrade directly, enabling permessage-deflate
+  compression negotiation through the proxy's WebSocket handler.
+
+  Same options as connect/1.
+  """
+  def connect_forward(opts) do
+    host = Keyword.fetch!(opts, :host)
+    port = Keyword.fetch!(opts, :port)
+    path = Keyword.get(opts, :path, "/")
+    client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    extra_headers = Keyword.get(opts, :headers, [])
+
+    # Connect to proxy directly (no CONNECT tunnel)
+    tcp_opts = [:binary, active: false, ip: client_ip]
+
+    with {:ok, socket} <- :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, timeout),
+         {:ok, conn} <-
+           upgrade_to_websocket_forward(socket, host, port, path, timeout, extra_headers) do
+      # If compression was negotiated, set up inflate/deflate contexts
+      extensions = Map.get(conn.response_headers, "sec-websocket-extensions", "")
+
+      conn =
+        if extensions =~ "permessage-deflate" do
+          inflate = :zlib.open()
+          :ok = :zlib.inflateInit(inflate, -15)
+          deflate = :zlib.open()
+          :ok = :zlib.deflateInit(deflate, :best_compression, :deflated, -15, 8, :default)
+          Map.merge(conn, %{inflate: inflate, deflate: deflate, compressed: true})
+        else
+          conn
+        end
+
+      {:ok, conn}
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Upgrade via forward-mode: sends GET with absolute URI to the proxy
+  defp upgrade_to_websocket_forward(socket, host, port, path, timeout, extra_headers) do
+    key = :crypto.strong_rand_bytes(16) |> Base.encode64()
+
+    extra_lines =
+      Enum.map(extra_headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
+      |> Enum.join("")
+
+    # Forward-mode: absolute URI in the request line
+    request =
+      "GET http://#{host}:#{port}#{path} HTTP/1.1\r\n" <>
+        "Host: #{host}:#{port}\r\n" <>
+        "Upgrade: websocket\r\n" <>
+        "Connection: Upgrade\r\n" <>
+        "Sec-WebSocket-Key: #{key}\r\n" <>
+        "Sec-WebSocket-Version: 13\r\n" <>
+        extra_lines <>
+        "\r\n"
+
+    with :ok <- :gen_tcp.send(socket, request),
+         {:ok, response} <- :gen_tcp.recv(socket, 0, timeout) do
+      response_str = IO.iodata_to_binary(response)
+
+      if String.contains?(response_str, "101") do
+        accept_key = extract_accept_key(response_str)
+        expected_accept = compute_accept_key(key)
+
+        if accept_key == expected_accept do
+          response_headers = parse_response_headers(response_str)
+
+          {:ok,
+           %{
+             socket: socket,
+             host: host,
+             port: port,
+             path: path,
+             response_headers: response_headers
+           }}
+        else
+          {:error, {:invalid_accept_key, accept_key, expected_accept}}
+        end
+      else
+        {:error, {:upgrade_failed, response_str}}
+      end
+    end
   end
 
   # Send HTTP CONNECT request to proxy
@@ -258,6 +367,35 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     encode_frame(0x82, data)
   end
 
+  # Compressed frame encoding (RSV1=1, opcode text=0x1 → 0xC1, binary=0x2 → 0xC2)
+  defp encode_compressed_text_frame(text, deflate) do
+    data = :erlang.iolist_to_binary(text)
+    compressed = deflate_data(deflate, data)
+    encode_frame(0xC1, compressed)
+  end
+
+  defp encode_compressed_binary_frame(data, deflate) do
+    data = :erlang.iolist_to_binary(data)
+    compressed = deflate_data(deflate, data)
+    encode_frame(0xC2, compressed)
+  end
+
+  defp deflate_data(deflate, data) do
+    deflated = deflate |> :zlib.deflate(data, :sync) |> IO.iodata_to_binary()
+    # Remove trailing 0x00 0x00 0xFF 0xFF per RFC 7692.
+    # Guard against negative size in case the deflated output is unexpectedly short.
+    data_size = byte_size(deflated) - 4
+
+    if data_size >= 0 do
+      case deflated do
+        <<trimmed::binary-size(data_size), 0x00, 0x00, 0xFF, 0xFF>> -> trimmed
+        other -> other
+      end
+    else
+      deflated
+    end
+  end
+
   defp encode_ping_frame(data) do
     encode_frame(0x89, data)
   end
@@ -322,50 +460,68 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
   # - fragment_state: Current fragment being assembled, or nil
   # - remaining_data: Incomplete frame data to buffer for next recv
 
-  defp decode_frames_with_fragmentation(<<>>, fragment, acc) do
-    {Enum.reverse(acc), fragment, <<>>}
+  defp decode_frames_with_fragmentation(<<>>, fragment, acc, inflate) do
+    {Enum.reverse(acc), fragment, <<>>, inflate}
   end
 
   # Small payload (< 126 bytes)
   defp decode_frames_with_fragmentation(
-         <<fin::1, _rsv::3, opcode::4, 0::1, len::7, rest::binary>>,
+         <<fin::1, rsv1::1, _rsv2_3::2, opcode::4, 0::1, len::7, rest::binary>>,
          fragment,
-         acc
+         acc,
+         inflate
        )
        when len < 126 and byte_size(rest) >= len do
     <<payload::binary-size(len), remaining::binary>> = rest
+    {payload, inflate} = maybe_inflate(payload, rsv1, inflate)
     {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
-    decode_frames_with_fragmentation(remaining, new_fragment, new_acc)
+    decode_frames_with_fragmentation(remaining, new_fragment, new_acc, inflate)
   end
 
   # Medium payload (126-65535 bytes)
   defp decode_frames_with_fragmentation(
-         <<fin::1, _rsv::3, opcode::4, 0::1, 126::7, len::16, rest::binary>>,
+         <<fin::1, rsv1::1, _rsv2_3::2, opcode::4, 0::1, 126::7, len::16, rest::binary>>,
          fragment,
-         acc
+         acc,
+         inflate
        )
        when byte_size(rest) >= len do
     <<payload::binary-size(len), remaining::binary>> = rest
+    {payload, inflate} = maybe_inflate(payload, rsv1, inflate)
     {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
-    decode_frames_with_fragmentation(remaining, new_fragment, new_acc)
+    decode_frames_with_fragmentation(remaining, new_fragment, new_acc, inflate)
   end
 
   # Large payload (> 65535 bytes)
   defp decode_frames_with_fragmentation(
-         <<fin::1, _rsv::3, opcode::4, 0::1, 127::7, len::64, rest::binary>>,
+         <<fin::1, rsv1::1, _rsv2_3::2, opcode::4, 0::1, 127::7, len::64, rest::binary>>,
          fragment,
-         acc
+         acc,
+         inflate
        )
        when byte_size(rest) >= len do
     <<payload::binary-size(len), remaining::binary>> = rest
+    {payload, inflate} = maybe_inflate(payload, rsv1, inflate)
     {new_acc, new_fragment} = process_frame(fin, opcode, payload, fragment, acc)
-    decode_frames_with_fragmentation(remaining, new_fragment, new_acc)
+    decode_frames_with_fragmentation(remaining, new_fragment, new_acc, inflate)
   end
 
   # Incomplete frame - not enough data yet, return remaining for buffering
-  defp decode_frames_with_fragmentation(data, fragment, acc) do
-    {Enum.reverse(acc), fragment, data}
+  defp decode_frames_with_fragmentation(data, fragment, acc, inflate) do
+    {Enum.reverse(acc), fragment, data, inflate}
   end
+
+  # Decompress payload if RSV1 is set (permessage-deflate) and inflate context exists
+  defp maybe_inflate(payload, 1, inflate) when inflate != nil do
+    data =
+      inflate
+      |> :zlib.inflate(<<payload::binary, 0x00, 0x00, 0xFF, 0xFF>>)
+      |> IO.iodata_to_binary()
+
+    {data, inflate}
+  end
+
+  defp maybe_inflate(payload, _rsv1, inflate), do: {payload, inflate}
 
   # Process a decoded frame, handling fragmentation
   # fin=1 means this is the final frame of a message

@@ -5753,8 +5753,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     receive_time = System.monotonic_time(:microsecond)
     Logger.debug("[WS #{session_id}] Client -> Upstream: #{byte_size(data)} bytes")
 
-    case Mint.WebSocket.decode(ws_session.websocket, data) do
-      {:ok, websocket, frames} ->
+    # Decode with client_websocket (per-direction state)
+    case Mint.WebSocket.decode(ws_session.client_websocket, data) do
+      {:ok, client_websocket, frames} ->
         # Update last activity on WebSocket message
         touch_connection_activity()
 
@@ -5763,7 +5764,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         )
 
         actual_upstream = Mint.HTTP.get_socket(ws_session.upstream_conn)
-        send_to_socket(actual_upstream, data)
+
+        # With compression: re-encode for upstream. Without: forward raw bytes.
+        {upstream_websocket, forward_data} =
+          if ws_session.compression_active? do
+            encode_frames_for_upstream(ws_session.upstream_websocket, frames)
+          else
+            {ws_session.upstream_websocket, data}
+          end
+
+        send_to_socket(actual_upstream, forward_data)
 
         # Emit telemetry after forwarding to capture processing latency
         forward_time = System.monotonic_time(:microsecond)
@@ -5777,7 +5787,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           forward_time
         )
 
-        updated_session = %{ws_session | websocket: websocket}
+        updated_session = %{
+          ws_session
+          | client_websocket: client_websocket,
+            upstream_websocket: upstream_websocket
+        }
 
         websocket_loop(
           client_socket,
@@ -5807,8 +5821,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     receive_time = System.monotonic_time(:microsecond)
     Logger.debug("[WS #{session_id}] Upstream -> Client: #{byte_size(data)} bytes")
 
-    case Mint.WebSocket.decode(ws_session.websocket, data) do
-      {:ok, websocket, frames} ->
+    # Decode with upstream_websocket (per-direction state)
+    case Mint.WebSocket.decode(ws_session.upstream_websocket, data) do
+      {:ok, upstream_websocket, frames} ->
         # Update last activity on WebSocket message
         touch_connection_activity()
 
@@ -5816,7 +5831,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           inbound_id: inbound_id
         )
 
-        send_to_socket(client_socket, data)
+        # With compression: re-encode for client (server-mode). Without: forward raw bytes.
+        {client_websocket, forward_data} =
+          if ws_session.compression_active? do
+            encode_frames_for_client(ws_session.client_websocket, frames)
+          else
+            {ws_session.client_websocket, data}
+          end
+
+        send_to_socket(client_socket, forward_data)
 
         # Emit telemetry after forwarding to capture processing latency
         forward_time = System.monotonic_time(:microsecond)
@@ -5830,7 +5853,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           forward_time
         )
 
-        updated_session = %{ws_session | websocket: websocket}
+        updated_session = %{
+          ws_session
+          | upstream_websocket: upstream_websocket,
+            client_websocket: client_websocket
+        }
 
         websocket_loop(
           client_socket,
@@ -5846,6 +5873,40 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         WebSocketHandler.close_connection(ws_session, 1002, "Protocol Error")
         close_connection(client_socket, inbound_id, :normal)
     end
+  end
+
+  # Re-encode decoded frames for sending to upstream (proxy-as-client: masked + compressed)
+  # Close frames are not compressed (RFC 7692 §8.4), but must still be encoded
+  # and forwarded so the upstream receives a clean WebSocket close handshake.
+  defp encode_frames_for_upstream(upstream_ws, frames) do
+    Enum.reduce(frames, {upstream_ws, []}, fn frame, {ws, acc} ->
+      case Mint.WebSocket.encode(ws, frame) do
+        {:ok, ws, data} ->
+          {ws, [acc, data]}
+
+        {:error, ws, reason} ->
+          Logger.error("[WS] Failed to encode frame for upstream: #{inspect(reason)}")
+          {ws, acc}
+      end
+    end)
+    |> then(fn {ws, iodata} -> {ws, IO.iodata_to_binary(iodata)} end)
+  end
+
+  # Re-encode decoded frames for sending to client (server-mode: unmasked + compressed)
+  # Close frames are not compressed (RFC 7692 §8.4), but must still be encoded
+  # and forwarded so the client receives a clean WebSocket close handshake.
+  defp encode_frames_for_client(client_ws, frames) do
+    Enum.reduce(frames, {client_ws, []}, fn frame, {ws, acc} ->
+      case WebSocketHandler.server_encode(ws, frame) do
+        {:ok, ws, data} ->
+          {ws, [acc, data]}
+
+        {:error, ws, reason} ->
+          Logger.error("[WS] Failed to encode frame for client: #{inspect(reason)}")
+          {ws, acc}
+      end
+    end)
+    |> then(fn {ws, iodata} -> {ws, IO.iodata_to_binary(iodata)} end)
   end
 
   defp emit_ws_frame_telemetry(frames, direction, bytes, tenant_id, receive_time, forward_time) do

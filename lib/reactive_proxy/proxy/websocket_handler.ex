@@ -50,16 +50,28 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     # Extract client's WebSocket key for response
     client_ws_key = get_header_value(headers, "sec-websocket-key")
 
+    # Check if client wants compression
+    client_wants_compression? = client_wants_compression?(headers)
+
     with {:ok, uri} <- parse_websocket_url(upstream_url),
          _ = Logger.debug("Parsed URI: #{inspect(uri)}"),
          {:ok, conn} <- establish_connection(uri, tenant_id),
          _ = Logger.debug("Mint connection established"),
-         # Extensions are disabled — the proxy uses a single Mint.WebSocket state for both
-         # directions, and permessage-deflate requires per-direction compression contexts.
-         {:ok, conn, ref} <- send_upgrade_request(conn, uri, headers),
+         {:ok, conn, ref} <-
+           send_upgrade_request(conn, uri, headers, client_wants_compression?),
          _ = Logger.debug("Upgrade request sent, waiting for response..."),
-         {:ok, conn, websocket, upstream_headers} <- await_upgrade_response(conn, ref) do
+         {:ok, conn, upstream_websocket, upstream_headers} <-
+           await_upgrade_response(conn, ref) do
       Logger.debug("WebSocket upgrade successful!")
+
+      # Build per-direction websocket states; compression_active? is returned
+      # by build_client_websocket so we don't need to read upstream_websocket.extensions
+      # directly here (that internal field is already documented in build_client_websocket).
+      {client_websocket, compression_active?} = build_client_websocket(upstream_websocket)
+
+      if compression_active? do
+        Logger.debug("WebSocket permessage-deflate compression negotiated")
+      end
 
       # Generate the proper sec-websocket-accept header for the CLIENT
       client_accept_key = generate_accept_key(client_ws_key)
@@ -77,7 +89,9 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
         db_session_id: db_session_id || session_id,
         client_socket: client_socket,
         upstream_conn: conn,
-        websocket: websocket,
+        upstream_websocket: upstream_websocket,
+        client_websocket: client_websocket,
+        compression_active?: compression_active?,
         upstream_ref: ref,
         status: :connected,
         uri: uri,
@@ -96,10 +110,10 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   Handle a WebSocket message from client.
   """
   def handle_client_message(session, message) do
-    # Decode frames from client
-    case WebSocket.decode(session.websocket, message) do
-      {:ok, websocket, frames} ->
-        session = %{session | websocket: websocket}
+    # Decode frames from client using client_websocket
+    case WebSocket.decode(session.client_websocket, message) do
+      {:ok, client_websocket, frames} ->
+        session = %{session | client_websocket: client_websocket}
 
         Enum.reduce_while(frames, {:ok, session}, fn frame, {:ok, acc_session} ->
           case handle_frame_from_client(acc_session, frame) do
@@ -121,10 +135,10 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   Handle a WebSocket message from upstream.
   """
   def handle_upstream_message(session, message) do
-    # Decode frames from upstream
-    case WebSocket.decode(session.websocket, message) do
-      {:ok, websocket, frames} ->
-        session = %{session | websocket: websocket}
+    # Decode frames from upstream using upstream_websocket
+    case WebSocket.decode(session.upstream_websocket, message) do
+      {:ok, upstream_websocket, frames} ->
+        session = %{session | upstream_websocket: upstream_websocket}
 
         Enum.reduce_while(frames, {:ok, session}, fn frame, {:ok, acc_session} ->
           case handle_frame_from_upstream(acc_session, frame) do
@@ -146,23 +160,23 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   Send a ping frame to the upstream server.
   """
   def send_ping(session) do
-    case WebSocket.encode(session.websocket, {:ping, ""}) do
-      {:ok, websocket, data} ->
+    case WebSocket.encode(session.upstream_websocket, {:ping, ""}) do
+      {:ok, upstream_websocket, data} ->
         # After WebSocket upgrade, send directly through the socket
         upstream_socket = Mint.HTTP.get_socket(session.upstream_conn)
 
         case send_to_socket(upstream_socket, data) do
           :ok ->
-            {:ok, %{session | websocket: websocket}}
+            {:ok, %{session | upstream_websocket: upstream_websocket}}
 
           {:error, reason} ->
             Logger.error("Failed to send ping: #{inspect(reason)}")
-            {:error, reason, %{session | websocket: websocket}}
+            {:error, reason, %{session | upstream_websocket: upstream_websocket}}
         end
 
-      {:error, websocket, reason} ->
+      {:error, upstream_websocket, reason} ->
         Logger.error("Failed to encode ping: #{inspect(reason)}")
-        {:error, reason, %{session | websocket: websocket}}
+        {:error, reason, %{session | upstream_websocket: upstream_websocket}}
     end
   end
 
@@ -172,6 +186,9 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   def close_connection(session, code, reason) do
     # Close frames have already been forwarded in the raw bytes
     # We just need to clean up and record the closure
+
+    # Clean up zlib streams to prevent memory leaks
+    cleanup_zlib_streams(session)
 
     # Close the upstream connection
     HTTP.close(session.upstream_conn)
@@ -221,7 +238,100 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     {:ok, frame}
   end
 
+  @doc """
+  Encode a frame for sending to the client (server-mode: unmasked, with compression).
+  Uses Mint.WebSocket.encode/2 for the extension pipeline, then strips the mask.
+
+  NOTE: `unmask_frame` treats the full encoded iodata as a single frame binary.
+  This is safe because one `WebSocket.encode/2` call always produces exactly one
+  frame; if that ever changes this function would need to be updated to handle
+  multi-frame iodata.
+  """
+  def server_encode(client_websocket, frame) do
+    case WebSocket.encode(client_websocket, frame) do
+      {:ok, websocket, data} ->
+        {:ok, websocket, unmask_frame(IO.iodata_to_binary(data))}
+
+      {:error, websocket, reason} ->
+        {:error, websocket, reason}
+    end
+  end
+
   # Private functions
+
+  # Build a client-facing Mint.WebSocket struct with PerMessageDeflate initialized
+  # with swapped params (inflate uses client_max_window_bits, deflate uses
+  # server_max_window_bits) since the proxy acts as server to the client.
+  #
+  # ⚠️  WARNING: This function accesses internal (non-public) fields of
+  # %Mint.WebSocket{} and %Mint.WebSocket.PerMessageDeflate{} — specifically
+  # `inflate`, `deflate`, `inflate_takeover?`, `deflate_takeover?`, `extensions`,
+  # and `state`. These fields are not part of any documented public API and may
+  # change in any mint_web_socket release without a semver-breaking version bump.
+  #
+  # Tested against mint_web_socket 0.6.0 (see mix.lock). Before running
+  # `mix deps.update mint_web_socket`, verify that the struct layout is unchanged.
+  # Returns {client_websocket, compression_active?} so callers do not need to
+  # read upstream_websocket.extensions directly.
+  defp build_client_websocket(upstream_websocket) do
+    case upstream_websocket.extensions do
+      [] ->
+        {%Mint.WebSocket{}, false}
+
+      [%{module: Mint.WebSocket.PerMessageDeflate, params: params} = ext | _] ->
+        client_bits = get_window_bits(params, "client_max_window_bits", 15)
+        server_bits = get_window_bits(params, "server_max_window_bits", 15)
+
+        inflate_z = :zlib.open()
+        :ok = :zlib.inflateInit(inflate_z, -client_bits)
+
+        deflate_z = :zlib.open()
+
+        :ok =
+          :zlib.deflateInit(
+            deflate_z,
+            :best_compression,
+            :deflated,
+            -server_bits,
+            8,
+            :default
+          )
+
+        client_state = %Mint.WebSocket.PerMessageDeflate{
+          inflate: inflate_z,
+          deflate: deflate_z,
+          inflate_takeover?: get_deflate_takeover(params, "client_no_context_takeover"),
+          deflate_takeover?: get_deflate_takeover(params, "server_no_context_takeover")
+        }
+
+        {%Mint.WebSocket{extensions: [%{ext | state: client_state}]}, true}
+
+      _other ->
+        {%Mint.WebSocket{}, false}
+    end
+  end
+
+  defp get_window_bits(params, param_name, default) do
+    case List.keyfind(params, param_name, 0) do
+      {^param_name, value} ->
+        case Integer.parse(value) do
+          {bits, _} -> max(8, min(bits, 15))
+          :error -> default
+        end
+
+      nil ->
+        default
+    end
+  end
+
+  defp get_deflate_takeover(params, param_name) do
+    # "no_context_takeover" means DON'T keep context → takeover = false
+    # Absence means keep context → takeover = true
+    case List.keyfind(params, param_name, 0) do
+      {^param_name, _} -> false
+      nil -> true
+    end
+  end
 
   defp establish_connection(uri, tenant_id) do
     # Use Mint to establish connection
@@ -271,9 +381,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     {:error, :missing_tenant_context}
   end
 
-  # Extension negotiation disabled: proxy uses single Mint.WebSocket state for both
-  # directions. Permessage-deflate needs per-direction states to avoid frame corruption.
-  defp send_upgrade_request(conn, uri, headers) do
+  defp send_upgrade_request(conn, uri, headers, client_wants_compression?) do
     path = uri.path || "/"
     query = if uri.query, do: "?#{uri.query}", else: ""
     full_path = "#{path}#{query}"
@@ -284,8 +392,14 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
     # Determine the WebSocket scheme based on the URI scheme
     ws_scheme = if uri.scheme == "wss", do: :wss, else: :ws
 
+    # Propose permessage-deflate to upstream if client requested it
+    extensions_opt =
+      if client_wants_compression?,
+        do: [extensions: [Mint.WebSocket.PerMessageDeflate]],
+        else: []
+
     # Use Mint.WebSocket.upgrade to send the upgrade request
-    case WebSocket.upgrade(ws_scheme, conn, full_path, upgrade_headers, []) do
+    case WebSocket.upgrade(ws_scheme, conn, full_path, upgrade_headers, extensions_opt) do
       {:ok, conn, ref} ->
         Logger.debug("WebSocket upgrade request sent with ref: #{inspect(ref)}")
         {:ok, conn, ref}
@@ -423,36 +537,36 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   end
 
   defp forward_to_upstream(session, frame) do
-    # Encode and send to upstream through socket
-    case WebSocket.encode(session.websocket, frame) do
-      {:ok, websocket, data} ->
+    # Encode with upstream_websocket (proxy is client — masked + compressed)
+    case WebSocket.encode(session.upstream_websocket, frame) do
+      {:ok, upstream_websocket, data} ->
         upstream_socket = Mint.HTTP.get_socket(session.upstream_conn)
 
         case send_to_socket(upstream_socket, data) do
           :ok ->
-            %{session | websocket: websocket}
+            %{session | upstream_websocket: upstream_websocket}
 
           {:error, reason} ->
             Logger.error("Failed to forward to upstream: #{inspect(reason)}")
-            %{session | websocket: websocket}
+            %{session | upstream_websocket: upstream_websocket}
         end
 
-      {:error, websocket, reason} ->
+      {:error, upstream_websocket, reason} ->
         Logger.error("Failed to encode frame for upstream: #{inspect(reason)}")
-        %{session | websocket: websocket}
+        %{session | upstream_websocket: upstream_websocket}
     end
   end
 
   defp forward_to_client(session, frame) do
-    # Encode and send to client socket
-    case WebSocket.encode(session.websocket, frame) do
-      {:ok, websocket, data} ->
+    # Encode with client_websocket in server-mode (unmasked + compressed)
+    case server_encode(session.client_websocket, frame) do
+      {:ok, client_websocket, data} ->
         send_to_socket(session.client_socket, data)
-        %{session | websocket: websocket}
+        %{session | client_websocket: client_websocket}
 
-      {:error, websocket, reason} ->
+      {:error, client_websocket, reason} ->
         Logger.error("Failed to encode frame for client: #{inspect(reason)}")
-        %{session | websocket: websocket}
+        %{session | client_websocket: client_websocket}
     end
   end
 
@@ -467,9 +581,7 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   end
 
   # Headers from the upstream 101 response that should be forwarded to the client.
-  # Only subprotocol is safe to pass through; extensions are excluded until per-direction
-  # WebSocket states are implemented (compression context is stateful per direction).
-  @ws_passthrough_headers ["sec-websocket-protocol"]
+  @ws_passthrough_headers ["sec-websocket-protocol", "sec-websocket-extensions"]
 
   defp passthrough_ws_headers(upstream_headers) do
     # Mint normalizes upstream response header keys to lowercase already
@@ -519,6 +631,28 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
       filtered_headers
     else
       [{"host", host} | filtered_headers]
+    end
+  end
+
+  defp cleanup_zlib_streams(session) do
+    for ws_key <- [:upstream_websocket, :client_websocket],
+        ws = Map.get(session, ws_key),
+        ws != nil,
+        %{state: %Mint.WebSocket.PerMessageDeflate{inflate: inf, deflate: def}} <-
+          ws.extensions do
+      try do
+        :zlib.close(inf)
+        :zlib.close(def)
+      catch
+        _, _ -> :ok
+      end
+    end
+  end
+
+  defp client_wants_compression?(headers) do
+    case get_header_value(headers, "sec-websocket-extensions") do
+      nil -> false
+      value -> String.downcase(value) =~ "permessage-deflate"
     end
   end
 
@@ -585,6 +719,49 @@ defmodule ReactiveProxy.Proxy.WebSocketHandler do
   defp send_to_socket(socket, data) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
     # SSL socket (tuple with :sslsocket tag)
     :ssl.send(socket, data)
+  end
+
+  # Strip the mask from a masked WebSocket frame binary to produce a server-mode
+  # (unmasked) frame. Handles all three length encodings (7-bit, 16-bit, 64-bit).
+  # This is used by server_encode/2 since Mint.WebSocket.encode/2 always produces
+  # masked frames (client perspective), but server→client frames must be unmasked.
+  defp unmask_frame(<<first_byte, 1::1, len::7, mask::binary-4, payload::binary>>)
+       when len <= 125 do
+    <<first_byte, 0::1, len::7, xor_mask(payload, mask)::binary>>
+  end
+
+  defp unmask_frame(<<first_byte, 1::1, 126::7, ext_len::16, mask::binary-4, payload::binary>>) do
+    <<first_byte, 0::1, 126::7, ext_len::16, xor_mask(payload, mask)::binary>>
+  end
+
+  defp unmask_frame(<<first_byte, 1::1, 127::7, ext_len::64, mask::binary-4, payload::binary>>) do
+    <<first_byte, 0::1, 127::7, ext_len::64, xor_mask(payload, mask)::binary>>
+  end
+
+  # Already unmasked — return as-is
+  defp unmask_frame(<<_first_byte, 0::1, _rest::bitstring>> = frame), do: frame
+
+  # XOR payload with repeating 4-byte mask key (RFC 6455 Section 5.3)
+  # Unmask a WebSocket payload by XOR-ing with the 4-byte mask.
+  # Uses an iolist accumulator (prepend + reverse) to avoid the O(n²) binary
+  # copy that <<acc::binary, ...>> causes on each iteration.
+  defp xor_mask(payload, mask, acc \\ [])
+  defp xor_mask(<<>>, _mask, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp xor_mask(<<p::32, rest::binary>>, <<m::32>> = mask, acc) do
+    xor_mask(rest, mask, [<<Bitwise.bxor(p, m)::32>> | acc])
+  end
+
+  defp xor_mask(<<p::24, rest::binary>>, <<m::24, _::8>> = mask, acc) do
+    xor_mask(rest, mask, [<<Bitwise.bxor(p, m)::24>> | acc])
+  end
+
+  defp xor_mask(<<p::16, rest::binary>>, <<m::16, _::16>> = mask, acc) do
+    xor_mask(rest, mask, [<<Bitwise.bxor(p, m)::16>> | acc])
+  end
+
+  defp xor_mask(<<p::8, rest::binary>>, <<m::8, _::24>> = mask, acc) do
+    xor_mask(rest, mask, [<<Bitwise.bxor(p, m)::8>> | acc])
   end
 
   defp parse_frame_simple(data) do

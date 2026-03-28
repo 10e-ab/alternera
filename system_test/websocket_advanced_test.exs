@@ -56,6 +56,14 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
     tenant = SystemTestHelper.get_system_test_tenant()
     Logger.info("Using system test tenant #{tenant.id}")
 
+    # Enable WebSocket support for all tests in this file
+    {:ok, _} = SystemTestHelper.update_tenant_websocket_enabled(tenant, true)
+
+    on_exit(fn ->
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_websocket_enabled(tenant, false)
+    end)
+
     :ok
   end
 
@@ -1174,11 +1182,10 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
   # ===========================================================================
 
   describe "WebSocket compression (permessage-deflate)" do
-    test "proxy does not negotiate compression (single shared WebSocket state)" do
-      # Compression passthrough is intentionally disabled: the proxy uses a single
-      # Mint.WebSocket state for both directions. Permessage-deflate maintains per-direction
-      # compression contexts, so sharing state would corrupt frames.
-      # This test verifies the proxy strips the extension and still proxies correctly.
+    test "CONNECT tunnel passes through compression negotiation transparently" do
+      # CONNECT tunnels are transparent TCP tunnels — the proxy does not inspect or
+      # modify WebSocket frames. Extension negotiation happens directly between client
+      # and upstream. This test verifies the tunnel works when compression is requested.
       alias ReactiveProxy.SystemTest.WebSocketEchoServer
       {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
       on_exit(fn -> WebSocketEchoServer.stop() end)
@@ -1190,21 +1197,140 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
              headers: [{"Sec-WebSocket-Extensions", "permessage-deflate"}]
            ) do
         {:ok, conn} ->
-          extensions = Map.get(conn.response_headers, "sec-websocket-extensions")
-
-          assert extensions == nil,
-                 "Proxy should not negotiate permessage-deflate (shared state would corrupt frames), got: #{inspect(extensions)}"
-
-          # Verify connection still works without compression
-          {:ok, conn} = WebSocketClient.send_text(conn, "uncompressed hello")
+          {:ok, conn} = WebSocketClient.send_text(conn, "hello through tunnel")
           {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 3000)
           assert length(frames) >= 1
 
           WebSocketClient.close(conn)
-          Logger.info("✓ WebSocket compression correctly not negotiated, proxy works without it")
+          Logger.info("✓ WebSocket CONNECT tunnel works with compression headers")
 
         {:error, reason} ->
           flunk("WebSocket connection failed: #{inspect(reason)}")
+      end
+    end
+
+    test "forward-mode proxy negotiates permessage-deflate when upstream supports it" do
+      # Forward-mode WebSocket connections go through the proxy's WebSocket handler,
+      # which uses per-direction Mint.WebSocket states for compression.
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
+      case WebSocketClient.connect_forward(
+             host: "localhost",
+             port: ws_port,
+             path: "/ws-compress",
+             headers: [{"Sec-WebSocket-Extensions", "permessage-deflate"}]
+           ) do
+        {:ok, conn} ->
+          # Verify the proxy negotiated permessage-deflate
+          extensions = Map.get(conn.response_headers, "sec-websocket-extensions")
+
+          assert extensions != nil,
+                 "Proxy should negotiate permessage-deflate in forward-mode"
+
+          assert extensions =~ "permessage-deflate"
+
+          # Verify echo round-trip works with compression active
+          {:ok, conn} = WebSocketClient.send_text(conn, "compressed hello")
+          {:ok, frames, conn} = WebSocketClient.receive_message(conn, 3000)
+          assert {:text, "compressed hello"} in frames
+
+          # Send a second message to verify stateful compression context works
+          {:ok, conn} = WebSocketClient.send_text(conn, "second message")
+          {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 3000)
+          assert {:text, "second message"} in frames
+
+          WebSocketClient.close(conn)
+          Logger.info("✓ Forward-mode permessage-deflate negotiated and working")
+
+        {:error, reason} ->
+          flunk("Forward-mode WebSocket connection failed: #{inspect(reason)}")
+      end
+    end
+
+    test "forward-mode proxy does not negotiate compression when upstream doesn't support it" do
+      # Use /ws path without compress flag — upstream won't accept permessage-deflate
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start()
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
+      case WebSocketClient.connect_forward(
+             host: "localhost",
+             port: ws_port,
+             path: "/ws",
+             headers: [{"Sec-WebSocket-Extensions", "permessage-deflate"}]
+           ) do
+        {:ok, conn} ->
+          extensions = Map.get(conn.response_headers, "sec-websocket-extensions")
+          assert extensions == nil, "No compression when upstream doesn't support it"
+
+          # Verify echo still works without compression
+          {:ok, conn} = WebSocketClient.send_text(conn, "uncompressed hello")
+          {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 3000)
+          assert {:text, "uncompressed hello"} in frames
+
+          WebSocketClient.close(conn)
+          Logger.info("✓ No compression negotiated when upstream doesn't support it")
+
+        {:error, reason} ->
+          flunk("Forward-mode WebSocket connection failed: #{inspect(reason)}")
+      end
+    end
+
+    test "forward-mode proxy does not negotiate compression when client doesn't request it" do
+      # Client omits Sec-WebSocket-Extensions header — proxy should not propose to upstream
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
+      case WebSocketClient.connect_forward(
+             host: "localhost",
+             port: ws_port,
+             path: "/ws-compress"
+           ) do
+        {:ok, conn} ->
+          extensions = Map.get(conn.response_headers, "sec-websocket-extensions")
+          assert extensions == nil, "No compression when client doesn't request it"
+
+          {:ok, conn} = WebSocketClient.send_text(conn, "no compression requested")
+          {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 3000)
+          assert {:text, "no compression requested"} in frames
+
+          WebSocketClient.close(conn)
+          Logger.info("✓ No compression when client doesn't request it")
+
+        {:error, reason} ->
+          flunk("Forward-mode WebSocket connection failed: #{inspect(reason)}")
+      end
+    end
+
+    test "forward-mode compressed echo with larger payloads" do
+      # Larger payloads benefit more from compression and exercise the zlib context
+      alias ReactiveProxy.SystemTest.WebSocketEchoServer
+      {:ok, ws_port} = WebSocketEchoServer.start(compress: true)
+      on_exit(fn -> WebSocketEchoServer.stop() end)
+
+      case WebSocketClient.connect_forward(
+             host: "localhost",
+             port: ws_port,
+             path: "/ws-compress",
+             headers: [{"Sec-WebSocket-Extensions", "permessage-deflate"}]
+           ) do
+        {:ok, conn} ->
+          # 10KB of repetitive text — compresses very well
+          large_message = String.duplicate("The quick brown fox jumps over the lazy dog. ", 250)
+          assert byte_size(large_message) > 10_000
+
+          {:ok, conn} = WebSocketClient.send_text(conn, large_message)
+          {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 5000)
+          assert {:text, ^large_message} = List.first(frames)
+
+          WebSocketClient.close(conn)
+          Logger.info("✓ Forward-mode compression works with large payloads")
+
+        {:error, reason} ->
+          flunk("Forward-mode WebSocket connection failed: #{inspect(reason)}")
       end
     end
   end
