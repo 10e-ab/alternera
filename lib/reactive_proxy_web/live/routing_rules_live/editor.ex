@@ -862,7 +862,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
             <%!-- Conditions Section --%>
             <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
               <div class="flex items-center justify-between mb-3">
-                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Conditions</h4>
+                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Match Conditions</h4>
                 <select
                   phx-change="add_condition"
                   phx-target={@myself}

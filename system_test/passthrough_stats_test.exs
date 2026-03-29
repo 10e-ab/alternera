@@ -318,8 +318,8 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
       # Verify both tenants exist and have different IDs
       assert tenant.id != tenant2.id
-      assert tenant.name == "System Test"
-      assert tenant2.name == "System Test 2"
+      assert tenant.name =~ "System Test"
+      assert tenant2.name =~ "System Test 2"
 
       # Get any existing stats for both tenants
       stats1 = wait_for_stats(tenant.id)

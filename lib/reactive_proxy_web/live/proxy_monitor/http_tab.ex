@@ -2310,7 +2310,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     base_params = %{
       tenant_id: tenant_id,
       name: test_name,
-      description: "Created from request #{exchange.id}",
+      description: "",
       enabled: true,
       type: test_type,
       priority: 100,
@@ -2348,18 +2348,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  defp build_test_name(:mock, method, url), do: "Mock #{method} #{url}"
-  defp build_test_name(:spy, method, url), do: "Spy #{method} #{url}"
-  defp build_test_name(:probe, method, url), do: "Probe #{method} #{url}"
+  defp build_test_name(_type, method, url), do: "#{method} #{url}"
 
   defp create_test_record(test_params, current_user, tenant_id) do
     Ash.create(Test, test_params, actor: current_user, tenant: tenant_id, authorize?: true)
   end
 
   defp finalize_test_creation(created_test, exchange, test_type, current_user, tenant_id, socket) do
-    conditions = build_test_conditions(exchange, test_type)
+    mock_id = if test_type == :mock, do: Ash.UUID.generate(), else: nil
+    conditions = build_test_conditions(exchange, test_type, mock_id)
 
-    case Ash.update(created_test, %{"conditions" => conditions},
+    updates =
+      if mock_id do
+        request_headers =
+          (created_test.request_headers || %{})
+          |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
+
+        %{"conditions" => conditions, "request_headers" => request_headers}
+      else
+        %{"conditions" => conditions}
+      end
+
+    case Ash.update(created_test, updates,
            actor: current_user,
            tenant: tenant_id,
            authorize?: true
@@ -2376,7 +2386,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  defp build_test_conditions(exchange, test_type) do
+  defp build_test_conditions(exchange, test_type, mock_id) do
+    mock_id = if test_type == :mock, do: mock_id || Ash.UUID.generate(), else: nil
+
     base_conditions = %{
       "0" => %{"type" => "method", "operator" => "equals", "value" => exchange.method || "GET"},
       "1" => %{
@@ -2386,7 +2398,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       }
     }
 
-    base_conditions = maybe_add_mock_header_condition(base_conditions, test_type)
+    base_conditions = maybe_add_mock_header_condition(base_conditions, test_type, mock_id)
 
     reactive_headers =
       build_reactive_header_conditions(exchange.request_headers || %{}, test_type)
@@ -2394,9 +2406,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     Map.merge(base_conditions, reactive_headers)
   end
 
-  defp maybe_add_mock_header_condition(conditions, :mock) do
-    mock_id = Ash.UUID.generate()
-
+  defp maybe_add_mock_header_condition(conditions, :mock, mock_id) do
     Map.put(conditions, "2", %{
       "type" => "header",
       "field" => "REACTIVE-PROXY-TEST-ID",
@@ -2405,7 +2415,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     })
   end
 
-  defp maybe_add_mock_header_condition(conditions, _), do: conditions
+  defp maybe_add_mock_header_condition(conditions, _, _mock_id), do: conditions
 
   defp build_reactive_header_conditions(request_headers, test_type) do
     starting_index = if test_type == :mock, do: 3, else: 2

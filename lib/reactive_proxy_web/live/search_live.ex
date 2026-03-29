@@ -2576,7 +2576,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     %{
       tenant_id: tenant_id,
       name: test_name,
-      description: "Created from request #{exchange.id}",
+      description: "",
       enabled: true,
       type: test_type,
       priority: 100,
@@ -2621,16 +2621,42 @@ defmodule ReactiveProxyWeb.SearchLive do
          current_user,
          socket
        ) do
-    conditions = build_search_test_conditions(exchange, test_type)
+    mock_id = if test_type == :mock, do: Ash.UUID.generate(), else: nil
+    conditions = build_search_test_conditions(exchange, test_type, mock_id)
 
-    case Ash.update(created_test, %{"conditions" => conditions},
+    updates =
+      if mock_id do
+        request_headers =
+          (created_test.request_headers || %{})
+          |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
+
+        %{"conditions" => conditions, "request_headers" => request_headers}
+      else
+        %{"conditions" => conditions}
+      end
+
+    case Ash.update(created_test, updates,
            actor: current_user,
            tenant: tenant_id,
            authorize?: true
          ) do
-      {:ok, _updated_test} ->
+      {:ok, updated_test} ->
         test_type_name = test_type_titlecase(test_type)
-        {:noreply, notify_success(socket, "#{test_type_name} created successfully")}
+        message = "#{test_type_name} created successfully"
+        edit_url = "/tests/#{updated_test.id}/edit"
+
+        socket =
+          socket
+          |> put_flash(:info, message)
+          |> push_event("notification", %{
+            type: "success",
+            message: message,
+            link: edit_url,
+            link_text: "Edit #{String.downcase(test_type_name)}",
+            duration: 10_000
+          })
+
+        {:noreply, socket}
 
       {:error, update_error} ->
         Logger.error("[SearchLive] Failed to update test conditions: #{inspect(update_error)}")
@@ -2641,7 +2667,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp build_search_test_conditions(exchange, test_type) do
+  defp build_search_test_conditions(exchange, test_type, mock_id) do
     base = %{
       "0" => %{"type" => "method", "operator" => "equals", "value" => exchange.method || "GET"},
       "1" => %{
@@ -2651,12 +2677,12 @@ defmodule ReactiveProxyWeb.SearchLive do
       }
     }
 
-    if test_type == :mock do
+    if test_type == :mock && mock_id do
       Map.put(base, "2", %{
         "type" => "header",
         "field" => "REACTIVE-PROXY-TEST-ID",
         "operator" => "equals",
-        "value" => Ash.UUID.generate()
+        "value" => mock_id
       })
     else
       base
