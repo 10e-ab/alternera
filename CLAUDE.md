@@ -456,6 +456,20 @@ For detailed documentation, see:
 - **Always** use the imported `Phoenix.Component.form/1` and `Phoenix.Component.inputs_for/1` function to build forms. **Never** use `Phoenix.HTML.form_for` or `Phoenix.HTML.inputs_for` as they are outdated
 - When building forms **always** use the already imported `Phoenix.Component.to_form/2` (`assign(socket, form: to_form(...))` and `<.form for={@form} id="msg-form">`), then access those forms in the template via `@form[:field]`
 - **Always** add unique DOM IDs to key elements (like forms, buttons, etc) when writing templates, these IDs can later be used in tests (`<.form for={@form} id="product-form">`)
+- **CRITICAL: Dynamic IDs in HEEx** — When building dynamic `id` attributes or CSS selectors in HEEx, **never** use `\#{...}` (escaped interpolation). It renders as the literal string `#{...}` in the HTML, breaking JS selectors and crashing LiveView's client-side event processing.
+
+  **Never do this (broken)**:
+
+      id="my-element-\#{@item.id}"
+      phx-click={JS.toggle(to: "#menu-\#{@item.id}")}
+
+  **Always do this (correct)**:
+
+      id={"my-element-#{@item.id}"}
+      phx-click={JS.toggle(to: "#menu-#{@item.id}")}
+
+  Inside `{...}` attribute expressions, normal Elixir `#{}` interpolation works. For plain string attributes that need dynamic values, wrap the whole value in `{...}`.
+
 - For "app wide" template imports, you can import/alias into the `my_app_web.ex`'s `html_helpers` block, so they will be available to all LiveViews, LiveComponent's, and all modules that do `use MyAppWeb, :html` (replace "my_app" by the actual app name)
 
 - Elixir supports `if/else` but **does NOT support `if/else if` or `if/elsif`. **Never use `else if` or `elseif` in Elixir**, **always** use `cond` or `case` for multiple conditionals.

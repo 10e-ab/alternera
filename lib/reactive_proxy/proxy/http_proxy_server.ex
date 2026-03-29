@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.Testing.AutoMockCreator
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecutor
   alias ReactiveProxy.Testing.TestMatcher
@@ -1939,7 +1940,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           auth_info
         )
 
-      :no_header ->
+      action
+      when action == :no_header or
+             (is_tuple(action) and elem(action, 0) in [:auto_create, :auto_update, :auto_delete]) ->
+        # Auto-mock headers on CONNECT are ignored — they're checked per-request
+        # inside the SSL tunnel to avoid persisting for the entire tunnel lifetime
         handle_non_test_connect(
           socket,
           request_data,
@@ -3015,7 +3020,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp prepare_ssl_request_data(request_data, host, port) do
-    path = extract_path_from_uri(request_data.uri)
+    {path, query_string} = extract_path_and_query_from_uri(request_data.uri)
 
     request_data
     |> Map.put(:client_protocol, "HTTP/1.1")
@@ -3023,6 +3028,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     |> Map.put(:host, host)
     |> Map.put(:port, port)
     |> Map.put(:path, path)
+    |> Map.put(:query_string, query_string)
   end
 
   defp handle_ssl_test_matching(
@@ -3039,12 +3045,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("[SSL] Processing as HTTP/1.1 for #{host}")
     start_time = System.monotonic_time(:microsecond)
 
-    # Skip test matching for bypassed hosts
+    # Check inner request headers for auto-mock action (CREATE/UPDATE/DELETE headers are on the
+    # actual HTTP request inside the SSL tunnel, not on the CONNECT request)
+    {auto_mock_action, auth_info} =
+      extract_auto_mock_action(request_data.headers, auth_info, tenant_id)
+
+    # Skip test matching for bypassed hosts or auto-mock requests (need real upstream response)
     test_result =
-      if should_ignore_host?(host, tenant_id) do
-        {:error, :bypassed}
-      else
-        TestExecutor.execute(request_data, tenant_id)
+      cond do
+        auto_mock_action != nil ->
+          {:error, :auto_mock}
+
+        should_ignore_host?(host, tenant_id) ->
+          {:error, :bypassed}
+
+        true ->
+          TestExecutor.execute(request_data, tenant_id)
       end
 
     case test_result do
@@ -3301,23 +3317,50 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Extract host from headers (request_data doesn't have :host key for HTTP requests)
     host = get_header_value(request_data.headers, "Host") || ""
 
-    # Add host and path to request_data for TestMatcher (it expects these fields)
-    path = extract_path_from_uri(request_data.uri)
+    # Add host, path, and query_string to request_data for TestMatcher (it expects these fields)
+    {path, query_string} = extract_path_and_query_from_uri(request_data.uri)
 
     request_data_for_test_matching =
       request_data
       |> Map.put(:host, host)
       |> Map.put(:path, path)
+      |> Map.put(:query_string, query_string)
       |> Map.put(:scheme, "http")
 
-    # Try condition-based test matching first (skip for bypassed hosts)
+    # Check request headers for auto-mock action
+    {auto_mock_action, auth_info} =
+      extract_auto_mock_action(request_data.headers, auth_info, tenant_id)
+
+    # Update request_data with the auto_mock_action and test matching fields
+    # so they flow through to handle_http_success → maybe_trigger_auto_mock
+    request_data =
+      if auto_mock_action do
+        {host_part, port} = parse_host_port_string(host)
+
+        request_data
+        |> Map.put(:auth_info, auth_info)
+        |> Map.put(:host, host_part)
+        |> Map.put(:port, port)
+        |> Map.put(:path, path)
+        |> Map.put(:query_string, query_string)
+        |> Map.put(:scheme, "http")
+      else
+        request_data
+      end
+
+    # Try condition-based test matching first (skip for bypassed hosts and auto-mock requests)
     start_time = System.monotonic_time(:microsecond)
 
     test_result =
-      if should_ignore_host?(host, tenant_id) do
-        {:error, :bypassed}
-      else
-        TestExecutor.execute(request_data_for_test_matching, tenant_id)
+      cond do
+        auto_mock_action != nil ->
+          {:error, :auto_mock}
+
+        should_ignore_host?(host, tenant_id) ->
+          {:error, :bypassed}
+
+        true ->
+          TestExecutor.execute(request_data_for_test_matching, tenant_id)
       end
 
     case test_result do
@@ -3921,6 +3964,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       assertion_result
     )
 
+    # Trigger auto-mock creation/update if headers were present
+    maybe_trigger_auto_mock(
+      auth_ctx.auth_info,
+      prepared_request_with_timing,
+      request_data_with_rules,
+      tenant_id
+    )
+
     # Log passthrough stats if not recording
     if not should_record do
       record_passthrough_stats(
@@ -3971,6 +4022,165 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       response_time,
       retry_count
     )
+  end
+
+  # Extract auto-mock action from headers, filter by tenant settings, handle deletes immediately.
+  # Returns {action | nil, updated_auth_info}.
+  defp extract_auto_mock_action(headers, auth_info, tenant_id) do
+    auto_mock_action =
+      case TestMatcher.check_test_header(headers) do
+        {:auto_create, test_id, opts} -> {:create, test_id, opts}
+        {:auto_update, test_id, update_info} -> {:update, test_id, update_info}
+        {:auto_delete, test_id, types} -> {:delete, test_id, types}
+        _ -> nil
+      end
+
+    auto_mock_action = filter_auto_mock_by_tenant_settings(auto_mock_action, tenant_id)
+
+    # Handle delete immediately (no need to wait for exchange recording)
+    auto_mock_action =
+      case auto_mock_action do
+        {:delete, test_id, types} ->
+          start_auto_mock_task(fn ->
+            AutoMockCreator.delete_mocks(test_id, tenant_id, types)
+          end)
+
+          nil
+
+        other ->
+          other
+      end
+
+    auth_info =
+      if auto_mock_action do
+        Map.put(auth_info, :auto_mock_action, auto_mock_action)
+      else
+        Map.delete(auth_info, :auto_mock_action)
+      end
+
+    {auto_mock_action, auth_info}
+  end
+
+  # Filter auto-mock action based on tenant settings
+  defp filter_auto_mock_by_tenant_settings(nil, _tenant_id), do: nil
+
+  defp filter_auto_mock_by_tenant_settings({:create, _test_id, _opts} = action, tenant_id) do
+    if Settings.get_auto_mock_create_enabled(tenant_id), do: action, else: nil
+  end
+
+  defp filter_auto_mock_by_tenant_settings({:update, _test_id, _update_info} = action, tenant_id) do
+    if Settings.get_auto_mock_update_enabled(tenant_id), do: action, else: nil
+  end
+
+  defp filter_auto_mock_by_tenant_settings({:delete, _test_id, _types} = action, tenant_id) do
+    if Settings.get_auto_mock_delete_enabled(tenant_id), do: action, else: nil
+  end
+
+  # Trigger auto-mock creation/update after exchange is recorded
+  defp maybe_trigger_auto_mock(auth_info, prepared_request, request_data, tenant_id) do
+    case Map.get(auth_info, :auto_mock_action) do
+      {:create, test_id, opts} ->
+        exchange_id = prepared_request[:record_id]
+
+        start_auto_mock_task(fn ->
+          case wait_for_exchange(exchange_id, tenant_id) do
+            :ok ->
+              create_opts =
+                [request_data: request_data]
+                |> maybe_put_opt(:types, opts[:types])
+                |> maybe_put_opt(:include_url, opts[:include_url])
+                |> maybe_put_opt(:exclude_url, opts[:exclude_url])
+                |> maybe_put_opt(:spy_url, opts[:spy_url])
+                |> maybe_put_opt(:mock_url, opts[:mock_url])
+                |> maybe_put_opt(:labels, opts[:labels])
+
+              AutoMockCreator.create_test(
+                exchange_id,
+                test_id,
+                tenant_id,
+                create_opts
+              )
+
+            :timeout ->
+              Logger.error(
+                "[AutoMock] Timed out waiting for exchange #{exchange_id}, skipping create"
+              )
+          end
+        end)
+
+      {:update, test_id, update_info} ->
+        exchange_id = prepared_request[:record_id]
+        labels = Map.get(update_info, :labels, %{})
+        types = Map.get(update_info, :types)
+
+        start_auto_mock_task(fn ->
+          case wait_for_exchange(exchange_id, tenant_id) do
+            :ok ->
+              update_opts =
+                [request_data: request_data, labels: labels]
+                |> maybe_put_opt(:types, types)
+
+              AutoMockCreator.update_mock(
+                exchange_id,
+                test_id,
+                tenant_id,
+                update_opts
+              )
+
+            :timeout ->
+              Logger.error(
+                "[AutoMock] Timed out waiting for exchange #{exchange_id}, skipping update"
+              )
+          end
+        end)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp start_auto_mock_task(fun) do
+    case Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fun) do
+      {:ok, _pid} -> :ok
+      {:error, reason} -> Logger.error("[AutoMock] Failed to start task: #{inspect(reason)}")
+    end
+  end
+
+  defp maybe_put_opt(opts, _key, nil), do: opts
+  defp maybe_put_opt(opts, :labels, map) when map_size(map) == 0, do: opts
+  defp maybe_put_opt(opts, key, value), do: Keyword.put(opts, key, value)
+
+  # Polls for an exchange to exist in the database with exponential backoff.
+  # Used to wait for async exchange recording to complete before auto-mock operations.
+  # Max wait: 8 attempts with 100ms initial delay doubling up to 2000ms cap = ~9.1 seconds total.
+  @exchange_poll_attempts 8
+  @exchange_poll_initial_ms 100
+
+  defp wait_for_exchange(exchange_id, tenant_id) do
+    wait_for_exchange(exchange_id, tenant_id, 1, @exchange_poll_initial_ms)
+  end
+
+  defp wait_for_exchange(exchange_id, tenant_id, attempt, delay_ms)
+       when attempt <= @exchange_poll_attempts do
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, exchange} when not is_nil(exchange) ->
+        :ok
+
+      _ ->
+        Process.sleep(delay_ms)
+        wait_for_exchange(exchange_id, tenant_id, attempt + 1, min(delay_ms * 2, 2_000))
+    end
+  end
+
+  defp wait_for_exchange(exchange_id, _tenant_id, _attempt, _delay_ms) do
+    Logger.warning(
+      "[AutoMock] Exchange #{exchange_id} not found after #{@exchange_poll_attempts} attempts"
+    )
+
+    :timeout
   end
 
   defp enrich_prepared_request_with_assertion(prepared_request, nil, _response, _response_time),
@@ -4471,6 +4681,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       retry_count,
       tenant_id,
       should_record
+    )
+
+    # Trigger auto-mock creation/update after exchange is recorded (HTTP path)
+    auth_info = Map.get(request_data, :auth_info, %{})
+
+    maybe_trigger_auto_mock(
+      auth_info,
+      prepared_request_with_timing,
+      request_data,
+      tenant_id
     )
 
     record_passthrough_if_not_recording(
@@ -6389,6 +6609,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp make_upstream_request(request_data, url, tenant_id, opts) do
+    # When a spy test is pending, we need to buffer the response (not stream)
+    # so that spy assertion headers can be added before sending to client.
+    # Always explicitly set the flag per-request to avoid stale state on keep-alive connections.
+    Process.put(:spy_test_pending, Map.get(request_data, :spy_test_info) != nil)
+
     client_socket = Keyword.get(opts, :client_socket)
     is_streaming = is_tuple(request_data.body) and elem(request_data.body, 0) == :stream
 
@@ -6480,7 +6705,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end
 
     Enum.reject(headers, fn {key, _value} ->
-      String.downcase(key) in headers_to_filter
+      lower = String.downcase(key)
+      lower in headers_to_filter or String.starts_with?(lower, "reactive-proxy-test-")
     end)
   end
 
@@ -6761,7 +6987,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       |> ReactiveProxy.StreamingBodyCollector.set_content_encoding(content_encoding)
 
     # Decide whether to stream to client immediately
-    if should_stream_response?(headers) do
+    # When a spy test is pending, force buffer mode so assertion headers
+    # can be added before sending headers to the client
+    spy_pending = Process.get(:spy_test_pending, false)
+
+    if should_stream_response?(headers) and not spy_pending do
       Logger.debug(
         "[HTTP/1.1 Inline] Streaming response (chunked or large), sending headers immediately"
       )
@@ -7041,8 +7271,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           )
 
         # Check if we should stream (chunked or large content-length)
+        # When a spy test is pending, force buffer mode so assertion headers
+        # can be added before sending headers to the client
+        spy_pending = Process.get(:spy_test_pending, false)
+
         new_loop_state =
-          if should_stream_response?(headers) and not loop_state.headers_sent do
+          if should_stream_response?(headers) and not loop_state.headers_sent and not spy_pending do
             Logger.debug("[Async Streaming] Streaming response, sending headers immediately")
             status = loop_state.status || 200
             send_streaming_response_headers(state.socket, status, headers)
@@ -10725,8 +10959,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     scheme = request_data[:scheme] || "http"
     host = request_data[:host] || "unknown"
     port = request_data[:port]
-    path = request_data[:path] || "/"
-    query_string = request_data[:query_string] || ""
+
+    # Extract path and query string from :uri if :path/:query_string not set
+    {path, query_string} = extract_path_and_query(request_data)
 
     # Build base URL
     url =
@@ -10744,8 +10979,50 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  # Extract path and query string from request_data, falling back to parsing :uri
+  defp extract_path_and_query(request_data) do
+    case {request_data[:path], request_data[:query_string]} do
+      {nil, _} ->
+        # No :path set — parse from :uri (SSL parsed requests)
+        extract_path_and_query_from_uri(request_data[:uri])
+
+      {path, query_string} ->
+        {path, query_string || ""}
+    end
+  end
+
+  defp extract_path_and_query_from_uri({:abs_path, full_path}) do
+    case String.split(full_path, "?", parts: 2) do
+      [path, query] -> {path, query}
+      [path] -> {path, ""}
+    end
+  end
+
+  defp extract_path_and_query_from_uri({:absoluteURI, _scheme, _host, _port, full_path}) do
+    case String.split(to_string(full_path), "?", parts: 2) do
+      [path, query] -> {path, query}
+      [path] -> {path, ""}
+    end
+  end
+
+  defp extract_path_and_query_from_uri(uri) when is_binary(uri) do
+    # Handle absolute URIs (e.g. "http://localhost:8080/path?q=1") by extracting just the path
+    case URI.parse(uri) do
+      %URI{path: path, query: query} when is_binary(path) and path != "" ->
+        {path, query || ""}
+
+      _ ->
+        case String.split(uri, "?", parts: 2) do
+          [path, query] -> {path, query}
+          [path] -> {path, ""}
+        end
+    end
+  end
+
+  defp extract_path_and_query_from_uri(_), do: {"/", ""}
+
   defp extract_query_params(request_data) do
-    query_string = request_data[:query_string] || ""
+    {_path, query_string} = extract_path_and_query(request_data)
 
     if query_string == "" do
       %{}

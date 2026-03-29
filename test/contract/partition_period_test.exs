@@ -267,7 +267,7 @@ defmodule ReactiveProxy.Contract.PartitionPeriodTest do
 
       # Should be in order
       dates = Enum.map(periods, & &1.start_date)
-      assert dates == Enum.sort(dates)
+      assert dates == Enum.sort(dates, Date)
     end
 
     test "week periods" do

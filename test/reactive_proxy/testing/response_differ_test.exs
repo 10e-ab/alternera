@@ -1,0 +1,529 @@
+defmodule ReactiveProxy.Testing.ResponseDifferTest do
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Testing.ResponseDiffer
+
+  # Helper to build a test-like struct with response fields
+  defp build_test(attrs) do
+    Map.merge(
+      %{
+        status_code: 200,
+        response_text_body: nil,
+        response_binary_body: nil,
+        response_body_file_path: nil,
+        response_content_type: "application/json",
+        response_headers: %{}
+      },
+      attrs
+    )
+  end
+
+  # Helper to build an exchange-like struct
+  defp build_exchange(attrs), do: build_test(attrs)
+
+  describe "generate_diff/2" do
+    test "detects status code changes" do
+      test = build_test(%{status_code: 200})
+      exchange = build_exchange(%{status_code: 201})
+
+      result = ResponseDiffer.generate_diff(test, exchange)
+
+      assert result.status_code_changed == true
+      assert result.status_code_old == 200
+      assert result.status_code_new == 201
+    end
+
+    test "detects no status code change" do
+      test = build_test(%{status_code: 200})
+      exchange = build_exchange(%{status_code: 200})
+
+      result = ResponseDiffer.generate_diff(test, exchange)
+
+      assert result.status_code_changed == false
+    end
+
+    test "includes response_diff, headers_diff, and diff_summary" do
+      test = build_test(%{response_text_body: "hello", response_content_type: "text/plain"})
+
+      exchange =
+        build_exchange(%{response_text_body: "world", response_content_type: "text/plain"})
+
+      result = ResponseDiffer.generate_diff(test, exchange)
+
+      assert is_binary(result.response_diff)
+      assert is_map(result.headers_diff)
+      assert is_map(result.diff_summary)
+    end
+  end
+
+  describe "diff_responses/2 - JSON" do
+    test "diffs two JSON bodies showing changes" do
+      test =
+        build_test(%{
+          response_text_body: ~s({"name":"Alice","age":30}),
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: ~s({"name":"Bob","age":30}),
+          response_content_type: "application/json"
+        })
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+
+      assert is_binary(diff)
+      # Should show the name change
+      assert String.contains?(diff, "Alice") or String.contains?(diff, "Bob")
+    end
+
+    test "handles identical JSON bodies" do
+      body = ~s({"key":"value"})
+      test = build_test(%{response_text_body: body, response_content_type: "application/json"})
+
+      exchange =
+        build_exchange(%{response_text_body: body, response_content_type: "application/json"})
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+
+      # No added/removed lines
+      refute String.contains?(diff, "\n+ ")
+      refute String.contains?(diff, "\n- ")
+    end
+
+    test "falls back to text diff on invalid JSON" do
+      test =
+        build_test(%{
+          response_text_body: "not json {",
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: "also not json }",
+          response_content_type: "application/json"
+        })
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert is_binary(diff)
+    end
+
+    test "diffs JSON with added fields" do
+      test =
+        build_test(%{
+          response_text_body: ~s({"a":1}),
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: ~s({"a":1,"b":2}),
+          response_content_type: "application/json"
+        })
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert String.contains?(diff, "b")
+    end
+
+    test "diffs JSON with removed fields" do
+      test =
+        build_test(%{
+          response_text_body: ~s({"a":1,"b":2}),
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: ~s({"a":1}),
+          response_content_type: "application/json"
+        })
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert String.contains?(diff, "b")
+    end
+  end
+
+  describe "diff_responses/2 - text" do
+    test "diffs two text bodies" do
+      test =
+        build_test(%{
+          response_text_body: "line one\nline two",
+          response_content_type: "text/plain"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: "line one\nline three",
+          response_content_type: "text/plain"
+        })
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert String.contains?(diff, "line two") or String.contains?(diff, "line three")
+    end
+
+    test "handles nil bodies gracefully" do
+      test = build_test(%{response_text_body: nil, response_content_type: "text/plain"})
+
+      exchange =
+        build_exchange(%{response_text_body: "new content", response_content_type: "text/plain"})
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert is_binary(diff)
+    end
+  end
+
+  describe "diff_responses/2 - binary" do
+    test "detects unchanged binary content" do
+      body = <<0, 1, 2, 3, 4, 5>>
+
+      test =
+        build_test(%{
+          response_binary_body: body,
+          response_content_type: "application/octet-stream"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_binary_body: body,
+          response_content_type: "application/octet-stream"
+        })
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert String.contains?(diff, "unchanged")
+    end
+
+    test "detects changed binary content with size info" do
+      test =
+        build_test(%{
+          response_binary_body: <<0, 1, 2>>,
+          response_content_type: "application/octet-stream"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_binary_body: <<3, 4, 5, 6, 7>>,
+          response_content_type: "application/octet-stream"
+        })
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert String.contains?(diff, "changed")
+      assert String.contains?(diff, "SHA256")
+    end
+  end
+
+  describe "generate_summary/2 - JSON" do
+    test "counts added, changed, and removed fields" do
+      test =
+        build_test(%{
+          response_text_body: ~s({"a":1,"b":2,"c":3}),
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: ~s({"a":1,"b":99,"d":4}),
+          response_content_type: "application/json"
+        })
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+
+      assert summary.content_type == "json"
+      assert summary.fields_added == 1
+      assert summary.fields_changed == 1
+      assert summary.fields_removed == 1
+      assert summary.total_changes == 3
+    end
+
+    test "counts array item changes" do
+      test =
+        build_test(%{
+          response_text_body: ~s({"items":[1,2]}),
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: ~s({"items":[1,2,3]}),
+          response_content_type: "application/json"
+        })
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+
+      assert summary.content_type == "json"
+      assert summary.array_items_added > 0
+    end
+
+    test "calculates size change in bytes" do
+      test =
+        build_test(%{
+          response_text_body: "short",
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: "a much longer string than before",
+          response_content_type: "application/json"
+        })
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+
+      assert summary.size_change_bytes > 0
+    end
+
+    test "handles invalid JSON gracefully" do
+      test =
+        build_test(%{
+          response_text_body: "not json",
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: "also not json",
+          response_content_type: "application/json"
+        })
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+
+      # Falls back to zero counts when JSON parsing fails
+      assert summary.content_type == "json"
+      assert summary.fields_added == 0
+    end
+  end
+
+  describe "generate_summary/2 - text" do
+    test "returns text content type" do
+      test = build_test(%{response_text_body: "a\nb", response_content_type: "text/plain"})
+
+      exchange =
+        build_exchange(%{response_text_body: "a\nc", response_content_type: "text/plain"})
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+
+      assert summary.content_type == "text"
+      assert summary.total_changes > 0
+    end
+  end
+
+  describe "generate_summary/2 - binary" do
+    test "returns binary content type with size change" do
+      test =
+        build_test(%{
+          response_binary_body: <<0, 1>>,
+          response_content_type: "application/octet-stream"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_binary_body: <<0, 1, 2, 3>>,
+          response_content_type: "application/octet-stream"
+        })
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+
+      assert summary.content_type == "binary"
+      assert summary.size_change_bytes == 2
+      assert summary.total_changes == 0
+    end
+  end
+
+  describe "header diffing" do
+    test "detects added headers" do
+      result =
+        ResponseDiffer.generate_diff(
+          build_test(%{response_headers: %{"content-type" => "text/html"}}),
+          build_exchange(%{
+            response_headers: %{
+              "content-type" => "text/html",
+              "x-custom" => "new"
+            }
+          })
+        )
+
+      assert result.headers_diff["x-custom"] == %{change: "added", value: "new"}
+    end
+
+    test "detects removed headers" do
+      result =
+        ResponseDiffer.generate_diff(
+          build_test(%{
+            response_headers: %{
+              "content-type" => "text/html",
+              "x-custom" => "old"
+            }
+          }),
+          build_exchange(%{response_headers: %{"content-type" => "text/html"}})
+        )
+
+      assert result.headers_diff["x-custom"] == %{change: "removed", value: "old"}
+    end
+
+    test "detects changed headers" do
+      result =
+        ResponseDiffer.generate_diff(
+          build_test(%{response_headers: %{"x-custom" => "old"}}),
+          build_exchange(%{response_headers: %{"x-custom" => "new"}})
+        )
+
+      assert result.headers_diff["x-custom"] == %{change: "changed", old: "old", new: "new"}
+    end
+
+    test "excludes volatile headers from diff" do
+      result =
+        ResponseDiffer.generate_diff(
+          build_test(%{
+            response_headers: %{
+              "date" => "Mon, 01 Jan 2024",
+              "set-cookie" => "session=abc",
+              "etag" => "\"123\"",
+              "x-request-id" => "req-1",
+              "x-custom" => "same"
+            }
+          }),
+          build_exchange(%{
+            response_headers: %{
+              "date" => "Tue, 02 Jan 2024",
+              "set-cookie" => "session=xyz",
+              "etag" => "\"456\"",
+              "x-request-id" => "req-2",
+              "x-custom" => "same"
+            }
+          })
+        )
+
+      # Volatile headers should not appear in diff
+      assert result.headers_diff == %{}
+    end
+
+    test "excludes reactive-proxy- prefixed headers" do
+      result =
+        ResponseDiffer.generate_diff(
+          build_test(%{
+            response_headers: %{"reactive-proxy-test-id" => "abc"}
+          }),
+          build_exchange(%{
+            response_headers: %{"reactive-proxy-test-id" => "xyz"}
+          })
+        )
+
+      assert result.headers_diff == %{}
+    end
+
+    test "handles nil headers" do
+      result =
+        ResponseDiffer.generate_diff(
+          build_test(%{response_headers: nil}),
+          build_exchange(%{response_headers: nil})
+        )
+
+      assert result.headers_diff == %{}
+    end
+  end
+
+  describe "edge cases" do
+    test "handles empty bodies" do
+      test = build_test(%{response_text_body: "", response_content_type: "text/plain"})
+      exchange = build_exchange(%{response_text_body: "", response_content_type: "text/plain"})
+
+      result = ResponseDiffer.generate_diff(test, exchange)
+      assert is_binary(result.response_diff)
+    end
+
+    test "handles mixed content types (text vs JSON)" do
+      test = build_test(%{response_text_body: "plain text", response_content_type: "text/plain"})
+
+      exchange =
+        build_exchange(%{
+          response_text_body: ~s({"key":"value"}),
+          response_content_type: "application/json"
+        })
+
+      # text? returns true for text/plain, so text diff is used
+      result = ResponseDiffer.generate_diff(test, exchange)
+      assert is_binary(result.response_diff)
+    end
+
+    test "handles HTML content type as text" do
+      test =
+        build_test(%{
+          response_text_body: "<h1>Old</h1>",
+          response_content_type: "text/html"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: "<h1>New</h1>",
+          response_content_type: "text/html"
+        })
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+      assert summary.content_type == "text"
+    end
+
+    test "handles XML content type as text" do
+      test =
+        build_test(%{
+          response_text_body: "<root>old</root>",
+          response_content_type: "application/xml"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: "<root>new</root>",
+          response_content_type: "application/xml"
+        })
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+      assert summary.content_type == "text"
+    end
+
+    test "handles nil content types (falls to binary)" do
+      test = build_test(%{response_text_body: "data", response_content_type: nil})
+      exchange = build_exchange(%{response_text_body: "data2", response_content_type: nil})
+
+      summary = ResponseDiffer.generate_summary(test, exchange)
+      assert summary.content_type == "binary"
+    end
+
+    test "reads from response_body_file_path when text/binary bodies are nil" do
+      # Create a temp file
+      path = Path.join(System.tmp_dir!(), "response_differ_test_#{System.unique_integer()}.txt")
+      File.write!(path, "file content")
+
+      test =
+        build_test(%{
+          response_text_body: nil,
+          response_body_file_path: path,
+          response_content_type: "text/plain"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: "different content",
+          response_content_type: "text/plain"
+        })
+
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert String.contains?(diff, "file content") or String.contains?(diff, "different")
+
+      File.rm(path)
+    end
+
+    test "returns empty string when file path doesn't exist" do
+      test =
+        build_test(%{
+          response_text_body: nil,
+          response_body_file_path: "/nonexistent/path.txt",
+          response_content_type: "text/plain"
+        })
+
+      exchange =
+        build_exchange(%{response_text_body: "content", response_content_type: "text/plain"})
+
+      # Should not crash
+      diff = ResponseDiffer.diff_responses(test, exchange)
+      assert is_binary(diff)
+    end
+  end
+end

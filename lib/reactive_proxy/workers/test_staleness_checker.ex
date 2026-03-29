@@ -52,10 +52,11 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   }
 
   @batch_size 50
-  @exchange_limit 100
+  @exchange_limit 10
   @similarity_threshold 0.7
   @min_check_interval_hours 6
   @test_timeout_ms 30_000
+  @max_pending_candidates 10
 
   @doc """
   Main entry point for Oban jobs.
@@ -80,8 +81,21 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     Logger.info("Starting mock staleness check for test #{test_id} in tenant #{tenant_id}")
     start_time = System.monotonic_time(:millisecond)
 
-    # Check the test (no need to load tenant for single test checks)
-    result = check_single_test(test_id, tenant_id)
+    # Load tenant for tenant-level ignore rules
+    tenant =
+      case get_tenant(tenant_id) do
+        {:ok, t} ->
+          t
+
+        {:error, reason} ->
+          Logger.warning(
+            "[StalenessChecker] Failed to load tenant #{tenant_id}: #{inspect(reason)}"
+          )
+
+          nil
+      end
+
+    result = check_single_test(test_id, tenant_id, tenant)
 
     duration_ms = System.monotonic_time(:millisecond) - start_time
 
@@ -157,14 +171,14 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     Ash.get(Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new())
   end
 
-  defp check_single_test(test_id, tenant_id) do
+  defp check_single_test(test_id, tenant_id, tenant) do
     # Load the specific test using Ash.get (more reliable than query filters)
     case Ash.get(Test, test_id, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, test} ->
         # Check if test is a mock (staleness check only applies to mocks)
         if test.type == :mock do
           # Check this specific test for staleness
-          result = check_test_for_staleness(test, tenant_id)
+          result = check_test_for_staleness(test, tenant_id, tenant)
 
           case result do
             {:ok, count} ->
@@ -199,17 +213,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       tests
       |> Enum.chunk_every(@batch_size)
       |> Enum.flat_map(fn batch ->
-        Enum.map(batch, &check_test_for_staleness(&1, tenant.id))
+        Enum.map(batch, &check_test_for_staleness(&1, tenant.id, tenant))
       end)
 
     # Aggregate results
     tests_checked = length(results)
 
-    candidates_created =
-      Enum.count(results, fn
-        {:ok, _count} -> true
-        _ -> false
-      end)
+    candidates_created = Enum.sum(for {:ok, count} <- results, do: count)
 
     %{
       tests_checked: tests_checked,
@@ -260,11 +270,11 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
-  defp check_test_for_staleness(test, tenant_id) do
+  defp check_test_for_staleness(test, tenant_id, tenant) do
     task =
       Task.async(fn ->
         try do
-          process_test(test, tenant_id)
+          process_test(test, tenant_id, tenant)
         catch
           :exit, reason ->
             Logger.error("Test #{test.id} check timed out or crashed: #{inspect(reason)}")
@@ -286,16 +296,37 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
-  defp process_test(test, tenant_id) do
+  defp process_test(test, tenant_id, tenant) do
+    # Skip if we already have enough pending candidates for this test
+    pending_count = count_pending_candidates(test.id, tenant_id)
+
+    if pending_count >= @max_pending_candidates do
+      Logger.debug(
+        "Skipping staleness check for test #{test.id} - already has #{pending_count} pending candidates"
+      )
+
+      update_check_timestamp(test)
+      mark_update_available(test, true)
+      {:ok, 0}
+    else
+      do_process_test(test, tenant_id, tenant, pending_count)
+    end
+  end
+
+  defp do_process_test(test, tenant_id, tenant, pending_count) do
     # Look for exchanges from the last 24 hours
     newer_than = DateTime.utc_now() |> DateTime.add(-24, :hour)
+
+    # Only fetch as many as we can still create
+    remaining_slots = @max_pending_candidates - pending_count
+    fetch_limit = min(@exchange_limit, remaining_slots)
 
     # Find similar exchanges
     similar_exchanges =
       SimilarityMatcher.find_similar_exchanges(test,
         tenant_id: tenant_id,
         threshold: @similarity_threshold,
-        limit: @exchange_limit,
+        limit: fetch_limit,
         newer_than: newer_than
       )
 
@@ -305,28 +336,25 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     if similar_exchanges != [] do
       Logger.debug("Found #{length(similar_exchanges)} similar exchanges for test #{test.id}")
 
-      # Create update candidates for top matches
+      # Create update candidates for all matches (already limited by fetch_limit)
       results =
-        similar_exchanges
-        |> Enum.take(3)
-        |> Enum.map(fn %{exchange: exchange, score: score} ->
-          create_update_candidate(test, exchange, score, tenant_id)
+        Enum.map(similar_exchanges, fn %{exchange: exchange, score: score} ->
+          create_update_candidate(test, exchange, score, tenant_id, tenant)
         end)
 
       candidates_created = Enum.count(results, &match?({:ok, _}, &1))
-      candidates_skipped = Enum.count(results, &match?({:skipped, :already_exists}, &1))
 
-      # Mark test as having updates available if new candidates were created
-      # OR if candidates were skipped because they already exist (meaning pending candidates exist)
-      if candidates_created > 0 or candidates_skipped > 0 do
+      # Mark test as having updates available based on whether pending candidates actually exist
+      if candidates_created > 0 or pending_count > 0 do
         mark_update_available(test, true)
+      else
+        mark_update_available(test, false)
       end
 
       {:ok, candidates_created}
     else
-      # No similar exchanges found - but check if there are existing pending candidates
-      # before marking as no updates (they might have been created in previous runs)
-      if has_pending_candidates?(test.id, tenant_id) do
+      # No similar exchanges found - check existing pending candidates
+      if pending_count > 0 do
         mark_update_available(test, true)
       else
         mark_update_available(test, false)
@@ -336,9 +364,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
-  defp create_update_candidate(test, exchange, similarity_score, tenant_id) do
-    # Check if a candidate already exists for this test+exchange pair
-    # (pending, applied, or dismissed - don't suggest the same exchange twice)
+  defp create_update_candidate(test, exchange, similarity_score, tenant_id, tenant) do
     if candidate_exists?(test.id, exchange.id, tenant_id) do
       Logger.debug(
         "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - candidate already exists"
@@ -346,18 +372,57 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       {:skipped, :already_exists}
     else
-      # Generate diff
       diff_result = ResponseDiffer.generate_diff(test, exchange)
 
-      # Check if all changes should be ignored based on test's ignore rules
-      if IgnoreRuleMatcher.should_ignore_candidate?(test, diff_result) do
+      evaluate_and_store_candidate(
+        test,
+        exchange,
+        diff_result,
+        similarity_score,
+        tenant_id,
+        tenant
+      )
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Failed to create update candidate for test #{test.id}, exchange #{exchange.id}: #{inspect(error)}"
+      )
+
+      {:error, error}
+  end
+
+  defp evaluate_and_store_candidate(
+         test,
+         exchange,
+         diff_result,
+         similarity_score,
+         tenant_id,
+         tenant
+       ) do
+    cond do
+      not diff_has_changes?(diff_result) ->
+        Logger.debug(
+          "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - no actual changes detected"
+        )
+
+        {:skipped, :no_changes}
+
+      IgnoreRuleMatcher.should_ignore_candidate?(test, diff_result, tenant) ->
         Logger.debug(
           "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - all changes covered by ignore rules"
         )
 
         {:skipped, :ignored_by_rules}
-      else
-        # Create the update candidate
+
+      identical_diff_exists?(test.id, tenant_id, diff_result) ->
+        Logger.debug(
+          "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - identical diff already pending"
+        )
+
+        {:skipped, :duplicate_diff}
+
+      true ->
         TestUpdateCandidate.create(
           %{
             tenant_id: tenant_id,
@@ -372,15 +437,20 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
           },
           tenant: tenant_id
         )
-      end
     end
-  rescue
-    error ->
-      Logger.error(
-        "Failed to create update candidate for test #{test.id}, exchange #{exchange.id}: #{inspect(error)}"
-      )
+  end
 
-      {:error, error}
+  defp diff_has_changes?(diff_result) do
+    has_body =
+      diff_result.response_diff != nil and
+        diff_result.response_diff != "" and
+        (String.contains?(diff_result.response_diff, ["\n+ ", "\n- "]) or
+           String.starts_with?(diff_result.response_diff, ["+ ", "- "]))
+
+    has_headers = diff_result.headers_diff != nil and diff_result.headers_diff != %{}
+    has_status = diff_result.status_code_changed == true
+
+    has_body or has_headers or has_status
   end
 
   # Check if a candidate already exists for this test+exchange pair
@@ -398,17 +468,49 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     )
   end
 
-  defp has_pending_candidates?(test_id, tenant_id) do
+  # Check if a pending candidate with an identical diff_summary already exists for this test.
+  # This prevents duplicate "Changes: Body" entries when multiple exchanges produce the same diff.
+  # We compare diff_summary (a stable JSON map) rather than response_diff (text that may be
+  # normalized differently when stored in the database).
+  defp identical_diff_exists?(test_id, tenant_id, diff_result) do
     import Ecto.Query
 
-    ReactiveProxy.Repo.exists?(
+    diff_summary = diff_result.diff_summary
+    status_changed = diff_result.status_code_changed == true
+
+    return_early =
+      diff_summary == nil or diff_summary == %{}
+
+    if return_early do
+      false
+    else
+      # Use JSONB comparison in Postgres for exact match on diff_summary
+      ReactiveProxy.Repo.exists?(
+        from(c in ReactiveProxy.Testing.TestUpdateCandidate,
+          where:
+            c.test_id == ^test_id and
+              c.tenant_id == ^tenant_id and
+              is_nil(c.applied_at) and
+              is_nil(c.dismissed_at) and
+              c.status_code_changed == ^status_changed and
+              fragment("?::jsonb = ?::jsonb", c.diff_summary, ^diff_summary)
+        )
+      )
+    end
+  end
+
+  defp count_pending_candidates(test_id, tenant_id) do
+    import Ecto.Query
+
+    ReactiveProxy.Repo.aggregate(
       from(c in ReactiveProxy.Testing.TestUpdateCandidate,
         where:
           c.test_id == ^test_id and
             c.tenant_id == ^tenant_id and
             is_nil(c.applied_at) and
             is_nil(c.dismissed_at)
-      )
+      ),
+      :count
     )
   end
 

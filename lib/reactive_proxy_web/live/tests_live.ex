@@ -22,8 +22,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Note: @page_size removed - tests loading is handled by TestsListTab component
   # Base tabs - filtered at runtime based on feature flags
   @all_tabs [
-    %{id: "mocks", label: "Mocks", filter: :mock},
-    %{id: "spies", label: "Spies", filter: :spy},
+    %{id: "mocks_spies", label: "Mocks & Spies", filter: [:mock, :spy]},
     %{id: "probes", label: "Probes", filter: :probe, feature: :probes_enabled},
     %{id: "scenarios", label: "Scenarios", filter: :scenario, feature: :scenarios_enabled},
     %{id: "executions", label: "Executions", filter: :execution}
@@ -60,7 +59,19 @@ defmodule ReactiveProxyWeb.TestsLive do
         Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:tests")
 
         socket
-        |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
+        |> VisibilityHook.attach(
+          restart_timer: {:update_memory, @memory_check_interval},
+          on_visible: fn s ->
+            tab = Map.get(s.assigns, :active_tab, "mocks_spies")
+
+            send_update(TestsListTab,
+              id: "tests-list-tab-#{tab}",
+              action: :refresh
+            )
+
+            s
+          end
+        )
         |> then(fn s ->
           if Application.get_env(:reactive_proxy, :show_navbar_memory, false) do
             Process.send_after(self(), :update_memory, @memory_check_interval)
@@ -98,9 +109,9 @@ defmodule ReactiveProxyWeb.TestsLive do
       # Editor modal state - managed by parent
       |> assign(:show_editor, false)
       |> assign(:selected_test, nil)
-      |> assign(:timezone, "UTC")
+      |> assign(:timezone, current_user.timezone || "UTC")
       # Tab navigation state
-      |> assign(:active_tab, "mocks")
+      |> assign(:active_tab, "mocks_spies")
       |> assign(:tabs, enabled_tabs())
       # Feature flags
       |> assign(:probes_enabled, Features.probes_enabled?())
@@ -135,10 +146,18 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Get tab from query params, default to "mocks"
     # Use tests_tab prefix to avoid conflicts with other pages' tabs
-    tab = Map.get(params, "tests_tab", "mocks")
+    tab = Map.get(params, "tests_tab", "mocks_spies")
+    # Support legacy "mocks" and "spies" tab IDs from old URLs
+    tab =
+      case tab do
+        "mocks" -> "mocks_spies"
+        "spies" -> "mocks_spies"
+        other -> other
+      end
+
     tabs = enabled_tabs()
     valid_tabs = Enum.map(tabs, & &1.id)
-    active_tab = if tab in valid_tabs, do: tab, else: "mocks"
+    active_tab = if tab in valid_tabs, do: tab, else: "mocks_spies"
 
     # Load filters from URL params (using tests_ prefix)
     filters = load_filters_from_params(params)
@@ -154,6 +173,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> maybe_put_filter("tests_name", filters["name"], "")
       |> maybe_put_filter("tests_enabled", filters["enabled"], "all")
       |> maybe_put_filter("tests_priority", filters["priority"], "all")
+      |> maybe_put_filter("tests_type", filters["type"], "all")
       |> maybe_put_bool_param("tests_filters_collapsed", filters_collapsed, false)
 
     # Build current_uri from params for navbar link preservation
@@ -194,7 +214,8 @@ defmodule ReactiveProxyWeb.TestsLive do
     %{
       "name" => params["tests_name"] || "",
       "enabled" => params["tests_enabled"] || "all",
-      "priority" => params["tests_priority"] || "all"
+      "priority" => params["tests_priority"] || "all",
+      "type" => params["tests_type"] || "all"
     }
   end
 
@@ -324,6 +345,13 @@ defmodule ReactiveProxyWeb.TestsLive do
     else
       nil
     end
+  end
+
+  @impl true
+  def handle_event("reorder_group_keys", params, socket) do
+    component_id = "tests-list-tab-#{socket.assigns.active_tab}"
+    send_update(TestsListTab, id: component_id, reorder_group_keys: params)
+    {:noreply, socket}
   end
 
   @impl true
@@ -1538,12 +1566,15 @@ defmodule ReactiveProxyWeb.TestsLive do
         _ -> "Test saved successfully"
       end
 
+    return_path = get_return_path(socket)
+
     socket =
       socket
       |> notify_success(message)
       |> assign(:show_editor, false)
       |> assign(:selected_test, nil)
       |> load_tests()
+      |> push_navigate(to: return_path)
 
     {:noreply, socket}
   end
@@ -1744,6 +1775,63 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
+  # Handle TestsListTab view mode change (table/labels)
+  def handle_info({:tests_list_tab_view_mode_changed, view_mode}, socket) do
+    url_params =
+      Map.put(socket.assigns.url_params, "tests_view", to_string(view_mode))
+
+    current_uri = build_current_uri(url_params)
+
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+
+    {:noreply, push_patch(socket, to: current_uri, replace: true)}
+  end
+
+  # Handle TestsListTab group-by keys change
+  def handle_info({:tests_list_tab_group_by_changed, group_by_keys}, socket) do
+    group_by_str = Enum.join(group_by_keys, ",")
+
+    url_params =
+      if group_by_str == "" do
+        Map.delete(socket.assigns.url_params, "tests_group_by")
+      else
+        Map.put(socket.assigns.url_params, "tests_group_by", group_by_str)
+      end
+
+    current_uri = build_current_uri(url_params)
+
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+
+    {:noreply, push_patch(socket, to: current_uri, replace: true)}
+  end
+
+  # Handle TestsListTab expanded nodes change
+  def handle_info({:tests_list_tab_expanded_changed, labels_expanded}, socket) do
+    expanded_str = labels_expanded |> MapSet.to_list() |> Enum.join(",")
+
+    url_params =
+      if expanded_str == "" do
+        Map.delete(socket.assigns.url_params, "tests_expanded")
+      else
+        Map.put(socket.assigns.url_params, "tests_expanded", expanded_str)
+      end
+
+    current_uri = build_current_uri(url_params)
+
+    socket =
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+
+    {:noreply, push_patch(socket, to: current_uri, replace: true)}
+  end
+
   # Handle TestsListTab filters collapsed state
   def handle_info({:tests_list_tab_filters_collapsed, collapsed}, socket) do
     url_params =
@@ -1915,7 +2003,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Load compilation status for the tenant
   defp load_compilation_status(socket) do
     tenant_id = socket.assigns.tenant_id
-    active_tab = socket.assigns[:active_tab] || "mocks"
+    active_tab = socket.assigns[:active_tab] || "mocks_spies"
     test_type = get_test_type_from_tab(active_tab)
 
     case TestsStorage.get_compilation_status(tenant_id) do
@@ -1954,6 +2042,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp get_test_type_from_tab(tab) do
     case tab do
+      "mocks_spies" -> :mock
       "mocks" -> :mock
       "spies" -> :spy
       _ -> :mock
@@ -1994,8 +2083,9 @@ defmodule ReactiveProxyWeb.TestsLive do
     """
   end
 
-  defp line_class(:added), do: "text-green-400"
-  defp line_class(:removed), do: "text-red-400"
+  defp line_class(:added), do: "text-blue-400 bg-blue-900/20"
+  defp line_class(:removed), do: "text-red-400 bg-red-900/20"
+  defp line_class(:separator), do: "text-gray-600"
   defp line_class(_), do: "text-gray-400"
 
   defp update_test_update_available_flag(test_id, current_user, tenant_id) do
@@ -2178,6 +2268,10 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp maybe_filter_by_priority(query, _), do: query
 
   defp maybe_filter_by_tab_type(query, nil), do: query
+
+  defp maybe_filter_by_tab_type(query, types) when is_list(types) do
+    Ash.Query.filter(query, type in ^types)
+  end
 
   defp maybe_filter_by_tab_type(query, type) when is_atom(type) do
     Ash.Query.filter(query, type == ^type)
@@ -2486,6 +2580,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> maybe_put_filter("tests_name", filters["name"], "")
       |> maybe_put_filter("tests_enabled", filters["enabled"], "all")
       |> maybe_put_filter("tests_priority", filters["priority"], "all")
+      |> maybe_put_filter("tests_type", filters["type"], "all")
       # Remove nested maps and other non-serializable values
       |> Enum.filter(fn
         {_key, value} when is_map(value) -> false

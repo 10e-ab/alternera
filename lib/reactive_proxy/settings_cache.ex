@@ -388,6 +388,7 @@ defmodule ReactiveProxy.SettingsCache do
     |> Map.merge(rate_limit_persist_settings(tenant))
     |> Map.merge(monitor_settings(tenant))
     |> Map.merge(pool_tuning_settings(tenant))
+    |> Map.merge(testing_settings(tenant))
     |> Map.put(:auto_pause_on_expand, false)
     |> Map.put(:timezone, "UTC")
   end
@@ -521,6 +522,15 @@ defmodule ReactiveProxy.SettingsCache do
       max_concurrent_connections: tenant.max_concurrent_connections,
       # Inbound HTTP/2 max concurrent streams per connection - nil means use global default
       inbound_http2_max_concurrent_streams: tenant.inbound_http2_max_concurrent_streams
+    }
+  end
+
+  defp testing_settings(tenant) do
+    %{
+      default_test_organize_by: tenant.default_test_organize_by || [],
+      auto_mock_create_enabled: tenant.auto_mock_create_enabled == true,
+      auto_mock_update_enabled: tenant.auto_mock_update_enabled == true,
+      auto_mock_delete_enabled: tenant.auto_mock_delete_enabled == true
     }
   end
 

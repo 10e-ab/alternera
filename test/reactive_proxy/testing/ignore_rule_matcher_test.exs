@@ -692,6 +692,130 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
     end
   end
 
+  describe "JSON path field matching" do
+    test "ignores body when path pattern matches nested field via prefix" do
+      rules = %{"body" => %{"ignored_field_patterns" => [%{"path" => "$.data"}]}}
+
+      diff =
+        "{\n    \"data\": {\n      \"languages\": [\n        {\n-         \"language\": \"ace\"\n+         \"language\": \"ab\"\n        }\n"
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{content_type: "json"}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "ignores body when path pattern matches nested field via prefix (string keys in diff_summary)" do
+      rules = %{"body" => %{"ignored_field_patterns" => [%{"path" => "$.data"}]}}
+
+      diff =
+        "{\n    \"data\": {\n      \"languages\": [\n        {\n-         \"language\": \"ace\"\n+         \"language\": \"ab\"\n        }\n"
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{"content_type" => "json"}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "ignores body when exact nested path matches" do
+      rules = %{
+        "body" => %{
+          "ignored_field_patterns" => [%{"path" => "$.data.languages.language"}]
+        }
+      }
+
+      diff =
+        "{\n    \"data\": {\n      \"languages\": [\n        {\n-         \"language\": \"ace\"\n+         \"language\": \"ab\"\n        }\n"
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{"content_type" => "json"}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "does not ignore body when path pattern does not match" do
+      rules = %{"body" => %{"ignored_field_patterns" => [%{"path" => "$.other"}]}}
+
+      diff =
+        "{\n    \"data\": {\n      \"languages\": [\n        {\n-         \"language\": \"ace\"\n+         \"language\": \"ab\"\n        }\n"
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{"content_type" => "json"}
+      }
+
+      refute IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "ignores body when wildcard path matches" do
+      rules = %{"body" => %{"ignored_field_patterns" => [%{"path" => "$.data.*.language"}]}}
+
+      diff =
+        "{\n    \"data\": {\n      \"languages\": [\n        {\n-         \"language\": \"ace\"\n+         \"language\": \"ab\"\n        }\n"
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{"content_type" => "json"}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "ignores body when top-level field matches" do
+      rules = %{"body" => %{"ignored_field_patterns" => [%{"path" => "$.timestamp"}]}}
+
+      diff = "{\n-   \"timestamp\": \"2026-01-01\"\n+   \"timestamp\": \"2026-03-29\"\n}"
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{"content_type" => "json"}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "partial match does not ignore when other fields also changed" do
+      rules = %{"body" => %{"ignored_field_patterns" => [%{"path" => "$.timestamp"}]}}
+
+      diff =
+        "{\n-   \"timestamp\": \"2026-01-01\"\n+   \"timestamp\": \"2026-03-29\"\n-   \"name\": \"Alice\"\n+   \"name\": \"Bob\"\n}"
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{"content_type" => "json"}
+      }
+
+      refute IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "multiple path patterns cover all changed fields" do
+      rules = %{
+        "body" => %{
+          "ignored_field_patterns" => [
+            %{"path" => "$.timestamp"},
+            %{"path" => "$.name"}
+          ]
+        }
+      }
+
+      diff =
+        "{\n-   \"timestamp\": \"2026-01-01\"\n+   \"timestamp\": \"2026-03-29\"\n-   \"name\": \"Alice\"\n+   \"name\": \"Bob\"\n}"
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{"content_type" => "json"}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+  end
+
   describe "wildcard pattern matching" do
     test "matches start wildcard" do
       rules = %{

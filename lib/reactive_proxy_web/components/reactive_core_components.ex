@@ -53,6 +53,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         "lg" -> "sm:max-w-xl"
         "xl" -> "sm:max-w-2xl"
         "2xl" -> "sm:max-w-4xl"
+        "3xl" -> "sm:max-w-6xl"
         "full" -> "sm:max-w-[98%] max-w-[2000px]"
         _ -> "sm:max-w-lg"
       end

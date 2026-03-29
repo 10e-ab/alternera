@@ -7,12 +7,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   use ReactiveProxyWeb, :live_component
   require Logger
   require Ash.Query
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Scenario
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Workers.TestStalenessChecker
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 20
 
@@ -36,9 +39,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:show_diff_modal, false)
      |> assign(:diff_candidate, nil)
      |> assign(:diff_test, nil)
+     |> assign(:ignore_test_result, nil)
      |> assign(:skipped_headers, MapSet.new())
      |> assign(:sort_field, :priority)
      |> assign(:sort_direction, :asc)
+     |> assign(:label_filters, %{})
+     |> assign(:view_mode, :labels)
+     |> assign(:group_by_keys, [])
+     |> assign(:available_label_keys, [])
+     |> assign(:labels_tree, [])
+     |> assign(:labels_view_tests, [])
+     |> assign(:labels_expanded, MapSet.new())
      |> assign(:selected_execution, nil)
      |> assign(:running_probes, MapSet.new())
      |> assign(:show_add_to_scenario_modal, false)
@@ -57,6 +68,26 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
       Map.has_key?(assigns, :collapsed_row_id) && assigns[:action] == :collapse ->
         {:ok, handle_row_collapse(socket, assigns.collapsed_row_id)}
+
+      assigns[:action] == :refresh ->
+        {:ok, maybe_load_labels_view(socket)}
+
+      Map.has_key?(assigns, :reorder_group_keys) ->
+        %{"from" => from, "to" => to} = assigns.reorder_group_keys
+        keys = socket.assigns.group_by_keys
+        from_idx = if is_integer(from), do: from, else: String.to_integer(from)
+        to_idx = if is_integer(to), do: to, else: String.to_integer(to)
+        item = Enum.at(keys, from_idx)
+        keys = List.delete_at(keys, from_idx)
+        keys = List.insert_at(keys, to_idx, item)
+
+        socket =
+          socket
+          |> assign(:group_by_keys, keys)
+          |> build_labels_tree()
+
+        notify_group_by_changed(socket)
+        {:ok, socket}
 
       true ->
         # Continue with normal update processing
@@ -96,17 +127,51 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp maybe_handle_test_execution(socket, _), do: socket
 
   defp maybe_update_core_assigns(socket, %{tenant_id: tenant_id} = assigns) do
+    current_user = assigns.current_user
+
     socket
     |> assign(:id, assigns[:id])
     |> assign(:tenant_id, tenant_id)
-    |> assign(:current_user, assigns.current_user)
+    |> assign(:current_user, current_user)
     |> assign(:timezone, assigns[:timezone] || "UTC")
     |> assign(:test_type, assigns[:test_type] || :mock)
     |> assign(:url_params, assigns[:url_params] || %{})
     |> assign(:scenarios_enabled, assigns[:scenarios_enabled] || false)
+    |> assign_new(:is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
+    |> maybe_refresh_after_editor_close(assigns)
   end
 
   defp maybe_update_core_assigns(socket, _), do: socket
+
+  defp maybe_refresh_after_editor_close(socket, _assigns), do: socket
+
+  defp reload_candidates_for_expanded_rows(socket) do
+    expanded = socket.assigns.labels_expanded
+
+    if MapSet.size(expanded) > 0 do
+      Enum.reduce(expanded, socket, fn path, acc ->
+        case find_test_id_for_path(acc.assigns[:labels_tree] || [], path) do
+          nil -> acc
+          test_id -> load_tree_test_with_candidates(acc, test_id)
+        end
+      end)
+    else
+      socket
+    end
+  end
+
+  defp find_test_id_for_path(tree, target_path) do
+    Enum.find_value(tree, fn
+      {:test, test, path} ->
+        if path == target_path, do: to_string(test.id)
+
+      {:group, group} ->
+        find_test_id_for_path(group.children, target_path)
+
+      _ ->
+        nil
+    end)
+  end
 
   defp maybe_initialize_or_refresh(socket, assigns) do
     cond do
@@ -120,6 +185,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         socket
         |> assign(:test_type, assigns[:test_type])
         |> assign(:current_page, 1)
+        |> assign(:label_filters, %{})
         |> load_tests()
 
       true ->
@@ -127,9 +193,51 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  defp handle_staleness_check_complete(socket, %{test_id: test_id, result: _result}) do
-    # Just refresh the test data - parent LiveView handles the notification
-    force_restream_test(socket, test_id)
+  defp handle_staleness_check_complete(socket, %{test_id: test_id, result: result}) do
+    candidates_created = Map.get(result, :candidates_created, 0)
+
+    socket = force_restream_test(socket, test_id)
+
+    if candidates_created > 0 do
+      # In tree view: expand the test node and load update_candidates for display
+      socket =
+        if socket.assigns.view_mode == :labels do
+          # Find and expand the test's tree path
+          path = find_test_tree_path(socket.assigns[:labels_tree] || [], test_id)
+
+          labels_expanded =
+            if path do
+              MapSet.put(socket.assigns.labels_expanded, path)
+            else
+              socket.assigns.labels_expanded
+            end
+
+          socket
+          |> assign(:labels_expanded, labels_expanded)
+          |> load_tree_test_with_candidates(test_id)
+        else
+          # In table view: expand the test row
+          expanded_rows = MapSet.put(socket.assigns.expanded_rows, test_id)
+          assign(socket, :expanded_rows, expanded_rows)
+        end
+
+      socket
+    else
+      socket
+    end
+  end
+
+  defp find_test_tree_path(tree, test_id) do
+    Enum.find_value(tree, fn
+      {:test, test, path} ->
+        if to_string(test.id) == to_string(test_id), do: path, else: nil
+
+      {:group, group} ->
+        find_test_tree_path(group.children, test_id)
+
+      _ ->
+        nil
+    end)
   end
 
   defp handle_probe_complete(socket, %{test_id: test_id, execution: _execution}) do
@@ -149,19 +257,23 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp handle_test_execution(socket, %{test_id: test_id, execution_result: _execution_result}) do
-    # Reload executions if the row is expanded
     test_id_string = to_string(test_id)
-    expanded_rows = socket.assigns.expanded_rows
 
+    # Reload executions if the test's executions are currently loaded (visible in any view mode)
     socket =
-      if MapSet.member?(expanded_rows, test_id_string) do
+      if Map.has_key?(socket.assigns.test_executions, test_id_string) do
         load_test_executions(socket, test_id_string)
       else
         socket
       end
 
-    # Refresh the test in the stream to show updated last_execution_result
-    force_restream_test(socket, test_id_string)
+    # In labels/tree mode, skip the expensive stream update + tree rebuild since
+    # the table stream isn't visible. Tree data refreshes on user interaction.
+    if socket.assigns.view_mode == :labels do
+      socket
+    else
+      force_restream_test(socket, test_id_string)
+    end
   end
 
   # Handle row expand forwarded from parent LiveView via send_update
@@ -201,18 +313,27 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     filters = %{
       "name" => params["tests_name"] || "",
       "enabled" => params["tests_enabled"] || "all",
-      "priority" => params["tests_priority"] || "all"
+      "priority" => params["tests_priority"] || "all",
+      "type" => params["tests_type"] || "all"
     }
-
-    filters_collapsed = params["tests_filters_collapsed"] == "true"
-    active_filter_count = count_active_filters(filters)
 
     socket
     |> assign(:filters, filters)
     |> assign(:filter_form, to_form(filters))
-    |> assign(:active_filter_count, active_filter_count)
-    |> assign(:filters_collapsed, filters_collapsed)
+    |> assign(:active_filter_count, count_active_filters(filters))
+    |> assign(:view_mode, if(params["tests_view"] == "table", do: :table, else: :labels))
+    |> assign(:group_by_keys, parse_comma_list(params["tests_group_by"]))
+    |> assign(:labels_expanded, parse_comma_set(params["tests_expanded"]))
+    |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
   end
+
+  defp parse_comma_list(nil), do: []
+  defp parse_comma_list(""), do: []
+  defp parse_comma_list(str), do: String.split(str, ",", trim: true)
+
+  defp parse_comma_set(nil), do: MapSet.new()
+  defp parse_comma_set(""), do: MapSet.new()
+  defp parse_comma_set(str), do: str |> String.split(",", trim: true) |> MapSet.new()
 
   # Event handlers
 
@@ -234,11 +355,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
+  def handle_event("refresh_list", _params, socket) do
+    {:noreply, maybe_load_labels_view(socket)}
+  end
+
   def handle_event("clear_filters", _params, socket) do
     initial_filters = %{
       "name" => "",
       "enabled" => "all",
-      "priority" => "all"
+      "priority" => "all",
+      "type" => "all"
     }
 
     socket =
@@ -268,7 +394,201 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket
       |> assign(:sort_field, sort_field)
       |> assign(:sort_direction, sort_direction)
+      |> assign(:current_page, 1)
       |> load_tests()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("prev_page", _, socket) do
+    page = max(1, socket.assigns.current_page - 1)
+
+    socket =
+      socket
+      |> assign(:current_page, page)
+      |> load_tests()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("next_page", _, socket) do
+    page = min(socket.assigns.total_pages, socket.assigns.current_page + 1)
+
+    socket =
+      socket
+      |> assign(:current_page, page)
+      |> load_tests()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("goto_page", %{"page" => page_str}, socket) do
+    page =
+      case Integer.parse(page_str) do
+        {num, ""} -> num
+        _ -> socket.assigns.current_page
+      end
+
+    page = max(1, min(socket.assigns.total_pages, page))
+
+    socket =
+      socket
+      |> assign(:current_page, page)
+      |> load_tests()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("filter_by_label", %{"key" => key, "value" => value}, socket) do
+    label_filters = Map.put(socket.assigns.label_filters, key, value)
+
+    socket =
+      socket
+      |> assign(:label_filters, label_filters)
+      |> assign(:current_page, 1)
+      |> load_tests()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("remove_label_filter", %{"key" => key}, socket) do
+    label_filters = Map.delete(socket.assigns.label_filters, key)
+
+    socket =
+      socket
+      |> assign(:label_filters, label_filters)
+      |> assign(:current_page, 1)
+      |> load_tests()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_label_filters", _, socket) do
+    socket =
+      socket
+      |> assign(:label_filters, %{})
+      |> assign(:current_page, 1)
+      |> load_tests()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("switch_view", %{"mode" => mode}, socket) do
+    view_mode = if mode == "labels", do: :labels, else: :table
+
+    socket =
+      socket
+      |> assign(:view_mode, view_mode)
+      |> maybe_load_labels_view()
+
+    send(self(), {:tests_list_tab_view_mode_changed, view_mode})
+    notify_group_by_changed(socket)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("add_group_key", %{"key" => key}, socket) do
+    group_by_keys = socket.assigns.group_by_keys
+
+    socket =
+      if key in group_by_keys do
+        socket
+      else
+        socket
+        |> assign(:group_by_keys, group_by_keys ++ [key])
+        |> build_labels_tree()
+      end
+
+    notify_group_by_changed(socket)
+    {:noreply, socket}
+  end
+
+  def handle_event("remove_group_key", %{"key" => key}, socket) do
+    group_by_keys = List.delete(socket.assigns.group_by_keys, key)
+
+    socket =
+      socket
+      |> assign(:group_by_keys, group_by_keys)
+      |> build_labels_tree()
+
+    notify_group_by_changed(socket)
+    {:noreply, socket}
+  end
+
+  def handle_event("reorder_group_keys", %{"from" => from, "to" => to}, socket) do
+    keys = socket.assigns.group_by_keys
+    from_idx = if is_integer(from), do: from, else: String.to_integer(from)
+    to_idx = if is_integer(to), do: to, else: String.to_integer(to)
+    item = Enum.at(keys, from_idx)
+    keys = List.delete_at(keys, from_idx)
+    keys = List.insert_at(keys, to_idx, item)
+
+    socket =
+      socket
+      |> assign(:group_by_keys, keys)
+      |> build_labels_tree()
+
+    notify_group_by_changed(socket)
+    {:noreply, socket}
+  end
+
+  def handle_event("add_group_key_select", %{"key" => ""}, socket) do
+    {:noreply, socket}
+  end
+
+  def handle_event("add_group_key_select", %{"key" => key}, socket) do
+    if key in socket.assigns.group_by_keys do
+      {:noreply, socket}
+    else
+      socket =
+        socket
+        |> assign(:group_by_keys, socket.assigns.group_by_keys ++ [key])
+        |> build_labels_tree()
+
+      notify_group_by_changed(socket)
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_labels_node", %{"path" => path}, socket) do
+    labels_expanded = socket.assigns.labels_expanded
+
+    labels_expanded =
+      if MapSet.member?(labels_expanded, path) do
+        MapSet.delete(labels_expanded, path)
+      else
+        MapSet.put(labels_expanded, path)
+      end
+
+    socket = assign(socket, :labels_expanded, labels_expanded)
+    send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_tree_expand", %{"path" => path, "test-id" => test_id}, socket) do
+    labels_expanded = socket.assigns.labels_expanded
+    is_expanding = not MapSet.member?(labels_expanded, path)
+
+    labels_expanded =
+      if is_expanding,
+        do: MapSet.put(labels_expanded, path),
+        else: MapSet.delete(labels_expanded, path)
+
+    socket = assign(socket, :labels_expanded, labels_expanded)
+    send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
+
+    socket =
+      if is_expanding do
+        socket =
+          if Map.has_key?(socket.assigns.test_executions, test_id),
+            do: socket,
+            else: load_test_executions(socket, test_id)
+
+        # Reload the test with update_candidates so the expanded view can show diffs
+        load_tree_test_with_candidates(socket, test_id)
+      else
+        assign(socket, :test_executions, Map.delete(socket.assigns.test_executions, test_id))
+      end
 
     {:noreply, socket}
   end
@@ -471,11 +791,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     expanded_sections = socket.assigns.expanded_sections
     test_sections = Map.get(expanded_sections, test_id, %{})
     is_expanded = Map.get(test_sections, section, false)
+    is_expanding = !is_expanded
 
-    updated_test_sections = Map.put(test_sections, section, !is_expanded)
+    updated_test_sections = Map.put(test_sections, section, is_expanding)
     updated_expanded_sections = Map.put(expanded_sections, test_id, updated_test_sections)
 
     socket = assign(socket, :expanded_sections, updated_expanded_sections)
+
+    # Load executions when expanding the executions section
+    socket =
+      if is_expanding and section == "executions" do
+        load_test_executions(socket, test_id)
+      else
+        socket
+      end
+
     socket = force_restream_test(socket, test_id)
 
     {:noreply, socket}
@@ -488,22 +818,114 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def handle_event("show_execution_details", %{"execution-id" => execution_id}, socket) do
-    execution =
-      socket.assigns.test_executions
-      |> Map.values()
-      |> List.flatten()
-      |> Enum.find(&(&1.id == execution_id))
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
 
-    if execution do
-      {:noreply, assign(socket, :selected_execution, execution)}
-    else
-      Logger.warning("[TestsListTab] Execution not found: #{execution_id}")
-      {:noreply, socket}
+    case Ash.get(ReactiveProxy.Testing.TestExecution, execution_id,
+           load: [:test_name, :test_type, :test],
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, execution} ->
+        execution = enrich_assertion_results(execution)
+        {:noreply, assign(socket, :selected_execution, execution)}
+
+      {:error, error} ->
+        Logger.error("[TestsListTab] Failed to load execution #{execution_id}: #{inspect(error)}")
+        {:noreply, socket}
     end
   end
 
   def handle_event("close_execution_details", _params, socket) do
     {:noreply, assign(socket, :selected_execution, nil)}
+  end
+
+  def handle_event(
+        "update_assertion",
+        %{"assertion-id" => assertion_id, "actual" => actual},
+        socket
+      ) do
+    execution = socket.assigns.selected_execution
+    test = execution.test
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    if is_nil(test) do
+      Logger.error("[TestsListTab] Cannot update assertion: test not loaded")
+      send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
+      {:noreply, socket}
+    else
+      parsed_actual =
+        case Jason.decode(actual) do
+          {:ok, parsed} -> parsed
+          {:error, _} -> actual
+        end
+
+      updated_assertions = update_assertion_value(test.assertions, assertion_id, parsed_actual)
+
+      if updated_assertions == test.assertions do
+        send(self(), {:tests_list_tab_notify, :error, "Assertion not found in test"})
+        {:noreply, socket}
+      else
+        case Test.update(test, %{assertions: updated_assertions},
+               tenant: tenant_id,
+               actor: current_user
+             ) do
+          {:ok, _updated_test} ->
+            send(
+              self(),
+              {:tests_list_tab_notify, :success, "Assertion updated to match actual value"}
+            )
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("[TestsListTab] Failed to update assertion: #{inspect(error)}")
+            send(self(), {:tests_list_tab_notify, :error, "Failed to update assertion"})
+            {:noreply, socket}
+        end
+      end
+    end
+  end
+
+  def handle_event("enable_normalize_json", %{"assertion-id" => assertion_id}, socket) do
+    execution = socket.assigns.selected_execution
+    test = execution.test
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    if is_nil(test) do
+      Logger.error("[TestsListTab] Cannot enable normalize_json: test not loaded")
+      send(self(), {:tests_list_tab_notify, :error, "Could not load test"})
+      {:noreply, socket}
+    else
+      updated_assertions =
+        enable_normalize_json_on_assertion(test.assertions, assertion_id)
+
+      if updated_assertions == test.assertions do
+        send(self(), {:tests_list_tab_notify, :error, "Assertion not found in test"})
+        {:noreply, socket}
+      else
+        case Test.update(test, %{assertions: updated_assertions},
+               tenant: tenant_id,
+               actor: current_user
+             ) do
+          {:ok, _updated_test} ->
+            send(
+              self(),
+              {:tests_list_tab_notify, :success, "JSON normalization enabled on assertion"}
+            )
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("[TestsListTab] Failed to enable normalize_json: #{inspect(error)}")
+
+            send(self(), {:tests_list_tab_notify, :error, "Failed to update assertion"})
+            {:noreply, socket}
+        end
+      end
+    end
   end
 
   def handle_event("check_staleness", %{"test-id" => test_id}, socket) do
@@ -587,6 +1009,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         |> assign(:diff_candidate, candidate)
         |> assign(:diff_test, test)
         |> assign(:skipped_headers, MapSet.new())
+        |> assign(:ignore_test_result, nil)
 
       {:noreply, socket}
     rescue
@@ -598,12 +1021,27 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def handle_event("close_diff_modal", _, socket) do
+    # Refresh the test in the tree/table so changes made in the modal are visible
+    socket =
+      if socket.assigns.diff_test do
+        test_id = to_string(socket.assigns.diff_test.id)
+
+        if socket.assigns.view_mode == :labels do
+          load_tree_test_with_candidates(socket, test_id)
+        else
+          force_restream_test(socket, test_id)
+        end
+      else
+        socket
+      end
+
     socket =
       socket
       |> assign(:show_diff_modal, false)
       |> assign(:diff_candidate, nil)
       |> assign(:diff_test, nil)
       |> assign(:skipped_headers, MapSet.new())
+      |> assign(:ignore_test_result, nil)
 
     {:noreply, socket}
   end
@@ -859,7 +1297,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          socket = assign(socket, :diff_test, updated_test)
+          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
           send(self(), {:tests_list_tab_notify, :success, success_message})
           {:noreply, socket}
 
@@ -882,6 +1320,115 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def handle_event(
+        "ignore_single_header",
+        %{"test-id" => test_id, "header-name" => header_name},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      rule = %{"name" => header_name}
+      updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "headers", rule)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+
+          send(
+            self(),
+            {:tests_list_tab_notify, :success,
+             "Header '#{header_name}' will be ignored in future diff checks"}
+          )
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to add header ignore rule: #{inspect(error)}")
+          send(self(), {:tests_list_tab_notify, :error, "Failed to add ignore rule"})
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in ignore_single_header: #{inspect(e)}")
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "An error occurred while adding ignore rule"}
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "ignore_header_for_tenant",
+        %{"header-name" => header_name},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      # Check if user is tenant admin
+      if tenant_admin?(current_user, tenant_id) do
+        alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+        tenant = Ash.get!(Tenant, tenant_id, actor: current_user)
+
+        rule = %{"name" => header_name}
+        updated_rules = IgnoreRuleMatcher.add_ignore_rule(tenant, "headers", rule)
+
+        case Tenant.update(tenant, %{ignored_diff_patterns: updated_rules}, actor: current_user) do
+          {:ok, _updated_tenant} ->
+            send(
+              self(),
+              {:tests_list_tab_notify, :success,
+               "Header '#{header_name}' will be ignored for all tests in this tenant"}
+            )
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to add tenant-level header ignore rule: #{inspect(error)}")
+
+            send(
+              self(),
+              {:tests_list_tab_notify, :error, "Failed to add tenant-level ignore rule"}
+            )
+
+            {:noreply, socket}
+        end
+      else
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "Only tenant admins can add tenant-level ignore rules"}
+        )
+
+        {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in ignore_header_for_tenant: #{inspect(e)}")
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :error,
+           "An error occurred while adding tenant-level ignore rule"}
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
         "apply_status_code",
         %{"test-id" => test_id, "status-code" => status_code_str},
         socket
@@ -895,7 +1442,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
       case Test.update(test, %{status_code: status_code}, actor: current_user, tenant: tenant_id) do
         {:ok, updated_test} ->
-          socket = assign(socket, :diff_test, updated_test)
+          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
 
           send(
             self(),
@@ -964,6 +1511,190 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  def handle_event("toggle_body_ignore", %{"test-id" => test_id} = params, socket) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    ignore_type = Map.get(params, "ignore-type", "all")
+
+    try do
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+      rule_key = body_ignore_rule_key(ignore_type)
+
+      {updated_rules, message} =
+        build_body_ignore_toggle(test, rule_key)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          socket =
+            socket
+            |> assign(:diff_test, updated_test)
+            |> assign(:ignore_test_result, nil)
+
+          send(self(), {:tests_list_tab_notify, :success, message})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to toggle body ignore rule: #{inspect(error)}")
+          send(self(), {:tests_list_tab_notify, :error, "Failed to update ignore rule"})
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in toggle_body_ignore: #{inspect(e)}")
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "An error occurred while updating ignore rule"}
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_body_ignore_path", %{"test-id" => test_id, "path" => path}, socket) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+    path = String.trim(path)
+
+    if path == "" do
+      send(self(), {:tests_list_tab_notify, :error, "Path cannot be empty"})
+      {:noreply, socket}
+    else
+      try do
+        alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+        test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+        rule = %{"path" => path, "reason" => "User ignored"}
+        updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "body", rule)
+
+        case Test.update(test, %{ignored_diff_patterns: updated_rules},
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, updated_test} ->
+            socket =
+              socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+
+            send(
+              self(),
+              {:tests_list_tab_notify, :success,
+               "Path '#{path}' will be ignored in future diff checks"}
+            )
+
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to add body ignore path: #{inspect(error)}")
+            send(self(), {:tests_list_tab_notify, :error, "Failed to add ignore path"})
+            {:noreply, socket}
+        end
+      rescue
+        e ->
+          Logger.error("Exception in add_body_ignore_path: #{inspect(e)}")
+
+          send(
+            self(),
+            {:tests_list_tab_notify, :error, "An error occurred while adding ignore path"}
+          )
+
+          {:noreply, socket}
+      end
+    end
+  end
+
+  def handle_event(
+        "remove_body_ignore_path",
+        %{"test-id" => test_id, "path" => path},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+      updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, "body", path)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+
+          send(
+            self(),
+            {:tests_list_tab_notify, :success, "Path '#{path}' removed from ignore rules"}
+          )
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to remove body ignore path: #{inspect(error)}")
+          send(self(), {:tests_list_tab_notify, :error, "Failed to remove ignore path"})
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in remove_body_ignore_path: #{inspect(e)}")
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "An error occurred while removing ignore path"}
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "test_ignore_rules",
+        %{"test-id" => test_id, "candidate-id" => candidate_id},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+
+      candidate =
+        Ash.get!(ReactiveProxy.Testing.TestUpdateCandidate, candidate_id,
+          actor: current_user,
+          tenant: tenant_id
+        )
+
+      diff_result = %{
+        response_diff: candidate.response_diff,
+        headers_diff: candidate.headers_diff,
+        status_code_changed: candidate.status_code_changed,
+        diff_summary: candidate.diff_summary
+      }
+
+      rules = IgnoreRuleMatcher.merge_ignore_rules(test, nil)
+
+      result = %{
+        would_ignore: IgnoreRuleMatcher.should_ignore_candidate?(test, diff_result),
+        body_ignored: IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result),
+        headers_ignored: IgnoreRuleMatcher.headers_diff_ignored?(rules, diff_result),
+        status_ignored: IgnoreRuleMatcher.status_diff_ignored?(rules, diff_result)
+      }
+
+      {:noreply, assign(socket, :ignore_test_result, result)}
+    rescue
+      e ->
+        Logger.error("Exception in test_ignore_rules: #{inspect(e)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to test ignore rules"})
+        {:noreply, socket}
+    end
+  end
+
   def handle_event(
         "add_allowed_status_codes",
         %{"test-id" => test_id, "codes" => codes_json},
@@ -992,7 +1723,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
            ) do
         {:ok, updated_test} ->
           codes_str = Enum.join(codes, ", ")
-          socket = assign(socket, :diff_test, updated_test)
+          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
 
           send(
             self(),
@@ -1019,8 +1750,21 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  def handle_event("new_test", %{"type" => type}, socket) when type in ["mock", "spy"] do
+    test_type = String.to_existing_atom(type)
+    send(self(), {:tests_list_tab_navigate, :new, test_type})
+    {:noreply, socket}
+  end
+
   def handle_event("new_test", _params, socket) do
-    send(self(), {:tests_list_tab_navigate, :new, socket.assigns.test_type})
+    # Fallback for single-type tabs (probes)
+    test_type =
+      case socket.assigns.test_type do
+        types when is_list(types) -> hd(types)
+        type -> type
+      end
+
+    send(self(), {:tests_list_tab_navigate, :new, test_type})
     {:noreply, socket}
   end
 
@@ -1260,7 +2004,34 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  defp body_ignore_rule_key("value_changes"), do: "ignore_value_changes"
+  defp body_ignore_rule_key("structural_changes"), do: "ignore_structural_changes"
+  defp body_ignore_rule_key("array_length_changes"), do: "ignore_array_length_changes"
+  defp body_ignore_rule_key(_), do: "ignore_all"
+
+  defp build_body_ignore_toggle(test, rule_key) do
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
+    body_rules = get_in(test.ignored_diff_patterns || %{}, ["body"]) || %{}
+    label = rule_key |> String.replace("_", " ") |> String.capitalize()
+
+    if body_rules[rule_key] == true do
+      {IgnoreRuleMatcher.remove_ignore_rule(test, "body", rule_key),
+       "#{label} re-enabled for diff checks"}
+    else
+      {IgnoreRuleMatcher.add_ignore_rule(test, "body", %{rule_key => true}),
+       "#{label} will be ignored in future diff checks"}
+    end
+  end
+
   defp force_restream_test(socket, test_id) do
+    # In labels mode, rebuild the tree to reflect changes
+    socket =
+      if socket.assigns.view_mode == :labels do
+        socket |> load_labels_view_tests() |> build_labels_tree()
+      else
+        socket
+      end
+
     # Guard against the case where the stream isn't initialized yet
     # (e.g., component was just created via send_update after async task completed)
     if Map.has_key?(socket.assigns, :streams) do
@@ -1286,7 +2057,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              :assertions,
              :status_code,
              :response_delay_ms,
-             :ignored_diff_patterns
+             :ignored_diff_patterns,
+             :labels
            ])
            |> Ash.read_one(actor: current_user, tenant: tenant_id) do
         {:ok, test} when not is_nil(test) ->
@@ -1328,6 +2100,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp load_tests(socket) do
+    if socket.assigns.view_mode == :labels do
+      maybe_load_labels_view(socket)
+    else
+      load_tests_table(socket)
+    end
+  end
+
+  defp load_tests_table(socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
     filters = socket.assigns.filters
@@ -1338,10 +2118,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     test_type = socket.assigns.test_type
     offset = (page - 1) * per_page
 
+    label_filters = socket.assigns.label_filters
+
     base_query =
       Test
       |> apply_query_filters(filters)
-      |> Ash.Query.filter(type == ^test_type)
+      |> filter_by_test_type(test_type)
+      |> maybe_filter_by_labels(label_filters)
 
     total_count =
       case Ash.count(base_query, actor: current_user, tenant: tenant_id) do
@@ -1374,7 +2157,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         :status_code,
         :response_delay_ms,
         :ignored_diff_patterns,
-        :query_params
+        :query_params,
+        :labels
       ])
 
     tests =
@@ -1401,6 +2185,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> maybe_filter_by_name(filters["name"])
     |> maybe_filter_by_enabled(filters["enabled"])
     |> maybe_filter_by_priority(filters["priority"])
+    |> maybe_filter_by_type(filters["type"])
+  end
+
+  defp maybe_filter_by_labels(query, filters) when map_size(filters) == 0, do: query
+
+  defp maybe_filter_by_labels(query, label_filters) do
+    Enum.reduce(label_filters, query, fn {key, value}, q ->
+      Ash.Query.filter(q, fragment("?->? = ?", labels, ^key, ^value))
+    end)
   end
 
   defp maybe_filter_by_name(query, nil), do: query
@@ -1408,7 +2201,25 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp maybe_filter_by_name(query, name) do
     search_term = "%#{name}%"
-    Ash.Query.filter(query, ilike(name, ^search_term) or ilike(description, ^search_term))
+
+    Ash.Query.filter(
+      query,
+      ilike(name, ^search_term) or ilike(description, ^search_term) or
+        fragment(
+          "EXISTS (SELECT 1 FROM jsonb_each_text(?) jt WHERE jt.key ILIKE ? OR jt.value ILIKE ?)",
+          labels,
+          ^search_term,
+          ^search_term
+        )
+    )
+  end
+
+  defp filter_by_test_type(query, types) when is_list(types) do
+    Ash.Query.filter(query, type in ^types)
+  end
+
+  defp filter_by_test_type(query, type) when is_atom(type) do
+    Ash.Query.filter(query, type == ^type)
   end
 
   defp maybe_filter_by_enabled(query, "all"), do: query
@@ -1427,10 +2238,247 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp maybe_filter_by_priority(query, "low"), do: Ash.Query.filter(query, priority > 150)
   defp maybe_filter_by_priority(query, _), do: query
 
+  defp maybe_filter_by_type(query, "all"), do: query
+  defp maybe_filter_by_type(query, nil), do: query
+  defp maybe_filter_by_type(query, "mock"), do: Ash.Query.filter(query, type == :mock)
+  defp maybe_filter_by_type(query, "spy"), do: Ash.Query.filter(query, type == :spy)
+  defp maybe_filter_by_type(query, _), do: query
+
+  defp notify_group_by_changed(socket) do
+    send(self(), {:tests_list_tab_group_by_changed, socket.assigns.group_by_keys})
+  end
+
   defp count_active_filters(filters) do
     Enum.count(filters, fn {key, value} ->
       key not in ["row_limit"] and value not in [nil, "", "all", []]
     end)
+  end
+
+  defp maybe_load_labels_view(socket) do
+    case socket.assigns.view_mode do
+      :labels ->
+        socket
+        |> load_available_label_keys()
+        |> maybe_set_default_group_keys()
+        |> load_labels_view_tests()
+        |> build_labels_tree()
+        |> reload_candidates_for_expanded_rows()
+
+      :table ->
+        load_tests(socket)
+    end
+  end
+
+  defp load_available_label_keys(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    # Query label keys across all test types so organize-by is consistent across tabs
+    try do
+      tests =
+        Test
+        |> Ash.Query.select([:labels])
+        |> Ash.read!(actor: current_user, tenant: tenant_id)
+
+      label_keys =
+        tests
+        |> Enum.flat_map(fn test -> Map.keys(test.labels || %{}) end)
+        |> Enum.uniq()
+        |> Enum.sort()
+
+      assign(socket, :available_label_keys, label_keys)
+    rescue
+      e ->
+        Logger.error("[TestsListTab] Failed to load label keys: #{inspect(e)}")
+        assign(socket, :available_label_keys, [])
+    end
+  end
+
+  defp maybe_set_default_group_keys(socket) do
+    if socket.assigns.group_by_keys == [] and socket.assigns.available_label_keys != [] do
+      available = socket.assigns.available_label_keys
+
+      # Use tenant default organize-by keys if configured, filtering to available keys
+      tenant_defaults =
+        ReactiveProxy.Settings.get_default_test_organize_by(socket.assigns.tenant_id)
+
+      default_keys =
+        tenant_defaults
+        |> Enum.filter(&(&1 in available))
+
+      default_keys =
+        if default_keys == [] do
+          # Fallback: group by "host" if available, otherwise first key
+          if "host" in available, do: ["host"], else: [hd(available)]
+        else
+          default_keys
+        end
+
+      assign(socket, :group_by_keys, default_keys)
+    else
+      socket
+    end
+  end
+
+  defp load_labels_view_tests(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+    filters = socket.assigns.filters
+    sort_field = socket.assigns.sort_field
+    sort_direction = socket.assigns.sort_direction
+    test_type = socket.assigns.test_type
+    label_filters = socket.assigns.label_filters
+
+    query =
+      Test
+      |> apply_query_filters(filters)
+      |> filter_by_test_type(test_type)
+      |> maybe_filter_by_labels(label_filters)
+      |> Ash.Query.sort([{sort_field, sort_direction}])
+      |> Ash.Query.load([:match_count, :last_execution_result])
+      |> Ash.Query.select([
+        :id,
+        :name,
+        :description,
+        :type,
+        :enabled,
+        :priority,
+        :update_available,
+        :labels,
+        :status_code,
+        :conditions
+      ])
+
+    tests =
+      case Ash.read(query, actor: current_user, tenant: tenant_id) do
+        {:ok, results} ->
+          results
+
+        {:error, error} ->
+          Logger.error("[TestsListTab] Failed to load tests for labels view: #{inspect(error)}")
+          []
+      end
+
+    assign(socket, :labels_view_tests, tests)
+  end
+
+  defp load_tree_test_with_candidates(socket, test_id) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    case Test
+         |> Ash.Query.filter(id == ^test_id)
+         |> Ash.Query.load([:update_candidates])
+         |> Ash.read_one(actor: current_user, tenant: tenant_id) do
+      {:ok, loaded_test} when not is_nil(loaded_test) ->
+        # Update the test in both labels_view_tests and the tree structure
+        update_fn = fn t ->
+          if to_string(t.id) == to_string(test_id) do
+            %{t | update_candidates: loaded_test.update_candidates}
+          else
+            t
+          end
+        end
+
+        tests = Enum.map(socket.assigns[:labels_view_tests] || [], update_fn)
+        tree = update_tree_test(socket.assigns[:labels_tree] || [], update_fn)
+
+        socket
+        |> assign(:labels_view_tests, tests)
+        |> assign(:labels_tree, tree)
+
+      _ ->
+        socket
+    end
+  end
+
+  defp update_tree_test(tree, update_fn) do
+    Enum.map(tree, fn
+      {:test, test, path} ->
+        {:test, update_fn.(test), path}
+
+      {:group, group} ->
+        {:group, %{group | children: update_tree_test(group.children, update_fn)}}
+
+      other ->
+        other
+    end)
+  end
+
+  defp build_labels_tree(socket) do
+    tests = socket.assigns[:labels_view_tests] || []
+    group_by_keys = socket.assigns.group_by_keys
+
+    tree =
+      if group_by_keys == [] do
+        # No grouping - just show all tests flat with paths
+        tests
+        |> Enum.with_index()
+        |> Enum.map(fn {test, idx} -> {:test, test, "t#{idx}"} end)
+      else
+        build_tree_level(tests, group_by_keys, [])
+      end
+
+    assign(socket, :labels_tree, tree)
+  end
+
+  defp build_tree_level(tests, [], path) do
+    tests
+    |> Enum.with_index()
+    |> Enum.map(fn {test, idx} ->
+      node_path = path ++ ["t#{idx}"]
+      {:test, test, Enum.join(node_path, ".")}
+    end)
+  end
+
+  defp build_tree_level(tests, [key | remaining_keys], path) do
+    # Group tests by the value of this label key
+    {with_key, without_key} =
+      Enum.split_with(tests, fn test ->
+        labels = test.labels || %{}
+        Map.has_key?(labels, key)
+      end)
+
+    grouped =
+      with_key
+      |> Enum.group_by(fn test -> (test.labels || %{})[key] end)
+      |> Enum.sort_by(fn {value, _tests} -> value end)
+      |> Enum.with_index()
+      |> Enum.map(fn {{value, group_tests}, idx} ->
+        node_path = path ++ [to_string(idx)]
+        path_string = Enum.join(node_path, ".")
+        children = build_tree_level(group_tests, remaining_keys, node_path)
+
+        {:group,
+         %{
+           key: key,
+           value: value,
+           path: path_string,
+           count: length(group_tests),
+           children: children
+         }}
+      end)
+
+    # Add ungrouped tests under "(no label)" if any exist
+    if without_key != [] do
+      node_path = path ++ [to_string(length(grouped))]
+      path_string = Enum.join(node_path, ".")
+      children = build_tree_level(without_key, remaining_keys, node_path)
+
+      no_label =
+        {:group,
+         %{
+           key: key,
+           value: "(no #{key})",
+           path: path_string,
+           count: length(without_key),
+           children: children
+         }}
+
+      grouped ++ [no_label]
+    else
+      grouped
+    end
   end
 
   defp load_test_executions(socket, test_id) do
@@ -1541,6 +2589,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   Groups multiple conditions of the same type into lists.
   """
   def conditions_to_kv_list(nil), do: %{}
+  def conditions_to_kv_list(%Ash.NotLoaded{}), do: %{}
   def conditions_to_kv_list(conditions) when map_size(conditions) == 0, do: %{}
 
   def conditions_to_kv_list(conditions) when is_map(conditions) do
@@ -1668,12 +2717,466 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp truncate_value(str, _max_len), do: str
 
+  # Labels tree view component
+  attr :nodes, :list, required: true
+  attr :expanded, :any, required: true
+  attr :myself, :any, required: true
+  attr :depth, :integer, default: 0
+  attr :scenarios_enabled, :boolean, default: false
+  attr :expanded_sections, :map, default: %{}
+  attr :test_executions, :map, default: %{}
+  attr :timezone, :string, default: "UTC"
+
+  def labels_tree_nodes(assigns) do
+    ~H"""
+    <%= for node <- @nodes do %>
+      <%= case node do %>
+        <% {:group, group} -> %>
+          <% is_expanded = MapSet.member?(@expanded, group.path) %>
+          <div class={["rounded-lg", @depth == 0 && "bg-white dark:bg-gray-800 shadow-sm"]}>
+            <button
+              type="button"
+              phx-click="toggle_labels_node"
+              phx-target={@myself}
+              phx-value-path={group.path}
+              class={[
+                "w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
+                @depth == 0 && "text-sm font-semibold",
+                @depth > 0 && "text-sm"
+              ]}
+              style={"padding-left: #{@depth * 20 + 12}px"}
+            >
+              <%= if is_expanded do %>
+                <.icon name="hero-chevron-down" class="w-4 h-4 text-gray-400 flex-shrink-0" />
+              <% else %>
+                <.icon name="hero-chevron-right" class="w-4 h-4 text-gray-400 flex-shrink-0" />
+              <% end %>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
+                <span class="text-gray-900 dark:text-white">{group.value}</span>
+              </span>
+              <span class="ml-auto text-xs text-gray-400 dark:text-gray-500 tabular-nums">
+                {group.count}
+              </span>
+            </button>
+            <%= if is_expanded do %>
+              <div class={[@depth == 0 && "pb-2"]}>
+                <.labels_tree_nodes
+                  nodes={group.children}
+                  expanded={@expanded}
+                  myself={@myself}
+                  depth={@depth + 1}
+                  scenarios_enabled={@scenarios_enabled}
+                  expanded_sections={@expanded_sections}
+                  test_executions={@test_executions}
+                  timezone={@timezone}
+                />
+              </div>
+            <% end %>
+          </div>
+        <% {:test, test, test_path} -> %>
+          <% is_row_expanded = MapSet.member?(@expanded, test_path) %>
+          <div>
+            <div
+              class="flex items-center justify-between px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors group/test cursor-pointer"
+              style={"padding-left: #{@depth * 20 + 12}px"}
+              phx-click="toggle_tree_expand"
+              phx-target={@myself}
+              phx-value-path={test_path}
+              phx-value-test-id={test.id}
+            >
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                <%= if is_row_expanded do %>
+                  <.icon name="hero-chevron-down" class="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                <% else %>
+                  <.icon name="hero-chevron-right" class="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                <% end %>
+                <span class={[
+                  "w-2 h-2 rounded-full flex-shrink-0",
+                  test.enabled && "bg-green-500",
+                  !test.enabled && "bg-gray-300 dark:bg-gray-600"
+                ]} />
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class={[
+                      "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
+                      test.type == :mock &&
+                        "bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300",
+                      test.type == :spy &&
+                        "bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300",
+                      test.type not in [:mock, :spy] &&
+                        "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+                    ]}>
+                      {case test.type do
+                        :mock -> "Mock"
+                        :spy -> "Spy"
+                        _ -> "?"
+                      end}
+                    </span>
+                    <span class="text-sm text-gray-900 dark:text-white truncate">
+                      {test.name || "Unnamed Test"}
+                    </span>
+                    <%= if test.update_available do %>
+                      <span
+                        class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                        title="Update available - newer exchange found"
+                      >
+                        <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
+                      </span>
+                    <% end %>
+                    <%= if test.enabled and test.last_execution_result in [:error, :failure] do %>
+                      <span
+                        class={[
+                          "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full",
+                          test.last_execution_result == :error &&
+                            "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+                          test.last_execution_result == :failure &&
+                            "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+                        ]}
+                        title={"Last execution: #{test.last_execution_result}"}
+                      >
+                        <.icon name="hero-x-circle" class="w-3 h-3 mr-0.5" />
+                        {if test.last_execution_result == :error, do: "Error", else: "Failed"}
+                      </span>
+                    <% end %>
+                    <span
+                      :if={test.match_count && test.match_count > 0}
+                      class="text-xs text-gray-400 dark:text-gray-500 tabular-nums flex-shrink-0"
+                    >
+                      {test.match_count} executions
+                    </span>
+                  </div>
+                  <div
+                    :if={test.description && test.description != ""}
+                    class="text-xs text-gray-500 dark:text-gray-400 truncate"
+                  >
+                    {test.description}
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 opacity-0 group-hover/test:opacity-100 transition-opacity">
+                <button
+                  phx-click="toggle_enabled"
+                  phx-target={@myself}
+                  phx-value-test-id={test.id}
+                  class={[
+                    "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
+                    test.enabled &&
+                      "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                    !test.enabled && "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300"
+                  ]}
+                  title={if test.enabled, do: "Disable", else: "Enable"}
+                >
+                  {if test.enabled, do: "Enabled", else: "Disabled"}
+                </button>
+                <button
+                  phx-click="edit_test"
+                  phx-target={@myself}
+                  phx-value-test-id={test.id}
+                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+                  title="Edit"
+                >
+                  <.icon name="hero-pencil" class="h-4 w-4" />
+                </button>
+                <button
+                  phx-click="delete_test"
+                  phx-target={@myself}
+                  phx-value-test-id={test.id}
+                  data-confirm="Are you sure you want to delete this test?"
+                  class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                  title="Delete"
+                >
+                  <.icon name="hero-trash" class="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <%!-- Expanded details --%>
+            <div
+              :if={is_row_expanded}
+              class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
+              style={"margin-left: #{@depth * 20 + 12}px"}
+            >
+              <.tree_test_details
+                test={test}
+                myself={@myself}
+                expanded_sections={@expanded_sections}
+                test_executions={@test_executions}
+                timezone={@timezone}
+                scenarios_enabled={@scenarios_enabled}
+              />
+            </div>
+          </div>
+      <% end %>
+    <% end %>
+    """
+  end
+
+  # Tree view expanded test details component
+  attr :test, :any, required: true
+  attr :myself, :any, required: true
+  attr :expanded_sections, :map, required: true
+  attr :test_executions, :map, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :scenarios_enabled, :boolean, default: false
+
+  def tree_test_details(assigns) do
+    ~H"""
+    <%!-- Actions Menu --%>
+    <div class="flex justify-end mb-4">
+      <div
+        class="relative actions-dropdown"
+        phx-click-away={JS.hide(to: "#tree_actions_menu_#{@test.id}")}
+      >
+        <button
+          type="button"
+          phx-click={JS.toggle(to: "#tree_actions_menu_#{@test.id}")}
+          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+        >
+          <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+          <span class="ml-1">Actions</span>
+        </button>
+
+        <div
+          id={"tree_actions_menu_#{@test.id}"}
+          class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+        >
+          <div class="py-1">
+            <button
+              type="button"
+              phx-click="toggle_enabled"
+              phx-target={@myself}
+              phx-value-test-id={@test.id}
+              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            >
+              <.icon
+                name={if @test.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
+                class={[
+                  "w-4 h-4 mr-2",
+                  @test.enabled && "text-yellow-600 dark:text-yellow-400",
+                  !@test.enabled && "text-green-600 dark:text-green-400"
+                ]}
+              />
+              <span>{if @test.enabled, do: "Disable", else: "Enable"}</span>
+            </button>
+            <button
+              type="button"
+              phx-click="edit_test"
+              phx-target={@myself}
+              phx-value-test-id={@test.id}
+              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            >
+              <.icon name="hero-pencil" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
+              <span>Edit</span>
+            </button>
+            <button
+              type="button"
+              phx-click="delete_test"
+              phx-target={@myself}
+              phx-value-test-id={@test.id}
+              data-confirm="Are you sure you want to delete this test?"
+              class="w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+            >
+              <.icon name="hero-trash" class="w-4 h-4 mr-2" />
+              <span>Delete</span>
+            </button>
+            <%= if @scenarios_enabled do %>
+              <button
+                type="button"
+                phx-click="show_add_to_scenario"
+                phx-target={@myself}
+                phx-value-test-id={@test.id}
+                class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+              >
+                <.icon
+                  name="hero-plus-circle"
+                  class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
+                />
+                <span>Add to Scenario</span>
+              </button>
+            <% end %>
+
+            <%= if @test.type == :mock do %>
+              <button
+                type="button"
+                phx-click="check_staleness"
+                phx-target={@myself}
+                phx-value-test-id={@test.id}
+                class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+              >
+                <.icon
+                  name="hero-arrow-path"
+                  class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+                />
+                <span>Check Staleness</span>
+              </button>
+            <% end %>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <%!-- Details Content --%>
+    <div class="space-y-4">
+      <%!-- Test ID --%>
+      <.details_field
+        label="ID"
+        value={@test.id}
+        id={"copy-tree-test-id-#{@test.id}"}
+        copy
+        monospace
+      />
+
+      <%!-- Conditions --%>
+      <.details_kv_list
+        :if={
+          is_map(@test.conditions) && !is_struct(@test.conditions) && map_size(@test.conditions) > 0
+        }
+        items={conditions_to_kv_list(@test.conditions)}
+        id={"tree-conditions-#{@test.id}"}
+        label="Match Conditions"
+        show_filter_buttons={false}
+      />
+      <div :if={
+        !is_map(@test.conditions) || is_struct(@test.conditions) || map_size(@test.conditions) == 0
+      }>
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Match Conditions:</span>
+        <.details_empty message="No conditions configured" icon="hero-adjustments-horizontal" />
+      </div>
+
+      <%!-- Pending Updates --%>
+      <%= if @test.update_available && Ash.Resource.loaded?(@test, :update_candidates) && is_list(@test.update_candidates) do %>
+        <% pending = dedup_pending_candidates(@test.update_candidates) %>
+        <%= if length(pending) > 0 do %>
+          <div>
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Updates Available:
+              </span>
+            </div>
+            <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 space-y-2">
+              <%= for candidate <- pending do %>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">
+                    <% changes =
+                      [
+                        if(has_diff_changes?(candidate.response_diff), do: "Body"),
+                        if(candidate.headers_diff != %{}, do: "Headers"),
+                        if(candidate.status_code_changed, do: "Status")
+                      ]
+                      |> Enum.reject(&is_nil/1)
+                      |> Enum.join(", ") %> Changes: {changes}
+                  </span>
+                  <button
+                    type="button"
+                    phx-click="view_diff"
+                    phx-target={@myself}
+                    phx-value-candidate-id={candidate.id}
+                    phx-value-test-id={@test.id}
+                    class="px-2 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
+                  >
+                    View Diff
+                  </button>
+                </div>
+              <% end %>
+            </div>
+          </div>
+        <% end %>
+      <% end %>
+
+      <%!-- Recent Executions Section --%>
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <button
+            type="button"
+            phx-click="toggle_section"
+            phx-target={@myself}
+            phx-value-test-id={@test.id}
+            phx-value-section="executions"
+            class="flex items-center gap-1 text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
+          >
+            <% is_exec_expanded =
+              get_in(@expanded_sections, [@test.id, "executions"]) || false %>
+            <%= if is_exec_expanded do %>
+              <.icon name="hero-chevron-down" class="w-4 h-4" />
+            <% else %>
+              <.icon name="hero-chevron-right" class="w-4 h-4" />
+            <% end %>
+            Recent Executions
+          </button>
+          <button
+            type="button"
+            phx-click="refresh_executions"
+            phx-target={@myself}
+            phx-value-test-id={@test.id}
+            class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+          >
+            <.icon name="hero-arrow-path" class="w-4 h-4" />
+          </button>
+        </div>
+
+        <% is_exec_expanded = get_in(@expanded_sections, [@test.id, "executions"]) || false %>
+        <%= if is_exec_expanded do %>
+          <% executions = Map.get(@test_executions, @test.id, []) %>
+          <%= if length(executions) > 0 do %>
+            <div class="space-y-2">
+              <%= for execution <- executions do %>
+                <div
+                  class={[
+                    "flex items-center justify-between p-2 rounded text-sm cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20",
+                    execution.execution_result == :success &&
+                      "bg-blue-50 dark:bg-blue-900/20",
+                    execution.execution_result == :failure &&
+                      "bg-orange-50 dark:bg-orange-900/20",
+                    execution.execution_result == :error &&
+                      "bg-red-50 dark:bg-red-900/20"
+                  ]}
+                  phx-click="show_execution_details"
+                  phx-target={@myself}
+                  phx-value-execution-id={execution.id}
+                >
+                  <div class="flex items-center gap-2">
+                    <%= case execution.execution_result do %>
+                      <% :success -> %>
+                        <.icon name="hero-check-circle" class="w-4 h-4 text-blue-600" />
+                      <% :failure -> %>
+                        <.icon name="hero-x-circle" class="w-4 h-4 text-orange-600" />
+                      <% :error -> %>
+                        <.icon
+                          name="hero-exclamation-triangle"
+                          class="w-4 h-4 text-red-600"
+                        />
+                      <% _ -> %>
+                        <.icon
+                          name="hero-question-mark-circle"
+                          class="w-4 h-4 text-gray-400"
+                        />
+                    <% end %>
+                    <span class="text-gray-600 dark:text-gray-400">
+                      {format_datetime(execution.inserted_at, @timezone)}
+                    </span>
+                  </div>
+                  <span class="text-xs text-gray-500">
+                    {execution.triggered_by || "manual"}
+                  </span>
+                </div>
+              <% end %>
+            </div>
+          <% else %>
+            <.details_empty message="No executions yet" icon="hero-clock" />
+          <% end %>
+        <% end %>
+      </div>
+    </div>
+    """
+  end
+
   # Colorized diff component
   attr :diff, :string, required: true
   attr :class, :string, default: ""
+  attr :context_lines, :integer, default: nil
 
   def colorized_diff(assigns) do
-    lines =
+    all_lines =
       (assigns.diff || "")
       |> String.split("\n")
       |> Enum.map(fn line ->
@@ -1684,6 +3187,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         end
       end)
 
+    lines =
+      if assigns.context_lines do
+        filter_diff_context(all_lines, assigns.context_lines)
+      else
+        all_lines
+      end
+
     assigns = assign(assigns, :lines, lines)
 
     ~H"""
@@ -1692,9 +3202,71 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     """
   end
 
-  defp line_class(:added), do: "text-green-400"
-  defp line_class(:removed), do: "text-red-400"
+  defp line_class(:added), do: "text-blue-400 bg-blue-900/20"
+  defp line_class(:removed), do: "text-red-400 bg-red-900/20"
+  defp line_class(:separator), do: "text-gray-600"
   defp line_class(_), do: "text-gray-400"
+
+  defp filter_diff_context(lines, context) do
+    indexed = Enum.with_index(lines)
+
+    change_indices =
+      indexed
+      |> Enum.filter(fn {{type, _}, _idx} -> type in [:added, :removed] end)
+      |> Enum.map(fn {_, idx} -> idx end)
+      |> MapSet.new()
+
+    if MapSet.size(change_indices) == 0 do
+      []
+    else
+      visible =
+        Enum.reduce(change_indices, MapSet.new(), fn idx, acc ->
+          range = max(0, idx - context)..min(length(lines) - 1, idx + context)
+          Enum.reduce(range, acc, &MapSet.put(&2, &1))
+        end)
+
+      indexed
+      |> Enum.filter(fn {_, idx} -> MapSet.member?(visible, idx) end)
+      |> Enum.reduce({[], -1}, fn {{type, line}, idx}, {acc, last_idx} ->
+        acc =
+          if last_idx >= 0 and idx > last_idx + 1 do
+            [{:separator, "\u00b7\u00b7\u00b7"} | acc]
+          else
+            acc
+          end
+
+        {[{type, line} | acc], idx}
+      end)
+      |> elem(0)
+      |> Enum.reverse()
+    end
+  end
+
+  # Deduplicates pending update candidates by diff_summary, keeping the most recent one.
+  # Multiple exchanges can produce identical diffs; users only need to see one entry per unique diff.
+  def dedup_pending_candidates(candidates) do
+    candidates
+    |> Enum.filter(fn c -> is_nil(c.applied_at) && is_nil(c.dismissed_at) end)
+    |> Enum.uniq_by(fn c -> c.diff_summary end)
+  end
+
+  def has_diff_changes?(nil), do: false
+  def has_diff_changes?(""), do: false
+
+  def has_diff_changes?(diff) when is_binary(diff) do
+    diff
+    |> String.split("\n")
+    |> Enum.any?(fn line ->
+      String.starts_with?(line, "+ ") or String.starts_with?(line, "- ")
+    end)
+  end
+
+  def get_ignored_header_names(test) do
+    patterns = test.ignored_diff_patterns || %{}
+    headers = patterns["headers"] || %{}
+    ignored = headers["ignored"] || []
+    Enum.map(ignored, fn rule -> rule["name"] end)
+  end
 
   # Helper functions for "Add to Scenario" feature
 
@@ -1742,4 +3314,31 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def step_type_badge_class(_),
     do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
+
+  defp tenant_admin?(user, tenant_id) do
+    user.is_super_admin ||
+      case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
+        {:ok, [membership | _]} ->
+          membership.role == :tenant_admin && !membership.disabled
+
+        _ ->
+          false
+      end
+  end
+
+  defp update_assertion_value(assertions, assertion_id, new_value),
+    do: AssertionHelpers.update_assertion_value(assertions, assertion_id, new_value)
+
+  defp enrich_assertion_results(execution),
+    do: AssertionHelpers.enrich_assertion_results(execution)
+
+  defp enable_normalize_json_on_assertion(assertions, assertion_id),
+    do: AssertionHelpers.enable_normalize_json_on_assertion(assertions, assertion_id)
+
+  defp format_datetime(datetime, timezone) do
+    case DateTime.shift_zone(datetime, timezone) do
+      {:ok, shifted} -> Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
+      {:error, _} -> Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")
+    end
+  end
 end

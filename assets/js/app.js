@@ -1316,6 +1316,55 @@ const SortableSteps = {
   }
 };
 
+// Sortable Hook for drag and drop reordering of group-by keys
+const AddLabel = {
+  mounted() {
+    const keyInput = this.el.querySelector('[data-role="key"]');
+    const valueInput = this.el.querySelector('[data-role="value"]');
+    const addBtn = this.el.querySelector('[data-role="add"]');
+    const target = this.el.dataset.target;
+
+    const submit = () => {
+      const key = keyInput.value.trim();
+      const value = valueInput.value.trim();
+      if (key && value) {
+        this.pushEventTo(target, "add_label", { key, value });
+        keyInput.value = "";
+        valueInput.value = "";
+        keyInput.focus();
+      }
+    };
+
+    addBtn.addEventListener("click", submit);
+    keyInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+    valueInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+  }
+};
+
+const SortableGroupBy = {
+  mounted() { this._init(); },
+  updated() { this._init(); },
+  destroyed() { if (this._sortable) this._sortable.destroy(); },
+  _init() {
+    if (this._sortable) this._sortable.destroy();
+    const hook = this;
+    this._sortable = new Sortable(this.el, {
+      animation: 150,
+      handle: '.drag-handle',
+      draggable: '.group-key-pill',
+      ghostClass: 'opacity-50',
+      onEnd(evt) {
+        if (evt.oldIndex !== evt.newIndex) {
+          hook.pushEvent("reorder_group_keys", {
+            from: evt.oldIndex,
+            to: evt.newIndex
+          });
+        }
+      }
+    });
+  }
+};
+
 // Sortable Hook for drag and drop reordering of conditions in advanced search
 const SortableConditions = {
   _initSortable() {
@@ -2038,6 +2087,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     Dropdown: Dropdown,
     DropdownPosition: DropdownPosition,
     SortableConditions: SortableConditions,
+    SortableGroupBy: SortableGroupBy,
+    AddLabel: AddLabel,
     SortableSteps: SortableSteps,
     PrettifyJson: PrettifyJson,
     TimelineChart: TimelineChart,

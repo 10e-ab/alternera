@@ -1005,6 +1005,30 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, socket}
   end
 
+  # Label event handlers
+  def handle_event("add_label", %{"key" => key, "value" => value}, socket) do
+    key = String.trim(key)
+    value = String.trim(value)
+
+    if key != "" and value != "" do
+      test = socket.assigns.test
+      labels = Map.get(test, :labels) || %{}
+      updated_labels = Map.put(labels, key, value)
+      updated_test = Map.put(test, :labels, updated_labels)
+      {:noreply, assign(socket, :test, updated_test)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("remove_label", %{"key" => key}, socket) do
+    test = socket.assigns.test
+    labels = Map.get(test, :labels) || %{}
+    updated_labels = Map.delete(labels, key)
+    updated_test = Map.put(test, :labels, updated_labels)
+    {:noreply, assign(socket, :test, updated_test)}
+  end
+
   # Response header event handlers
   def handle_event("add_response_header", _, socket) do
     test = socket.assigns.test
@@ -1201,6 +1225,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         request_headers = test.request_headers || %{}
         query_params = test.query_params || %{}
 
+        # Get labels from socket.assigns.test (managed by label editor events)
+        labels = test.labels || %{}
+
         # Prepare final params
         final_params =
           test_params
@@ -1209,6 +1236,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           |> Map.put("response_headers", response_headers)
           |> Map.put("request_headers", request_headers)
           |> Map.put("query_params", query_params)
+          |> Map.put("labels", labels)
           |> prepare_test_params()
 
         Logger.info(
@@ -1984,12 +2012,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       # Update type and reset operator/value to defaults for the new type (using exchange data)
       {default_operator, default_value} = get_defaults_for_type(type, exchange_data)
 
+      # Clean both name fields and set the correct one for the new type
+      name_key = assertion_name_key(type)
+      stale_key = if name_key == "header_name", do: "param_name", else: "header_name"
+
       updated_assertion =
         assertion
         |> Map.put("type", type)
         |> Map.put("operator", default_operator)
         |> Map.put("value", default_value)
-        |> Map.delete("header_name")
+        |> Map.put(name_key, "")
+        |> Map.delete(stale_key)
 
       updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
       updated_group = Map.put(group, "assertions", updated_assertions_list)
@@ -2557,9 +2590,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     exchange_data = get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
     lookup_value = lookup_header_value(assertion, header_name, exchange_data)
 
+    name_key = assertion_name_key(assertion["type"])
+
     updated_assertion =
       assertion
-      |> Map.put("header_name", header_name)
+      |> Map.put(name_key, header_name)
       |> Map.put("value", lookup_value)
 
     updated_assertions_list = List.replace_at(current_assertions, index, updated_assertion)
@@ -2714,6 +2749,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp get_defaults_for_type("request_query", _exchange_data), do: {"equals", ""}
   defp get_defaults_for_type(_, _exchange_data), do: {"equals", ""}
 
+  # Map assertion type to the correct field name for the "name" parameter
+  defp assertion_name_key("request_query"), do: "param_name"
+  defp assertion_name_key(_), do: "header_name"
+
   # Helper functions for request assertion paths
   # Request assertions are stored at test.assertions.request
   # Paths from AssertionBuilder will be "probe" or "request.groups.0" etc.
@@ -2781,7 +2820,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "response_time_us",
       "client_ip",
       "user_agent",
-      "created_from_request_id"
+      "created_from_request_id",
+      "labels"
     ]
 
     filtered_params = Map.take(final_params, accepted_fields)
@@ -3582,6 +3622,67 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         />
         <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">Enabled</span>
       </label>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the labels editor for adding/removing key:value labels.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+
+  def labels_editor(assigns) do
+    labels = Map.get(assigns.test, :labels) || %{}
+    sorted_labels = labels |> Enum.sort_by(fn {k, _v} -> k end)
+    assigns = assign(assigns, :sorted_labels, sorted_labels)
+
+    ~H"""
+    <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Labels</h4>
+
+      <%= if @sorted_labels != [] do %>
+        <div class="flex flex-wrap gap-1.5 mb-3">
+          <%= for {key, value} <- @sorted_labels do %>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300">
+              <span class="font-semibold">{key}:</span>
+              <span>{value}</span>
+              <button
+                type="button"
+                phx-click="remove_label"
+                phx-target={@myself}
+                phx-value-key={key}
+                class="ml-0.5 text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-200"
+                title={"Remove label #{key}"}
+              >
+                <.icon name="hero-x-mark" class="w-3 h-3" />
+              </button>
+            </span>
+          <% end %>
+        </div>
+      <% end %>
+
+      <div class="flex gap-2" id="add-label-row" phx-hook="AddLabel" data-target={@myself}>
+        <input
+          type="text"
+          data-role="key"
+          placeholder="Key"
+          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        />
+        <input
+          type="text"
+          data-role="value"
+          placeholder="Value"
+          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        />
+        <button
+          type="button"
+          data-role="add"
+          class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+        >
+          Add
+        </button>
+      </div>
     </div>
     """
   end

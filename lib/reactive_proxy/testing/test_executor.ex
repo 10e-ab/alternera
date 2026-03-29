@@ -850,7 +850,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
              "passed" => true,
              "enabled" => true,
              "description" => "",
-             "assertion_id" => Uniq.UUID.uuid7(),
+             "assertion_id" =>
+               Map.get(details, :assertion_id) || get_in(details, [:config, "id"]) ||
+                 Uniq.UUID.uuid7(),
              "message" => Map.get(details, :message)
            }}
 
@@ -863,7 +865,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
              "passed" => false,
              "enabled" => true,
              "description" => "",
-             "assertion_id" => Uniq.UUID.uuid7(),
+             "assertion_id" =>
+               Map.get(details, :assertion_id) || get_in(details, [:config, "id"]) ||
+                 Uniq.UUID.uuid7(),
              "expected" => Map.get(details, :expected),
              "actual" => Map.get(details, :actual),
              "reason" => Map.get(details, :reason)

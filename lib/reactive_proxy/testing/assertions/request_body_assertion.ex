@@ -119,7 +119,12 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
         {:ok, "Request body matches expected value"}
 
       true ->
-        {:error, "Request body does not match expected value"}
+        {:error,
+         %{
+           reason: "Request body does not match expected value",
+           expected: expected_value,
+           actual: actual_body
+         }}
     end
   end
 
@@ -132,7 +137,12 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
       if actual_normalized == expected_normalized do
         {:ok, "Request body matches expected JSON (normalized)"}
       else
-        {:error, "Request body JSON does not match expected JSON"}
+        {:error,
+         %{
+           reason: "Request body JSON does not match expected JSON",
+           expected: expected,
+           actual: actual
+         }}
       end
     else
       {:error, %Jason.DecodeError{}} ->
@@ -158,7 +168,12 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
         {:ok, "Request body contains '#{substring}'"}
 
       true ->
-        {:error, "Request body does not contain '#{substring}'"}
+        {:error,
+         %{
+           reason: "Request body does not contain '#{substring}'",
+           expected: "contains '#{substring}'",
+           actual: actual_body
+         }}
     end
   end
 
@@ -179,7 +194,12 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
             if Regex.match?(regex, actual_body) do
               {:ok, "Request body matches pattern '#{pattern}'"}
             else
-              {:error, "Request body does not match pattern '#{pattern}'"}
+              {:error,
+               %{
+                 reason: "Request body does not match pattern '#{pattern}'",
+                 expected: "matches '#{pattern}'",
+                 actual: actual_body
+               }}
             end
 
           {:error, reason} ->

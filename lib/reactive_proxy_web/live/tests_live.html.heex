@@ -21,17 +21,17 @@
     </div>
 
     <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
-    <%= if @active_tab in ["mocks", "spies"] and ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do %>
+    <%= if @active_tab == "mocks_spies" and ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do %>
       <div
         data-palette-section="Actions"
         class="flex flex-wrap items-center gap-3 bg-gray-50 dark:bg-gray-800 rounded-lg px-4 py-3 border border-gray-200 dark:border-gray-700"
       >
-        <%!-- Compile Button - changes based on active tab --%>
+        <%!-- Compile Buttons --%>
         <button
-          phx-click={"compile_#{@active_tab}"}
+          phx-click="compile_mocks"
           disabled={@compiling}
           class={[
-            "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md shadow-sm transition-colors",
+            "inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md shadow-sm transition-colors",
             if(@compiling,
               do: "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-400 cursor-wait",
               else: "bg-green-600 hover:bg-green-700 text-white"
@@ -41,8 +41,24 @@
           <%= if @compiling do %>
             <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" /> Compiling...
           <% else %>
-            <.icon name="hero-cpu-chip" class="w-4 h-4" />
-            {if @active_tab == "mocks", do: "Compile Mocks", else: "Compile Spies"}
+            <.icon name="hero-cpu-chip" class="w-4 h-4" /> Compile Mocks
+          <% end %>
+        </button>
+        <button
+          phx-click="compile_spies"
+          disabled={@compiling}
+          class={[
+            "inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md shadow-sm transition-colors",
+            if(@compiling,
+              do: "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-400 cursor-wait",
+              else: "bg-green-600 hover:bg-green-700 text-white"
+            )
+          ]}
+        >
+          <%= if @compiling do %>
+            <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" /> Compiling...
+          <% else %>
+            <.icon name="hero-cpu-chip" class="w-4 h-4" /> Compile Spies
           <% end %>
         </button>
 
@@ -168,8 +184,7 @@
       on_change="select_tab"
       class="border-none mb-0"
     >
-      <:tab id="mocks" label="Mocks" />
-      <:tab id="spies" label="Spies" />
+      <:tab id="mocks_spies" label="Mocks & Spies" />
       <:tab :if={@probes_enabled} id="probes" label="Probes" />
       <:tab :if={@scenarios_enabled} id="scenarios" label="Scenarios" />
       <:tab id="executions" label="Executions" />
@@ -201,10 +216,9 @@
     <% true -> %>
       <% test_type =
         case @active_tab do
-          "mocks" -> :mock
-          "spies" -> :spy
+          "mocks_spies" -> [:mock, :spy]
           "probes" -> :probe
-          _ -> :mock
+          _ -> [:mock, :spy]
         end %>
       <.live_component
         module={TestsListTab}
@@ -215,6 +229,7 @@
         test_type={test_type}
         url_params={@url_params}
         scenarios_enabled={@scenarios_enabled}
+        editor_open={@show_editor}
       />
   <% end %>
 

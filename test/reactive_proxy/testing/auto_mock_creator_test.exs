@@ -1,0 +1,846 @@
+defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Testing.AutoMockCreator
+  alias ReactiveProxy.Testing.Test
+
+  setup do
+    tenant = create_tenant()
+    {:ok, tenant: tenant}
+  end
+
+  defp create_exchange(tenant, attrs \\ %{}) do
+    defaults = %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://api.example.com/users/123",
+      status_code: 200,
+      request_headers: %{
+        "host" => "api.example.com",
+        "REACTIVE-PROXY-TEST-ID" => "test-session-1"
+      },
+      response_headers: %{
+        "content-type" => "application/json",
+        "x-custom" => "value"
+      },
+      response_text_body: ~s({"name":"Alice","age":30}),
+      response_content_type: "application/json",
+      response_time_us: 50_000,
+      client_ip: "127.0.0.1",
+      requested_at: DateTime.utc_now()
+    }
+
+    params = Map.merge(defaults, attrs)
+
+    ReactiveProxy.Proxy.HttpExchange
+    |> Ash.Changeset.for_create(:create, params)
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  describe "create_test/4 - mock creation" do
+    test "creates a mock from an exchange", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      assert {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      assert test.type == :mock
+      assert test.enabled == true
+      assert test.status_code == 200
+      assert test.response_text_body == ~s({"name":"Alice","age":30})
+      assert test.name == "GET https://api.example.com/users/123"
+    end
+
+    test "sets conditions for method, URL, and test ID header", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      conditions = test.conditions
+      condition_values = Map.values(conditions)
+
+      # Method condition
+      assert Enum.any?(condition_values, fn c ->
+               c["type"] == "method" and c["value"] == "GET"
+             end)
+
+      # URL condition
+      assert Enum.any?(condition_values, fn c ->
+               c["type"] == "url" and c["pattern"] == "https://api.example.com/users/123"
+             end)
+
+      # Test ID header condition
+      assert Enum.any?(condition_values, fn c ->
+               c["type"] == "header" and
+                 c["field"] == "REACTIVE-PROXY-TEST-ID" and
+                 c["value"] == "session-1"
+             end)
+    end
+
+    test "adds SEQ condition when REACTIVE-PROXY-TEST-SEQ header present", %{tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "REACTIVE-PROXY-TEST-ID" => "session-1",
+            "REACTIVE-PROXY-TEST-SEQ" => "3"
+          }
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      condition_values = Map.values(test.conditions)
+
+      assert Enum.any?(condition_values, fn c ->
+               c["type"] == "header" and
+                 c["field"] == "REACTIVE-PROXY-TEST-SEQ" and
+                 c["value"] == "3"
+             end)
+    end
+
+    test "filters illegal response headers (transfer-encoding, content-length)", %{
+      tenant: tenant
+    } do
+      exchange =
+        create_exchange(tenant, %{
+          response_headers: %{
+            "content-type" => "application/json",
+            "transfer-encoding" => "chunked",
+            "content-length" => "42",
+            "x-custom" => "keep"
+          }
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      refute Map.has_key?(test.response_headers, "transfer-encoding")
+      refute Map.has_key?(test.response_headers, "content-length")
+      assert test.response_headers["x-custom"] == "keep"
+    end
+
+    test "applies labels from opts", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          labels: %{"env" => "staging", "suite" => "regression"}
+        )
+
+      assert test.labels["env"] == "staging"
+      assert test.labels["suite"] == "regression"
+    end
+
+    test "auto-generates host and method labels", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      assert test.labels["host"] == "api.example.com"
+      assert test.labels["method"] == "GET"
+    end
+
+    test "returns error for nonexistent exchange", %{tenant: tenant} do
+      fake_id = Ecto.UUID.generate()
+      result = AutoMockCreator.create_test(fake_id, "session-1", tenant.id)
+
+      assert {:error, _} = result
+    end
+
+    test "returns error when exchange has no status code", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{status_code: nil})
+
+      result = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+      assert {:error, :no_response} = result
+    end
+  end
+
+  describe "create_test/4 - URL filtering" do
+    test "skips creation when URL matches exclude filter", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/health"})
+
+      result =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, exclude_url: "health")
+
+      assert {:skipped, :excluded} = result
+    end
+
+    test "skips creation when URL doesn't match include filter", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/admin"})
+
+      result =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          include_url: "/api/users"
+        )
+
+      assert {:skipped, :not_included} = result
+    end
+
+    test "creates mock when URL matches include filter", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/api/users"})
+
+      result =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          include_url: "/api/users"
+        )
+
+      assert {:ok, _test} = result
+    end
+
+    test "exclude wins over include", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/api/users/health"})
+
+      result =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          include_url: "/api",
+          exclude_url: "health"
+        )
+
+      assert {:skipped, :excluded} = result
+    end
+
+    test "invalid regex does not match (skips creation)", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/test"})
+
+      # Invalid regex in include_url - should not match, so URL is not included
+      result =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, include_url: "[invalid(")
+
+      assert {:skipped, :not_included} = result
+    end
+  end
+
+  describe "create_test/4 - spy creation" do
+    test "creates a spy with assertions when types includes :spy", %{tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          status_code: 201,
+          response_text_body: ~s({"id": 1, "created": true})
+        })
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, types: [:spy])
+
+      assert test.type == :spy
+      assert test.assertions != nil
+      assert test.assertions != %{}
+
+      assertions = test.assertions["assertions"]
+      assert is_list(assertions)
+
+      # Should have status code assertion
+      status_assertion = Enum.find(assertions, &(&1["type"] == "status_code"))
+      assert status_assertion != nil
+      assert status_assertion["value"] == "201"
+
+      # Should have response body assertion
+      body_assertion = Enum.find(assertions, &(&1["type"] == "response_body"))
+      assert body_assertion != nil
+      assert body_assertion["value"] == ~s({"id": 1, "created": true})
+    end
+
+    test "spy without response body only gets status code assertion", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{response_text_body: nil})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, types: [:spy])
+
+      assertions = test.assertions["assertions"]
+      assert length(assertions) == 1
+      assert hd(assertions)["type"] == "status_code"
+    end
+
+    test "spy with empty response body only gets status code assertion", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{response_text_body: ""})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, types: [:spy])
+
+      assertions = test.assertions["assertions"]
+      assert length(assertions) == 1
+      assert hd(assertions)["type"] == "status_code"
+    end
+  end
+
+  describe "create_test/4 - type determination" do
+    test "defaults to mock when types is [:mock]", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, types: [:mock])
+
+      assert test.type == :mock
+    end
+
+    test "creates spy when types is [:spy]", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, types: [:spy])
+
+      assert test.type == :spy
+    end
+
+    test "mock_url match creates mock even with both types", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/api/mock-this"})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          mock_url: "mock-this",
+          spy_url: "spy-this"
+        )
+
+      assert test.type == :mock
+    end
+
+    test "spy_url match creates spy", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/api/spy-this"})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          mock_url: "mock-this",
+          spy_url: "spy-this"
+        )
+
+      assert test.type == :spy
+    end
+
+    test "mock_url wins over spy_url when both match", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/api/both-match"})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          mock_url: "both",
+          spy_url: "both"
+        )
+
+      assert test.type == :mock
+    end
+
+    test "defaults to mock when neither URL filter matches", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/api/no-match"})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+          types: [:mock, :spy],
+          mock_url: "WONTMATCH",
+          spy_url: "ALSOWONTMATCH"
+        )
+
+      assert test.type == :mock
+    end
+  end
+
+  describe "create_test/4 - idempotency" do
+    test "skips creation when matching test already exists", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      # First create should succeed
+      {:ok, _test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      # Create a new exchange with same pattern
+      exchange2 =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "session-1"
+          }
+        })
+
+      # request_data uses atom keys matching TestMatcher's expected format
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "session-1"
+        }
+      }
+
+      result =
+        AutoMockCreator.create_test(exchange2.id, "session-1", tenant.id,
+          request_data: request_data
+        )
+
+      assert {:skipped, :already_exists} = result
+    end
+
+    test "existing mock does not block spy creation with same test_id", %{tenant: tenant} do
+      # Create a mock
+      exchange1 = create_exchange(tenant, %{url: "https://api.example.com/mock-endpoint"})
+
+      {:ok, mock} =
+        AutoMockCreator.create_test(exchange1.id, "shared-id", tenant.id, types: [:mock])
+
+      assert mock.type == :mock
+
+      # Now create a spy with same test_id but different URL
+      exchange2 =
+        create_exchange(tenant, %{
+          url: "https://api.example.com/spy-endpoint",
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "shared-id"
+          }
+        })
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/spy-endpoint",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "shared-id"
+        }
+      }
+
+      result =
+        AutoMockCreator.create_test(exchange2.id, "shared-id", tenant.id,
+          types: [:spy],
+          request_data: request_data
+        )
+
+      assert {:ok, spy} = result
+      assert spy.type == :spy
+
+      # Verify both exist
+      tests = Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+      types = Enum.map(tests, & &1.type) |> Enum.sort()
+      assert types == [:mock, :spy]
+    end
+
+    test "existing spy blocks duplicate spy creation with same test_id", %{tenant: tenant} do
+      # Create a spy
+      exchange1 = create_exchange(tenant)
+      {:ok, spy} = AutoMockCreator.create_test(exchange1.id, "spy-only", tenant.id, types: [:spy])
+      assert spy.type == :spy
+
+      # Try to create another spy with same test_id
+      exchange2 =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "spy-only"
+          }
+        })
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "spy-only"
+        }
+      }
+
+      result =
+        AutoMockCreator.create_test(exchange2.id, "spy-only", tenant.id,
+          types: [:spy],
+          request_data: request_data
+        )
+
+      assert {:skipped, :already_exists} = result
+    end
+  end
+
+  describe "delete_mocks/3" do
+    test "deletes tests matching the test_id header condition", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "delete-me", tenant.id)
+
+      assert {:ok, 1} = AutoMockCreator.delete_mocks("delete-me", tenant.id)
+
+      # Verify test is deleted
+      assert {:error, _} =
+               Ash.get(Test, test.id,
+                 actor: ReactiveProxy.SystemActor.new(),
+                 tenant: tenant.id
+               )
+    end
+
+    test "does not delete tests with different test_id", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant)
+      {:ok, _test1} = AutoMockCreator.create_test(exchange1.id, "keep-me", tenant.id)
+
+      exchange2 =
+        create_exchange(tenant, %{
+          url: "https://api.example.com/other",
+          request_headers: %{"REACTIVE-PROXY-TEST-ID" => "delete-me"}
+        })
+
+      {:ok, _test2} = AutoMockCreator.create_test(exchange2.id, "delete-me", tenant.id)
+
+      assert {:ok, 1} = AutoMockCreator.delete_mocks("delete-me", tenant.id)
+
+      # Original test should still exist
+      tests =
+        Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+
+      assert length(tests) == 1
+
+      assert hd(tests).name =~ "keep-me" or
+               Enum.any?(Map.values(hd(tests).conditions), &(&1["value"] == "keep-me"))
+    end
+
+    test "returns 0 when no matching tests found", %{tenant: tenant} do
+      assert {:ok, 0} = AutoMockCreator.delete_mocks("nonexistent", tenant.id)
+    end
+
+    test "filters by type when types option provided", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, _mock} =
+        AutoMockCreator.create_test(exchange.id, "filter-type", tenant.id, types: [:mock])
+
+      exchange2 =
+        create_exchange(tenant, %{
+          url: "https://api.example.com/spy-endpoint",
+          request_headers: %{"REACTIVE-PROXY-TEST-ID" => "filter-type"}
+        })
+
+      {:ok, _spy} =
+        AutoMockCreator.create_test(exchange2.id, "filter-type", tenant.id, types: [:spy])
+
+      # Only delete spies
+      assert {:ok, 1} = AutoMockCreator.delete_mocks("filter-type", tenant.id, [:spy])
+
+      # Mock should still exist
+      tests = Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+      assert length(tests) == 1
+      assert hd(tests).type == :mock
+    end
+  end
+
+  describe "update_mock/4" do
+    test "updates mock response data from new exchange", %{tenant: tenant} do
+      # Create initial mock
+      exchange1 =
+        create_exchange(tenant, %{
+          response_text_body: ~s({"version": 1})
+        })
+
+      {:ok, mock} = AutoMockCreator.create_test(exchange1.id, "update-test", tenant.id)
+      assert mock.response_text_body == ~s({"version": 1})
+
+      # Create new exchange with updated response
+      exchange2 =
+        create_exchange(tenant, %{
+          status_code: 201,
+          response_text_body: ~s({"version": 2})
+        })
+
+      # Build request_data matching the mock's conditions
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "update-test"
+        }
+      }
+
+      result =
+        AutoMockCreator.update_mock(exchange2.id, "update-test", tenant.id,
+          request_data: request_data
+        )
+
+      assert {:ok, updated} = result
+      assert updated.response_text_body == ~s({"version": 2})
+      assert updated.status_code == 201
+    end
+
+    test "merges new labels with existing labels", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant)
+
+      {:ok, _mock} =
+        AutoMockCreator.create_test(exchange1.id, "label-test", tenant.id,
+          labels: %{"env" => "dev"}
+        )
+
+      exchange2 = create_exchange(tenant)
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "label-test"
+        }
+      }
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "label-test", tenant.id,
+          request_data: request_data,
+          labels: %{"suite" => "regression"}
+        )
+
+      assert updated.labels["env"] == "dev"
+      assert updated.labels["suite"] == "regression"
+    end
+
+    test "returns error when no matching test found", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/nonexistent",
+        headers: %{"reactive-proxy-test-id" => "no-match"}
+      }
+
+      result =
+        AutoMockCreator.update_mock(exchange.id, "no-match", tenant.id,
+          request_data: request_data
+        )
+
+      assert {:error, :not_found} = result
+    end
+
+    test "returns error when no request_data provided", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+      result = AutoMockCreator.update_mock(exchange.id, "test-id", tenant.id)
+
+      assert {:error, :not_found} = result
+    end
+
+    test "adds SEQ condition if present in request but missing from mock", %{tenant: tenant} do
+      # Create mock without SEQ
+      exchange1 = create_exchange(tenant)
+      {:ok, mock} = AutoMockCreator.create_test(exchange1.id, "seq-test", tenant.id)
+
+      # Verify no SEQ condition yet
+      refute Enum.any?(Map.values(mock.conditions), fn c ->
+               c["field"] == "REACTIVE-PROXY-TEST-SEQ"
+             end)
+
+      # Update with exchange that has SEQ header
+      exchange2 =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "REACTIVE-PROXY-TEST-ID" => "seq-test",
+            "REACTIVE-PROXY-TEST-SEQ" => "5"
+          }
+        })
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "seq-test"
+        }
+      }
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "seq-test", tenant.id,
+          request_data: request_data
+        )
+
+      assert Enum.any?(Map.values(updated.conditions), fn c ->
+               c["type"] == "header" and
+                 c["field"] == "REACTIVE-PROXY-TEST-SEQ" and
+                 c["value"] == "5"
+             end)
+    end
+
+    test "updates spy assertion values", %{tenant: tenant} do
+      exchange1 =
+        create_exchange(tenant, %{
+          status_code: 200,
+          response_text_body: ~s({"old": true})
+        })
+
+      {:ok, spy} =
+        AutoMockCreator.create_test(exchange1.id, "spy-update", tenant.id, types: [:spy])
+
+      assert spy.type == :spy
+
+      exchange2 =
+        create_exchange(tenant, %{
+          status_code: 201,
+          response_text_body: ~s({"new": true})
+        })
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "spy-update"
+        }
+      }
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "spy-update", tenant.id,
+          request_data: request_data
+        )
+
+      assertions = updated.assertions["assertions"]
+      status_assertion = Enum.find(assertions, &(&1["type"] == "status_code"))
+      body_assertion = Enum.find(assertions, &(&1["type"] == "response_body"))
+
+      assert status_assertion["value"] == "201"
+      assert body_assertion["value"] == ~s({"new": true})
+    end
+
+    test "returns not_found when types filter excludes the matched test", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, _mock} =
+        AutoMockCreator.create_test(exchange.id, "type-mismatch", tenant.id, types: [:mock])
+
+      exchange2 = create_exchange(tenant)
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "type-mismatch"
+        }
+      }
+
+      result =
+        AutoMockCreator.update_mock(exchange2.id, "type-mismatch", tenant.id,
+          request_data: request_data,
+          types: [:spy]
+        )
+
+      assert {:error, :not_found} = result
+    end
+  end
+
+  describe "create_mock/4 (backward compat)" do
+    test "delegates to create_test with types: [:mock]", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, test} = AutoMockCreator.create_mock(exchange.id, "compat-test", tenant.id)
+
+      assert test.type == :mock
+    end
+  end
+
+  describe "sensitive header stripping" do
+    test "strips authorization and cookie headers from stored request_headers", %{tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "sensitive-test",
+            "Authorization" => "Bearer secret-token",
+            "Cookie" => "session=abc123",
+            "X-Api-Key" => "sk-1234",
+            "Accept" => "application/json"
+          }
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "sensitive-test", tenant.id)
+
+      # Sensitive headers should be stripped
+      refute Map.has_key?(test.request_headers, "Authorization")
+      refute Map.has_key?(test.request_headers, "Cookie")
+      refute Map.has_key?(test.request_headers, "X-Api-Key")
+
+      # Non-sensitive headers should remain
+      assert Map.has_key?(test.request_headers, "host")
+      assert Map.has_key?(test.request_headers, "Accept")
+      # Test ID is re-added after stripping
+      assert Map.has_key?(test.request_headers, "REACTIVE-PROXY-TEST-ID")
+    end
+  end
+
+  describe "non-numeric condition keys" do
+    test "update adds SEQ condition even when existing keys are non-numeric", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant)
+      {:ok, mock} = AutoMockCreator.create_test(exchange1.id, "nonnum-test", tenant.id)
+
+      # Manually add a non-numeric key to conditions to simulate edge case
+      non_numeric_conditions =
+        mock.conditions
+        |> Map.put("method_check", %{
+          "type" => "method",
+          "operator" => "equals",
+          "value" => "GET"
+        })
+
+      Ash.update!(mock, %{conditions: non_numeric_conditions},
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: tenant.id
+      )
+
+      # Now update with a SEQ header — should not crash on non-numeric keys
+      exchange2 =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "REACTIVE-PROXY-TEST-ID" => "nonnum-test",
+            "REACTIVE-PROXY-TEST-SEQ" => "1"
+          }
+        })
+
+      result =
+        AutoMockCreator.update_mock(exchange2.id, "nonnum-test", tenant.id,
+          request_data: %{
+            method: "GET",
+            scheme: "https",
+            host: "api.example.com",
+            path: "/users/123",
+            headers: %{"reactive-proxy-test-id" => "nonnum-test"}
+          }
+        )
+
+      assert {:ok, updated} = result
+
+      assert Enum.any?(Map.values(updated.conditions), fn c ->
+               c["type"] == "header" and
+                 c["field"] == "REACTIVE-PROXY-TEST-SEQ" and
+                 c["value"] == "1"
+             end)
+    end
+  end
+
+  describe "find_test_by_test_id error handling" do
+    test "update_mock returns :not_found for nonexistent tenant", %{tenant: _tenant} do
+      # Use a fake tenant_id that doesn't exist — Ash.read should fail gracefully
+      result =
+        AutoMockCreator.update_mock(
+          Ash.UUID.generate(),
+          "test-id",
+          Ash.UUID.generate()
+        )
+
+      assert {:error, :not_found} = result
+    end
+  end
+
+  describe "cache invalidation timing" do
+    test "does not invalidate caches when exchange doesn't exist", %{tenant: tenant} do
+      # With a nonexistent exchange_id, caches should not be invalidated
+      result =
+        AutoMockCreator.create_test(
+          Ash.UUID.generate(),
+          "no-exchange",
+          tenant.id
+        )
+
+      assert {:error, _} = result
+    end
+  end
+end

@@ -64,7 +64,9 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
       request = %{body: "actual body"}
 
       assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
-      assert reason =~ "does not match"
+      assert reason.reason =~ "does not match"
+      assert reason.expected == "expected body"
+      assert reason.actual == "actual body"
     end
 
     test "fails when body is empty" do
@@ -148,8 +150,9 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
       request = %{body: "this is a test body"}
 
       assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
-      assert reason =~ "does not contain"
-      assert reason =~ "missing"
+      assert reason.reason =~ "does not contain"
+      assert reason.reason =~ "missing"
+      assert reason.actual == "this is a test body"
     end
 
     test "fails when value is not provided" do
@@ -201,7 +204,8 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertionTest do
       request = %{body: "not exact at all"}
 
       assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
-      assert reason =~ "does not match"
+      assert reason.reason =~ "does not match"
+      assert reason.actual == "not exact at all"
     end
 
     test "fails with invalid regex pattern" do

@@ -19,7 +19,9 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertionTest do
       response = %{response_text_body: "Actual"}
 
       assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
-      assert reason =~ "does not match"
+      assert reason.reason =~ "does not match"
+      assert reason.expected == "Expected"
+      assert reason.actual == "Actual"
     end
 
     test "is case-sensitive" do
@@ -69,7 +71,9 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertionTest do
       response = %{response_text_body: ~s({"user":"jane"})}
 
       assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
-      assert reason =~ "does not match"
+      assert reason.reason =~ "does not match"
+      assert reason.expected == ~s({"user":"john"})
+      assert reason.actual == ~s({"user":"jane"})
     end
 
     test "fails when response body is not valid JSON" do
@@ -114,8 +118,9 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertionTest do
       response = %{response_text_body: "Everything is fine"}
 
       assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
-      assert reason =~ "does not contain"
-      assert reason =~ "error"
+      assert reason.reason =~ "does not contain"
+      assert reason.reason =~ "error"
+      assert reason.actual == "Everything is fine"
     end
 
     test "is case-sensitive" do
@@ -215,10 +220,11 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertionTest do
       response = %{response_text_body: ~s({"status":"inactive"})}
 
       assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
-      assert reason =~ "mismatch"
-      assert reason =~ "$.status"
-      assert reason =~ "active"
-      assert reason =~ "inactive"
+      assert reason.reason =~ "mismatch"
+      assert reason.reason =~ "$.status"
+      assert reason.expected == "active"
+      assert reason.actual == "inactive"
+      assert reason.path == "$.status"
     end
 
     test "fails when JSONPath not found in body" do

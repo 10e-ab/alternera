@@ -7,9 +7,12 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   use ReactiveProxyWeb, :live_component
   require Logger
   require Ash.Query
+  import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
+  alias ReactiveProxyWeb.Tests.AssertionHelpers
 
   @page_size 50
 
@@ -403,6 +406,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
            tenant: tenant_id
          ) do
       {:ok, execution} ->
+        execution = enrich_assertion_results(execution)
         {:noreply, assign(socket, :selected_execution, execution)}
 
       {:error, error} ->
@@ -413,6 +417,75 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   def handle_event("close_modal", _params, socket) do
     {:noreply, assign(socket, :selected_execution, nil)}
+  end
+
+  def handle_event("enable_normalize_json", %{"assertion-id" => assertion_id}, socket) do
+    execution = socket.assigns.selected_execution
+    test = execution.test
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    if is_nil(test) do
+      Logger.error("[ExecutionsTab] Cannot enable normalize_json: test not loaded")
+      {:noreply, notify_error(socket, "Could not load test")}
+    else
+      updated_assertions =
+        enable_normalize_json_on_assertion(test.assertions, assertion_id)
+
+      if updated_assertions == test.assertions do
+        {:noreply, notify_error(socket, "Assertion not found in test")}
+      else
+        case Test.update(test, %{assertions: updated_assertions},
+               tenant: tenant_id,
+               actor: current_user
+             ) do
+          {:ok, _updated_test} ->
+            {:noreply, notify_success(socket, "JSON normalization enabled on assertion")}
+
+          {:error, error} ->
+            Logger.error("[ExecutionsTab] Failed to enable normalize_json: #{inspect(error)}")
+            {:noreply, notify_error(socket, "Failed to update assertion")}
+        end
+      end
+    end
+  end
+
+  def handle_event(
+        "update_assertion",
+        %{"assertion-id" => assertion_id, "actual" => actual},
+        socket
+      ) do
+    execution = socket.assigns.selected_execution
+    test = execution.test
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    if is_nil(test) do
+      Logger.error("[ExecutionsTab] Cannot update assertion: test not loaded")
+      {:noreply, notify_error(socket, "Could not load test")}
+    else
+      # Parse actual value (it may be a JSON string)
+      parsed_actual = parse_actual_value(actual)
+
+      # Update the assertion's value in the test's assertions structure
+      updated_assertions = update_assertion_value(test.assertions, assertion_id, parsed_actual)
+
+      if updated_assertions == test.assertions do
+        {:noreply, notify_error(socket, "Assertion not found in test")}
+      else
+        case Test.update(test, %{assertions: updated_assertions},
+               tenant: tenant_id,
+               actor: current_user
+             ) do
+          {:ok, _updated_test} ->
+            {:noreply, notify_success(socket, "Assertion updated to match actual value")}
+
+          {:error, error} ->
+            Logger.error("[ExecutionsTab] Failed to update assertion: #{inspect(error)}")
+            {:noreply, notify_error(socket, "Failed to update assertion")}
+        end
+      end
+    end
   end
 
   def handle_event("go_to_page", %{"page" => page}, socket) do
@@ -474,7 +547,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   # Public helper functions for template
 
   def result_badge_class(:success),
-    do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+    do: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
 
   def result_badge_class(:failure),
     do: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
@@ -515,4 +588,24 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
 
   defdelegate format_timestamp(ts, tz), to: FormatHelpers
   defdelegate get_timezone_abbreviation(tz), to: FormatHelpers
+
+  # Update assertion value helpers
+
+  defp parse_actual_value(value) when is_binary(value) do
+    case Jason.decode(value) do
+      {:ok, parsed} -> parsed
+      {:error, _} -> value
+    end
+  end
+
+  defp parse_actual_value(value), do: value
+
+  defp update_assertion_value(assertions, assertion_id, new_value),
+    do: AssertionHelpers.update_assertion_value(assertions, assertion_id, new_value)
+
+  defp enrich_assertion_results(execution),
+    do: AssertionHelpers.enrich_assertion_results(execution)
+
+  defp enable_normalize_json_on_assertion(assertions, assertion_id),
+    do: AssertionHelpers.enable_normalize_json_on_assertion(assertions, assertion_id)
 end
