@@ -2569,6 +2569,61 @@
           </:item>
         </.reactive_detail_list>
       <% end %>
+
+      <%!-- Supported Headers Reference --%>
+      <div class="mt-6 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 p-4">
+        <div class="flex items-start gap-2">
+          <.icon name="hero-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
+          <div class="text-sm">
+            <h4 class="font-semibold text-blue-900 dark:text-blue-200 mb-2">
+              Supported Proxy Headers
+            </h4>
+            <div class="space-y-2 text-blue-800 dark:text-blue-300">
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-ID</span>
+                <span class="ml-1">Unique test identifier. Used to match, create, update, or delete mocks/spies.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-SEQ</span>
+                <span class="ml-1">Sequence number for multi-step test scenarios (e.g. <code class="font-mono text-xs">1</code>, <code class="font-mono text-xs">2</code>).</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-CREATE</span>
+                <span class="ml-1">Create mock/spy from response. Values: <code class="font-mono text-xs">true</code>, <code class="font-mono text-xs">mock</code>, <code class="font-mono text-xs">spy</code>, <code class="font-mono text-xs">mock,spy</code></span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-UPDATE</span>
+                <span class="ml-1">Update existing mock/spy with new response. Same values as CREATE.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-DELETE</span>
+                <span class="ml-1">Delete matching mock/spy. Same values as CREATE.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-LABELS</span>
+                <span class="ml-1">Comma-separated labels. Format: <code class="font-mono text-xs">key:value,key2:value2</code></span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-INCLUDE-URL</span>
+                <span class="ml-1">Regex filter: only create for matching URLs.</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-EXCLUDE-URL</span>
+                <span class="ml-1">Regex filter: skip creation for matching URLs (overrides include).</span>
+              </div>
+              <div>
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-MOCK-URL</span>
+                /
+                <span class="font-mono text-xs bg-blue-100 dark:bg-blue-800 px-1.5 py-0.5 rounded">REACTIVE-PROXY-TEST-SPY-URL</span>
+                <span class="ml-1">Regex: route matching URLs to mock or spy type.</span>
+              </div>
+            </div>
+            <p class="mt-3 text-xs text-blue-600 dark:text-blue-400">
+              All headers are stripped before forwarding to upstream. Headers prefixed with <code class="font-mono">REACTIVE-PROXY-*</code> (not listed above) are auto-captured as labels.
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
