@@ -19,8 +19,30 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.{TestsRuntime, VariableSubstitutor}
 
-  # Header name for test identification (normalized to uppercase for comparison)
+  # Header names for test identification (normalized to uppercase for comparison)
   @test_header "REACTIVE-PROXY-TEST-ID"
+  @test_create_header "REACTIVE-PROXY-TEST-CREATE"
+  @test_update_header "REACTIVE-PROXY-TEST-UPDATE"
+  @test_delete_header "REACTIVE-PROXY-TEST-DELETE"
+  @test_labels_header "REACTIVE-PROXY-TEST-LABELS"
+  @test_create_include_url_header "REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL"
+  @test_create_exclude_url_header "REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL"
+  @test_spy_url_header "REACTIVE-PROXY-TEST-SPY-URL"
+  @test_mock_url_header "REACTIVE-PROXY-TEST-MOCK-URL"
+
+  # Headers that are control actions, not labels
+  @control_headers MapSet.new([
+                     "REACTIVE-PROXY-TEST-CREATE",
+                     "REACTIVE-PROXY-TEST-UPDATE",
+                     "REACTIVE-PROXY-TEST-DELETE",
+                     "REACTIVE-PROXY-TEST-ID",
+                     "REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL",
+                     "REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL",
+                     "REACTIVE-PROXY-TEST-SPY-URL",
+                     "REACTIVE-PROXY-TEST-MOCK-URL",
+                     "REACTIVE-PROXY-TEST-LABELS",
+                     "REACTIVE-PROXY-TEST-SEQ"
+                   ])
 
   # ETS table for host no-match cache
   @no_match_cache :test_no_match_cache
@@ -197,25 +219,140 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   @doc """
-  Checks if a request has a test/mock header.
-  Returns {:test_id, test_id} if present, :no_header otherwise.
+  Checks if a request has test/mock headers.
+
+  Returns:
+  - `{:auto_create, test_id, opts}` — CREATE present + TEST-ID present, forward to upstream then create mock/spy
+  - `{:auto_update, test_id, labels}` — UPDATE present + TEST-ID present, forward to upstream then update
+  - `{:auto_delete, test_id, types}` — DELETE present + TEST-ID present, delete matching tests
+  - `{:test_id, test_id}` — TEST-ID present (normal mock matching)
+  - `:no_header` — no test headers
+
+  The CREATE/UPDATE/DELETE header values can be:
+  - `"true"`, `"TRUE"`, `"1"` — backward-compatible, defaults to `[:mock]`
+  - `"mock"` — create/update/delete only mocks
+  - `"spy"` — create/update/delete only spies
+  - `"mock,spy"` — create/update/delete both mocks and spies
+
+  The opts map for `:auto_create` may contain:
+  - `:types` — list of types to create, e.g. `[:mock]`, `[:spy]`, `[:mock, :spy]`
+  - `:include_url` — regex; only create for URLs matching this
+  - `:exclude_url` — regex; skip creation for URLs matching this (wins over include)
+  - `:spy_url` — regex; URLs matching this become spies (when types includes :spy)
+  - `:mock_url` — regex; URLs matching this become mocks (when types includes :mock)
   """
   def check_test_header(headers) when is_map(headers) do
-    # Normalize headers to uppercase keys for case-insensitive comparison
-    # Use Map.new/2 directly instead of Enum.map + Map.new (avoids intermediate list)
     normalized_headers = Map.new(headers, fn {k, v} -> {String.upcase(k), v} end)
-
-    # Check for test ID header
     test_id = Map.get(normalized_headers, @test_header)
 
-    if test_id do
-      {:test_id, test_id}
-    else
+    if is_nil(test_id) do
       :no_header
+    else
+      delete_types = parse_types(Map.get(normalized_headers, @test_delete_header))
+      create_types = parse_types(Map.get(normalized_headers, @test_create_header))
+      update_types = parse_types(Map.get(normalized_headers, @test_update_header))
+
+      cond do
+        delete_types != nil ->
+          {:auto_delete, test_id, delete_types}
+
+        create_types != nil ->
+          include_url = Map.get(normalized_headers, @test_create_include_url_header)
+          exclude_url = Map.get(normalized_headers, @test_create_exclude_url_header)
+          spy_url = Map.get(normalized_headers, @test_spy_url_header)
+          mock_url = Map.get(normalized_headers, @test_mock_url_header)
+          labels = extract_labels(normalized_headers)
+
+          opts =
+            %{labels: labels, types: create_types}
+            |> maybe_put(:include_url, include_url)
+            |> maybe_put(:exclude_url, exclude_url)
+            |> maybe_put(:spy_url, spy_url)
+            |> maybe_put(:mock_url, mock_url)
+
+          {:auto_create, test_id, opts}
+
+        update_types != nil ->
+          labels = extract_labels(normalized_headers)
+          {:auto_update, test_id, %{labels: labels, types: update_types}}
+
+        true ->
+          {:test_id, test_id}
+      end
     end
   end
 
   def check_test_header(_), do: :no_header
+
+  # Parses CREATE/UPDATE/DELETE header values into a list of types.
+  # Returns nil if the header is not set or has an invalid value.
+  defp parse_types(nil), do: nil
+
+  defp parse_types(value) when value in ["true", "TRUE", "1"], do: [:mock]
+
+  defp parse_types(value) when is_binary(value) do
+    types =
+      value
+      |> String.downcase()
+      |> String.split(",", trim: true)
+      |> Enum.map(&String.trim/1)
+      # Safety: filter above ensures only "mock"/"spy" reach to_existing_atom
+      |> Enum.filter(&(&1 in ["mock", "spy"]))
+      |> Enum.map(&String.to_existing_atom/1)
+
+    if types == [], do: nil, else: types
+  end
+
+  # Extract labels from reactive-proxy-* headers:
+  # 1. All REACTIVE-PROXY-* headers (excluding control headers) → strip prefix, use as key:value
+  # 2. REACTIVE-PROXY-TEST-LABELS header → parse comma-separated key:value pairs
+  @max_label_count 20
+  @max_label_key_length 64
+  @max_label_value_length 256
+
+  defp extract_labels(normalized_headers) do
+    # Auto-labels from reactive-proxy-* headers (capped to prevent abuse)
+    auto_labels =
+      normalized_headers
+      |> Enum.filter(fn {k, _v} ->
+        String.starts_with?(k, "REACTIVE-PROXY-") and not MapSet.member?(@control_headers, k)
+      end)
+      |> Enum.take(@max_label_count)
+      |> Map.new(fn {k, v} ->
+        key = k |> String.replace_prefix("REACTIVE-PROXY-", "") |> String.downcase()
+
+        {String.slice(key, 0, @max_label_key_length),
+         String.slice(to_string(v), 0, @max_label_value_length)}
+      end)
+
+    # Extra labels from REACTIVE-PROXY-TEST-LABELS header (comma-separated key:value)
+    labels_header = Map.get(normalized_headers, @test_labels_header, "")
+
+    extra_labels =
+      labels_header
+      |> String.split(",", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.take(@max_label_count)
+      |> Map.new(fn tag ->
+        case String.split(tag, ":", parts: 2) do
+          [key, value] ->
+            {String.slice(String.downcase(key), 0, @max_label_key_length),
+             String.slice(value, 0, @max_label_value_length)}
+
+          [key] ->
+            {String.slice(String.downcase(key), 0, @max_label_key_length), "true"}
+        end
+      end)
+
+    auto_labels
+    |> Map.merge(extra_labels)
+    |> Enum.sort_by(fn {k, _} -> k end)
+    |> Enum.take(@max_label_count)
+    |> Map.new()
+  end
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   @doc """
   Finds matching tests for a request.

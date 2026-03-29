@@ -698,7 +698,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             placeholder='{"user": "john", "id": 123}'
             rows="4"
             class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
-          >{@value}</textarea>
+          >{if is_binary(@value), do: @value, else: (try do Jason.encode!(@value, pretty: true) rescue _ -> inspect(@value) end)}</textarea>
           <div class="flex flex-col gap-1">
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
               Ignore fields (optional)
@@ -744,7 +744,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           placeholder="text to search for"
           rows="3"
           class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
-        >{@value}</textarea>
+        >{if is_binary(@value), do: @value, else: (try do Jason.encode!(@value, pretty: true) rescue _ -> inspect(@value) end)}</textarea>
       <% @operator == "json_path_equals" -> %>
         <div class="flex items-center gap-2">
           <input

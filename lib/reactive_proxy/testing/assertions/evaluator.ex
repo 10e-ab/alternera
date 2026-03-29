@@ -280,6 +280,10 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
              }}
 
           {:error, reason} ->
+            # Extract expected/actual from assertion config and reason
+            {expected, actual, reason_text} =
+              extract_expected_actual(substituted_assertion, reason)
+
             {:error,
              %{
                type: :assertion,
@@ -288,7 +292,10 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
                description: description,
                enabled: true,
                passed: false,
-               reason: reason
+               reason: reason_text,
+               expected: expected,
+               actual: actual,
+               operator: Map.get(assertion, "operator")
              }}
         end
       else
@@ -407,5 +414,45 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
       _ ->
         assertion
     end
+  end
+
+  # Extract expected/actual values from assertion config and error reason.
+  # Supports both structured error maps (with :reason, :expected, :actual keys)
+  # and plain string errors (legacy format).
+  # Returns {expected, actual, reason_text}.
+  defp extract_expected_actual(_assertion, %{} = error_map) do
+    expected = Map.get(error_map, :expected)
+    actual = Map.get(error_map, :actual)
+    reason = Map.get(error_map, :reason, "Assertion failed")
+    {expected, actual, reason}
+  end
+
+  defp extract_expected_actual(assertion, reason) when is_binary(reason) do
+    expected = Map.get(assertion, "value") || Map.get(assertion, "expected_value")
+
+    # Try to extract actual value from common reason patterns
+    actual =
+      cond do
+        # "Expected status code 200, got 500"
+        match = Regex.run(~r/got (\S+)$/, reason) ->
+          List.last(match)
+
+        # "Expected header value 'foo', got 'bar'"
+        match = Regex.run(~r/got '([^']*)'/, reason) ->
+          List.last(match)
+
+        # "Expected header value \"foo\", got \"bar\""
+        match = Regex.run(~r/got "([^"]*)"/, reason) ->
+          List.last(match)
+
+        true ->
+          nil
+      end
+
+    {expected, actual, reason}
+  end
+
+  defp extract_expected_actual(assertion, _reason) do
+    {Map.get(assertion, "value"), nil, "Assertion failed"}
   end
 end

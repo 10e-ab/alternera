@@ -303,6 +303,30 @@ defmodule ReactiveProxy.Settings do
     end
   end
 
+  @doc "Check if auto-mock CREATE is enabled for the tenant."
+  def get_auto_mock_create_enabled(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :auto_mock_create_enabled) != false
+  end
+
+  @doc "Check if auto-mock UPDATE is enabled for the tenant."
+  def get_auto_mock_update_enabled(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :auto_mock_update_enabled) != false
+  end
+
+  @doc "Check if auto-mock DELETE is enabled for the tenant."
+  def get_auto_mock_delete_enabled(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :auto_mock_delete_enabled) != false
+  end
+
+  @doc "Get the default test organize-by label keys for the tenant."
+  def get_default_test_organize_by(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :default_test_organize_by) || []
+  end
+
   @doc """
   Get a specific tenant setting field value.
   Returns {:ok, value} or {:error, :not_found}.

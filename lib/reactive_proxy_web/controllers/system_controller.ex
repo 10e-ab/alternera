@@ -422,7 +422,10 @@ defmodule ReactiveProxyWeb.SystemController do
       "rate_limit_persist_day",
       "rate_limit_persist_week",
       "rate_limit_persist_month",
-      "http2_fallback_to_http1"
+      "http2_fallback_to_http1",
+      "auto_mock_create_enabled",
+      "auto_mock_update_enabled",
+      "auto_mock_delete_enabled"
     ]
 
     # Integer/numeric fields that should be passed through as-is (already numbers from JSON)
@@ -467,12 +470,23 @@ defmodule ReactiveProxyWeb.SystemController do
       "redact_body_patterns",
       "ignored_hosts",
       "recorded_hosts",
-      "save_large_payload_to_file_domains"
+      "save_large_payload_to_file_domains",
+      "default_test_organize_by"
+    ]
+
+    # Map fields that should be passed through as-is (already maps from JSON)
+    map_fields = [
+      "ignored_diff_patterns"
     ]
 
     # Combine all allowed fields - only these can be converted to atoms
     allowed_fields =
-      atom_fields ++ atom_list_fields ++ boolean_fields ++ integer_fields ++ list_fields
+      atom_fields ++
+        atom_list_fields ++
+        boolean_fields ++
+        integer_fields ++
+        list_fields ++
+        map_fields
 
     params
     |> Enum.reduce(%{}, fn {key, value}, acc ->
@@ -505,6 +519,7 @@ defmodule ReactiveProxyWeb.SystemController do
       key in boolean_fields and is_binary(value) ->
         value in ["true", "1"]
 
+      # Maps, lists, integers, and other types pass through as-is
       true ->
         value
     end

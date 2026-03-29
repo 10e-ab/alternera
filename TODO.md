@@ -4,10 +4,15 @@
   - [ ] Test month partitioning
 - [x] Make API and MCP support "complete" All features that is present in the UI should be accessible via API
 - [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
+- [ ] Make variables a pro feature
 
 ## UI/Frontend
+- [ ] Add Tree view (organize by labels) to Rules page, same as Tests
 - [ ] Manually test body transformers
 - [ ] Unify style for hover over collapsed views
+- [ ] Improve the diff and UI for test staleness. And make this an optional feature
+- [ ] Add XML/text support for body field ignore rules in IgnoreRuleMatcher (currently only JSON is supported via `extract_changed_fields_from_diff`). For XML, could extract element paths. For plain text, could support line-number or regex-based ignore patterns. Add the new types to the global tenant settings UI as well.
+- [ ] Should we merge Mocks and Spies to one view in Tests?
 ### High Priority
 
 ### Search & Monitoring
@@ -17,6 +22,12 @@
 - [ ] Verify installation steps in README
 
 ### Settings & Configuration
+- [ ] Add tenant settings to enable/disable auto-mock headers (CREATE, UPDATE, DELETE separately)
+
+### Test Labels & Organization
+- [x] Add `labels` map attribute to Test resource + migration
+- [x] Auto-label from `reactive-proxy-*` headers during auto-mock creation
+- [x] Support `REACTIVE-PROXY-TEST-LABELS` header for extra labels
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)

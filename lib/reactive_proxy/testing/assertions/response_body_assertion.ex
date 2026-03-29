@@ -164,7 +164,12 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
         {:ok, %{actual: actual_body, expected: expected, passed: true}}
 
       true ->
-        {:error, "Response body does not match expected value"}
+        {:error,
+         %{
+           reason: "Response body does not match expected value",
+           expected: expected,
+           actual: actual_body
+         }}
     end
   end
 
@@ -212,7 +217,12 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
             "Response body JSON does not match expected JSON"
           end
 
-        {:error, error_msg}
+        {:error,
+         %{
+           reason: error_msg,
+           expected: expected,
+           actual: actual_body
+         }}
       end
     else
       {:error, :invalid_json} ->
@@ -296,7 +306,12 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
     if String.contains?(actual_body, substring) do
       {:ok, %{actual: actual_body, expected: "contains '#{substring}'", passed: true}}
     else
-      {:error, "Response body does not contain '#{substring}'"}
+      {:error,
+       %{
+         reason: "Response body does not contain '#{substring}'",
+         expected: "contains '#{substring}'",
+         actual: actual_body
+       }}
     end
   end
 
@@ -320,7 +335,13 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
          }}
       else
         {:error,
-         "JSONPath value mismatch at '#{json_path}': expected #{inspect(expected_value)}, got #{inspect(extracted_value)}"}
+         %{
+           reason:
+             "JSONPath value mismatch at '#{json_path}': expected #{inspect(expected_value)}, got #{inspect(extracted_value)}",
+           expected: expected_value,
+           actual: extracted_value,
+           path: json_path
+         }}
       end
     else
       {:error, :invalid_json} ->
@@ -465,6 +486,8 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
       {:error, _} -> {:error, :invalid_json}
     end
   end
+
+  defp parse_json(data) when is_map(data) or is_list(data), do: {:ok, data}
 
   defp parse_json(_), do: {:error, :invalid_json}
 

@@ -70,7 +70,7 @@ defmodule ReactiveProxy.Testing.Assertions.RequestQueryAssertion do
 
   @impl true
   def evaluate(config, request, _response) do
-    query_params = Map.get(request, :query_params, %{})
+    query_params = get_query_params(request)
     param_name = Map.get(config, "param_name")
     operator = Map.get(config, "operator", "exists")
     expected_value = Map.get(config, "value")
@@ -183,6 +183,20 @@ defmodule ReactiveProxy.Testing.Assertions.RequestQueryAssertion do
 
   @impl true
   def validate_config(_config), do: :ok
+
+  # Get query params from request, falling back to parsing :query_string
+  defp get_query_params(request) do
+    case Map.get(request, :query_params, %{}) do
+      params when is_map(params) and map_size(params) > 0 ->
+        params
+
+      _ ->
+        case Map.get(request, :query_string, "") do
+          qs when is_binary(qs) and qs != "" -> URI.decode_query(qs)
+          _ -> %{}
+        end
+    end
+  end
 
   @impl true
   def supported_operators, do: ["exists", "absent", "equals", "contains"]

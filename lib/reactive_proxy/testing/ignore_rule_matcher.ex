@@ -67,9 +67,9 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     - `false` if any change is not covered by ignore rules
 
   """
-  @spec should_ignore_candidate?(map(), map()) :: boolean()
-  def should_ignore_candidate?(test, diff_result) do
-    rules = get_ignore_rules(test)
+  @spec should_ignore_candidate?(map(), map(), map() | nil) :: boolean()
+  def should_ignore_candidate?(test, diff_result, tenant \\ nil) do
+    rules = merge_ignore_rules(test, tenant)
 
     # If no ignore rules are configured, don't ignore anything
     if rules == %{} do
@@ -415,6 +415,143 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
   defp get_ignore_rules(%{ignored_diff_patterns: rules}) when is_map(rules), do: rules
   defp get_ignore_rules(_), do: %{}
 
+  @doc """
+  Merges test-level and tenant-level ignore rules.
+
+  Tenant-level rules are combined with test-level rules so that ignoring a header
+  at the tenant level applies to all tests in that tenant.
+  """
+  def merge_ignore_rules(test, nil), do: get_ignore_rules(test)
+
+  def merge_ignore_rules(test, tenant) do
+    test_rules = get_ignore_rules(test)
+    tenant_rules = get_ignore_rules(tenant)
+
+    if tenant_rules == %{} do
+      test_rules
+    else
+      deep_merge_rules(test_rules, tenant_rules)
+    end
+  end
+
+  defp deep_merge_rules(test_rules, tenant_rules) do
+    # Merge each category
+    Enum.reduce(["body", "headers", "status_code"], test_rules, fn category, acc ->
+      test_cat = Map.get(acc, category, %{})
+      tenant_cat = Map.get(tenant_rules, category, %{})
+
+      if tenant_cat == %{} do
+        acc
+      else
+        merged = merge_category_rules(category, test_cat, tenant_cat)
+        Map.put(acc, category, merged)
+      end
+    end)
+  end
+
+  defp merge_category_rules("headers", test_rules, tenant_rules) do
+    # Merge boolean flags (tenant OR test = true)
+    merged =
+      test_rules
+      |> maybe_merge_bool("ignore_all", tenant_rules)
+      |> maybe_merge_bool("ignore_value_changes", tenant_rules)
+
+    # Merge ignored header lists (union)
+    test_ignored = Map.get(test_rules, "ignored", [])
+    tenant_ignored = Map.get(tenant_rules, "ignored", [])
+
+    merged_ignored =
+      (test_ignored ++ tenant_ignored)
+      |> Enum.uniq_by(fn r -> r["name"] end)
+
+    merged =
+      if merged_ignored != [] do
+        Map.put(merged, "ignored", merged_ignored)
+      else
+        merged
+      end
+
+    # Merge ignored patterns (union)
+    test_patterns = Map.get(test_rules, "ignored_patterns", [])
+    tenant_patterns = Map.get(tenant_rules, "ignored_patterns", [])
+
+    merged_patterns =
+      (test_patterns ++ tenant_patterns)
+      |> Enum.uniq_by(fn r -> r["pattern"] end)
+
+    if merged_patterns != [] do
+      Map.put(merged, "ignored_patterns", merged_patterns)
+    else
+      merged
+    end
+  end
+
+  defp merge_category_rules("body", test_rules, tenant_rules) do
+    test_rules
+    |> maybe_merge_bool("ignore_all", tenant_rules)
+    |> maybe_merge_bool("ignore_value_changes", tenant_rules)
+    |> maybe_merge_bool("ignore_structural_changes", tenant_rules)
+    |> maybe_merge_bool("ignore_array_length_changes", tenant_rules)
+    |> merge_list_field("ignored_field_patterns", tenant_rules, "path")
+  end
+
+  defp merge_category_rules("status_code", test_rules, tenant_rules) do
+    merged =
+      test_rules
+      |> maybe_merge_bool("ignore_changes", tenant_rules)
+
+    # Merge allowed_status_codes (union)
+    test_codes = Map.get(test_rules, "allowed_status_codes", [])
+    tenant_codes = Map.get(tenant_rules, "allowed_status_codes", [])
+    merged_codes = Enum.uniq(test_codes ++ tenant_codes)
+
+    merged =
+      if merged_codes != [] do
+        Map.put(merged, "allowed_status_codes", merged_codes)
+      else
+        merged
+      end
+
+    # Merge ignored_transitions (union)
+    test_trans = Map.get(test_rules, "ignored_transitions", [])
+    tenant_trans = Map.get(tenant_rules, "ignored_transitions", [])
+
+    merged_trans =
+      (test_trans ++ tenant_trans)
+      |> Enum.uniq_by(fn t -> {t["from"], t["to"]} end)
+
+    if merged_trans != [] do
+      Map.put(merged, "ignored_transitions", merged_trans)
+    else
+      merged
+    end
+  end
+
+  defp merge_category_rules(_, test_rules, _tenant_rules), do: test_rules
+
+  defp maybe_merge_bool(rules, key, other_rules) do
+    if rules[key] == true or other_rules[key] == true do
+      Map.put(rules, key, true)
+    else
+      rules
+    end
+  end
+
+  defp merge_list_field(rules, key, other_rules, uniq_key) do
+    test_list = Map.get(rules, key, [])
+    tenant_list = Map.get(other_rules, key, [])
+
+    merged =
+      (test_list ++ tenant_list)
+      |> Enum.uniq_by(fn r -> r[uniq_key] end)
+
+    if merged != [] do
+      Map.put(rules, key, merged)
+    else
+      rules
+    end
+  end
+
   # Check if the diff text contains no actual changes (no + or - lines)
   # This detects when bodies are identical but the diff still contains unchanged content
   defp no_actual_diff_changes?(response_diff) when is_binary(response_diff) do
@@ -445,7 +582,8 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
       false
     else
       # For JSON content, try to identify changed fields from the diff
-      content_type = Map.get(diff_summary, :content_type, "unknown")
+      content_type =
+        Map.get(diff_summary, :content_type) || Map.get(diff_summary, "content_type", "unknown")
 
       if content_type == "json" do
         # Extract field paths from the diff and check against patterns
@@ -468,24 +606,72 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
   end
 
   defp extract_changed_fields_from_diff(diff_text) when is_binary(diff_text) do
-    # Extract field names from diff lines that start with + or -
-    # This is a simple heuristic for JSON diffs
-    diff_text
-    |> String.split("\n")
-    |> Enum.filter(fn line ->
-      String.starts_with?(line, "+ ") or String.starts_with?(line, "- ")
-    end)
-    |> Enum.flat_map(fn line ->
-      # Try to extract JSON key from line like '+ "key": value' or '- "key": value'
-      case Regex.run(~r/^\s*[+-]\s*"([^"]+)":\s*/, line) do
-        [_, key] -> [key]
-        _ -> []
-      end
-    end)
-    |> Enum.uniq()
+    # Extract full JSON paths for changed fields by tracking indentation context.
+    # Pretty-printed JSON uses indentation to encode nesting, e.g.:
+    #   "data": {
+    #     "languages": [
+    #       {
+    # -       "language": "ace"
+    # +       "language": "ab"
+    #
+    # We build a path stack from context lines, then prepend it to changed field names.
+    # We also keep a "max stack" — the deepest stack seen so far — to handle cases where
+    # context lines are omitted between distant changes in the same structure.
+    lines = String.split(diff_text, "\n")
+
+    {paths, _stack, _max_stack} =
+      Enum.reduce(lines, {[], [], []}, fn line, {paths, stack, max_stack} ->
+        content = String.replace_prefix(line, "+ ", "  ") |> String.replace_prefix("- ", "  ")
+        indent = count_indent(content)
+        is_changed = String.starts_with?(line, "+ ") or String.starts_with?(line, "- ")
+
+        stack = trim_stack_to_indent(stack, max_stack, indent)
+
+        case Regex.run(~r/^\s*"([^"]+)"\s*:\s*(.*)$/, content) do
+          [_, key, rest] ->
+            process_json_key(key, rest, is_changed, indent, paths, stack, max_stack)
+
+          _ ->
+            {paths, stack, max_stack}
+        end
+      end)
+
+    Enum.uniq(paths)
+  end
+
+  defp trim_stack_to_indent(stack, max_stack, indent) do
+    trimmed = Enum.drop_while(stack, fn {level, _} -> level >= indent end)
+
+    if trimmed == [] and max_stack != [] do
+      Enum.drop_while(max_stack, fn {level, _} -> level >= indent end)
+    else
+      trimmed
+    end
+  end
+
+  defp process_json_key(key, rest, true = _is_changed, _indent, paths, stack, max_stack) do
+    parent_path = stack |> Enum.reverse() |> Enum.map_join(".", fn {_, k} -> k end)
+    full_path = if parent_path == "", do: key, else: "#{parent_path}.#{key}"
+    {[full_path | paths], stack, max_stack}
+  end
+
+  defp process_json_key(key, rest, false = _is_changed, indent, paths, stack, max_stack) do
+    trimmed = String.trim(rest)
+
+    if String.starts_with?(trimmed, "{") or String.starts_with?(trimmed, "[") do
+      new_stack = [{indent, key} | stack]
+      new_max = if length(new_stack) > length(max_stack), do: new_stack, else: max_stack
+      {paths, new_stack, new_max}
+    else
+      {paths, stack, max_stack}
+    end
   end
 
   defp extract_changed_fields_from_diff(_), do: []
+
+  defp count_indent(line) do
+    byte_size(line) - byte_size(String.trim_leading(line))
+  end
 
   defp field_matches_ignored_pattern?(field, ignored_patterns) do
     Enum.any?(ignored_patterns, fn pattern_config ->
@@ -497,6 +683,7 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
   defp matches_json_path_pattern?(field, pattern) do
     # Support basic JSON path patterns:
     # - Exact match: "fieldname" or "$.fieldname"
+    # - Prefix match: "$.data" matches "data.languages.language"
     # - Nested match: "$.parent.child"
     # - Wildcard: "$.*.timestamp" or "$[*].id"
     pattern_normalized = normalize_json_path(pattern)
@@ -505,6 +692,10 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     cond do
       # Exact match
       pattern_normalized == field_normalized ->
+        true
+
+      # Prefix match: pattern "data" matches field "data.languages.language"
+      String.starts_with?(field_normalized, "#{pattern_normalized}.") ->
         true
 
       # Pattern ends with the field (for nested paths)
@@ -645,13 +836,20 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
         rule["name"] != nil ->
           current_ignored = Map.get(header_rules, "ignored", [])
 
-          new_ignored = %{
-            "name" => rule["name"],
-            "change_types" => rule["change_types"] || ["added", "removed", "changed"],
-            "reason" => rule["reason"] || "User ignored"
-          }
+          already_ignored =
+            Enum.any?(current_ignored, fn r -> r["name"] == rule["name"] end)
 
-          Map.put(header_rules, "ignored", current_ignored ++ [new_ignored])
+          if already_ignored do
+            header_rules
+          else
+            new_ignored = %{
+              "name" => rule["name"],
+              "change_types" => rule["change_types"] || ["added", "removed", "changed"],
+              "reason" => rule["reason"] || "User ignored"
+            }
+
+            Map.put(header_rules, "ignored", current_ignored ++ [new_ignored])
+          end
 
         true ->
           header_rules

@@ -522,15 +522,14 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
               test_name =
                 input.arguments[:name] ||
-                  case type_atom do
-                    :mock -> "Mock #{exchange.method} #{url_without_query}"
-                    :spy -> "Spy #{exchange.method} #{url_without_query}"
-                  end
+                  "#{exchange.method} #{url_without_query}"
 
               # Filter out illegal response headers
               filtered_response_headers = filter_response_headers(exchange.response_headers)
 
               # Build conditions based on exchange (method + URL matching)
+              mock_id = if type_atom == :mock, do: Ash.UUID.generate(), else: nil
+
               conditions = %{
                 "0" => %{
                   "type" => "method",
@@ -544,6 +543,27 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 }
               }
 
+              conditions =
+                if mock_id do
+                  Map.put(conditions, "2", %{
+                    "type" => "header",
+                    "field" => "REACTIVE-PROXY-TEST-ID",
+                    "operator" => "equals",
+                    "value" => mock_id
+                  })
+                else
+                  conditions
+                end
+
+              # Add mock header to request_headers for scenario replay
+              request_headers =
+                if mock_id do
+                  (exchange.request_headers || %{})
+                  |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
+                else
+                  exchange.request_headers
+                end
+
               # Build test params from exchange
               test_params = %{
                 tenant_id: tenant_id,
@@ -553,7 +573,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 type: type_atom,
                 priority: input.arguments[:priority],
                 conditions: conditions,
-                request_headers: exchange.request_headers,
+                request_headers: request_headers,
                 query_params: exchange.query_params,
                 request_text_body: exchange.request_text_body,
                 request_binary_body: exchange.request_binary_body,

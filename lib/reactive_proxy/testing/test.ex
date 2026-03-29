@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Testing.Test do
     :last_staleness_check_at,
     :update_available,
     :last_updated_from_exchange_id,
+    :labels,
     :similarity_config,
     :url_pattern_config,
     :ignored_diff_patterns,
@@ -281,14 +282,13 @@ defmodule ReactiveProxy.Testing.Test do
 
               test_name =
                 custom_name ||
-                  case type do
-                    :mock -> "Mock #{exchange.method} #{url_without_query}"
-                    :spy -> "Spy #{exchange.method} #{url_without_query}"
-                    :probe -> "Probe #{exchange.method} #{url_without_query}"
-                  end
+                  "#{exchange.method} #{url_without_query}"
 
               # Filter out illegal response headers
               filtered_headers = filter_illegal_headers(exchange.response_headers)
+
+              # Generate mock_id upfront so it can be used in both conditions and request_headers
+              mock_id = if type == :mock, do: Ash.UUID.generate(), else: nil
 
               # Build conditions based on exchange (not needed for request tests)
               conditions =
@@ -309,9 +309,7 @@ defmodule ReactiveProxy.Testing.Test do
                   }
 
                   # For mocks, add a REACTIVE-PROXY-TEST-ID header condition
-                  if type == :mock do
-                    mock_id = Ash.UUID.generate()
-
+                  if mock_id do
                     Map.put(base_conditions, "2", %{
                       "type" => "header",
                       "field" => "REACTIVE-PROXY-TEST-ID",
@@ -350,7 +348,15 @@ defmodule ReactiveProxy.Testing.Test do
                 |> Ash.Changeset.change_attribute(:priority, priority)
                 |> Ash.Changeset.change_attribute(:conditions, conditions)
                 |> Ash.Changeset.change_attribute(:assertions, assertions)
-                |> Ash.Changeset.change_attribute(:request_headers, exchange.request_headers)
+                |> Ash.Changeset.change_attribute(
+                  :request_headers,
+                  if mock_id do
+                    (exchange.request_headers || %{})
+                    |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
+                  else
+                    exchange.request_headers
+                  end
+                )
                 |> Ash.Changeset.change_attribute(:query_params, exchange.query_params)
                 |> Ash.Changeset.change_attribute(:request_text_body, exchange.request_text_body)
                 |> Ash.Changeset.change_attribute(
@@ -829,6 +835,12 @@ defmodule ReactiveProxy.Testing.Test do
     attribute :last_updated_from_exchange_id, :uuid do
       public? true
       description "ID of the exchange that was used for the last update"
+    end
+
+    attribute :labels, :map do
+      public? true
+      default %{}
+      description "Key-value labels for organizing and filtering tests"
     end
 
     attribute :similarity_config, :map do

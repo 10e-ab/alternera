@@ -120,6 +120,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :max_concurrent_connections
   ]
 
+  @testing_fields [
+    :default_test_organize_by,
+    :auto_mock_create_enabled,
+    :auto_mock_update_enabled,
+    :auto_mock_delete_enabled,
+    :ignored_diff_patterns
+  ]
+
   # Combined fields for backwards-compatible create/update actions
   @tenant_settings_fields @basic_fields ++
                             @masking_fields ++
@@ -130,7 +138,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
                             @pool_tuning_fields ++
                             @storage_tuning_fields ++
                             @monitor_fields ++
-                            @connection_quota_fields
+                            @connection_quota_fields ++
+                            @testing_fields
 
   postgres do
     table "tenants"
@@ -157,6 +166,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       patch :update_pool_settings, route: "/:id/pool"
       patch :update_storage_settings, route: "/:id/storage"
       patch :update_connection_quota, route: "/:id/connection-quota"
+      patch :update_testing, route: "/:id/testing"
     end
 
     default_fields [
@@ -292,6 +302,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @connection_quota_fields
       require_atomic? false
       description "Update connection quota settings"
+    end
+
+    update :update_testing do
+      accept @testing_fields
+      require_atomic? false
+      description "Update testing and auto-mock settings"
     end
 
     read :get_by_id do
@@ -889,6 +905,40 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 1
+    end
+
+    # Testing settings
+    attribute :default_test_organize_by, {:array, :string} do
+      description "Default label keys for organizing the test list tree view"
+      default []
+      public? true
+    end
+
+    attribute :auto_mock_create_enabled, :boolean do
+      description "Whether auto-mock CREATE via REACTIVE-PROXY-TEST-CREATE header is enabled"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :auto_mock_update_enabled, :boolean do
+      description "Whether auto-mock UPDATE via REACTIVE-PROXY-TEST-UPDATE header is enabled"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :auto_mock_delete_enabled, :boolean do
+      description "Whether auto-mock DELETE via REACTIVE-PROXY-TEST-DELETE header is enabled"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :ignored_diff_patterns, :map do
+      description "Tenant-wide ignore rules for staleness diff checking. Same structure as test-level ignored_diff_patterns."
+      public? true
+      default %{}
     end
 
     # Partition interval setting (immutable after creation)
