@@ -117,6 +117,7 @@ defmodule ReactiveProxyWeb do
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS
+      alias ReactiveProxyWeb.DiffHelper
       alias ReactiveProxyWeb.Layouts
       alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 

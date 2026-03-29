@@ -424,7 +424,7 @@
     title="Execution Details"
     on_cancel="close_execution_details"
     on_cancel_target={@myself}
-    size="xl"
+    size="3xl"
   >
     <:body>
       <%= if @selected_execution do %>
@@ -433,7 +433,7 @@
             "px-2 py-1 text-xs font-semibold rounded-full",
             case @selected_execution.execution_result do
               :success ->
-                "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
 
               :partial_success ->
                 "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
@@ -458,8 +458,8 @@
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">Total Steps</div>
             </div>
-            <div class="bg-green-50 dark:bg-green-900/30 rounded-lg p-3 text-center">
-              <div class="text-2xl font-bold text-green-600 dark:text-green-400">
+            <div class="bg-blue-50 dark:bg-blue-900/30 rounded-lg p-3 text-center">
+              <div class="text-2xl font-bold text-blue-600 dark:text-blue-400">
                 {@selected_execution.steps_passed}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">Passed</div>
@@ -531,7 +531,7 @@
               <div class={[
                 "border rounded-lg overflow-hidden",
                 case result_atom do
-                  :success -> "border-green-200 dark:border-green-800"
+                  :success -> "border-blue-200 dark:border-blue-800"
                   :failure -> "border-red-200 dark:border-red-800"
                   :error -> "border-red-200 dark:border-red-800"
                   :skipped -> "border-gray-200 dark:border-gray-700"
@@ -542,7 +542,7 @@
                 <div class={[
                   "flex items-center justify-between p-3",
                   case result_atom do
-                    :success -> "bg-green-50 dark:bg-green-900/20"
+                    :success -> "bg-blue-50 dark:bg-blue-900/20"
                     :failure -> "bg-red-50 dark:bg-red-900/20"
                     :error -> "bg-red-50 dark:bg-red-900/20"
                     :skipped -> "bg-gray-50 dark:bg-gray-700/50"
@@ -553,7 +553,7 @@
                     <%!-- Result Icon --%>
                     <%= case result_atom do %>
                       <% :success -> %>
-                        <div class="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center">
+                        <div class="w-6 h-6 rounded-full bg-blue-500 flex items-center justify-center">
                           <.icon name="hero-check" class="w-4 h-4 text-white" />
                         </div>
                       <% :failure -> %>

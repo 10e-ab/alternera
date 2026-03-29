@@ -915,7 +915,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   def step_type_color("wait_ms"), do: "bg-gray-500/20 text-gray-400"
   def step_type_color(_), do: "bg-gray-500/20 text-gray-400"
 
-  def execution_result_color(:success), do: "text-green-400"
+  def execution_result_color(:success), do: "text-blue-400"
   def execution_result_color(:partial_success), do: "text-yellow-400"
   def execution_result_color(:failure), do: "text-red-400"
   def execution_result_color(:error), do: "text-red-400"

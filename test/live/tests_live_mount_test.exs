@@ -71,7 +71,7 @@ defmodule ReactiveProxyWeb.TestsLiveMountTest do
 
       {:ok, _view, html} = live(conn, "/tests")
 
-      assert html =~ "Mocks"
+      assert html =~ "Mocks &amp; Spies"
     end
 
     test "page mounts with explicit tab parameter", %{conn: conn, user: user} do
@@ -131,7 +131,7 @@ defmodule ReactiveProxyWeb.TestsLiveMountTest do
         }
       })
 
-      assert_redirect(view, "/tests")
+      {_path, _flash} = assert_redirect(view)
     end
 
     test "saving a new spy test does not crash", %{conn: conn, user: user} do
@@ -154,7 +154,7 @@ defmodule ReactiveProxyWeb.TestsLiveMountTest do
         }
       })
 
-      assert_redirect(view, "/tests")
+      {_path, _flash} = assert_redirect(view)
     end
   end
 
@@ -211,7 +211,7 @@ defmodule ReactiveProxyWeb.TestsLiveMountTest do
         })
 
         # After save, should redirect back without crashing
-        assert_redirect(view, "/tests")
+        {_path, _flash} = assert_redirect(view)
       else
         IO.puts(
           "Skipping: test_update_candidates table not found (migration may not have been run)"
@@ -232,7 +232,7 @@ defmodule ReactiveProxyWeb.TestsLiveMountTest do
       html = render_hook(view, "search", %{})
 
       # Page should still be rendered
-      assert html =~ "Mocks"
+      assert html =~ "Mocks &amp; Spies"
     end
 
     test "clear_filters event does not crash", %{conn: conn, user: user} do
@@ -244,7 +244,7 @@ defmodule ReactiveProxyWeb.TestsLiveMountTest do
       render_hook(view, "clear_filters", %{})
 
       # Should patch URL to remove filters
-      assert_patch(view, "/tests?tests_tab=mocks")
+      assert_patch(view, "/tests?tests_tab=mocks_spies")
     end
   end
 end

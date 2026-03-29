@@ -2306,4 +2306,269 @@
       <% end %>
     </div>
   </div>
+
+  <%!-- Testing & Auto-Mock Settings --%>
+  <div class="bg-white dark:bg-gray-800 shadow rounded-lg overflow-hidden">
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">
+            Testing & Auto-Mock
+          </h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Configure test list defaults and auto-mock header behavior
+          </p>
+        </div>
+        <%= if @editing_section != "testing" do %>
+          <.reactive_action_link
+            variant="edit"
+            phx-click="edit_section"
+            phx-target={@myself}
+            phx-value-section="testing"
+            class="text-sm"
+            aria-label="Edit Testing Settings"
+          >
+            Edit
+          </.reactive_action_link>
+        <% end %>
+      </div>
+
+      <%= if @editing_section == "testing" do %>
+        <.reactive_inline_form
+          id="edit-testing-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
+          <div class="space-y-4">
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Default Organize By (label keys, comma-separated)
+              </label>
+              <input
+                type="text"
+                name="form[default_test_organize_by]"
+                value={@form_data["default_test_organize_by"]}
+                placeholder="host, method"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Label keys used to organize the test tree view by default. Leave empty for no grouping.
+              </p>
+            </div>
+
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+                Auto-Mock Headers
+              </h4>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                Control which auto-mock operations are allowed via request headers
+              </p>
+              <div class="space-y-2">
+                <label class="flex items-center">
+                  <input type="hidden" name="form[auto_mock_create_enabled]" value="false" />
+                  <input
+                    type="checkbox"
+                    name="form[auto_mock_create_enabled]"
+                    value="true"
+                    checked={@form_data["auto_mock_create_enabled"] == "true"}
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    Allow CREATE (REACTIVE-PROXY-TEST-CREATE header)
+                  </span>
+                </label>
+                <label class="flex items-center">
+                  <input type="hidden" name="form[auto_mock_update_enabled]" value="false" />
+                  <input
+                    type="checkbox"
+                    name="form[auto_mock_update_enabled]"
+                    value="true"
+                    checked={@form_data["auto_mock_update_enabled"] == "true"}
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    Allow UPDATE (REACTIVE-PROXY-TEST-UPDATE header)
+                  </span>
+                </label>
+                <label class="flex items-center">
+                  <input type="hidden" name="form[auto_mock_delete_enabled]" value="false" />
+                  <input
+                    type="checkbox"
+                    name="form[auto_mock_delete_enabled]"
+                    value="true"
+                    checked={@form_data["auto_mock_delete_enabled"] == "true"}
+                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    Allow DELETE (REACTIVE-PROXY-TEST-DELETE header)
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <%!-- Staleness Diff Ignore Rules --%>
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-2">
+              <h4 class="text-sm font-semibold text-gray-800 dark:text-gray-200 mb-3">
+                Staleness Diff Ignore Rules
+              </h4>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                Changes matching these rules will be ignored when checking for stale tests across all tests in this tenant.
+              </p>
+
+              <div class="space-y-4">
+                <%!-- Ignored Header Names --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Ignored Header Names
+                  </label>
+                  <textarea
+                    name="form[ignored_diff_headers]"
+                    rows="3"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    placeholder="x-request-id&#10;x-trace-id&#10;x-correlation-id"
+                  >{@form_data["ignored_diff_headers"]}</textarea>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    One header name per line. Exact match.
+                  </p>
+                </div>
+
+                <%!-- Ignored Header Patterns --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Ignored Header Patterns
+                  </label>
+                  <textarea
+                    name="form[ignored_diff_header_patterns]"
+                    rows="3"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    placeholder="x-trace-*&#10;x-amz-*&#10;x-debug-*"
+                  >{@form_data["ignored_diff_header_patterns"]}</textarea>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    One pattern per line. Supports * wildcard.
+                  </p>
+                </div>
+
+                <%!-- Ignored Body Field Paths --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Ignored Body Fields (JSON Paths)
+                  </label>
+                  <textarea
+                    name="form[ignored_diff_body_fields]"
+                    rows="3"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    placeholder="$.timestamp&#10;$.requestId&#10;$.*.updatedAt"
+                  >{@form_data["ignored_diff_body_fields"]}</textarea>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    One JSON path per line. Supports * wildcard for nested fields.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <:actions>
+            <button
+              type="button"
+              phx-click="cancel_edit"
+              phx-target={@myself}
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+            >
+              Save
+            </button>
+          </:actions>
+        </.reactive_inline_form>
+      <% else %>
+        <.reactive_detail_list>
+          <:item label="Default Organize By">
+            <%= if (@tenant.default_test_organize_by || []) != [] do %>
+              <div class="flex flex-wrap gap-1">
+                <%= for key <- @tenant.default_test_organize_by do %>
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300">
+                    {key}
+                  </span>
+                <% end %>
+              </div>
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                None (no default grouping)
+              </span>
+            <% end %>
+          </:item>
+          <:item label="Auto-Mock CREATE">
+            <%= if @tenant.auto_mock_create_enabled != false do %>
+              <span class="text-green-600 dark:text-green-400">Enabled</span>
+            <% else %>
+              <span class="text-red-600 dark:text-red-400">Disabled</span>
+            <% end %>
+          </:item>
+          <:item label="Auto-Mock UPDATE">
+            <%= if @tenant.auto_mock_update_enabled != false do %>
+              <span class="text-green-600 dark:text-green-400">Enabled</span>
+            <% else %>
+              <span class="text-red-600 dark:text-red-400">Disabled</span>
+            <% end %>
+          </:item>
+          <:item label="Auto-Mock DELETE">
+            <%= if @tenant.auto_mock_delete_enabled != false do %>
+              <span class="text-green-600 dark:text-green-400">Enabled</span>
+            <% else %>
+              <span class="text-red-600 dark:text-red-400">Disabled</span>
+            <% end %>
+          </:item>
+          <:item label="Ignored Diff Headers">
+            <% ignored_headers =
+              get_in(@tenant.ignored_diff_patterns || %{}, ["headers", "ignored"]) || [] %>
+            <% ignored_header_patterns =
+              get_in(@tenant.ignored_diff_patterns || %{}, ["headers", "ignored_patterns"]) || [] %>
+            <%= if ignored_headers != [] or ignored_header_patterns != [] do %>
+              <div class="flex flex-wrap gap-1">
+                <%= for rule <- ignored_headers do %>
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300">
+                    {rule["name"]}
+                  </span>
+                <% end %>
+                <%= for rule <- ignored_header_patterns do %>
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-300">
+                    {rule["pattern"]}
+                  </span>
+                <% end %>
+              </div>
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                None configured
+              </span>
+            <% end %>
+          </:item>
+          <:item label="Ignored Body Fields">
+            <% ignored_body_fields =
+              get_in(@tenant.ignored_diff_patterns || %{}, ["body", "ignored_field_patterns"]) ||
+                [] %>
+            <%= if ignored_body_fields != [] do %>
+              <div class="flex flex-wrap gap-1">
+                <%= for rule <- ignored_body_fields do %>
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300 font-mono">
+                    {rule["path"]}
+                  </span>
+                <% end %>
+              </div>
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                None configured
+              </span>
+            <% end %>
+          </:item>
+        </.reactive_detail_list>
+      <% end %>
+    </div>
+  </div>
 </div>

@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   # Valid section names for settings - prevents atom table exhaustion from user input
-  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor)a
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor testing)a
 
   @rate_limit_fields [
     :rate_limit_enabled,
@@ -311,7 +311,30 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end)
   end
 
+  defp build_section_form_data("testing", tenant, _defaults) do
+    patterns = tenant.ignored_diff_patterns || %{}
+
+    %{
+      "default_test_organize_by" => Enum.join(tenant.default_test_organize_by || [], ","),
+      "auto_mock_create_enabled" => to_string(tenant.auto_mock_create_enabled != false),
+      "auto_mock_update_enabled" => to_string(tenant.auto_mock_update_enabled != false),
+      "auto_mock_delete_enabled" => to_string(tenant.auto_mock_delete_enabled != false),
+      "ignored_diff_headers" => extract_pattern_list(patterns, ["headers", "ignored"], "name"),
+      "ignored_diff_header_patterns" =>
+        extract_pattern_list(patterns, ["headers", "ignored_patterns"], "pattern"),
+      "ignored_diff_body_fields" =>
+        extract_pattern_list(patterns, ["body", "ignored_field_patterns"], "path")
+    }
+  end
+
   defp build_section_form_data(_section, _tenant, _defaults), do: %{}
+
+  defp extract_pattern_list(patterns, [section, key], field) do
+    case get_in(patterns, [section, key]) do
+      list when is_list(list) -> Enum.map_join(list, "\n", fn r -> r[field] || "" end)
+      _ -> ""
+    end
+  end
 
   defp build_section_update_params("basic", params), do: %{name: params["name"]}
 
@@ -413,6 +436,77 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp build_section_update_params("monitor", params) do
     %{
       monitor_max_scan_rows: parse_integer_field(params["monitor_max_scan_rows"])
+    }
+  end
+
+  defp build_section_update_params("testing", params) do
+    organize_by =
+      (params["default_test_organize_by"] || "")
+      |> String.split(",", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+
+    ignored_headers =
+      (params["ignored_diff_headers"] || "")
+      |> String.split("\n", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(fn name ->
+        %{
+          "name" => name,
+          "change_types" => ["added", "removed", "changed"],
+          "reason" => "Tenant-level ignore"
+        }
+      end)
+
+    ignored_header_patterns =
+      (params["ignored_diff_header_patterns"] || "")
+      |> String.split("\n", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(fn pattern ->
+        %{"pattern" => pattern, "reason" => "Tenant-level ignore"}
+      end)
+
+    ignored_body_fields =
+      (params["ignored_diff_body_fields"] || "")
+      |> String.split("\n", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(fn path ->
+        %{"path" => path, "reason" => "Tenant-level ignore"}
+      end)
+
+    # Build the ignored_diff_patterns map from all fields
+    headers_map =
+      %{}
+      |> then(fn m ->
+        if ignored_headers != [], do: Map.put(m, "ignored", ignored_headers), else: m
+      end)
+      |> then(fn m ->
+        if ignored_header_patterns != [],
+          do: Map.put(m, "ignored_patterns", ignored_header_patterns),
+          else: m
+      end)
+
+    body_map =
+      if ignored_body_fields != [] do
+        %{"ignored_field_patterns" => ignored_body_fields}
+      else
+        %{}
+      end
+
+    ignored_diff_patterns =
+      %{}
+      |> then(fn m -> if headers_map != %{}, do: Map.put(m, "headers", headers_map), else: m end)
+      |> then(fn m -> if body_map != %{}, do: Map.put(m, "body", body_map), else: m end)
+
+    %{
+      default_test_organize_by: organize_by,
+      auto_mock_create_enabled: params["auto_mock_create_enabled"] == "true",
+      auto_mock_update_enabled: params["auto_mock_update_enabled"] == "true",
+      auto_mock_delete_enabled: params["auto_mock_delete_enabled"] == "true",
+      ignored_diff_patterns: ignored_diff_patterns
     }
   end
 
