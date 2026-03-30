@@ -338,7 +338,7 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
     end
 
     test "CRUD variable lifecycle", %{api_key: api_key} do
-      key = "MCP_SYSTEM_TEST_#{System.unique_integer([:positive])}"
+      key = "MCP_SYSTEM_TEST_#{System.os_time(:millisecond)}"
 
       # Create
       resp =
@@ -376,7 +376,7 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
     end
 
     test "secret variable value is masked", %{api_key: api_key} do
-      key = "MCP_SECRET_TEST_#{System.unique_integer([:positive])}"
+      key = "MCP_SECRET_TEST_#{System.os_time(:millisecond)}"
 
       resp =
         mcp_call(
@@ -481,7 +481,9 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
     end
 
     test "search_websocket_sessions filters by url", %{api_key: api_key} do
-      resp = mcp_call("search_websocket_sessions", %{hours: 24, url: "nonexistent-host-xyz"}, api_key)
+      resp =
+        mcp_call("search_websocket_sessions", %{hours: 24, url: "nonexistent-host-xyz"}, api_key)
+
       data = assert_mcp_success(resp)
 
       assert data["sessions"] == []
@@ -791,7 +793,8 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
     end
 
     test "search_http_proxy_logs with date range returns logs", %{api_key: api_key} do
-      from = NaiveDateTime.utc_now() |> NaiveDateTime.add(-3600, :second) |> NaiveDateTime.to_iso8601()
+      from =
+        NaiveDateTime.utc_now() |> NaiveDateTime.add(-3600, :second) |> NaiveDateTime.to_iso8601()
 
       resp = mcp_call("search_http_proxy_logs", %{date_from: from, limit: 5}, api_key)
       data = assert_mcp_success(resp)
@@ -1035,8 +1038,12 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
     end
 
     test "search_http_proxy_logs works with string-encoded input", %{api_key: api_key} do
-      from = NaiveDateTime.utc_now() |> NaiveDateTime.add(-3600, :second) |> NaiveDateTime.to_iso8601()
-      resp = mcp_call_string_input("search_http_proxy_logs", %{date_from: from, limit: 1}, api_key)
+      from =
+        NaiveDateTime.utc_now() |> NaiveDateTime.add(-3600, :second) |> NaiveDateTime.to_iso8601()
+
+      resp =
+        mcp_call_string_input("search_http_proxy_logs", %{date_from: from, limit: 1}, api_key)
+
       data = assert_mcp_success(resp)
       assert is_list(data["logs"])
     end
