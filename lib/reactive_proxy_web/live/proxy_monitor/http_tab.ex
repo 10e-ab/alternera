@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Search.QueryBuilder
@@ -2361,7 +2362,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     updates =
       if mock_id do
         test_seq =
-          ReactiveProxy.Testing.AutoMockCreator.get_header_case_insensitive(
+          HeaderUtils.get_header_case_insensitive(
             exchange.request_headers || %{},
             "REACTIVE-PROXY-TEST-SEQ"
           )

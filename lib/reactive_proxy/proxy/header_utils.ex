@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Proxy.HeaderUtils do
   @spec get_header_case_insensitive(map() | list() | nil, String.t()) :: String.t() | nil
   def get_header_case_insensitive(nil, _name), do: nil
 
-  def get_header_case_insensitive(headers, name) when is_map(headers) do
+  def get_header_case_insensitive(headers, name) when is_map(headers) or is_list(headers) do
     downcased = String.downcase(name)
 
     Enum.find_value(headers, fn {k, v} ->
@@ -23,11 +23,5 @@ defmodule ReactiveProxy.Proxy.HeaderUtils do
     end)
   end
 
-  def get_header_case_insensitive(headers, name) when is_list(headers) do
-    downcased = String.downcase(name)
-
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(to_string(k)) == downcased, do: to_string(v)
-    end)
-  end
+  def get_header_case_insensitive(_headers, _name), do: nil
 end

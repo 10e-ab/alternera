@@ -39,6 +39,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:show_diff_modal, false)
      |> assign(:diff_candidate, nil)
      |> assign(:diff_test, nil)
+     |> assign(:diff_tenant, nil)
      |> assign(:ignore_test_result, nil)
      |> assign(:skipped_headers, MapSet.new())
      |> assign(:ignored_header_names, [])
@@ -143,7 +144,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:scenarios_enabled, assigns[:scenarios_enabled] || false)
     |> assign_new(:is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
     |> maybe_refresh_after_editor_close(assigns)
-    |> maybe_open_execution_from_url(url_params)
   end
 
   defp maybe_update_core_assigns(socket, _), do: socket
@@ -877,7 +877,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         execution = enrich_assertion_results(execution)
         {:noreply, assign(socket, :selected_execution, execution)}
 
-      _ ->
+      {:ok, nil} ->
+        send(self(), {:tests_list_tab_notify, :error, "No executions found"})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error(
+          "[TestsListTab] Failed to load latest execution for test #{test_id}: #{inspect(error)}"
+        )
+
         send(self(), {:tests_list_tab_notify, :error, "No executions found"})
         {:noreply, socket}
     end
@@ -1084,6 +1092,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         |> assign(:show_diff_modal, true)
         |> assign(:diff_candidate, candidate)
         |> assign(:diff_test, test)
+        |> assign(:diff_tenant, load_diff_tenant(tenant_id))
         |> assign(:skipped_headers, MapSet.new())
         |> assign(:ignore_test_result, nil)
         |> recompute_ignored_headers()
@@ -1117,6 +1126,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> assign(:show_diff_modal, false)
       |> assign(:diff_candidate, nil)
       |> assign(:diff_test, nil)
+      |> assign(:diff_tenant, nil)
       |> assign(:skipped_headers, MapSet.new())
       |> assign(:ignore_test_result, nil)
 
@@ -1175,6 +1185,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             |> assign(:show_diff_modal, false)
             |> assign(:diff_candidate, nil)
             |> assign(:diff_test, nil)
+            |> assign(:diff_tenant, nil)
             |> load_tests()
 
           send(
@@ -1230,6 +1241,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             |> assign(:show_diff_modal, false)
             |> assign(:diff_candidate, nil)
             |> assign(:diff_test, nil)
+            |> assign(:diff_tenant, nil)
             |> load_tests()
 
           send(self(), {:tests_list_tab_notify, :success, "Update dismissed"})
@@ -1293,6 +1305,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             |> assign(:show_diff_modal, false)
             |> assign(:diff_candidate, nil)
             |> assign(:diff_test, nil)
+            |> assign(:diff_tenant, nil)
             |> load_tests()
 
           send(self(), {:tests_list_tab_notify, :success, "Response body updated successfully"})
@@ -1404,39 +1417,47 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    try do
-      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+    alias ReactiveProxy.Testing.IgnoreRuleMatcher
 
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-      updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, "headers", header_name)
+    case Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
+      {:ok, nil} ->
+        Logger.error("[TestsListTab] Test #{test_id} not found for unignore_header_for_test")
+        send(self(), {:tests_list_tab_notify, :error, "Test not found"})
+        {:noreply, socket}
 
-      case Test.update(test, %{ignored_diff_patterns: updated_rules},
-             actor: current_user,
-             tenant: tenant_id
-           ) do
-        {:ok, updated_test} ->
-          socket =
-            socket
-            |> assign(:diff_test, updated_test)
-            |> recompute_ignored_headers()
+      {:ok, test} ->
+        updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, "headers", header_name)
 
-          send(
-            self(),
-            {:tests_list_tab_notify, :success,
-             "Header '#{header_name}' is no longer ignored for this test"}
-          )
+        case Test.update(test, %{ignored_diff_patterns: updated_rules},
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, updated_test} ->
+            socket =
+              socket
+              |> assign(:diff_test, updated_test)
+              |> recompute_ignored_headers()
 
-          {:noreply, socket}
+            send(
+              self(),
+              {:tests_list_tab_notify, :success,
+               "Header '#{header_name}' is no longer ignored for this test"}
+            )
 
-        {:error, error} ->
-          Logger.error("Failed to remove test header ignore rule: #{inspect(error)}")
-          send(self(), {:tests_list_tab_notify, :error, "Failed to remove ignore rule"})
-          {:noreply, socket}
-      end
-    rescue
-      e ->
-        Logger.error("Exception in unignore_header_for_test: #{inspect(e)}")
-        send(self(), {:tests_list_tab_notify, :error, "An error occurred"})
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to remove test header ignore rule: #{inspect(error)}")
+            send(self(), {:tests_list_tab_notify, :error, "Failed to remove ignore rule"})
+            {:noreply, socket}
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "[TestsListTab] Failed to load test #{test_id} for unignore_header_for_test: #{inspect(error)}"
+        )
+
+        send(self(), {:tests_list_tab_notify, :error, "Failed to load test"})
         {:noreply, socket}
     end
   end
@@ -1449,45 +1470,57 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    try do
-      if tenant_admin?(current_user, tenant_id) do
-        alias ReactiveProxy.Testing.IgnoreRuleMatcher
+    if tenant_admin?(current_user, tenant_id) do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
 
-        tenant = Ash.get!(ReactiveProxy.Accounts.Tenant, tenant_id, actor: current_user)
-        updated_rules = IgnoreRuleMatcher.remove_ignore_rule(tenant, "headers", header_name)
+      case Ash.get(Tenant, tenant_id, actor: current_user) do
+        {:ok, nil} ->
+          Logger.error(
+            "[TestsListTab] Tenant #{tenant_id} not found for unignore_header_for_tenant"
+          )
 
-        case ReactiveProxy.Accounts.Tenant.update(
-               tenant,
-               %{ignored_diff_patterns: updated_rules},
-               actor: current_user
-             ) do
-          {:ok, _} ->
-            send(
-              self(),
-              {:tests_list_tab_notify, :success,
-               "Header '#{header_name}' is no longer ignored for all tests"}
-            )
+          send(self(), {:tests_list_tab_notify, :error, "Tenant not found"})
+          {:noreply, socket}
 
-            {:noreply, recompute_ignored_headers(socket)}
+        {:ok, tenant} ->
+          updated_rules = IgnoreRuleMatcher.remove_ignore_rule(tenant, "headers", header_name)
 
-          {:error, error} ->
-            Logger.error("Failed to remove tenant header ignore rule: #{inspect(error)}")
-            send(self(), {:tests_list_tab_notify, :error, "Failed to remove ignore rule"})
-            {:noreply, socket}
-        end
-      else
-        send(
-          self(),
-          {:tests_list_tab_notify, :error, "Only tenant admins can modify tenant-level rules"}
-        )
+          case Tenant.update(
+                 tenant,
+                 %{ignored_diff_patterns: updated_rules},
+                 actor: current_user
+               ) do
+            {:ok, updated_tenant} ->
+              send(
+                self(),
+                {:tests_list_tab_notify, :success,
+                 "Header '#{header_name}' is no longer ignored for all tests"}
+              )
 
-        {:noreply, socket}
+              {:noreply,
+               socket |> assign(:diff_tenant, updated_tenant) |> recompute_ignored_headers()}
+
+            {:error, error} ->
+              Logger.error("Failed to remove tenant header ignore rule: #{inspect(error)}")
+              send(self(), {:tests_list_tab_notify, :error, "Failed to remove ignore rule"})
+              {:noreply, socket}
+          end
+
+        {:error, error} ->
+          Logger.error(
+            "[TestsListTab] Failed to load tenant #{tenant_id} for unignore_header_for_tenant: #{inspect(error)}"
+          )
+
+          send(self(), {:tests_list_tab_notify, :error, "Failed to load tenant settings"})
+          {:noreply, socket}
       end
-    rescue
-      e ->
-        Logger.error("Exception in unignore_header_for_tenant: #{inspect(e)}")
-        send(self(), {:tests_list_tab_notify, :error, "An error occurred"})
-        {:noreply, socket}
+    else
+      send(
+        self(),
+        {:tests_list_tab_notify, :error, "Only tenant admins can modify tenant-level rules"}
+      )
+
+      {:noreply, socket}
     end
   end
 
@@ -1563,14 +1596,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         updated_rules = IgnoreRuleMatcher.add_ignore_rule(tenant, "headers", rule)
 
         case Tenant.update(tenant, %{ignored_diff_patterns: updated_rules}, actor: current_user) do
-          {:ok, _updated_tenant} ->
+          {:ok, updated_tenant} ->
             send(
               self(),
               {:tests_list_tab_notify, :success,
                "Header '#{header_name}' will be ignored for all tests in this tenant"}
             )
 
-            {:noreply, recompute_ignored_headers(socket)}
+            {:noreply,
+             socket |> assign(:diff_tenant, updated_tenant) |> recompute_ignored_headers()}
 
           {:error, error} ->
             Logger.error("Failed to add tenant-level header ignore rule: #{inspect(error)}")
@@ -2099,6 +2133,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           |> assign(:show_diff_modal, false)
           |> assign(:diff_candidate, nil)
           |> assign(:diff_test, nil)
+          |> assign(:diff_tenant, nil)
           |> assign(:skipped_headers, MapSet.new())
           |> load_tests()
 
@@ -2200,75 +2235,78 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp force_restream_test(socket, test_id) do
-    # In labels mode, update the test in-place in the tree to avoid index shifts
-    socket =
-      if socket.assigns.view_mode == :labels do
-        tenant_id = socket.assigns.tenant_id
-        current_user = socket.assigns.current_user
+    socket = maybe_update_labels_view(socket, test_id)
 
-        case Ash.get(Test, test_id,
-               actor: current_user,
-               tenant: tenant_id,
-               load: [:match_count, :last_execution_result]
-             ) do
-          {:ok, updated_test} ->
-            # Update the test in labels_view_tests
-            updated_tests =
-              Enum.map(socket.assigns[:labels_view_tests] || [], fn t ->
-                if t.id == test_id, do: updated_test, else: t
-              end)
-
-            update_fn = fn t -> if t.id == test_id, do: updated_test, else: t end
-            tree = update_tree_test(socket.assigns[:labels_tree] || [], update_fn)
-
-            socket
-            |> assign(:labels_view_tests, updated_tests)
-            |> assign(:labels_tree, tree)
-
-          _ ->
-            socket |> load_labels_view_tests() |> build_labels_tree()
-        end
-      else
-        socket
-      end
-
-    # Guard against the case where the stream isn't initialized yet
-    # (e.g., component was just created via send_update after async task completed)
     if Map.has_key?(socket.assigns, :streams) do
+      restream_test_into_list(socket, test_id)
+    else
+      socket
+    end
+  end
+
+  defp maybe_update_labels_view(socket, test_id) do
+    if socket.assigns.view_mode == :labels do
       tenant_id = socket.assigns.tenant_id
       current_user = socket.assigns.current_user
 
-      case Test
-           |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
-           |> Ash.Query.filter(id == ^test_id)
-           |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
-           |> Ash.Query.select([
-             :id,
-             :name,
-             :description,
-             :type,
-             :enabled,
-             :priority,
-             :update_available,
-             :last_staleness_check_at,
-             :inserted_at,
-             :updated_at,
-             :conditions,
-             :assertions,
-             :status_code,
-             :response_delay_ms,
-             :ignored_diff_patterns,
-             :labels
-           ])
-           |> Ash.read_one(actor: current_user, tenant: tenant_id) do
-        {:ok, test} when not is_nil(test) ->
-          stream_insert(socket, :tests, test)
+      case Ash.get(Test, test_id,
+             actor: current_user,
+             tenant: tenant_id,
+             load: [:match_count, :last_execution_result]
+           ) do
+        {:ok, updated_test} ->
+          updated_tests =
+            Enum.map(socket.assigns[:labels_view_tests] || [], fn t ->
+              if t.id == test_id, do: updated_test, else: t
+            end)
+
+          update_fn = fn t -> if t.id == test_id, do: updated_test, else: t end
+          tree = update_tree_test(socket.assigns[:labels_tree] || [], update_fn)
+
+          socket
+          |> assign(:labels_view_tests, updated_tests)
+          |> assign(:labels_tree, tree)
 
         _ ->
-          socket
+          socket |> load_labels_view_tests() |> build_labels_tree()
       end
     else
       socket
+    end
+  end
+
+  defp restream_test_into_list(socket, test_id) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    case Test
+         |> Ash.Query.for_read(:read, %{}, tenant: tenant_id)
+         |> Ash.Query.filter(id == ^test_id)
+         |> Ash.Query.load([:match_count, :update_candidates, :last_execution_result])
+         |> Ash.Query.select([
+           :id,
+           :name,
+           :description,
+           :type,
+           :enabled,
+           :priority,
+           :update_available,
+           :last_staleness_check_at,
+           :inserted_at,
+           :updated_at,
+           :conditions,
+           :assertions,
+           :status_code,
+           :response_delay_ms,
+           :ignored_diff_patterns,
+           :labels
+         ])
+         |> Ash.read_one(actor: current_user, tenant: tenant_id) do
+      {:ok, test} when not is_nil(test) ->
+        stream_insert(socket, :tests, test)
+
+      _ ->
+        socket
     end
   end
 
@@ -3479,48 +3517,72 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end)
   end
 
-  def get_ignored_header_names(test) do
-    # Test-level ignored headers
-    test_patterns = test.ignored_diff_patterns || %{}
-    test_headers = test_patterns["headers"] || %{}
-    test_ignored = test_headers["ignored"] || []
-    test_set = MapSet.new(Enum.map(test_ignored, fn rule -> rule["name"] end))
-
-    # Tenant-level ignored headers
-    tenant_set =
-      case Ash.get(ReactiveProxy.Accounts.Tenant, test.tenant_id,
-             actor: ReactiveProxy.SystemActor.new()
-           ) do
-        {:ok, tenant} ->
-          tenant_patterns = tenant.ignored_diff_patterns || %{}
-          tenant_headers = tenant_patterns["headers"] || %{}
-          tenant_ignored = tenant_headers["ignored"] || []
-          MapSet.new(Enum.map(tenant_ignored, fn rule -> rule["name"] end))
-
-        _ ->
-          MapSet.new()
-      end
-
+  @doc false
+  def get_ignored_header_names(test, cached_tenant \\ nil) do
+    test_set = extract_ignored_header_set(test.ignored_diff_patterns)
+    tenant_set = get_tenant_ignored_header_set(test.tenant_id, cached_tenant)
     all_names = MapSet.union(test_set, tenant_set)
 
     Map.new(all_names, fn name ->
-      in_test = MapSet.member?(test_set, name)
-      in_tenant = MapSet.member?(tenant_set, name)
-
-      source =
-        cond do
-          in_test and in_tenant -> :both
-          in_test -> :test
-          true -> :tenant
-        end
-
-      {name, source}
+      {name,
+       header_ignore_source(MapSet.member?(test_set, name), MapSet.member?(tenant_set, name))}
     end)
+  end
+
+  defp extract_ignored_header_set(patterns) do
+    headers = (patterns || %{})["headers"] || %{}
+    ignored = headers["ignored"] || []
+    MapSet.new(Enum.map(ignored, fn rule -> rule["name"] end))
+  end
+
+  defp get_tenant_ignored_header_set(_tenant_id, %Tenant{} = tenant) do
+    extract_ignored_header_set(tenant.ignored_diff_patterns)
+  end
+
+  defp get_tenant_ignored_header_set(tenant_id, nil) do
+    case Ash.get(Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tenant} when not is_nil(tenant) ->
+        extract_ignored_header_set(tenant.ignored_diff_patterns)
+
+      {:ok, nil} ->
+        MapSet.new()
+
+      {:error, error} ->
+        Logger.error(
+          "[TestsListTab] Failed to load tenant #{tenant_id} for header ignore rules: #{inspect(error)}"
+        )
+
+        MapSet.new()
+    end
+  end
+
+  defp header_ignore_source(true, true), do: :both
+  defp header_ignore_source(true, _), do: :test
+  defp header_ignore_source(_, _), do: :tenant
+
+  defp load_diff_tenant(tenant_id) do
+    case Ash.get(Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tenant} ->
+        tenant
+
+      {:error, error} ->
+        Logger.error(
+          "[TestsListTab] Failed to load tenant #{tenant_id} for diff modal: #{inspect(error)}"
+        )
+
+        nil
+    end
   end
 
   defp recompute_ignored_headers(socket) do
     if socket.assigns.diff_test do
-      assign(socket, :ignored_header_names, get_ignored_header_names(socket.assigns.diff_test))
+      diff_tenant = socket.assigns[:diff_tenant]
+
+      assign(
+        socket,
+        :ignored_header_names,
+        get_ignored_header_names(socket.assigns.diff_test, diff_tenant)
+      )
     else
       socket
     end

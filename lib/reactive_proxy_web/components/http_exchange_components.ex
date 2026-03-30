@@ -8,9 +8,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   use ReactiveProxyWeb, :verified_routes
 
   require Ash.Query
+  require Logger
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.SystemActor
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestExecution
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
   # Import details view components
@@ -1432,81 +1436,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :return_to, :string, default: nil
 
   def test_executed_badge(assigns) do
-    # If show_details is false, show simple indicator only
-    # If show_details is true, load full details
-
     {test, test_execution} =
       if assigns.show_details && assigns.tenant_id do
-        # Live view - load full details
-        test =
-          if assigns.test_executed && assigns.test_id do
-            case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
-                   actor: ReactiveProxy.SystemActor.new(),
-                   tenant: assigns.tenant_id,
-                   domain: ReactiveProxy.Testing
-                 ) do
-              {:ok, test} ->
-                test
-
-              {:error, error} ->
-                require Logger
-
-                Logger.warning(
-                  "Test not found when loading exchange details: test_id=#{assigns.test_id}, error=#{inspect(error)}"
-                )
-
-                nil
-            end
-          else
-            nil
-          end
+        test = load_test(assigns.test_executed, assigns.test_id, assigns.tenant_id)
 
         test_execution =
-          if assigns.test_execution_id do
-            case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
-                   actor: ReactiveProxy.SystemActor.new(),
-                   tenant: assigns.tenant_id,
-                   domain: ReactiveProxy.Testing
-                 ) do
-              {:ok, execution} ->
-                execution
-
-              {:error, error} ->
-                require Logger
-
-                Logger.warning(
-                  "TestExecution not found when loading exchange details: test_execution_id=#{assigns.test_execution_id}, error=#{inspect(error)}"
-                )
-
-                nil
-            end
-          else
-            nil
-          end
-
-        # Fallback: look up execution by exchange_id if test_execution_id was nil
-        test_execution =
-          if is_nil(test_execution) && assigns[:exchange_id] do
-            exchange_id = assigns.exchange_id
-
-            case ReactiveProxy.Testing.TestExecution
-                 |> Ash.Query.filter(http_exchange_id: exchange_id)
-                 |> Ash.Query.limit(1)
-                 |> Ash.read_one(
-                   actor: ReactiveProxy.SystemActor.new(),
-                   tenant: assigns.tenant_id,
-                   domain: ReactiveProxy.Testing
-                 ) do
-              {:ok, execution} -> execution
-              _ -> nil
-            end
-          else
-            test_execution
-          end
+          load_test_execution(assigns.test_execution_id, assigns[:exchange_id], assigns.tenant_id)
 
         {test, test_execution}
       else
-        # Search view - no loading
         {nil, nil}
       end
 
@@ -1615,53 +1553,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :return_to, :string, default: nil
 
   def test_execution_details(assigns) do
-    # Try to load the test if we have an ID
-    test =
-      if assigns.test_executed && assigns.test_id && assigns.tenant_id do
-        case Ash.get(ReactiveProxy.Testing.Test, assigns.test_id,
-               actor: ReactiveProxy.SystemActor.new(),
-               tenant: assigns.tenant_id,
-               domain: ReactiveProxy.Testing
-             ) do
-          {:ok, test} -> test
-          _ -> nil
-        end
-      else
-        nil
-      end
-
-    # Load test execution to get assertion results (for both mock and assert types)
-    # Try by execution ID first, then fall back to looking up by exchange ID (for spies)
-    test_execution =
-      if assigns.test_execution_id && assigns.tenant_id do
-        case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
-               actor: ReactiveProxy.SystemActor.new(),
-               tenant: assigns.tenant_id,
-               domain: ReactiveProxy.Testing
-             ) do
-          {:ok, execution} -> execution
-          _ -> nil
-        end
-      else
-        nil
-      end
+    test = load_test(assigns.test_executed, assigns.test_id, assigns.tenant_id)
 
     test_execution =
-      if is_nil(test_execution) && assigns.exchange_id && assigns.tenant_id do
-        case ReactiveProxy.Testing.TestExecution
-             |> Ash.Query.filter(http_exchange_id: assigns.exchange_id)
-             |> Ash.Query.limit(1)
-             |> Ash.read_one(
-               actor: ReactiveProxy.SystemActor.new(),
-               tenant: assigns.tenant_id,
-               domain: ReactiveProxy.Testing
-             ) do
-          {:ok, execution} -> execution
-          _ -> nil
-        end
-      else
-        test_execution
-      end
+      load_test_execution(assigns.test_execution_id, assigns.exchange_id, assigns.tenant_id)
 
     assigns = assigns |> assign(:test, test) |> assign(:test_execution, test_execution)
 
@@ -1784,8 +1679,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           <%= if result["expected"] || result["actual"] do %>
                             <div class="ml-4 mt-1">
                               <div class="max-h-64 overflow-auto bg-gray-900 rounded">
-                                <pre class="p-3 text-xs font-mono overflow-x-auto whitespace-pre"><code><%= for {type, line} <- build_assertion_diff(result["expected"], result["actual"]) do %><span class={assertion_diff_class(type)}>{line}
-    </span><% end %></code></pre>
+                                <pre class="p-3 text-xs font-mono overflow-x-auto whitespace-pre"><code><%= for {type, line} <- build_assertion_diff(result["expected"], result["actual"]) do %><span class={assertion_diff_class(type)}>{line}</span><% end %></code></pre>
                               </div>
                             </div>
                           <% end %>
@@ -1974,4 +1868,72 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp assertion_diff_class(:added), do: "text-blue-400 bg-blue-900/20"
   defp assertion_diff_class(:removed), do: "text-red-400 bg-red-900/20"
   defp assertion_diff_class(_), do: "text-gray-400"
+
+  defp load_test(_test_executed = true, test_id, tenant_id)
+       when is_binary(test_id) and is_binary(tenant_id) do
+    case Ash.get(Test, test_id,
+           actor: SystemActor.new(),
+           tenant: tenant_id,
+           domain: ReactiveProxy.Testing
+         ) do
+      {:ok, test} ->
+        test
+
+      {:error, error} ->
+        Logger.warning(
+          "Test not found when loading exchange details: test_id=#{test_id}, error=#{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp load_test(_test_executed, _test_id, _tenant_id), do: nil
+
+  # Tries execution_id first (fast path). Falls back to exchange_id lookup if the
+  # execution record is missing (e.g. stale ID or tenant mismatch). The fallback
+  # fires a second DB query per row, so execution_id should always be populated
+  # correctly in the exchange record to avoid extra queries.
+  defp load_test_execution(execution_id, exchange_id, tenant_id) when is_binary(tenant_id) do
+    by_id = load_test_execution_by_id(execution_id, tenant_id)
+    by_id || load_test_execution_by_exchange(exchange_id, tenant_id)
+  end
+
+  defp load_test_execution(_execution_id, _exchange_id, _tenant_id), do: nil
+
+  defp load_test_execution_by_id(execution_id, tenant_id) when is_binary(execution_id) do
+    case Ash.get(TestExecution, execution_id,
+           actor: SystemActor.new(),
+           tenant: tenant_id,
+           domain: ReactiveProxy.Testing
+         ) do
+      {:ok, execution} ->
+        execution
+
+      {:error, error} ->
+        Logger.warning(
+          "TestExecution not found when loading exchange details: test_execution_id=#{execution_id}, error=#{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp load_test_execution_by_id(_execution_id, _tenant_id), do: nil
+
+  defp load_test_execution_by_exchange(exchange_id, tenant_id) when is_binary(exchange_id) do
+    case TestExecution
+         |> Ash.Query.filter(http_exchange_id: exchange_id)
+         |> Ash.Query.limit(1)
+         |> Ash.read_one(
+           actor: SystemActor.new(),
+           tenant: tenant_id,
+           domain: ReactiveProxy.Testing
+         ) do
+      {:ok, execution} -> execution
+      _ -> nil
+    end
+  end
+
+  defp load_test_execution_by_exchange(_exchange_id, _tenant_id), do: nil
 end

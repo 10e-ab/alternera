@@ -3,6 +3,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
 
@@ -629,7 +630,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
     test "returns tenant-level ignored headers with :tenant source", %{tenant: tenant} do
       # Add tenant-level ignore rule
-      ReactiveProxy.Accounts.Tenant.update(
+      Tenant.update(
         tenant,
         %{
           ignored_diff_patterns: %{
@@ -647,7 +648,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
     end
 
     test "returns :both when header ignored at both levels", %{tenant: tenant} do
-      ReactiveProxy.Accounts.Tenant.update(
+      Tenant.update(
         tenant,
         %{
           ignored_diff_patterns: %{
@@ -904,7 +905,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       tenant: tenant
     } do
       # Set up tenant-level ignore
-      ReactiveProxy.Accounts.Tenant.update(
+      Tenant.update(
         tenant,
         %{
           ignored_diff_patterns: %{

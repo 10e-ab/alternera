@@ -65,7 +65,7 @@ jobs:
     - name: Set up database
       run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
     - name: Run tests
-      run: runuser -u ci -- mix test
+      run: runuser -u ci -- mix test --warnings-as-errors
     - name: Credo
       id: credo
       if: always() && !cancelled()

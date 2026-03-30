@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.ExchangeSnapshot
@@ -690,17 +691,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   end
 
   @doc "Case-insensitive lookup of a header value from a map of headers."
-  def get_header_case_insensitive(nil, _name), do: nil
-
-  def get_header_case_insensitive(headers, name) when is_map(headers) do
-    lower_name = String.downcase(name)
-
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(to_string(k)) == lower_name, do: v
-    end)
-  end
-
-  def get_header_case_insensitive(_, _), do: nil
+  defdelegate get_header_case_insensitive(headers, name), to: HeaderUtils
 
   # Headers that must not appear in mock responses
   @illegal_response_headers ~w(transfer-encoding content-length)

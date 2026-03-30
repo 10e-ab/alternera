@@ -4884,16 +4884,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     base_headers = %{
       "reactive-proxy-test-executed" => "true",
       "reactive-proxy-test-type" => "spy",
+      "reactive-proxy-test-id" => to_string(assertion_result.test_id),
       "reactive-proxy-test-definition-id" => to_string(assertion_result.test_id),
-      "reactive-proxy-assert-result" => to_string(assertion_result.status)
+      "reactive-proxy-test-result" => to_string(assertion_result.status)
     }
-
-    base_headers =
-      if assertion_result[:request_test_id] do
-        Map.put(base_headers, "reactive-proxy-test-id", assertion_result.request_test_id)
-      else
-        base_headers
-      end
 
     # Add failure reasons if there are any
     headers_with_failures =

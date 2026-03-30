@@ -21,7 +21,7 @@ defmodule ReactiveProxyWeb.SearchSavedSearchTest do
     {:ok, conn: conn, tenant: tenant, user: user}
   end
 
-  defp create_saved_search(tenant, user, attrs \\ %{}) do
+  defp create_saved_search(tenant, user, attrs) do
     default_attrs = %{
       name: "Test Search #{System.unique_integer([:positive])}",
       query_structure: %{"comb" => "and", "cond" => [], "enabled" => true, "g" => []},

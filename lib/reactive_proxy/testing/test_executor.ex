@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   require Logger
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.Response
 
   alias ReactiveProxy.Testing.Assertions.{
@@ -1148,6 +1149,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   defp get_request_header_case_insensitive(request, header_name) do
     headers = request[:headers] || %{}
-    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(headers, header_name)
+    HeaderUtils.get_header_case_insensitive(headers, header_name)
   end
 end

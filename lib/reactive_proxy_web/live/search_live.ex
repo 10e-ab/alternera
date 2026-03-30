@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   require Logger
   require Ash.Query
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.JsonFormatter
@@ -2627,7 +2628,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     updates =
       if mock_id do
         test_seq =
-          ReactiveProxy.Testing.AutoMockCreator.get_header_case_insensitive(
+          HeaderUtils.get_header_case_insensitive(
             exchange.request_headers || %{},
             "REACTIVE-PROXY-TEST-SEQ"
           )
@@ -2699,7 +2700,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       end
 
     test_seq =
-      ReactiveProxy.Testing.AutoMockCreator.get_header_case_insensitive(
+      HeaderUtils.get_header_case_insensitive(
         exchange.request_headers || %{},
         "REACTIVE-PROXY-TEST-SEQ"
       )

@@ -28,7 +28,7 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
     {:ok, user: user, tenant: tenant}
   end
 
-  defp create_mock_test(tenant, attrs \\ %{}) do
+  defp create_mock_test(tenant, attrs) do
     default_attrs = %{
       name: "Test #{System.unique_integer([:positive])}",
       type: :mock,
@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp create_update_candidate(tenant, test_record, exchange, attrs \\ %{}) do
+  defp create_update_candidate(tenant, test_record, exchange, attrs) do
     default_attrs = %{
       tenant_id: tenant.id,
       test_id: test_record.id,
