@@ -283,7 +283,7 @@ for test_file in "${TEST_FILES[@]}"; do
     FILE_DURATION_MS=$(awk "BEGIN {printf \"%d\", ${BASH_REMATCH[1]} * 1000}")
   fi
 
-  if [ $TEST_EXIT_CODE -eq 0 ]; then
+  if [ $TEST_EXIT_CODE -eq 0 ] && [ $FILE_FAILURES -eq 0 ]; then
     PASSED_TESTS+=("$test_file")
     echo "✓ PASSED: $test_file"
     FILE_STATUS="pass"

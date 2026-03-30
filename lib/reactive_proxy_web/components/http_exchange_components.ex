@@ -1930,8 +1930,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
            tenant: tenant_id,
            domain: ReactiveProxy.Testing
          ) do
-      {:ok, execution} -> execution
-      _ -> nil
+      {:ok, nil} ->
+        nil
+
+      {:ok, execution} ->
+        execution
+
+      {:error, error} ->
+        Logger.warning(
+          "[HttpExchangeComponents] load_test_execution_by_exchange failed for exchange #{exchange_id}: #{inspect(error)}"
+        )
+
+        nil
     end
   end
 

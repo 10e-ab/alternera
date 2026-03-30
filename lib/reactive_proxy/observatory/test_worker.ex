@@ -406,11 +406,17 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           end
         end)
       else
-        # Passing file or failed file with no parsed failures — create file-level record
+        # Passing file or failed file with no parsed failures — create file-level record.
+        # If the file was marked as failed but no individual failure blocks were parsed,
+        # it means the process crashed before ExUnit could record results (e.g. compile
+        # error, missing require_file, exception in setup_all). Use :error to distinguish
+        # this from a clean assertion failure.
+        record_status = if file_status == :fail, do: :error, else: :pass
+
         attrs = %{
           test_run_id: run_id,
           test_file: file,
-          status: file_status
+          status: record_status
         }
 
         attrs = if file_duration, do: Map.put(attrs, :duration_ms, file_duration), else: attrs

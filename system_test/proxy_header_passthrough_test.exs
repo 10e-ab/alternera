@@ -1,5 +1,6 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/protocol_request_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 # Start ExUnit before loading test modules
@@ -21,6 +22,7 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
   @moduletag :system_test
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Testing.Test
 
@@ -643,6 +645,190 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
       assert find_header(response.headers, "reactive-proxy-test-definition-id") == mock.id
 
       delete_test(tenant.id, mock.id, api_key)
+    end
+  end
+
+  # ── HTTPS Header Passthrough Tests ───────────────────────────────────
+
+  describe "REACTIVE-PROXY-* headers are passed through via HTTPS" do
+    setup do
+      {:ok, https_instance} = TestServer.start(scheme: :https)
+      tenant = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+
+      on_exit(fn ->
+        t = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.update_tenant_ssl_skip_hosts(t, [])
+      end)
+
+      %{https_instance: https_instance}
+    end
+
+    test "REACTIVE-PROXY-TEST-ID header reaches the backend via HTTPS", %{
+      https_instance: https_instance
+    } do
+      test_id = "https-passthrough-id-#{System.unique_integer([:positive])}"
+
+      TestServer.add(https_instance, "/https-header-passthrough-id",
+        via: :get,
+        to: fn conn ->
+          value =
+            Enum.find_value(conn.req_headers, fn
+              {"reactive-proxy-test-id", v} -> v
+              _ -> nil
+            end)
+
+          Plug.Conn.send_resp(conn, 200, Jason.encode!(%{"received" => value}))
+        end
+      )
+
+      url = TestServer.url(https_instance, "/https-header-passthrough-id")
+
+      {response, _req_id} =
+        SystemTestHelper.make_proxy_request(
+          to: url,
+          headers: [{"reactive-proxy-test-id", test_id}]
+        )
+
+      assert response.status == 200
+      body = Jason.decode!(response.body)
+      assert body["received"] == test_id
+    end
+
+    test "multiple REACTIVE-PROXY-* headers all reach the backend via HTTPS", %{
+      https_instance: https_instance
+    } do
+      test_id = "https-passthrough-multi-#{System.unique_integer([:positive])}"
+
+      TestServer.add(https_instance, "/https-header-passthrough-multi",
+        via: :get,
+        to: fn conn ->
+          received =
+            conn.req_headers
+            |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "reactive-proxy-") end)
+            |> Map.new()
+
+          Plug.Conn.send_resp(conn, 200, Jason.encode!(received))
+        end
+      )
+
+      url = TestServer.url(https_instance, "/https-header-passthrough-multi")
+
+      {response, _req_id} =
+        SystemTestHelper.make_proxy_request(
+          to: url,
+          headers: [
+            {"reactive-proxy-test-id", test_id},
+            {"reactive-proxy-test-create", "true"},
+            {"reactive-proxy-test-labels", "env:prod"},
+            {"reactive-proxy-test-seq", "99"}
+          ]
+        )
+
+      assert response.status == 200
+      body = Jason.decode!(response.body)
+
+      assert body["reactive-proxy-test-id"] == test_id
+      assert body["reactive-proxy-test-create"] == "true"
+      assert body["reactive-proxy-test-labels"] == "env:prod"
+      assert body["reactive-proxy-test-seq"] == "99"
+    end
+  end
+
+  # ── HTTP/2 (h2c) Header Passthrough Tests ────────────────────────────
+
+  describe "REACTIVE-PROXY-* headers are passed through via HTTP/2 (h2c)" do
+    setup do
+      tenant = SystemTestHelper.get_system_test_tenant()
+      {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
+      {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+      Process.sleep(200)
+
+      on_exit(fn ->
+        t = SystemTestHelper.get_system_test_tenant()
+        SystemTestHelper.update_tenant_inbound_protocol(t, :http1)
+        SystemTestHelper.update_tenant_outbound_protocol(t, :http2)
+      end)
+
+      %{tenant: tenant}
+    end
+
+    test "REACTIVE-PROXY-TEST-ID header reaches the backend via HTTP/2", %{tenant: tenant} do
+      proxy_test_id = "h2c-passthrough-id-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/h2c-header-passthrough-id",
+        via: :get,
+        to: fn conn ->
+          value =
+            Enum.find_value(conn.req_headers, fn
+              {"reactive-proxy-test-id", v} -> v
+              _ -> nil
+            end)
+
+          Plug.Conn.send_resp(conn, 200, Jason.encode!(%{"received" => value}))
+        end
+      )
+
+      url = TestServer.url("/h2c-header-passthrough-id")
+      uri = URI.parse(url)
+
+      {:ok, response, req_id} =
+        ProtocolRequestHelper.make_request(
+          protocol: :h2c,
+          url: "http://#{uri.host}:#{uri.port}/h2c-header-passthrough-id",
+          headers: [{"reactive-proxy-test-id", proxy_test_id}]
+        )
+
+      assert response.status == 200
+      body = Jason.decode!(response.body)
+      assert body["received"] == proxy_test_id
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, req_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/2"
+    end
+
+    test "multiple REACTIVE-PROXY-* headers all reach the backend via HTTP/2", %{tenant: tenant} do
+      proxy_test_id = "h2c-passthrough-multi-#{System.unique_integer([:positive])}"
+
+      TestServer.add("/h2c-header-passthrough-multi",
+        via: :get,
+        to: fn conn ->
+          received =
+            conn.req_headers
+            |> Enum.filter(fn {k, _v} -> String.starts_with?(k, "reactive-proxy-") end)
+            |> Map.new()
+
+          Plug.Conn.send_resp(conn, 200, Jason.encode!(received))
+        end
+      )
+
+      url = TestServer.url("/h2c-header-passthrough-multi")
+      uri = URI.parse(url)
+
+      {:ok, response, req_id} =
+        ProtocolRequestHelper.make_request(
+          protocol: :h2c,
+          url: "http://#{uri.host}:#{uri.port}/h2c-header-passthrough-multi",
+          headers: [
+            {"reactive-proxy-test-id", proxy_test_id},
+            {"reactive-proxy-test-create", "true"},
+            {"reactive-proxy-test-labels", "env:prod"},
+            {"reactive-proxy-test-seq", "99"}
+          ]
+        )
+
+      assert response.status == 200
+      body = Jason.decode!(response.body)
+
+      assert body["reactive-proxy-test-id"] == proxy_test_id
+      assert body["reactive-proxy-test-create"] == "true"
+      assert body["reactive-proxy-test-labels"] == "env:prod"
+      assert body["reactive-proxy-test-seq"] == "99"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, req_id)
+      assert exchange != nil
+      assert exchange.client_protocol == "HTTP/2"
     end
   end
 

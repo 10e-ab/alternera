@@ -6729,7 +6729,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     Enum.reject(headers, fn {key, _value} ->
       lower = String.downcase(key)
-      lower in headers_to_filter or String.starts_with?(lower, "reactive-proxy-")
+      lower in headers_to_filter
     end)
   end
 
