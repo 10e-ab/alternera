@@ -234,7 +234,15 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
           {:ok, exchange} when not is_nil(exchange) ->
             results =
               Enum.map(tests, fn test ->
-                apply_exchange_update(test, exchange, exchange_id, tenant_id, actor, labels)
+                apply_exchange_update(
+                  test,
+                  exchange,
+                  exchange_id,
+                  tenant_id,
+                  actor,
+                  labels,
+                  test_id
+                )
               end)
 
             Enum.find(results, List.first(results), fn
@@ -444,9 +452,22 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
-  defp apply_exchange_update(test, exchange, exchange_id, tenant_id, actor, labels) do
+  defp apply_exchange_update(test, exchange, exchange_id, tenant_id, actor, labels, test_id) do
     conditions = maybe_add_seq_condition(test.conditions || %{}, exchange.request_headers)
-    merged_labels = Map.merge(test.labels || %{}, labels)
+
+    uri = URI.parse(exchange.url || "/")
+    seq_value = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
+
+    auto_labels =
+      %{
+        "host" => uri.host,
+        "method" => exchange.method,
+        "test-id" => test_id,
+        "test-seq" => seq_value
+      }
+      |> Map.reject(fn {_k, v} -> is_nil(v) or v == "" end)
+
+    merged_labels = Map.merge(test.labels || %{}, Map.merge(auto_labels, labels))
 
     assertion_updates =
       if test.type == :spy and test.assertions != nil and test.assertions != %{} do
@@ -516,17 +537,18 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     url_without_query =
       %{uri | query: nil, fragment: nil} |> URI.to_string()
 
+    seq_value = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
+
     auto_labels =
       %{
         "host" => uri.host,
         "method" => exchange.method,
-        "test-id" => test_id
+        "test-id" => test_id,
+        "test-seq" => seq_value
       }
       |> Map.reject(fn {_k, v} -> is_nil(v) or v == "" end)
 
     labels = Map.merge(auto_labels, labels)
-
-    seq_value = get_header_case_insensitive(exchange.request_headers, "reactive-proxy-test-seq")
 
     conditions = %{
       "0" => %{
@@ -667,9 +689,10 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     %{uri | query: nil, fragment: nil} |> URI.to_string()
   end
 
-  defp get_header_case_insensitive(nil, _name), do: nil
+  @doc "Case-insensitive lookup of a header value from a map of headers."
+  def get_header_case_insensitive(nil, _name), do: nil
 
-  defp get_header_case_insensitive(headers, name) when is_map(headers) do
+  def get_header_case_insensitive(headers, name) when is_map(headers) do
     lower_name = String.downcase(name)
 
     Enum.find_value(headers, fn {k, v} ->
@@ -677,7 +700,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end)
   end
 
-  defp get_header_case_insensitive(_, _), do: nil
+  def get_header_case_insensitive(_, _), do: nil
 
   # Headers that must not appear in mock responses
   @illegal_response_headers ~w(transfer-encoding content-length)

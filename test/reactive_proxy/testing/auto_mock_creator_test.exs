@@ -139,6 +139,39 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
       assert test.labels["method"] == "GET"
     end
 
+    test "auto-generates test-id label", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "my-session", tenant.id)
+
+      assert test.labels["test-id"] == "my-session"
+    end
+
+    test "auto-generates test-seq label when REACTIVE-PROXY-TEST-SEQ header present", %{
+      tenant: tenant
+    } do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "seq-session",
+            "REACTIVE-PROXY-TEST-SEQ" => "7"
+          }
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "seq-session", tenant.id)
+
+      assert test.labels["test-seq"] == "7"
+    end
+
+    test "omits test-seq label when REACTIVE-PROXY-TEST-SEQ header absent", %{tenant: tenant} do
+      exchange = create_exchange(tenant)
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "no-seq", tenant.id)
+
+      refute Map.has_key?(test.labels || %{}, "test-seq")
+    end
+
     test "returns error for nonexistent exchange", %{tenant: tenant} do
       fake_id = Ecto.UUID.generate()
       result = AutoMockCreator.create_test(fake_id, "session-1", tenant.id)
@@ -587,6 +620,63 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
 
       assert updated.labels["env"] == "dev"
       assert updated.labels["suite"] == "regression"
+    end
+
+    test "auto-generates test-id label on update", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant)
+      {:ok, _mock} = AutoMockCreator.create_test(exchange1.id, "id-label-test", tenant.id)
+
+      exchange2 = create_exchange(tenant)
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "id-label-test"
+        }
+      }
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "id-label-test", tenant.id,
+          request_data: request_data
+        )
+
+      assert updated.labels["test-id"] == "id-label-test"
+    end
+
+    test "auto-generates test-seq label on update when SEQ header present", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant)
+      {:ok, _mock} = AutoMockCreator.create_test(exchange1.id, "seq-label-test", tenant.id)
+
+      exchange2 =
+        create_exchange(tenant, %{
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "seq-label-test",
+            "REACTIVE-PROXY-TEST-SEQ" => "42"
+          }
+        })
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "seq-label-test"
+        }
+      }
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "seq-label-test", tenant.id,
+          request_data: request_data
+        )
+
+      assert updated.labels["test-seq"] == "42"
     end
 
     test "returns error when no matching test found", %{tenant: tenant} do

@@ -2626,9 +2626,18 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     updates =
       if mock_id do
+        test_seq =
+          ReactiveProxy.Testing.AutoMockCreator.get_header_case_insensitive(
+            exchange.request_headers || %{},
+            "REACTIVE-PROXY-TEST-SEQ"
+          )
+
         request_headers =
           (created_test.request_headers || %{})
           |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
+          |> then(fn h ->
+            if test_seq, do: Map.put(h, "REACTIVE-PROXY-TEST-SEQ", test_seq), else: h
+          end)
 
         %{"conditions" => conditions, "request_headers" => request_headers}
       else
@@ -2677,12 +2686,32 @@ defmodule ReactiveProxyWeb.SearchLive do
       }
     }
 
-    if test_type == :mock && mock_id do
-      Map.put(base, "2", %{
+    base =
+      if test_type == :mock && mock_id do
+        Map.put(base, "2", %{
+          "type" => "header",
+          "field" => "REACTIVE-PROXY-TEST-ID",
+          "operator" => "equals",
+          "value" => mock_id
+        })
+      else
+        base
+      end
+
+    test_seq =
+      ReactiveProxy.Testing.AutoMockCreator.get_header_case_insensitive(
+        exchange.request_headers || %{},
+        "REACTIVE-PROXY-TEST-SEQ"
+      )
+
+    if test_seq do
+      next_index = Integer.to_string(map_size(base))
+
+      Map.put(base, next_index, %{
         "type" => "header",
-        "field" => "REACTIVE-PROXY-TEST-ID",
+        "field" => "REACTIVE-PROXY-TEST-SEQ",
         "operator" => "equals",
-        "value" => mock_id
+        "value" => test_seq
       })
     else
       base

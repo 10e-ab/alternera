@@ -5001,21 +5001,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp format_transport_error(reason), do: inspect(reason)
 
-  defp get_header_case_insensitive(nil, _name), do: nil
-
-  defp get_header_case_insensitive(headers, name) when is_map(headers) do
-    downcased = String.downcase(name)
-
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(to_string(k)) == downcased, do: to_string(v)
-    end)
-  end
-
-  defp get_header_case_insensitive(headers, name) when is_list(headers) do
-    downcased = String.downcase(name)
-
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(to_string(k)) == downcased, do: to_string(v)
-    end)
-  end
+  defdelegate get_header_case_insensitive(headers, name),
+    to: ReactiveProxy.Proxy.HeaderUtils
 end

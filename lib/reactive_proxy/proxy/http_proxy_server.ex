@@ -9217,20 +9217,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Adds spy test result headers to the response
   defp add_assertion_result_headers(%Response{} = response, assertion_result) do
-    # definition-id is the test resource UUID; test-id echoes request only if present
+    # test-id is the test definition UUID; definition-id kept as alias
     base_headers = %{
       "reactive-proxy-test-executed" => ["true"],
       "reactive-proxy-test-type" => ["spy"],
+      "reactive-proxy-test-id" => [to_string(assertion_result.test_id)],
       "reactive-proxy-test-definition-id" => [to_string(assertion_result.test_id)],
-      "reactive-proxy-assert-result" => [to_string(assertion_result.status)]
+      "reactive-proxy-test-result" => [to_string(assertion_result.status)]
     }
-
-    base_headers =
-      if assertion_result[:request_test_id] do
-        Map.put(base_headers, "reactive-proxy-test-id", [assertion_result.request_test_id])
-      else
-        base_headers
-      end
 
     # Add failure reasons if there are any
     headers_with_failures =
@@ -9266,23 +9260,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     %{response | headers: new_headers}
   end
 
-  defp get_header_case_insensitive(nil, _name), do: nil
-
-  defp get_header_case_insensitive(headers, name) when is_map(headers) do
-    downcased = String.downcase(name)
-
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(to_string(k)) == downcased, do: to_string(v)
-    end)
-  end
-
-  defp get_header_case_insensitive(headers, name) when is_list(headers) do
-    downcased = String.downcase(name)
-
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(to_string(k)) == downcased, do: to_string(v)
-    end)
-  end
+  defdelegate get_header_case_insensitive(headers, name),
+    to: ReactiveProxy.Proxy.HeaderUtils
 
   defp send_ssl_response_to_client(ssl_socket, %Response{} = response) do
     # Handle nil status (connection closed without response)

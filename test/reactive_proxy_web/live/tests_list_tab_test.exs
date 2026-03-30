@@ -315,6 +315,87 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
     end
   end
 
+  describe "toggle_enabled" do
+    test "toggling enabled updates only the target test", %{conn: conn, tenant: tenant} do
+      test_a = create_test_record(tenant, %{name: "Test A", enabled: true})
+      _test_b = create_test_record(tenant, %{name: "Test B", enabled: true})
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      html = render(view)
+      # Both tests should be present
+      assert html =~ "Test A"
+      assert html =~ "Test B"
+
+      # Disable test_a via toggle_enabled
+      view
+      |> element(~s(button[phx-click="toggle_enabled"][phx-value-test-id="#{test_a.id}"]))
+      |> render_click()
+
+      html = render(view)
+      # Test A should now show as disabled (aria-label changes)
+      assert html =~ "Enable test: Test A"
+      # Test B should still be enabled
+      assert html =~ "Disable test: Test B"
+    end
+
+    test "re-enabling a disabled test updates correctly", %{conn: conn, tenant: tenant} do
+      test_record = create_test_record(tenant, %{name: "Toggle Test", enabled: false})
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      html = render(view)
+      assert html =~ "Enable test: Toggle Test"
+
+      # Enable the test
+      view
+      |> element(~s(button[phx-click="toggle_enabled"][phx-value-test-id="#{test_record.id}"]))
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Disable test: Toggle Test"
+    end
+  end
+
+  describe "show_latest_execution modal" do
+    test "show_latest_execution opens the execution details modal when failure badge exists", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record =
+        create_test_record(tenant, %{
+          name: "Failing Test",
+          enabled: true
+        })
+
+      _execution =
+        create_test_execution(tenant, test_record, %{
+          execution_result: :failure,
+          failure_reason: "Status mismatch: expected 200, got 500"
+        })
+
+      # The last_execution_result aggregate is computed from executions,
+      # so the LiveView will load it when rendering the test list.
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      # The failure badge should render since last_execution_result aggregate returns :failure
+      assert has_element?(
+               view,
+               ~s(button[phx-click="show_latest_execution"][phx-value-test-id="#{test_record.id}"])
+             )
+
+      view
+      |> element(
+        ~s(button[phx-click="show_latest_execution"][phx-value-test-id="#{test_record.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Execution Details"
+      assert html =~ "failure"
+    end
+  end
+
   describe "test display" do
     test "test name and conditions are shown in expanded row", %{conn: conn, tenant: tenant} do
       test_record =
@@ -350,6 +431,541 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       html = render(view)
       assert html =~ "No executions yet"
+    end
+  end
+
+  describe "labels in expanded details" do
+    test "labels shown in expanded table row", %{conn: conn, tenant: tenant} do
+      test_record =
+        create_test_record(tenant, %{
+          labels: %{"api" => "users-sapi", "env" => "staging"}
+        })
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      html = render(view)
+      assert html =~ "Labels:"
+      assert html =~ "api: users-sapi"
+      assert html =~ "env: staging"
+    end
+
+    test "labels shown in expanded tree row", %{conn: conn, tenant: tenant} do
+      test_record =
+        create_test_record(tenant, %{
+          labels: %{"api" => "orders-sapi", "method" => "GET"}
+        })
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=labels&tests_group_by=api")
+
+      # Expand group
+      view
+      |> element(~s([phx-click="toggle_labels_node"][phx-value-path="0"]))
+      |> render_click()
+
+      # Expand test
+      view
+      |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Labels:"
+      assert html =~ "api: orders-sapi"
+      assert html =~ "method: GET"
+    end
+
+    test "labels not shown in table row (only in expanded details)", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      create_test_record(tenant, %{
+        labels: %{"api" => "hidden-label"}
+      })
+
+      {:ok, _view, html} = live(conn, "/tests?tests_view=table")
+
+      # The label value should not appear in the collapsed row
+      # (it was removed from the table column)
+      # Label filter buttons should not be in the table rows (removed from table view)
+      refute html =~ "phx-click=\"filter_by_label\""
+    end
+  end
+
+  describe "failed badge opens latest execution" do
+    test "failed badge in table view opens execution modal", %{conn: conn, tenant: tenant} do
+      test_record = create_test_record(tenant)
+
+      create_test_execution(tenant, test_record, %{
+        execution_result: :failure,
+        failure_reason: "Status mismatch"
+      })
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      # The failed badge should be a button
+      assert view
+             |> element(
+               ~s(button[phx-click="show_latest_execution"][phx-value-test-id="#{test_record.id}"])
+             )
+             |> has_element?()
+
+      # Click it
+      view
+      |> element(
+        ~s(button[phx-click="show_latest_execution"][phx-value-test-id="#{test_record.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Execution Details"
+      assert html =~ "failure"
+    end
+
+    test "failed badge in tree view opens execution modal", %{conn: conn, tenant: tenant} do
+      test_record =
+        create_test_record(tenant, %{
+          labels: %{"env" => "test"}
+        })
+
+      create_test_execution(tenant, test_record, %{
+        execution_result: :failure
+      })
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=labels&tests_group_by=env")
+
+      # Expand group
+      view
+      |> element(~s([phx-click="toggle_labels_node"][phx-value-path="0"]))
+      |> render_click()
+
+      # Click the failed badge
+      view
+      |> element(
+        ~s(button[phx-click="show_latest_execution"][phx-value-test-id="#{test_record.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Execution Details"
+    end
+  end
+
+  describe "execution modal via URL" do
+    test "execution_id URL param opens execution modal", %{conn: conn, tenant: tenant} do
+      test_record = create_test_record(tenant)
+
+      execution =
+        create_test_execution(tenant, test_record, %{
+          execution_result: :failure,
+          failure_reason: "Body mismatch"
+        })
+
+      {:ok, _view, html} = live(conn, "/tests?execution_id=#{execution.id}")
+
+      assert html =~ "Execution Details"
+      assert html =~ "failure"
+    end
+
+    test "closing execution modal with return_to navigates back", %{conn: conn, tenant: tenant} do
+      test_record = create_test_record(tenant)
+
+      execution =
+        create_test_execution(tenant, test_record, %{
+          execution_result: :success
+        })
+
+      {:ok, view, html} =
+        live(conn, "/tests?execution_id=#{execution.id}&return_to=%2Fmonitor")
+
+      assert html =~ "Execution Details"
+
+      # Close the modal - should navigate to /monitor
+      view
+      |> element(~s(button[phx-click="close_execution_details"]))
+      |> render_click()
+
+      assert_redirect(view, "/monitor")
+    end
+  end
+
+  describe "updates available indicator" do
+    test "shows count badge when updates available", %{conn: conn, tenant: tenant} do
+      {test_record, _candidate} = create_test_with_update_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      html = render(view)
+      assert html =~ "Updates Available:"
+    end
+  end
+
+  describe "get_ignored_header_names/1" do
+    alias ReactiveProxyWeb.Tests.TestsListTab
+
+    test "returns empty map when no ignored patterns", %{tenant: tenant} do
+      test_record = create_test_record(tenant)
+      result = TestsListTab.get_ignored_header_names(test_record)
+      assert result == %{}
+    end
+
+    test "returns test-level ignored headers with :test source", %{tenant: tenant} do
+      test_record =
+        create_test_record(tenant, %{
+          ignored_diff_patterns: %{
+            "headers" => %{
+              "ignored" => [%{"name" => "x-request-id"}, %{"name" => "date"}]
+            }
+          }
+        })
+
+      result = TestsListTab.get_ignored_header_names(test_record)
+      assert result["x-request-id"] == :test
+      assert result["date"] == :test
+      assert map_size(result) == 2
+    end
+
+    test "returns tenant-level ignored headers with :tenant source", %{tenant: tenant} do
+      # Add tenant-level ignore rule
+      ReactiveProxy.Accounts.Tenant.update(
+        tenant,
+        %{
+          ignored_diff_patterns: %{
+            "headers" => %{
+              "ignored" => [%{"name" => "connection"}]
+            }
+          }
+        },
+        authorize?: false
+      )
+
+      test_record = create_test_record(tenant)
+      result = TestsListTab.get_ignored_header_names(test_record)
+      assert result["connection"] == :tenant
+    end
+
+    test "returns :both when header ignored at both levels", %{tenant: tenant} do
+      ReactiveProxy.Accounts.Tenant.update(
+        tenant,
+        %{
+          ignored_diff_patterns: %{
+            "headers" => %{
+              "ignored" => [%{"name" => "x-request-id"}]
+            }
+          }
+        },
+        authorize?: false
+      )
+
+      test_record =
+        create_test_record(tenant, %{
+          ignored_diff_patterns: %{
+            "headers" => %{
+              "ignored" => [%{"name" => "x-request-id"}]
+            }
+          }
+        })
+
+      result = TestsListTab.get_ignored_header_names(test_record)
+      assert result["x-request-id"] == :both
+    end
+  end
+
+  defp create_test_with_update_candidate(tenant) do
+    test_record =
+      create_test_record(tenant, %{
+        update_available: true
+      })
+
+    # Create an update candidate with header diff
+    candidate =
+      ReactiveProxy.Testing.TestUpdateCandidate
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          test_id: test_record.id,
+          exchange_id: Uniq.UUID.uuid7(),
+          similarity_score: 0.95,
+          diff_summary: %{"headers" => "changed"},
+          response_diff: "",
+          headers_diff: %{
+            "x-request-id" => %{"change" => "changed", "old" => "abc", "new" => "def"},
+            "connection" => %{"change" => "added", "new" => "keep-alive"}
+          },
+          status_code_changed: false,
+          detected_at: DateTime.utc_now()
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {test_record, candidate}
+  end
+
+  describe "skip/unskip header in diff modal" do
+    test "skipping a header hides Ignore buttons and shows Include", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {test_record, candidate} = create_test_with_update_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      # Open diff modal
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+      # Before skip: Ignore and Skip buttons visible
+      assert html =~ "phx-click=\"ignore_single_header\""
+      assert html =~ "phx-click=\"skip_header\""
+
+      # Skip the connection header
+      view
+      |> element(~s(button[phx-click="skip_header"][phx-value-header-name="connection"]))
+      |> render_click()
+
+      html = render(view)
+      # After skip: Include button visible, Ignore buttons hidden for that header
+      assert html =~ "phx-click=\"unskip_header\""
+      # The skipped header row should be dimmed
+      assert html =~ "opacity-40"
+    end
+
+    test "unskipping a header restores Ignore and Skip buttons", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {test_record, candidate} = create_test_with_update_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      # Open diff modal
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      # Skip then unskip
+      view
+      |> element(~s(button[phx-click="skip_header"][phx-value-header-name="connection"]))
+      |> render_click()
+
+      view
+      |> element(~s(button[phx-click="unskip_header"][phx-value-header-name="connection"]))
+      |> render_click()
+
+      html = render(view)
+      # After unskip: Ignore and Skip buttons should be back
+      assert html =~ "phx-click=\"ignore_single_header\""
+      assert html =~ "phx-click=\"skip_header\""
+    end
+  end
+
+  describe "ignore/unignore header events" do
+    test "ignore_single_header adds header to test ignore list", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {test_record, candidate} = create_test_with_update_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      # Open diff modal
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "Review Changes"
+      assert html =~ "x-request-id"
+
+      # Click ignore on x-request-id
+      view
+      |> element(
+        ~s(button[phx-click="ignore_single_header"][phx-value-header-name="x-request-id"])
+      )
+      |> render_click()
+
+      html = render(view)
+      # Should now show as ignored with unignore button
+      assert html =~ "ignored (test)"
+      assert html =~ "Unignore Test"
+    end
+
+    test "unignore_header_for_test removes header from test ignore list", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record =
+        create_test_record(tenant, %{
+          update_available: true,
+          ignored_diff_patterns: %{
+            "headers" => %{
+              "ignored" => [%{"name" => "x-request-id"}]
+            }
+          }
+        })
+
+      candidate =
+        ReactiveProxy.Testing.TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{"headers" => "changed"},
+            response_diff: "",
+            headers_diff: %{
+              "x-request-id" => %{"change" => "changed", "old" => "abc", "new" => "def"}
+            },
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      # Open diff modal
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "ignored (test)"
+
+      # Click unignore
+      view
+      |> element(
+        ~s(button[phx-click="unignore_header_for_test"][phx-value-header-name="x-request-id"])
+      )
+      |> render_click()
+
+      html = render(view)
+      # Should no longer be ignored - should show the normal Ignore button
+      refute html =~ "ignored (test)"
+      assert html =~ "phx-click=\"ignore_single_header\""
+    end
+
+    test "ignore_header_for_tenant adds to tenant ignore list and updates UI", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {test_record, candidate} = create_test_with_update_candidate(tenant)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      # Open diff modal
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      # Click "Ignore All Tests" for connection header
+      view
+      |> element(
+        ~s(button[phx-click="ignore_header_for_tenant"][phx-value-header-name="connection"])
+      )
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "ignored (all tests)"
+      assert html =~ "Unignore All Tests"
+    end
+
+    test "unignore_header_for_tenant removes from tenant ignore list", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # Set up tenant-level ignore
+      ReactiveProxy.Accounts.Tenant.update(
+        tenant,
+        %{
+          ignored_diff_patterns: %{
+            "headers" => %{
+              "ignored" => [%{"name" => "x-request-id"}]
+            }
+          }
+        },
+        authorize?: false
+      )
+
+      test_record =
+        create_test_record(tenant, %{
+          update_available: true
+        })
+
+      candidate =
+        ReactiveProxy.Testing.TestUpdateCandidate
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: test_record.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.95,
+            diff_summary: %{"headers" => "changed"},
+            response_diff: "",
+            headers_diff: %{
+              "x-request-id" => %{"change" => "changed", "old" => "abc", "new" => "def"}
+            },
+            status_code_changed: false,
+            detected_at: DateTime.utc_now()
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+
+      # Open diff modal
+      view
+      |> element(
+        ~s(button[phx-click="view_diff"][phx-value-test-id="#{test_record.id}"][phx-value-candidate-id="#{candidate.id}"])
+      )
+      |> render_click()
+
+      html = render(view)
+      assert html =~ "ignored (all tests)"
+
+      # Click unignore for tenant
+      view
+      |> element(
+        ~s(button[phx-click="unignore_header_for_tenant"][phx-value-header-name="x-request-id"])
+      )
+      |> render_click()
+
+      html = render(view)
+      refute html =~ "ignored (all tests)"
+      assert html =~ "phx-click=\"ignore_single_header\""
     end
   end
 end

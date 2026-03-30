@@ -1649,7 +1649,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     test_execution =
       if is_nil(test_execution) && assigns.exchange_id && assigns.tenant_id do
         case ReactiveProxy.Testing.TestExecution
-             |> Ash.Query.for_read(:read, %{}, tenant: assigns.tenant_id)
              |> Ash.Query.filter(http_exchange_id: assigns.exchange_id)
              |> Ash.Query.limit(1)
              |> Ash.read_one(

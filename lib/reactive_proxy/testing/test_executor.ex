@@ -1061,25 +1061,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       |> Kernel.||(%{})
 
     # Add test metadata headers
-    # test-id echoes the request's REACTIVE-PROXY-TEST-ID; definition-id is the test resource UUID
+    # test-id is the test definition UUID; definition-id is kept as an alias
     metadata_headers = %{
       "Reactive-Proxy-Test-Executed" => "true",
+      "Reactive-Proxy-Test-Id" => to_string(test_response.metadata.test_id),
       "Reactive-Proxy-Test-Definition-Id" => to_string(test_response.metadata.test_id),
       "Reactive-Proxy-Test-Type" => to_string(test_response.metadata.test_type),
       "Reactive-Proxy-Test-Executed-At" => to_string(test_response.metadata.mocked_at)
     }
-
-    # Echo back the request's test-id only if present
-    metadata_headers =
-      if test_response.metadata[:request_test_id] do
-        Map.put(
-          metadata_headers,
-          "Reactive-Proxy-Test-Id",
-          test_response.metadata.request_test_id
-        )
-      else
-        metadata_headers
-      end
 
     # Add test name if present
     metadata_headers =
@@ -1159,10 +1148,6 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   defp get_request_header_case_insensitive(request, header_name) do
     headers = request[:headers] || %{}
-    downcased = String.downcase(header_name)
-
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(to_string(k)) == downcased, do: to_string(v)
-    end)
+    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(headers, header_name)
   end
 end

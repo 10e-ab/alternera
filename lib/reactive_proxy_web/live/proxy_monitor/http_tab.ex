@@ -2360,9 +2360,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     updates =
       if mock_id do
+        test_seq =
+          ReactiveProxy.Testing.AutoMockCreator.get_header_case_insensitive(
+            exchange.request_headers || %{},
+            "REACTIVE-PROXY-TEST-SEQ"
+          )
+
         request_headers =
           (created_test.request_headers || %{})
           |> Map.put("REACTIVE-PROXY-TEST-ID", mock_id)
+          |> then(fn h ->
+            if test_seq, do: Map.put(h, "REACTIVE-PROXY-TEST-SEQ", test_seq), else: h
+          end)
 
         %{"conditions" => conditions, "request_headers" => request_headers}
       else
