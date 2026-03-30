@@ -587,18 +587,39 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # Raw SQL update for sessions created via buffer
   defp update_session_connected_raw(session, headers) do
     now = DateTime.utc_now()
+    session_id_bin = Ecto.UUID.dump!(session.id)
 
-    case TrafficRepo.query(
-           """
-           UPDATE websocket_sessions
-           SET status = 'connected',
-               connected_at = $1,
-               headers = $2,
-               updated_at = $1
-           WHERE id = $3
-           """,
-           [now, headers, Ecto.UUID.dump!(session.id)]
-         ) do
+    case do_connected_update(session_id_bin, now, headers) do
+      {:ok, %{num_rows: 0}} ->
+        # The session row is not in the DB yet — it was created via the async
+        # buffer and the INSERT hasn't landed yet. Flush the buffer to guarantee
+        # the row exists, then retry the UPDATE once.
+        Logger.debug(
+          "[WebSocketRecorder] Session #{session.id} not yet in DB, flushing buffer and retrying"
+        )
+
+        WebSocketSessionBuffer.flush()
+
+        case do_connected_update(session_id_bin, now, headers) do
+          {:ok, %{num_rows: 0}} ->
+            Logger.error(
+              "[WebSocketRecorder] Session #{session.id} not in DB even after buffer flush"
+            )
+
+            {:error, :session_not_found}
+
+          {:ok, _} ->
+            updated_session =
+              Map.merge(session, %{status: "connected", connected_at: now, headers: headers})
+
+            broadcast_session_updated(updated_session)
+            {:ok, updated_session}
+
+          {:error, error} ->
+            Logger.error("Failed to update session connection (raw, retry): #{inspect(error)}")
+            {:error, error}
+        end
+
       {:ok, _} ->
         # Build updated session map for broadcast
         updated_session =
@@ -615,6 +636,20 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         Logger.error("Failed to update session connection (raw): #{inspect(error)}")
         {:error, error}
     end
+  end
+
+  defp do_connected_update(session_id_bin, now, headers) do
+    TrafficRepo.query(
+      """
+      UPDATE websocket_sessions
+      SET status = 'connected',
+          connected_at = $1,
+          headers = $2,
+          updated_at = $1
+      WHERE id = $3
+      """,
+      [now, headers, session_id_bin]
+    )
   end
 
   defp update_session_stats(session, stats) do
