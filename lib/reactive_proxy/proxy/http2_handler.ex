@@ -4852,7 +4852,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             tenant_id
           )
 
-        %{status: status, test_id: spy_test_info.test_id, assertion_results: assertion_results}
+        headers =
+          prepared_request[:headers] ||
+            (prepared_request[:request_data] && prepared_request[:request_data][:headers])
+
+        seq_value = get_header_case_insensitive(headers, "reactive-proxy-test-seq")
+        request_test_id = get_header_case_insensitive(headers, "reactive-proxy-test-id")
+
+        %{
+          status: status,
+          test_id: spy_test_info.test_id,
+          assertion_results: assertion_results,
+          test_seq: seq_value,
+          request_test_id: request_test_id
+        }
 
       {:error, error} ->
         Logger.error("[HTTP/2] Failed to load test for assertion evaluation: #{inspect(error)}")
@@ -4871,9 +4884,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     base_headers = %{
       "reactive-proxy-test-executed" => "true",
       "reactive-proxy-test-type" => "spy",
-      "reactive-proxy-test-id" => to_string(assertion_result.test_id),
-      "reactive-proxy-test-result" => to_string(assertion_result.status)
+      "reactive-proxy-test-definition-id" => to_string(assertion_result.test_id),
+      "reactive-proxy-assert-result" => to_string(assertion_result.status)
     }
+
+    base_headers =
+      if assertion_result[:request_test_id] do
+        Map.put(base_headers, "reactive-proxy-test-id", assertion_result.request_test_id)
+      else
+        base_headers
+      end
 
     # Add failure reasons if there are any
     headers_with_failures =
@@ -4895,8 +4915,16 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         base_headers
       end
 
+    # Add seq header if present in the original request
+    headers_with_seq =
+      if assertion_result[:test_seq] do
+        Map.put(headers_with_failures, "reactive-proxy-test-seq", assertion_result.test_seq)
+      else
+        headers_with_failures
+      end
+
     # Merge with existing response headers
-    new_headers = Map.merge(response.headers || %{}, headers_with_failures)
+    new_headers = Map.merge(response.headers || %{}, headers_with_seq)
     %{response | headers: new_headers}
   end
 
@@ -4972,4 +5000,22 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp format_transport_error(reason), do: inspect(reason)
+
+  defp get_header_case_insensitive(nil, _name), do: nil
+
+  defp get_header_case_insensitive(headers, name) when is_map(headers) do
+    downcased = String.downcase(name)
+
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(to_string(k)) == downcased, do: to_string(v)
+    end)
+  end
+
+  defp get_header_case_insensitive(headers, name) when is_list(headers) do
+    downcased = String.downcase(name)
+
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(to_string(k)) == downcased, do: to_string(v)
+    end)
+  end
 end

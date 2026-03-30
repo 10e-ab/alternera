@@ -204,68 +204,18 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               />
             </div>
 
-            <%!-- Method Filter --%>
+            <%!-- Exchange ID Filter --%>
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Method
+                Exchange ID
               </label>
-              <select
-                name="rules_filters[method]"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option
-                  value=""
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == ""}
-                >
-                  All
-                </option>
-                <option
-                  value="GET"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "GET"}
-                >
-                  GET
-                </option>
-                <option
-                  value="POST"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "POST"}
-                >
-                  POST
-                </option>
-                <option
-                  value="PUT"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "PUT"}
-                >
-                  PUT
-                </option>
-                <option
-                  value="PATCH"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "PATCH"}
-                >
-                  PATCH
-                </option>
-                <option
-                  value="DELETE"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "DELETE"
-                  }
-                >
-                  DELETE
-                </option>
-                <option
-                  value="HEAD"
-                  selected={Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "HEAD"}
-                >
-                  HEAD
-                </option>
-                <option
-                  value="OPTIONS"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("method", "") == "OPTIONS"
-                  }
-                >
-                  OPTIONS
-                </option>
-              </select>
+              <input
+                type="text"
+                name="rules_filters[exchange_id]"
+                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("exchange_id", "")}
+                placeholder="UUID..."
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+              />
             </div>
 
             <%!-- Status Filter --%>

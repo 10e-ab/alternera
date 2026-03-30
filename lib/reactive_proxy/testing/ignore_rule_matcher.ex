@@ -639,6 +639,8 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     Enum.uniq(paths)
   end
 
+  defp extract_changed_fields_from_diff(_), do: []
+
   defp trim_stack_to_indent(stack, max_stack, indent) do
     trimmed = Enum.drop_while(stack, fn {level, _} -> level >= indent end)
 
@@ -649,7 +651,7 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     end
   end
 
-  defp process_json_key(key, rest, true = _is_changed, _indent, paths, stack, max_stack) do
+  defp process_json_key(key, _rest, true = _is_changed, _indent, paths, stack, max_stack) do
     parent_path = stack |> Enum.reverse() |> Enum.map_join(".", fn {_, k} -> k end)
     full_path = if parent_path == "", do: key, else: "#{parent_path}.#{key}"
     {[full_path | paths], stack, max_stack}
@@ -666,8 +668,6 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
       {paths, stack, max_stack}
     end
   end
-
-  defp extract_changed_fields_from_diff(_), do: []
 
   defp count_indent(line) do
     byte_size(line) - byte_size(String.trim_leading(line))

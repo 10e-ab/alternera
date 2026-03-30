@@ -41,6 +41,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:diff_test, nil)
      |> assign(:ignore_test_result, nil)
      |> assign(:skipped_headers, MapSet.new())
+     |> assign(:ignored_header_names, [])
      |> assign(:sort_field, :priority)
      |> assign(:sort_direction, :asc)
      |> assign(:label_filters, %{})
@@ -51,6 +52,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:labels_view_tests, [])
      |> assign(:labels_expanded, MapSet.new())
      |> assign(:selected_execution, nil)
+     |> assign(:execution_return_to, nil)
      |> assign(:running_probes, MapSet.new())
      |> assign(:show_add_to_scenario_modal, false)
      |> assign(:add_to_scenario_test, nil)
@@ -129,16 +131,19 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp maybe_update_core_assigns(socket, %{tenant_id: tenant_id} = assigns) do
     current_user = assigns.current_user
 
+    url_params = assigns[:url_params] || %{}
+
     socket
     |> assign(:id, assigns[:id])
     |> assign(:tenant_id, tenant_id)
     |> assign(:current_user, current_user)
     |> assign(:timezone, assigns[:timezone] || "UTC")
     |> assign(:test_type, assigns[:test_type] || :mock)
-    |> assign(:url_params, assigns[:url_params] || %{})
+    |> assign(:url_params, url_params)
     |> assign(:scenarios_enabled, assigns[:scenarios_enabled] || false)
     |> assign_new(:is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
     |> maybe_refresh_after_editor_close(assigns)
+    |> maybe_open_execution_from_url(url_params)
   end
 
   defp maybe_update_core_assigns(socket, _), do: socket
@@ -160,6 +165,44 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  defp maybe_open_execution_from_url(
+         %{assigns: %{selected_execution: %{id: id}}} = socket,
+         %{"execution_id" => execution_id}
+       )
+       when id == execution_id,
+       do: socket
+
+  defp maybe_open_execution_from_url(socket, %{"execution_id" => execution_id} = params)
+       when is_binary(execution_id) and execution_id != "" do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    return_to = params["return_to"]
+    return_to = if return_to && return_to != "", do: return_to, else: nil
+
+    case Ash.get(ReactiveProxy.Testing.TestExecution, execution_id,
+           load: [:test_name, :test_type, :test],
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, execution} ->
+        execution = enrich_assertion_results(execution)
+
+        socket
+        |> assign(:selected_execution, execution)
+        |> assign(:execution_return_to, return_to)
+
+      {:error, error} ->
+        Logger.error(
+          "[TestsListTab] Failed to load execution from URL #{execution_id}: #{inspect(error)}"
+        )
+
+        socket
+    end
+  end
+
+  defp maybe_open_execution_from_url(socket, _params), do: socket
+
   defp find_test_id_for_path(tree, target_path) do
     Enum.find_value(tree, fn
       {:test, test, path} ->
@@ -180,6 +223,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         |> assign(:initialized, true)
         |> load_filters_from_url(assigns[:url_params] || %{})
         |> load_tests()
+        |> maybe_open_execution_from_url(assigns[:url_params] || %{})
 
       Map.has_key?(assigns, :test_type) and socket.assigns[:test_type] != assigns[:test_type] ->
         socket
@@ -565,6 +609,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
+  def handle_event("noop", _, socket), do: {:noreply, socket}
+
   def handle_event("toggle_tree_expand", %{"path" => path, "test-id" => test_id}, socket) do
     labels_expanded = socket.assigns.labels_expanded
     is_expanding = not MapSet.member?(labels_expanded, path)
@@ -817,6 +863,26 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
+  def handle_event("show_latest_execution", %{"test-id" => test_id}, socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    case ReactiveProxy.Testing.TestExecution
+         |> Ash.Query.filter(test_id: test_id)
+         |> Ash.Query.sort(inserted_at: :desc)
+         |> Ash.Query.limit(1)
+         |> Ash.Query.load([:test_name, :test_type, :test])
+         |> Ash.read_one(actor: current_user, tenant: tenant_id) do
+      {:ok, execution} when not is_nil(execution) ->
+        execution = enrich_assertion_results(execution)
+        {:noreply, assign(socket, :selected_execution, execution)}
+
+      _ ->
+        send(self(), {:tests_list_tab_notify, :error, "No executions found"})
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("show_execution_details", %{"execution-id" => execution_id}, socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
@@ -837,7 +903,17 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def handle_event("close_execution_details", _params, socket) do
-    {:noreply, assign(socket, :selected_execution, nil)}
+    case socket.assigns[:execution_return_to] do
+      nil ->
+        {:noreply, assign(socket, :selected_execution, nil)}
+
+      return_to ->
+        {:noreply,
+         socket
+         |> assign(:selected_execution, nil)
+         |> assign(:execution_return_to, nil)
+         |> push_navigate(to: return_to)}
+    end
   end
 
   def handle_event(
@@ -1010,6 +1086,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         |> assign(:diff_test, test)
         |> assign(:skipped_headers, MapSet.new())
         |> assign(:ignore_test_result, nil)
+        |> recompute_ignored_headers()
 
       {:noreply, socket}
     rescue
@@ -1320,6 +1397,101 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def handle_event(
+        "unignore_header_for_test",
+        %{"test-id" => test_id, "header-name" => header_name},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+      updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, "headers", header_name)
+
+      case Test.update(test, %{ignored_diff_patterns: updated_rules},
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, updated_test} ->
+          socket =
+            socket
+            |> assign(:diff_test, updated_test)
+            |> recompute_ignored_headers()
+
+          send(
+            self(),
+            {:tests_list_tab_notify, :success,
+             "Header '#{header_name}' is no longer ignored for this test"}
+          )
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to remove test header ignore rule: #{inspect(error)}")
+          send(self(), {:tests_list_tab_notify, :error, "Failed to remove ignore rule"})
+          {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in unignore_header_for_test: #{inspect(e)}")
+        send(self(), {:tests_list_tab_notify, :error, "An error occurred"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
+        "unignore_header_for_tenant",
+        %{"test-id" => _test_id, "header-name" => header_name},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    try do
+      if tenant_admin?(current_user, tenant_id) do
+        alias ReactiveProxy.Testing.IgnoreRuleMatcher
+
+        tenant = Ash.get!(ReactiveProxy.Accounts.Tenant, tenant_id, actor: current_user)
+        updated_rules = IgnoreRuleMatcher.remove_ignore_rule(tenant, "headers", header_name)
+
+        case ReactiveProxy.Accounts.Tenant.update(
+               tenant,
+               %{ignored_diff_patterns: updated_rules},
+               actor: current_user
+             ) do
+          {:ok, _} ->
+            send(
+              self(),
+              {:tests_list_tab_notify, :success,
+               "Header '#{header_name}' is no longer ignored for all tests"}
+            )
+
+            {:noreply, recompute_ignored_headers(socket)}
+
+          {:error, error} ->
+            Logger.error("Failed to remove tenant header ignore rule: #{inspect(error)}")
+            send(self(), {:tests_list_tab_notify, :error, "Failed to remove ignore rule"})
+            {:noreply, socket}
+        end
+      else
+        send(
+          self(),
+          {:tests_list_tab_notify, :error, "Only tenant admins can modify tenant-level rules"}
+        )
+
+        {:noreply, socket}
+      end
+    rescue
+      e ->
+        Logger.error("Exception in unignore_header_for_tenant: #{inspect(e)}")
+        send(self(), {:tests_list_tab_notify, :error, "An error occurred"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event(
         "ignore_single_header",
         %{"test-id" => test_id, "header-name" => header_name},
         socket
@@ -1340,7 +1512,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              tenant: tenant_id
            ) do
         {:ok, updated_test} ->
-          socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+          socket =
+            socket
+            |> assign(:diff_test, updated_test)
+            |> assign(:ignore_test_result, nil)
+            |> recompute_ignored_headers()
 
           send(
             self(),
@@ -1394,7 +1570,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                "Header '#{header_name}' will be ignored for all tests in this tenant"}
             )
 
-            {:noreply, socket}
+            {:noreply, recompute_ignored_headers(socket)}
 
           {:error, error} ->
             Logger.error("Failed to add tenant-level header ignore rule: #{inspect(error)}")
@@ -2024,10 +2200,34 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp force_restream_test(socket, test_id) do
-    # In labels mode, rebuild the tree to reflect changes
+    # In labels mode, update the test in-place in the tree to avoid index shifts
     socket =
       if socket.assigns.view_mode == :labels do
-        socket |> load_labels_view_tests() |> build_labels_tree()
+        tenant_id = socket.assigns.tenant_id
+        current_user = socket.assigns.current_user
+
+        case Ash.get(Test, test_id,
+               actor: current_user,
+               tenant: tenant_id,
+               load: [:match_count, :last_execution_result]
+             ) do
+          {:ok, updated_test} ->
+            # Update the test in labels_view_tests
+            updated_tests =
+              Enum.map(socket.assigns[:labels_view_tests] || [], fn t ->
+                if t.id == test_id, do: updated_test, else: t
+              end)
+
+            update_fn = fn t -> if t.id == test_id, do: updated_test, else: t end
+            tree = update_tree_test(socket.assigns[:labels_tree] || [], update_fn)
+
+            socket
+            |> assign(:labels_view_tests, updated_tests)
+            |> assign(:labels_tree, tree)
+
+          _ ->
+            socket |> load_labels_view_tests() |> build_labels_tree()
+        end
       else
         socket
       end
@@ -2825,19 +3025,23 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                       </span>
                     <% end %>
                     <%= if test.enabled and test.last_execution_result in [:error, :failure] do %>
-                      <span
+                      <button
+                        type="button"
+                        phx-click="show_latest_execution"
+                        phx-target={@myself}
+                        phx-value-test-id={test.id}
                         class={[
-                          "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full",
+                          "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
                           test.last_execution_result == :error &&
                             "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
                           test.last_execution_result == :failure &&
                             "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
                         ]}
-                        title={"Last execution: #{test.last_execution_result}"}
+                        title="View latest execution details"
                       >
                         <.icon name="hero-x-circle" class="w-3 h-3 mr-0.5" />
                         {if test.last_execution_result == :error, do: "Error", else: "Failed"}
-                      </span>
+                      </button>
                     <% end %>
                     <span
                       :if={test.match_count && test.match_count > 0}
@@ -2854,7 +3058,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   </div>
                 </div>
               </div>
-              <div class="flex items-center gap-2 opacity-0 group-hover/test:opacity-100 transition-opacity">
+              <div class="flex items-center gap-2" phx-click="noop" phx-target={@myself}>
                 <button
                   phx-click="toggle_enabled"
                   phx-target={@myself}
@@ -2921,110 +3125,121 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def tree_test_details(assigns) do
     ~H"""
-    <%!-- Actions Menu --%>
-    <div class="flex justify-end mb-4">
-      <div
-        class="relative actions-dropdown"
-        phx-click-away={JS.hide(to: "#tree_actions_menu_#{@test.id}")}
-      >
-        <button
-          type="button"
-          phx-click={JS.toggle(to: "#tree_actions_menu_#{@test.id}")}
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
-        >
-          <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
-          <span class="ml-1">Actions</span>
-        </button>
-
+    <%!-- Details Content --%>
+    <div class="space-y-4">
+      <%!-- Test ID + Actions --%>
+      <div class="flex items-start justify-between">
+        <.details_field
+          label="ID"
+          value={@test.id}
+          id={"copy-tree-test-id-#{@test.id}"}
+          copy
+          monospace
+        />
         <div
-          id={"tree_actions_menu_#{@test.id}"}
-          class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+          class="relative actions-dropdown flex-shrink-0"
+          phx-click-away={JS.hide(to: "#tree_actions_menu_#{@test.id}")}
         >
-          <div class="py-1">
-            <button
-              type="button"
-              phx-click="toggle_enabled"
-              phx-target={@myself}
-              phx-value-test-id={@test.id}
-              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-            >
-              <.icon
-                name={if @test.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
-                class={[
-                  "w-4 h-4 mr-2",
-                  @test.enabled && "text-yellow-600 dark:text-yellow-400",
-                  !@test.enabled && "text-green-600 dark:text-green-400"
-                ]}
-              />
-              <span>{if @test.enabled, do: "Disable", else: "Enable"}</span>
-            </button>
-            <button
-              type="button"
-              phx-click="edit_test"
-              phx-target={@myself}
-              phx-value-test-id={@test.id}
-              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-            >
-              <.icon name="hero-pencil" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
-              <span>Edit</span>
-            </button>
-            <button
-              type="button"
-              phx-click="delete_test"
-              phx-target={@myself}
-              phx-value-test-id={@test.id}
-              data-confirm="Are you sure you want to delete this test?"
-              class="w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-            >
-              <.icon name="hero-trash" class="w-4 h-4 mr-2" />
-              <span>Delete</span>
-            </button>
-            <%= if @scenarios_enabled do %>
-              <button
-                type="button"
-                phx-click="show_add_to_scenario"
-                phx-target={@myself}
-                phx-value-test-id={@test.id}
-                class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-              >
-                <.icon
-                  name="hero-plus-circle"
-                  class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
-                />
-                <span>Add to Scenario</span>
-              </button>
-            <% end %>
+          <button
+            type="button"
+            phx-click={JS.toggle(to: "#tree_actions_menu_#{@test.id}")}
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+          >
+            <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+            <span class="ml-1">Actions</span>
+          </button>
 
-            <%= if @test.type == :mock do %>
+          <div
+            id={"tree_actions_menu_#{@test.id}"}
+            class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+          >
+            <div class="py-1">
               <button
                 type="button"
-                phx-click="check_staleness"
+                phx-click="toggle_enabled"
                 phx-target={@myself}
                 phx-value-test-id={@test.id}
                 class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
               >
                 <.icon
-                  name="hero-arrow-path"
-                  class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+                  name={if @test.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
+                  class={[
+                    "w-4 h-4 mr-2",
+                    @test.enabled && "text-yellow-600 dark:text-yellow-400",
+                    !@test.enabled && "text-green-600 dark:text-green-400"
+                  ]}
                 />
-                <span>Check Staleness</span>
+                <span>{if @test.enabled, do: "Disable", else: "Enable"}</span>
               </button>
-            <% end %>
+              <button
+                type="button"
+                phx-click="edit_test"
+                phx-target={@myself}
+                phx-value-test-id={@test.id}
+                class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+              >
+                <.icon name="hero-pencil" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                phx-click="delete_test"
+                phx-target={@myself}
+                phx-value-test-id={@test.id}
+                data-confirm="Are you sure you want to delete this test?"
+                class="w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+              >
+                <.icon name="hero-trash" class="w-4 h-4 mr-2" />
+                <span>Delete</span>
+              </button>
+              <%= if @scenarios_enabled do %>
+                <button
+                  type="button"
+                  phx-click="show_add_to_scenario"
+                  phx-target={@myself}
+                  phx-value-test-id={@test.id}
+                  class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                >
+                  <.icon
+                    name="hero-plus-circle"
+                    class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400"
+                  />
+                  <span>Add to Scenario</span>
+                </button>
+              <% end %>
+
+              <%= if @test.type == :mock do %>
+                <button
+                  type="button"
+                  phx-click="check_staleness"
+                  phx-target={@myself}
+                  phx-value-test-id={@test.id}
+                  class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                >
+                  <.icon
+                    name="hero-arrow-path"
+                    class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+                  />
+                  <span>Check Staleness</span>
+                </button>
+              <% end %>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <%!-- Details Content --%>
-    <div class="space-y-4">
-      <%!-- Test ID --%>
-      <.details_field
-        label="ID"
-        value={@test.id}
-        id={"copy-tree-test-id-#{@test.id}"}
-        copy
-        monospace
-      />
+      <%!-- Labels --%>
+      <div :if={@test.labels && map_size(@test.labels) > 0}>
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Labels:</span>
+        <div class="flex flex-wrap gap-1 mt-1">
+          <span
+            :for={{key, value} <- Enum.sort(@test.labels)}
+            class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
+          >
+            {key}: {value}
+          </span>
+        </div>
+      </div>
 
       <%!-- Conditions --%>
       <.details_kv_list
@@ -3048,9 +3263,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         <% pending = dedup_pending_candidates(@test.update_candidates) %>
         <%= if length(pending) > 0 do %>
           <div>
-            <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Updates Available:
+              </span>
+              <span class="px-1.5 py-0.5 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200">
+                {length(pending)}
               </span>
             </div>
             <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 space-y-2">
@@ -3262,10 +3480,50 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def get_ignored_header_names(test) do
-    patterns = test.ignored_diff_patterns || %{}
-    headers = patterns["headers"] || %{}
-    ignored = headers["ignored"] || []
-    Enum.map(ignored, fn rule -> rule["name"] end)
+    # Test-level ignored headers
+    test_patterns = test.ignored_diff_patterns || %{}
+    test_headers = test_patterns["headers"] || %{}
+    test_ignored = test_headers["ignored"] || []
+    test_set = MapSet.new(Enum.map(test_ignored, fn rule -> rule["name"] end))
+
+    # Tenant-level ignored headers
+    tenant_set =
+      case Ash.get(ReactiveProxy.Accounts.Tenant, test.tenant_id,
+             actor: ReactiveProxy.SystemActor.new()
+           ) do
+        {:ok, tenant} ->
+          tenant_patterns = tenant.ignored_diff_patterns || %{}
+          tenant_headers = tenant_patterns["headers"] || %{}
+          tenant_ignored = tenant_headers["ignored"] || []
+          MapSet.new(Enum.map(tenant_ignored, fn rule -> rule["name"] end))
+
+        _ ->
+          MapSet.new()
+      end
+
+    all_names = MapSet.union(test_set, tenant_set)
+
+    Map.new(all_names, fn name ->
+      in_test = MapSet.member?(test_set, name)
+      in_tenant = MapSet.member?(tenant_set, name)
+
+      source =
+        cond do
+          in_test and in_tenant -> :both
+          in_test -> :test
+          true -> :tenant
+        end
+
+      {name, source}
+    end)
+  end
+
+  defp recompute_ignored_headers(socket) do
+    if socket.assigns.diff_test do
+      assign(socket, :ignored_header_names, get_ignored_header_names(socket.assigns.diff_test))
+    else
+      socket
+    end
   end
 
   # Helper functions for "Add to Scenario" feature

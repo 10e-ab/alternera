@@ -3749,10 +3749,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 tenant_id
               )
 
+            headers =
+              prepared_request[:headers] ||
+                (prepared_request[:request_data] && prepared_request[:request_data][:headers]) ||
+                request_data_with_rules[:headers]
+
+            seq_value = get_header_case_insensitive(headers, "reactive-proxy-test-seq")
+            request_test_id = get_header_case_insensitive(headers, "reactive-proxy-test-id")
+
             %{
               status: status,
               test_id: spy_test_info.test_id,
-              assertion_results: assertion_results
+              assertion_results: assertion_results,
+              test_seq: seq_value,
+              request_test_id: request_test_id
             }
 
           {:error, error} ->
@@ -4821,7 +4831,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             tenant_id
           )
 
-        %{status: status, test_id: spy_test_info.test_id, assertion_results: assertion_results}
+        headers =
+          prepared_request[:headers] ||
+            (prepared_request[:request_data] && prepared_request[:request_data][:headers])
+
+        seq_value = get_header_case_insensitive(headers, "reactive-proxy-test-seq")
+        request_test_id = get_header_case_insensitive(headers, "reactive-proxy-test-id")
+
+        %{
+          status: status,
+          test_id: spy_test_info.test_id,
+          assertion_results: assertion_results,
+          test_seq: seq_value,
+          request_test_id: request_test_id
+        }
 
       {:error, error} ->
         Logger.error("[HTTP] Failed to load test for assertion evaluation: #{inspect(error)}")
@@ -6706,7 +6729,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     Enum.reject(headers, fn {key, _value} ->
       lower = String.downcase(key)
-      lower in headers_to_filter or String.starts_with?(lower, "reactive-proxy-test-")
+      lower in headers_to_filter
     end)
   end
 
@@ -9194,12 +9217,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Adds spy test result headers to the response
   defp add_assertion_result_headers(%Response{} = response, assertion_result) do
+    # definition-id is the test resource UUID; test-id echoes request only if present
     base_headers = %{
       "reactive-proxy-test-executed" => ["true"],
       "reactive-proxy-test-type" => ["spy"],
-      "reactive-proxy-test-id" => [to_string(assertion_result.test_id)],
-      "reactive-proxy-test-result" => [to_string(assertion_result.status)]
+      "reactive-proxy-test-definition-id" => [to_string(assertion_result.test_id)],
+      "reactive-proxy-assert-result" => [to_string(assertion_result.status)]
     }
+
+    base_headers =
+      if assertion_result[:request_test_id] do
+        Map.put(base_headers, "reactive-proxy-test-id", [assertion_result.request_test_id])
+      else
+        base_headers
+      end
 
     # Add failure reasons if there are any
     headers_with_failures =
@@ -9223,8 +9254,34 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         base_headers
       end
 
-    new_headers = Map.merge(response.headers, headers_with_failures)
+    # Add seq header if present in the original request
+    headers_with_seq =
+      if assertion_result[:test_seq] do
+        Map.put(headers_with_failures, "reactive-proxy-test-seq", [assertion_result.test_seq])
+      else
+        headers_with_failures
+      end
+
+    new_headers = Map.merge(response.headers, headers_with_seq)
     %{response | headers: new_headers}
+  end
+
+  defp get_header_case_insensitive(nil, _name), do: nil
+
+  defp get_header_case_insensitive(headers, name) when is_map(headers) do
+    downcased = String.downcase(name)
+
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(to_string(k)) == downcased, do: to_string(v)
+    end)
+  end
+
+  defp get_header_case_insensitive(headers, name) when is_list(headers) do
+    downcased = String.downcase(name)
+
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(to_string(k)) == downcased, do: to_string(v)
+    end)
   end
 
   defp send_ssl_response_to_client(ssl_socket, %Response{} = response) do

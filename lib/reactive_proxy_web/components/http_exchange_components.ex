@@ -7,6 +7,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   use Gettext, backend: ReactiveProxyWeb.Gettext
   use ReactiveProxyWeb, :verified_routes
 
+  require Ash.Query
+
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   # Import all Mishka components including icon and badge
@@ -386,6 +388,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           rule_mode={Map.get(exchange, :rule_evaluation_mode)}
           rule_time={Map.get(exchange, :rule_evaluation_time_us)}
           rule_version={Map.get(exchange, :compiled_rules_version)}
+          exchange_id={Map.get(exchange, :id)}
         />
       </:col>
       <:col :let={exchange} label="Test" class="hidden xl:flex w-24">
@@ -393,6 +396,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           test_executed={Map.get(exchange, :test_executed, false)}
           test_id={Map.get(exchange, :executed_test_id)}
           test_execution_id={Map.get(exchange, :test_execution_id)}
+          exchange_id={Map.get(exchange, :id)}
           tenant_id={@tenant_id}
           test_assertion_failed={Map.get(exchange, :test_assertion_failed, false)}
           show_details={Map.get(assigns, :show_test_details, true)}
@@ -565,6 +569,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             test_executed={Map.get(@full_exchange, :test_executed, false)}
             test_id={Map.get(@full_exchange, :executed_test_id)}
             test_execution_id={Map.get(@full_exchange, :test_execution_id)}
+            exchange_id={Map.get(@full_exchange, :id)}
             tenant_id={@tenant_id}
             return_to={@return_to}
           />
@@ -1368,25 +1373,28 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :rule_mode, :atom, default: nil
   attr :rule_time, :integer, default: nil
   attr :rule_version, :integer, default: nil
+  attr :exchange_id, :string, default: nil
 
   def rules_applied_badge(assigns) do
     ~H"""
     <%= if @rules_applied do %>
       <div class="flex items-center gap-1 text-xs">
-        <span
+        <.link
+          navigate={"/monitor?monitor_tab=applied_rules&rules_exchange_id=#{@exchange_id}"}
           class={[
-            "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-medium",
+            "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-medium transition-colors",
             @rule_mode == :compiled &&
-              "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+              "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800",
             @rule_mode == :interpreted &&
-              "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-            @rule_mode == nil && "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
+              "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 hover:bg-blue-200 dark:hover:bg-blue-800",
+            @rule_mode == nil &&
+              "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-800"
           ]}
           title={rule_mode_title(@rule_mode, @rule_version)}
         >
           <.icon name="hero-cog-8-tooth" class="w-3 h-3" />
           <span :if={@rule_time}>{format_evaluation_time(@rule_time)}</span>
-        </span>
+        </.link>
       </div>
     <% end %>
     """
@@ -1417,6 +1425,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :test_executed, :boolean, required: true
   attr :test_id, :string, default: nil
   attr :test_execution_id, :string, default: nil
+  attr :exchange_id, :string, default: nil
   attr :tenant_id, :string, default: nil
   attr :test_assertion_failed, :boolean, default: false
   attr :show_details, :boolean, default: true
@@ -1475,6 +1484,26 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             nil
           end
 
+        # Fallback: look up execution by exchange_id if test_execution_id was nil
+        test_execution =
+          if is_nil(test_execution) && assigns[:exchange_id] do
+            exchange_id = assigns.exchange_id
+
+            case ReactiveProxy.Testing.TestExecution
+                 |> Ash.Query.filter(http_exchange_id: exchange_id)
+                 |> Ash.Query.limit(1)
+                 |> Ash.read_one(
+                   actor: ReactiveProxy.SystemActor.new(),
+                   tenant: assigns.tenant_id,
+                   domain: ReactiveProxy.Testing
+                 ) do
+              {:ok, execution} -> execution
+              _ -> nil
+            end
+          else
+            test_execution
+          end
+
         {test, test_execution}
       else
         # Search view - no loading
@@ -1487,11 +1516,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <%= if @test_executed && @test_id && is_binary(@test_id) do %>
       <%= if @test do %>
         <%!-- Live view with full details --%>
-        <%= if @test.type == :spy && @test_execution do %>
-          <%!-- Assertion test with result --%>
+        <% execution_link =
+          if @test_execution,
+            do:
+              "/tests?execution_id=#{@test_execution.id}" <>
+                if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: ""),
+            else: build_edit_link("/tests/#{@test_id}/edit", @return_to) %>
+        <%= if @test_execution && @test_execution.execution_result do %>
+          <%!-- Test with execution result --%>
           <div class="flex flex-col gap-0.5 text-xs">
             <.link
-              navigate={build_edit_link("/tests/#{@test_id}/edit", @return_to)}
+              navigate={execution_link}
               class={[
                 "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
                 case @test_execution.execution_result do
@@ -1505,7 +1540,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200 hover:bg-yellow-200 dark:hover:bg-yellow-800"
                 end
               ]}
-              title={"Assert #{@test_execution.execution_result} - View details"}
+              title={"#{String.capitalize(to_string(@test.type))} #{@test_execution.execution_result} - View execution details"}
             >
               <.icon
                 name={
@@ -1516,51 +1551,34 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   end
                 }
                 class="w-3 h-3 mr-1"
-              /> Assert
+              />
+              {String.capitalize(to_string(@test.type))}
             </.link>
-            <%= if @test_execution.execution_result == :failure do %>
-              <div class="text-red-600 dark:text-red-400 pl-1 leading-tight">
-                Asserts Failed
-              </div>
-            <% else %>
-              <%= if @test_execution.execution_duration_ms do %>
-                <div class="text-gray-500 dark:text-gray-400 pl-1">
-                  {@test_execution.execution_duration_ms}ms
-                </div>
-              <% end %>
-            <% end %>
           </div>
         <% else %>
-          <%!-- Mock test (check if request assertions failed) --%>
-          <%= if @test.type == :mock && @test_assertion_failed do %>
+          <%!-- Test with assertion failure but no execution loaded --%>
+          <%= if @test_assertion_failed do %>
             <div class="flex flex-col gap-0.5 text-xs">
               <.link
-                navigate={build_edit_link("/tests/#{@test_id}/edit", @return_to)}
+                navigate={execution_link}
                 class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 hover:bg-red-200 dark:hover:bg-red-800 transition-colors"
-                title="Mock request assertions failed - View details"
+                title={"#{String.capitalize(to_string(@test.type))} assertions failed - View details"}
               >
-                <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Mocked
+                <.icon name="hero-x-circle" class="w-3 h-3 mr-1" />
+                {String.capitalize(to_string(@test.type))}
               </.link>
-              <div class="text-red-600 dark:text-red-400 pl-1 leading-tight">
-                Asserts Failed
-              </div>
             </div>
           <% else %>
-            <%!-- Mock test normal or assertion without execution --%>
+            <%!-- Test normal --%>
             <div class="flex flex-col gap-0.5 text-xs">
               <.link
-                navigate={build_edit_link("/tests/#{@test_id}/edit", @return_to)}
+                navigate={execution_link}
                 class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
                 title={"View #{@test.type} test details"}
               >
                 <.icon name="hero-beaker" class="w-3 h-3 mr-1" />
                 {String.capitalize(to_string(@test.type))}
               </.link>
-              <%= if @test_execution && @test_execution.execution_duration_ms do %>
-                <div class="text-gray-500 dark:text-gray-400 pl-1">
-                  {@test_execution.execution_duration_ms}ms
-                </div>
-              <% end %>
             </div>
           <% end %>
         <% end %>
@@ -1592,6 +1610,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :test_executed, :boolean, required: true
   attr :test_id, :string, default: nil
   attr :test_execution_id, :string, default: nil
+  attr :exchange_id, :string, default: nil
   attr :tenant_id, :string, default: nil
   attr :return_to, :string, default: nil
 
@@ -1612,6 +1631,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       end
 
     # Load test execution to get assertion results (for both mock and assert types)
+    # Try by execution ID first, then fall back to looking up by exchange ID (for spies)
     test_execution =
       if assigns.test_execution_id && assigns.tenant_id do
         case Ash.get(ReactiveProxy.Testing.TestExecution, assigns.test_execution_id,
@@ -1626,24 +1646,36 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         nil
       end
 
+    test_execution =
+      if is_nil(test_execution) && assigns.exchange_id && assigns.tenant_id do
+        case ReactiveProxy.Testing.TestExecution
+             |> Ash.Query.for_read(:read, %{}, tenant: assigns.tenant_id)
+             |> Ash.Query.filter(http_exchange_id: assigns.exchange_id)
+             |> Ash.Query.limit(1)
+             |> Ash.read_one(
+               actor: ReactiveProxy.SystemActor.new(),
+               tenant: assigns.tenant_id,
+               domain: ReactiveProxy.Testing
+             ) do
+          {:ok, execution} -> execution
+          _ -> nil
+        end
+      else
+        test_execution
+      end
+
     assigns = assigns |> assign(:test, test) |> assign(:test_execution, test_execution)
 
     ~H"""
     <%= if @test_executed && @test do %>
       <div class="border-t border-gray-200 dark:border-gray-700 pt-3 mt-3">
-        <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center mb-2">
           <span class="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center">
             <.icon name="hero-beaker" class="w-4 h-4 mr-1 text-purple-600 dark:text-purple-400" />
             Test Executed
           </span>
-          <.link
-            navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
-            class="text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
-          >
-            Edit →
-          </.link>
         </div>
-        <div class="bg-purple-50 dark:bg-purple-900/20 rounded-lg p-3 space-y-2">
+        <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
           <div>
             <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Name:</span>
             <p class="text-sm text-gray-800 dark:text-gray-200 mt-0.5">{@test.name}</p>
@@ -1675,7 +1707,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 <span class={[
                   "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
                   case @test_execution.execution_result do
-                    :success -> "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                    :success -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
                     :failure -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
                     :error -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
                     _ -> "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
@@ -1715,7 +1747,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     <div class={[
                       "p-2 rounded border text-xs",
                       if(result["passed"],
-                        do: "bg-green-50 border-green-200 dark:bg-green-900/20 dark:border-green-800",
+                        do: "bg-blue-50 border-blue-200 dark:bg-blue-900/20 dark:border-blue-800",
                         else: "bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800"
                       )
                     ]}>
@@ -1729,7 +1761,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                               class={[
                                 "w-3 h-3",
                                 if(result["passed"],
-                                  do: "text-green-600 dark:text-green-400",
+                                  do: "text-blue-600 dark:text-blue-400",
                                   else: "text-red-600 dark:text-red-400"
                                 )
                               ]}
@@ -1751,27 +1783,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                             </div>
                           <% end %>
                           <%= if result["expected"] || result["actual"] do %>
-                            <div class="ml-4 mt-1 grid grid-cols-2 gap-2">
-                              <%= if result["expected"] do %>
-                                <div>
-                                  <span class="text-gray-500 dark:text-gray-500 font-medium">
-                                    Expected:
-                                  </span>
-                                  <code class="block mt-0.5 text-gray-700 dark:text-gray-300 font-mono bg-white dark:bg-gray-800 p-1 rounded">
-                                    {inspect(result["expected"])}
-                                  </code>
-                                </div>
-                              <% end %>
-                              <%= if result["actual"] do %>
-                                <div>
-                                  <span class="text-gray-500 dark:text-gray-500 font-medium">
-                                    Actual:
-                                  </span>
-                                  <code class="block mt-0.5 text-gray-700 dark:text-gray-300 font-mono bg-white dark:bg-gray-800 p-1 rounded">
-                                    {inspect(result["actual"])}
-                                  </code>
-                                </div>
-                              <% end %>
+                            <div class="ml-4 mt-1">
+                              <div class="max-h-64 overflow-auto bg-gray-900 rounded">
+                                <pre class="p-3 text-xs font-mono overflow-x-auto whitespace-pre"><code><%= for {type, line} <- build_assertion_diff(result["expected"], result["actual"]) do %><span class={assertion_diff_class(type)}>{line}
+    </span><% end %></code></pre>
+                              </div>
                             </div>
                           <% end %>
                         </div>
@@ -1799,13 +1815,45 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 phx-hook="CopyContent"
                 id={"copy-test-id-expanded-#{@test.id}"}
                 data-copy-text={@test.id}
-                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-purple-800 rounded transition-colors duration-150"
+                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                 title="Copy test ID to clipboard"
               >
                 <.icon name="hero-clipboard-document" class="w-3 h-3" />
               </button>
+              <.link
+                navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
+                class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+              >
+                <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
+              </.link>
             </div>
           </div>
+          <%= if @test_execution do %>
+            <div>
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Execution ID:</span>
+              <div class="mt-0.5 flex items-center gap-2">
+                <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">
+                  {@test_execution.id}
+                </code>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-execution-id-expanded-#{@test_execution.id}"}
+                  data-copy-text={@test_execution.id}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy execution ID to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-3 h-3" />
+                </button>
+                <.link
+                  navigate={"/tests?execution_id=#{@test_execution.id}" <> if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: "")}
+                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+                >
+                  <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
+                </.link>
+              </div>
+            </div>
+          <% end %>
         </div>
       </div>
     <% end %>
@@ -1884,4 +1932,47 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp build_edit_link(base_path, _), do: base_path
+
+  defp format_assertion_value(value) when is_map(value) do
+    case Jason.encode(value, pretty: true) do
+      {:ok, json} -> json
+      _ -> inspect(value, pretty: true)
+    end
+  end
+
+  defp format_assertion_value(value) when is_binary(value) do
+    # Try to parse as JSON and pretty-print
+    case Jason.decode(value) do
+      {:ok, decoded} ->
+        case Jason.encode(decoded, pretty: true) do
+          {:ok, json} -> json
+          _ -> value
+        end
+
+      _ ->
+        value
+    end
+  end
+
+  defp format_assertion_value(value), do: inspect(value, pretty: true)
+
+  defp build_assertion_diff(expected, actual) do
+    expected_str = format_assertion_value(expected)
+    actual_str = format_assertion_value(actual)
+
+    expected_lines = String.split(expected_str, "\n")
+    actual_lines = String.split(actual_str, "\n")
+
+    diff = List.myers_difference(expected_lines, actual_lines)
+
+    Enum.flat_map(diff, fn
+      {:eq, lines} -> Enum.map(lines, &{:unchanged, "  #{&1}"})
+      {:del, lines} -> Enum.map(lines, &{:removed, "- #{&1}"})
+      {:ins, lines} -> Enum.map(lines, &{:added, "+ #{&1}"})
+    end)
+  end
+
+  defp assertion_diff_class(:added), do: "text-blue-400 bg-blue-900/20"
+  defp assertion_diff_class(:removed), do: "text-red-400 bg-red-900/20"
+  defp assertion_diff_class(_), do: "text-gray-400"
 end

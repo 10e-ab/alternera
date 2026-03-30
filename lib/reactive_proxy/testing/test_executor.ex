@@ -276,12 +276,18 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # Always return mock response, but include assertion failure metadata
     case execute_mock_response(test) do
       {:ok, response} ->
+        # Extract request headers for response correlation
+        seq_value = get_request_header_case_insensitive(request, "reactive-proxy-test-seq")
+        request_test_id = get_request_header_case_insensitive(request, "reactive-proxy-test-id")
+
         # Add metadata about assertion results and execution
         updated_metadata =
           response.metadata
           |> Map.put(:assertion_failed, assertion_failed)
           |> Map.put(:assertion_results, assertion_results)
           |> Map.put(:test_execution_id, test_execution_id)
+          |> Map.put(:test_seq, seq_value)
+          |> Map.put(:request_test_id, request_test_id)
 
         updated_response = Map.put(response, :metadata, updated_metadata)
 
@@ -1055,17 +1061,47 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       |> Kernel.||(%{})
 
     # Add test metadata headers
+    # test-id echoes the request's REACTIVE-PROXY-TEST-ID; definition-id is the test resource UUID
     metadata_headers = %{
       "Reactive-Proxy-Test-Executed" => "true",
-      "Reactive-Proxy-Test-Id" => to_string(test_response.metadata.test_id),
+      "Reactive-Proxy-Test-Definition-Id" => to_string(test_response.metadata.test_id),
       "Reactive-Proxy-Test-Type" => to_string(test_response.metadata.test_type),
       "Reactive-Proxy-Test-Executed-At" => to_string(test_response.metadata.mocked_at)
     }
+
+    # Echo back the request's test-id only if present
+    metadata_headers =
+      if test_response.metadata[:request_test_id] do
+        Map.put(
+          metadata_headers,
+          "Reactive-Proxy-Test-Id",
+          test_response.metadata.request_test_id
+        )
+      else
+        metadata_headers
+      end
 
     # Add test name if present
     metadata_headers =
       if test_response.metadata.test_name do
         Map.put(metadata_headers, "Reactive-Proxy-Test-Name", test_response.metadata.test_name)
+      else
+        metadata_headers
+      end
+
+    # Add seq header if present in original request
+    metadata_headers =
+      if test_response.metadata[:test_seq] do
+        Map.put(metadata_headers, "Reactive-Proxy-Test-Seq", test_response.metadata.test_seq)
+      else
+        metadata_headers
+      end
+
+    # Add assertion result only for mocks that have assertions (test_execution_id is set)
+    metadata_headers =
+      if test_response.metadata[:test_execution_id] do
+        result = if test_response.metadata.assertion_failed, do: "failure", else: "success"
+        Map.put(metadata_headers, "Reactive-Proxy-Assert-Result", result)
       else
         metadata_headers
       end
@@ -1120,4 +1156,13 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   end
 
   defp normalize_headers_from_db(_), do: %{}
+
+  defp get_request_header_case_insensitive(request, header_name) do
+    headers = request[:headers] || %{}
+    downcased = String.downcase(header_name)
+
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(to_string(k)) == downcased, do: to_string(v)
+    end)
+  end
 end

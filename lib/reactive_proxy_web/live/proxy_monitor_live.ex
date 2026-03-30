@@ -182,7 +182,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     rules_filters = %{
       "rule_name" => Map.get(params, "rules_rule_name", Map.get(params, "rule_name", "")),
       "host" => Map.get(params, "rules_host", ""),
-      "method" => Map.get(params, "rules_method", ""),
+      "exchange_id" => Map.get(params, "rules_exchange_id", ""),
       "status" => Map.get(params, "rules_status", "all"),
       "path" => Map.get(params, "rules_path", "")
     }
@@ -1571,7 +1571,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket.assigns.url_params
       |> Map.put("rules_rule_name", rules_filters["rule_name"])
       |> Map.put("rules_host", rules_filters["host"])
-      |> Map.put("rules_method", rules_filters["method"])
+      |> Map.put("rules_exchange_id", rules_filters["exchange_id"])
       |> Map.put("rules_status", rules_filters["status"])
       |> Map.put("rules_path", rules_filters["path"])
 

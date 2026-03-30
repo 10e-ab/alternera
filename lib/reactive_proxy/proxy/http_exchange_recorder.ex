@@ -882,6 +882,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
       test_execution_id: get_test_execution_id(prepared_request),
+      test_assertion_failed: get_test_assertion_failed(prepared_request),
       # Connection tracking (captured eagerly in broadcast_request)
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
       # Performance tracking (computed per-request at call site)
@@ -945,6 +946,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
       test_execution_id: get_test_execution_id(prepared_request),
+      test_assertion_failed: get_test_assertion_failed(prepared_request),
       # Connection tracking (captured eagerly in broadcast_request)
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
       # Performance tracking (computed per-request at call site)
@@ -1235,6 +1237,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     case Map.get(prepared_request, :spy_test_info) do
       %{test_execution_id: test_execution_id} -> test_execution_id
       _ -> nil
+    end
+  end
+
+  defp get_test_assertion_failed(prepared_request) do
+    case Map.get(prepared_request, :spy_test_info) do
+      %{assertion_status: :failure} -> true
+      %{assertion_status: _} -> false
+      _ -> false
     end
   end
 

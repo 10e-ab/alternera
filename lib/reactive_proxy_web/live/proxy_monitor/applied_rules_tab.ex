@@ -284,7 +284,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
        %{
          "rules_rule_name" => "",
          "rules_host" => "",
-         "rules_method" => "",
+         "rules_exchange_id" => "",
          "rules_status" => "",
          "rules_path" => ""
        }}
@@ -303,7 +303,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     %{
       "rule_name" => "",
       "host" => "",
-      "method" => "",
+      "exchange_id" => "",
       "status" => "all",
       "path" => ""
     }
@@ -322,7 +322,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     %{
       "rules_rule_name" => filters["rule_name"],
       "rules_host" => filters["host"],
-      "rules_method" => filters["method"],
+      "rules_exchange_id" => filters["exchange_id"],
       "rules_status" => filters["status"],
       "rules_path" => filters["path"]
     }
@@ -612,7 +612,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     query
     |> apply_rule_name_filter(filters["rule_name"])
     |> apply_host_filter(filters["host"])
-    |> apply_method_filter(filters["method"])
+    |> apply_exchange_id_filter(filters["exchange_id"])
     |> apply_status_filter(filters["status"])
     |> apply_path_filter(filters["path"])
   end
@@ -652,11 +652,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     QueryBuilder.apply_or_ilike_filter(query, QueryBuilder.parse_or_terms(host), :original_url)
   end
 
-  defp apply_method_filter(query, nil), do: query
-  defp apply_method_filter(query, ""), do: query
+  defp apply_exchange_id_filter(query, nil), do: query
+  defp apply_exchange_id_filter(query, ""), do: query
 
-  defp apply_method_filter(query, method) do
-    Ash.Query.filter(query, method == ^method)
+  defp apply_exchange_id_filter(query, exchange_id) do
+    Ash.Query.filter(query, exchange_id == ^exchange_id)
   end
 
   defp apply_status_filter(query, nil), do: query

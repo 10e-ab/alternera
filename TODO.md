@@ -5,7 +5,9 @@
 - [x] Make API and MCP support "complete" All features that is present in the UI should be accessible via API
 - [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
 - [ ] Make variables a pro feature
-
+- [ ] When creating/update mocks/spies using http header, add support for setting the delay based on real response time
+- [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
+- [ ] Change `execution_duration_ms` to microseconds for consistency with other timing fields (response_time_us, proxy_overhead_us, etc.)
 ## UI/Frontend
 - [ ] Add Tree view (organize by labels) to Rules page, same as Tests
 - [ ] Manually test body transformers
@@ -16,6 +18,7 @@
 ### High Priority
 
 ### Search & Monitoring
+- [ ] Sort on timestamp in /search only works once (clicking the column header again does not toggle sort direction)
 
 ### Components & Code Quality
 - [ ] Clean up README 

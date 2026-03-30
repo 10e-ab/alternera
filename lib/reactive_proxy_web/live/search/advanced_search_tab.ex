@@ -33,8 +33,20 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
       |> assign(:current_saved_search, assigns.current_saved_search)
       |> assign(:query_modified, assigns.query_modified)
       |> assign(:saved_searches, assigns.saved_searches)
-      |> assign(:show_save_dialog, assigns.show_save_dialog)
-      |> assign(:show_load_dialog, assigns.show_load_dialog)
+      |> assign(
+        :show_save_dialog,
+        if(socket.assigns[:initialized],
+          do: socket.assigns.show_save_dialog,
+          else: assigns.show_save_dialog
+        )
+      )
+      |> assign(
+        :show_load_dialog,
+        if(socket.assigns[:initialized],
+          do: socket.assigns.show_load_dialog,
+          else: assigns.show_load_dialog
+        )
+      )
       |> assign(:save_form, assigns.save_form)
       |> assign(:current_user, assigns.current_user)
       |> assign(:current_tenant_id, assigns.current_tenant_id)
@@ -427,7 +439,13 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
                 socket.assigns.current_saved_search
               end
 
-            {:noreply, assign(socket, :current_saved_search, current_saved_search)}
+            saved_searches =
+              Enum.reject(socket.assigns.saved_searches, &(&1.id == id))
+
+            {:noreply,
+             socket
+             |> assign(:current_saved_search, current_saved_search)
+             |> assign(:saved_searches, saved_searches)}
 
           {:error, error} ->
             Logger.error("Failed to delete search: #{inspect(error)}")
