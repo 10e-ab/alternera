@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
   alias ReactiveProxy.TrafficRepo
 
   import Ecto.Query
-  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
+  import ReactiveProxy.TestHelpers, only: [assert_eventually: 1, assert_eventually: 2]
 
   setup do
     # Use the shared tenant pre-created in test_helper.exs (partitions already exist).
@@ -284,13 +284,16 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
             tenant_id: tenant.id
           })
 
-        assert_eventually(fn -> assert get_inbound(id) end)
+        assert_eventually(fn -> assert get_inbound(id) end, timeout: 500)
         ConnectionRecorder.record_inbound_close(id, reason)
 
-        assert_eventually(fn ->
-          conn = get_inbound(id)
-          assert conn.close_reason == to_string(reason), "Expected close_reason #{reason}"
-        end)
+        assert_eventually(
+          fn ->
+            conn = get_inbound(id)
+            assert conn.close_reason == to_string(reason), "Expected close_reason #{reason}"
+          end,
+          timeout: 500
+        )
       end
     end
   end
@@ -443,13 +446,16 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorderTest do
             tenant_id: tenant.id
           })
 
-        assert_eventually(fn -> assert get_outbound(id) end)
+        assert_eventually(fn -> assert get_outbound(id) end, timeout: 500)
         ConnectionRecorder.record_outbound_close(id, reason)
 
-        assert_eventually(fn ->
-          conn = get_outbound(id)
-          assert conn.close_reason == to_string(reason), "Expected close_reason #{reason}"
-        end)
+        assert_eventually(
+          fn ->
+            conn = get_outbound(id)
+            assert conn.close_reason == to_string(reason), "Expected close_reason #{reason}"
+          end,
+          timeout: 500
+        )
       end
     end
   end
