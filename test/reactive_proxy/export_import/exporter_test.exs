@@ -1,0 +1,218 @@
+defmodule ReactiveProxy.ExportImport.ExporterTest do
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.ExportImport.Exporter
+  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Testing.Test, as: TestResource
+
+  setup do
+    tenant = create_tenant()
+    user = create_user(%{current_tenant_id: tenant.id})
+    %{tenant: tenant, user: user}
+  end
+
+  describe "export_test/1" do
+    test "exports a mock test with correct structure", %{tenant: tenant, user: user} do
+      {:ok, test} = create_test_resource(tenant, user)
+      result = Exporter.export_test(test)
+
+      assert result["format_version"] == 1
+      assert result["resource_type"] == "test"
+      assert result["name"] == test.name
+      assert result["type"] == "mock"
+      assert result["priority"] == 100
+      assert result["enabled"] == true
+    end
+
+    test "exports response fields", %{tenant: tenant, user: user} do
+      {:ok, test} =
+        create_test_resource(tenant, user, %{
+          status_code: 200,
+          response_text_body: ~s({"ok": true}),
+          response_content_type: "application/json",
+          response_headers: %{"x-custom" => "value"}
+        })
+
+      result = Exporter.export_test(test)
+      response = result["response"]
+
+      assert response["status_code"] == 200
+      assert response["body"] == ~s({"ok": true})
+      assert response["content_type"] == "application/json"
+      assert response["headers"] == %{"x-custom" => "value"}
+    end
+
+    test "exports conditions and assertions", %{tenant: tenant, user: user} do
+      {:ok, test} =
+        create_test_resource(tenant, user, %{
+          conditions: %{"method" => "POST", "url_pattern" => "/api/login"},
+          assertions: %{"status_code" => 200}
+        })
+
+      result = Exporter.export_test(test)
+      assert result["conditions"] == %{"method" => "POST", "url_pattern" => "/api/login"}
+      assert result["assertions"] == %{"status_code" => 200}
+    end
+
+    test "exports labels", %{tenant: tenant, user: user} do
+      {:ok, test} =
+        create_test_resource(tenant, user, %{
+          labels: %{"area" => "auth", "team" => "backend"}
+        })
+
+      result = Exporter.export_test(test)
+      assert result["labels"] == %{"area" => "auth", "team" => "backend"}
+    end
+
+    test "exported YAML is parseable", %{tenant: tenant, user: user} do
+      {:ok, test} = create_test_resource(tenant, user)
+      yaml = test |> Exporter.export_test() |> Exporter.to_yaml()
+
+      assert {:ok, parsed} = YamlElixir.read_from_string(yaml)
+      assert parsed["format_version"] == 1
+      assert parsed["resource_type"] == "test"
+    end
+  end
+
+  describe "export_rule/1" do
+    test "exports a rule with correct structure", %{tenant: tenant, user: user} do
+      {:ok, rule} = create_rule_resource(tenant, user)
+      result = Exporter.export_rule(rule)
+
+      assert result["format_version"] == 1
+      assert result["resource_type"] == "routing_rule"
+      assert result["name"] == rule.name
+      assert result["host_pattern"] == "example\\.com"
+      assert result["priority"] == 100
+      assert result["enabled"] == true
+    end
+
+    test "exports conditions and transformations", %{tenant: tenant, user: user} do
+      conditions = [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
+      transforms = [%{"type" => "header_add", "name" => "X-Proxied", "value" => "true"}]
+
+      {:ok, rule} =
+        create_rule_resource(tenant, user, %{
+          conditions: conditions,
+          request_transformations: transforms
+        })
+
+      result = Exporter.export_rule(rule)
+      assert result["conditions"] == conditions
+      assert result["request_transformations"] == transforms
+    end
+
+    test "exported rule YAML is parseable", %{tenant: tenant, user: user} do
+      {:ok, rule} = create_rule_resource(tenant, user)
+      yaml = rule |> Exporter.export_rule() |> Exporter.to_yaml()
+
+      assert {:ok, parsed} = YamlElixir.read_from_string(yaml)
+      assert parsed["format_version"] == 1
+      assert parsed["resource_type"] == "routing_rule"
+    end
+  end
+
+  describe "export_settings/1" do
+    test "exports tenant settings grouped by category", %{tenant: tenant} do
+      result = Exporter.export_settings(tenant)
+
+      assert result["format_version"] == 1
+      assert result["resource_type"] == "tenant_settings"
+      assert is_map(result["recording"])
+      assert is_map(result["protocol"])
+      assert is_map(result["ssl"])
+      assert is_map(result["rate_limits"])
+      assert is_map(result["pool"])
+      assert is_map(result["masking"])
+      assert is_map(result["retention"])
+      assert is_map(result["storage"])
+      assert is_map(result["connection_quota"])
+    end
+
+    test "recording section has correct fields", %{tenant: tenant} do
+      result = Exporter.export_settings(tenant)
+      recording = result["recording"]
+
+      assert Map.has_key?(recording, "recording_mode")
+      assert Map.has_key?(recording, "recorded_hosts")
+      assert Map.has_key?(recording, "ignored_hosts")
+    end
+
+    test "exported settings YAML is parseable", %{tenant: tenant} do
+      yaml = tenant |> Exporter.export_settings() |> Exporter.to_yaml()
+
+      assert {:ok, parsed} = YamlElixir.read_from_string(yaml)
+      assert parsed["format_version"] == 1
+      assert parsed["resource_type"] == "tenant_settings"
+    end
+  end
+
+  describe "extract_body/2" do
+    test "returns nil for nil body" do
+      assert {nil, %{}} = Exporter.extract_body(nil, :text)
+    end
+
+    test "returns nil for empty body" do
+      assert {nil, %{}} = Exporter.extract_body("", :text)
+    end
+
+    test "inlines small text bodies" do
+      body = "small body"
+      assert {^body, %{}} = Exporter.extract_body(body, :text)
+    end
+
+    test "returns body_ref for large text bodies" do
+      body = String.duplicate("x", 65 * 1024)
+      {result, bodies} = Exporter.extract_body(body, :text)
+
+      assert %{"body_ref" => "sha256:" <> hash} = result
+      assert Map.has_key?(bodies, hash)
+      assert bodies[hash] == body
+    end
+
+    test "always returns body_ref for binary bodies" do
+      body = <<0, 1, 2, 3, 4, 5>>
+      {result, bodies} = Exporter.extract_body(body, :binary)
+
+      assert %{"body_ref" => "sha256:" <> hash} = result
+      assert bodies[hash] == body
+    end
+  end
+
+  # Helpers
+
+  defp create_test_resource(tenant, user, attrs \\ %{}) do
+    defaults = %{
+      tenant_id: tenant.id,
+      name: "Test #{System.unique_integer([:positive])}",
+      type: :mock,
+      status_code: 200
+    }
+
+    TestResource
+    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
+      tenant: tenant.id,
+      actor: user
+    )
+    |> Ash.create(tenant: tenant.id)
+  end
+
+  defp create_rule_resource(tenant, user, attrs \\ %{}) do
+    defaults = %{
+      tenant_id: tenant.id,
+      name: "Rule #{System.unique_integer([:positive])}",
+      host_pattern: "example\\.com",
+      priority: 100,
+      enabled: true
+    }
+
+    RoutingRule
+    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
+      tenant: tenant.id,
+      actor: user
+    )
+    |> Ash.create(tenant: tenant.id)
+  end
+end

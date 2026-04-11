@@ -36,6 +36,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       |> assign(:form_error, nil)
       |> assign(:transformation_types, transformation_types())
       |> assign(:condition_types, condition_types())
+      |> assign_new(:show_history, fn -> false end)
 
     {:ok, socket}
   end
@@ -499,6 +500,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     {:noreply, assign(socket, form: to_form(changeset), rule: updated_rule)}
   end
 
+  def handle_event("toggle_history", _params, socket) do
+    {:noreply, assign(socket, :show_history, !socket.assigns.show_history)}
+  end
+
   defp extract_operator_key_value(params) do
     case Enum.find(params, fn {k, _v} -> String.starts_with?(k, "operator_") end) do
       {field_name, val} ->
@@ -755,9 +760,26 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   def render(assigns) do
     ~H"""
     <div class="mt-3">
-      <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">
-        {if @rule.id, do: "Edit Routing Rule", else: "Create New Routing Rule"}
-      </h3>
+      <div class="flex items-center gap-3 mb-4">
+        <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+          {if @rule.id, do: "Edit Routing Rule", else: "Create New Routing Rule"}
+        </h3>
+        <%= if @rule.id do %>
+          <button
+            type="button"
+            phx-click="toggle_history"
+            phx-target={@myself}
+            class={[
+              "inline-flex items-center px-2 py-1 text-xs font-medium rounded-md transition-colors",
+              @show_history && "bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300",
+              !@show_history &&
+                "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600"
+            ]}
+          >
+            <span class="hero-clock w-3.5 h-3.5 mr-1" /> History
+          </button>
+        <% end %>
+      </div>
 
       <%= if @form_error do %>
         <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
@@ -2164,6 +2186,21 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           </button>
         </div>
       </form>
+
+      <%!-- Version History Panel --%>
+      <%= if @show_history && Map.get(@rule, :id) do %>
+        <div class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
+          <.live_component
+            module={ReactiveProxyWeb.Components.VersionHistory}
+            id={"rule-history-#{Map.get(@rule, :id)}"}
+            version_module={ReactiveProxy.RoutingRules.RoutingRule.Version}
+            resource_id={Map.get(@rule, :id)}
+            tenant_id={@tenant_id}
+            resource_label="Rule"
+            current_user={@current_user}
+          />
+        </div>
+      <% end %>
     </div>
     """
   end

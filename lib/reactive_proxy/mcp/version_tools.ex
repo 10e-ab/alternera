@@ -1,0 +1,347 @@
+defmodule ReactiveProxy.Mcp.VersionTools do
+  @moduledoc """
+  MCP tools for version history, export, and import operations.
+  """
+
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  alias ReactiveProxy.ExportImport.{Archive, Exporter, Importer, VersionCompare}
+  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Testing.Test
+  require Ash.Query
+  require Logger
+
+  actions do
+    action :list_test_versions, :map do
+      description "List version history for a specific test."
+
+      argument :test_id, :uuid do
+        allow_nil? false
+        description "UUID of the test"
+      end
+
+      argument :limit, :integer do
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        list_versions(
+          ReactiveProxy.Testing.Test.Version,
+          input.arguments.test_id,
+          context.tenant,
+          input.arguments.limit
+        )
+      end
+    end
+
+    action :list_rule_versions, :map do
+      description "List version history for a specific routing rule."
+
+      argument :rule_id, :uuid do
+        allow_nil? false
+        description "UUID of the routing rule"
+      end
+
+      argument :limit, :integer do
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        list_versions(
+          ReactiveProxy.RoutingRules.RoutingRule.Version,
+          input.arguments.rule_id,
+          context.tenant,
+          input.arguments.limit
+        )
+      end
+    end
+
+    action :list_settings_versions, :map do
+      description "List version history for the current tenant's settings."
+
+      argument :limit, :integer do
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        list_versions(
+          ReactiveProxy.Accounts.Tenant.Version,
+          tenant_id,
+          nil,
+          input.arguments.limit
+        )
+      end
+    end
+
+    action :compare_versions, :map do
+      description "Compare two version records and return their diff."
+
+      argument :version_a_id, :uuid do
+        allow_nil? false
+        description "UUID of the first version (older)"
+      end
+
+      argument :version_b_id, :uuid do
+        allow_nil? false
+        description "UUID of the second version (newer)"
+      end
+
+      argument :resource_type, :string do
+        allow_nil? false
+        description "Resource type: 'test', 'rule', or 'settings'"
+      end
+
+      run fn input, context ->
+        version_module =
+          case input.arguments.resource_type do
+            "test" -> ReactiveProxy.Testing.Test.Version
+            "rule" -> ReactiveProxy.RoutingRules.RoutingRule.Version
+            "settings" -> ReactiveProxy.Accounts.Tenant.Version
+            _ -> nil
+          end
+
+        if version_module do
+          compare_versions(
+            version_module,
+            input.arguments.version_a_id,
+            input.arguments.version_b_id,
+            context.tenant
+          )
+        else
+          {:error, "Invalid resource_type. Use 'test', 'rule', or 'settings'."}
+        end
+      end
+    end
+
+    action :export_test, :map do
+      description "Export a single test as YAML."
+
+      argument :test_id, :uuid do
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        case Ash.get(Test, input.arguments.test_id,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
+          {:ok, test} ->
+            yaml = test |> Exporter.export_test() |> Exporter.to_yaml()
+            {:ok, %{yaml: yaml, name: test.name}}
+
+          {:error, error} ->
+            Logger.error("MCP export_test failed: #{inspect(error)}")
+            {:error, "Test not found"}
+        end
+      end
+    end
+
+    action :export_rule, :map do
+      description "Export a single routing rule as YAML."
+
+      argument :rule_id, :uuid do
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        case Ash.get(RoutingRule, input.arguments.rule_id,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
+          {:ok, rule} ->
+            yaml = rule |> Exporter.export_rule() |> Exporter.to_yaml()
+            {:ok, %{yaml: yaml, name: rule.name}}
+
+          {:error, error} ->
+            Logger.error("MCP export_rule failed: #{inspect(error)}")
+            {:error, "Rule not found"}
+        end
+      end
+    end
+
+    action :export_settings, :map do
+      description "Export the current tenant's settings as YAML."
+
+      run fn _input, context ->
+        tenant_id = context.tenant
+
+        case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false) do
+          {:ok, tenant} ->
+            yaml = tenant |> Exporter.export_settings() |> Exporter.to_yaml()
+            {:ok, %{yaml: yaml}}
+
+          {:error, error} ->
+            Logger.error("MCP export_settings failed: #{inspect(error)}")
+            {:error, "Tenant not found"}
+        end
+      end
+    end
+
+    action :export_all, :map do
+      description "Export all tests, rules, and settings as a ZIP archive. Returns base64-encoded content."
+
+      run fn _input, context ->
+        tenant_id = context.tenant
+
+        with {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false),
+             {:ok, tests} <- Ash.read(Test, authorize?: false, tenant: tenant_id),
+             {:ok, rules} <- Ash.read(RoutingRule, authorize?: false, tenant: tenant_id) do
+          case Archive.create_archive(tests, rules, tenant) do
+            {:ok, zip_binary} ->
+              {:ok,
+               %{data: Base.encode64(zip_binary), tests: length(tests), rules: length(rules)}}
+
+            {:error, reason} ->
+              {:error, "Export failed: #{reason}"}
+          end
+        else
+          {:error, error} ->
+            Logger.error("MCP export_all failed: #{inspect(error)}")
+            {:error, "Failed to load data for export"}
+        end
+      end
+    end
+
+    action :import_validate, :map do
+      description "Validate an import and return a preview of changes."
+
+      argument :data, :string do
+        allow_nil? false
+        description "Base64-encoded YAML or ZIP content to import"
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        case Base.decode64(input.arguments.data) do
+          {:ok, data} ->
+            Importer.validate(data, tenant_id)
+
+          :error ->
+            {:error, "Invalid base64-encoded data"}
+        end
+      end
+    end
+
+    action :import_apply, :map do
+      description "Apply an import with the specified mode."
+
+      argument :data, :string do
+        allow_nil? false
+        description "Base64-encoded YAML or ZIP content to import"
+      end
+
+      argument :mode, :string do
+        allow_nil? false
+        description "Import mode: 'create_only', 'update_existing', or 'overwrite_all'"
+        default "create_only"
+      end
+
+      run fn input, context ->
+        tenant_id = context.tenant
+
+        mode =
+          case input.arguments.mode do
+            "create_only" -> :create_only
+            "update_existing" -> :update_existing
+            "overwrite_all" -> :overwrite_all
+            _ -> :create_only
+          end
+
+        actor = Map.get(context, :actor)
+
+        case Base.decode64(input.arguments.data) do
+          {:ok, data} ->
+            Importer.apply_import(data, tenant_id, mode, actor: actor)
+
+          :error ->
+            {:error, "Invalid base64-encoded data"}
+        end
+      end
+    end
+  end
+
+  policies do
+    policy always() do
+      authorize_if always()
+    end
+  end
+
+  # Helpers
+
+  defp list_versions(version_module, source_id, tenant_id, limit) do
+    query =
+      version_module
+      |> Ash.Query.filter(version_source_id == ^source_id)
+      |> Ash.Query.sort(version_inserted_at: :desc)
+      |> Ash.Query.limit(limit)
+
+    read_opts =
+      if tenant_id,
+        do: [authorize?: false, tenant: tenant_id],
+        else: [authorize?: false]
+
+    case Ash.read(query, read_opts) do
+      {:ok, versions} ->
+        formatted =
+          Enum.map(versions, fn v ->
+            %{
+              id: v.id,
+              action_type: v.version_action_type,
+              action_name: v.version_action_name,
+              changes: v.changes,
+              user_id: v.user_id,
+              timestamp: v.version_inserted_at
+            }
+          end)
+
+        {:ok, %{versions: formatted, count: length(formatted)}}
+
+      {:error, error} ->
+        Logger.error("Failed to list versions: #{inspect(error)}")
+        {:error, "Failed to list versions"}
+    end
+  end
+
+  defp compare_versions(version_module, id_a, id_b, tenant_id) do
+    read_opts =
+      if tenant_id,
+        do: [authorize?: false, tenant: tenant_id],
+        else: [authorize?: false]
+
+    with {:ok, version_a} <- Ash.get(version_module, id_a, read_opts),
+         {:ok, version_b} <- Ash.get(version_module, id_b, read_opts),
+         :ok <- validate_same_source(version_a, version_b) do
+      diff = VersionCompare.compare(version_a, version_b)
+
+      {:ok,
+       %{
+         version_a: %{id: version_a.id, timestamp: version_a.version_inserted_at},
+         version_b: %{id: version_b.id, timestamp: version_b.version_inserted_at},
+         changed: diff.changed,
+         unchanged: diff.unchanged
+       }}
+    else
+      {:error, error} ->
+        Logger.error("MCP compare_versions failed: #{inspect(error)}")
+        {:error, "Version not found"}
+    end
+  end
+
+  defp validate_same_source(version_a, version_b) do
+    if version_a.version_source_id == version_b.version_source_id do
+      :ok
+    else
+      {:error, "Cannot compare versions from different resources"}
+    end
+  end
+end

@@ -12,10 +12,14 @@ defmodule ReactiveProxy.RoutingRules do
 
   use Ash.Domain,
     validate_config_inclusion?: false,
-    extensions: [AshAdmin.Domain, AshJsonApi.Domain]
+    extensions: [AshAdmin.Domain, AshJsonApi.Domain, AshPaperTrail.Domain]
 
   admin do
     show? true
+  end
+
+  paper_trail do
+    include_versions?(true)
   end
 
   resources do

@@ -9,23 +9,41 @@
     <%!-- Page title with column headers on same line --%>
     <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4">
       <div class="w-full xl:flex-1 xl:min-w-[300px]">
-        <h2 class="text-lg font-bold text-gray-900 dark:text-white">
+        <div class="flex items-center gap-3">
+          <h2 class="text-lg font-bold text-gray-900 dark:text-white">
+            <%= if Map.get(@test, :id) do %>
+              {case to_string(Map.get(@test, :type)) do
+                "probe" -> "Edit Probe"
+                "spy" -> "Edit Spy"
+                "assert" -> "Edit Assert"
+                _ -> "Edit Mock"
+              end}
+            <% else %>
+              {case to_string(Map.get(@test, :type)) do
+                "probe" -> "Create New Probe"
+                "spy" -> "Create New Spy"
+                "assert" -> "Create New Assert"
+                _ -> "Create New Mock"
+              end}
+            <% end %>
+          </h2>
           <%= if Map.get(@test, :id) do %>
-            {case to_string(Map.get(@test, :type)) do
-              "probe" -> "Edit Probe"
-              "spy" -> "Edit Spy"
-              "assert" -> "Edit Assert"
-              _ -> "Edit Mock"
-            end}
-          <% else %>
-            {case to_string(Map.get(@test, :type)) do
-              "probe" -> "Create New Probe"
-              "spy" -> "Create New Spy"
-              "assert" -> "Create New Assert"
-              _ -> "Create New Mock"
-            end}
+            <button
+              type="button"
+              phx-click="toggle_history"
+              phx-target={@myself}
+              class={[
+                "inline-flex items-center px-2 py-1 text-xs font-medium rounded-md transition-colors",
+                @show_history &&
+                  "bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300",
+                !@show_history &&
+                  "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-400 dark:hover:bg-gray-600"
+              ]}
+            >
+              <span class="hero-clock w-3.5 h-3.5 mr-1" /> History
+            </button>
           <% end %>
-        </h2>
+        </div>
       </div>
       <div class="hidden xl:block xl:flex-1 xl:min-w-[300px]">
         <div class="flex items-center justify-between">
@@ -1165,4 +1183,19 @@
       </button>
     </div>
   </form>
+
+  <%!-- Version History Panel --%>
+  <%= if @show_history && Map.get(@test, :id) do %>
+    <div class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
+      <.live_component
+        module={ReactiveProxyWeb.Components.VersionHistory}
+        id={"test-history-#{Map.get(@test, :id)}"}
+        version_module={ReactiveProxy.Testing.Test.Version}
+        resource_id={Map.get(@test, :id)}
+        tenant_id={@tenant_id}
+        resource_label="Test"
+        current_user={@current_user}
+      />
+    </div>
+  <% end %>
 </div>

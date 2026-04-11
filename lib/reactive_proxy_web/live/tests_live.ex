@@ -108,6 +108,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:filters_collapsed, false)
       # Editor modal state - managed by parent
       |> assign(:show_editor, false)
+      |> assign(:show_history_modal, false)
       |> assign(:selected_test, nil)
       |> assign(:timezone, current_user.timezone || "UTC")
       # Tab navigation state
@@ -273,6 +274,32 @@ defmodule ReactiveProxyWeb.TestsLive do
 
       {:error, error} ->
         Logger.warning("Test not found for edit #{id}: #{inspect(error)}")
+
+        socket
+        |> put_flash(:error, "Test not found")
+        |> push_navigate(to: ~p"/tests")
+    end
+  end
+
+  defp apply_action(socket, :history, %{"id" => id} = _params) do
+    case Ash.get(Test, id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
+      {:ok, test} ->
+        url_params = socket.assigns.url_params || %{}
+        filter_params = Map.delete(url_params, "id")
+
+        return_to =
+          if map_size(filter_params) > 0,
+            do: "/tests?" <> SafeParams.encode_query(filter_params),
+            else: "/tests"
+
+        socket
+        |> assign(:page_title, "Test History")
+        |> assign(:selected_test, test)
+        |> assign(:show_history_modal, true)
+        |> assign(:return_to, return_to)
+
+      {:error, error} ->
+        Logger.warning("Test not found for history #{id}: #{inspect(error)}")
 
         socket
         |> put_flash(:error, "Test not found")
@@ -591,6 +618,10 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> push_navigate(to: return_path)
 
     {:noreply, socket}
+  end
+
+  def handle_event("close_history", _, socket) do
+    {:noreply, push_navigate(socket, to: get_return_path(socket))}
   end
 
   # Note: "check_for_updates" event removed - now handled by TestsListTab component's "check_staleness" event
@@ -1754,6 +1785,10 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  def handle_info({:version_restored, _resource_id}, socket) do
+    {:noreply, put_flash(socket, :info, "Version restored successfully")}
+  end
+
   # Handle TestsListTab navigation
   def handle_info({:tests_list_tab_navigate, :new, test_type}, socket) do
     url_params = socket.assigns.url_params || %{}
@@ -1767,6 +1802,13 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     {:noreply,
      push_navigate(socket, to: ~p"/tests/#{test_id}/edit?#{Map.delete(url_params, "id")}")}
+  end
+
+  def handle_info({:tests_list_tab_navigate, {:history, test_id}}, socket) do
+    url_params = socket.assigns.url_params || %{}
+
+    {:noreply,
+     push_navigate(socket, to: ~p"/tests/#{test_id}/history?#{Map.delete(url_params, "id")}")}
   end
 
   # Handle TestsListTab filter changes

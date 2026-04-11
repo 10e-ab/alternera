@@ -176,9 +176,16 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
 
       assert {:ok, partitions} = Manager.list_partitions(@tenant_id)
 
-      # Check sorted by year then week descending
+      # Check all returned partitions are sorted by year then week descending
       partition_tuples = Enum.map(partitions, &{&1.year, &1.week})
-      assert partition_tuples == Enum.sort(partition_tuples, :desc)
+
+      assert partition_tuples == Enum.sort(partition_tuples, :desc),
+             "Expected partitions sorted descending, got: #{inspect(partition_tuples)}"
+
+      # Our 3 created weeks should all be present
+      assert {year, week} in partition_tuples
+      assert {y1, w1} in partition_tuples
+      assert {y2, w2} in partition_tuples
     end
   end
 

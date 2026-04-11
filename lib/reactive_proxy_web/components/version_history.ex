@@ -1,0 +1,469 @@
+defmodule ReactiveProxyWeb.Components.VersionHistory do
+  @moduledoc """
+  Reusable LiveComponent for viewing version history of any PaperTrail-tracked resource.
+
+  Works with Test.Version, RoutingRule.Version, and Tenant.Version.
+
+  ## Usage
+
+      <.live_component
+        module={ReactiveProxyWeb.Components.VersionHistory}
+        id="test-version-history"
+        version_module={ReactiveProxy.Testing.Test.Version}
+        resource_id={@test.id}
+        tenant_id={@tenant_id}
+        resource_label="Test"
+      />
+  """
+
+  use ReactiveProxyWeb, :live_component
+
+  require Ash.Query
+  require Logger
+
+  alias ReactiveProxy.ExportImport.VersionCompare
+  alias ReactiveProxyWeb.Components.VersionDiff
+
+  @versions_per_page 20
+
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:versions, [])
+     |> assign(:loading, true)
+     |> assign(:page, 1)
+     |> assign(:has_more, false)
+     |> assign(:selected_versions, MapSet.new())
+     |> assign(:comparing, false)
+     |> assign(:comparison_diff, nil)
+     |> assign(:expanded_version, nil)}
+  end
+
+  def update(assigns, socket) do
+    socket = assign(socket, assigns)
+
+    socket =
+      if socket.assigns.loading do
+        load_versions(socket)
+      else
+        socket
+      end
+
+    {:ok, socket}
+  end
+
+  def render(assigns) do
+    ~H"""
+    <div id={@id} class="space-y-4">
+      <%!-- Header with compare button --%>
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+          {@resource_label} History
+        </h3>
+        <div class="flex items-center gap-2">
+          <%= if MapSet.size(@selected_versions) == 2 do %>
+            <button
+              type="button"
+              phx-click="compare_versions"
+              phx-target={@myself}
+              class="inline-flex items-center px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-900 dark:text-indigo-300 dark:hover:bg-indigo-800"
+            >
+              <span class="hero-arrows-right-left w-3.5 h-3.5 mr-1" /> Compare Selected
+            </button>
+          <% end %>
+          <%= if MapSet.size(@selected_versions) > 0 do %>
+            <button
+              type="button"
+              phx-click="clear_selection"
+              phx-target={@myself}
+              class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+            >
+              Clear
+            </button>
+          <% end %>
+        </div>
+      </div>
+
+      <%!-- Comparison diff view --%>
+      <%= if @comparing && @comparison_diff do %>
+        <div class="bg-white dark:bg-gray-800 border border-indigo-200 dark:border-indigo-800 rounded-lg p-4 mb-4">
+          <div class="flex items-center justify-between mb-3">
+            <h4 class="text-sm font-semibold text-indigo-700 dark:text-indigo-300">
+              Version Comparison
+            </h4>
+            <button
+              type="button"
+              phx-click="close_comparison"
+              phx-target={@myself}
+              class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+            >
+              <span class="hero-x-mark w-4 h-4" />
+            </button>
+          </div>
+          <VersionDiff.version_changes changes={@comparison_diff.changed} />
+        </div>
+      <% end %>
+
+      <%!-- Version timeline --%>
+      <%= if @versions == [] do %>
+        <div class="py-6 text-center">
+          <span class="hero-clock w-8 h-8 mx-auto text-gray-300 dark:text-gray-600 mb-2" />
+          <p class="text-sm text-gray-500 dark:text-gray-400">
+            No version history yet.
+          </p>
+          <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">
+            Changes made from now on will be tracked here.
+          </p>
+        </div>
+      <% else %>
+        <div class="space-y-2">
+          <div
+            :for={version <- @versions}
+            class={[
+              "border rounded-lg overflow-hidden transition-colors",
+              MapSet.member?(@selected_versions, version.id) &&
+                "border-indigo-300 dark:border-indigo-700 bg-indigo-50/50 dark:bg-indigo-900/20",
+              !MapSet.member?(@selected_versions, version.id) &&
+                "border-gray-200 dark:border-gray-700"
+            ]}
+          >
+            <%!-- Version header row --%>
+            <div class="flex items-center gap-3 px-3 py-2">
+              <%!-- Selection checkbox --%>
+              <label class="flex-shrink-0">
+                <input
+                  type="checkbox"
+                  checked={MapSet.member?(@selected_versions, version.id)}
+                  phx-click="toggle_version_select"
+                  phx-target={@myself}
+                  phx-value-version-id={version.id}
+                  class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
+                />
+              </label>
+
+              <%!-- Action badge --%>
+              <span class={[
+                "inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
+                version.version_action_type == :create &&
+                  "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300",
+                version.version_action_type == :update &&
+                  "bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300",
+                version.version_action_type == :destroy &&
+                  "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
+              ]}>
+                {version.version_action_type}
+              </span>
+
+              <%!-- Action name --%>
+              <span class="text-xs text-gray-500 dark:text-gray-400 font-mono">
+                {version.version_action_name}
+              </span>
+
+              <%!-- Changed fields summary --%>
+              <span class="text-xs text-gray-400 dark:text-gray-500">
+                {map_size(version.changes || %{})} fields
+              </span>
+
+              <%!-- Spacer --%>
+              <div class="flex-1" />
+
+              <%!-- Timestamp --%>
+              <span class="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                {format_timestamp(version.version_inserted_at)}
+              </span>
+
+              <%!-- Expand toggle --%>
+              <button
+                type="button"
+                phx-click="toggle_expand"
+                phx-target={@myself}
+                phx-value-version-id={version.id}
+                class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+              >
+                <%= if @expanded_version == version.id do %>
+                  <span class="hero-chevron-up w-4 h-4" />
+                <% else %>
+                  <span class="hero-chevron-down w-4 h-4" />
+                <% end %>
+              </button>
+            </div>
+
+            <%!-- Expanded changes --%>
+            <%= if @expanded_version == version.id do %>
+              <div class="px-3 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50">
+                <div class="space-y-2">
+                  <div
+                    :for={{field, value} <- Enum.sort(version.changes || %{})}
+                    class="flex items-start gap-2 text-xs"
+                  >
+                    <span class="font-mono font-semibold text-gray-600 dark:text-gray-400 min-w-[120px]">
+                      {field}:
+                    </span>
+                    <span class="font-mono text-gray-800 dark:text-gray-200 break-all">
+                      {format_change_value(value)}
+                    </span>
+                  </div>
+                </div>
+
+                <%!-- Restore button --%>
+                <%= if version.version_action_type != :destroy do %>
+                  <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700">
+                    <button
+                      type="button"
+                      phx-click="restore_version"
+                      phx-target={@myself}
+                      phx-value-version-id={version.id}
+                      data-confirm="Are you sure you want to restore this version? A new version record will be created."
+                      class="inline-flex items-center px-2 py-1 text-xs font-medium rounded bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900 dark:text-amber-300 dark:hover:bg-amber-800"
+                    >
+                      <span class="hero-arrow-uturn-left w-3 h-3 mr-1" /> Restore this version
+                    </button>
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+          </div>
+        </div>
+
+        <%!-- Load more --%>
+        <%= if @has_more do %>
+          <div class="text-center pt-2">
+            <button
+              type="button"
+              phx-click="load_more"
+              phx-target={@myself}
+              class="text-sm text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
+            >
+              Load more...
+            </button>
+          </div>
+        <% end %>
+      <% end %>
+    </div>
+    """
+  end
+
+  # Event handlers
+
+  def handle_event("toggle_version_select", %{"version-id" => version_id}, socket) do
+    selected = socket.assigns.selected_versions
+
+    selected =
+      if MapSet.member?(selected, version_id) do
+        MapSet.delete(selected, version_id)
+      else
+        # Only allow 2 selections
+        if MapSet.size(selected) >= 2 do
+          selected
+          |> MapSet.to_list()
+          |> Enum.sort()
+          |> tl()
+          |> MapSet.new()
+          |> MapSet.put(version_id)
+        else
+          MapSet.put(selected, version_id)
+        end
+      end
+
+    {:noreply, assign(socket, :selected_versions, selected)}
+  end
+
+  def handle_event("compare_versions", _params, socket) do
+    [id_a, id_b] = socket.assigns.selected_versions |> MapSet.to_list() |> Enum.sort()
+    versions = socket.assigns.versions
+
+    version_a = Enum.find(versions, &(&1.id == id_a))
+    version_b = Enum.find(versions, &(&1.id == id_b))
+
+    if version_a && version_b do
+      # Ensure chronological order (older first)
+      {va, vb} =
+        if DateTime.compare(version_a.version_inserted_at, version_b.version_inserted_at) == :lt,
+          do: {version_a, version_b},
+          else: {version_b, version_a}
+
+      diff = VersionCompare.compare(va, vb)
+      {:noreply, socket |> assign(:comparing, true) |> assign(:comparison_diff, diff)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_comparison", _params, socket) do
+    {:noreply, socket |> assign(:comparing, false) |> assign(:comparison_diff, nil)}
+  end
+
+  def handle_event("clear_selection", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:selected_versions, MapSet.new())
+     |> assign(:comparing, false)
+     |> assign(:comparison_diff, nil)}
+  end
+
+  def handle_event("toggle_expand", %{"version-id" => version_id}, socket) do
+    expanded =
+      if socket.assigns.expanded_version == version_id, do: nil, else: version_id
+
+    {:noreply, assign(socket, :expanded_version, expanded)}
+  end
+
+  def handle_event("load_more", _params, socket) do
+    socket = assign(socket, :page, socket.assigns.page + 1)
+    {:noreply, load_versions(socket)}
+  end
+
+  def handle_event("restore_version", %{"version-id" => version_id}, socket) do
+    version = Enum.find(socket.assigns.versions, &(&1.id == version_id))
+
+    if version && version.changes do
+      case apply_restore(socket, version.changes) do
+        {:ok, _resource} ->
+          # Reload versions to show the new restore version entry
+          socket =
+            socket
+            |> assign(:versions, [])
+            |> assign(:page, 1)
+            |> assign(:loading, true)
+            |> load_versions()
+
+          send(self(), {:version_restored, socket.assigns.resource_id})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to restore version: #{inspect(error)}")
+          {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # Restore logic
+
+  defp apply_restore(socket, changes) do
+    resource_module = version_to_resource_module(socket.assigns.version_module)
+    resource_id = socket.assigns.resource_id
+    tenant_id = Map.get(socket.assigns, :tenant_id)
+    actor = Map.get(socket.assigns, :current_user)
+
+    auth_opts =
+      if actor,
+        do: [actor: actor],
+        else: [authorize?: false]
+
+    read_opts =
+      if tenant_id,
+        do: Keyword.put(auth_opts, :tenant, tenant_id),
+        else: auth_opts
+
+    case Ash.get(resource_module, resource_id, read_opts) do
+      {:ok, resource} ->
+        # Convert string keys to atoms, filter to only known update fields
+        params =
+          changes
+          |> Map.reject(fn {key, _val} ->
+            key in ["id", "tenant_id", "type"]
+          end)
+          |> Enum.reduce(%{}, fn {key, val}, acc ->
+            try do
+              Map.put(acc, String.to_existing_atom(key), val)
+            rescue
+              ArgumentError ->
+                Logger.warning("Skipping unknown field in version restore: #{key}")
+                acc
+            end
+          end)
+
+        update_opts =
+          if tenant_id,
+            do: Keyword.put(auth_opts, :tenant, tenant_id),
+            else: auth_opts
+
+        resource
+        |> Ash.Changeset.for_update(:update, params, update_opts)
+        |> Ash.update(update_opts)
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp version_to_resource_module(version_module) do
+    # ReactiveProxy.Testing.Test.Version -> ReactiveProxy.Testing.Test
+    version_module
+    |> Module.split()
+    |> List.delete_at(-1)
+    |> Module.concat()
+  end
+
+  # Data loading
+
+  defp load_versions(socket) do
+    version_module = socket.assigns.version_module
+    resource_id = socket.assigns.resource_id
+    tenant_id = Map.get(socket.assigns, :tenant_id)
+    page = socket.assigns.page
+
+    query =
+      version_module
+      |> Ash.Query.filter(version_source_id == ^resource_id)
+      |> Ash.Query.sort(version_inserted_at: :desc)
+      |> Ash.Query.limit(@versions_per_page + 1)
+      |> Ash.Query.offset((page - 1) * @versions_per_page)
+
+    read_opts =
+      if tenant_id,
+        do: [authorize?: false, tenant: tenant_id],
+        else: [authorize?: false]
+
+    case Ash.read(query, read_opts) do
+      {:ok, results} ->
+        has_more = length(results) > @versions_per_page
+        versions = Enum.take(results, @versions_per_page)
+
+        existing = if page > 1, do: socket.assigns.versions, else: []
+
+        socket
+        |> assign(:versions, existing ++ versions)
+        |> assign(:has_more, has_more)
+        |> assign(:loading, false)
+
+      {:error, error} ->
+        Logger.error("Failed to load versions: #{inspect(error)}")
+        assign(socket, :loading, false)
+    end
+  end
+
+  # Helpers
+
+  defp format_timestamp(nil), do: ""
+
+  defp format_timestamp(dt) do
+    Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
+  end
+
+  defp format_change_value(value) when is_map(value) do
+    case Jason.encode(value, pretty: true) do
+      {:ok, json} -> json
+      _ -> inspect(value)
+    end
+  end
+
+  defp format_change_value(value) when is_list(value) do
+    case Jason.encode(value, pretty: true) do
+      {:ok, json} -> json
+      _ -> inspect(value)
+    end
+  end
+
+  defp format_change_value(value) when is_binary(value) do
+    if String.length(value) > 200 do
+      String.slice(value, 0, 200) <> "..."
+    else
+      value
+    end
+  end
+
+  defp format_change_value(value), do: inspect(value)
+end

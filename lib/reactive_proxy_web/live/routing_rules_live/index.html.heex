@@ -18,11 +18,27 @@
     </div>
 
     <div :if={@tenant_id != nil}>
-      <div class="mb-4">
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Routing Rules</h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
-          Configure request routing and transformation rules
-        </p>
+      <div class="mb-4 flex justify-between items-start">
+        <div>
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Routing Rules</h1>
+          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            Configure request routing and transformation rules
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <a
+            href="/export/rules"
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+          >
+            <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export
+          </a>
+          <.link
+            navigate={~p"/import"}
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+          >
+            <span class="hero-arrow-up-tray w-3.5 h-3.5 mr-1" /> Import
+          </.link>
+        </div>
       </div>
 
       <.compilation_status_bar

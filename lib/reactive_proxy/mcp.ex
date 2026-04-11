@@ -597,6 +597,47 @@ defmodule ReactiveProxy.Mcp do
       - tenant_id: UUID of the tenant to switch to (from list_my_tenants)
       """
     end
+
+    # Version History & Export/Import tools
+    tool :list_test_versions, ReactiveProxy.Mcp.VersionTools, :list_test_versions do
+      description "List version history for a test. Shows what changed, when, and by whom."
+    end
+
+    tool :list_rule_versions, ReactiveProxy.Mcp.VersionTools, :list_rule_versions do
+      description "List version history for a routing rule."
+    end
+
+    tool :list_settings_versions, ReactiveProxy.Mcp.VersionTools, :list_settings_versions do
+      description "List version history for the current tenant's settings."
+    end
+
+    tool :compare_versions, ReactiveProxy.Mcp.VersionTools, :compare_versions do
+      description "Compare two version records and return their diff. Use resource_type: test, rule, or settings."
+    end
+
+    tool :export_test, ReactiveProxy.Mcp.VersionTools, :export_test do
+      description "Export a single test as YAML."
+    end
+
+    tool :export_rule, ReactiveProxy.Mcp.VersionTools, :export_rule do
+      description "Export a single routing rule as YAML."
+    end
+
+    tool :export_settings, ReactiveProxy.Mcp.VersionTools, :export_settings do
+      description "Export the current tenant's settings as YAML."
+    end
+
+    tool :export_all, ReactiveProxy.Mcp.VersionTools, :export_all do
+      description "Export all tests, rules, and settings as a ZIP archive."
+    end
+
+    tool :import_validate, ReactiveProxy.Mcp.VersionTools, :import_validate do
+      description "Validate an import file and return a preview of what will be created/updated."
+    end
+
+    tool :import_apply, ReactiveProxy.Mcp.VersionTools, :import_apply do
+      description "Apply an import from a file. Mode: create_only, update_existing, or overwrite_all."
+    end
   end
 
   resources do
@@ -610,5 +651,6 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.CertificateTools
     resource ReactiveProxy.Mcp.ObservatoryTools
     resource ReactiveProxy.Mcp.MetricsTools
+    resource ReactiveProxy.Mcp.VersionTools
   end
 end

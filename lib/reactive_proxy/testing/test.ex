@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Testing.Test do
     domain: ReactiveProxy.Testing,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource]
 
   # Common fields accepted by both create and update actions
   # Extracted to avoid duplication and ensure consistency
@@ -93,6 +93,30 @@ defmodule ReactiveProxy.Testing.Test do
       index :api_read
       post :create_from_exchange, route: "/from-exchange"
     end
+  end
+
+  paper_trail do
+    change_tracking_mode(:changes_only)
+    store_action_name?(true)
+    reference_source?(false)
+    attributes_as_attributes([:tenant_id])
+
+    belongs_to_actor(:user, ReactiveProxy.Accounts.User,
+      domain: ReactiveProxy.Accounts,
+      allow_nil?: true
+    )
+
+    ignore_attributes([
+      :inserted_at,
+      :updated_at,
+      :last_staleness_check_at,
+      :last_executed_at,
+      :last_execution_status,
+      :update_available,
+      :last_updated_from_exchange_id,
+      :source_exchange_snapshot,
+      :source_exchange_snapshot_at
+    ])
   end
 
   code_interface do
