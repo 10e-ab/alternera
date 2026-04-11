@@ -198,7 +198,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   @flush_interval_ms 60_000
   # Broadcast pool stats every 5 seconds
   @pool_stats_broadcast_interval_ms 5_000
-
   defstruct [
     :enabled,
     :metrics,
@@ -583,6 +582,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # since the performance impact is minimal (telemetry events are emitted anyway)
     attach_handlers()
 
+    # Lower fullsweep_after so this process reclaims binary references more often.
+    # Default is 65535 minor GCs before a fullsweep — too high for a process that
+    # accumulates millions of binary references (tenant_id UUIDs) between flushes.
+    Process.flag(:fullsweep_after, 20)
+
     # Start queue sampling
     queue_timer = Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
 
@@ -826,13 +830,26 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       rescue
         error ->
           Logger.error("PerformanceMetrics periodic flush failed: #{inspect(error)}")
-          # Don't reset metrics on error, keep them for next flush attempt
-          state
+          # Always reset metrics even on failure to prevent unbounded memory growth.
+          # Lost metrics are acceptable; an OOM crash is not.
+          %{
+            state
+            | metrics: reset_metrics(),
+              start_time: System.monotonic_time(:millisecond)
+          }
       end
 
     # ALWAYS schedule next flush, regardless of success or failure
     # This is the robust pattern used by other schedulers (temp_file_cleanup, passthrough_stats)
     schedule_flush()
+
+    # Force a fullsweep garbage collection after reset. The metrics lists contain
+    # millions of {tenant_id, duration} tuples where tenant_id is a binary UUID.
+    # Minor GC doesn't reclaim shared-heap binaries — only fullsweep does.
+    # Without this, binary memory grows continuously over days of uptime.
+    unless state.hold_metrics do
+      :erlang.garbage_collect(self(), [{:type, :major}])
+    end
 
     {:noreply, new_state}
   end

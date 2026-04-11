@@ -511,6 +511,13 @@ config :reactive_proxy,
     # from Defaults module functions, not from config. See Defaults.retention_default() etc.
   }
 
+# OTP SSL session cache limits.
+# Uncomment and tune to bound :tls_connection_sup memory growth over long uptimes.
+# config :ssl,
+#   session_lifetime: 86400,
+#   session_cache_client_max: 1000,
+#   session_cache_server_max: 1000
+
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   url: [host: "localhost"],

@@ -574,9 +574,9 @@ defmodule ReactiveProxy.Partition.Manager do
           |> Enum.sort_by(
             fn
               %{period: %Period{start_date: d}} -> d
-              %{year: y, week: w} -> {y, w}
+              %{year: y, week: w} -> Period.new(:week, {y, w}).start_date
             end,
-            :desc
+            {:desc, Date}
           )
 
         {:ok, partitions}

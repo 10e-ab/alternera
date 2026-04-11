@@ -71,6 +71,20 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   @doc """
+  Transfer a handshake token from the caller (AcceptWorker) to the handler process.
+
+  This updates the monitored PID so that if the handler is killed externally
+  (e.g. by ConnectionTracker.cleanup_stale/0), the DOWN monitor fires for the
+  correct PID and the token is automatically released.
+  """
+  @spec transfer_to_handler(reference(), pid()) :: :ok
+  def transfer_to_handler(token, handler_pid) do
+    GenServer.cast(__MODULE__, {:transfer_to_handler, token, handler_pid})
+  catch
+    :exit, _ -> :ok
+  end
+
+  @doc """
   Get current admission stats.
   """
   @spec stats() :: map()
@@ -455,6 +469,26 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
     {:noreply,
      %{state | pending_handshakes: new_pending, total_released: state.total_released + released}}
+  end
+
+  @impl true
+  def handle_cast({:transfer_to_handler, token, handler_pid}, state) do
+    # Find and replace the entry for this token with the handler PID
+    {found, new_pending} =
+      Enum.reduce(state.pending_handshakes, {false, MapSet.new()}, fn
+        {^token, _old_pid}, {_found, acc} ->
+          {true, MapSet.put(acc, {token, handler_pid})}
+
+        entry, {found, acc} ->
+          {found, MapSet.put(acc, entry)}
+      end)
+
+    if found do
+      # Monitor the handler process so DOWN auto-releases the token
+      Process.monitor(handler_pid)
+    end
+
+    {:noreply, %{state | pending_handshakes: new_pending}}
   end
 
   @impl true

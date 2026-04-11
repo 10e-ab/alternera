@@ -233,11 +233,15 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
         end
       end)
 
+    # Transfer admission monitoring from this AcceptWorker to the handler process.
+    # This ensures that if the handler is killed externally (e.g. by
+    # ConnectionTracker.cleanup_stale/0), the DOWN monitor fires and the
+    # admission token is automatically released.
+    ConnectionAdmission.transfer_to_handler(admission_token, handler_pid)
+
     # Transfer socket ownership to the handler process
     case :gen_tcp.controlling_process(client_socket, handler_pid) do
       :ok ->
-        # Note: We don't monitor the handler - cleanup is handled by the handler's
-        # after block which always runs (normal exit or crash)
         connection_count = get_connection_count()
 
         Logger.debug(
