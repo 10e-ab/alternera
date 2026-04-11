@@ -124,6 +124,14 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
 
                   {:ok, [session.session_id | acc]}
 
+                {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} ->
+                  # Session was already modified/closed by another process — not an error
+                  Logger.debug(
+                    "Stale session #{session.session_id} already updated, skipping"
+                  )
+
+                  {:ok, [session.session_id | acc]}
+
                 {:error, error} ->
                   Logger.error(
                     "Failed to close stale session #{session.session_id}: #{inspect(error)}"

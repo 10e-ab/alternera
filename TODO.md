@@ -39,6 +39,7 @@
 ## Proxy/Backend
 
 ### Performance & Scalability
+- [ ] Graceful proxy shutdown — currently `spawn`ed connection handler processes are orphaned on shutdown (no close frames sent to WebSocket clients, no drain period for in-flight HTTP requests). `HttpProxyServer.terminate/2` should signal active connections via `ConnectionTracker`, wait up to N seconds for them to finish, then force-close.
 
 ### Features
 - [x] WebSocket permessage-deflate compression passthrough — plumbing exists but disabled because the proxy uses a single shared `Mint.WebSocket` state for both directions. Needs per-direction WebSocket states in `websocket_handler.ex`
