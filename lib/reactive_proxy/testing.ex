@@ -4,7 +4,11 @@ defmodule ReactiveProxy.Testing do
   """
 
   use Ash.Domain,
-    extensions: [AshJsonApi.Domain]
+    extensions: [AshJsonApi.Domain, AshPaperTrail.Domain]
+
+  paper_trail do
+    include_versions?(true)
+  end
 
   resources do
     resource ReactiveProxy.Testing.Test

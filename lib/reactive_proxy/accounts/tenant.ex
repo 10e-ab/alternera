@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     domain: ReactiveProxy.Accounts,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshAuthentication, AshJsonApi.Resource]
+    extensions: [AshAuthentication, AshJsonApi.Resource, AshPaperTrail.Resource]
 
   alias ReactiveProxy.Settings.Defaults
 
@@ -183,6 +183,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
       :inserted_at,
       :updated_at
     ]
+  end
+
+  paper_trail do
+    change_tracking_mode(:changes_only)
+    store_action_name?(true)
+    reference_source?(false)
+
+    belongs_to_actor(:user, ReactiveProxy.Accounts.User,
+      domain: ReactiveProxy.Accounts,
+      allow_nil?: true
+    )
+
+    ignore_attributes([:inserted_at, :updated_at])
   end
 
   code_interface do

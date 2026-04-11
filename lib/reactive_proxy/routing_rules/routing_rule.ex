@@ -10,7 +10,7 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     domain: ReactiveProxy.RoutingRules,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource],
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource],
     primary_read_warning?: false
 
   postgres do
@@ -33,6 +33,20 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
       delete :destroy
       index :api_read
     end
+  end
+
+  paper_trail do
+    change_tracking_mode(:changes_only)
+    store_action_name?(true)
+    reference_source?(false)
+    attributes_as_attributes([:tenant_id])
+
+    belongs_to_actor(:user, ReactiveProxy.Accounts.User,
+      domain: ReactiveProxy.Accounts,
+      allow_nil?: true
+    )
+
+    ignore_attributes([:inserted_at, :updated_at])
   end
 
   actions do
