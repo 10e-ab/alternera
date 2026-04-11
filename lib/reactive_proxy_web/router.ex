@@ -125,6 +125,18 @@ defmodule ReactiveProxyWeb.Router do
     get "/switch-tenant/:tenant_id", TenantSwitchController, :switch
   end
 
+  # Browser-authenticated export routes (session auth, not API key)
+  scope "/export", ReactiveProxyWeb do
+    pipe_through [:browser_authenticated]
+
+    get "/all", ExportController, :export_all_browser
+    get "/tests", ExportController, :export_tests_browser
+    get "/tests/:id", ExportController, :export_test_browser
+    get "/rules", ExportController, :export_rules_browser
+    get "/rules/:id", ExportController, :export_rule_browser
+    get "/settings", ExportController, :export_settings_browser
+  end
+
   # LiveView routes with Ash authentication session
   scope "/", ReactiveProxyWeb do
     pipe_through :browser
@@ -155,10 +167,14 @@ defmodule ReactiveProxyWeb.Router do
       live "/routing-rules/new", RoutingRulesLive.Index, :new
       live "/routing-rules/:id/edit", RoutingRulesLive.Index, :edit
 
+      # Import
+      live "/import", ImportLive, :index
+
       # Tests
       live "/tests", TestsLive, :index
       live "/tests/new", TestsLive, :new
       live "/tests/:id/edit", TestsLive, :edit
+      live "/tests/:id/history", TestsLive, :history
 
       # Observatory
       live "/observatory", ObservatoryLive, :index
@@ -329,6 +345,23 @@ defmodule ReactiveProxyWeb.Router do
     post "/reset-rate-limits", SystemController, :reset_rate_limits
     post "/reset-connection-count", SystemController, :reset_connection_count
     get "/tenant-connection-stats/:tenant_id", SystemController, :tenant_connection_stats
+  end
+
+  # Export/Import API routes (tenant API key authentication)
+  scope "/api/tenants/:tenant_id", ReactiveProxyWeb do
+    pipe_through [:tenant_api]
+
+    # Export
+    get "/export", ExportController, :export_all
+    get "/tests/export", ExportController, :export_tests
+    get "/tests/:id/export", ExportController, :export_test
+    get "/rules/export", ExportController, :export_rules
+    get "/rules/:id/export", ExportController, :export_rule
+    get "/settings/export", ExportController, :export_settings
+
+    # Import
+    post "/import/validate", ImportController, :validate
+    post "/import/apply", ImportController, :apply_import
   end
 
   # Test API endpoints for remote system testing.

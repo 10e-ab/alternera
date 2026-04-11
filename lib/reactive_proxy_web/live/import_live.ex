@@ -1,0 +1,516 @@
+defmodule ReactiveProxyWeb.ImportLive do
+  use ReactiveProxyWeb, :live_view
+
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.ExportImport.Importer
+  alias ReactiveProxyWeb.Components.VersionDiff
+
+  @impl true
+  def mount(_params, _session, socket) do
+    current_user = socket.assigns[:current_user]
+
+    socket =
+      socket
+      |> assign(:page_title, "Import")
+      |> assign(:current_scope, current_user)
+      |> assign(:step, :upload)
+      |> assign(:preview, nil)
+      |> assign(:import_mode, "create_only")
+      |> assign(:include_tests, true)
+      |> assign(:include_rules, true)
+      |> assign(:include_settings, true)
+      |> assign(:results, nil)
+      |> assign(:error, nil)
+
+    socket =
+      if connected?(socket) do
+        allow_upload(socket, :import_file,
+          accept: :any,
+          max_entries: 1,
+          max_file_size: 50_000_000
+        )
+      else
+        socket
+      end
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_params(params, _url, socket) do
+    # Allow overriding tenant via URL param (from tenant show page)
+    tenant_id = params["tenant_id"] || socket.assigns.current_user.current_tenant_id
+    user = socket.assigns.current_user
+
+    # Verify the user has a membership to the target tenant
+    membership_query =
+      ReactiveProxy.Accounts.UserTenantMembership
+      |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant_id)
+
+    has_membership =
+      case Ash.read(membership_query, actor: user) do
+        {:ok, [_ | _]} -> true
+        _ -> false
+      end
+
+    if has_membership do
+      tenant_name =
+        case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: user) do
+          {:ok, tenant} -> tenant.name
+          _ -> nil
+        end
+
+      {:noreply,
+       socket
+       |> assign(:import_tenant_id, tenant_id)
+       |> assign(:import_tenant_name, tenant_name)}
+    else
+      Logger.warning("User #{user.id} attempted import to tenant #{tenant_id} without membership")
+
+      {:noreply,
+       socket
+       |> put_flash(:error, "You do not have access to this tenant")
+       |> push_navigate(to: ~p"/tests")}
+    end
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app
+      flash={@flash}
+      current_scope={@current_scope}
+      current_user={@current_user}
+      current_uri="/import"
+    >
+      <div class="max-w-4xl mx-auto">
+        <div class="mb-6">
+          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Import</h1>
+          <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            Importing to
+            <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>
+          </p>
+        </div>
+
+        <%!-- Step indicator --%>
+        <div class="flex items-center gap-2 mb-6 text-sm">
+          <span class={step_class(@step, :upload)}>1. Upload</span>
+          <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
+          <span class={step_class(@step, :preview)}>2. Preview</span>
+          <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
+          <span class={step_class(@step, :results)}>3. Results</span>
+        </div>
+
+        <%!-- Error display --%>
+        <%= if @error do %>
+          <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6">
+            <p class="text-sm text-red-700 dark:text-red-300">{@error}</p>
+          </div>
+        <% end %>
+
+        <%!-- Step 1: Upload --%>
+        <%= if @step == :upload and assigns[:uploads] do %>
+          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+              Upload YAML or ZIP file
+            </h2>
+            <form id="import-upload-form" phx-submit="validate_import" phx-change="validate_upload">
+              <div
+                class="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-8 text-center hover:border-indigo-400 dark:hover:border-indigo-500 transition-colors"
+                phx-drop-target={@uploads.import_file.ref}
+              >
+                <.live_file_input upload={@uploads.import_file} class="hidden" />
+                <div class="space-y-2">
+                  <span class="hero-arrow-up-tray w-10 h-10 mx-auto text-gray-400" />
+                  <p class="text-sm text-gray-600 dark:text-gray-400">
+                    Drop a .yaml or .zip file here, or
+                    <label
+                      for={@uploads.import_file.ref}
+                      class="text-indigo-600 hover:text-indigo-500 cursor-pointer font-medium"
+                    >
+                      browse
+                    </label>
+                  </p>
+                  <p class="text-xs text-gray-400">Max 50MB</p>
+                </div>
+              </div>
+
+              <%!-- Selected file --%>
+              <%= for entry <- @uploads.import_file.entries do %>
+                <div class="mt-4 flex items-center justify-between bg-gray-50 dark:bg-gray-700 rounded-lg px-4 py-3">
+                  <div class="flex items-center gap-2">
+                    <span class="hero-document w-5 h-5 text-gray-400" />
+                    <span class="text-sm text-gray-700 dark:text-gray-300">{entry.client_name}</span>
+                    <span class="text-xs text-gray-400">
+                      ({Float.round(entry.client_size / 1024, 1)} KB)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    phx-click="cancel_upload"
+                    phx-value-ref={entry.ref}
+                    class="text-red-500 hover:text-red-700"
+                  >
+                    <span class="hero-x-mark w-4 h-4" />
+                  </button>
+                </div>
+
+                <%!-- Upload errors --%>
+                <p
+                  :for={err <- upload_errors(@uploads.import_file, entry)}
+                  class="mt-2 text-sm text-red-600"
+                >
+                  {upload_error_to_string(err)}
+                </p>
+              <% end %>
+
+              <div class="mt-6 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={@uploads.import_file.entries == []}
+                  class={[
+                    "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+                    @uploads.import_file.entries == [] &&
+                      "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700",
+                    @uploads.import_file.entries != [] &&
+                      "bg-indigo-600 text-white hover:bg-indigo-700"
+                  ]}
+                >
+                  Validate & Preview
+                </button>
+              </div>
+            </form>
+          </div>
+        <% end %>
+
+        <%!-- Step 2: Preview --%>
+        <%= if @step == :preview && @preview do %>
+          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+              Import Preview
+            </h2>
+
+            <%!-- Summary --%>
+            <% total_create =
+              Map.get(@preview.summary.tests, :create, 0) +
+                Map.get(@preview.summary.rules, :create, 0) %>
+            <% total_update =
+              Map.get(@preview.summary.tests, :update, 0) +
+                Map.get(@preview.summary.rules, :update, 0) %>
+            <% total_unchanged =
+              Map.get(@preview.summary.tests, :skip, 0) + Map.get(@preview.summary.rules, :skip, 0) %>
+            <div class="grid grid-cols-3 gap-4 mb-6">
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 text-center">
+                <p class="text-2xl font-bold text-green-600 dark:text-green-400">
+                  {total_create}
+                </p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">New</p>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 text-center">
+                <p class="text-2xl font-bold text-blue-600 dark:text-blue-400">
+                  {total_update}
+                </p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">Changed</p>
+              </div>
+              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 text-center">
+                <p class="text-2xl font-bold text-gray-400 dark:text-gray-500">
+                  {total_unchanged}
+                </p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">Unchanged</p>
+              </div>
+            </div>
+
+            <%= if total_create == 0 and total_update == 0 do %>
+              <div class="text-center py-6 mb-6">
+                <span class="hero-check-circle w-10 h-10 mx-auto text-green-400 mb-2" />
+                <p class="text-sm text-gray-600 dark:text-gray-400">
+                  Everything is up to date. No changes needed.
+                </p>
+              </div>
+            <% end %>
+
+            <%!-- Include toggles --%>
+            <% has_tests =
+              Enum.any?(@preview.changes, &(&1.resource_type == "test")) or
+                Map.get(@preview.summary.tests, :skip, 0) > 0 or
+                Map.get(@preview.summary.tests, :create, 0) > 0 %>
+            <% has_rules =
+              Enum.any?(@preview.changes, &(&1.resource_type == "routing_rule")) or
+                Map.get(@preview.summary.rules, :skip, 0) > 0 or
+                Map.get(@preview.summary.rules, :create, 0) > 0 %>
+            <% has_settings =
+              @preview.summary[:settings] && Map.get(@preview.summary.settings, :update, 0) > 0 %>
+            <%= if Enum.count([has_tests, has_rules, has_settings], & &1) > 1 do %>
+              <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
+                <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Include:</span>
+                <label :if={has_tests} class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={@include_tests}
+                    phx-click="toggle_include"
+                    phx-value-group="tests"
+                    class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Tests</span>
+                </label>
+                <label :if={has_rules} class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={@include_rules}
+                    phx-click="toggle_include"
+                    phx-value-group="rules"
+                    class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Rules</span>
+                </label>
+                <label :if={has_settings} class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={@include_settings}
+                    phx-click="toggle_include"
+                    phx-value-group="settings"
+                    class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Settings</span>
+                </label>
+              </div>
+            <% end %>
+
+            <%!-- Changes list with diffs --%>
+            <% visible_changes =
+              Enum.filter(@preview.changes, fn change ->
+                case change.resource_type do
+                  "test" -> @include_tests
+                  "routing_rule" -> @include_rules
+                  "tenant_settings" -> @include_settings
+                  _ -> true
+                end
+              end) %>
+            <%= if visible_changes != [] do %>
+              <div class="space-y-3 mb-6">
+                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Changes</h3>
+                <div
+                  :for={change <- visible_changes}
+                  class="border border-gray-200 dark:border-gray-700 rounded-lg p-3"
+                >
+                  <div class="flex items-center gap-2 mb-2">
+                    <span class={[
+                      "inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
+                      change.action == :create &&
+                        "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300",
+                      change.action == :update &&
+                        "bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300"
+                    ]}>
+                      {change.action}
+                    </span>
+                    <span class="text-xs text-gray-500 dark:text-gray-400">
+                      {change.resource_type}
+                    </span>
+                    <span class="text-sm font-medium text-gray-900 dark:text-white">
+                      {change.name}
+                    </span>
+                  </div>
+                  <%= if change.diff && map_size(change.diff) > 0 do %>
+                    <VersionDiff.version_changes changes={change.diff} />
+                  <% end %>
+                </div>
+              </div>
+            <% end %>
+
+            <%!-- Import mode selector --%>
+            <div class="mb-6">
+              <.reactive_filter_select
+                label="Import Mode"
+                name="mode"
+                value={@import_mode}
+                phx-change="set_import_mode"
+                options={[
+                  {"Create only (skip existing)", "create_only"},
+                  {"Update existing", "update_existing"},
+                  {"Overwrite all", "overwrite_all"}
+                ]}
+              />
+            </div>
+
+            <%!-- Actions --%>
+            <div class="flex justify-between">
+              <button
+                type="button"
+                phx-click="back_to_upload"
+                class="text-sm text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+              >
+                &larr; Back
+              </button>
+              <button
+                type="button"
+                phx-click="apply_import"
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
+              >
+                Apply Import
+              </button>
+            </div>
+          </div>
+        <% end %>
+
+        <%!-- Step 3: Results --%>
+        <%= if @step == :results && @results do %>
+          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+              Import Complete
+            </h2>
+
+            <div class="grid grid-cols-2 gap-4 mb-6">
+              <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">Tests</h3>
+                <div class="text-xs text-green-700 dark:text-green-400 space-y-1">
+                  <p>Created: {Map.get(@results.tests, :created, 0)}</p>
+                  <p>Updated: {Map.get(@results.tests, :updated, 0)}</p>
+                  <p>Skipped: {Map.get(@results.tests, :skipped, 0)}</p>
+                  <p>Failed: {Map.get(@results.tests, :failed, 0)}</p>
+                </div>
+              </div>
+              <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">Rules</h3>
+                <div class="text-xs text-green-700 dark:text-green-400 space-y-1">
+                  <p>Created: {Map.get(@results.rules, :created, 0)}</p>
+                  <p>Updated: {Map.get(@results.rules, :updated, 0)}</p>
+                  <p>Skipped: {Map.get(@results.rules, :skipped, 0)}</p>
+                  <p>Failed: {Map.get(@results.rules, :failed, 0)}</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex justify-end">
+              <.link
+                navigate={~p"/tests"}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
+              >
+                Go to Tests
+              </.link>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    </Layouts.app>
+    """
+  end
+
+  @impl true
+  def handle_event("validate_upload", _params, socket) do
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("cancel_upload", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :import_file, ref)}
+  end
+
+  @impl true
+  def handle_event("validate_import", _params, socket) do
+    tenant_id = socket.assigns.import_tenant_id
+    actor = socket.assigns.current_user
+
+    consume_uploaded_entries(socket, :import_file, fn %{path: path}, _entry ->
+      case File.read(path) do
+        {:ok, data} -> {:ok, data}
+        {:error, reason} -> {:postpone, {:file_error, reason}}
+      end
+    end)
+    |> case do
+      [data | _] ->
+        case Importer.validate(data, tenant_id, actor: actor) do
+          {:ok, preview} ->
+            # Store the data for apply step
+            {:noreply,
+             socket
+             |> assign(:step, :preview)
+             |> assign(:preview, preview)
+             |> assign(:import_data, data)
+             |> assign(:error, nil)}
+
+          {:error, errors} ->
+            Logger.error("Import validation failed for tenant #{tenant_id}: #{inspect(errors)}")
+            {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+        end
+
+      [] ->
+        {:noreply, assign(socket, :error, "No file uploaded")}
+    end
+  end
+
+  @impl true
+  def handle_event("set_import_mode", %{"mode" => mode}, socket) do
+    {:noreply, assign(socket, :import_mode, mode)}
+  end
+
+  @impl true
+  def handle_event("toggle_include", %{"group" => group}, socket) do
+    key =
+      case group do
+        "tests" -> :include_tests
+        "rules" -> :include_rules
+        "settings" -> :include_settings
+      end
+
+    {:noreply, assign(socket, key, !socket.assigns[key])}
+  end
+
+  @impl true
+  def handle_event("back_to_upload", _params, socket) do
+    socket =
+      socket
+      |> assign(:step, :upload)
+      |> assign(:preview, nil)
+      |> assign(:error, nil)
+      |> allow_upload(:import_file,
+        accept: :any,
+        max_entries: 1,
+        max_file_size: 50_000_000
+      )
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("apply_import", _params, socket) do
+    tenant_id = socket.assigns.import_tenant_id
+    data = socket.assigns[:import_data]
+    mode = String.to_existing_atom(socket.assigns.import_mode)
+
+    opts = [
+      include_tests: socket.assigns.include_tests,
+      include_rules: socket.assigns.include_rules,
+      include_settings: socket.assigns.include_settings
+    ]
+
+    opts = Keyword.put(opts, :actor, socket.assigns.current_user)
+
+    case Importer.apply_import(data, tenant_id, mode, opts) do
+      {:ok, results} ->
+        {:noreply,
+         socket
+         |> assign(:step, :results)
+         |> assign(:results, results)
+         |> assign(:error, nil)}
+
+      {:error, errors} ->
+        Logger.error("Import apply failed for tenant #{tenant_id}: #{inspect(errors)}")
+        {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+    end
+  end
+
+  defp step_class(current, step) do
+    if current == step do
+      "font-semibold text-indigo-600 dark:text-indigo-400"
+    else
+      "text-gray-400 dark:text-gray-500"
+    end
+  end
+
+  defp upload_error_to_string(:too_large), do: "File is too large (max 50MB)"
+  defp upload_error_to_string(:not_accepted), do: "Invalid file type. Use .yaml, .yml, or .zip"
+  defp upload_error_to_string(:too_many_files), do: "Only one file at a time"
+  defp upload_error_to_string(err), do: inspect(err)
+end

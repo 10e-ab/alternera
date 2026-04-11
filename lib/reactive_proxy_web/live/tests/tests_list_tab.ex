@@ -1983,6 +1983,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
+  def handle_event("show_history", %{"test-id" => test_id}, socket) do
+    send(self(), {:tests_list_tab_navigate, {:history, test_id}})
+    {:noreply, socket}
+  end
+
   def handle_event("show_add_to_scenario", %{"test-id" => test_id}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
@@ -2977,6 +2982,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               phx-click="toggle_labels_node"
               phx-target={@myself}
               phx-value-path={group.path}
+              aria-label={"Expand group: #{group.key}: #{group.value}"}
               class={[
                 "w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
                 @depth == 0 && "text-sm font-semibold",
@@ -3022,6 +3028,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               phx-target={@myself}
               phx-value-path={test_path}
               phx-value-test-id={test.id}
+              aria-label={"Expand test: #{test.name}"}
             >
               <div class="flex items-center gap-2 min-w-0 flex-1">
                 <%= if is_row_expanded do %>
@@ -3068,6 +3075,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                         phx-click="show_latest_execution"
                         phx-target={@myself}
                         phx-value-test-id={test.id}
+                        aria-label={"View latest execution: #{test.name}"}
                         class={[
                           "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
                           test.last_execution_result == :error &&
@@ -3098,9 +3106,27 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               </div>
               <div class="flex items-center gap-2" phx-click="noop" phx-target={@myself}>
                 <button
+                  type="button"
+                  id={"palette-expand-#{test.id}"}
+                  phx-click={
+                    JS.dispatch("click",
+                      to:
+                        "[phx-click='toggle_tree_expand'][phx-value-path='#{test_path}']:not(.hidden)"
+                    )
+                  }
+                  aria-label={"Expand test: #{test.name}"}
+                  data-palette-action
+                  class="hidden"
+                />
+                <button
                   phx-click="toggle_enabled"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
+                  aria-label={
+                    if test.enabled,
+                      do: "Disable test: #{test.name}",
+                      else: "Enable test: #{test.name}"
+                  }
                   class={[
                     "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
                     test.enabled &&
@@ -3112,9 +3138,20 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   {if test.enabled, do: "Enabled", else: "Disabled"}
                 </button>
                 <button
+                  phx-click="show_history"
+                  phx-target={@myself}
+                  phx-value-test-id={test.id}
+                  aria-label={"Version history: #{test.name}"}
+                  title="Version history"
+                  class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+                >
+                  <.icon name="hero-clock" class="h-4 w-4" />
+                </button>
+                <button
                   phx-click="edit_test"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
+                  aria-label={"Edit test: #{test.name}"}
                   class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
                   title="Edit"
                 >
@@ -3125,6 +3162,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   phx-target={@myself}
                   phx-value-test-id={test.id}
                   data-confirm="Are you sure you want to delete this test?"
+                  aria-label={"Delete test: #{test.name}"}
                   class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
                   title="Delete"
                 >
@@ -3218,6 +3256,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               >
                 <.icon name="hero-pencil" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
                 <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                phx-click="show_history"
+                phx-target={@myself}
+                phx-value-test-id={@test.id}
+                class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+              >
+                <.icon name="hero-clock" class="w-4 h-4 mr-2 text-gray-500 dark:text-gray-400" />
+                <span>History</span>
               </button>
               <button
                 type="button"

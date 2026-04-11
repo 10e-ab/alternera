@@ -735,6 +735,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> assign(:available_environments, available_environments)
       |> assign_new(:condition_validation_errors, fn -> %{} end)
       |> assign_new(:show_ignore_rules, fn -> false end)
+      |> assign_new(:show_history, fn -> false end)
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
     {:ok, socket}
@@ -2304,6 +2305,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   @impl true
   def handle_event("toggle_ignore_rules", _params, socket) do
     {:noreply, assign(socket, :show_ignore_rules, !socket.assigns.show_ignore_rules)}
+  end
+
+  def handle_event("toggle_history", _params, socket) do
+    {:noreply, assign(socket, :show_history, !socket.assigns.show_history)}
   end
 
   @impl true

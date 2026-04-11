@@ -400,6 +400,16 @@
             </button>
           <% end %>
           <button
+            phx-click="show_history"
+            phx-target={@myself}
+            phx-value-test-id={test.id}
+            aria-label={"Version history: #{test.name}"}
+            title="Version history"
+            class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+          >
+            <.icon name="hero-clock" class="h-4 w-4" />
+          </button>
+          <button
             phx-click="edit_test"
             phx-target={@myself}
             phx-value-test-id={test.id}
