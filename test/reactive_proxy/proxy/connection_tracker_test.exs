@@ -1,0 +1,301 @@
+defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
+  # async: false because the module uses a single named ETS table.
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Proxy.ConnectionTracker
+
+  setup do
+    # Re-create the table fresh for each test, since cleanup_by_pid only removes
+    # rows whose pid is dead — we want a totally clean slate.
+    if ConnectionTracker.table_exists?() do
+      :ets.delete(:proxy_connections)
+    end
+
+    ConnectionTracker.init_table()
+    :ok
+  end
+
+  describe "set_shutdown_target/2" do
+    test "stores the shutdown target on an existing connection" do
+      conn_id = unique_id()
+      pid = spawn_idle()
+      ConnectionTracker.register(conn_id, pid)
+
+      ConnectionTracker.set_shutdown_target(conn_id, {:websocket, pid})
+
+      assert {:ok, info} = ConnectionTracker.get_info(conn_id)
+      assert info.shutdown_target == {:websocket, pid}
+    end
+
+    test "is a no-op if the connection has already been cleaned up" do
+      assert ConnectionTracker.set_shutdown_target(:gone, {:websocket, self()}) == true
+    end
+  end
+
+  describe "counts_by_type/0" do
+    test "returns a breakdown of tracked connections grouped by conn_type" do
+      for {type, _} <- [{:http, 1}, {:http, 2}, {:http2, 3}, {:websocket, 4}, {:pending, 5}] do
+        id = unique_id()
+        ConnectionTracker.register(id, spawn_idle())
+        ConnectionTracker.set_type(id, type)
+      end
+
+      counts = ConnectionTracker.counts_by_type()
+      assert counts[:http] == 2
+      assert counts[:http2] == 1
+      assert counts[:websocket] == 1
+      assert counts[:pending] == 1
+    end
+  end
+
+  describe "shutdown_all/1" do
+    test "force-kills :pending connections that have no protocol target" do
+      conn_id = unique_id()
+      pid = spawn_idle()
+      ConnectionTracker.register(conn_id, pid)
+      # Leave shutdown_target as nil (initial state for :pending)
+
+      result = ConnectionTracker.shutdown_all(500)
+
+      assert result.total == 1
+      assert result.drained == 1
+      assert result.killed == 0
+      assert result.drained_by_type == %{pending: 1}
+      refute Process.alive?(pid)
+    end
+
+    test "delivers :graceful_shutdown message to {:websocket, pid} targets" do
+      test_pid = self()
+      conn_id = unique_id()
+
+      ws_pid =
+        spawn(fn ->
+          receive do
+            :graceful_shutdown ->
+              send(test_pid, :ws_received_shutdown)
+              :ok
+          after
+            5_000 -> :timeout
+          end
+        end)
+
+      ConnectionTracker.register(conn_id, ws_pid)
+      ConnectionTracker.set_type(conn_id, :websocket)
+      ConnectionTracker.set_shutdown_target(conn_id, {:websocket, ws_pid})
+
+      result = ConnectionTracker.shutdown_all(1_000)
+
+      assert_received :ws_received_shutdown
+      assert result.total == 1
+      assert result.drained == 1
+      assert result.killed == 0
+      assert result.drained_by_type == %{websocket: 1}
+    end
+
+    test "casts :graceful_shutdown to {:http2, pid} targets" do
+      conn_id = unique_id()
+      test_pid = self()
+
+      {:ok, h2_pid} = __MODULE__.StubHttp2Handler.start_link(test_pid)
+
+      ConnectionTracker.register(conn_id, h2_pid)
+      ConnectionTracker.set_type(conn_id, :http2)
+      ConnectionTracker.set_shutdown_target(conn_id, {:http2, h2_pid})
+
+      result = ConnectionTracker.shutdown_all(1_000)
+
+      assert_received :h2_graceful_shutdown
+      assert result.total == 1
+      assert result.drained == 1
+      assert result.killed == 0
+      assert result.drained_by_type == %{http2: 1}
+    end
+
+    test "does NOT immediately shut down HTTP/1 sockets in phase 1 (mid-request safe)" do
+      {client_socket, acceptor, listen} = connected_tcp_pair()
+      test_pid = self()
+      conn_id = unique_id()
+
+      # Handler is parked in :gen_tcp.recv, simulating an idle keep-alive.
+      # If phase 1 called :gen_tcp.shutdown immediately, this handler would
+      # wake up almost instantly. Instead phase 1 should defer, so the handler
+      # only wakes up in phase 3 after the soft drain window elapses.
+      handler_pid =
+        spawn(fn ->
+          receive do
+            :go -> :ok
+          end
+
+          result = :gen_tcp.recv(client_socket, 0)
+          send(test_pid, {:recv_returned_at, System.monotonic_time(:millisecond), result})
+        end)
+
+      :ok = :gen_tcp.controlling_process(client_socket, handler_pid)
+      send(handler_pid, :go)
+      Process.sleep(50)
+
+      ConnectionTracker.register(conn_id, handler_pid)
+      ConnectionTracker.set_type(conn_id, :http)
+      ConnectionTracker.set_shutdown_target(conn_id, {:sync_socket, client_socket, :gen_tcp})
+
+      assert Process.alive?(handler_pid), "handler should be parked in recv before shutdown"
+
+      # Drain budget 1000ms → soft window is ~500ms, so the socket nudge
+      # happens around t=500ms. The handler should wake between 500–1000ms.
+      started_at = System.monotonic_time(:millisecond)
+      result = ConnectionTracker.shutdown_all(1_000)
+      total_duration = System.monotonic_time(:millisecond) - started_at
+
+      # The whole drain should take at least the soft window (~500ms) because
+      # the socket wasn't nudged in phase 1.
+      assert total_duration >= 450,
+             "expected soft drain window to elapse before socket nudge, got #{total_duration}ms"
+
+      assert_receive {:recv_returned_at, _t, {:error, _}}, 2_000
+      assert result.total == 1
+      assert result.drained == 1
+      assert result.killed == 0
+      assert result.drained_by_type == %{http: 1}
+
+      send(acceptor, :stop)
+      :gen_tcp.close(listen)
+    end
+
+    test "force-kills handlers that ignore the shutdown signal past the drain timeout" do
+      conn_id = unique_id()
+
+      stuck_pid =
+        spawn(fn ->
+          # Refuses to die — never matches.
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      ConnectionTracker.register(conn_id, stuck_pid)
+      ConnectionTracker.set_type(conn_id, :websocket)
+      ConnectionTracker.set_shutdown_target(conn_id, {:websocket, stuck_pid})
+
+      result = ConnectionTracker.shutdown_all(300)
+
+      assert result.total == 1
+      assert result.drained == 0
+      assert result.killed == 1
+      assert result.killed_by_type == %{websocket: 1}
+
+      Process.sleep(50)
+      refute Process.alive?(stuck_pid)
+    end
+
+    test "is safe to call when there are no tracked connections" do
+      result = ConnectionTracker.shutdown_all(100)
+      assert result.drained == 0
+      assert result.killed == 0
+      assert result.total == 0
+      assert result.drained_by_type == %{}
+      assert result.killed_by_type == %{}
+    end
+
+    test "late-registration sweep catches connections registered after phase 1 snapshot" do
+      # Create one "early" connection that goes into the phase-1 snapshot, and
+      # inject a second "late" one partway through the drain.
+      test_pid = self()
+      conn_id_early = unique_id()
+
+      early_ws_pid =
+        spawn(fn ->
+          receive do
+            :graceful_shutdown ->
+              send(test_pid, :early_got_signal)
+              :ok
+          after
+            5_000 -> :timeout
+          end
+        end)
+
+      ConnectionTracker.register(conn_id_early, early_ws_pid)
+      ConnectionTracker.set_type(conn_id_early, :websocket)
+      ConnectionTracker.set_shutdown_target(conn_id_early, {:websocket, early_ws_pid})
+
+      # Spawn a late-registration task that waits briefly, then inserts a new
+      # tracked connection. The shutdown coordinator should catch it in the
+      # post-drain sweep and deliver a shutdown signal.
+      conn_id_late = unique_id()
+
+      late_ws_pid =
+        spawn(fn ->
+          receive do
+            :graceful_shutdown ->
+              send(test_pid, :late_got_signal)
+              :ok
+          after
+            5_000 -> :timeout
+          end
+        end)
+
+      Task.start(fn ->
+        Process.sleep(50)
+        ConnectionTracker.register(conn_id_late, late_ws_pid)
+        ConnectionTracker.set_type(conn_id_late, :websocket)
+        ConnectionTracker.set_shutdown_target(conn_id_late, {:websocket, late_ws_pid})
+      end)
+
+      result = ConnectionTracker.shutdown_all(1_000)
+
+      assert_received :early_got_signal
+      assert_receive :late_got_signal, 2_000
+      # Early is drained, late is drained via sweep. Both counted.
+      assert result.drained >= 2
+      assert result.killed == 0
+    end
+  end
+
+  defp unique_id, do: :erlang.unique_integer([:positive])
+
+  defp spawn_idle do
+    spawn(fn ->
+      receive do
+        :stop -> :ok
+      end
+    end)
+  end
+
+  defp connected_tcp_pair do
+    test_pid = self()
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listen)
+
+    acceptor =
+      spawn(fn ->
+        {:ok, server_socket} = :gen_tcp.accept(listen)
+        send(test_pid, {:accepted, server_socket})
+
+        receive do
+          :stop -> :gen_tcp.close(server_socket)
+        end
+      end)
+
+    {:ok, client_socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+    assert_receive {:accepted, _server_socket}, 1_000
+
+    {client_socket, acceptor, listen}
+  end
+
+  defmodule StubHttp2Handler do
+    @moduledoc false
+    use GenServer
+
+    def start_link(notify_pid) do
+      GenServer.start_link(__MODULE__, notify_pid)
+    end
+
+    @impl true
+    def init(notify_pid), do: {:ok, notify_pid}
+
+    @impl true
+    def handle_cast(:graceful_shutdown, notify_pid) do
+      send(notify_pid, :h2_graceful_shutdown)
+      {:stop, :normal, notify_pid}
+    end
+  end
+end

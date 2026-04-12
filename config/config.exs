@@ -144,6 +144,25 @@ config :reactive_proxy,
     # Hard cap on simultaneous proxy connections (new connections rejected above this)
     max_connections: 5000,
 
+    # Graceful shutdown drain budget in SECONDS. Controls how long
+    # `HttpProxyServer.terminate/2` waits for in-flight connections to finish
+    # before force-killing them. The HttpProxyServer child_spec adds 3s of
+    # buffer on top of this for phase-3 socket nudges, phase-5 force-kill,
+    # late-registration polling, logging, and telemetry.
+    #
+    # Tune based on your longest expected in-flight request:
+    #   - Short API traffic: 5-10s is plenty
+    #   - Large uploads/downloads: 30-120s
+    #   - Long-polling / SSE: as long as the longest acceptable in-flight hold
+    #
+    # IMPORTANT: your container orchestrator's graceful-stop window
+    # (Docker `stopGracePeriod`, Kubernetes `terminationGracePeriodSeconds`)
+    # must be >= this value + 5s or the orchestrator will SIGKILL the VM
+    # mid-drain and none of the graceful shutdown runs.
+    #
+    # Runtime override: REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS env var.
+    shutdown_drain_seconds: 10,
+
     # Connection admission control (overload protection)
     # Limits concurrent connections in handshake phase to prevent CPU exhaustion
     max_pending_handshakes: 500,

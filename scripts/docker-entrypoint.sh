@@ -2,6 +2,14 @@
 set -e
 
 git config --global --add safe.directory /app
+
+# Ensure deps match the lockfile. --check-locked does a fast local-only check
+# (no Hex.pm network call) and only falls back to a full `mix deps.get` when
+# the lockfile has genuinely changed — e.g. after a new dep was added.
+# This avoids network dependency on every restart and prevents silent version
+# drift in air-gapped / network-restricted environments.
+mix deps.get --check-locked || mix deps.get
+
 mix ecto.migrate
 mix run priv/repo/seeds.exs
 

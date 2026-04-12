@@ -88,7 +88,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Client API
 
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    name = Keyword.get(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: name)
+  end
+
+  @doc """
+  Child spec with a shutdown timeout large enough for `terminate/2` to complete
+  its full graceful-shutdown drain. Without this override, the default worker
+  shutdown of 5000ms causes the parent supervisor to `:brutal_kill` this
+  GenServer mid-drain when `shutdown_drain_seconds` exceeds ~5 seconds.
+  """
+  def child_spec(opts) do
+    drain_ms = Defaults.shutdown_drain_seconds() * 1_000
+    # Buffer for phase-3 socket nudges, phase-5 force-kill, late-registration
+    # polling, logging, and telemetry on top of the main drain window.
+    shutdown_ms = drain_ms + 3_000
+
+    %{
+      id: Keyword.get(opts, :name, __MODULE__),
+      start: {__MODULE__, :start_link, [opts]},
+      type: :worker,
+      restart: :permanent,
+      shutdown: shutdown_ms
+    }
   end
 
   def get_status do
@@ -99,6 +121,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   @impl true
   def init(opts) do
+    # CRITICAL: without this, the supervisor's :shutdown exit signal kills us
+    # instantly and terminate/2 never runs — the entire graceful shutdown
+    # (GOAWAY, Close frames, drain, force-kill) becomes dead code.
+    Process.flag(:trap_exit, true)
+
     port = Keyword.get(opts, :port, Defaults.server_port())
     backlog = Keyword.get(opts, :backlog, Defaults.server_backlog())
     max_connections = Keyword.get(opts, :max_connections, Defaults.server_max_connections())
@@ -125,6 +152,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       Defaults.api_key_cache_ttl_ms()
     )
 
+    # Reset the shutdown flag in case the supervisor is restarting us after a
+    # previous graceful shutdown left it set.
+    :persistent_term.put({__MODULE__, :shutting_down}, false)
+
     case :gen_tcp.listen(port, [
            :binary,
            # Explicitly bind to all interfaces
@@ -144,8 +175,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            keepalive: true
          ]) do
       {:ok, listen_socket} ->
+        # Resolve the actual bound port. When the caller passes port: 0 the OS
+        # assigns an ephemeral one; we want `state.port` to reflect reality so
+        # callers of `:status` can discover it.
+        actual_port =
+          case :inet.port(listen_socket) do
+            {:ok, p} -> p
+            _ -> port
+          end
+
         Logger.info(
-          "🚀 HTTP Proxy server listening on port #{port} (will accept connections shortly)"
+          "🚀 HTTP Proxy server listening on port #{actual_port} (will accept connections shortly)"
         )
 
         Logger.info(
@@ -156,7 +196,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         ConnectionTracker.init_table()
 
         state = %{
-          port: port,
+          port: actual_port,
           listen_socket: listen_socket,
           max_connections: max_connections,
           active_connections: 0,
@@ -224,16 +264,115 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     {:noreply, state}
   end
 
+  # With trap_exit enabled (required for terminate/2 to run on supervisor
+  # shutdown), linked process exits arrive here as messages instead of killing
+  # us. HttpProxyServer doesn't directly link to child processes — AcceptWorkers
+  # are under their own DynamicSupervisor — but this catch-all prevents any
+  # stray EXIT messages from accumulating in the mailbox. Log at debug level
+  # so unexpected links are visible rather than silently swallowed.
+  @impl true
+  def handle_info({:EXIT, pid, reason}, state) do
+    Logger.debug("[HttpProxyServer] Received EXIT from #{inspect(pid)}: #{inspect(reason)}")
+    {:noreply, state}
+  end
+
   @impl true
   def terminate(reason, %{listen_socket: listen_socket, port: port}) do
-    Logger.info("HTTP Proxy Server on port #{port} terminating: #{inspect(reason)}")
-    :gen_tcp.close(listen_socket)
+    Logger.info(
+      "[proxy-shutdown] HttpProxyServer on port #{port} terminating (reason=#{inspect(reason)}) — beginning graceful shutdown"
+    )
+
+    graceful_shutdown(listen_socket, port)
     :ok
   end
 
+  # Second clause — no @impl here; @impl on the first clause covers the
+  # entire function (Elixir applies @impl per-function, not per-clause).
   def terminate(reason, state) do
+    Logger.warning(
+      "[proxy-shutdown] HttpProxyServer terminating without listen socket (reason=#{inspect(reason)}, state_keys=#{inspect(Map.keys(state))})"
+    )
+
+    # init/1 may have failed before the listen socket was created. Best effort:
+    # still try to drain any active connections that somehow exist.
+    graceful_shutdown(nil, nil)
+    :ok
+  end
+
+  # Coordinated graceful shutdown for all connection types.
+  #
+  # 1. Stop accepting new connections by closing the listen socket. AcceptWorker
+  #    processes see :closed from :gen_tcp.accept and exit themselves.
+  # 2. Set the persistent_term :shutting_down flag so any HTTP/1.1 / HTTPS
+  #    keep-alive loops bail before reading the next request.
+  # 3. Hand off to ConnectionTracker.shutdown_all/1, which runs a multi-phase
+  #    drain: gentle signals (HTTP/2 GOAWAY, WebSocket Close), soft wait for
+  #    mid-request HTTP/1 handlers to finish, socket nudging for idle HTTP/1
+  #    handlers, hard wait, then force-kill survivors.
+  defp graceful_shutdown(listen_socket, port) do
+    port_str = if port, do: " on port #{port}", else: ""
+
+    if listen_socket do
+      Logger.info(
+        "[proxy-shutdown] closing listen socket#{port_str} — no new connections accepted"
+      )
+
+      :gen_tcp.close(listen_socket)
+    end
+
+    :persistent_term.put({__MODULE__, :shutting_down}, true)
+
     Logger.info(
-      "HTTP Proxy Server terminating (no socket): #{inspect(reason)}, state: #{inspect(Map.keys(state))}"
+      "[proxy-shutdown] :shutting_down flag set — HTTP/1.1 / HTTPS keep-alive loops will bail before next request"
+    )
+
+    drain_timeout_ms = Defaults.shutdown_drain_seconds() * 1_000
+    active = ConnectionTracker.count()
+    counts_by_type = ConnectionTracker.counts_by_type()
+
+    Logger.info(
+      "[proxy-shutdown] #{active} active connections#{port_str} — starting drain (budget=#{drain_timeout_ms}ms) — breakdown: #{inspect(counts_by_type)}"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :shutdown, :start],
+      %{active_connections: active},
+      %{
+        drain_timeout_ms: drain_timeout_ms,
+        port: port,
+        counts_by_type: counts_by_type
+      }
+    )
+
+    started_at = System.monotonic_time(:millisecond)
+    result = ConnectionTracker.shutdown_all(drain_timeout_ms)
+    duration_ms = System.monotonic_time(:millisecond) - started_at
+
+    result_log =
+      "drained=#{result.drained} killed=#{result.killed} total=#{result.total} " <>
+        "duration=#{duration_ms}ms drained_by_type=#{inspect(result.drained_by_type)} " <>
+        "killed_by_type=#{inspect(result.killed_by_type)}"
+
+    if result.killed > 0 do
+      Logger.warning("[proxy-shutdown] complete with force-kills — #{result_log}")
+    else
+      Logger.info("[proxy-shutdown] complete cleanly — #{result_log}")
+    end
+
+    :telemetry.execute(
+      [:reactive_proxy, :shutdown, :complete],
+      %{
+        duration: duration_ms,
+        drained: result.drained,
+        killed: result.killed,
+        total: result.total
+      },
+      %{
+        port: port,
+        drain_timeout_ms: drain_timeout_ms,
+        drained_by_type: result.drained_by_type,
+        killed_by_type: result.killed_by_type
+      }
     )
 
     :ok
@@ -381,10 +520,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
-    # Continue with existing HTTP/1.1 logic
-    # We need to handle the initial_data that was already read
-    ConnectionTracker.set_type(connection_id, :http)
+    # Check the shutdown flag BEFORE registering in ConnectionTracker to avoid
+    # wasted set_type/set_shutdown_target calls and stale ETS entries when the
+    # handler bails immediately. The accept_worker's `after` block still calls
+    # unregister, so entries are cleaned either way, but this is cleaner.
+    if shutting_down?() do
+      Logger.info(
+        "[proxy-shutdown] rejecting fresh HTTP/1.1 connection from #{real_client_ip} with 503 — proxy shutting down"
+      )
 
+      send_error_response(socket, 503, "Service Unavailable - Proxy shutting down")
+      :gen_tcp.close(socket)
+    else
+      ConnectionTracker.set_type(connection_id, :http)
+
+      # Register the socket as the shutdown target so the drain coordinator can
+      # nudge idle handlers parked in :gen_tcp.recv after the soft drain window.
+      ConnectionTracker.set_shutdown_target(connection_id, {:sync_socket, socket, :gen_tcp})
+
+      do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip)
+    end
+  end
+
+  defp do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
     # First, set to http_bin for HTTP parsing
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
     :ok = :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65_536}, {:active, false}])
@@ -2518,6 +2676,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         # Update connection type to HTTPS after successful SSL handshake
         update_connection_type(:https)
+        set_connection_shutdown_target({:sync_socket, ssl_socket, :ssl})
 
         # Record inbound connection with TLS info
         inbound_id =
@@ -2876,6 +3035,39 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
     inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
+
+    if shutting_down?() do
+      Logger.info(
+        "[proxy-shutdown] HTTPS keep-alive loop bailing after completed request (host=#{host} client=#{inspect(client_ip)})"
+      )
+
+      close_connection(ssl_socket, inbound_id, :normal, conn_stats)
+    else
+      do_handle_ssl_requests(
+        ssl_socket,
+        host,
+        port,
+        client_ip,
+        user_id,
+        auth_info,
+        conn_stats,
+        tenant_id,
+        inbound_id
+      )
+    end
+  end
+
+  defp do_handle_ssl_requests(
+         ssl_socket,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info,
+         conn_stats,
+         tenant_id,
+         inbound_id
+       ) do
     negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
     Logger.debug("[SSL] ALPN negotiated: #{inspect(negotiated_protocol)} for #{host}")
 
@@ -3309,6 +3501,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_http_request(socket, request_data, conn_stats) do
+    # Final flag check before we touch the outbound pool. Catches the TOCTOU
+    # window where a request passed the per-connection flag check (top of
+    # handle_http_connection_loop or handle_http1_connection) but the operator
+    # issued shutdown microseconds later. Returning 503 here avoids dispatching
+    # an upstream request we may not have time to wait for, and prevents
+    # non-idempotent side effects on the upstream for writes that would
+    # otherwise be force-killed mid-response by phase 3/5 of the drain.
+    if shutting_down?() do
+      auth_info = request_data[:auth_info] || %{}
+      inbound_id = Map.get(auth_info, :inbound_connection_id)
+
+      Logger.info(
+        "[proxy-shutdown] rejecting in-flight HTTP request with 503 before upstream dispatch — proxy shutting down"
+      )
+
+      send_error_response(socket, 503, "Service Unavailable - Proxy shutting down")
+      close_connection(socket, inbound_id, :normal, conn_stats)
+    else
+      do_handle_http_request(socket, request_data, conn_stats)
+    end
+  end
+
+  defp do_handle_http_request(socket, request_data, conn_stats) do
     # ALWAYS try test/mock matching first (just like routing rules)
     # This is the primary mechanism for test matching, not the Mock-ID header
     auth_info = request_data[:auth_info] || %{}
@@ -5197,11 +5412,40 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     touch_connection_activity()
 
     client_ip = get_client_ip(socket)
+    inbound_id = get_in(request_data, [:auth_info, :inbound_connection_id])
 
+    # If the proxy is shutting down, do not read another request from this
+    # keep-alive connection: the previous response has already been written, so
+    # this is a clean point to close. The shutdown coordinator may also call
+    # :gen_tcp.shutdown/2 on this socket from the outside to abort handlers
+    # that have already entered :gen_tcp.recv below.
+    if shutting_down?() do
+      Logger.info(
+        "[proxy-shutdown] HTTP/1.1 keep-alive loop bailing after completed request (client=#{inspect(client_ip)})"
+      )
+
+      close_connection(socket, inbound_id, :normal, conn_stats)
+    else
+      handle_http_connection_loop_continue(
+        socket,
+        request_data,
+        conn_stats,
+        client_ip,
+        inbound_id
+      )
+    end
+  end
+
+  defp handle_http_connection_loop_continue(
+         socket,
+         request_data,
+         conn_stats,
+         client_ip,
+         inbound_id
+       ) do
     # Extract cached auth from previous request on this connection
     cached_user_id = Map.get(request_data, :user_id)
     cached_auth_info = Map.get(request_data, :auth_info)
-    inbound_id = get_in(request_data, [:auth_info, :inbound_connection_id])
 
     # CRITICAL: Reset socket to :http_bin packet mode for HTTP parsing
     # The socket may have been set to :raw mode after reading a request body
@@ -5957,6 +6201,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       "WebSocket connection established - parsing and recording frames bidirectionally"
     )
 
+    # Register the loop pid as the protocol-aware shutdown target so the proxy
+    # shutdown coordinator can deliver a Close(1001) frame on its way out.
+    set_connection_shutdown_target({:websocket, self()})
+
     # Main WebSocket loop - parse frames and record traffic
     websocket_loop(
       client_socket,
@@ -6017,6 +6265,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           client_socket,
           socket,
           reason,
+          session_id,
+          tenant_id,
+          inbound_id
+        )
+
+      :graceful_shutdown ->
+        handle_ws_graceful_shutdown(
+          ws_session,
+          client_socket,
           session_id,
           tenant_id,
           inbound_id
@@ -6329,6 +6586,30 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     close_connection(client_socket, inbound_id, :normal)
   end
 
+  # Triggered when ConnectionTracker.shutdown_all/1 sends :graceful_shutdown to
+  # the WebSocket relay loop. Sends a Close(1001 "Going Away") frame to both
+  # peers and tears down the connection cleanly.
+  defp handle_ws_graceful_shutdown(
+         ws_session,
+         client_socket,
+         session_id,
+         tenant_id,
+         inbound_id
+       ) do
+    Logger.info(
+      "[proxy-shutdown][WS #{session_id}] graceful shutdown signal received — sending Close(1001) to client and upstream (tenant=#{inspect(tenant_id)})"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :websocket, :closed],
+      %{count: 1},
+      %{tenant_id: tenant_id, side: :proxy, reason: :graceful_shutdown}
+    )
+
+    WebSocketHandler.close_connection(ws_session, 1001, "Server going away")
+    close_connection(client_socket, inbound_id, :normal)
+  end
+
   defp build_websocket_url(request_data, is_ssl \\ false) do
     # Convert HTTP URL to WebSocket URL
     url = build_url(request_data, is_ssl)
@@ -6490,6 +6771,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       nil -> :ok
       conn_id -> ConnectionTracker.touch(conn_id)
     end
+  end
+
+  # Register a protocol-aware shutdown target for the current connection.
+  # See ConnectionTracker.set_shutdown_target/2 for the accepted shapes.
+  defp set_connection_shutdown_target(target) do
+    case Logger.metadata()[:con_id] do
+      nil -> :ok
+      conn_id -> ConnectionTracker.set_shutdown_target(conn_id, target)
+    end
+  end
+
+  # Returns true if HttpProxyServer.terminate/2 has been entered. Used by
+  # HTTP/1.1 and HTTPS keep-alive loops to bail out before reading the next
+  # request from a persistent connection during graceful shutdown.
+  defp shutting_down? do
+    :persistent_term.get({__MODULE__, :shutting_down}, false)
   end
 
   # --- Inbound connection recording ---

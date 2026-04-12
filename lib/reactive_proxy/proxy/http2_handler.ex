@@ -127,6 +127,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       peer_settings: %{},
       buffer: <<>>,
       goaway_sent: false,
+      # Highest stream ID we've received a HEADERS frame for. Used as the
+      # last-stream-id field of GOAWAY during graceful shutdown so the client
+      # knows in-flight streams will still be processed.
+      last_received_stream_id: 0,
       # Set to true when client closes connection but writers are still active
       closing: false,
       # Timer ref for deferred shutdown (prevents duplicate timers)
@@ -405,6 +409,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # Start GenServer for this connection
     {:ok, pid} = GenServer.start_link(__MODULE__, initial_state)
 
+    # Register the GenServer pid as the protocol-aware shutdown target so
+    # HttpProxyServer.terminate/2 can reach it directly during graceful shutdown.
+    # Note: ConnectionTracker still tracks the *calling* process (which monitors
+    # this GenServer) so cleanup_by_pid still works after either side dies.
+    ConnectionTracker.set_shutdown_target(connection_id, {:http2, pid})
+
     # Transfer socket control to the GenServer process
     case socket_type do
       :ssl ->
@@ -509,7 +519,41 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {:ok, state}
   end
 
+  @doc """
+  Initiates graceful shutdown of an HTTP/2 connection.
+
+  Sends a GOAWAY frame with the current highest received stream id and
+  `NO_ERROR`, then defers the actual stop until any in-flight stream writers
+  have drained (with the existing 5s deadline). New streams arriving after the
+  GOAWAY are refused.
+  """
+  @spec graceful_shutdown(pid()) :: :ok
+  def graceful_shutdown(pid) when is_pid(pid) do
+    GenServer.cast(pid, :graceful_shutdown)
+  end
+
   @impl GenServer
+  def handle_cast(:graceful_shutdown, %{goaway_sent: true} = state) do
+    # Already shutting down — nothing to do.
+    {:noreply, state}
+  end
+
+  def handle_cast(:graceful_shutdown, state) do
+    Logger.info(
+      "[proxy-shutdown][HTTP/2 #{state.connection_id}] graceful_shutdown cast received: " <>
+        "active_streams=#{map_size(state.streams)} " <>
+        "active_writers=#{map_size(state.active_writers)} " <>
+        "last_stream_id=#{state.last_received_stream_id}"
+    )
+
+    # NO_ERROR (0x00) tells the client this is a clean shutdown. last_stream_id
+    # is the highest stream we've accepted so the client knows in-flight streams
+    # will still be processed and earlier streams need not be retried.
+    send_goaway(state, 0x00, "graceful_shutdown", state.last_received_stream_id)
+    new_state = begin_graceful_shutdown(%{state | goaway_sent: true})
+    {:noreply, new_state}
+  end
+
   def handle_cast(:start_processing, state) do
     # Set socket to active mode with bounded buffer to prevent unbounded memory growth.
     # When the counter reaches 0, we get tcp_passive/ssl_passive and re-enable.
@@ -1495,12 +1539,35 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp handle_headers_frame(
+         %{stream_id: stream_id, payload: _payload, flags: _flags} = _frame,
+         %{goaway_sent: true} = state
+       ) do
+    # After GOAWAY we must not accept new streams (RFC 7540 §6.8). Well-behaved
+    # clients won't send new HEADERS after receiving GOAWAY, but we enforce it
+    # server-side to prevent misbehaving clients from extending the drain.
+    #
+    # Per RFC 7540 §5.1.2, REFUSED_STREAM tells the client the stream was not
+    # processed at all and is safe to retry on a fresh connection.
+    Logger.debug(
+      "[HTTP/2 #{state.connection_id}] Refusing HEADERS stream=#{stream_id} — GOAWAY already sent"
+    )
+
+    send_rst_stream(state, stream_id, @refused_stream)
+    {:continue, state}
+  end
+
+  defp handle_headers_frame(
          %{stream_id: stream_id, payload: payload, flags: flags} = _frame,
          state
        ) do
     Logger.debug(
       "[HTTP/2 Inbound] HEADERS stream=#{stream_id} flags=#{flags} active_streams=#{map_size(state.streams)}"
     )
+
+    # Track the highest client-initiated stream id we've ever seen, so that a
+    # GOAWAY emitted during graceful shutdown can advertise the correct
+    # last-stream-id (RFC 7540 §6.8) and clients know which streams to retry.
+    state = %{state | last_received_stream_id: max(state.last_received_stream_id, stream_id)}
 
     # Drain any pending stream completion messages before checking the limit.
     # The H2StreamWriter sends END_STREAM to the socket, then sends
@@ -3172,12 +3239,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp send_goaway(state, error_code, debug_data) when is_binary(debug_data) do
-    # We haven't processed any streams successfully yet
-    last_stream_id = 0
+    # Default behaviour for protocol errors / connection close: last_stream_id=0
+    # tells the client we may not have processed anything.
+    send_goaway(state, error_code, debug_data, 0)
+  end
+
+  defp send_goaway(state, error_code, debug_data, last_stream_id)
+       when is_binary(debug_data) and is_integer(last_stream_id) do
     payload = <<last_stream_id::32, error_code::32, debug_data::binary>>
     frame = build_frame(@frame_type_goaway, 0x00, 0, payload)
     socket_send(state, frame)
-    Logger.debug("[HTTP/2] Sent GOAWAY with error #{error_code}: #{debug_data}")
+
+    Logger.debug(
+      "[HTTP/2] Sent GOAWAY with error #{error_code}, last_stream_id #{last_stream_id}: #{debug_data}"
+    )
   end
 
   # Process the initial request from h2c upgrade as stream 1
