@@ -14,9 +14,17 @@ defmodule ReactiveProxyWeb.Endpoint do
 
   socket "/live", Phoenix.LiveView.Socket,
     websocket: [connect_info: [session: @session_options]],
-    longpoll: [connect_info: [session: @session_options]]
+    longpoll: [connect_info: [session: @session_options]],
+    # Reduce the socket drainer shutdown timeout from the 30s default.
+    # The drainer waits for connected LiveView/long-poll clients to
+    # finish before letting the Endpoint terminate. 5s is enough for
+    # graceful disconnect; the proxy shutdown drain runs after this.
+    drainer: [shutdown: 5_000, batch_interval: 1_000]
 
-  socket "/ws/gql", ReactiveProxyWeb.GraphqlSocket, websocket: true, longpoll: true
+  socket "/ws/gql", ReactiveProxyWeb.GraphqlSocket,
+    websocket: true,
+    longpoll: true,
+    drainer: [shutdown: 5_000, batch_interval: 1_000]
 
   # Serve at "/" the static files from "priv/static" directory.
   #
@@ -42,7 +50,9 @@ defmodule ReactiveProxyWeb.Endpoint do
       otp_app: :reactive_proxy,
       path: "/ash_ai/mcp"
 
-    socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket
+    socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket,
+      drainer: [shutdown: 3_000, batch_interval: 1_000]
+
     plug Phoenix.LiveReloader
     plug Phoenix.CodeReloader
     plug AshPhoenix.Plug.CheckCodegenStatus

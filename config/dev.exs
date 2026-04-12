@@ -99,7 +99,16 @@ config :reactive_proxy, ReactiveProxy.ObanRepo,
 # to bundle .js and .css sources.
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   # Binding to all interfaces to allow Docker access
-  http: [ip: {0, 0, 0, 0}, port: String.to_integer(System.get_env("PORT") || "4000")],
+  http: [
+    ip: {0, 0, 0, 0},
+    port: String.to_integer(System.get_env("PORT") || "4000"),
+    # Reduce Bandit/Thousand Island's in-flight connection drain from the
+    # 15s default. During shutdown, Bandit waits this long for open HTTP
+    # connections on port 4000 (the Phoenix web UI) to finish before
+    # force-closing them. 5s is enough for typical web requests; the
+    # proxy's own drain (port 8888) runs separately via HttpProxyServer.
+    thousand_island_options: [shutdown_timeout: 5_000]
+  ],
   check_origin: false,
   code_reloader: true,
   debug_errors: true,

@@ -30,6 +30,14 @@ services:
         USER_GID: ${USER_GID:-1000}
     container_name: reactive_proxy_app
     restart: unless-stopped
+    # Graceful shutdown window. Docker sends SIGTERM, waits up to this long for
+    # the app to exit cleanly, then SIGKILLs. Budget breakdown:
+    #   - Phoenix socket drainers (LiveView, GraphQL, LiveReloader): ~5-13s
+    #   - Bandit HTTP server drain (port 4000): up to 5s
+    #   - Proxy connection drain (port 8888): up to shutdown_drain_seconds + 3s
+    #   - Other OTP children: ~2s
+    # If you raise REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS, raise this too.
+    stop_grace_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -55,6 +63,12 @@ services:
       PHX_HOST: localhost
       PORT: 4000
       PROXY_PORT: 8888
+      # Graceful shutdown drain window in seconds. Phase-based drain:
+      #   ~half for mid-request HTTP/1 handlers to finish, ~half for socket
+      #   nudge + HTTP/2 GOAWAY / WebSocket Close drain. Tune upward if you
+      #   serve large uploads, long-polling, or SSE. If you raise this,
+      #   raise `stop_grace_period` above by the same amount.
+      REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS: "10"
       GIT_SSH_KEY_PATH: /run/secrets/git_deploy_key
     volumes:
       # Mount source code for hot reload
