@@ -52,7 +52,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
         :module_version,
         :error_message,
         :compiled_at,
-        :compilation_time_ms,
+        :compilation_time_us,
         :active_version,
         :available_versions
       ]
@@ -87,7 +87,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
       accept [
         :status,
         :compiled_at,
-        :compilation_time_ms,
+        :compilation_time_us,
         :error_message,
         :rules_hash,
         :module_version,
@@ -109,7 +109,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
       accept [
         :status,
         :compiled_at,
-        :compilation_time_ms,
+        :compilation_time_us,
         :rules_hash,
         :module_version,
         :available_versions
@@ -135,7 +135,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
         changeset
         |> Ash.Changeset.change_attribute(:status, "failed")
         |> Ash.Changeset.change_attribute(:compiled_at, nil)
-        |> Ash.Changeset.change_attribute(:compilation_time_ms, nil)
+        |> Ash.Changeset.change_attribute(:compilation_time_us, nil)
       end
     end
 
@@ -227,7 +227,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
 
   validations do
     validate one_of(:status, ["idle", "compiling", "compiled", "failed"])
-    validate numericality(:compilation_time_ms, greater_than_or_equal_to: 0)
+    validate numericality(:compilation_time_us, greater_than_or_equal_to: 0)
     validate numericality(:module_version, greater_than_or_equal_to: 0)
     validate string_length(:rules_hash, max: 255)
     validate string_length(:error_message, max: 5000)
@@ -253,9 +253,9 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
       description "When the last successful compilation completed"
     end
 
-    attribute :compilation_time_ms, :integer do
+    attribute :compilation_time_us, :integer do
       public? true
-      description "How long the last compilation took in milliseconds"
+      description "How long the last compilation took in microseconds"
     end
 
     attribute :error_message, :string do

@@ -168,8 +168,8 @@ defmodule ReactiveProxy.RoutingRules do
         new_succ = if exec.success, do: succ + 1, else: succ
 
         {new_t_sum, new_t_cnt} =
-          if exec.execution_time_ms,
-            do: {t_sum + exec.execution_time_ms, t_cnt + 1},
+          if exec.execution_time_us,
+            do: {t_sum + exec.execution_time_us, t_cnt + 1},
             else: {t_sum, t_cnt}
 
         {tot + 1, new_succ, new_t_sum, new_t_cnt, MapSet.put(ids, exec.routing_rule_id)}
@@ -193,8 +193,8 @@ defmodule ReactiveProxy.RoutingRules do
             new_succ = if exec.success, do: succ + 1, else: succ
 
             {new_t_sum, new_t_cnt} =
-              if exec.execution_time_ms,
-                do: {t_sum + exec.execution_time_ms, t_cnt + 1},
+              if exec.execution_time_us,
+                do: {t_sum + exec.execution_time_us, t_cnt + 1},
                 else: {t_sum, t_cnt}
 
             {tot + 1, new_succ, new_t_sum, new_t_cnt}

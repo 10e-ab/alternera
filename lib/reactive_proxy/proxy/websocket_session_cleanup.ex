@@ -93,53 +93,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
 
           # Track successfully cleaned session IDs for memory cleanup
           {results, cleaned_session_ids} =
-            Enum.map_reduce(stale_sessions, [], fn session, acc ->
-              Logger.debug(
-                "Closing stale session: #{session.session_id} (connected at #{session.connected_at})"
-              )
-
-              changeset =
-                Ash.Changeset.for_update(session, :close_session, %{
-                  close_code: 1006,
-                  # Abnormal closure
-                  close_reason: "Stale session cleanup"
-                })
-
-              case Ash.update(changeset,
-                     tenant: session.tenant_id,
-                     actor: ReactiveProxy.SystemActor.new()
-                   ) do
-                {:ok, updated_session} ->
-                  # Broadcast session update via StreamBuffer
-                  tenant_id_str =
-                    ReactiveProxy.StreamTypes.normalize_tenant_id(updated_session.tenant_id)
-
-                  stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
-
-                  ReactiveProxy.StreamBuffer.add_message(
-                    stream_type,
-                    {:websocket_session_updated, updated_session},
-                    %{tenant_id: tenant_id_str}
-                  )
-
-                  {:ok, [session.session_id | acc]}
-
-                {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} ->
-                  # Session was already modified/closed by another process — not an error
-                  Logger.debug(
-                    "Stale session #{session.session_id} already updated, skipping"
-                  )
-
-                  {:ok, [session.session_id | acc]}
-
-                {:error, error} ->
-                  Logger.error(
-                    "Failed to close stale session #{session.session_id}: #{inspect(error)}"
-                  )
-
-                  {{:error, error}, acc}
-              end
-            end)
+            Enum.map_reduce(stale_sessions, [], &close_stale_session/2)
 
           failures = Enum.count(results, &match?({:error, _}, &1))
 
@@ -167,6 +121,46 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
       {:error, error} ->
         Logger.error("Failed to query stale sessions: #{inspect(error)}")
         {:error, error}
+    end
+  end
+
+  defp close_stale_session(session, acc) do
+    Logger.debug(
+      "Closing stale session: #{session.session_id} (connected at #{session.connected_at})"
+    )
+
+    changeset =
+      Ash.Changeset.for_update(session, :close_session, %{
+        close_code: 1006,
+        close_reason: "Stale session cleanup"
+      })
+
+    case Ash.update(changeset,
+           tenant: session.tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
+      {:ok, updated_session} ->
+        tenant_id_str =
+          ReactiveProxy.StreamTypes.normalize_tenant_id(updated_session.tenant_id)
+
+        stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
+
+        ReactiveProxy.StreamBuffer.add_message(
+          stream_type,
+          {:websocket_session_updated, updated_session},
+          %{tenant_id: tenant_id_str}
+        )
+
+        {:ok, [session.session_id | acc]}
+
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} ->
+        Logger.debug("Stale session #{session.session_id} already updated, skipping")
+        {:ok, [session.session_id | acc]}
+
+      {:error, error} ->
+        Logger.error("Failed to close stale session #{session.session_id}: #{inspect(error)}")
+
+        {{:error, error}, acc}
     end
   end
 end

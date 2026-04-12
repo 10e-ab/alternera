@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   }
 
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @pubsub_topic "observatory:runs"
   @page_size 25
@@ -1979,8 +1980,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       <.obs_status_badge status={result.status} />
                     </td>
                     <td class="px-3 py-1.5 text-right text-gray-500">
-                      <%= if result.duration_ms do %>
-                        {format_duration_ms(result.duration_ms)}
+                      <%= if result.duration_us do %>
+                        {FormatHelpers.format_duration_us(result.duration_us)}
                       <% end %>
                     </td>
                   </tr>
@@ -2636,13 +2637,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       diff < 3600 -> "#{div(diff, 60)}m #{rem(diff, 60)}s"
       true -> "#{div(diff, 3600)}h #{div(rem(diff, 3600), 60)}m"
     end
-  end
-
-  defp format_duration_ms(ms) when ms < 1000, do: "#{ms}ms"
-
-  defp format_duration_ms(ms) do
-    seconds = ms / 1000
-    "#{:erlang.float_to_binary(seconds, decimals: 1)}s"
   end
 
   defp group_metrics(metrics) do

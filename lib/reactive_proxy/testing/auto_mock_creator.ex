@@ -37,6 +37,8 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   - `spy_url` — regex; URLs matching this become spies (when types includes :spy)
   - `mock_url` — regex; URLs matching this become mocks (when types includes :mock)
   - `request_data` — original request map for duplicate detection via TestMatcher
+  - `delay` — `:real` to mirror the exchange's upstream response time, or a
+    non-negative integer (ms) for an explicit delay; defaults to `0`
 
   When both `spy_url` and `mock_url` are set:
   - URL matches `mock_url` → mock
@@ -86,6 +88,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     types = Keyword.get(opts, :types, [:mock])
     spy_url = Keyword.get(opts, :spy_url)
     mock_url = Keyword.get(opts, :mock_url)
+    delay = Keyword.get(opts, :delay)
 
     test_type = determine_test_type(exchange.url, types, spy_url, mock_url)
 
@@ -118,11 +121,27 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         )
 
         case test_type do
-          :mock -> create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels)
-          :spy -> create_spy_from_exchange(exchange, test_id, tenant_id, actor, labels)
+          :mock -> create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay)
+          :spy -> create_spy_from_exchange(exchange, test_id, tenant_id, actor, labels, delay)
         end
     end
   end
+
+  # Resolves the :delay opt against an exchange to a concrete response_delay_ms value.
+  # `nil` (header absent) → 0 (default).
+  # `:real` → observed upstream response time, converted µs → ms.
+  # integer → that value, clamped to >= 0.
+  defp resolve_response_delay_ms(nil, _exchange), do: 0
+
+  defp resolve_response_delay_ms(:real, exchange) do
+    case exchange.response_time_us do
+      us when is_integer(us) and us >= 0 -> div(us, 1000)
+      _ -> 0
+    end
+  end
+
+  defp resolve_response_delay_ms(ms, _exchange) when is_integer(ms) and ms >= 0, do: ms
+  defp resolve_response_delay_ms(_, _exchange), do: 0
 
   @doc """
   Creates a mock test from a completed exchange. Delegates to create_test with type: :mock.
@@ -198,6 +217,9 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
   Options:
   - `types` — list of types to update, e.g. `[:mock]`, `[:spy]`, `[:mock, :spy]` (default: all types)
+  - `delay` — `:real` to mirror the exchange's upstream response time, or a
+    non-negative integer (ms) for an explicit delay; when omitted the existing
+    `response_delay_ms` value is left untouched
   """
   def update_mock(exchange_id, test_id, tenant_id, opts \\ []) do
     Logger.info(
@@ -207,6 +229,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     actor = SystemActor.new()
     labels = Keyword.get(opts, :labels, %{})
     types = Keyword.get(opts, :types)
+    delay = Keyword.get(opts, :delay)
 
     # Find all tests by test_id header condition (direct DB lookup, bypasses compiled module cache)
     tests = find_all_tests_by_test_id(test_id, tenant_id)
@@ -242,7 +265,8 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
                   tenant_id,
                   actor,
                   labels,
-                  test_id
+                  test_id,
+                  delay
                 )
               end)
 
@@ -286,9 +310,19 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
-  defp create_spy_from_exchange(exchange, test_id, tenant_id, actor, labels) do
+  defp create_spy_from_exchange(exchange, test_id, tenant_id, actor, labels, delay) do
     assertions = build_default_spy_assertions(exchange)
-    create_test_from_exchange(:spy, exchange, test_id, tenant_id, actor, labels, assertions)
+
+    create_test_from_exchange(
+      :spy,
+      exchange,
+      test_id,
+      tenant_id,
+      actor,
+      labels,
+      assertions,
+      delay
+    )
   end
 
   defp build_default_spy_assertions(exchange) do
@@ -388,7 +422,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
     query =
       Test
-      |> Ash.Query.select([:id, :type, :conditions, :assertions, :labels])
+      |> Ash.Query.select([:id, :type, :conditions, :assertions, :labels, :tenant_id])
       |> Ash.Query.filter(
         fragment(
           "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",
@@ -415,7 +449,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
     query =
       Test
-      |> Ash.Query.select([:id, :type, :conditions, :assertions, :labels])
+      |> Ash.Query.select([:id, :type, :conditions, :assertions, :labels, :tenant_id])
       |> Ash.Query.filter(
         fragment(
           "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",
@@ -453,7 +487,33 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
-  defp apply_exchange_update(test, exchange, exchange_id, tenant_id, actor, labels, test_id) do
+  defp apply_exchange_update(
+         test,
+         exchange,
+         exchange_id,
+         tenant_id,
+         actor,
+         labels,
+         test_id,
+         delay
+       ) do
+    updates = build_update_map(test, exchange, labels, test_id, delay)
+
+    case Ash.update(test, updates, actor: actor, tenant: tenant_id) do
+      {:ok, updated_test} ->
+        Logger.info(
+          "[AutoMockCreator] Updated mock #{updated_test.id} from exchange #{exchange_id}"
+        )
+
+        {:ok, updated_test}
+
+      {:error, error} ->
+        Logger.error("[AutoMockCreator] Failed to update mock: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp build_update_map(test, exchange, labels, test_id, delay) do
     conditions = maybe_add_seq_condition(test.conditions || %{}, exchange.request_headers)
 
     uri = URI.parse(exchange.url || "/")
@@ -477,24 +537,16 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         %{}
       end
 
-    updates =
-      Map.merge(
-        build_response_updates(exchange, conditions, merged_labels),
-        assertion_updates
-      )
+    delay_updates =
+      if is_nil(delay) do
+        %{}
+      else
+        %{response_delay_ms: resolve_response_delay_ms(delay, exchange)}
+      end
 
-    case Ash.update(test, updates, actor: actor, tenant: tenant_id) do
-      {:ok, updated_test} ->
-        Logger.info(
-          "[AutoMockCreator] Updated mock #{updated_test.id} from exchange #{exchange_id}"
-        )
-
-        {:ok, updated_test}
-
-      {:error, error} ->
-        Logger.error("[AutoMockCreator] Failed to update mock: #{inspect(error)}")
-        {:error, error}
-    end
+    build_response_updates(exchange, conditions, merged_labels)
+    |> Map.merge(assertion_updates)
+    |> Map.merge(delay_updates)
   end
 
   defp build_response_updates(exchange, conditions, labels) do
@@ -517,21 +569,39 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     }
   end
 
-  defp create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels) do
+  defp create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay) do
     if is_nil(exchange.status_code) do
       Logger.error("[AutoMockCreator] Exchange #{exchange.id} has no response")
       {:error, :no_response}
     else
-      do_create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels)
+      do_create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay)
     end
   end
 
-  defp do_create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels) do
-    create_test_from_exchange(:mock, exchange, test_id, tenant_id, actor, labels, %{})
+  defp do_create_mock_from_exchange(exchange, test_id, tenant_id, actor, labels, delay) do
+    create_test_from_exchange(
+      :mock,
+      exchange,
+      test_id,
+      tenant_id,
+      actor,
+      labels,
+      %{},
+      delay
+    )
   end
 
   # Shared helper for creating mock or spy tests from an exchange.
-  defp create_test_from_exchange(type, exchange, test_id, tenant_id, actor, labels, assertions) do
+  defp create_test_from_exchange(
+         type,
+         exchange,
+         test_id,
+         tenant_id,
+         actor,
+         labels,
+         assertions,
+         delay
+       ) do
     url_string = exchange.url || "/"
     uri = URI.parse(url_string)
 
@@ -617,7 +687,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       response_storage_type: exchange.response_storage_type,
       response_is_truncated: exchange.response_is_truncated,
       response_time_us: exchange.response_time_us,
-      response_delay_ms: 0,
+      response_delay_ms: resolve_response_delay_ms(delay, exchange),
       assertions: assertions,
       client_ip: exchange.client_ip,
       user_agent: exchange.user_agent,

@@ -81,24 +81,24 @@ defmodule ReactiveProxy.Testing.Assertions.Evaluator do
   def evaluate(assertions_structure, request, response, opts \\ [])
 
   def evaluate(assertions_structure, request, response, opts) when is_map(assertions_structure) do
-    start_time = System.monotonic_time(:millisecond)
+    start_time = System.monotonic_time(:microsecond)
     variables = Keyword.get(opts, :variables, %{})
 
     result = evaluate_group(assertions_structure, request, response, variables)
 
-    evaluation_duration = System.monotonic_time(:millisecond) - start_time
+    evaluation_duration = System.monotonic_time(:microsecond) - start_time
 
     {status, details} =
       case result do
         {:ok, group_result} ->
-          {:success, Map.put(group_result, :evaluation_duration_ms, evaluation_duration)}
+          {:success, Map.put(group_result, :evaluation_duration_us, evaluation_duration)}
 
         {:error, group_result} ->
-          {:failure, Map.put(group_result, :evaluation_duration_ms, evaluation_duration)}
+          {:failure, Map.put(group_result, :evaluation_duration_us, evaluation_duration)}
       end
 
     Logger.debug(
-      "[Assertions.Evaluator] Evaluation completed in #{evaluation_duration}ms: #{status}"
+      "[Assertions.Evaluator] Evaluation completed in #{evaluation_duration}µs: #{status}"
     )
 
     {status, details}

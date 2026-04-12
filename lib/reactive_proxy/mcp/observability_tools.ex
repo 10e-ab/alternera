@@ -271,7 +271,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                          original_url: e.original_url,
                          transformed_url: e.transformed_url,
                          success: e.success,
-                         execution_time_ms: e.execution_time_ms,
+                         execution_time_us: e.execution_time_us,
                          error_message: e.error_message,
                          inserted_at: e.inserted_at
                        }

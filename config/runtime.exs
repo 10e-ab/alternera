@@ -140,6 +140,10 @@ end
 # REACTIVE_PROXY_ACCEPT_WORKERS: Number of concurrent accept workers
 # REACTIVE_PROXY_MAX_PENDING_HANDSHAKES: Max concurrent connections in handshake phase
 # REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS: Max total connections across all tenants
+# REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS: How long graceful shutdown waits for
+#   in-flight connections to finish before force-killing them. MUST be less than
+#   the container orchestrator's graceful-stop window (Docker stopGracePeriod,
+#   Kubernetes terminationGracePeriodSeconds) minus 5 seconds.
 proxy_overrides =
   [
     if(val = env_int.("REACTIVE_PROXY_PORT"), do: {:port, val}),
@@ -151,6 +155,9 @@ proxy_overrides =
     ),
     if(val = env_int.("REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS"),
       do: {:max_total_connections, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS"),
+      do: {:shutdown_drain_seconds, val}
     ),
     # Security hardening settings
     if(val = env_int.("REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP"),

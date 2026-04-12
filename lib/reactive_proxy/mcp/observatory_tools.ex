@@ -344,7 +344,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
                        status: to_string(r.status),
                        error_message: r.error_message,
                        stacktrace: r.stacktrace,
-                       duration_ms: r.duration_ms
+                       duration_us: r.duration_us
                      }
                    end),
                  count: length(failures)
@@ -506,7 +506,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
               test_file: r.test_file,
               test_name: r.test_name,
               status: to_string(r.status),
-              duration_ms: r.duration_ms,
+              duration_us: r.duration_us,
               error_message: r.error_message,
               stacktrace: r.stacktrace
             }

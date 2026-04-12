@@ -54,8 +54,8 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       match_type: :conditions,
       matched_conditions: %{"method" => "GET"},
       triggered_by: :manual,
-      matching_duration_ms: 5,
-      execution_duration_ms: 10
+      matching_duration_us: 5_000,
+      execution_duration_us: 10_000
     }
 
     attrs = Map.merge(default_attrs, attrs)

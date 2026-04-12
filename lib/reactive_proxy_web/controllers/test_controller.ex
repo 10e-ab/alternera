@@ -795,7 +795,7 @@ defmodule ReactiveProxyWeb.TestController do
       "latest_version": 1,
       "active_version": 1,
       "last_compiled_at": "...",
-      "compilation_time_ms": 123
+      "compilation_time_us": 123
     }
   }
   ```
@@ -811,7 +811,7 @@ defmodule ReactiveProxyWeb.TestController do
             latest_version: status.module_version,
             active_version: status.active_version,
             compiled_at: if(status.compiled_at, do: DateTime.to_iso8601(status.compiled_at)),
-            compilation_time_ms: status.compilation_time_ms
+            compilation_time_us: status.compilation_time_us
           }
         })
 
@@ -1147,7 +1147,7 @@ defmodule ReactiveProxyWeb.TestController do
               exchange_id: ex.exchange_id,
               request_id: ex.request_id,
               success: ex.success,
-              execution_time_ms: ex.execution_time_ms,
+              execution_time_us: ex.execution_time_us,
               method: ex.method,
               original_url: ex.original_url,
               transformed_url: ex.transformed_url,

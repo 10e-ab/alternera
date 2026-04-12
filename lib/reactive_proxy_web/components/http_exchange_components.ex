@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   # Import all Mishka components including icon and badge
   use ReactiveProxyWeb.Components.MishkaComponents
   # Import details view components
@@ -1691,9 +1692,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <% end %>
 
               <%!-- Execution Timing --%>
-              <%= if @test_execution.execution_duration_ms do %>
+              <%= if @test_execution.execution_duration_us do %>
                 <div class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                  Evaluation time: {@test_execution.execution_duration_ms}ms
+                  Evaluation time: {FormatHelpers.format_duration_us(
+                    @test_execution.execution_duration_us
+                  )}
                 </div>
               <% end %>
             </div>

@@ -86,17 +86,26 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
   end
 
   defp cache_lookup(api_key, ttl_ms) do
-    case :ets.lookup(@table, api_key) do
-      [{^api_key, subject, inserted_at}] ->
-        if System.monotonic_time(:millisecond) - inserted_at < ttl_ms do
-          {:ok, subject}
-        else
-          :ets.delete(@table, api_key)
-          :miss
-        end
+    # Guard against the ETS table being destroyed between ensure_table() and
+    # this lookup. This race occurs in test environments where async tests
+    # share the lazily-created table: if the owner process exits, the table
+    # disappears. We check existence explicitly rather than rescuing a broad
+    # ArgumentError which could mask unrelated bugs.
+    if :ets.whereis(@table) == :undefined do
+      :miss
+    else
+      case :ets.lookup(@table, api_key) do
+        [{^api_key, subject, inserted_at}] ->
+          if System.monotonic_time(:millisecond) - inserted_at < ttl_ms do
+            {:ok, subject}
+          else
+            :ets.delete(@table, api_key)
+            :miss
+          end
 
-      [] ->
-        :miss
+        [] ->
+          :miss
+      end
     end
   end
 

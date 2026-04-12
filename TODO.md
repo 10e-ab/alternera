@@ -2,19 +2,16 @@
 - [-] Add support for partition by day and by month
   - [ ] Test day partitioning
   - [ ] Test month partitioning
-- [x] Make API and MCP support "complete" All features that is present in the UI should be accessible via API
 - [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
 - [ ] Make variables a pro feature
-- [ ] When creating/update mocks/spies using http header, add support for setting the delay based on real response time
 - [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
-- [ ] Change `execution_duration_ms` to microseconds for consistency with other timing fields (response_time_us, proxy_overhead_us, etc.)
+- [x] Change `execution_duration_ms` to microseconds for consistency with other timing fields (response_time_us, proxy_overhead_us, etc.)
 ## UI/Frontend
 - [ ] Add Tree view (organize by labels) to Rules page, same as Tests
 - [ ] Manually test body transformers
 - [ ] Unify style for hover over collapsed views
 - [ ] Improve the diff and UI for test staleness. And make this an optional feature
 - [ ] Add XML/text support for body field ignore rules in IgnoreRuleMatcher (currently only JSON is supported via `extract_changed_fields_from_diff`). For XML, could extract element paths. For plain text, could support line-number or regex-based ignore patterns. Add the new types to the global tenant settings UI as well.
-- [ ] Should we merge Mocks and Spies to one view in Tests?
 ### High Priority
 
 ### Search & Monitoring
@@ -28,9 +25,6 @@
 - [ ] Add tenant settings to enable/disable auto-mock headers (CREATE, UPDATE, DELETE separately)
 
 ### Test Labels & Organization
-- [x] Add `labels` map attribute to Test resource + migration
-- [x] Auto-label from `reactive-proxy-*` headers during auto-mock creation
-- [x] Support `REACTIVE-PROXY-TEST-LABELS` header for extra labels
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
@@ -42,13 +36,10 @@
 - [ ] Graceful proxy shutdown — currently `spawn`ed connection handler processes are orphaned on shutdown (no close frames sent to WebSocket clients, no drain period for in-flight HTTP requests). `HttpProxyServer.terminate/2` should signal active connections via `ConnectionTracker`, wait up to N seconds for them to finish, then force-close.
 
 ### Features
-- [x] WebSocket permessage-deflate compression passthrough — plumbing exists but disabled because the proxy uses a single shared `Mint.WebSocket` state for both directions. Needs per-direction WebSocket states in `websocket_handler.ex`
 - [ ] HTTP trailer forwarding — proxy currently drops trailers silently. See `docs/HTTP_TRAILER_SUPPORT.md` for full implementation plan
+- [ ] Import: resolve `body_ref` references (e.g. `%{"body_ref" => "sha256:abc..."}`) against the archive's `bodies` map in `Importer.build_test_response_params`
 
 ### Bugs
-- [x] Proxy doesn't record exchanges for connection-level upstream failures — client gets 502/503 but no exchange is saved to the database
-- [x] Chunked body streaming fails for chunks > 64KB over HTTP/2 — `stream_body_chunk` exceeds the flow control window (65,535 bytes)
-
 ### Database
 - [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables.
 
@@ -110,6 +101,16 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 
 # Completed Items
+
+- [x] When creating/update mocks/spies using http header, add support for setting the delay based on real response time
+- [x] Should we merge Mocks and Spies to one view in Tests?
+- [x] Add `labels` map attribute to Test resource + migration
+- [x] Auto-label from `reactive-proxy-*` headers during auto-mock creation
+- [x] Support `REACTIVE-PROXY-TEST-LABELS` header for extra labels
+- [x] WebSocket permessage-deflate compression passthrough — plumbing exists but disabled because the proxy uses a single shared `Mint.WebSocket` state for both directions. Needs per-direction WebSocket states in `websocket_handler.ex`
+- [x] Make API and MCP support "complete" All features that is present in the UI should be accessible via API
+- [x] Proxy doesn't record exchanges for connection-level upstream failures — client gets 502/503 but no exchange is saved to the database
+- [x] Chunked body streaming fails for chunks > 64KB over HTTP/2 — `stream_body_chunk` exceeds the flow control window (65,535 bytes)
 - [x] Upgrade to PostgreSQL 18 and start using native UUIDv7 (`uuidv7()`) for http_exchanges IDs
   - PG 18 has built-in `uuidv7()` - time-ordered UUIDs that encode a millisecond timestamp
   - Enables partitioning directly on the UUID column (PK becomes `(tenant_id, id)` instead of `(tenant_id, requested_at, id)`)

@@ -572,8 +572,9 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   def type_badge_class(_), do: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-400"
 
   def format_duration(nil), do: "-"
-  def format_duration(ms) when ms < 1000, do: "#{ms}ms"
-  def format_duration(ms), do: "#{Float.round(ms / 1000, 2)}s"
+  def format_duration(us) when us < 1000, do: "#{us}µs"
+  def format_duration(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
+  def format_duration(us), do: "#{Float.round(us / 1_000_000, 2)}s"
 
   def format_result(:success), do: "Success"
   def format_result(:failure), do: "Failure"

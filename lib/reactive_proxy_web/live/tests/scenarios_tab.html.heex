@@ -391,7 +391,7 @@
                                 </div>
                                 <div class="text-xs text-gray-400">
                                   {execution.steps_passed}/{execution.steps_total} passed
-                                  · {execution.duration_ms}ms
+                                  · {FormatHelpers.format_duration_us(execution.duration_us || 0)}
                                 </div>
                               </div>
                               <.icon
@@ -472,7 +472,7 @@
             </div>
             <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
               <div class="text-2xl font-bold text-gray-900 dark:text-white">
-                {@selected_execution.duration_ms || 0}ms
+                {FormatHelpers.format_duration_us(@selected_execution.duration_us || 0)}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">Duration</div>
             </div>
@@ -595,8 +595,10 @@
 
                   <%!-- Duration --%>
                   <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
-                    <%= if step_result["duration_ms"] do %>
-                      <span class="font-mono">{step_result["duration_ms"]}ms</span>
+                    <%= if step_result["duration_us"] do %>
+                      <span class="font-mono">
+                        {FormatHelpers.format_duration_us(step_result["duration_us"])}
+                      </span>
                     <% end %>
                     <span
                       class="uppercase font-medium px-2 py-0.5 rounded text-xs"
@@ -672,7 +674,10 @@
                       <div class="flex items-center gap-2">
                         <span class="text-gray-500 dark:text-gray-400">Waited:</span>
                         <span class="font-mono">
-                          {details["waited_ms"] || step_result["duration_ms"] || 0}ms
+                          {if details["waited_ms"],
+                            do: "#{details["waited_ms"]}ms",
+                            else:
+                              FormatHelpers.format_duration_us(step_result["duration_us"] || 0)}
                         </span>
                       </div>
                     <% end %>

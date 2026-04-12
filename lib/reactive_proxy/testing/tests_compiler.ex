@@ -34,7 +34,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     test_type = Keyword.fetch!(opts, :test_type)
     include_source = Keyword.get(opts, :include_source, true)
 
-    start_time = System.monotonic_time(:millisecond)
+    start_time = System.monotonic_time(:microsecond)
 
     try do
       module_name = module_name_for_tenant(tenant_id, version, test_type)
@@ -42,14 +42,14 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
       case Code.compile_string(source_code, "#{module_name}.ex") do
         [{^module_name, bytecode}] ->
-          compilation_time = System.monotonic_time(:millisecond) - start_time
+          compilation_time = System.monotonic_time(:microsecond) - start_time
 
           metadata = %{
             tenant_id: tenant_id,
             version: version,
             test_type: test_type,
             tests_count: length(tests),
-            compilation_time_ms: compilation_time,
+            compilation_time_us: compilation_time,
             compiled_at: DateTime.utc_now(),
             optimized: true
           }
@@ -161,7 +161,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   defp record_compilation_by_type(tenant_id, test_type, version, result, tests) do
     tests_hash = TestsStorage.calculate_tests_hash(tests)
-    compilation_time = result.metadata.compilation_time_ms
+    compilation_time = result.metadata.compilation_time_us
 
     TestsStorage.record_successful_compilation_by_type(
       tenant_id,

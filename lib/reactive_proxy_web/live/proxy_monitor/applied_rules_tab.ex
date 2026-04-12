@@ -708,7 +708,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
       :transformed_url,
       :conditions_matched,
       :transformations_applied,
-      :execution_time_ms,
+      :execution_time_us,
       :success,
       :error_message,
       :inserted_at

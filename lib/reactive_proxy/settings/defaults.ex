@@ -595,6 +595,13 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Hard cap on simultaneous proxy connections"
   def server_max_connections, do: proxy_default(:max_connections, 5000)
 
+  @doc """
+  How long the proxy will wait for in-flight connections to drain during
+  graceful shutdown before force-killing them. Applied to all protocols
+  (HTTP/1.1, HTTPS, HTTP/2, HTTP/2-TLS, WebSocket).
+  """
+  def shutdown_drain_seconds, do: proxy_setting(:shutdown_drain_seconds, 10)
+
   # Reads from :proxy config (env var overrides) with :proxy_defaults fallback.
   defp proxy_setting(key, default) do
     proxy_config = Application.get_env(:reactive_proxy, :proxy, [])

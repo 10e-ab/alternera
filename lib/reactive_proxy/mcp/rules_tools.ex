@@ -427,7 +427,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       description """
       Get the current rule compilation status for the current tenant.
 
-      Returns: status (idle/compiling/compiled/failed), compiled_at, compilation_time_ms,
+      Returns: status (idle/compiling/compiled/failed), compiled_at, compilation_time_us,
       active_version, available_versions, error_message.
       """
 
@@ -746,7 +746,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
     %{
       status: status.status,
       compiled_at: status.compiled_at,
-      compilation_time_ms: status.compilation_time_ms,
+      compilation_time_us: status.compilation_time_us,
       rules_hash: status.rules_hash,
       module_version: status.module_version,
       active_version: status.active_version,
@@ -767,7 +767,7 @@ defmodule ReactiveProxy.Mcp.RulesTools do
       transformed_url: execution.transformed_url,
       conditions_matched: execution.conditions_matched,
       transformations_applied: execution.transformations_applied,
-      execution_time_ms: execution.execution_time_ms,
+      execution_time_us: execution.execution_time_us,
       success: execution.success,
       error_message: execution.error_message,
       inserted_at: execution.inserted_at

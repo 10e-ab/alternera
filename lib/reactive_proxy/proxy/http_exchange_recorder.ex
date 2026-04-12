@@ -1283,8 +1283,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           execution_result:
             if(spy_test_info[:assertion_status] == :success, do: :success, else: :failure),
           assertion_results: spy_test_info[:assertion_results],
-          matching_duration_ms: 0,
-          execution_duration_ms: spy_test_info[:evaluation_duration] || 0,
+          matching_duration_us: 0,
+          execution_duration_us: spy_test_info[:evaluation_duration] || 0,
           request_snapshot: spy_test_info[:request_snapshot],
           response_snapshot: spy_test_info[:response_snapshot] || %{}
         }

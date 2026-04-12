@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
   - We can dynamically scale the number of workers
   """
 
-  use GenServer, restart: :permanent
+  use GenServer, restart: :transient
   require Logger
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionTracker
@@ -36,7 +36,11 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
     %{
       id: {__MODULE__, worker_id},
       start: {__MODULE__, :start_link, [opts]},
-      restart: :permanent,
+      # :transient — workers that exit :normal (e.g. listen socket closed during
+      # graceful shutdown) are NOT restarted. Workers that crash with an error
+      # reason ARE restarted. This prevents the restart storm on shutdown where
+      # :permanent workers get restarted → see closed socket → exit → restart → ...
+      restart: :transient,
       shutdown: 5000,
       type: :worker
     }

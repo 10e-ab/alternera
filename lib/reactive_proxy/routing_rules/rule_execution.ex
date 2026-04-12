@@ -38,7 +38,7 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
         :transformed_url,
         :conditions_matched,
         :transformations_applied,
-        :execution_time_ms,
+        :execution_time_us,
         :success,
         :error_message
       ]
@@ -129,7 +129,7 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
 
   validations do
     # Note: present() not needed - attributes have allow_nil? false
-    validate numericality(:execution_time_ms, greater_than_or_equal_to: 0)
+    validate numericality(:execution_time_us, greater_than_or_equal_to: 0)
   end
 
   multitenancy do
@@ -183,7 +183,7 @@ defmodule ReactiveProxy.RoutingRules.RuleExecution do
       public? true
     end
 
-    attribute :execution_time_ms, :float do
+    attribute :execution_time_us, :integer do
       public? true
     end
 

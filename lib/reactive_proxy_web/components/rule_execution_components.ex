@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1]
 
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   # Helper to check if an Ash relationship is loaded
   defp loaded?(%Ash.NotLoaded{}), do: false
@@ -501,10 +502,10 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
           </span>
         </:col>
         <:col :let={execution} label="Duration" class="hidden md:block w-32">
-          <span :if={execution.execution_time_ms}>
-            {Float.round(execution.execution_time_ms, 2)}ms
+          <span :if={execution.execution_time_us}>
+            {FormatHelpers.format_duration_us(execution.execution_time_us)}
           </span>
-          <span :if={!execution.execution_time_ms} class="text-gray-400">-</span>
+          <span :if={!execution.execution_time_us} class="text-gray-400">-</span>
         </:col>
         <:expanded :let={execution}>
           <.details_grid>
@@ -577,11 +578,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
 
               <.details_field
                 label="Execution Time"
-                value={
-                  if execution.execution_time_ms,
-                    do: "#{Float.round(execution.execution_time_ms, 2)}ms",
-                    else: "-"
-                }
+                value={FormatHelpers.format_duration_us(execution.execution_time_us)}
               />
 
               <.details_field

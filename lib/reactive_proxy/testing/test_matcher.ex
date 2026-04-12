@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @test_create_exclude_url_header "REACTIVE-PROXY-TEST-CREATE-EXCLUDE-URL"
   @test_spy_url_header "REACTIVE-PROXY-TEST-SPY-URL"
   @test_mock_url_header "REACTIVE-PROXY-TEST-MOCK-URL"
+  @test_delay_header "REACTIVE-PROXY-TEST-DELAY"
 
   # Headers that are control actions, not labels
   @control_headers MapSet.new([
@@ -41,7 +42,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
                      "REACTIVE-PROXY-TEST-SPY-URL",
                      "REACTIVE-PROXY-TEST-MOCK-URL",
                      "REACTIVE-PROXY-TEST-LABELS",
-                     "REACTIVE-PROXY-TEST-SEQ"
+                     "REACTIVE-PROXY-TEST-SEQ",
+                     "REACTIVE-PROXY-TEST-DELAY"
                    ])
 
   # ETS table for host no-match cache
@@ -240,6 +242,12 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   - `:exclude_url` — regex; skip creation for URLs matching this (wins over include)
   - `:spy_url` — regex; URLs matching this become spies (when types includes :spy)
   - `:mock_url` — regex; URLs matching this become mocks (when types includes :mock)
+  - `:delay` — either `:real` (use observed upstream response time) or a
+    non-negative integer (explicit milliseconds) to set `response_delay_ms`
+
+  The `REACTIVE-PROXY-TEST-DELAY` header accepts:
+  - `real` or `auto` — match the observed upstream response time
+  - a non-negative integer — explicit delay in milliseconds
   """
   def check_test_header(headers) when is_map(headers) do
     normalized_headers = Map.new(headers, fn {k, v} -> {String.upcase(k), v} end)
@@ -262,6 +270,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           spy_url = Map.get(normalized_headers, @test_spy_url_header)
           mock_url = Map.get(normalized_headers, @test_mock_url_header)
           labels = extract_labels(normalized_headers)
+          delay = parse_delay(Map.get(normalized_headers, @test_delay_header))
 
           opts =
             %{labels: labels, types: create_types}
@@ -269,12 +278,19 @@ defmodule ReactiveProxy.Testing.TestMatcher do
             |> maybe_put(:exclude_url, exclude_url)
             |> maybe_put(:spy_url, spy_url)
             |> maybe_put(:mock_url, mock_url)
+            |> maybe_put(:delay, delay)
 
           {:auto_create, test_id, opts}
 
         update_types != nil ->
           labels = extract_labels(normalized_headers)
-          {:auto_update, test_id, %{labels: labels, types: update_types}}
+          delay = parse_delay(Map.get(normalized_headers, @test_delay_header))
+
+          update_info =
+            %{labels: labels, types: update_types}
+            |> maybe_put(:delay, delay)
+
+          {:auto_update, test_id, update_info}
 
         true ->
           {:test_id, test_id}
@@ -283,6 +299,29 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   def check_test_header(_), do: :no_header
+
+  # Parses the REACTIVE-PROXY-TEST-DELAY header.
+  #
+  # Returns:
+  # - `:real` — use the observed upstream response time
+  # - a non-negative integer — explicit delay in milliseconds
+  # - `nil` — header absent or invalid (no change to default behavior)
+  defp parse_delay(nil), do: nil
+
+  defp parse_delay(value) when is_binary(value) do
+    trimmed = value |> String.trim() |> String.downcase()
+
+    if trimmed in ["real", "auto"] do
+      :real
+    else
+      case Integer.parse(trimmed) do
+        {n, ""} when n >= 0 -> n
+        _ -> nil
+      end
+    end
+  end
+
+  defp parse_delay(_), do: nil
 
   # Parses CREATE/UPDATE/DELETE header values into a list of types.
   # Returns nil if the header is not set or has an invalid value.

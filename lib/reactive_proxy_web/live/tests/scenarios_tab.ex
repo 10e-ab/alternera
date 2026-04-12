@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   require Ash.Query
   alias ReactiveProxy.Testing.{Environment, Scenario, ScenarioExecution, ScenarioExecutor, Test}
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @page_size 20
 

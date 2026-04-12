@@ -45,7 +45,7 @@ defmodule ReactiveProxy.Observatory.TestResult do
         :test_file,
         :test_name,
         :status,
-        :duration_ms,
+        :duration_us,
         :error_message,
         :stacktrace,
         :test_run_id
@@ -101,7 +101,7 @@ defmodule ReactiveProxy.Observatory.TestResult do
       constraints one_of: [:pass, :fail, :skip, :error]
     end
 
-    attribute :duration_ms, :integer
+    attribute :duration_us, :integer
     attribute :error_message, :string
     attribute :stacktrace, :string
 

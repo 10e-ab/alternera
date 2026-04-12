@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     Logger.info("[ScenarioExecutor] Running scenario #{scenario.id} for #{env_label}")
 
     started_at = DateTime.utc_now()
-    start_time = System.monotonic_time(:millisecond)
+    start_time = System.monotonic_time(:microsecond)
 
     # Use process dictionary to track enabled mocks for cleanup
     Process.put(:scenario_enabled_mocks, [])
@@ -135,7 +135,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
         # Calculate final metrics
         completed_at = DateTime.utc_now()
-        duration_ms = System.monotonic_time(:millisecond) - start_time
+        duration_us = System.monotonic_time(:microsecond) - start_time
 
         steps_passed = Enum.count(step_results, &(&1.result == :success))
         steps_failed = Enum.count(step_results, &(&1.result in [:failure, :error]))
@@ -154,7 +154,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
         update_attrs = %{
           execution_result: execution_result,
           completed_at: completed_at,
-          duration_ms: duration_ms,
+          duration_us: duration_us,
           step_results: step_results,
           steps_passed: steps_passed,
           steps_failed: steps_failed,
@@ -211,7 +211,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
     Enum.reduce_while(steps, initial_state, fn step, {results, status} ->
       step_start = DateTime.utc_now()
-      step_start_mono = System.monotonic_time(:millisecond)
+      step_start_mono = System.monotonic_time(:microsecond)
 
       step_result =
         execute_step(
@@ -224,7 +224,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
         )
 
       step_end = DateTime.utc_now()
-      step_duration = System.monotonic_time(:millisecond) - step_start_mono
+      step_duration = System.monotonic_time(:microsecond) - step_start_mono
 
       result_entry = %{
         step_order: step["order"],
@@ -234,7 +234,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
         result: step_result.result,
         started_at: step_start,
         completed_at: step_end,
-        duration_ms: step_duration,
+        duration_us: step_duration,
         details: step_result.details,
         error_message: step_result.error_message
       }
@@ -260,7 +260,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
               result: :skipped,
               started_at: nil,
               completed_at: nil,
-              duration_ms: 0,
+              duration_us: 0,
               details: %{},
               error_message: nil
             }

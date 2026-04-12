@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -163,8 +164,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
                     <td class="px-4 py-2 text-sm font-mono">{result.test_file}</td>
                     <td class="px-4 py-2"><.run_status_badge status={result.status} /></td>
                     <td class="px-4 py-2 text-sm text-gray-500">
-                      <%= if result.duration_ms do %>
-                        {result.duration_ms}ms
+                      <%= if result.duration_us do %>
+                        {FormatHelpers.format_duration_us(result.duration_us)}
                       <% end %>
                     </td>
                   </tr>

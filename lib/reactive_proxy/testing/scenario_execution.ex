@@ -58,7 +58,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
         :triggered_by,
         :started_at,
         :completed_at,
-        :duration_ms,
+        :duration_us,
         :step_results,
         :steps_total,
         :steps_passed,
@@ -85,7 +85,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
       accept [
         :execution_result,
         :completed_at,
-        :duration_ms,
+        :duration_us,
         :step_results,
         :steps_total,
         :steps_passed,
@@ -158,9 +158,9 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
       description "When execution completed"
     end
 
-    attribute :duration_ms, :integer do
+    attribute :duration_us, :integer do
       public? true
-      description "Total execution time in milliseconds"
+      description "Total execution time in microseconds"
     end
 
     attribute :step_results, {:array, :map} do
@@ -177,7 +177,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
       - result: success | failure | error | skipped
       - started_at: datetime
       - completed_at: datetime
-      - duration_ms: integer
+      - duration_us: integer
       - details: map with result-specific details
       - error_message: string (optional)
       """

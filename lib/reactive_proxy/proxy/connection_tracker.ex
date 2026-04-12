@@ -2,18 +2,34 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @moduledoc """
   Tracks active proxy connections with last activity timestamps and connection types.
 
-  ETS table structure: {conn_id, pid, last_activity, conn_type}
+  ETS table structure: `{conn_id, pid, last_activity, conn_type, shutdown_target}`
 
   Connection types:
-  - :pending - Initial state before protocol detection
-  - :http - Plain HTTP connection
-  - :https - HTTPS/TLS connection
-  - :http2 - HTTP/2 connection
-  - :websocket - WebSocket connection
+  - `:pending` - Initial state before protocol detection
+  - `:http` - Plain HTTP connection
+  - `:https` - HTTPS/TLS connection
+  - `:http2` - HTTP/2 connection
+  - `:websocket` - WebSocket connection
+
+  `shutdown_target` describes how to gracefully terminate the connection during
+  proxy shutdown. It is one of:
+
+  - `nil` — no protocol-aware shutdown registered yet (pending connection)
+  - `{:http2, genserver_pid}` — HTTP/2 GenServer pid; receives a `:graceful_shutdown`
+    cast that triggers a GOAWAY frame and drains in-flight streams
+  - `{:websocket, loop_pid}` — WebSocket relay loop pid; receives a `:graceful_shutdown`
+    message that triggers a Close(1001) frame
+  - `{:sync_socket, socket, :gen_tcp | :ssl}` — HTTP/1.1 or HTTPS socket owned by a
+    handler sitting in blocking recv. During graceful shutdown these sockets are
+    NOT closed immediately; mid-request handlers are given a grace window to
+    finish via the `HttpProxyServer` shutdown flag, and only *after* the soft
+    drain window elapses do we nudge survivor sockets with `shutdown(:read_write)`
+    to unblock idle recv calls.
   """
 
   require Logger
 
+  alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Settings.Defaults
 
   @table :proxy_connections
@@ -21,14 +37,28 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     do: Defaults.monitoring(:connection_idle_timeout_s, 300)
 
   @type conn_type :: :pending | :http | :https | :http2 | :websocket
+  @type shutdown_target ::
+          nil
+          | {:http2, pid()}
+          | {:websocket, pid()}
+          | {:sync_socket, term(), :gen_tcp | :ssl}
 
   @doc """
-  Creates the ETS table for connection tracking.
-  Called once during HttpProxyServer initialization.
+  Creates the ETS table for connection tracking. Idempotent — safe to call
+  multiple times (e.g. when an ephemeral second `HttpProxyServer` instance is
+  started in tests alongside the primary one).
+
+  Note: the existence check and `:ets.new` are not atomic, so two genuinely
+  concurrent callers could both pass the guard. In practice this is safe
+  because `init_table` is only called from `HttpProxyServer.init/1`, which
+  runs inside a single GenServer init callback.
   """
   @spec init_table() :: :ok
   def init_table do
-    :ets.new(@table, [:named_table, :public, :set, {:write_concurrency, true}])
+    if :ets.info(@table, :name) == :undefined do
+      :ets.new(@table, [:named_table, :public, :set, {:write_concurrency, true}])
+    end
+
     :ok
   end
 
@@ -38,7 +68,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @spec register(term(), pid()) :: true
   def register(conn_id, pid) do
     if table_exists?() do
-      :ets.insert(@table, {conn_id, pid, :os.system_time(:second), :pending})
+      :ets.insert(@table, {conn_id, pid, :os.system_time(:second), :pending, nil})
     else
       true
     end
@@ -54,8 +84,31 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
       now = :os.system_time(:second)
 
       case :ets.lookup(@table, conn_id) do
-        [{^conn_id, pid, _last_activity, _old_type}] ->
-          :ets.insert(@table, {conn_id, pid, now, conn_type})
+        [{^conn_id, pid, _last_activity, _old_type, target}] ->
+          :ets.insert(@table, {conn_id, pid, now, conn_type, target})
+
+        [] ->
+          # Connection already cleaned up, ignore
+          true
+      end
+    else
+      true
+    end
+  end
+
+  @doc """
+  Registers the protocol-specific shutdown target for a connection.
+
+  Called by handlers after they've established their protocol state, so the
+  shutdown coordinator knows how to gracefully terminate them. See the moduledoc
+  for the shape of `shutdown_target`.
+  """
+  @spec set_shutdown_target(term(), shutdown_target()) :: true
+  def set_shutdown_target(conn_id, target) do
+    if table_exists?() do
+      case :ets.lookup(@table, conn_id) do
+        [{^conn_id, pid, last_activity, conn_type, _old_target}] ->
+          :ets.insert(@table, {conn_id, pid, last_activity, conn_type, target})
 
         [] ->
           # Connection already cleaned up, ignore
@@ -76,8 +129,8 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
       now = :os.system_time(:second)
 
       case :ets.lookup(@table, conn_id) do
-        [{^conn_id, pid, _last_activity, conn_type}] ->
-          :ets.insert(@table, {conn_id, pid, now, conn_type})
+        [{^conn_id, pid, _last_activity, conn_type, target}] ->
+          :ets.insert(@table, {conn_id, pid, now, conn_type, target})
 
         [] ->
           # Connection already cleaned up, ignore
@@ -106,7 +159,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @spec cleanup_by_pid(pid()) :: true
   def cleanup_by_pid(pid) do
     if table_exists?() do
-      :ets.match_delete(@table, {:_, pid, :_, :_})
+      :ets.match_delete(@table, {:_, pid, :_, :_, :_})
     else
       true
     end
@@ -120,6 +173,24 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     case :ets.info(@table, :size) do
       :undefined -> 0
       count -> count
+    end
+  end
+
+  @doc """
+  Returns a breakdown of tracked connections by `conn_type`.
+  """
+  @spec counts_by_type() :: %{conn_type() => non_neg_integer()}
+  def counts_by_type do
+    if table_exists?() do
+      :ets.foldl(
+        fn {_id, _pid, _last, conn_type, _target}, acc ->
+          Map.update(acc, conn_type, 1, &(&1 + 1))
+        end,
+        %{},
+        @table
+      )
+    else
+      %{}
     end
   end
 
@@ -145,7 +216,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
       stale =
         :ets.select(@table, [
           {
-            {:"$1", :"$2", :"$3", :"$4"},
+            {:"$1", :"$2", :"$3", :"$4", :"$5"},
             [{:<, :"$3", stale_threshold}],
             [{{:"$1", :"$2", :"$4"}}]
           }
@@ -180,15 +251,449 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   Gets info about a specific connection.
   """
   @spec get_info(term()) ::
-          {:ok, %{pid: pid(), last_activity: integer(), conn_type: conn_type()}} | :not_found
+          {:ok,
+           %{
+             pid: pid(),
+             last_activity: integer(),
+             conn_type: conn_type(),
+             shutdown_target: shutdown_target()
+           }}
+          | :not_found
   def get_info(conn_id) do
     case :ets.lookup(@table, conn_id) do
-      [{^conn_id, pid, last_activity, conn_type}] ->
-        {:ok, %{pid: pid, last_activity: last_activity, conn_type: conn_type}}
+      [{^conn_id, pid, last_activity, conn_type, target}] ->
+        {:ok,
+         %{
+           pid: pid,
+           last_activity: last_activity,
+           conn_type: conn_type,
+           shutdown_target: target
+         }}
 
       [] ->
         :not_found
     end
+  end
+
+  @doc """
+  Gracefully shuts down all tracked connections.
+
+  This runs in five phases designed to give every protocol a fair chance to
+  close cleanly without truncating in-flight HTTP responses:
+
+  1. **Phase 1 — Dispatch gentle signals.** HTTP/2 receives a `GOAWAY`,
+     WebSocket receives a `Close(1001)` frame, `:pending` connections (no
+     protocol established) are force-killed immediately. HTTP/1.1 / HTTPS
+     handlers are NOT signalled here; they rely on the persistent_term
+     `:shutting_down` flag check in their keep-alive loops so that a
+     mid-request handler finishes its current response before bailing.
+  2. **Phase 2 — Soft drain.** Wait up to half of `drain_timeout_ms` (or at
+     least 500ms) for handlers to exit naturally. This is where mid-request
+     HTTP/1.1 handlers finish their in-flight work.
+  3. **Phase 3 — Nudge idle HTTP/1 / HTTPS sockets.** Any HTTP/1 handler still
+     alive at this point is parked in a blocking `:gen_tcp.recv` / `:ssl.recv`
+     between keep-alive requests and never saw the flag. Call
+     `shutdown(socket, :read_write)` on each survivor's socket to unblock the
+     recv with `{:error, :closed}`, letting the existing cleanup path run.
+  4. **Phase 4 — Hard drain.** Wait the remaining window for the nudged
+     handlers (plus any lingering HTTP/2 / WebSocket handlers still draining).
+  5. **Phase 5 — Force-kill.** Anything still alive is terminated with
+     `Process.exit(pid, :shutdown)`.
+
+  After the main drain, a second ETS snapshot is taken to sweep up any
+  connections that registered *after* phase 1 (racy accept-worker handoff).
+
+  Returns `%{drained: N, killed: M, total: T, drained_by_type: %{...},
+  killed_by_type: %{...}}`.
+  """
+  @spec shutdown_all(non_neg_integer()) :: map()
+  def shutdown_all(drain_timeout_ms) do
+    if table_exists?() do
+      do_shutdown_all(drain_timeout_ms)
+    else
+      empty_shutdown_result()
+    end
+  end
+
+  defp do_shutdown_all(drain_timeout_ms) do
+    entries = :ets.tab2list(@table)
+    total = length(entries)
+    initial_counts = tally_by_type(entries)
+    # Remember which conn_ids we saw in the primary snapshot so the late-sweep
+    # doesn't double-count them (handlers don't unregister from ETS on exit
+    # during shutdown — their cleanup path may be short-circuited).
+    seen_ids = MapSet.new(entries, fn entry -> elem(entry, 0) end)
+
+    Logger.info(
+      "[proxy-shutdown] starting graceful shutdown — #{total} active connections: #{format_counts(initial_counts)} (drain_timeout=#{drain_timeout_ms}ms)"
+    )
+
+    started_at = System.monotonic_time(:millisecond)
+
+    # Phase 1: dispatch gentle signals.
+    {monitored, dispatch_counts} = dispatch_initial_signals(entries)
+
+    dead = dispatch_counts.dead_at_dispatch
+    unknown = dispatch_counts.unknown_killed
+
+    dead_str = if dead > 0, do: ", #{dead} already dead", else: ""
+    unknown_str = if unknown > 0, do: ", #{unknown} unknown type force-killed", else: ""
+
+    Logger.info(
+      "[proxy-shutdown] phase 1 dispatched: " <>
+        "#{dispatch_counts.http2} HTTP/2 GOAWAY, " <>
+        "#{dispatch_counts.websocket} WebSocket Close(1001), " <>
+        "#{dispatch_counts.pending_killed} pending force-killed, " <>
+        "#{dispatch_counts.sync_deferred} HTTP/1 / HTTPS deferred to flag-check" <>
+        dead_str <> unknown_str
+    )
+
+    # Phase 2: soft drain — half the budget or 500ms, whichever is larger,
+    # but capped at the total drain budget so small values (e.g. 300ms in
+    # tests) don't overshoot and leave hard_deadline already in the past.
+    soft_window_ms = min(max(div(drain_timeout_ms, 2), 500), drain_timeout_ms)
+    soft_deadline = started_at + soft_window_ms
+    {still_alive, drained_soft} = drain_until(monitored, soft_deadline)
+
+    Logger.info(
+      "[proxy-shutdown] phase 2 soft drain complete (#{soft_window_ms}ms): " <>
+        "#{length(drained_soft)} connections exited naturally, #{length(still_alive)} still active"
+    )
+
+    # Phase 3: nudge HTTP/1 / HTTPS sockets still alive so blocking recv unblocks.
+    nudge_count = nudge_sync_socket_survivors(still_alive)
+
+    if nudge_count > 0 do
+      Logger.info(
+        "[proxy-shutdown] phase 3: nudged #{nudge_count} HTTP/1 / HTTPS sockets via shutdown(:read_write)"
+      )
+    end
+
+    # Phase 4: hard drain — wait the rest of the budget for nudged sockets and
+    # any HTTP/2 / WebSocket handlers still mopping up.
+    hard_deadline = started_at + drain_timeout_ms
+    {survivors, drained_hard} = drain_until(still_alive, hard_deadline)
+
+    Logger.info(
+      "[proxy-shutdown] phase 4 hard drain complete: " <>
+        "#{length(drained_hard)} additional connections exited, #{length(survivors)} surviving to force-kill"
+    )
+
+    # Phase 5: force-kill survivors.
+    if survivors != [] do
+      Logger.warning(
+        "[proxy-shutdown] phase 5: force-killing #{length(survivors)} connection(s) that ignored graceful shutdown"
+      )
+    end
+
+    force_kill_survivors(survivors)
+
+    # Catch late-registered connections that arrived after our phase-1 snapshot.
+    late_result = sweep_late_registrations(drain_timeout_ms, hard_deadline, seen_ids)
+
+    drained_entries = drained_soft ++ drained_hard
+    drained_by_type = tally_by_type(drained_entries)
+    killed_by_type = tally_by_type(survivors)
+
+    duration_ms = System.monotonic_time(:millisecond) - started_at
+
+    Logger.info(
+      "[proxy-shutdown] complete in #{duration_ms}ms — " <>
+        "drained #{length(drained_entries)} (#{format_counts(drained_by_type)}), " <>
+        "killed #{length(survivors)} (#{format_counts(killed_by_type)}), " <>
+        "late sweep: #{late_result.total}"
+    )
+
+    %{
+      drained: length(drained_entries) + late_result.drained,
+      killed: length(survivors) + late_result.killed,
+      total: total + late_result.total,
+      drained_by_type: merge_counts(drained_by_type, late_result.drained_by_type),
+      killed_by_type: merge_counts(killed_by_type, late_result.killed_by_type),
+      duration_ms: duration_ms
+    }
+  end
+
+  # Phase 1: dispatch the right signal per connection type, monitor everything
+  # so DOWNs feed back into drain_until.
+  #
+  # `pending` here is `[{conn_id, pid, ref, conn_type, target}]` so later phases
+  # can look at the target without re-querying ETS.
+  defp dispatch_initial_signals(entries) do
+    counts = %{
+      http2: 0,
+      websocket: 0,
+      pending_killed: 0,
+      sync_deferred: 0,
+      unknown_killed: 0,
+      dead_at_dispatch: 0
+    }
+
+    Enum.reduce(entries, {[], counts}, fn
+      {conn_id, pid, _last, conn_type, target}, {acc, counts} ->
+        if Process.alive?(pid) do
+          ref = Process.monitor(pid)
+          new_counts = dispatch_signal(conn_type, target, pid, counts)
+          {[{conn_id, pid, ref, conn_type, target} | acc], new_counts}
+        else
+          # Already dead (e.g. mid-cleanup). Still monitor so we capture the
+          # DOWN in drain_until — Process.monitor on a dead pid delivers
+          # :noproc immediately.
+          ref = Process.monitor(pid)
+
+          {[{conn_id, pid, ref, conn_type, target} | acc],
+           Map.update!(counts, :dead_at_dispatch, &(&1 + 1))}
+        end
+    end)
+  end
+
+  # Signal dispatch policy — returns updated counts.
+
+  defp dispatch_signal(_conn_type, {:http2, h2_pid}, _tracking_pid, counts) do
+    if Process.alive?(h2_pid) do
+      try do
+        Http2Handler.graceful_shutdown(h2_pid)
+      catch
+        :exit, _ -> :ok
+      end
+    end
+
+    Map.update!(counts, :http2, &(&1 + 1))
+  end
+
+  defp dispatch_signal(_conn_type, {:websocket, ws_pid}, _tracking_pid, counts) do
+    # send/2 to a dead pid silently drops the message (no error), so no
+    # rescue needed here.
+    send(ws_pid, :graceful_shutdown)
+    Map.update!(counts, :websocket, &(&1 + 1))
+  end
+
+  defp dispatch_signal(_conn_type, {:sync_socket, _socket, _socket_type}, _tracking_pid, counts) do
+    # Intentional no-op in phase 1 — mid-request handlers need a chance to
+    # finish their in-flight response before we touch the socket. The
+    # persistent_term :shutting_down flag check in the keep-alive loop will
+    # make them exit naturally; if they're parked in recv, phase 3 will nudge
+    # the socket.
+    Map.update!(counts, :sync_deferred, &(&1 + 1))
+  end
+
+  defp dispatch_signal(:pending, _target, tracking_pid, counts) do
+    # No protocol negotiated yet — nothing to drain, kill now.
+    # The _target wildcard handles the nil case (normal) and the edge case
+    # where set_shutdown_target was called before set_type transitioned away
+    # from :pending. Note: if a :pending connection somehow has a {:http2,...}
+    # or {:websocket,...} target, the target-specific clauses above match
+    # first (Elixir dispatches on the most specific pattern), so this clause
+    # only fires for nil or unrecognized target shapes.
+    Process.exit(tracking_pid, :shutdown)
+    Map.update!(counts, :pending_killed, &(&1 + 1))
+  end
+
+  defp dispatch_signal(conn_type, target, tracking_pid, counts) do
+    Logger.warning(
+      "[proxy-shutdown] no dispatch handler for type=#{inspect(conn_type)} target=#{inspect(target)} pid=#{inspect(tracking_pid)} — force-killing"
+    )
+
+    Process.exit(tracking_pid, :shutdown)
+    Map.update!(counts, :unknown_killed, &(&1 + 1))
+  end
+
+  # Phase 3: for each survivor whose shutdown_target is a sync_socket, call
+  # `shutdown(socket, :read_write)` so the owning handler wakes from its
+  # blocking recv. Returns the number of sockets nudged.
+  defp nudge_sync_socket_survivors(still_alive) do
+    Enum.reduce(still_alive, 0, fn
+      {conn_id, _pid, _ref, _conn_type, {:sync_socket, socket, :gen_tcp}}, acc ->
+        Logger.debug(
+          "[proxy-shutdown] nudging HTTP/1 socket for #{inspect(conn_id)} via :gen_tcp.shutdown"
+        )
+
+        try do
+          :gen_tcp.shutdown(socket, :read_write)
+        catch
+          _, _ -> :ok
+        end
+
+        acc + 1
+
+      {conn_id, _pid, _ref, _conn_type, {:sync_socket, socket, :ssl}}, acc ->
+        Logger.debug(
+          "[proxy-shutdown] nudging HTTPS socket for #{inspect(conn_id)} via :ssl.shutdown"
+        )
+
+        try do
+          :ssl.shutdown(socket, :read_write)
+        catch
+          _, _ -> :ok
+        end
+
+        acc + 1
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  defp force_kill_survivors(survivors) do
+    Enum.each(survivors, fn {conn_id, pid, ref, conn_type, _target} ->
+      Logger.warning(
+        "[proxy-shutdown] force-killing #{format_conn_type(conn_type)} connection #{inspect(conn_id)} pid=#{inspect(pid)}"
+      )
+
+      Process.demonitor(ref, [:flush])
+      Process.exit(pid, :shutdown)
+    end)
+  end
+
+  # Wait for monitored handlers to exit until `deadline_ms` (monotonic
+  # milliseconds). Returns `{still_alive, drained_entries}`.
+  defp drain_until([], _deadline_ms), do: {[], []}
+
+  defp drain_until(pending, deadline_ms) do
+    drain_until(pending, [], deadline_ms)
+  end
+
+  defp drain_until([], drained_acc, _deadline_ms), do: {[], drained_acc}
+
+  defp drain_until(pending, drained_acc, deadline_ms) do
+    remaining = deadline_ms - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {pending, drained_acc}
+    else
+      receive do
+        {:DOWN, ref, :process, _pid, _reason} ->
+          case Enum.split_with(pending, fn {_, _, r, _, _} -> r == ref end) do
+            {[matched], rest} ->
+              drain_until(rest, [matched | drained_acc], deadline_ms)
+
+            {[], _} ->
+              # DOWN from an unrelated monitor (e.g. HttpProxyServer's own
+              # handle_info monitor). We're in terminate/2, so the stray
+              # consumption is harmless — the GenServer is about to die.
+              # Log at debug so it's visible if someone is debugging.
+              Logger.debug("[proxy-shutdown] drain_until consumed stray DOWN ref=#{inspect(ref)}")
+              drain_until(pending, drained_acc, deadline_ms)
+          end
+      after
+        remaining -> {pending, drained_acc}
+      end
+    end
+  end
+
+  # Phase 6 (catch-up): sweep any connection that registered *after* our main
+  # phase-1 snapshot. AcceptWorker spawns handlers that only call register/2
+  # after entering the handler body, so there's a tiny race where a newly
+  # accepted connection can slip into the tracker after terminate/2 closed the
+  # listen socket.
+  #
+  # The main drain may have finished very quickly (e.g. all early handlers
+  # died immediately), so we poll briefly before the snapshot to give
+  # race-stragglers time to register.
+  defp sweep_late_registrations(drain_timeout_ms, hard_deadline_ms, seen_ids) do
+    poll_deadline =
+      System.monotonic_time(:millisecond) + min(300, max(div(drain_timeout_ms, 4), 50))
+
+    entries = poll_for_late_entries(seen_ids, poll_deadline)
+
+    if entries == [] do
+      %{
+        total: 0,
+        drained: 0,
+        killed: 0,
+        drained_by_type: %{},
+        killed_by_type: %{}
+      }
+    else
+      Logger.warning(
+        "[proxy-shutdown] late-registration sweep: #{length(entries)} connections registered after main snapshot"
+      )
+
+      {monitored, _counts} = dispatch_initial_signals(entries)
+      remaining = max(hard_deadline_ms - System.monotonic_time(:millisecond), 0)
+      # If we already blew the budget, give late registrations a brief courtesy
+      # window (200ms) — not the full drain_timeout, to avoid stalling terminate.
+      budget = if remaining > 0, do: remaining, else: min(200, drain_timeout_ms)
+
+      deadline = System.monotonic_time(:millisecond) + budget
+      {survivors, drained_entries} = drain_until(monitored, deadline)
+
+      nudged = nudge_sync_socket_survivors(survivors)
+
+      # Give nudged HTTP/1 sockets a brief window to exit after the recv
+      # unblocks, mirroring the hard-drain phase in the main drain. Only pay
+      # the wait if we actually nudged anything and still have budget.
+      {final_survivors, nudged_drained} =
+        if nudged > 0 do
+          nudge_deadline = System.monotonic_time(:millisecond) + min(200, budget)
+          drain_until(survivors, nudge_deadline)
+        else
+          {survivors, []}
+        end
+
+      force_kill_survivors(final_survivors)
+
+      %{
+        total: length(monitored),
+        drained: length(drained_entries) + length(nudged_drained),
+        killed: length(final_survivors),
+        drained_by_type:
+          merge_counts(tally_by_type(drained_entries), tally_by_type(nudged_drained)),
+        killed_by_type: tally_by_type(final_survivors)
+      }
+    end
+  end
+
+  # Poll ETS for entries not in the seen set, sleeping briefly between checks,
+  # until either an entry appears or the deadline elapses.
+  defp poll_for_late_entries(seen_ids, deadline_ms) do
+    fresh =
+      :ets.tab2list(@table)
+      |> Enum.reject(fn entry -> MapSet.member?(seen_ids, elem(entry, 0)) end)
+
+    cond do
+      fresh != [] ->
+        fresh
+
+      System.monotonic_time(:millisecond) >= deadline_ms ->
+        []
+
+      true ->
+        Process.sleep(20)
+        poll_for_late_entries(seen_ids, deadline_ms)
+    end
+  end
+
+  # Tally either an ETS row `{conn_id, pid, last_activity, conn_type, target}`
+  # or a monitored tuple `{conn_id, pid, ref, conn_type, target}` by conn_type.
+  # The two shapes have the same arity, so a single 5-tuple match works for
+  # both.
+  defp tally_by_type(entries) do
+    Enum.reduce(entries, %{}, fn entry, acc ->
+      conn_type = elem(entry, 3)
+      Map.update(acc, conn_type, 1, &(&1 + 1))
+    end)
+  end
+
+  defp merge_counts(a, b), do: Map.merge(a, b, fn _k, v1, v2 -> v1 + v2 end)
+
+  defp format_counts(counts) when counts == %{}, do: "<none>"
+
+  defp format_counts(counts) do
+    counts
+    |> Enum.sort_by(fn {k, _} -> to_string(k) end)
+    |> Enum.map_join(", ", fn {type, count} -> "#{count} #{format_conn_type(type)}" end)
+  end
+
+  defp empty_shutdown_result do
+    %{
+      drained: 0,
+      killed: 0,
+      total: 0,
+      drained_by_type: %{},
+      killed_by_type: %{},
+      duration_ms: 0
+    }
   end
 
   # Private functions
