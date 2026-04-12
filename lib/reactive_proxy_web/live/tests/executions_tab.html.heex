@@ -222,7 +222,7 @@
                 </div>
                 <%!-- Duration --%>
                 <div class="hidden lg:block w-24 flex-shrink-0 px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
-                  {format_duration(execution.execution_duration_ms)}
+                  {format_duration(execution.execution_duration_us)}
                 </div>
                 <%!-- View Icon --%>
                 <div class="w-12 flex-shrink-0 px-2 py-4 text-center">
@@ -370,13 +370,13 @@
                 <div class="flex justify-between">
                   <dt class="text-gray-500 dark:text-gray-400">Matching:</dt>
                   <dd class="text-gray-900 dark:text-gray-100">
-                    {format_duration(@selected_execution.matching_duration_ms)}
+                    {format_duration(@selected_execution.matching_duration_us)}
                   </dd>
                 </div>
                 <div class="flex justify-between">
                   <dt class="text-gray-500 dark:text-gray-400">Execution:</dt>
                   <dd class="text-gray-900 dark:text-gray-100">
-                    {format_duration(@selected_execution.execution_duration_ms)}
+                    {format_duration(@selected_execution.execution_duration_us)}
                   </dd>
                 </div>
                 <%= if @selected_execution.response_time_us do %>

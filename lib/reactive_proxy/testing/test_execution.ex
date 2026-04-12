@@ -58,8 +58,8 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :execution_result,
         :assertion_results,
         :failure_reason,
-        :matching_duration_ms,
-        :execution_duration_ms,
+        :matching_duration_us,
+        :execution_duration_us,
         :response_time_us,
         :request_snapshot,
         :response_snapshot,
@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
         :execution_result,
         :assertion_results,
         :failure_reason,
-        :execution_duration_ms,
+        :execution_duration_us,
         :response_time_us
       ]
     end
@@ -205,12 +205,12 @@ defmodule ReactiveProxy.Testing.TestExecution do
     end
 
     # Performance metrics
-    attribute :matching_duration_ms, :integer do
-      description "Time taken to match the test in milliseconds"
+    attribute :matching_duration_us, :integer do
+      description "Time taken to match the test in microseconds"
     end
 
-    attribute :execution_duration_ms, :integer do
-      description "Time taken to execute the test in milliseconds"
+    attribute :execution_duration_us, :integer do
+      description "Time taken to execute the test in microseconds"
     end
 
     attribute :response_time_us, :integer do

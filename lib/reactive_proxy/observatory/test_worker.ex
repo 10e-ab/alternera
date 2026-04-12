@@ -321,8 +321,15 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     Enum.map(json["file_results"] || [], fn fr ->
       status = if fr["status"] == "pass", do: :pass, else: :fail
       duration_ms = fr["duration_ms"]
-      duration_ms = if is_integer(duration_ms) and duration_ms > 0, do: duration_ms, else: nil
-      %{file: fr["file"], status: status, duration_ms: duration_ms}
+
+      duration_us =
+        case duration_ms do
+          ms when is_integer(ms) and ms > 0 -> ms * 1000
+          ms when is_float(ms) and ms > 0 -> round(ms * 1000)
+          _ -> nil
+        end
+
+      %{file: fr["file"], status: status, duration_us: duration_us}
     end)
   end
 
@@ -372,11 +379,11 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
     # For passing files, create one TestResult per file
     # For failing files, create individual TestResult per failure
-    # Build a map of file -> duration_ms from file_results
+    # Build a map of file -> duration_us from file_results
     duration_by_file =
       file_results
-      |> Enum.filter(&Map.has_key?(&1, :duration_ms))
-      |> Map.new(fn fr -> {fr.file, fr.duration_ms} end)
+      |> Enum.filter(&Map.has_key?(&1, :duration_us))
+      |> Map.new(fn fr -> {fr.file, fr.duration_us} end)
 
     Enum.each(file_results, fn %{file: file, status: file_status} ->
       file_duration = Map.get(duration_by_file, file)
@@ -395,7 +402,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             stacktrace: failure.stacktrace
           }
 
-          attrs = if file_duration, do: Map.put(attrs, :duration_ms, file_duration), else: attrs
+          attrs = if file_duration, do: Map.put(attrs, :duration_us, file_duration), else: attrs
 
           case TestResult.create(attrs, actor: actor) do
             {:ok, _} ->
@@ -419,7 +426,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           status: record_status
         }
 
-        attrs = if file_duration, do: Map.put(attrs, :duration_ms, file_duration), else: attrs
+        attrs = if file_duration, do: Map.put(attrs, :duration_us, file_duration), else: attrs
 
         case TestResult.create(attrs, actor: actor) do
           {:ok, _} -> :ok

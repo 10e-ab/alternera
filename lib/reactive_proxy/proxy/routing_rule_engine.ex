@@ -270,7 +270,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
   defp process_request_direct(request, rules, tenant_id, start_time, opts) do
     case RuleEvaluator.evaluate(request, tenant_id, rules, opts) do
       {:ok, transformed_request, applied_rules} ->
-        execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
+        execution_time_us = System.monotonic_time(:microsecond) - start_time
 
         applied_rules_with_execution =
           Enum.with_index(applied_rules, fn rule, index ->
@@ -287,7 +287,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
                 cascaded: length(applied_rules) > 1,
                 rule_order: index
               },
-              execution_time_ms: execution_time_ms / max(length(applied_rules), 1),
+              execution_time_us: div(execution_time_us, max(length(applied_rules), 1)),
               success: true
             }
 
@@ -325,7 +325,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
 
         # Calculate execution time
         execution_time_us = System.monotonic_time(:microsecond) - start_time
-        execution_time_ms = execution_time_us / 1000
 
         # Emit telemetry for response transformation
         :telemetry.execute(
@@ -354,7 +353,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
               Logger.debug(
                 "Applied response transformations for rule #{rule.name} (#{rule.id}), " <>
                   "request_id: #{request_id}, transformations: #{inspect(rule.response_transformations)}, " <>
-                  "execution_time: #{execution_time_ms}ms"
+                  "execution_time: #{execution_time_us}µs"
               )
             end
           end)
@@ -732,7 +731,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     case RuleEvaluator.evaluate(request, tenant_id, rules) do
       {:ok, transformed_request, applied_rules} ->
         # Calculate execution time
-        execution_time_ms = (System.monotonic_time(:microsecond) - start_time) / 1000
+        execution_time_us = System.monotonic_time(:microsecond) - start_time
 
         # Add execution data to each applied rule for later processing
         applied_rules_with_execution =
@@ -750,7 +749,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
                 cascaded: length(applied_rules) > 1,
                 rule_order: index
               },
-              execution_time_ms: execution_time_ms / max(length(applied_rules), 1),
+              execution_time_us: div(execution_time_us, max(length(applied_rules), 1)),
               success: true
             }
 
@@ -916,7 +915,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           transformed_url: execution_data[:transformed_url],
           conditions_matched: execution_data[:conditions_matched],
           transformations_applied: execution_data[:transformations_applied] || %{},
-          execution_time_ms: execution_data[:execution_time_ms],
+          execution_time_us: execution_data[:execution_time_us],
           success: execution_data[:success],
           error_message: execution_data[:error_message],
           inserted_at: now
@@ -934,7 +933,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           transformed_url: execution_data[:transformed_url],
           conditions_matched: execution_data[:conditions_matched],
           transformations_applied: execution_data[:transformations_applied] || %{},
-          execution_time_ms: execution_data[:execution_time_ms],
+          execution_time_us: execution_data[:execution_time_us],
           success: execution_data[:success],
           error_message: execution_data[:error_message],
           inserted_at: now

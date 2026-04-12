@@ -98,7 +98,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     )
 
     request_sent_at = DateTime.utc_now()
-    start_time = System.monotonic_time(:millisecond)
+    start_time = System.monotonic_time(:microsecond)
 
     result =
       try do
@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       end
 
     response_received_at = DateTime.utc_now()
-    execution_duration_ms = System.monotonic_time(:millisecond) - start_time
+    execution_duration_us = System.monotonic_time(:microsecond) - start_time
 
     {execution_result, assertion_results, failure_reason, response_snapshot} =
       case result do
@@ -138,8 +138,8 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       execution_result: execution_result,
       assertion_results: assertion_results,
       failure_reason: failure_reason,
-      execution_duration_ms: execution_duration_ms,
-      response_time_us: execution_duration_ms * 1000,
+      execution_duration_us: execution_duration_us,
+      response_time_us: execution_duration_us,
       request_snapshot: response_snapshot,
       triggered_by: triggered_by,
       request_sent_at: request_sent_at,
@@ -446,7 +446,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       execution_result: :error,
       assertion_results: %{},
       failure_reason: "Missing variable: {{#{missing_var}}}",
-      execution_duration_ms: 0,
+      execution_duration_us: 0,
       response_time_us: 0,
       request_snapshot: %{},
       triggered_by: triggered_by,

@@ -137,18 +137,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
               false
           end
 
-        # Convert microseconds to milliseconds for record_execution
-        matching_duration_ms = div(match_time, 1000)
-        execution_duration_ms = div(execute_time, 1000)
-
+        # Already in microseconds from System.monotonic_time(:microsecond)
         unless already_recorded do
           record_execution(
             test,
             request,
             match_info,
             result,
-            matching_duration_ms,
-            execution_duration_ms,
+            match_time,
+            execute_time,
             tenant_id
           )
         end
@@ -362,12 +359,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   `{status, assertion_results, evaluation_duration}` tuple where:
   - status is :success or :failure
   - assertion_results is a map of assertion results
-  - evaluation_duration is the time in milliseconds
+  - evaluation_duration is the time in microseconds
 
   The caller should handle recording the execution asynchronously to avoid blocking the response.
   """
   def evaluate_assertions_post_response(test, request, response, response_time_us, tenant_id) do
-    start_time = System.monotonic_time(:millisecond)
+    start_time = System.monotonic_time(:microsecond)
 
     Logger.debug("[TestExecutor] Evaluating assertions for test: #{test.name || test.id}")
 
@@ -409,18 +406,18 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         variables: variables
       )
 
-    evaluation_duration = System.monotonic_time(:millisecond) - start_time
+    evaluation_duration = System.monotonic_time(:microsecond) - start_time
 
     # Log results
     case status do
       :success ->
         Logger.info(
-          "[TestExecutor] Assertion test PASSED: #{test.name || test.id} (#{evaluation_duration}ms)"
+          "[TestExecutor] Assertion test PASSED: #{test.name || test.id} (#{evaluation_duration}µs)"
         )
 
       :failure ->
         Logger.warning(
-          "[TestExecutor] Assertion test FAILED: #{test.name || test.id} (#{evaluation_duration}ms)"
+          "[TestExecutor] Assertion test FAILED: #{test.name || test.id} (#{evaluation_duration}µs)"
         )
 
         Logger.warning(
@@ -469,8 +466,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         execution_type: :spy,
         execution_result: if(status == :success, do: :success, else: :failure),
         assertion_results: assertion_results,
-        matching_duration_ms: 0,
-        execution_duration_ms: evaluation_duration,
+        matching_duration_us: 0,
+        execution_duration_us: evaluation_duration,
         request_snapshot: request_snapshot,
         response_snapshot: response_snapshot
       }
@@ -731,8 +728,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       matched_conditions: match_info.matched_conditions,
       execution_type: test.type,
       execution_result: determine_execution_result(result),
-      matching_duration_ms: matching_duration,
-      execution_duration_ms: execution_duration,
+      matching_duration_us: matching_duration,
+      execution_duration_us: execution_duration,
       request_snapshot: build_request_snapshot(request)
     }
 
@@ -820,8 +817,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       execution_type: :mock,
       execution_result: execution_result,
       assertion_results: format_assertion_results(assertion_results),
-      matching_duration_ms: 0,
-      execution_duration_ms: 0,
+      matching_duration_us: 0,
+      execution_duration_us: 0,
       request_snapshot: build_request_snapshot(request),
       response_snapshot: response_snapshot
     }

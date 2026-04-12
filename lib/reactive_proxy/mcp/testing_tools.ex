@@ -1122,7 +1122,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                    success: true,
                    version: version,
                    tests_count: result.metadata.tests_count,
-                   compilation_time_ms: result.metadata.compilation_time_ms,
+                   compilation_time_us: result.metadata.compilation_time_us,
                    module_name: to_string(result.module_name)
                  }}
 
@@ -1174,7 +1174,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                  active_version: nil,
                  available_versions: [],
                  compiled_at: nil,
-                 compilation_time_ms: nil,
+                 compilation_time_us: nil,
                  error_message: nil
                }}
 
@@ -1415,7 +1415,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       available_versions: status.available_versions || [],
       module_version: status.module_version,
       compiled_at: status.compiled_at,
-      compilation_time_ms: status.compilation_time_ms,
+      compilation_time_us: status.compilation_time_us,
       tests_hash: status.tests_hash,
       error_message: status.error_message
     }
@@ -1518,8 +1518,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       execution_result: to_string(execution.execution_result),
       assertion_results: execution.assertion_results,
       failure_reason: execution.failure_reason,
-      matching_duration_ms: execution.matching_duration_ms,
-      execution_duration_ms: execution.execution_duration_ms,
+      matching_duration_us: execution.matching_duration_us,
+      execution_duration_us: execution.execution_duration_us,
       response_time_us: execution.response_time_us,
       inserted_at: execution.inserted_at
     }
@@ -1677,7 +1677,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       triggered_by: to_string(execution.triggered_by),
       started_at: execution.started_at,
       completed_at: execution.completed_at,
-      duration_ms: execution.duration_ms,
+      duration_us: execution.duration_us,
       step_results: execution.step_results,
       steps_total: execution.steps_total,
       steps_passed: execution.steps_passed,

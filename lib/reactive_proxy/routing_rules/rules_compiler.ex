@@ -14,7 +14,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     include_source = Keyword.get(opts, :include_source, true)
     compiler_options = Keyword.get(opts, :compiler_options, %{})
 
-    start_time = System.monotonic_time(:millisecond)
+    start_time = System.monotonic_time(:microsecond)
 
     try do
       module_name = module_name_for_tenant(tenant_id, version)
@@ -22,13 +22,13 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
 
       case Code.compile_string(source_code, "#{module_name}.ex") do
         [{^module_name, bytecode}] ->
-          compilation_time = System.monotonic_time(:millisecond) - start_time
+          compilation_time = System.monotonic_time(:microsecond) - start_time
 
           metadata = %{
             tenant_id: tenant_id,
             version: version,
             rules_count: length(rules),
-            compilation_time_ms: compilation_time,
+            compilation_time_us: compilation_time,
             compiled_at: DateTime.utc_now(),
             optimized: true
           }

@@ -368,7 +368,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   - `tenant_id` - UUID of the tenant
   - `version` - Compiled version number
   - `rules_hash` - Hash of the compiled rules
-  - `compilation_time_ms` - Compilation duration in milliseconds
+  - `compilation_time_us` - Compilation duration in microseconds
 
   ## Returns
   - `{:ok, status}` - Updated status record
@@ -376,7 +376,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
   """
   @spec record_successful_compilation(binary(), integer(), integer()) ::
           {:ok, CompilationStatus.t()} | {:error, term()}
-  def record_successful_compilation(tenant_id, version, compilation_time_ms) do
+  def record_successful_compilation(tenant_id, version, compilation_time_us) do
     # Get current available versions and add the new one
     current_versions =
       case get_compilation_status(tenant_id) do
@@ -390,7 +390,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
     attrs = %{
       status: "compiled",
       compiled_at: DateTime.utc_now(),
-      compilation_time_ms: compilation_time_ms,
+      compilation_time_us: compilation_time_us,
       module_version: version,
       available_versions: new_versions,
       error_message: nil
@@ -417,7 +417,7 @@ defmodule ReactiveProxy.RoutingRules.Storage do
       status: "failed",
       error_message: error_message,
       compiled_at: nil,
-      compilation_time_ms: nil
+      compilation_time_us: nil
     }
 
     update_compilation_status(tenant_id, attrs)

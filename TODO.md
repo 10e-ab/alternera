@@ -5,7 +5,7 @@
 - [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
 - [ ] Make variables a pro feature
 - [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
-- [ ] Change `execution_duration_ms` to microseconds for consistency with other timing fields (response_time_us, proxy_overhead_us, etc.)
+- [x] Change `execution_duration_ms` to microseconds for consistency with other timing fields (response_time_us, proxy_overhead_us, etc.)
 ## UI/Frontend
 - [ ] Add Tree view (organize by labels) to Rules page, same as Tests
 - [ ] Manually test body transformers
@@ -37,6 +37,7 @@
 
 ### Features
 - [ ] HTTP trailer forwarding — proxy currently drops trailers silently. See `docs/HTTP_TRAILER_SUPPORT.md` for full implementation plan
+- [ ] Import: resolve `body_ref` references (e.g. `%{"body_ref" => "sha256:abc..."}`) against the archive's `bodies` map in `Importer.build_test_response_params`
 
 ### Bugs
 ### Database

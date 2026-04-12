@@ -80,4 +80,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   end
 
   def strip_query_params(_), do: ""
+
+  @doc """
+  Formats a duration in microseconds into a human-readable string.
+  Scales to µs, ms, or seconds depending on magnitude.
+  """
+  def format_duration_us(nil), do: "-"
+  def format_duration_us(us) when us < 1000, do: "#{us}µs"
+  def format_duration_us(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
+
+  def format_duration_us(us) do
+    seconds = us / 1_000_000
+    "#{:erlang.float_to_binary(seconds, decimals: 1)}s"
+  end
 end

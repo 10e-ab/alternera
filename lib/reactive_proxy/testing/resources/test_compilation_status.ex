@@ -66,7 +66,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
         :module_version,
         :error_message,
         :compiled_at,
-        :compilation_time_ms,
+        :compilation_time_us,
         :active_version,
         :available_versions,
         :active_versions,
@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
         :status,
         :compiled_enabled,
         :compiled_at,
-        :compilation_time_ms,
+        :compilation_time_us,
         :error_message,
         :tests_hash,
         :module_version,
@@ -119,7 +119,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
     update :record_compilation do
       accept [
         :compiled_at,
-        :compilation_time_ms,
+        :compilation_time_us,
         :tests_hash,
         :module_version,
         :available_versions
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
         |> Ash.Changeset.change_attribute(:status, "failed")
         |> Ash.Changeset.change_attribute(:error_message, error_message)
         |> Ash.Changeset.change_attribute(:compiled_at, nil)
-        |> Ash.Changeset.change_attribute(:compilation_time_ms, nil)
+        |> Ash.Changeset.change_attribute(:compilation_time_us, nil)
       end
     end
 
@@ -291,7 +291,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
   validations do
     validate one_of(:status, ["idle", "compiling", "compiled", "failed"])
-    validate numericality(:compilation_time_ms, greater_than_or_equal_to: 0)
+    validate numericality(:compilation_time_us, greater_than_or_equal_to: 0)
     validate numericality(:module_version, greater_than_or_equal_to: 0)
     validate string_length(:tests_hash, max: 255)
     validate string_length(:error_message, max: 5000)
@@ -324,9 +324,9 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
       description "When the last successful compilation completed"
     end
 
-    attribute :compilation_time_ms, :integer do
+    attribute :compilation_time_us, :integer do
       public? true
-      description "How long the last compilation took in milliseconds"
+      description "How long the last compilation took in microseconds"
     end
 
     attribute :error_message, :string do

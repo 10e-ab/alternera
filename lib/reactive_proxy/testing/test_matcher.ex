@@ -311,15 +311,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   defp parse_delay(value) when is_binary(value) do
     trimmed = value |> String.trim() |> String.downcase()
 
-    cond do
-      trimmed in ["real", "auto"] ->
-        :real
-
-      true ->
-        case Integer.parse(trimmed) do
-          {n, ""} when n >= 0 -> n
-          _ -> nil
-        end
+    if trimmed in ["real", "auto"] do
+      :real
+    else
+      case Integer.parse(trimmed) do
+        {n, ""} when n >= 0 -> n
+        _ -> nil
+      end
     end
   end
 

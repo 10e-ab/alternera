@@ -442,7 +442,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   - `tenant_id` - UUID of the tenant
   - `version` - Compiled version number
   - `tests_hash` - Hash of the compiled tests
-  - `compilation_time_ms` - Compilation duration in milliseconds
+  - `compilation_time_us` - Compilation duration in microseconds
 
   ## Returns
   - `{:ok, status}` - Updated status record
@@ -450,7 +450,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
   """
   @spec record_successful_compilation(binary(), integer(), String.t() | nil, integer()) ::
           {:ok, TestCompilationStatus.t()} | {:error, term()}
-  def record_successful_compilation(tenant_id, version, tests_hash, compilation_time_ms) do
+  def record_successful_compilation(tenant_id, version, tests_hash, compilation_time_us) do
     # Get current available versions and add the new one
     current_versions =
       case get_compilation_status(tenant_id) do
@@ -464,7 +464,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
     attrs = %{
       status: "compiled",
       compiled_at: DateTime.utc_now(),
-      compilation_time_ms: compilation_time_ms,
+      compilation_time_us: compilation_time_us,
       module_version: version,
       tests_hash: tests_hash,
       available_versions: new_versions,
@@ -910,7 +910,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
         test_type,
         version,
         tests_hash,
-        compilation_time_ms
+        compilation_time_us
       ) do
     case get_or_create_compilation_status(tenant_id) do
       {:ok, status} ->
@@ -926,7 +926,7 @@ defmodule ReactiveProxy.Testing.TestsStorage do
         attrs = %{
           status: "compiled",
           compiled_at: DateTime.utc_now(),
-          compilation_time_ms: compilation_time_ms,
+          compilation_time_us: compilation_time_us,
           module_version: version,
           tests_hash: tests_hash,
           available_versions_by_type: new_versions_by_type,

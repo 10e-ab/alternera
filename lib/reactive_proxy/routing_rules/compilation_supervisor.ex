@@ -133,7 +133,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
         status_map = %{
           status: status.status,
           compiled_at: status.compiled_at,
-          compilation_time_ms: status.compilation_time_ms,
+          compilation_time_us: status.compilation_time_us,
           error_message: status.error_message,
           rules_hash: status.rules_hash,
           module_version: status.module_version,
@@ -403,7 +403,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
            Storage.record_successful_compilation(
              tenant_id,
              version,
-             compiled.metadata.compilation_time_ms
+             compiled.metadata.compilation_time_us
            ) do
       :ok
     else

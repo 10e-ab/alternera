@@ -581,8 +581,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
     }
   end
 
-  # TODO: When the response body is a map like %{"body_ref" => "sha256:abc..."},
-  # resolve it against the archive's `bodies` map. Requires threading bodies through the import pipeline.
   defp build_test_response_params(data) do
     %{
       status_code: get_in(data, ["response", "status_code"]) || 200,

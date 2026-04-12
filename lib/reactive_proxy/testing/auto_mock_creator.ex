@@ -497,6 +497,23 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
          test_id,
          delay
        ) do
+    updates = build_update_map(test, exchange, labels, test_id, delay)
+
+    case Ash.update(test, updates, actor: actor, tenant: tenant_id) do
+      {:ok, updated_test} ->
+        Logger.info(
+          "[AutoMockCreator] Updated mock #{updated_test.id} from exchange #{exchange_id}"
+        )
+
+        {:ok, updated_test}
+
+      {:error, error} ->
+        Logger.error("[AutoMockCreator] Failed to update mock: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp build_update_map(test, exchange, labels, test_id, delay) do
     conditions = maybe_add_seq_condition(test.conditions || %{}, exchange.request_headers)
 
     uri = URI.parse(exchange.url || "/")
@@ -527,23 +544,9 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         %{response_delay_ms: resolve_response_delay_ms(delay, exchange)}
       end
 
-    updates =
-      build_response_updates(exchange, conditions, merged_labels)
-      |> Map.merge(assertion_updates)
-      |> Map.merge(delay_updates)
-
-    case Ash.update(test, updates, actor: actor, tenant: tenant_id) do
-      {:ok, updated_test} ->
-        Logger.info(
-          "[AutoMockCreator] Updated mock #{updated_test.id} from exchange #{exchange_id}"
-        )
-
-        {:ok, updated_test}
-
-      {:error, error} ->
-        Logger.error("[AutoMockCreator] Failed to update mock: #{inspect(error)}")
-        {:error, error}
-    end
+    build_response_updates(exchange, conditions, merged_labels)
+    |> Map.merge(assertion_updates)
+    |> Map.merge(delay_updates)
   end
 
   defp build_response_updates(exchange, conditions, labels) do
