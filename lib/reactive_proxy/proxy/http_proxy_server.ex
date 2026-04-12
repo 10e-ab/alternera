@@ -4103,6 +4103,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 |> maybe_put_opt(:spy_url, opts[:spy_url])
                 |> maybe_put_opt(:mock_url, opts[:mock_url])
                 |> maybe_put_opt(:labels, opts[:labels])
+                |> maybe_put_opt(:delay, opts[:delay])
 
               AutoMockCreator.create_test(
                 exchange_id,
@@ -4122,6 +4123,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         exchange_id = prepared_request[:record_id]
         labels = Map.get(update_info, :labels, %{})
         types = Map.get(update_info, :types)
+        delay = Map.get(update_info, :delay)
 
         start_auto_mock_task(fn ->
           case wait_for_exchange(exchange_id, tenant_id) do
@@ -4129,6 +4131,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               update_opts =
                 [request_data: request_data, labels: labels]
                 |> maybe_put_opt(:types, types)
+                |> maybe_put_opt(:delay, delay)
 
               AutoMockCreator.update_mock(
                 exchange_id,

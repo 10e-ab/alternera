@@ -920,6 +920,126 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
     end
   end
 
+  describe "create_test/4 - response delay" do
+    test "defaults response_delay_ms to 0 when no delay option", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{response_time_us: 500_000})
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "no-delay", tenant.id)
+
+      assert test.response_delay_ms == 0
+    end
+
+    test "sets response_delay_ms from real response time when delay: :real", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{response_time_us: 2_500_000})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "real-delay", tenant.id, delay: :real)
+
+      assert test.response_delay_ms == 2500
+    end
+
+    test "sets explicit response_delay_ms when delay is an integer", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{response_time_us: 500_000})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "explicit-delay", tenant.id, delay: 1000)
+
+      assert test.response_delay_ms == 1000
+    end
+
+    test "sets delay to 0 when delay: :real but response_time_us is nil", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{response_time_us: nil})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "nil-time", tenant.id, delay: :real)
+
+      assert test.response_delay_ms == 0
+    end
+
+    test "sets delay to 0 ms when delay: 0", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{response_time_us: 500_000})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "zero-delay", tenant.id, delay: 0)
+
+      assert test.response_delay_ms == 0
+    end
+
+    test "sets delay on spy type as well", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{response_time_us: 3_000_000})
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "spy-delay", tenant.id,
+          types: [:spy],
+          delay: :real
+        )
+
+      assert test.type == :spy
+      assert test.response_delay_ms == 3000
+    end
+  end
+
+  describe "update_mock/4 - response delay" do
+    test "does not change response_delay_ms when delay opt is absent", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant, %{response_time_us: 1_000_000})
+
+      {:ok, mock} =
+        AutoMockCreator.create_test(exchange1.id, "keep-delay", tenant.id, delay: 500)
+
+      assert mock.response_delay_ms == 500
+
+      exchange2 = create_exchange(tenant, %{response_time_us: 2_000_000})
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "keep-delay", tenant.id)
+
+      # update_mock loads with restricted select — reload to check delay
+      reloaded =
+        Ash.get!(Test, updated.id,
+          actor: ReactiveProxy.SystemActor.new(),
+          tenant: tenant.id
+        )
+
+      assert reloaded.response_delay_ms == 500
+    end
+
+    test "updates response_delay_ms when delay: :real", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant)
+      {:ok, _mock} = AutoMockCreator.create_test(exchange1.id, "update-delay", tenant.id)
+
+      exchange2 = create_exchange(tenant, %{response_time_us: 750_000})
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "update-delay", tenant.id, delay: :real)
+
+      reloaded =
+        Ash.get!(Test, updated.id,
+          actor: ReactiveProxy.SystemActor.new(),
+          tenant: tenant.id
+        )
+
+      assert reloaded.response_delay_ms == 750
+    end
+
+    test "updates response_delay_ms with explicit integer", %{tenant: tenant} do
+      exchange1 = create_exchange(tenant)
+      {:ok, _mock} = AutoMockCreator.create_test(exchange1.id, "int-delay", tenant.id)
+
+      exchange2 = create_exchange(tenant)
+
+      {:ok, updated} =
+        AutoMockCreator.update_mock(exchange2.id, "int-delay", tenant.id, delay: 200)
+
+      reloaded =
+        Ash.get!(Test, updated.id,
+          actor: ReactiveProxy.SystemActor.new(),
+          tenant: tenant.id
+        )
+
+      assert reloaded.response_delay_ms == 200
+    end
+  end
+
   describe "cache invalidation timing" do
     test "does not invalidate caches when exchange doesn't exist", %{tenant: tenant} do
       # With a nonexistent exchange_id, caches should not be invalidated

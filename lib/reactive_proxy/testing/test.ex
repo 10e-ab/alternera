@@ -138,11 +138,16 @@ defmodule ReactiveProxy.Testing.Test do
       primary? true
       require_atomic? false
 
-      # Invalidate test matcher caches after deletion
-      change after_action(fn _changeset, record, _context ->
-               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-               TestMatcher.invalidate_test_list_cache(record.tenant_id)
-               {:ok, record}
+      # Invalidate test matcher caches after deletion (after_transaction to avoid
+      # race where a concurrent reader repopulates the cache before the commit)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
              end)
     end
 
@@ -176,11 +181,16 @@ defmodule ReactiveProxy.Testing.Test do
         end
       end
 
-      # Invalidate test matcher caches after creation
-      change after_action(fn _changeset, record, _context ->
-               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-               TestMatcher.invalidate_test_list_cache(record.tenant_id)
-               {:ok, record}
+      # Invalidate test matcher caches after creation (after_transaction to avoid
+      # race where a concurrent reader repopulates the cache before the commit)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
              end)
     end
 
@@ -215,11 +225,16 @@ defmodule ReactiveProxy.Testing.Test do
         end
       end
 
-      # Invalidate test matcher caches after update
-      change after_action(fn _changeset, record, _context ->
-               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-               TestMatcher.invalidate_test_list_cache(record.tenant_id)
-               {:ok, record}
+      # Invalidate test matcher caches after update (after_transaction to avoid
+      # race where a concurrent reader repopulates the cache before the commit)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
              end)
     end
 
@@ -468,11 +483,16 @@ defmodule ReactiveProxy.Testing.Test do
         end
       end
 
-      # Invalidate test matcher caches after creation
-      change after_action(fn _changeset, record, _context ->
-               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-               TestMatcher.invalidate_test_list_cache(record.tenant_id)
-               {:ok, record}
+      # Invalidate test matcher caches after creation (after_transaction to avoid
+      # race where a concurrent reader repopulates the cache before the commit)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
              end)
     end
 
@@ -510,11 +530,16 @@ defmodule ReactiveProxy.Testing.Test do
         end
       end
 
-      # Invalidate test matcher caches after update
-      change after_action(fn _changeset, record, _context ->
-               TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
-               TestMatcher.invalidate_test_list_cache(record.tenant_id)
-               {:ok, record}
+      # Invalidate test matcher caches after update (after_transaction to avoid
+      # race where a concurrent reader repopulates the cache before the commit)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
+                 TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
              end)
     end
   end
