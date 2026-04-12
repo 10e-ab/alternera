@@ -990,8 +990,21 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
 
       exchange2 = create_exchange(tenant, %{response_time_us: 2_000_000})
 
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "keep-delay"
+        }
+      }
+
       {:ok, updated} =
-        AutoMockCreator.update_mock(exchange2.id, "keep-delay", tenant.id)
+        AutoMockCreator.update_mock(exchange2.id, "keep-delay", tenant.id,
+          request_data: request_data
+        )
 
       # update_mock loads with restricted select — reload to check delay
       reloaded =
@@ -1009,8 +1022,22 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
 
       exchange2 = create_exchange(tenant, %{response_time_us: 750_000})
 
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "update-delay"
+        }
+      }
+
       {:ok, updated} =
-        AutoMockCreator.update_mock(exchange2.id, "update-delay", tenant.id, delay: :real)
+        AutoMockCreator.update_mock(exchange2.id, "update-delay", tenant.id,
+          request_data: request_data,
+          delay: :real
+        )
 
       reloaded =
         Ash.get!(Test, updated.id,
@@ -1027,8 +1054,22 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
 
       exchange2 = create_exchange(tenant)
 
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/users/123",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "int-delay"
+        }
+      }
+
       {:ok, updated} =
-        AutoMockCreator.update_mock(exchange2.id, "int-delay", tenant.id, delay: 200)
+        AutoMockCreator.update_mock(exchange2.id, "int-delay", tenant.id,
+          request_data: request_data,
+          delay: 200
+        )
 
       reloaded =
         Ash.get!(Test, updated.id,

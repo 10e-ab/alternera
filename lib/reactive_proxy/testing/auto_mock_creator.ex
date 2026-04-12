@@ -256,8 +256,15 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
                tenant: tenant_id
              ) do
           {:ok, exchange} when not is_nil(exchange) ->
+            # Find the specific test that matches this request using the
+            # full matching logic (conditions, URL, method, headers, etc.)
+            # Without this, ALL tests with the same test_id get overwritten
+            # with one exchange's response data.
+            request_data = Keyword.get(opts, :request_data)
+            matched_test = find_matching_test_for_update(request_data, tests, tenant_id)
+
             results =
-              Enum.map(tests, fn test ->
+              Enum.map(matched_test, fn test ->
                 apply_exchange_update(
                   test,
                   exchange,
@@ -469,6 +476,40 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         )
 
         nil
+    end
+  end
+
+  # Find the specific test that matches this request using TestMatcher's
+  # condition evaluation. Returns a list with the single matched test,
+  # or all tests as fallback if request_data is unavailable.
+  defp find_matching_test_for_update(nil, _tests, _tenant_id) do
+    Logger.warning("[AutoMockCreator] No request_data for update, skipping")
+    []
+  end
+
+  defp find_matching_test_for_update(request_data, tests, tenant_id) do
+    case TestMatcher.find_matching_test(request_data, tenant_id) do
+      {:ok, matched_test, _match_info} ->
+        matched_id = if is_map(matched_test), do: Map.get(matched_test, :id), else: nil
+
+        case Enum.find(tests, fn t -> t.id == matched_id end) do
+          nil ->
+            Logger.warning(
+              "[AutoMockCreator] Matched test #{inspect(matched_id)} not in candidate list, skipping update"
+            )
+
+            []
+
+          test ->
+            [test]
+        end
+
+      other ->
+        Logger.warning(
+          "[AutoMockCreator] No matching test found: #{inspect(other)}, skipping update"
+        )
+
+        []
     end
   end
 
