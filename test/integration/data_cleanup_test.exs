@@ -42,11 +42,9 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
                DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
 
       # Verify stats structure
-      # Note: http_exchanges cleanup is now handled by PartitionCleanupWorker
-      assert is_integer(stats.websocket_sessions_deleted)
-      assert is_integer(stats.rule_executions_deleted)
-      assert is_integer(stats.passthrough_stats_deleted)
-      assert is_integer(stats.certificate_errors_deleted)
+      # Note: All partitioned table cleanup is handled by PartitionCleanupWorker
+      # DataCleanupWorker only handles notifications and storage limits
+      assert is_integer(stats.notifications_deleted)
       assert is_integer(stats.files_deleted)
       assert is_float(stats.storage_freed_mb)
 
@@ -75,11 +73,10 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
                DataCleanupWorker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
 
       # Verify stats show zero deletions since tenant has no old data
-      # Note: http_exchanges cleanup is now handled by PartitionCleanupWorker
-      assert stats.websocket_sessions_deleted == 0
-      assert stats.rule_executions_deleted == 0
-      assert stats.passthrough_stats_deleted == 0
-      assert stats.certificate_errors_deleted == 0
+      # All partitioned table cleanup is handled by PartitionCleanupWorker
+      assert stats.notifications_deleted == 0
+      assert stats.files_deleted == 0
+      assert stats.storage_freed_mb == 0.0
     end
 
     test "records error details on failure" do
