@@ -89,7 +89,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
 
   attr :sort_restricted, :boolean,
     default: false,
-    doc: "when true, only :requested_at column is sortable (large result set)"
+    doc:
+      "when true, only columns listed in :unrestricted_sort_fields are sortable (large result set)"
+
+  attr :unrestricted_sort_fields, :list,
+    default: [:id],
+    doc: "fields that remain sortable when :sort_restricted is true (typically indexed columns)"
 
   attr :resizable, :boolean,
     default: true,
@@ -147,11 +152,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   Enum.map(@col, fn col ->
                     effectively_sortable =
                       col[:sortable] && @sort_event &&
-                        (!@sort_restricted || col[:field] == :id)
+                        (!@sort_restricted || col[:field] in @unrestricted_sort_fields)
 
                     disabled =
                       col[:sortable] && @sort_event && @sort_restricted &&
-                        col[:field] != :requested_at
+                        col[:field] not in @unrestricted_sort_fields
 
                     {col, effectively_sortable, disabled}
                   end) %>

@@ -52,6 +52,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   # per task. Add headroom for DB pool wait time.
   @timeline_timeout_ms 90_000
 
+  # Allowed sort fields for search results
+  @sort_fields ~w(id requested_at method url status_code response_time_us)a
+
+  # Sort fields that are always allowed (indexed / cheap) even when the result
+  # set is too large for general column sorting. Must be a subset of @sort_fields.
+  @unrestricted_sort_fields [:id, :requested_at]
+
+  @doc "Fields that remain sortable even when the result set is too large for general sorting."
+  def unrestricted_sort_fields, do: @unrestricted_sort_fields
+
   # Row count above which non-PK sorts are restricted. Read at call time so the value
   # can be changed in config without a recompile.
   defp sort_row_threshold do
@@ -262,8 +272,9 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:timeline_graph, changes.new_timeline_graph)
       |> assign(:search_filters_collapsed, search_filters_collapsed)
       |> assign(:last_search_timestamp, Map.get(socket.assigns, :search_timestamp))
-      # Always reset sort to id on new search (PK, fast)
-      |> assign(:sort_field, :id)
+      # Reset sort to timestamp on new search — indexed, matches visible order,
+      # and the Timestamp column indicator lights up.
+      |> assign(:sort_field, :requested_at)
       |> assign(:sort_direction, :desc)
       |> maybe_load_data()
       |> then(fn s ->
@@ -348,11 +359,11 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket =
       socket
-      # Clear expanded rows and reset to page 1 on new search
-      # Always reset sort to id (PK, fast) — user can re-sort after count arrives
+      # Clear expanded rows and reset to page 1 on new search.
+      # Reset sort to timestamp — user can re-sort after count arrives.
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:current_page, 1)
-      |> assign(:sort_field, :id)
+      |> assign(:sort_field, :requested_at)
       |> assign(:sort_direction, :desc)
       |> assign(:current_uri, path)
       |> assign(:filter_form, to_form(filters))
@@ -602,13 +613,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
-    Logger.info("[Search] Sort event received: field=#{field}, direction=#{direction}")
+    Logger.debug("[Search] Sort event received: field=#{field}, direction=#{direction}")
     sort_field = parse_sort_field(field)
     sort_direction = parse_sort_direction(direction)
-    Logger.info("[Search] Parsed sort: field=#{sort_field}, direction=#{sort_direction}")
+    Logger.debug("[Search] Parsed sort: field=#{sort_field}, direction=#{sort_direction}")
 
-    if sort_field != :id and sort_restricted?(socket) do
-      Logger.info("[Search] Sort blocked: result set too large for non-PK sort")
+    if sort_field not in @unrestricted_sort_fields and sort_restricted?(socket) do
+      Logger.debug("[Search] Sort blocked: result set too large for non-PK sort")
 
       {:noreply,
        notify_info(
@@ -1555,9 +1566,6 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
-  # Allowed sort fields for search results
-  @sort_fields ~w(id method url status_code response_time_us)a
-
   defp maybe_prettify_body(socket, _body_id, nil), do: socket
 
   defp maybe_prettify_body(socket, body_id, record) do
@@ -1764,7 +1772,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
       assigns_snapshot = %{
         sort_restricted: true,
-        sort_field: :id,
+        sort_field: :requested_at,
         sort_direction: :desc
       }
 
@@ -2381,7 +2389,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp maybe_activate_sort_restriction(socket, was_restricted) do
     now_restricted = socket.assigns.sort_restricted
 
-    if now_restricted and not was_restricted and socket.assigns.sort_field != :id do
+    if now_restricted and not was_restricted and
+         socket.assigns.sort_field not in @unrestricted_sort_fields do
       running_count = socket.assigns.timeline_count_accumulator
 
       Logger.info(
@@ -2408,7 +2417,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       # timeline_task_pid is nilled by apply_timeline_batch_result immediately after
       # this function returns (before the next {:load_timeline_batch} send), so a
       # cancel_search arriving in that window will see nil and skip terminate_child.
-      |> assign(:sort_field, :id)
+      |> assign(:sort_field, :requested_at)
       |> assign(:sort_direction, :desc)
       |> assign(:current_page, 1)
       |> assign(:search_ref, {:pk_sort_reset, make_ref()})
@@ -3124,13 +3133,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp build_paginated_query(query, assigns, per_page, offset) do
     # Enforce PK sort when restricted, regardless of what sort_field says
     {sort_field, sort_direction} =
-      if assigns.sort_restricted and assigns.sort_field != :id do
+      if assigns.sort_restricted and assigns.sort_field not in @unrestricted_sort_fields do
         {:id, :desc}
       else
         {assigns.sort_field, assigns.sort_direction}
       end
 
-    Logger.info("[Search] Applying sort: field=#{sort_field}, direction=#{sort_direction}")
+    Logger.debug("[Search] Applying sort: field=#{sort_field}, direction=#{sort_direction}")
 
     query
     |> Ash.Query.sort([{sort_field, sort_direction}, {:id, :desc}])
@@ -3167,7 +3176,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         }
       end)
 
-    Logger.info(
+    Logger.debug(
       "[Search] Loaded #{length(exchanges)} exchanges for page #{current_page}, sort: #{assigns.sort_field}/#{assigns.sort_direction}, first 3: #{inspect(first_results)}"
     )
   end
@@ -4397,7 +4406,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:per_page, @page_size)
     |> assign(:has_more_pages, false)
     |> assign(:expanded_rows, MapSet.new())
-    |> assign(:sort_field, :id)
+    |> assign(:sort_field, :requested_at)
     |> assign(:sort_direction, :desc)
     # Start unlocked — consistent with the "start unlocked" invariant in load_timeline_data.
     # The first search activates restriction if the count exceeds sort_row_threshold.

@@ -15,7 +15,7 @@
 ### High Priority
 
 ### Search & Monitoring
-- [ ] Sort on timestamp in /search only works once (clicking the column header again does not toggle sort direction)
+- [x] Sort on timestamp in /search only works once (clicking the column header again does not toggle sort direction)
 
 ### Components & Code Quality
 - [ ] Clean up README 
