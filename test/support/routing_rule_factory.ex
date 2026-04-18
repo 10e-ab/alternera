@@ -109,7 +109,7 @@ defmodule ReactiveProxy.RoutingRuleFactory do
       transformed_url: attrs[:transformed_url] || "http://backend.example.com/path",
       conditions_matched: Map.get(attrs, :conditions_matched, true),
       transformations_applied: attrs[:transformations_applied] || %{},
-      execution_time_ms: attrs[:execution_time_ms] || 1.5,
+      execution_time_us: attrs[:execution_time_us] || 1500,
       success: Map.get(attrs, :success, true),
       error_message: attrs[:error_message]
     }
