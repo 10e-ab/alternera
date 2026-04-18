@@ -39,6 +39,7 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
         :passthrough_stats_deleted,
         :certificate_errors_deleted,
         :test_executions_deleted,
+        :notifications_deleted,
         :files_deleted,
         :storage_freed_mb,
         :duration_seconds,
@@ -139,6 +140,14 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
       public? true
       constraints min: 0
       description "Number of test execution records deleted"
+    end
+
+    attribute :notifications_deleted, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Number of acknowledged notification records deleted"
     end
 
     attribute :files_deleted, :integer do

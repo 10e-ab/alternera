@@ -27,19 +27,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Monitoring.CleanupStats
-  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Settings.Defaults
-
-  alias ReactiveProxy.Proxy.{
-    CertificateError,
-    PassthroughStats,
-    WebSocketMessage,
-    WebSocketSession
-  }
-
-  alias ReactiveProxy.RoutingRules.RuleExecution
-  alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
-  alias ReactiveProxy.Testing.TestExecution
 
   @doc """
   Main entry point for Oban jobs.
@@ -160,261 +148,18 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
 
   defp cleanup_tenant_data(tenant) do
     stats = %{
-      # http_exchanges cleanup is now handled by PartitionCleanupWorker
-      websocket_sessions_deleted: 0,
-      websocket_messages_deleted: 0,
-      rule_executions_deleted: 0,
-      passthrough_stats_deleted: 0,
-      certificate_errors_deleted: 0,
-      test_executions_deleted: 0,
-      performance_metric_snapshots_deleted: 0,
       files_deleted: 0,
       storage_freed_mb: 0.0
     }
 
-    # Run each cleanup operation, accumulating stats
-    # Note: http_exchanges cleanup is handled by PartitionCleanupWorker (drops partitions)
-    with {:ok, stats} <- cleanup_rule_executions(tenant, stats),
-         {:ok, stats} <- cleanup_test_executions(tenant, stats),
-         {:ok, stats} <- cleanup_websocket_sessions(tenant, stats),
-         {:ok, stats} <- cleanup_websocket_messages(tenant, stats),
-         {:ok, stats} <- cleanup_passthrough_stats(tenant, stats),
-         {:ok, stats} <- cleanup_certificate_errors(tenant, stats),
-         {:ok, stats} <- cleanup_performance_metric_snapshots(tenant, stats),
-         {:ok, stats} <- cleanup_old_notifications(tenant, stats) do
+    # NOTE: All partitioned table cleanup (http_exchanges, websocket_sessions,
+    # websocket_messages, rule_executions, test_executions, passthrough_stats,
+    # certificate_errors, performance_metrics, inbound/outbound_connections)
+    # is handled by PartitionCleanupWorker which drops entire partitions instantly.
+    #
+    # DataCleanupWorker only handles non-partitioned cleanup tasks.
+    with {:ok, stats} <- cleanup_old_notifications(tenant, stats) do
       enforce_storage_limits(tenant, stats)
-    end
-  end
-
-  # NOTE: cleanup_http_exchanges has been removed.
-  # HTTP exchange cleanup is now handled by PartitionCleanupWorker
-  # which drops entire partitions instantly instead of row-by-row deletion.
-
-  defp cleanup_websocket_sessions(tenant, stats) do
-    retention_days = weeks_to_days(tenant.websocket_sessions_retention)
-
-    if retention_days && retention_days > 0 do
-      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-      cutoff_id = UUIDv7.from_datetime(cutoff_date)
-
-      total_deleted =
-        delete_in_batches(
-          WebSocketSession,
-          expr(tenant_id == ^tenant.id and id < ^cutoff_id),
-          tenant.id,
-          "WebSocket sessions"
-        )
-
-      {:ok, Map.put(stats, :websocket_sessions_deleted, total_deleted)}
-    else
-      {:ok, stats}
-    end
-  end
-
-  defp cleanup_websocket_messages(tenant, stats) do
-    # Use same retention as sessions (messages are typically cleaned with sessions via CASCADE)
-    # But also clean orphaned messages older than retention period
-    retention_days = weeks_to_days(tenant.websocket_sessions_retention)
-
-    if retention_days && retention_days > 0 do
-      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-      cutoff_id = UUIDv7.from_datetime(cutoff_date)
-
-      # Filter directly by tenant_id + id (both in the PK) — no need to load session IDs
-      {total_deleted, files_deleted, storage_freed} =
-        delete_messages_in_batches(tenant.id, cutoff_id)
-
-      {:ok,
-       Map.merge(stats, %{
-         websocket_messages_deleted: total_deleted,
-         files_deleted: stats.files_deleted + files_deleted,
-         storage_freed_mb: stats.storage_freed_mb + storage_freed
-       })}
-    else
-      {:ok, stats}
-    end
-  end
-
-  defp delete_messages_in_batches(tenant_id, cutoff_id, acc \\ {0, 0, 0.0}) do
-    {total_deleted, total_files, total_storage} = acc
-    batch_size = 1000
-
-    # Filter directly by tenant_id + id (both in PK) — no session ID indirection needed
-    batch =
-      WebSocketMessage
-      |> Ash.Query.filter(expr(tenant_id == ^tenant_id and id < ^cutoff_id))
-      |> Ash.Query.limit(batch_size)
-      |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
-
-    if batch == [] do
-      {total_deleted, total_files, total_storage}
-    else
-      batch_count = length(batch)
-
-      # Delete any files associated with these messages before deleting the records
-      {files_deleted, storage_freed} = delete_websocket_message_files(batch)
-
-      case Ash.bulk_destroy(batch, :destroy, %{},
-             actor: ReactiveProxy.SystemActor.new(),
-             return_errors?: true
-           ) do
-        %{errors: []} ->
-          Logger.debug(
-            "Deleted batch of #{batch_count} WebSocket messages (#{files_deleted} files)"
-          )
-
-          delete_messages_in_batches(
-            tenant_id,
-            cutoff_id,
-            {total_deleted + batch_count, total_files + files_deleted,
-             total_storage + storage_freed}
-          )
-
-        %{errors: errors} when is_list(errors) and errors != [] ->
-          Logger.error(
-            "Failed to delete #{length(errors)} WebSocket messages in batch: #{inspect(Enum.take(errors, 3))}"
-          )
-
-          # Stop recursing on errors — failing rows would match the filter again,
-          # causing an infinite loop
-          {total_deleted + batch_count - length(errors), total_files + files_deleted,
-           total_storage + storage_freed}
-
-        _ ->
-          delete_messages_in_batches(
-            tenant_id,
-            cutoff_id,
-            {total_deleted + batch_count, total_files + files_deleted,
-             total_storage + storage_freed}
-          )
-      end
-    end
-  end
-
-  # Delete files associated with WebSocket messages that have payload_file_path set
-  defp delete_websocket_message_files(messages) do
-    Enum.reduce(messages, {0, 0.0}, fn message, {files, storage} ->
-      if message.payload_file_path && message.payload_file_path != "" do
-        case delete_file_and_get_size(message.payload_file_path) do
-          {:ok, size_mb} -> {files + 1, storage + size_mb}
-          {:error, _} -> {files, storage}
-        end
-      else
-        {files, storage}
-      end
-    end)
-  end
-
-  defp cleanup_rule_executions(tenant, stats) do
-    retention_days = weeks_to_days(tenant.rule_executions_retention)
-
-    if retention_days && retention_days > 0 do
-      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-      total_deleted =
-        delete_in_batches(
-          RuleExecution,
-          expr(
-            tenant_id == ^tenant.id and
-              id < ^UUIDv7.from_datetime(cutoff_date)
-          ),
-          tenant.id,
-          "rule executions"
-        )
-
-      {:ok, Map.put(stats, :rule_executions_deleted, total_deleted)}
-    else
-      {:ok, stats}
-    end
-  end
-
-  defp cleanup_passthrough_stats(tenant, stats) do
-    retention_days = weeks_to_days(tenant.passthrough_stats_retention)
-
-    if retention_days && retention_days > 0 do
-      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-      total_deleted =
-        delete_in_batches(
-          PassthroughStats,
-          expr(tenant_id == ^tenant.id and period_start < ^cutoff_date),
-          tenant.id,
-          "passthrough stats"
-        )
-
-      {:ok, Map.put(stats, :passthrough_stats_deleted, total_deleted)}
-    else
-      {:ok, stats}
-    end
-  end
-
-  defp cleanup_certificate_errors(tenant, stats) do
-    retention_days = weeks_to_days(tenant.certificate_errors_retention)
-
-    if retention_days && retention_days > 0 do
-      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-      total_deleted =
-        delete_in_batches(
-          CertificateError,
-          expr(
-            tenant_id == ^tenant.id and
-              id < ^UUIDv7.from_datetime(cutoff_date)
-          ),
-          tenant.id,
-          "certificate errors"
-        )
-
-      {:ok, Map.put(stats, :certificate_errors_deleted, total_deleted)}
-    else
-      {:ok, stats}
-    end
-  end
-
-  defp cleanup_test_executions(tenant, stats) do
-    retention_days = weeks_to_days(tenant.test_executions_retention)
-
-    if retention_days && retention_days > 0 do
-      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-      total_deleted =
-        delete_in_batches(
-          TestExecution,
-          expr(
-            tenant_id == ^tenant.id and
-              id < ^UUIDv7.from_datetime(cutoff_date)
-          ),
-          tenant.id,
-          "test executions"
-        )
-
-      {:ok, Map.put(stats, :test_executions_deleted, total_deleted)}
-    else
-      {:ok, stats}
-    end
-  end
-
-  defp cleanup_performance_metric_snapshots(tenant, stats) do
-    retention_days = weeks_to_days(tenant.performance_metrics_retention)
-
-    if retention_days && retention_days > 0 do
-      cutoff_date = Date.utc_today() |> Date.add(-retention_days) |> DateTime.new!(~T[00:00:00])
-
-      total_deleted =
-        delete_in_batches(
-          PerformanceMetricSnapshot,
-          expr(
-            tenant_id == ^tenant.id and
-              id < ^UUIDv7.from_datetime(cutoff_date)
-          ),
-          tenant.id,
-          "performance metric snapshots"
-        )
-
-      {:ok, Map.put(stats, :performance_metric_snapshots_deleted, total_deleted)}
-    else
-      {:ok, stats}
     end
   end
 
@@ -489,47 +234,22 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     {:ok, stats}
   end
 
-  # NOTE: delete_exchange_files, get_mock_file_paths, and delete_exchange_file_if_safe
-  # have been removed. HTTP exchange file cleanup is now handled by PartitionCleanupWorker
-  # via FileCleanup.delete_week_files/3 which deletes entire week directories.
-
-  defp delete_file_and_get_size(file_path) do
-    case File.stat(file_path) do
-      {:ok, %{size: size}} ->
-        case File.rm(file_path) do
-          :ok ->
-            size_mb = size / (1024 * 1024)
-            {:ok, size_mb}
-
-          {:error, reason} ->
-            Logger.error("Failed to delete file #{file_path}: #{inspect(reason)}")
-            {:error, reason}
-        end
-
-      {:error, :enoent} ->
-        # File doesn't exist, that's fine
-        {:ok, 0.0}
-
-      {:error, reason} ->
-        Logger.error("Failed to stat file #{file_path}: #{inspect(reason)}")
-        {:error, reason}
-    end
-  end
-
   defp record_cleanup_stats(tenant_id, stats, duration, status, error_details \\ nil) do
     result =
       CleanupStats
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant_id,
         cleanup_date: Date.utc_today(),
-        # http_exchanges cleanup is now handled by PartitionCleanupWorker
+        # Deprecated: these fields are always 0 — partitioned tables are cleaned by
+        # PartitionCleanupWorker via partition drops, which does not record here.
         http_exchanges_deleted: 0,
-        websocket_sessions_deleted: Map.get(stats, :websocket_sessions_deleted, 0),
-        websocket_messages_deleted: Map.get(stats, :websocket_messages_deleted, 0),
-        rule_executions_deleted: Map.get(stats, :rule_executions_deleted, 0),
-        passthrough_stats_deleted: Map.get(stats, :passthrough_stats_deleted, 0),
-        certificate_errors_deleted: Map.get(stats, :certificate_errors_deleted, 0),
-        test_executions_deleted: Map.get(stats, :test_executions_deleted, 0),
+        websocket_sessions_deleted: 0,
+        websocket_messages_deleted: 0,
+        rule_executions_deleted: 0,
+        passthrough_stats_deleted: 0,
+        certificate_errors_deleted: 0,
+        test_executions_deleted: 0,
+        notifications_deleted: Map.get(stats, :notifications_deleted, 0),
         files_deleted: Map.get(stats, :files_deleted, 0),
         storage_freed_mb: Map.get(stats, :storage_freed_mb, 0.0),
         duration_seconds: duration,
@@ -548,7 +268,4 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         {:error, error}
     end
   end
-
-  defp weeks_to_days(nil), do: nil
-  defp weeks_to_days(weeks) when is_integer(weeks), do: weeks * 7
 end
