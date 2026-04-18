@@ -5,24 +5,20 @@
 - [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
 - [ ] Make variables a pro feature
 - [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
-- [x] Change `execution_duration_ms` to microseconds for consistency with other timing fields (response_time_us, proxy_overhead_us, etc.)
 - [ ] In load and system test send http headers to tell the test name or load test scenario other settings
 ## UI/Frontend
-- [x] Add Tree view (organize by labels) to Rules page, same as Tests
 - [ ] Manually test body transformers
 - [ ] Unify style for hover over collapsed views
 - [ ] Improve the diff and UI for test staleness. And make this an optional feature
 ### High Priority
 
 ### Search & Monitoring
-- [x] Sort on timestamp in /search only works once (clicking the column header again does not toggle sort direction)
 
 ### Components & Code Quality
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
 
 ### Settings & Configuration
-- [ ] Add tenant settings to enable/disable auto-mock headers (CREATE, UPDATE, DELETE separately)
 
 ### Test Labels & Organization
 
@@ -33,11 +29,8 @@
 ## Proxy/Backend
 
 ### Performance & Scalability
-- [ ] Graceful proxy shutdown — currently `spawn`ed connection handler processes are orphaned on shutdown (no close frames sent to WebSocket clients, no drain period for in-flight HTTP requests). `HttpProxyServer.terminate/2` should signal active connections via `ConnectionTracker`, wait up to N seconds for them to finish, then force-close.
 
 ### Features
-- [ ] HTTP trailer forwarding — proxy currently drops trailers silently. See `docs/HTTP_TRAILER_SUPPORT.md` for full implementation plan
-- [ ] Import: resolve `body_ref` references (e.g. `%{"body_ref" => "sha256:abc..."}`) against the archive's `bodies` map in `Importer.build_test_response_params`
 
 ### Bugs
 ### Database
@@ -78,15 +71,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - 8886 http only
   - 8885 https/2 only
 - [ ] Add "Simulator" feature to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
-- [ ] **XPath Namespace Wildcard Support**: Add automatic conversion of `/*:element` and `//*:element` to `//*[local-name()='element']` for better UX
-  - Currently requires verbose XPath 1.0 syntax: `//*[local-name()='identifier']`
-  - Could auto-convert user-friendly `/*:identifier` pattern (XPath 2.0 style)
-  - Limitation: Erlang's xmerl only supports XPath 1.0 (no native XPath 2.0 library exists)
-  - Conservative approach: Only convert `/*:` (root element) and `//*:` (descendant) patterns
-  - Simple regex implementation: `String.replace(~r{/\*:(\w+)}, "/*[local-name()='\\1']")`
-  - Benefits: More intuitive for users, handles 90% of common namespace wildcard use cases
-  - Risks: Edge cases with string literals, complex nested expressions
-  - Consideration: Show converted XPath in tooltip/hint for transparency
+- [x] **XPath Namespace Wildcard Support**: Auto-convert `/*:element` and `//*:element` to `/*[local-name()='element']` in `ReactiveProxy.XPathUtils.normalize_namespace_wildcards/1`, wired into `TestMatcher` and tests editor
 - [ ] Should we combine the search and monitor page?
 - [ ] Add support for mTLS authentication?
 - [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
@@ -103,6 +88,13 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 # Completed Items
 
+- [x] HTTP trailer forwarding — proxy currently drops trailers silently. See `docs/HTTP_TRAILER_SUPPORT.md` for full implementation plan
+- [x] Graceful proxy shutdown — currently `spawn`ed connection handler processes are orphaned on shutdown (no close frames sent to WebSocket clients, no drain period for in-flight HTTP requests). `HttpProxyServer.terminate/2` should signal active connections via `ConnectionTracker`, wait up to N seconds for them to finish, then force-close.
+- [x] Add tenant settings to enable/disable auto-mock headers (CREATE, UPDATE, DELETE separately)
+- [x] Sort on timestamp in /search only works once (clicking the column header again does not toggle sort direction)
+- [x] Add Tree view (organize by labels) to Rules page, same as Tests
+- [x] Change `execution_duration_ms` to microseconds for consistency with other timing fields (response_time_us, proxy_overhead_us, etc.)
+- [x] Import: resolve `body_ref` references (e.g. `%{"body_ref" => "sha256:abc..."}`) against the archive's `bodies` map in `Importer.build_test_response_params`
 - [x] When creating/update mocks/spies using http header, add support for setting the delay based on real response time
 - [x] Should we merge Mocks and Spies to one view in Tests?
 - [x] Add `labels` map attribute to Test resource + migration

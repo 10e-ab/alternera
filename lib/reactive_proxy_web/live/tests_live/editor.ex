@@ -59,48 +59,36 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     import SweetXml, only: [parse: 1]
 
     try do
-      # Check for unsupported namespace wildcard syntax
-      if String.contains?(xpath, "*:") do
-        {:error,
-         "Namespace wildcard syntax (e.g., //*:identifier) is not supported. Use: //*[local-name()='identifier']"}
-      else
-        xml_doc = parse(body)
+      xml_doc = parse(body)
 
-        # Use :xmerl_xpath directly for runtime XPath evaluation
-        # Convert XPath string to charlist for Erlang
-        xpath_charlist = String.to_charlist(xpath)
+      xpath_charlist =
+        xpath
+        |> ReactiveProxy.XPathUtils.normalize_namespace_wildcards()
+        |> String.to_charlist()
 
-        result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+      result = :xmerl_xpath.string(xpath_charlist, xml_doc)
 
-        # Check if XPath found any elements
-        case result do
-          # No elements found
-          [] ->
-            {:ok, nil}
+      case result do
+        [] ->
+          {:ok, nil}
 
-          # Elements found - serialize to XML string
-          [first_match | _] ->
-            extracted_value =
-              case first_match do
-                # XML Element - serialize the entire element to XML string
-                {:xmlElement, _, _, _, _, _, _, _, _, _, _, _} ->
-                  serialize_xml_element(first_match)
+        [first_match | _] ->
+          extracted_value =
+            case first_match do
+              {:xmlElement, _, _, _, _, _, _, _, _, _, _, _} ->
+                serialize_xml_element(first_match)
 
-                # Attribute value
-                {:xmlAttribute, _, _, _, _, _, _, _, value, _} when is_list(value) ->
-                  List.to_string(value)
+              {:xmlAttribute, _, _, _, _, _, _, _, value, _} when is_list(value) ->
+                List.to_string(value)
 
-                # Text node
-                {:xmlText, _, _, _, value, _} when is_list(value) ->
-                  List.to_string(value)
+              {:xmlText, _, _, _, value, _} when is_list(value) ->
+                List.to_string(value)
 
-                # Other cases
-                _ ->
-                  nil
-              end
+              _ ->
+                nil
+            end
 
-            {:ok, extracted_value}
-        end
+          {:ok, extracted_value}
       end
     rescue
       error -> {:error, "XPath extraction failed: #{inspect(error)}"}

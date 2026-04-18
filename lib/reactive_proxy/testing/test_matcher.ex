@@ -763,7 +763,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp query_xml_value(xml_doc, xpath, expected) do
-    xpath_charlist = String.to_charlist(xpath)
+    xpath_charlist =
+      xpath
+      |> ReactiveProxy.XPathUtils.normalize_namespace_wildcards()
+      |> String.to_charlist()
+
     raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
 
     if String.starts_with?(expected || "", ["<?xml", "<"]) do
@@ -1666,16 +1670,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp evaluate_xpath(xml_doc, xpath, expected_value, operator) do
-    # Check for unsupported namespace wildcard syntax and provide helpful error
-    if String.contains?(xpath, "*:") do
-      raise ArgumentError, """
-      Namespace wildcard syntax (e.g., //*:identifier) is not supported.
-      Use local-name() function instead: //*[local-name()='identifier']
-      """
-    end
+    xpath_charlist =
+      xpath
+      |> ReactiveProxy.XPathUtils.normalize_namespace_wildcards()
+      |> String.to_charlist()
 
-    # Use :xmerl_xpath directly for runtime XPath evaluation
-    xpath_charlist = String.to_charlist(xpath)
     raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
 
     Logger.debug("[TestMatcher] Raw XPath result: #{inspect(raw_result)}")
