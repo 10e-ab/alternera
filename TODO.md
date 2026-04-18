@@ -6,12 +6,12 @@
 - [ ] Make variables a pro feature
 - [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
 - [x] Change `execution_duration_ms` to microseconds for consistency with other timing fields (response_time_us, proxy_overhead_us, etc.)
+- [ ] In load and system test send http headers to tell the test name or load test scenario other settings
 ## UI/Frontend
-- [ ] Add Tree view (organize by labels) to Rules page, same as Tests
+- [x] Add Tree view (organize by labels) to Rules page, same as Tests
 - [ ] Manually test body transformers
 - [ ] Unify style for hover over collapsed views
 - [ ] Improve the diff and UI for test staleness. And make this an optional feature
-- [ ] Add XML/text support for body field ignore rules in IgnoreRuleMatcher (currently only JSON is supported via `extract_changed_fields_from_diff`). For XML, could extract element paths. For plain text, could support line-number or regex-based ignore patterns. Add the new types to the global tenant settings UI as well.
 ### High Priority
 
 ### Search & Monitoring
@@ -53,6 +53,7 @@
 ## Maybe/Future Ideas
 Ideas and features that might be worth exploring but aren't committed yet:
 
+- [ ] Replace regex-over-diff field/element extraction in `IgnoreRuleMatcher` with a real parser per side (Jason for JSON, Saxy/SweetXml for XML) and do a structural comparison. Current approach depends on `Jason.encode!(pretty: true)` indentation conventions and a hand-rolled XML tag-stack walker over the diff text — robust enough for typical responses but brittle for unusual whitespace, deeply nested structures, or atypical XML formatting.
 - [ ] Can we allow multiple actions in command-k? Probably a bad idea :-)
 - [ ] Show in the scenario view that the verify steps is async(We also need to change back to use async verify steps)
 - [ ] Should we remove "simple search" from search and add support for more "data sources" instead? For example we can have "Search HTTP", "Search WebSockets", "Search SSL Errors", "Search Passthrough Traffic" etc. Each one of them would have the same search form but different data source and maybe some different filters. Can we even support multiple data sources in the same search?

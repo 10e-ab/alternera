@@ -2467,6 +2467,39 @@
                     One JSON path per line. Supports * wildcard for nested fields.
                   </p>
                 </div>
+
+                <%!-- Ignored XML Element Paths --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Ignored Body Elements (XML Paths)
+                  </label>
+                  <textarea
+                    name="form[ignored_diff_xml_elements]"
+                    rows="3"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    placeholder="root.envelope.timestamp&#10;$.*.requestId"
+                  >{@form_data["ignored_diff_xml_elements"]}</textarea>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    One dotted XML element path per line. Supports * wildcard.
+                  </p>
+                </div>
+
+                <%!-- Ignored Text Line Patterns --%>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Ignored Text Lines (Line Numbers or Regex)
+                  </label>
+                  <textarea
+                    name="form[ignored_diff_text_lines]"
+                    rows="3"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                    placeholder="line:5&#10;timestamp=\d+&#10;request_id=[a-f0-9]+"
+                  >{@form_data["ignored_diff_text_lines"]}</textarea>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    One pattern per line. Use <code class="font-mono">line:N</code>
+                    for a specific line number, or any other value as a regex matched against changed lines.
+                  </p>
+                </div>
               </div>
             </div>
           </div>
@@ -2558,6 +2591,53 @@
                 <%= for rule <- ignored_body_fields do %>
                   <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300 font-mono">
                     {rule["path"]}
+                  </span>
+                <% end %>
+              </div>
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                None configured
+              </span>
+            <% end %>
+          </:item>
+          <:item label="Ignored XML Elements">
+            <% ignored_xml_elements =
+              get_in(@tenant.ignored_diff_patterns || %{}, [
+                "body",
+                "ignored_xml_element_patterns"
+              ]) || [] %>
+            <%= if ignored_xml_elements != [] do %>
+              <div class="flex flex-wrap gap-1">
+                <%= for rule <- ignored_xml_elements do %>
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300 font-mono">
+                    {rule["path"]}
+                  </span>
+                <% end %>
+              </div>
+            <% else %>
+              <span class="text-gray-400 dark:text-gray-500 italic">
+                None configured
+              </span>
+            <% end %>
+          </:item>
+          <:item label="Ignored Text Lines">
+            <% ignored_text_lines =
+              get_in(@tenant.ignored_diff_patterns || %{}, [
+                "body",
+                "ignored_text_line_patterns"
+              ]) || [] %>
+            <%= if ignored_text_lines != [] do %>
+              <div class="flex flex-wrap gap-1">
+                <%= for rule <- ignored_text_lines do %>
+                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-pink-100 text-pink-800 dark:bg-pink-900/50 dark:text-pink-300 font-mono">
+                    <%= cond do %>
+                      <% is_integer(rule["line"]) -> %>
+                        line:{rule["line"]}
+                      <% is_binary(rule["regex"]) -> %>
+                        {rule["regex"]}
+                      <% true -> %>
+                        ?
+                    <% end %>
                   </span>
                 <% end %>
               </div>

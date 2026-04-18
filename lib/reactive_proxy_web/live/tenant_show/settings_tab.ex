@@ -323,7 +323,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "ignored_diff_header_patterns" =>
         extract_pattern_list(patterns, ["headers", "ignored_patterns"], "pattern"),
       "ignored_diff_body_fields" =>
-        extract_pattern_list(patterns, ["body", "ignored_field_patterns"], "path")
+        extract_pattern_list(patterns, ["body", "ignored_field_patterns"], "path"),
+      "ignored_diff_xml_elements" =>
+        extract_pattern_list(patterns, ["body", "ignored_xml_element_patterns"], "path"),
+      "ignored_diff_text_lines" =>
+        extract_text_line_pattern_list(patterns, ["body", "ignored_text_line_patterns"])
     }
   end
 
@@ -333,6 +337,55 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     case get_in(patterns, [section, key]) do
       list when is_list(list) -> Enum.map_join(list, "\n", fn r -> r[field] || "" end)
       _ -> ""
+    end
+  end
+
+  # Inverse of extract_text_line_pattern_list: "line:N" → %{"line" => N},
+  # anything else is treated as a regex pattern. Invalid regexes are dropped
+  # with a warning so they never silently "match nothing" at diff-check time.
+  defp parse_text_line_pattern("line:" <> rest) do
+    case Integer.parse(String.trim(rest)) do
+      {n, ""} ->
+        %{"line" => n, "reason" => "Tenant-level ignore"}
+
+      _ ->
+        Logger.warning(
+          "[SettingsTab] Dropping invalid line-number pattern: line:#{inspect(rest)}"
+        )
+
+        nil
+    end
+  end
+
+  defp parse_text_line_pattern(regex) when is_binary(regex) and regex != "" do
+    case Regex.compile(regex) do
+      {:ok, _} ->
+        %{"regex" => regex, "reason" => "Tenant-level ignore"}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[SettingsTab] Dropping invalid text regex pattern #{inspect(regex)}: #{inspect(reason)}"
+        )
+
+        nil
+    end
+  end
+
+  defp parse_text_line_pattern(_), do: nil
+
+  # Text line patterns are either %{"line" => N} (rendered as "line:N")
+  # or %{"regex" => "..."} (rendered verbatim).
+  defp extract_text_line_pattern_list(patterns, [section, key]) do
+    case get_in(patterns, [section, key]) do
+      list when is_list(list) ->
+        Enum.map_join(list, "\n", fn
+          %{"line" => line} when not is_nil(line) -> "line:#{line}"
+          %{"regex" => regex} when is_binary(regex) -> regex
+          _ -> ""
+        end)
+
+      _ ->
+        ""
     end
   end
 
@@ -477,6 +530,23 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
         %{"path" => path, "reason" => "Tenant-level ignore"}
       end)
 
+    ignored_xml_elements =
+      (params["ignored_diff_xml_elements"] || "")
+      |> String.split("\n", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(fn path ->
+        %{"path" => path, "reason" => "Tenant-level ignore"}
+      end)
+
+    ignored_text_lines =
+      (params["ignored_diff_text_lines"] || "")
+      |> String.split("\n", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(&parse_text_line_pattern/1)
+      |> Enum.reject(&is_nil/1)
+
     # Build the ignored_diff_patterns map from all fields
     headers_map =
       %{}
@@ -490,11 +560,22 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       end)
 
     body_map =
-      if ignored_body_fields != [] do
-        %{"ignored_field_patterns" => ignored_body_fields}
-      else
-        %{}
-      end
+      %{}
+      |> then(fn m ->
+        if ignored_body_fields != [],
+          do: Map.put(m, "ignored_field_patterns", ignored_body_fields),
+          else: m
+      end)
+      |> then(fn m ->
+        if ignored_xml_elements != [],
+          do: Map.put(m, "ignored_xml_element_patterns", ignored_xml_elements),
+          else: m
+      end)
+      |> then(fn m ->
+        if ignored_text_lines != [],
+          do: Map.put(m, "ignored_text_line_patterns", ignored_text_lines),
+          else: m
+      end)
 
     ignored_diff_patterns =
       %{}

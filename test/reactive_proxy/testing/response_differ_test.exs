@@ -461,7 +461,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       assert summary.content_type == "text"
     end
 
-    test "handles XML content type as text" do
+    test "reports XML content type as xml in summary" do
       test =
         build_test(%{
           response_text_body: "<root>old</root>",
@@ -475,7 +475,7 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
         })
 
       summary = ResponseDiffer.generate_summary(test, exchange)
-      assert summary.content_type == "text"
+      assert summary.content_type == "xml"
     end
 
     test "handles nil content types (falls to binary)" do

@@ -153,6 +153,20 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
           size_change_bytes: exchange_size - test_size
         }
 
+      xml?(test_content_type) or xml?(exchange_content_type) ->
+        {text_added, text_changed, text_removed} = count_text_changes(test_body, exchange_body)
+
+        %{
+          content_type: "xml",
+          fields_added: text_added,
+          fields_changed: text_changed,
+          fields_removed: text_removed,
+          array_items_added: 0,
+          array_items_removed: 0,
+          total_changes: text_added + text_changed + text_removed,
+          size_change_bytes: exchange_size - test_size
+        }
+
       text?(test_content_type) or text?(exchange_content_type) ->
         {text_added, text_changed, text_removed} = count_text_changes(test_body, exchange_body)
 
@@ -211,6 +225,12 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   end
 
   defp text?(_), do: false
+
+  defp xml?(content_type) when is_binary(content_type) do
+    String.contains?(String.downcase(content_type), "xml")
+  end
+
+  defp xml?(_), do: false
 
   # JSON diff using simple field comparison
   defp diff_json(old_body, new_body) do

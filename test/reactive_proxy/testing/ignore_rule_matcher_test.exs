@@ -865,4 +865,324 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcherTest do
       assert IgnoreRuleMatcher.headers_diff_ignored?(rules, diff_result)
     end
   end
+
+  describe "XML element path matching" do
+    @xml_diff """
+      <root>
+        <user>
+    -     <id>123</id>
+    +     <id>456</id>
+        </user>
+      </root>
+    """
+
+    test "ignores all XML changes when single element path matches" do
+      rules = %{
+        "body" => %{
+          "ignored_xml_element_patterns" => [%{"path" => "root.user.id"}]
+        }
+      }
+
+      diff_result = %{
+        response_diff: @xml_diff,
+        diff_summary: %{content_type: "xml", fields_added: 1, fields_removed: 1}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "supports wildcard XML element paths" do
+      rules = %{
+        "body" => %{
+          "ignored_xml_element_patterns" => [%{"path" => "$.*.user.id"}]
+        }
+      }
+
+      diff_result = %{
+        response_diff: @xml_diff,
+        diff_summary: %{content_type: "xml", fields_added: 1, fields_removed: 1}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "does not ignore when XML element path does not match" do
+      rules = %{
+        "body" => %{
+          "ignored_xml_element_patterns" => [%{"path" => "root.user.name"}]
+        }
+      }
+
+      diff_result = %{
+        response_diff: @xml_diff,
+        diff_summary: %{content_type: "xml", fields_added: 1, fields_removed: 1}
+      }
+
+      refute IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "matches attribute changes inside a multi-line opening tag" do
+      # Mirrors the diff format produced by ResponseDiffer when an XML element
+      # spans multiple lines (each attribute on its own line).
+      diff = """
+        <slideshow
+      -     title="Sample Slide XXXX"
+      +     title="Sample Slide Show"
+            date="Date of publication"
+            author="Yours Truly"
+            >
+        </slideshow>
+      """
+
+      rules = %{
+        "body" => %{"ignored_xml_element_patterns" => [%{"path" => "$.slideshow.title"}]}
+      }
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{content_type: "xml", fields_added: 1, fields_removed: 1}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "matches namespaced XML element paths (e.g. soap:Envelope)" do
+      diff = """
+        <soap:Envelope>
+          <soap:Body>
+      -     <ns:id>123</ns:id>
+      +     <ns:id>456</ns:id>
+          </soap:Body>
+        </soap:Envelope>
+      """
+
+      rules = %{
+        "body" => %{
+          "ignored_xml_element_patterns" => [%{"path" => "soap:Envelope.soap:Body.ns:id"}]
+        }
+      }
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{content_type: "xml", fields_added: 1, fields_removed: 1}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "self-closing tag changes are matched by element path" do
+      diff = """
+        <root>
+      -   <flag enabled="true"/>
+      +   <flag enabled="false"/>
+        </root>
+      """
+
+      rules = %{
+        "body" => %{"ignored_xml_element_patterns" => [%{"path" => "root.flag"}]}
+      }
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{content_type: "xml", fields_added: 1, fields_removed: 1}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+  end
+
+  describe "text line/regex pattern matching" do
+    @text_diff """
+      header line
+    - timestamp=2026-01-01
+    + timestamp=2026-04-18
+      stable line
+    - request_id=abc
+    + request_id=xyz
+    """
+
+    test "ignores text changes matching a regex pattern" do
+      rules = %{
+        "body" => %{
+          "ignored_text_line_patterns" => [
+            %{"regex" => "^timestamp="},
+            %{"regex" => "^request_id="}
+          ]
+        }
+      }
+
+      diff_result = %{
+        response_diff: @text_diff,
+        diff_summary: %{content_type: "text", fields_added: 2, fields_removed: 2}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "does not ignore when regex covers only some changed lines" do
+      rules = %{
+        "body" => %{
+          "ignored_text_line_patterns" => [%{"regex" => "^timestamp="}]
+        }
+      }
+
+      diff_result = %{
+        response_diff: @text_diff,
+        diff_summary: %{content_type: "text", fields_added: 2, fields_removed: 2}
+      }
+
+      refute IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "ignores text changes matching specific line numbers" do
+      diff = "  unchanged\n- old line\n+ new line"
+
+      rules = %{
+        "body" => %{
+          "ignored_text_line_patterns" => [
+            %{"line" => 2},
+            %{"line" => 3}
+          ]
+        }
+      }
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{content_type: "text", fields_added: 1, fields_removed: 1}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "trailing empty changed line does not block ignore" do
+      # Mirrors the trailing-newline diff seen in the modal:
+      # `- old\n+ new\n+ ` — the trailing `+ ` (empty added line) should not
+      # prevent the matcher from ignoring when all real changes are covered.
+      diff = "  User-agent: *\n- Disallow: /denyxxx\n+ Disallow: /deny\n+ "
+
+      rules = %{
+        "body" => %{"ignored_text_line_patterns" => [%{"regex" => "^Disallow:"}]}
+      }
+
+      diff_result = %{
+        response_diff: diff,
+        diff_summary: %{content_type: "text", fields_added: 2, fields_removed: 1}
+      }
+
+      assert IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+
+    test "invalid regex is treated as non-match" do
+      rules = %{
+        "body" => %{
+          "ignored_text_line_patterns" => [%{"regex" => "[invalid"}]
+        }
+      }
+
+      diff_result = %{
+        response_diff: "- changed",
+        diff_summary: %{content_type: "text", fields_added: 0, fields_removed: 1}
+      }
+
+      refute IgnoreRuleMatcher.body_diff_ignored?(rules, diff_result)
+    end
+  end
+
+  describe "add_ignore_rule/3 for new body pattern types" do
+    test "adds an XML element pattern" do
+      test = %{ignored_diff_patterns: %{}}
+      result = IgnoreRuleMatcher.add_ignore_rule(test, "body", %{"xml_path" => "root.id"})
+
+      assert [%{"path" => "root.id"}] =
+               get_in(result, ["body", "ignored_xml_element_patterns"])
+    end
+
+    test "adds a text line pattern" do
+      test = %{ignored_diff_patterns: %{}}
+      result = IgnoreRuleMatcher.add_ignore_rule(test, "body", %{"text_line" => 5})
+
+      assert [%{"line" => 5}] = get_in(result, ["body", "ignored_text_line_patterns"])
+    end
+
+    test "adds a text regex pattern" do
+      test = %{ignored_diff_patterns: %{}}
+      result = IgnoreRuleMatcher.add_ignore_rule(test, "body", %{"text_regex" => "^ts="})
+
+      assert [%{"regex" => "^ts="}] = get_in(result, ["body", "ignored_text_line_patterns"])
+    end
+  end
+
+  describe "remove_ignore_rule/3 for new body pattern types" do
+    test "removes an XML element pattern by xml: prefix" do
+      test = %{
+        ignored_diff_patterns: %{
+          "body" => %{
+            "ignored_xml_element_patterns" => [%{"path" => "root.id"}, %{"path" => "root.name"}]
+          }
+        }
+      }
+
+      result = IgnoreRuleMatcher.remove_ignore_rule(test, "body", "xml:root.id")
+
+      assert [%{"path" => "root.name"}] =
+               get_in(result, ["body", "ignored_xml_element_patterns"])
+    end
+
+    test "removes a text line pattern by text_line: prefix" do
+      test = %{
+        ignored_diff_patterns: %{
+          "body" => %{"ignored_text_line_patterns" => [%{"line" => 5}, %{"line" => 7}]}
+        }
+      }
+
+      result = IgnoreRuleMatcher.remove_ignore_rule(test, "body", "text_line:5")
+
+      assert [%{"line" => 7}] = get_in(result, ["body", "ignored_text_line_patterns"])
+    end
+
+    test "removes a text regex pattern by text_regex: prefix" do
+      test = %{
+        ignored_diff_patterns: %{
+          "body" => %{
+            "ignored_text_line_patterns" => [%{"regex" => "^ts="}, %{"regex" => "^id="}]
+          }
+        }
+      }
+
+      result = IgnoreRuleMatcher.remove_ignore_rule(test, "body", "text_regex:^ts=")
+
+      assert [%{"regex" => "^id="}] = get_in(result, ["body", "ignored_text_line_patterns"])
+    end
+  end
+
+  describe "merge_ignore_rules/2 for new body pattern types" do
+    test "merges xml and text patterns from tenant into test rules" do
+      test = %{
+        ignored_diff_patterns: %{
+          "body" => %{
+            "ignored_xml_element_patterns" => [%{"path" => "root.a"}],
+            "ignored_text_line_patterns" => [%{"regex" => "^a="}]
+          }
+        }
+      }
+
+      tenant = %{
+        ignored_diff_patterns: %{
+          "body" => %{
+            "ignored_xml_element_patterns" => [%{"path" => "root.b"}],
+            "ignored_text_line_patterns" => [%{"regex" => "^b="}, %{"line" => 3}]
+          }
+        }
+      }
+
+      merged = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
+      xml_paths = Enum.map(merged["body"]["ignored_xml_element_patterns"], & &1["path"])
+
+      text_keys =
+        Enum.map(merged["body"]["ignored_text_line_patterns"], &(&1["regex"] || &1["line"]))
+
+      assert "root.a" in xml_paths and "root.b" in xml_paths
+      assert "^a=" in text_keys and "^b=" in text_keys and 3 in text_keys
+    end
+  end
 end

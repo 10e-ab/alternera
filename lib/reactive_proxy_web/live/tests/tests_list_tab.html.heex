@@ -1314,9 +1314,12 @@
                     </button>
                   <% end %>
                 </div>
-                <%!-- Ignored Field Paths --%>
+                <%!-- Ignored Field/Element/Text Patterns --%>
                 <% ignored_paths = Map.get(body_rules, "ignored_field_patterns", []) %>
-                <%= if ignored_paths != [] do %>
+                <% ignored_xml_paths = Map.get(body_rules, "ignored_xml_element_patterns", []) %>
+                <% ignored_text_patterns =
+                  Map.get(body_rules, "ignored_text_line_patterns", []) %>
+                <%= if ignored_paths != [] or ignored_xml_paths != [] or ignored_text_patterns != [] do %>
                   <div class="flex flex-wrap gap-1.5 mt-1">
                     <%= for pattern <- ignored_paths do %>
                       <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-purple-300 dark:border-purple-600 text-purple-700 dark:text-purple-300 bg-purple-100 dark:bg-purple-900/40">
@@ -1327,6 +1330,49 @@
                           phx-target={@myself}
                           phx-value-test-id={@diff_test.id}
                           phx-value-path={pattern["path"]}
+                          class="hover:text-red-500 dark:hover:text-red-400"
+                        >
+                          <.icon name="hero-x-mark" class="w-3 h-3" />
+                        </button>
+                      </span>
+                    <% end %>
+                    <%= for pattern <- ignored_xml_paths do %>
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-cyan-300 dark:border-cyan-600 text-cyan-700 dark:text-cyan-300 bg-cyan-100 dark:bg-cyan-900/40">
+                        {pattern["path"]}
+                        <button
+                          type="button"
+                          phx-click="remove_body_ignore_path"
+                          phx-target={@myself}
+                          phx-value-test-id={@diff_test.id}
+                          phx-value-path={pattern["path"]}
+                          phx-value-kind="xml"
+                          class="hover:text-red-500 dark:hover:text-red-400"
+                        >
+                          <.icon name="hero-x-mark" class="w-3 h-3" />
+                        </button>
+                      </span>
+                    <% end %>
+                    <%= for pattern <- ignored_text_patterns do %>
+                      <% {label, value, kind} =
+                        cond do
+                          is_integer(pattern["line"]) ->
+                            {"line:#{pattern["line"]}", to_string(pattern["line"]), "text_line"}
+
+                          is_binary(pattern["regex"]) ->
+                            {pattern["regex"], pattern["regex"], "text_regex"}
+
+                          true ->
+                            {"?", "", "text_regex"}
+                        end %>
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-mono rounded-full border border-pink-300 dark:border-pink-600 text-pink-700 dark:text-pink-300 bg-pink-100 dark:bg-pink-900/40">
+                        {label}
+                        <button
+                          type="button"
+                          phx-click="remove_body_ignore_path"
+                          phx-target={@myself}
+                          phx-value-test-id={@diff_test.id}
+                          phx-value-path={value}
+                          phx-value-kind={kind}
                           class="hover:text-red-500 dark:hover:text-red-400"
                         >
                           <.icon name="hero-x-mark" class="w-3 h-3" />
@@ -1345,7 +1391,7 @@
                   <input
                     type="text"
                     name="path"
-                    placeholder="$.timestamp or $.data.*.id"
+                    placeholder="$.timestamp (JSON/XML) or line:5 / ^Disallow: (text)"
                     class="flex-1 px-2.5 py-1 text-xs font-mono bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:ring-1 focus:ring-purple-500 focus:border-purple-500"
                   />
                   <button

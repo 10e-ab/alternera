@@ -493,6 +493,8 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     |> maybe_merge_bool("ignore_structural_changes", tenant_rules)
     |> maybe_merge_bool("ignore_array_length_changes", tenant_rules)
     |> merge_list_field("ignored_field_patterns", tenant_rules, "path")
+    |> merge_list_field("ignored_xml_element_patterns", tenant_rules, "path")
+    |> merge_list_field("ignored_text_line_patterns", tenant_rules, &text_line_pattern_key/1)
   end
 
   defp merge_category_rules("status_code", test_rules, tenant_rules) do
@@ -529,6 +531,10 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
   defp merge_category_rules(_, test_rules, _tenant_rules), do: test_rules
 
+  defp text_line_pattern_key(%{"line" => line}) when not is_nil(line), do: {:line, line}
+  defp text_line_pattern_key(%{"regex" => regex}) when is_binary(regex), do: {:regex, regex}
+  defp text_line_pattern_key(_), do: :unknown
+
   defp maybe_merge_bool(rules, key, other_rules) do
     if rules[key] == true or other_rules[key] == true do
       Map.put(rules, key, true)
@@ -541,9 +547,15 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
     test_list = Map.get(rules, key, [])
     tenant_list = Map.get(other_rules, key, [])
 
+    uniq_fun =
+      case uniq_key do
+        f when is_function(f, 1) -> f
+        k when is_binary(k) -> fn r -> r[k] end
+      end
+
     merged =
       (test_list ++ tenant_list)
-      |> Enum.uniq_by(fn r -> r[uniq_key] end)
+      |> Enum.uniq_by(uniq_fun)
 
     if merged != [] do
       Map.put(rules, key, merged)
@@ -575,32 +587,67 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
   end
 
   defp all_fields_ignored?(body_rules, response_diff, diff_summary) do
+    content_type =
+      Map.get(diff_summary, :content_type) || Map.get(diff_summary, "content_type", "unknown")
+
+    case content_type do
+      "json" -> all_json_fields_ignored?(body_rules, response_diff)
+      "xml" -> all_xml_elements_ignored?(body_rules, response_diff)
+      "text" -> all_text_lines_ignored?(body_rules, response_diff)
+      _ -> false
+    end
+  end
+
+  defp all_json_fields_ignored?(body_rules, response_diff) do
     ignored_patterns = Map.get(body_rules, "ignored_field_patterns", [])
 
-    # If no patterns are configured, fields are not ignored
     if ignored_patterns == [] do
       false
     else
-      # For JSON content, try to identify changed fields from the diff
-      content_type =
-        Map.get(diff_summary, :content_type) || Map.get(diff_summary, "content_type", "unknown")
+      changed_fields = extract_changed_fields_from_diff(response_diff)
 
-      if content_type == "json" do
-        # Extract field paths from the diff and check against patterns
-        changed_fields = extract_changed_fields_from_diff(response_diff)
-
-        if changed_fields == [] do
-          # Couldn't extract fields, don't ignore
-          false
-        else
-          # Check if all changed fields match ignored patterns
-          Enum.all?(changed_fields, fn field ->
-            field_matches_ignored_pattern?(field, ignored_patterns)
-          end)
-        end
-      else
-        # For non-JSON content, we can't do field-level matching
+      if changed_fields == [] do
         false
+      else
+        Enum.all?(changed_fields, fn field ->
+          field_matches_ignored_pattern?(field, ignored_patterns)
+        end)
+      end
+    end
+  end
+
+  defp all_xml_elements_ignored?(body_rules, response_diff) do
+    ignored_patterns = Map.get(body_rules, "ignored_xml_element_patterns", [])
+
+    if ignored_patterns == [] do
+      false
+    else
+      changed_elements = extract_changed_elements_from_xml_diff(response_diff)
+
+      if changed_elements == [] do
+        false
+      else
+        Enum.all?(changed_elements, fn element ->
+          field_matches_ignored_pattern?(element, ignored_patterns)
+        end)
+      end
+    end
+  end
+
+  defp all_text_lines_ignored?(body_rules, response_diff) do
+    ignored_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
+
+    if ignored_patterns == [] do
+      false
+    else
+      changed_lines = extract_changed_lines_from_diff(response_diff)
+
+      if changed_lines == [] do
+        false
+      else
+        Enum.all?(changed_lines, fn {line_no, content} ->
+          text_line_matches_ignored_pattern?(line_no, content, ignored_patterns)
+        end)
       end
     end
   end
@@ -671,6 +718,211 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
   defp count_indent(line) do
     byte_size(line) - byte_size(String.trim_leading(line))
+  end
+
+  # Extract dotted element paths from an XML diff. Tracks an open-tag stack
+  # plus the name of any "in-progress" multi-line opening tag from context
+  # lines. Changed lines that look like attributes (`name="..."`) inside an
+  # in-progress opening tag are surfaced as `parent.attrName`. Changed text or
+  # closing tags surface the innermost element's path.
+  defp extract_changed_elements_from_xml_diff(diff_text) when is_binary(diff_text) do
+    lines = String.split(diff_text, "\n")
+
+    {paths, _stack, _opening} =
+      Enum.reduce(lines, {[], [], nil}, fn line, {paths, stack, opening} ->
+        is_changed = String.starts_with?(line, "+ ") or String.starts_with?(line, "- ")
+
+        content =
+          line
+          |> String.replace_prefix("+ ", "")
+          |> String.replace_prefix("- ", "")
+          |> String.replace_prefix("  ", "")
+
+        cond do
+          is_changed ->
+            element = changed_xml_element_path(content, stack, opening)
+            paths = if element, do: [element | paths], else: paths
+            {paths, stack, opening}
+
+          true ->
+            {new_stack, new_opening} = update_xml_stack(content, stack, opening)
+            {paths, new_stack, new_opening}
+        end
+      end)
+
+    Enum.uniq(paths)
+  end
+
+  defp extract_changed_elements_from_xml_diff(_), do: []
+
+  # Determine the path for a changed XML diff line.
+  defp changed_xml_element_path(content, stack, opening) do
+    trimmed = String.trim(content)
+
+    cond do
+      trimmed == "" ->
+        nil
+
+      # Attribute on its own line inside a multi-line opening tag.
+      # Path is `<containing_element>.<attr_name>`. The opening element is
+      # already on top of the stack, so we want the full stack-path + attr.
+      opening != nil and Regex.match?(~r/^[A-Za-z_][\w\-.:]*\s*=/, trimmed) ->
+        [_, attr] = Regex.run(~r/^([A-Za-z_][\w\-.:]*)\s*=/, trimmed)
+        innermost_stack_path(stack) |> append_segment(attr)
+
+      # Self-closing tag like <foo/>
+      match = Regex.run(~r/^<([A-Za-z_][\w\-.:]*)[^>]*\/>/, trimmed) ->
+        [_, name] = match
+        join_xml_path(stack, name)
+
+      # Opening tag (with optional inline close): <foo ...>...</foo> or <foo>
+      match = Regex.run(~r/^<([A-Za-z_][\w\-.:]*)\b/, trimmed) ->
+        [_, name] = match
+        join_xml_path(stack, name)
+
+      # Closing tag — attribute the change to the parent's innermost element
+      Regex.match?(~r/^<\//, trimmed) ->
+        innermost_stack_path(stack)
+
+      # Text content between tags
+      true ->
+        innermost_stack_path(stack)
+    end
+  end
+
+  defp append_segment(nil, segment), do: segment
+  defp append_segment("", segment), do: segment
+  defp append_segment(prefix, segment), do: prefix <> "." <> segment
+
+  defp innermost_stack_path([]), do: nil
+
+  defp innermost_stack_path(stack) do
+    stack |> Enum.reverse() |> Enum.join(".")
+  end
+
+  defp join_xml_path([], name), do: name
+
+  defp join_xml_path(stack, name) do
+    (Enum.reverse(stack) ++ [name]) |> Enum.join(".")
+  end
+
+  # Track open/close tags from XML diff context lines.
+  # `opening` is the name of an opening tag we've seen `<name` for but not yet
+  # the closing `>` (multi-line opening tag with attributes on subsequent lines).
+  defp update_xml_stack(content, stack, opening) do
+    case opening do
+      name when is_binary(name) ->
+        cond do
+          # Multi-line tag turned out to be self-closing (e.g. `... />`).
+          # Pop the speculative push.
+          Regex.match?(~r/\/>/, content) ->
+            new_stack =
+              case stack do
+                [^name | rest] -> rest
+                _ -> stack
+              end
+
+            {new_stack, nil}
+
+          # Opening tag is now fully closed — keep stack, clear opening.
+          String.contains?(content, ">") ->
+            {stack, nil}
+
+          # Still inside the opening tag (more attribute lines coming).
+          true ->
+            {stack, opening}
+        end
+
+      nil ->
+        process_complete_tags(content, stack)
+    end
+  end
+
+  # Process a context line with no in-progress opening: handle any complete
+  # `<...>` tags, then detect a trailing partial opening if the line ends mid-tag.
+  # Returns `{new_stack, opening_or_nil}`.
+  defp process_complete_tags(content, stack) do
+    trimmed = String.trim(content)
+
+    new_stack =
+      Regex.scan(~r/<\/?([A-Za-z_][\w\-.:]*)[^>]*?(\/?)>/, trimmed)
+      |> Enum.reduce(stack, fn match, acc ->
+        case match do
+          [_full, _name, "/"] ->
+            acc
+
+          [full, name, ""] ->
+            if String.starts_with?(full, "</") do
+              case acc do
+                [^name | rest] -> rest
+                _ -> acc
+              end
+            else
+              [name | acc]
+            end
+        end
+      end)
+
+    # Detect a partial opening tag at the tail of the line (after the last `>`).
+    # If found, speculatively push it onto the stack and remember its name as
+    # the in-progress opening.
+    tail =
+      case String.split(trimmed, ">") |> List.last() do
+        nil -> ""
+        s -> s
+      end
+
+    case Regex.run(~r/<([A-Za-z_][\w\-.:]*)\b[^>]*$/, tail) do
+      [_, name] -> {[name | new_stack], name}
+      _ -> {new_stack, nil}
+    end
+  end
+
+  # Extract list of {line_number, content} for changed (`+`/`-`) lines from a diff.
+  # Line numbers are 1-based and refer to the original diff text (including context).
+  # Empty changed lines (typically a trailing-newline artifact from
+  # ResponseDiffer's line-by-line algorithm) are dropped so they don't block
+  # `all_text_lines_ignored?` from returning true.
+  defp extract_changed_lines_from_diff(diff_text) when is_binary(diff_text) do
+    diff_text
+    |> String.split("\n")
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn {line, idx} ->
+      cond do
+        String.starts_with?(line, "+ ") -> [{idx, String.replace_prefix(line, "+ ", "")}]
+        String.starts_with?(line, "- ") -> [{idx, String.replace_prefix(line, "- ", "")}]
+        true -> []
+      end
+    end)
+    |> Enum.reject(fn {_idx, content} -> content == "" end)
+  end
+
+  defp extract_changed_lines_from_diff(_), do: []
+
+  defp text_line_matches_ignored_pattern?(line_no, content, ignored_patterns) do
+    Enum.any?(ignored_patterns, fn pattern_config ->
+      cond do
+        is_integer(pattern_config["line"]) ->
+          pattern_config["line"] == line_no
+
+        is_binary(pattern_config["regex"]) and pattern_config["regex"] != "" ->
+          case Regex.compile(pattern_config["regex"]) do
+            {:ok, regex} ->
+              Regex.match?(regex, content)
+
+            {:error, reason} ->
+              Logger.warning(
+                "[IgnoreRuleMatcher] Invalid regex in ignored_text_line_patterns: " <>
+                  "#{inspect(pattern_config["regex"])} (#{inspect(reason)}) — pattern will never match"
+              )
+
+              false
+          end
+
+        true ->
+          false
+      end
+    end)
   end
 
   defp field_matches_ignored_pattern?(field, ignored_patterns) do
@@ -802,6 +1054,36 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
           new_pattern = %{"path" => rule["path"], "reason" => rule["reason"] || "User ignored"}
           Map.put(body_rules, "ignored_field_patterns", current_patterns ++ [new_pattern])
 
+        rule["xml_path"] != nil ->
+          current_patterns = Map.get(body_rules, "ignored_xml_element_patterns", [])
+
+          new_pattern = %{
+            "path" => rule["xml_path"],
+            "reason" => rule["reason"] || "User ignored"
+          }
+
+          Map.put(body_rules, "ignored_xml_element_patterns", current_patterns ++ [new_pattern])
+
+        rule["text_line"] != nil ->
+          current_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
+
+          new_pattern = %{
+            "line" => rule["text_line"],
+            "reason" => rule["reason"] || "User ignored"
+          }
+
+          Map.put(body_rules, "ignored_text_line_patterns", current_patterns ++ [new_pattern])
+
+        rule["text_regex"] != nil ->
+          current_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
+
+          new_pattern = %{
+            "regex" => rule["text_regex"],
+            "reason" => rule["reason"] || "User ignored"
+          }
+
+          Map.put(body_rules, "ignored_text_line_patterns", current_patterns ++ [new_pattern])
+
         rule["size_threshold"] != nil ->
           Map.put(body_rules, "ignored_size_change_threshold", rule["size_threshold"])
 
@@ -917,6 +1199,31 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
         identifier == "size_threshold" ->
           Map.delete(body_rules, "ignored_size_change_threshold")
+
+        String.starts_with?(identifier, "xml:") ->
+          path = String.replace_prefix(identifier, "xml:", "")
+          current_patterns = Map.get(body_rules, "ignored_xml_element_patterns", [])
+          filtered = Enum.reject(current_patterns, fn p -> p["path"] == path end)
+          Map.put(body_rules, "ignored_xml_element_patterns", filtered)
+
+        String.starts_with?(identifier, "text_line:") ->
+          line_str = String.replace_prefix(identifier, "text_line:", "")
+
+          case Integer.parse(line_str) do
+            {line_no, ""} ->
+              current_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
+              filtered = Enum.reject(current_patterns, fn p -> p["line"] == line_no end)
+              Map.put(body_rules, "ignored_text_line_patterns", filtered)
+
+            _ ->
+              body_rules
+          end
+
+        String.starts_with?(identifier, "text_regex:") ->
+          regex = String.replace_prefix(identifier, "text_regex:", "")
+          current_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
+          filtered = Enum.reject(current_patterns, fn p -> p["regex"] == regex end)
+          Map.put(body_rules, "ignored_text_line_patterns", filtered)
 
         true ->
           # Remove by path

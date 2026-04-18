@@ -1777,28 +1777,18 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         alias ReactiveProxy.Testing.IgnoreRuleMatcher
 
         test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-        rule = %{"path" => path, "reason" => "User ignored"}
-        updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "body", rule)
+        # Route to the right bucket based on the test's response content type so
+        # the same input box can be used for JSON paths, XML element paths,
+        # `line:N`, or text regex patterns.
+        rule = build_per_test_body_rule(test.response_content_type, path)
 
-        case Test.update(test, %{ignored_diff_patterns: updated_rules},
-               actor: current_user,
-               tenant: tenant_id
-             ) do
-          {:ok, updated_test} ->
-            socket =
-              socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+        case validate_body_rule(rule) do
+          :ok ->
+            updated_rules = IgnoreRuleMatcher.add_ignore_rule(test, "body", rule)
+            apply_body_rule_update(socket, test, updated_rules, current_user, tenant_id, path)
 
-            send(
-              self(),
-              {:tests_list_tab_notify, :success,
-               "Path '#{path}' will be ignored in future diff checks"}
-            )
-
-            {:noreply, socket}
-
-          {:error, error} ->
-            Logger.error("Failed to add body ignore path: #{inspect(error)}")
-            send(self(), {:tests_list_tab_notify, :error, "Failed to add ignore path"})
+          {:error, message} ->
+            send(self(), {:tests_list_tab_notify, :error, message})
             {:noreply, socket}
         end
       rescue
@@ -1815,9 +1805,47 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  defp apply_body_rule_update(socket, test, updated_rules, current_user, tenant_id, path) do
+    case Test.update(test, %{ignored_diff_patterns: updated_rules},
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, updated_test} ->
+        socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :success,
+           "Path '#{path}' will be ignored in future diff checks"}
+        )
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to add body ignore path: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to add ignore path"})
+        {:noreply, socket}
+    end
+  end
+
+  defp validate_body_rule(%{"text_regex" => regex}) when is_binary(regex) do
+    case Regex.compile(regex) do
+      {:ok, _} ->
+        :ok
+
+      {:error, {message, position}} ->
+        {:error, "Invalid regex at position #{position}: #{message}"}
+
+      {:error, reason} ->
+        {:error, "Invalid regex: #{inspect(reason)}"}
+    end
+  end
+
+  defp validate_body_rule(_), do: :ok
+
   def handle_event(
         "remove_body_ignore_path",
-        %{"test-id" => test_id, "path" => path},
+        %{"test-id" => test_id, "path" => path} = params,
         socket
       ) do
     current_user = socket.assigns.current_user
@@ -1827,7 +1855,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       alias ReactiveProxy.Testing.IgnoreRuleMatcher
 
       test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-      updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, "body", path)
+
+      identifier =
+        case params["kind"] do
+          "xml" -> "xml:" <> path
+          "text_line" -> "text_line:" <> path
+          "text_regex" -> "text_regex:" <> path
+          _ -> path
+        end
+
+      updated_rules = IgnoreRuleMatcher.remove_ignore_rule(test, "body", identifier)
 
       case Test.update(test, %{ignored_diff_patterns: updated_rules},
              actor: current_user,
@@ -3702,6 +3739,44 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   defp enable_normalize_json_on_assertion(assertions, assertion_id),
     do: AssertionHelpers.enable_normalize_json_on_assertion(assertions, assertion_id)
+
+  defp xml_content_type?(content_type) when is_binary(content_type) do
+    String.contains?(String.downcase(content_type), "xml")
+  end
+
+  defp xml_content_type?(_), do: false
+
+  defp text_content_type?(content_type) when is_binary(content_type) do
+    lower = String.downcase(content_type)
+    String.contains?(lower, "text/") or String.contains?(lower, "javascript")
+  end
+
+  defp text_content_type?(_), do: false
+
+  # Decide which body rule shape to send to IgnoreRuleMatcher based on the test's
+  # response content type and the input string. For text bodies, `line:N` becomes
+  # a line-number pattern; anything else becomes a regex pattern.
+  defp build_per_test_body_rule(content_type, input) do
+    cond do
+      xml_content_type?(content_type) ->
+        %{"xml_path" => input, "reason" => "User ignored"}
+
+      text_content_type?(content_type) ->
+        case input do
+          "line:" <> rest ->
+            case Integer.parse(String.trim(rest)) do
+              {n, ""} -> %{"text_line" => n, "reason" => "User ignored"}
+              _ -> %{"text_regex" => input, "reason" => "User ignored"}
+            end
+
+          _ ->
+            %{"text_regex" => input, "reason" => "User ignored"}
+        end
+
+      true ->
+        %{"path" => input, "reason" => "User ignored"}
+    end
+  end
 
   defp format_datetime(datetime, timezone) do
     case DateTime.shift_zone(datetime, timezone) do

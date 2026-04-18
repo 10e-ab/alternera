@@ -806,7 +806,9 @@
                   body_rules["ignore_value_changes"] == true or
                   body_rules["ignore_structural_changes"] == true or
                   body_rules["ignore_array_length_changes"] == true or
-                  Map.get(body_rules, "ignored_field_patterns", []) != [] %>
+                  Map.get(body_rules, "ignored_field_patterns", []) != [] or
+                  Map.get(body_rules, "ignored_xml_element_patterns", []) != [] or
+                  Map.get(body_rules, "ignored_text_line_patterns", []) != [] %>
 
               <%= if body_rules["ignore_all"] == true do %>
                 <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
@@ -909,6 +911,7 @@
                       <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
                         {pattern["path"]}
                       </code>
+                      <span class="ml-2 text-xs text-purple-500">JSON</span>
                       <%= if pattern["reason"] do %>
                         <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
                       <% end %>
@@ -919,6 +922,73 @@
                       phx-target={@myself}
                       phx-value-rule-type="body"
                       phx-value-identifier={pattern["path"]}
+                      class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                <% end %>
+              <% end %>
+
+              <% xml_patterns = Map.get(body_rules, "ignored_xml_element_patterns", []) %>
+              <%= if xml_patterns != [] do %>
+                <%= for pattern <- xml_patterns do %>
+                  <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                    <div>
+                      <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                        {pattern["path"]}
+                      </code>
+                      <span class="ml-2 text-xs text-cyan-500">XML</span>
+                      <%= if pattern["reason"] do %>
+                        <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
+                      <% end %>
+                    </div>
+                    <button
+                      type="button"
+                      phx-click="remove_ignore_rule"
+                      phx-target={@myself}
+                      phx-value-rule-type="body"
+                      phx-value-identifier={"xml:" <> pattern["path"]}
+                      class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                <% end %>
+              <% end %>
+
+              <% text_patterns = Map.get(body_rules, "ignored_text_line_patterns", []) %>
+              <%= if text_patterns != [] do %>
+                <%= for pattern <- text_patterns do %>
+                  <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                    <div>
+                      <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+                        <%= cond do %>
+                          <% is_integer(pattern["line"]) -> %>
+                            line:{pattern["line"]}
+                          <% is_binary(pattern["regex"]) -> %>
+                            {pattern["regex"]}
+                          <% true -> %>
+                            ?
+                        <% end %>
+                      </code>
+                      <span class="ml-2 text-xs text-pink-500">TEXT</span>
+                      <%= if pattern["reason"] do %>
+                        <span class="ml-2 text-xs text-gray-500">({pattern["reason"]})</span>
+                      <% end %>
+                    </div>
+                    <button
+                      type="button"
+                      phx-click="remove_ignore_rule"
+                      phx-target={@myself}
+                      phx-value-rule-type="body"
+                      phx-value-identifier={
+                        cond do
+                          is_integer(pattern["line"]) -> "text_line:#{pattern["line"]}"
+                          is_binary(pattern["regex"]) -> "text_regex:" <> pattern["regex"]
+                          true -> ""
+                        end
+                      }
                       class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
                     >
                       Remove
