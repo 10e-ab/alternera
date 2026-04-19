@@ -40,15 +40,31 @@ defmodule ReactiveProxy.SystemTest.RequestHeaders do
     case :proc_lib.get_label(self()) do
       {module, name} when is_atom(module) and is_atom(name) ->
         [
-          {"x-test-name", to_string(name)},
-          {"x-test-module", inspect(module)},
-          {"x-test-file", module_source(module)}
+          {"x-test-name", sanitize_header_value(to_string(name))},
+          {"x-test-module", sanitize_header_value(inspect(module))},
+          {"x-test-file", sanitize_header_value(module_source(module))}
         ]
         |> Enum.reject(fn {_k, v} -> v == "" end)
 
       _ ->
         []
     end
+  end
+
+  # HTTP header values must be VCHAR / SP / HTAB (RFC 7230 §3.2). ExUnit
+  # test descriptions often contain Unicode (e.g. `→`), which Mint rejects.
+  # Translate common arrows to ASCII and drop anything else outside the
+  # permitted range.
+  defp sanitize_header_value(value) do
+    value
+    |> String.replace("→", "->")
+    |> String.replace("←", "<-")
+    |> String.replace("⇒", "=>")
+    |> String.replace("⇐", "<=")
+    |> String.replace("…", "...")
+    |> :binary.bin_to_list()
+    |> Enum.filter(fn b -> b == 0x09 or (b >= 0x20 and b <= 0x7E) end)
+    |> List.to_string()
   end
 
   # Cache the source path of each test module per BEAM run. Uses one
