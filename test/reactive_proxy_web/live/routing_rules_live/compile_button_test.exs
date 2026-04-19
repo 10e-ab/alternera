@@ -249,9 +249,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.CompileButtonTest do
       # Look for common page elements that should coexist
       assert page_html =~ "routing" or page_html =~ "rules"
 
-      # Check for the rules table (uses custom component with id)
-      assert has_element?(view, "#rules-table") or has_element?(view, "table") or
-               has_element?(view, ".rule") or has_element?(view, "[data-rules]")
+      # Check for the rules table or labels tree view (uses custom components with ids)
+      assert has_element?(view, "#rules-table") or has_element?(view, "#rules-labels-view") or
+               has_element?(view, "table") or has_element?(view, ".rule") or
+               has_element?(view, "[data-rules]")
     end
 
     test "compile button tooltip shows helpful information", %{conn: conn} do

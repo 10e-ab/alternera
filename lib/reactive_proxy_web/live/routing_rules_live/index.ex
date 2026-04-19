@@ -98,10 +98,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       # Sorting
       |> assign(:sort_field, :priority)
       |> assign(:sort_direction, :asc)
+      # Tree view / labels state
+      |> assign(:view_mode, :labels)
+      |> assign(:group_by_keys, [])
+      |> assign(:group_by_keys_initialized, false)
+      |> assign(:available_label_keys, [])
+      |> assign(:labels_tree, [])
+      |> assign(:labels_view_rules, [])
+      |> assign(:labels_expanded, MapSet.new())
+      |> assign(:label_filters, %{})
       |> then(fn s ->
         if tenant_id do
           s
-          |> load_rules()
+          |> maybe_load_view()
           |> load_compilation_status()
         else
           s
@@ -126,18 +135,55 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     # Parse filters_collapsed from URL params
     filters_collapsed = params["rules_filters_collapsed"] == "true"
 
+    # Parse tree view params from URL (only override assigns when params are present)
+    view_mode = if params["rules_view"] == "table", do: :table, else: :labels
+
     socket =
       socket
       |> assign(:current_uri, current_uri)
       |> assign(:sort_field, sort_field)
       |> assign(:sort_direction, sort_direction)
       |> assign(:filters_collapsed, filters_collapsed)
+      |> assign(:view_mode, view_mode)
+      |> maybe_assign_from_param(
+        :group_by_keys,
+        params["rules_group_by"],
+        &parse_comma_list/1,
+        init_flag: :group_by_keys_initialized
+      )
+      |> maybe_assign_from_param(:labels_expanded, params["rules_expanded"], &parse_comma_set/1)
 
     socket =
       socket
       |> apply_action(socket.assigns.live_action, params)
 
     {:noreply, socket}
+  end
+
+  # Sentinel used in `?rules_group_by=` to mean "user explicitly chose no grouping".
+  # Distinguishes from the param being absent (→ default grouping applies).
+  @no_group_sentinel "none"
+
+  defp parse_comma_list(nil), do: []
+  defp parse_comma_list(""), do: []
+  defp parse_comma_list(@no_group_sentinel), do: []
+  defp parse_comma_list(str), do: String.split(str, ",", trim: true)
+
+  defp parse_comma_set(nil), do: MapSet.new()
+  defp parse_comma_set(""), do: MapSet.new()
+  defp parse_comma_set(str), do: str |> String.split(",", trim: true) |> MapSet.new()
+
+  defp maybe_assign_from_param(socket, key, raw, parser, opts \\ [])
+
+  defp maybe_assign_from_param(socket, _key, nil, _parser, _opts), do: socket
+
+  defp maybe_assign_from_param(socket, key, raw, parser, opts) when is_binary(raw) do
+    socket = assign(socket, key, parser.(raw))
+
+    case Keyword.get(opts, :init_flag) do
+      nil -> socket
+      flag -> assign(socket, flag, true)
+    end
   end
 
   defp apply_action(socket, :edit, %{"id" => id} = params) do
@@ -181,7 +227,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:selected_rule, nil)
     |> assign(:show_editor, false)
     |> assign(:return_to, nil)
-    |> load_rules()
+    |> maybe_load_view()
   end
 
   @palette_events ~w[show_compile_modal clear_filters]
@@ -204,7 +250,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           socket =
             socket
             |> notify_success("Rule deleted successfully")
-            |> load_rules()
+            |> maybe_load_view()
 
           {:noreply, socket}
 
@@ -248,15 +294,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       case result do
         {:ok, updated_rule} ->
           # Cache clearing happens automatically via ClearCacheAfterChange module
-          # Update just the changed rule in the stream (no full reload)
-          # This prevents the table from "jumping" and provides better UX
           enabled_count = fetch_enabled_count(socket.assigns.tenant_id, actor)
 
           socket =
-            socket
-            |> stream_insert(:rules, updated_rule)
-            |> assign(:enabled_rules_count, enabled_count)
-            |> assign(:rules_changed_since_compilation, true)
+            if socket.assigns.view_mode == :labels do
+              socket
+              |> assign(:enabled_rules_count, enabled_count)
+              |> assign(:rules_changed_since_compilation, true)
+              |> maybe_load_view()
+            else
+              socket
+              |> stream_insert(:rules, updated_rule)
+              |> assign(:enabled_rules_count, enabled_count)
+              |> assign(:rules_changed_since_compilation, true)
+            end
 
           {:noreply, socket}
 
@@ -395,7 +446,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     socket =
       socket
       |> assign(:current_page, 1)
-      |> load_rules()
+      |> maybe_load_view()
 
     {:noreply, socket}
   end
@@ -412,7 +463,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:filter_form, to_form(filters))
       |> assign(:active_filter_count, active_count)
       |> assign(:current_page, 1)
-      |> load_rules()
+      |> maybe_load_view()
 
     {:noreply, socket}
   end
@@ -431,7 +482,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:filter_form, to_form(initial_filters))
       |> assign(:active_filter_count, 0)
       |> assign(:current_page, 1)
-      |> load_rules()
+      |> maybe_load_view()
 
     {:noreply, socket}
   end
@@ -468,6 +519,129 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, push_patch(socket, to: new_uri, replace: true)}
   end
 
+  # Tree view / labels event handlers
+  def handle_event("switch_view", %{"mode" => mode}, socket) do
+    view_mode = if mode == "labels", do: :labels, else: :table
+
+    socket =
+      socket
+      |> assign(:view_mode, view_mode)
+      |> maybe_load_view()
+
+    {:noreply, push_view_state_to_url(socket)}
+  end
+
+  def handle_event("add_group_key", %{"key" => key}, socket) do
+    group_by_keys = socket.assigns.group_by_keys
+
+    socket =
+      if key in group_by_keys do
+        socket
+      else
+        socket
+        |> assign(:group_by_keys, group_by_keys ++ [key])
+        |> assign(:group_by_keys_initialized, true)
+        |> build_labels_tree()
+      end
+
+    {:noreply, push_view_state_to_url(socket)}
+  end
+
+  def handle_event("remove_group_key", %{"key" => key}, socket) do
+    group_by_keys = List.delete(socket.assigns.group_by_keys, key)
+
+    socket =
+      socket
+      |> assign(:group_by_keys, group_by_keys)
+      |> assign(:group_by_keys_initialized, true)
+      |> build_labels_tree()
+
+    {:noreply, push_view_state_to_url(socket)}
+  end
+
+  def handle_event("reorder_group_keys", %{"from" => from, "to" => to}, socket) do
+    keys = socket.assigns.group_by_keys
+    from_idx = if is_integer(from), do: from, else: String.to_integer(from)
+    to_idx = if is_integer(to), do: to, else: String.to_integer(to)
+    item = Enum.at(keys, from_idx)
+    keys = List.delete_at(keys, from_idx)
+    keys = List.insert_at(keys, to_idx, item)
+
+    socket =
+      socket
+      |> assign(:group_by_keys, keys)
+      |> assign(:group_by_keys_initialized, true)
+      |> build_labels_tree()
+
+    {:noreply, push_view_state_to_url(socket)}
+  end
+
+  def handle_event("add_group_key_select", %{"key" => ""}, socket) do
+    {:noreply, socket}
+  end
+
+  def handle_event("add_group_key_select", %{"key" => key}, socket) do
+    if key in socket.assigns.group_by_keys do
+      {:noreply, socket}
+    else
+      socket =
+        socket
+        |> assign(:group_by_keys, socket.assigns.group_by_keys ++ [key])
+        |> assign(:group_by_keys_initialized, true)
+        |> build_labels_tree()
+
+      {:noreply, push_view_state_to_url(socket)}
+    end
+  end
+
+  def handle_event("toggle_labels_node", %{"path" => path}, socket) do
+    labels_expanded = socket.assigns.labels_expanded
+
+    labels_expanded =
+      if MapSet.member?(labels_expanded, path) do
+        MapSet.delete(labels_expanded, path)
+      else
+        MapSet.put(labels_expanded, path)
+      end
+
+    socket = assign(socket, :labels_expanded, labels_expanded)
+    {:noreply, push_view_state_to_url(socket)}
+  end
+
+  def handle_event("filter_by_label", %{"key" => key, "value" => value}, socket) do
+    label_filters = Map.put(socket.assigns.label_filters, key, value)
+
+    socket =
+      socket
+      |> assign(:label_filters, label_filters)
+      |> assign(:current_page, 1)
+      |> maybe_load_view()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("remove_label_filter", %{"key" => key}, socket) do
+    label_filters = Map.delete(socket.assigns.label_filters, key)
+
+    socket =
+      socket
+      |> assign(:label_filters, label_filters)
+      |> assign(:current_page, 1)
+      |> maybe_load_view()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_label_filters", _, socket) do
+    socket =
+      socket
+      |> assign(:label_filters, %{})
+      |> assign(:current_page, 1)
+      |> maybe_load_view()
+
+    {:noreply, socket}
+  end
+
   # Pagination event handlers
   def handle_event("next_page", _params, socket) do
     new_page = min(socket.assigns.current_page + 1, socket.assigns.total_pages)
@@ -475,7 +649,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     socket =
       socket
       |> assign(:current_page, new_page)
-      |> load_rules()
+      |> maybe_load_view()
 
     {:noreply, socket}
   end
@@ -486,7 +660,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     socket =
       socket
       |> assign(:current_page, new_page)
-      |> load_rules()
+      |> maybe_load_view()
 
     {:noreply, socket}
   end
@@ -499,7 +673,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         socket =
           socket
           |> assign(:current_page, new_page)
-          |> load_rules()
+          |> maybe_load_view()
 
         {:noreply, socket}
 
@@ -784,7 +958,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           socket =
             socket
             |> load_compilation_status()
-            |> load_rules()
+            |> maybe_load_view()
 
           {:noreply, socket}
 
@@ -838,7 +1012,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> notify_success(message)
       |> assign(:show_editor, false)
       |> assign(:selected_rule, nil)
-      |> load_rules()
+      |> maybe_load_view()
       |> push_navigate(to: return_path)
 
     {:noreply, socket}
@@ -907,7 +1081,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           # Reload status and versions
           |> load_compilation_status()
           # Reload rules to update hash
-          |> load_rules()
+          |> maybe_load_view()
           |> push_event("notification", %{
             type: "success",
             message:
@@ -944,6 +1118,431 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     )
 
     {:noreply, socket}
+  end
+
+  defp maybe_load_view(socket) do
+    case socket.assigns[:view_mode] do
+      :labels ->
+        socket
+        |> load_available_label_keys()
+        |> maybe_set_default_group_keys()
+        |> load_labels_view_rules()
+        |> build_labels_tree()
+
+      _ ->
+        load_rules(socket)
+    end
+  end
+
+  # Synthetic label keys auto-derived from rule attributes so the tree view is
+  # immediately useful even when no explicit labels have been added.
+  @synthetic_label_keys ["host", "name"]
+
+  defp load_available_label_keys(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+
+    if is_nil(tenant_id) do
+      assign(socket, :available_label_keys, [])
+    else
+      try do
+        rules =
+          RoutingRule
+          |> Ash.Query.filter(tenant_id == ^tenant_id)
+          |> Ash.Query.select([:labels, :host_pattern, :name])
+          |> Ash.read!(actor: current_user)
+
+        explicit_keys =
+          rules
+          |> Enum.flat_map(fn rule -> Map.keys(rule.labels || %{}) end)
+          |> Enum.uniq()
+
+        synthetic_keys =
+          @synthetic_label_keys
+          |> Enum.filter(fn key ->
+            Enum.any?(rules, fn rule -> effective_has_key?(rule, key) end)
+          end)
+
+        label_keys =
+          (synthetic_keys ++ Enum.reject(explicit_keys, &(&1 in @synthetic_label_keys)))
+          |> Enum.uniq()
+
+        assign(socket, :available_label_keys, label_keys)
+      rescue
+        e ->
+          Logger.error("[RoutingRulesLive] Failed to load label keys: #{inspect(e)}")
+          assign(socket, :available_label_keys, [])
+      end
+    end
+  end
+
+  defp effective_has_key?(rule, "host"),
+    do: is_binary(rule.host_pattern) and rule.host_pattern != ""
+
+  defp effective_has_key?(rule, "name"),
+    do: is_binary(rule.name) and rule.name != ""
+
+  defp effective_has_key?(rule, key),
+    do: Map.has_key?(rule.labels || %{}, key)
+
+  defp effective_label_value(rule, "host"), do: rule.host_pattern
+  defp effective_label_value(rule, "name"), do: rule.name
+  defp effective_label_value(rule, key), do: (rule.labels || %{})[key]
+
+  defp maybe_set_default_group_keys(socket) do
+    cond do
+      socket.assigns.group_by_keys_initialized ->
+        socket
+
+      socket.assigns.available_label_keys == [] ->
+        socket
+
+      true ->
+        available = socket.assigns.available_label_keys
+        default_keys = if "host" in available, do: ["host"], else: [hd(available)]
+
+        socket
+        |> assign(:group_by_keys, default_keys)
+        |> assign(:group_by_keys_initialized, true)
+    end
+  end
+
+  defp load_labels_view_rules(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_user = socket.assigns.current_user
+    filters = socket.assigns.filters
+    label_filters = socket.assigns.label_filters
+    sort_field = socket.assigns.sort_field
+    sort_direction = socket.assigns.sort_direction
+
+    if is_nil(tenant_id) do
+      assign(socket, :labels_view_rules, [])
+    else
+      query =
+        RoutingRule
+        |> Ash.Query.filter(tenant_id == ^tenant_id)
+        |> apply_query_filters(filters)
+        |> maybe_filter_by_labels(label_filters)
+        |> Ash.Query.sort([{sort_field, sort_direction}])
+        |> Ash.Query.select([
+          :id,
+          :name,
+          :description,
+          :host_pattern,
+          :priority,
+          :enabled,
+          :continue,
+          :metadata,
+          :labels
+        ])
+
+      rules =
+        case Ash.read(query, actor: current_user) do
+          {:ok, results} ->
+            results
+
+          {:error, error} ->
+            Logger.error(
+              "[RoutingRulesLive] Failed to load rules for labels view: #{inspect(error)}"
+            )
+
+            []
+        end
+
+      enabled_count = fetch_enabled_count(tenant_id, current_user)
+
+      rules_changed =
+        case socket.assigns[:compilation_status] do
+          %{compiled_at: compiled_at} when not is_nil(compiled_at) ->
+            any_rules_changed_since?(tenant_id, compiled_at, current_user)
+
+          _ ->
+            false
+        end
+
+      socket
+      |> assign(:labels_view_rules, rules)
+      |> assign(:total_count, length(rules))
+      |> assign(:displayed_count, length(rules))
+      |> assign(:enabled_rules_count, enabled_count)
+      |> assign(:rules_changed_since_compilation, rules_changed)
+    end
+  end
+
+  defp maybe_filter_by_labels(query, filters) when map_size(filters) == 0, do: query
+
+  defp maybe_filter_by_labels(query, label_filters) do
+    Enum.reduce(label_filters, query, fn {key, value}, q ->
+      case key do
+        "host" -> Ash.Query.filter(q, host_pattern == ^value)
+        "name" -> Ash.Query.filter(q, name == ^value)
+        _ -> Ash.Query.filter(q, fragment("?->>? = ?", labels, ^key, ^value))
+      end
+    end)
+  end
+
+  defp build_labels_tree(socket) do
+    rules = socket.assigns[:labels_view_rules] || []
+    group_by_keys = socket.assigns.group_by_keys
+
+    tree =
+      if group_by_keys == [] do
+        rules
+        |> Enum.with_index()
+        |> Enum.map(fn {rule, idx} -> {:rule, rule, "r#{idx}"} end)
+      else
+        build_tree_level(rules, group_by_keys, [])
+      end
+
+    assign(socket, :labels_tree, tree)
+  end
+
+  defp build_tree_level(rules, [], path) do
+    rules
+    |> Enum.with_index()
+    |> Enum.map(fn {rule, idx} ->
+      node_path = path ++ ["r#{idx}"]
+      {:rule, rule, Enum.join(node_path, ".")}
+    end)
+  end
+
+  defp build_tree_level(rules, [key | remaining_keys], path) do
+    {with_key, without_key} =
+      Enum.split_with(rules, fn rule -> effective_has_key?(rule, key) end)
+
+    grouped =
+      with_key
+      |> Enum.group_by(fn rule -> effective_label_value(rule, key) end)
+      |> Enum.sort_by(fn {value, _rules} -> value end)
+      |> Enum.with_index()
+      |> Enum.map(fn {{value, group_rules}, idx} ->
+        node_path = path ++ [to_string(idx)]
+        path_string = Enum.join(node_path, ".")
+        children = build_tree_level(group_rules, remaining_keys, node_path)
+
+        {:group,
+         %{
+           key: key,
+           value: value,
+           path: path_string,
+           count: length(group_rules),
+           children: children
+         }}
+      end)
+
+    if without_key != [] do
+      node_path = path ++ [to_string(length(grouped))]
+      path_string = Enum.join(node_path, ".")
+      children = build_tree_level(without_key, remaining_keys, node_path)
+
+      no_label =
+        {:group,
+         %{
+           key: key,
+           value: "(no #{key})",
+           path: path_string,
+           count: length(without_key),
+           children: children
+         }}
+
+      grouped ++ [no_label]
+    else
+      grouped
+    end
+  end
+
+  defp push_view_state_to_url(socket) do
+    current_uri = socket.assigns[:current_uri] || "/routing-rules"
+
+    existing_params =
+      case URI.parse(current_uri) do
+        %URI{query: nil} -> %{}
+        %URI{query: q} -> URI.decode_query(q)
+      end
+
+    updated_params =
+      existing_params
+      |> put_or_remove("rules_view", view_mode_to_param(socket.assigns.view_mode))
+      |> put_group_by_keys(socket.assigns)
+      |> put_or_remove(
+        "rules_expanded",
+        socket.assigns.labels_expanded |> Enum.sort() |> Enum.join(",")
+      )
+
+    url =
+      if map_size(updated_params) == 0 do
+        "/routing-rules"
+      else
+        "/routing-rules?" <> URI.encode_query(updated_params)
+      end
+
+    push_patch(socket, to: url, replace: true)
+  end
+
+  defp view_mode_to_param(:table), do: "table"
+  defp view_mode_to_param(_), do: nil
+
+  defp put_or_remove(params, key, nil), do: Map.delete(params, key)
+  defp put_or_remove(params, key, ""), do: Map.delete(params, key)
+  defp put_or_remove(params, key, value), do: Map.put(params, key, value)
+
+  # Persist `rules_group_by` in the URL using a `none` sentinel when the user has
+  # explicitly chosen no grouping, so the choice survives URL round-trips
+  # (bare nav link → default re-applied) without needing client-side storage.
+  defp put_group_by_keys(params, assigns) do
+    cond do
+      not assigns.group_by_keys_initialized ->
+        Map.delete(params, "rules_group_by")
+
+      assigns.group_by_keys == [] ->
+        Map.put(params, "rules_group_by", @no_group_sentinel)
+
+      true ->
+        Map.put(params, "rules_group_by", Enum.join(assigns.group_by_keys, ","))
+    end
+  end
+
+  # Labels tree view component
+  attr :nodes, :list, required: true
+  attr :expanded, :any, required: true
+  attr :depth, :integer, default: 0
+
+  def labels_tree_nodes(assigns) do
+    ~H"""
+    <%= for node <- @nodes do %>
+      <%= case node do %>
+        <% {:group, group} -> %>
+          <% is_expanded = MapSet.member?(@expanded, group.path) %>
+          <div class={["rounded-lg", @depth == 0 && "bg-white dark:bg-gray-800 shadow-sm"]}>
+            <button
+              type="button"
+              phx-click="toggle_labels_node"
+              phx-value-path={group.path}
+              aria-label={"Expand group: #{group.key}: #{group.value}"}
+              class={[
+                "w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
+                @depth == 0 && "text-sm font-semibold",
+                @depth > 0 && "text-sm"
+              ]}
+              style={"padding-left: #{@depth * 20 + 12}px"}
+            >
+              <%= if is_expanded do %>
+                <.icon name="hero-chevron-down" class="w-4 h-4 text-gray-400 flex-shrink-0" />
+              <% else %>
+                <.icon name="hero-chevron-right" class="w-4 h-4 text-gray-400 flex-shrink-0" />
+              <% end %>
+              <span class="inline-flex items-center gap-1.5">
+                <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
+                <span class="text-gray-900 dark:text-white">{group.value}</span>
+              </span>
+              <span class="ml-auto text-xs text-gray-400 dark:text-gray-500 tabular-nums">
+                {group.count}
+              </span>
+            </button>
+            <%= if is_expanded do %>
+              <div class={[@depth == 0 && "pb-2"]}>
+                <.labels_tree_nodes
+                  nodes={group.children}
+                  expanded={@expanded}
+                  depth={@depth + 1}
+                />
+              </div>
+            <% end %>
+          </div>
+        <% {:rule, rule, _rule_path} -> %>
+          <div>
+            <div
+              class="flex items-center justify-between px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors"
+              style={"padding-left: #{@depth * 20 + 12}px"}
+            >
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                <span class={[
+                  "w-2 h-2 rounded-full flex-shrink-0",
+                  rule.enabled && "bg-green-500",
+                  !rule.enabled && "bg-gray-300 dark:bg-gray-600"
+                ]} />
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+                      P{rule.priority}
+                    </span>
+                    <span class="text-sm text-gray-900 dark:text-white truncate">
+                      {rule.name}
+                    </span>
+                    <code
+                      :if={rule.host_pattern}
+                      class="text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
+                    >
+                      {rule.host_pattern}
+                    </code>
+                    <span
+                      :if={Map.get(rule, :continue, false)}
+                      class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+                      title="Continue processing"
+                    >
+                      <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue
+                    </span>
+                  </div>
+                  <div
+                    :if={rule.description && rule.description != ""}
+                    class="text-xs text-gray-500 dark:text-gray-400 truncate"
+                  >
+                    {rule.description}
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <.link
+                  phx-click="toggle_enabled"
+                  phx-value-rule_id={rule.id}
+                  aria-label={
+                    if rule.enabled,
+                      do: "Disable rule: #{rule.name}",
+                      else: "Enable rule: #{rule.name}"
+                  }
+                  class={[
+                    "inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full cursor-pointer transition-colors select-none",
+                    if(rule.enabled,
+                      do:
+                        "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
+                      else:
+                        "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+                    )
+                  ]}
+                >
+                  {if rule.enabled, do: "Enabled", else: "Disabled"}
+                </.link>
+                <button
+                  phx-click="test_rule"
+                  phx-value-id={rule.id}
+                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+                  title="Test Rule"
+                  aria-label={"Test rule: #{rule.name}"}
+                >
+                  <.icon name="hero-beaker" class="h-4 w-4" />
+                </button>
+                <.link
+                  patch={~p"/routing-rules/#{rule}/edit"}
+                  class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+                  aria-label={"Edit rule: #{rule.name}"}
+                >
+                  <.icon name="hero-pencil" class="h-4 w-4" />
+                </.link>
+                <button
+                  phx-click="delete"
+                  phx-value-id={rule.id}
+                  data-confirm="Are you sure you want to delete this rule?"
+                  class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                  aria-label={"Delete rule: #{rule.name}"}
+                >
+                  <.icon name="hero-trash" class="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+      <% end %>
+    <% end %>
+    """
   end
 
   defp load_rules(socket) do
@@ -1160,7 +1759,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               %{user | current_tenant: tenant, current_tenant_id: tenant.id}
             )
             |> stream(:rules, [], reset: true)
-            |> load_rules()
+            |> maybe_load_view()
             |> load_compilation_status()
 
           {:error, _reason} ->
@@ -1754,12 +2353,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     end
   end
 
-  # Get the return path from socket assigns, defaulting to /routing-rules
+  # Get the return path from socket assigns, defaulting to current_uri so
+  # view-state query params (e.g. rules_group_by=) survive editor close.
   defp get_return_path(socket) do
     case Map.get(socket.assigns, :return_to) do
-      nil -> ~p"/routing-rules"
+      nil -> Map.get(socket.assigns, :current_uri) || ~p"/routing-rules"
       return_to when is_binary(return_to) -> return_to
-      _ -> ~p"/routing-rules"
+      _ -> Map.get(socket.assigns, :current_uri) || ~p"/routing-rules"
     end
   end
 

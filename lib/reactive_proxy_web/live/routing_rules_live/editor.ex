@@ -23,7 +23,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       rule
       | conditions: list_to_map_for_ui(rule.conditions),
         request_transformations: list_to_map_for_ui(rule.request_transformations),
-        response_transformations: list_to_map_for_ui(rule.response_transformations)
+        response_transformations: list_to_map_for_ui(rule.response_transformations),
+        labels: rule.labels || %{}
     }
 
     changeset = build_changeset(rule)
@@ -37,8 +38,47 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       |> assign(:transformation_types, transformation_types())
       |> assign(:condition_types, condition_types())
       |> assign_new(:show_history, fn -> false end)
+      |> assign(:new_label_key, "")
+      |> assign(:new_label_value, "")
 
     {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("add_label", %{"key" => key, "value" => value}, socket)
+      when is_binary(key) and key != "" do
+    rule = socket.assigns.rule
+    trimmed_key = String.trim(key)
+
+    if trimmed_key == "" do
+      {:noreply, socket}
+    else
+      updated_labels = Map.put(rule.labels || %{}, trimmed_key, value || "")
+      updated_rule = Map.put(rule, :labels, updated_labels)
+
+      {:noreply,
+       socket
+       |> assign(:rule, updated_rule)
+       |> assign(:new_label_key, "")
+       |> assign(:new_label_value, "")}
+    end
+  end
+
+  def handle_event("add_label", _params, socket), do: {:noreply, socket}
+
+  def handle_event("remove_label", %{"key" => key}, socket) do
+    rule = socket.assigns.rule
+    updated_labels = Map.delete(rule.labels || %{}, key)
+    updated_rule = Map.put(rule, :labels, updated_labels)
+
+    {:noreply, assign(socket, :rule, updated_rule)}
+  end
+
+  def handle_event("update_label_value", %{"key" => key, "value" => value}, socket) do
+    rule = socket.assigns.rule
+    updated_labels = Map.put(rule.labels || %{}, key, value)
+    updated_rule = Map.put(rule, :labels, updated_labels)
+    {:noreply, assign(socket, :rule, updated_rule)}
   end
 
   @impl true
@@ -78,6 +118,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       |> Map.put("conditions", rule.conditions)
       |> Map.put("request_transformations", rule.request_transformations)
       |> Map.put("response_transformations", rule.response_transformations)
+      |> Map.put("labels", rule.labels || %{})
 
     save_rule(socket, rule.id, complete_params)
   end
@@ -578,7 +619,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
           conditions: params["conditions"] || [],
           request_transformations: params["request_transformations"] || [],
           response_transformations: params["response_transformations"] || [],
-          metadata: params["metadata"] || %{}
+          metadata: params["metadata"] || %{},
+          labels: params["labels"] || %{}
         },
         actor: socket.assigns.current_user
       )
@@ -614,7 +656,8 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       conditions: params["conditions"] || [],
       request_transformations: params["request_transformations"] || [],
       response_transformations: params["response_transformations"] || [],
-      metadata: params["metadata"] || %{}
+      metadata: params["metadata"] || %{},
+      labels: params["labels"] || %{}
     }
 
     changeset =
@@ -677,7 +720,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
     |> Map.update("request_transformations", %{}, &convert_map_to_list/1)
     |> Map.update("response_transformations", %{}, &convert_map_to_list/1)
     |> Map.update("metadata", %{}, &prepare_metadata/1)
+    |> Map.update("labels", %{}, &prepare_labels/1)
   end
+
+  defp prepare_labels(labels) when is_map(labels) do
+    labels
+    |> Enum.reject(fn {key, _value} -> is_nil(key) or key == "" end)
+    |> Enum.map(fn {key, value} -> {to_string(key), to_string(value || "")} end)
+    |> Map.new()
+  end
+
+  defp prepare_labels(_), do: %{}
 
   defp prepare_metadata(metadata) when is_map(metadata) do
     # Filter out empty values and convert timeout to integer
@@ -879,6 +932,75 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 When enabled, matching rules with lower priority will also be evaluated and applied
               </p>
+            </div>
+
+            <%!-- Labels Section --%>
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+              <div class="flex items-center justify-between mb-3">
+                <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Labels
+                </h4>
+                <span class="text-xs text-gray-500 dark:text-gray-400">
+                  Key-value pairs to organize and filter rules
+                </span>
+              </div>
+
+              <div class="space-y-2">
+                <div
+                  :for={{key, value} <- Enum.sort(Map.get(@rule, :labels, %{}))}
+                  class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
+                >
+                  <span class="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0">
+                    {key}:
+                  </span>
+                  <input
+                    type="text"
+                    name={"label_value_#{key}"}
+                    value={value}
+                    phx-blur="update_label_value"
+                    phx-value-key={key}
+                    phx-target={@myself}
+                    class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    phx-click="remove_label"
+                    phx-value-key={key}
+                    phx-target={@myself}
+                    class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+                    aria-label={"Remove label #{key}"}
+                  >
+                    <.icon name="hero-trash" class="h-3 w-3" />
+                  </button>
+                </div>
+
+                <form
+                  phx-submit="add_label"
+                  phx-target={@myself}
+                  class="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    name="key"
+                    value={@new_label_key}
+                    placeholder="Key (e.g., env)"
+                    class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <input
+                    type="text"
+                    name="value"
+                    value={@new_label_value}
+                    placeholder="Value (e.g., prod)"
+                    class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+                  </button>
+                </form>
+              </div>
             </div>
 
             <%!-- Conditions Section --%>

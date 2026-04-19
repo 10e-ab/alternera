@@ -66,7 +66,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :conditions,
         :request_transformations,
         :response_transformations,
-        :metadata
+        :metadata,
+        :labels
       ]
 
       # Extract and set tenant from route params for API requests
@@ -114,7 +115,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :conditions,
         :request_transformations,
         :response_transformations,
-        :metadata
+        :metadata,
+        :labels
       ]
 
       # Disable atomic updates to avoid issues with JSONB fields
@@ -193,7 +195,8 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
         :conditions,
         :request_transformations,
         :response_transformations,
-        :metadata
+        :metadata,
+        :labels
       ]
 
       require_atomic? false
@@ -342,6 +345,13 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     attribute :metadata, :map do
       default %{}
       public? true
+    end
+
+    # Key-value labels for organizing and filtering rules
+    attribute :labels, :map do
+      default %{}
+      public? true
+      description "Key-value labels for organizing and filtering rules"
     end
 
     create_timestamp :inserted_at, public?: true

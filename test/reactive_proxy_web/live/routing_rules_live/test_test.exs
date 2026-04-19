@@ -44,7 +44,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
     end
 
     test "opens and closes test dialog", %{conn: conn, rule: rule} do
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
       view
@@ -72,7 +72,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
     end
 
     test "runs test and displays results", %{conn: conn, rule: rule} do
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
       view
@@ -91,7 +91,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
     end
 
     test "handles escape key to close dialog", %{conn: conn, rule: rule} do
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
       view
@@ -114,7 +114,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
     end
 
     test "test component renders with default values", %{conn: conn, rule: rule} do
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
       view
@@ -152,7 +152,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
         )
         |> Ash.create!()
 
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open test dialog for second rule
       view
@@ -167,7 +167,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
     end
 
     test "test results show matched or not matched status", %{conn: conn, rule: rule} do
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open the test dialog
       view
@@ -217,7 +217,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
         |> Ash.create!()
 
       conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open test dialog
       view
@@ -280,7 +280,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
         )
         |> Ash.create!()
 
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open test dialog
       view
@@ -324,7 +324,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
         )
         |> Ash.create!()
 
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Open test dialog
       view
@@ -370,7 +370,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.TestTest do
         |> Ash.create!()
 
       # Navigate to routing rules page
-      {:ok, view, _html} = live(conn, "/routing-rules")
+      {:ok, view, _html} = live(conn, "/routing-rules?rules_view=table")
 
       # Ensure the new rule appears and open its test dialog
       view

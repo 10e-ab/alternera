@@ -1832,17 +1832,17 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, push_patch(socket, to: current_uri, replace: true)}
   end
 
-  # Handle TestsListTab group-by keys change
+  # Handle TestsListTab group-by keys change.
+  # Uses a `none` sentinel for "no grouping" so the choice survives bare nav
+  # links (which would otherwise strip an empty-value query param).
   def handle_info({:tests_list_tab_group_by_changed, group_by_keys}, socket) do
-    group_by_str = Enum.join(group_by_keys, ",")
-
-    url_params =
-      if group_by_str == "" do
-        Map.delete(socket.assigns.url_params, "tests_group_by")
-      else
-        Map.put(socket.assigns.url_params, "tests_group_by", group_by_str)
+    group_by_str =
+      case group_by_keys do
+        [] -> "none"
+        keys -> Enum.join(keys, ",")
       end
 
+    url_params = Map.put(socket.assigns.url_params, "tests_group_by", group_by_str)
     current_uri = build_current_uri(url_params)
 
     socket =

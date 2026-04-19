@@ -48,6 +48,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:label_filters, %{})
      |> assign(:view_mode, :labels)
      |> assign(:group_by_keys, [])
+     |> assign(:group_by_keys_initialized, false)
      |> assign(:available_label_keys, [])
      |> assign(:labels_tree, [])
      |> assign(:labels_view_tests, [])
@@ -361,18 +362,28 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       "type" => params["tests_type"] || "all"
     }
 
+    # If the URL explicitly sets tests_group_by (including the "none" sentinel),
+    # mark as initialized so maybe_set_default_group_keys won't overwrite the choice.
+    group_by_initialized? = is_binary(params["tests_group_by"])
+
     socket
     |> assign(:filters, filters)
     |> assign(:filter_form, to_form(filters))
     |> assign(:active_filter_count, count_active_filters(filters))
     |> assign(:view_mode, if(params["tests_view"] == "table", do: :table, else: :labels))
     |> assign(:group_by_keys, parse_comma_list(params["tests_group_by"]))
+    |> assign(:group_by_keys_initialized, group_by_initialized?)
     |> assign(:labels_expanded, parse_comma_set(params["tests_expanded"]))
     |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
   end
 
+  # Sentinel used in `?tests_group_by=none` to mean "user explicitly chose no grouping".
+  # Distinguishes from the param being absent (→ default grouping applies).
+  @no_group_sentinel "none"
+
   defp parse_comma_list(nil), do: []
   defp parse_comma_list(""), do: []
+  defp parse_comma_list(@no_group_sentinel), do: []
   defp parse_comma_list(str), do: String.split(str, ",", trim: true)
 
   defp parse_comma_set(nil), do: MapSet.new()
@@ -540,6 +551,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       else
         socket
         |> assign(:group_by_keys, group_by_keys ++ [key])
+        |> assign(:group_by_keys_initialized, true)
         |> build_labels_tree()
       end
 
@@ -553,6 +565,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket =
       socket
       |> assign(:group_by_keys, group_by_keys)
+      |> assign(:group_by_keys_initialized, true)
       |> build_labels_tree()
 
     notify_group_by_changed(socket)
@@ -570,6 +583,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket =
       socket
       |> assign(:group_by_keys, keys)
+      |> assign(:group_by_keys_initialized, true)
       |> build_labels_tree()
 
     notify_group_by_changed(socket)
@@ -587,6 +601,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       socket =
         socket
         |> assign(:group_by_keys, socket.assigns.group_by_keys ++ [key])
+        |> assign(:group_by_keys_initialized, true)
         |> build_labels_tree()
 
       notify_group_by_changed(socket)
@@ -2575,28 +2590,38 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp maybe_set_default_group_keys(socket) do
-    if socket.assigns.group_by_keys == [] and socket.assigns.available_label_keys != [] do
-      available = socket.assigns.available_label_keys
+    cond do
+      Map.get(socket.assigns, :group_by_keys_initialized, false) ->
+        socket
 
-      # Use tenant default organize-by keys if configured, filtering to available keys
-      tenant_defaults =
-        ReactiveProxy.Settings.get_default_test_organize_by(socket.assigns.tenant_id)
+      socket.assigns.group_by_keys != [] ->
+        socket
 
-      default_keys =
-        tenant_defaults
-        |> Enum.filter(&(&1 in available))
+      socket.assigns.available_label_keys == [] ->
+        socket
 
-      default_keys =
-        if default_keys == [] do
-          # Fallback: group by "host" if available, otherwise first key
-          if "host" in available, do: ["host"], else: [hd(available)]
-        else
-          default_keys
-        end
+      true ->
+        available = socket.assigns.available_label_keys
 
-      assign(socket, :group_by_keys, default_keys)
-    else
-      socket
+        # Use tenant default organize-by keys if configured, filtering to available keys
+        tenant_defaults =
+          ReactiveProxy.Settings.get_default_test_organize_by(socket.assigns.tenant_id)
+
+        default_keys =
+          tenant_defaults
+          |> Enum.filter(&(&1 in available))
+
+        default_keys =
+          if default_keys == [] do
+            # Fallback: group by "host" if available, otherwise first key
+            if "host" in available, do: ["host"], else: [hd(available)]
+          else
+            default_keys
+          end
+
+        socket
+        |> assign(:group_by_keys, default_keys)
+        |> assign(:group_by_keys_initialized, true)
     end
   end
 
