@@ -65,46 +65,43 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       "advanced-search-builder transition-all",
       if(@collapsed, do: "px-3 py-1.5", else: "")
     ]}>
-      <button
-        :if={@collapsed}
-        type="button"
-        phx-click="toggle_advanced_search"
-        phx-target={@target}
-        data-palette-section="Actions"
-        class="flex items-center gap-1.5 w-full text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Expand advanced search"
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-right" class="w-4 h-4" />
-        </div>
-        <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-gray-100">
-          Advanced Search
-        </h3>
-      </button>
-
-      <div :if={!@collapsed} class="mb-4">
-        <div class="flex items-center gap-1.5">
-          <button
-            type="button"
-            phx-click="toggle_advanced_search"
-            phx-target={@target}
-            data-palette-section="Actions"
-            class="flex items-center gap-1.5 flex-1 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-            aria-label="Collapse advanced search"
+      <%!-- Persistent chevron+label button (chevron rotates smoothly) --%>
+      <div class={[
+        "flex items-center gap-1.5",
+        !@collapsed && "mb-4"
+      ]}>
+        <button
+          type="button"
+          phx-click="toggle_advanced_search"
+          phx-target={@target}
+          data-palette-section="Actions"
+          class="flex flex-1 items-center gap-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label={if @collapsed, do: "Expand advanced search", else: "Collapse advanced search"}
+        >
+          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
+            <.icon
+              name="hero-chevron-right"
+              class={
+                "w-4 h-4 transition-transform duration-150 " <>
+                  if(@collapsed, do: "", else: "rotate-90")
+              }
+            />
+          </div>
+          <h3
+            :if={@collapsed}
+            class="flex-1 text-sm font-semibold text-gray-900 dark:text-gray-100"
           >
-            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-              <.icon name="hero-chevron-down" class="w-4 h-4" />
-            </div>
-            <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-              Build complex queries with AND/OR logic and nested groups
-            </p>
-          </button>
-          <%= if @action_buttons != [] do %>
-            <div class="flex items-center gap-2 ml-2">
-              {render_slot(@action_buttons)}
-            </div>
-          <% end %>
-        </div>
+            Advanced Search
+          </h3>
+          <p :if={!@collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+            Build complex queries with AND/OR logic and nested groups
+          </p>
+        </button>
+        <%= if !@collapsed and @action_buttons != [] do %>
+          <div class="flex items-center gap-2 ml-2">
+            {render_slot(@action_buttons)}
+          </div>
+        <% end %>
       </div>
 
       <div :if={!@collapsed}>

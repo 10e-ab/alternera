@@ -1911,8 +1911,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         class="flex items-center gap-1.5 mb-3 text-left hover:bg-gray-50 dark:hover:bg-gray-800 rounded transition-colors p-1 -m-1"
       >
         <.icon
-          name={if(@collapsed, do: "hero-chevron-right", else: "hero-chevron-down")}
-          class="w-4 h-4 text-gray-500"
+          name="hero-chevron-right"
+          class={
+            "w-4 h-4 text-gray-500 transition-transform duration-150 " <>
+              if(@collapsed, do: "", else: "rotate-90")
+          }
         />
         <h2 class="text-sm font-semibold text-gray-900 dark:text-white">{@title}</h2>
       </button>

@@ -65,6 +65,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:last_expanded_exchange_id, nil)
      |> assign(:expanded_exchange_cache, %{})
+     # Track currently-pending exchange ids so we can purge them on pause
+     # (completion broadcasts aren't forwarded while paused).
+     |> assign(:pending_ids, MapSet.new())
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
      # Statistics - received from parent since they're computed centrally
@@ -182,7 +185,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket =
       socket
       |> assign(:expanded_rows, expanded_rows)
-      |> fetch_or_mark_expanded(row_id)
+      |> render_expanded_row(row_id)
 
     {:ok, socket}
   end
@@ -262,8 +265,40 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp sync_optional_assigns(socket, assigns) do
     socket
-    |> maybe_assign(assigns, :paused)
+    |> maybe_sync_paused(assigns)
     |> maybe_assign(assigns, :auto_paused)
+  end
+
+  # Mirror paused from parent. If pause was turned on externally (e.g. auto-
+  # pause) also purge pending rows so the UI doesn't show frozen spinners.
+  defp maybe_sync_paused(socket, %{paused: new_paused} = _assigns) do
+    was_paused = socket.assigns[:paused]
+
+    socket = assign(socket, :paused, new_paused)
+
+    if new_paused and not was_paused do
+      purge_pending_rows(socket)
+    else
+      socket
+    end
+  end
+
+  defp maybe_sync_paused(socket, _assigns), do: socket
+
+  # Drop pending rows from the stream. Used when pause is activated — pending
+  # rows won't complete while paused (broadcasts are suppressed) so their
+  # frozen "Pending" badge would be misleading.
+  defp purge_pending_rows(socket) do
+    pending_ids = socket.assigns[:pending_ids] || MapSet.new()
+
+    if MapSet.size(pending_ids) == 0 do
+      socket
+    else
+      Enum.reduce(pending_ids, socket, fn id, acc ->
+        stream_delete(acc, :http_exchanges, %{id: id})
+      end)
+      |> assign(:pending_ids, MapSet.new())
+    end
   end
 
   defp maybe_assign(socket, assigns, key) do
@@ -424,7 +459,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     socket =
       if new_paused do
-        assign(socket, :paused, true)
+        socket
+        |> assign(:paused, true)
+        # Pending rows won't complete while paused (broadcasts are suppressed),
+        # so drop them from the stream to avoid a frozen "Pending" badge.
+        |> purge_pending_rows()
       else
         socket
         |> assign(:paused, false)
@@ -475,7 +514,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> assign(:last_expanded_exchange_id, last_expanded)
       |> then(fn s ->
         if is_expanding,
-          do: fetch_or_mark_expanded(s, row_id),
+          do: render_expanded_row(s, row_id),
           else: force_restream_exchange(s, row_id)
       end)
 
@@ -1217,7 +1256,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
     if request do
       new_exchange = build_pending_exchange(request)
-      handle_exchange_update(socket, new_exchange)
+
+      socket
+      |> update(:pending_ids, &MapSet.put(&1, to_string(new_exchange.id)))
+      |> handle_exchange_update(new_exchange)
     else
       socket
     end
@@ -1307,6 +1349,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # Note: expanded_rows contains string IDs (from phx-value-id)
     was_expanded = MapSet.member?(socket.assigns.expanded_rows, to_string(exchange.id))
 
+    socket =
+      update(socket, :pending_ids, &MapSet.delete(&1, to_string(exchange.id)))
+
     updated_exchange =
       exchange
       |> Map.take(exchange_base_fields())
@@ -1316,7 +1361,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket = handle_exchange_update(socket, updated_exchange, passes_filters)
 
     if was_expanded do
-      fetch_or_mark_expanded(socket, exchange.id)
+      render_expanded_row(socket, exchange.id)
     else
       socket
     end
@@ -1783,6 +1828,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> assign(:displayed_count, displayed_count)
     |> assign(:expanded_rows, cleaned_expanded_rows)
     |> assign(:expanded_exchange_cache, %{})
+    # Reset pending_ids — any ids tracked from a previous stream state refer
+    # to rows that no longer exist in the freshly streamed list.
+    |> assign(:pending_ids, MapSet.new())
     |> stream(:http_exchanges, exchanges_with_details, reset: true)
   end
 
@@ -2594,9 +2642,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> push_event("notification", %{type: "info", message: message})
   end
 
-  # Try to fetch from DB for completed exchanges, skip for pending rows
-  # For pending rows, the JS hook already shows the details and data is in the stream
-  defp fetch_or_mark_expanded(socket, exchange_id) do
+  # Render the expanded state for a row. For completed exchanges: load the
+  # full exchange (with bodies/headers) from the DB and stream_insert, which
+  # re-renders the row with is_expanded=true and the response data. For
+  # pending rows (not in DB yet): push a client event to spin the chevron;
+  # when the response arrives, process_new_exchange renders the row expanded
+  # in one shot.
+  defp render_expanded_row(socket, exchange_id) do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
@@ -2642,12 +2694,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         socket
         |> update(:expanded_exchange_cache, &Map.put(&1, exchange_id, cached))
         |> stream_insert(:http_exchanges, Map.put(cached, :expanded, true))
+        # Clear the client-added queued-spinner class now that data is loaded.
+        |> push_event("mark_row_expand_queued", %{id: exchange_id, queued: false})
 
       _not_found_or_error ->
-        # Not in DB (pending row) or error - just return socket
-        # The JS hook already shows the details div
-        # The headers are already in the data from build_pending_exchange
-        socket
+        # Pending row — no DB record yet. The id stays in expanded_rows, so
+        # when the response arrives process_new_exchange fetches the full
+        # exchange and the row is rendered expanded in one shot. For visual
+        # feedback we spin the chevron until then. The class is cleared when
+        # stream_insert re-renders the row on completion, or when the user
+        # collapses the row before it completes (force_restream_exchange).
+        push_event(socket, "mark_row_expand_queued", %{id: exchange_id, queued: true})
     end
   end
 
@@ -2655,12 +2712,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp force_restream_exchange(socket, exchange_id) do
     case Map.pop(socket.assigns.expanded_exchange_cache, exchange_id) do
       {nil, _cache} ->
-        socket
+        # Pending row being collapsed before it ever completed — clear the
+        # queued-spinner class so the chevron stops spinning.
+        push_event(socket, "mark_row_expand_queued", %{id: exchange_id, queued: false})
 
       {exchange, updated_cache} ->
         socket
         |> assign(:expanded_exchange_cache, updated_cache)
         |> stream_insert(:http_exchanges, exchange)
+        |> push_event("mark_row_expand_queued", %{id: exchange_id, queued: false})
     end
   end
 

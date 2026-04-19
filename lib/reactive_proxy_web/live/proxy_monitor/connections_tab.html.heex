@@ -51,31 +51,50 @@
       if(@filters_collapsed, do: "px-3 py-1.5", else: "")
     ]}
   >
-    <%= if @filters_collapsed do %>
-      <%!-- Collapsed State --%>
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          phx-click="toggle_filters"
-          phx-target={@myself}
-          data-palette-section="Actions"
-          data-palette-expand-filters
-          class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Expand Filters"
+    <%!-- Header row with persistent chevron button. --%>
+    <div class={[
+      "flex items-center",
+      @filters_collapsed && "gap-2",
+      !@filters_collapsed && "border-b border-gray-200 dark:border-gray-700 px-3"
+    ]}>
+      <button
+        type="button"
+        phx-click="toggle_filters"
+        phx-target={@myself}
+        data-palette-section="Actions"
+        data-palette-expand-filters
+        class={[
+          "flex items-center gap-1.5 text-left cursor-pointer transition-colors",
+          @filters_collapsed &&
+            "flex-1 min-w-0 p-1 -m-1 hover:bg-gray-50 dark:hover:bg-gray-700 rounded",
+          !@filters_collapsed &&
+            "px-2 py-3 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300"
+        ]}
+        aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
+      >
+        <div class="flex-shrink-0 p-0.5">
+          <.icon
+            name="hero-chevron-right"
+            class={
+              "w-4 h-4 transition-transform duration-150 " <>
+                if(@filters_collapsed, do: "", else: "rotate-90")
+            }
+          />
+        </div>
+        <h3
+          :if={@filters_collapsed}
+          class="text-sm font-semibold text-gray-900 dark:text-white"
         >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-            <.icon name="hero-chevron-right" class="w-4 h-4" />
-          </div>
-          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
-            Filters
-          </h3>
-          <span
-            :if={@conn_active_filter_count > 0}
-            class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
-          >
-            {@conn_active_filter_count}
-          </span>
-        </button>
+          Filters
+        </h3>
+        <span
+          :if={@filters_collapsed && @conn_active_filter_count > 0}
+          class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+        >
+          {@conn_active_filter_count}
+        </span>
+      </button>
+      <%= if @filters_collapsed do %>
         <form phx-change="change_conn_time_range" phx-target={@myself}>
           <select
             name="time_range"
@@ -170,20 +189,7 @@
             <% end %>
           </button>
         </div>
-      </div>
-    <% else %>
-      <%!-- Tabs Header --%>
-      <div class="flex border-b border-gray-200 dark:border-gray-700">
-        <button
-          type="button"
-          phx-click="toggle_filters"
-          phx-target={@myself}
-          data-palette-section="Actions"
-          class="px-3 py-3 text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-300 transition-colors border-b-2 -mb-px border-transparent cursor-pointer"
-          aria-label="Collapse Filters"
-        >
-          <.icon name="hero-chevron-down" class="w-4 h-4" />
-        </button>
+      <% else %>
         <button
           type="button"
           phx-click="switch_subtab"
@@ -223,9 +229,11 @@
           phx-target={@myself}
         >
         </div>
-      </div>
+      <% end %>
+    </div>
 
-      <%!-- Content --%>
+    <%!-- Content --%>
+    <%= unless @filters_collapsed do %>
       <div class="p-4">
         <.form
           for={@conn_filter_form}

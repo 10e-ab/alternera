@@ -356,6 +356,36 @@
   display: none !important;
 }
 
+/* Rotate the expandable-table chevron when the row is expanded. */
+.row-expanded .expand-chevron {
+  transform: rotate(90deg);
+}
+
+/* Spin the chevron on a pending row whose expansion is queued until its
+   response arrives. The chevron is already at 90° from the initial
+   transition-transform rotation (driven by row-expanded), so the spin
+   keyframe starts at 90° for a seamless handoff — no extra lap. Each
+   iteration ends at 450° (visually identical to 90°), so loops are
+   seamless. !important suppresses the Tailwind transition utility so the
+   animation owns the transform. will-change + backface-visibility promote
+   the chevron to its own compositor layer while spinning — scoped to the
+   queued state to avoid the memory cost on hundreds of non-animating rows. */
+@keyframes chevron-spin-from-90 {
+  from {
+    transform: rotate(90deg);
+  }
+  to {
+    transform: rotate(450deg);
+  }
+}
+
+.row-expand-queued .expand-chevron-slot [class*="hero-chevron"] {
+  transition: none !important;
+  animation: chevron-spin-from-90 1s linear infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
 /* Tailwind v4 preflight leaves buttons with the browser default cursor.
    Make anything clickable show the pointer cursor consistently. */
 @layer base {

@@ -782,8 +782,11 @@
             <% end %>
           </div>
           <.icon
-            name={if @show_ignore_rules, do: "hero-chevron-up", else: "hero-chevron-down"}
-            class="w-5 h-5 text-gray-400"
+            name="hero-chevron-down"
+            class={
+              "w-5 h-5 text-gray-400 transition-transform duration-150 " <>
+                if(@show_ignore_rules, do: "rotate-180", else: "")
+            }
           />
         </button>
 

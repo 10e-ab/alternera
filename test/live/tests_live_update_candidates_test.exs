@@ -250,9 +250,7 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
         # Expand the row
         html =
           view
-          |> element(
-            ~s(.main-row-content[phx-click="toggle_expand"][phx-value-id="#{test_record.id}"])
-          )
+          |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
           |> render_click()
 
         assert html =~ test_record.name
@@ -287,9 +285,7 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
 
         html =
           view
-          |> element(
-            ~s(.main-row-content[phx-click="toggle_expand"][phx-value-id="#{test_record.id}"])
-          )
+          |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
           |> render_click()
 
         assert html =~ test_record.name
@@ -324,9 +320,7 @@ defmodule ReactiveProxyWeb.TestsLiveUpdateCandidatesTest do
 
         html =
           view
-          |> element(
-            ~s(.main-row-content[phx-click="toggle_expand"][phx-value-id="#{test_record.id}"])
-          )
+          |> element(~s([data-row-id="#{test_record.id}"] .main-row-content))
           |> render_click()
 
         assert html =~ test_record.name

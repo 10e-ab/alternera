@@ -591,12 +591,13 @@
               >
                 <% is_expanded =
                   get_in(@expanded_sections, [test.id, "executions"]) || false %>
-                <%= if is_expanded do %>
-                  <.icon name="hero-chevron-down" class="w-4 h-4" />
-                <% else %>
-                  <.icon name="hero-chevron-right" class="w-4 h-4" />
-                <% end %>
-                Recent Executions
+                <.icon
+                  name="hero-chevron-right"
+                  class={
+                    "w-4 h-4 transition-transform duration-150 " <>
+                      if(is_expanded, do: "rotate-90", else: "")
+                  }
+                /> Recent Executions
               </button>
               <button
                 type="button"

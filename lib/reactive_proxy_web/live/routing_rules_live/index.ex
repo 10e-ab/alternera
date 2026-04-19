@@ -1426,11 +1426,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
               ]}
               style={"padding-left: #{@depth * 20 + 12}px"}
             >
-              <%= if is_expanded do %>
-                <.icon name="hero-chevron-down" class="w-4 h-4 text-gray-400 flex-shrink-0" />
-              <% else %>
-                <.icon name="hero-chevron-right" class="w-4 h-4 text-gray-400 flex-shrink-0" />
-              <% end %>
+              <.icon
+                name="hero-chevron-right"
+                class={
+                  "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                    if(is_expanded, do: "rotate-90", else: "")
+                }
+              />
               <span class="inline-flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
                 <span class="text-gray-900 dark:text-white">{group.value}</span>

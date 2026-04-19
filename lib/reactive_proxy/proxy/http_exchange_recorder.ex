@@ -62,12 +62,18 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Generate the record ID upfront - used for both UI and database
     record_id = Uniq.UUID.uuid7()
 
+    # Capture the request timestamp once and reuse it for both the broadcast
+    # (pending row in LiveView) and the DB record. Using two separate
+    # DateTime.utc_now() calls made the Timestamp column jump when the pending
+    # row was replaced by the completed exchange.
+    requested_at = DateTime.utc_now()
+
     # Prepare request data for broadcast (include headers and query_params for filtering)
     request_for_broadcast = %{
       id: record_id,
       method: request_data.method,
       url: clean_url,
-      requested_at: DateTime.utc_now(),
+      requested_at: requested_at,
       client_ip: request_data.client_ip,
       client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
       # Include tenant_id for filtering support (needed by DataMasker)
@@ -125,7 +131,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       body: request_data.body,
       client_ip: request_data.client_ip,
       user_agent: get_header_value(redacted_headers, "User-Agent"),
-      requested_at: DateTime.utc_now(),
+      requested_at: requested_at,
       user_id: user_id,
       # user_id is actually the proxy_user_id from auth
       proxy_user_id: user_id,

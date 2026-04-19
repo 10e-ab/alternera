@@ -909,8 +909,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           type="button"
           phx-click={
             Phoenix.LiveView.JS.toggle(to: "##{@id}-content")
-            |> Phoenix.LiveView.JS.toggle(to: "##{@id}-icon-open")
-            |> Phoenix.LiveView.JS.toggle(to: "##{@id}-icon-closed")
+            |> Phoenix.LiveView.JS.toggle_class("rotate-180", to: "##{@id}-chevron")
           }
           class="flex-1 flex items-center justify-between text-left text-sm font-medium text-gray-700 dark:text-gray-300 cursor-pointer"
           data-no-expand="true"
@@ -920,18 +919,14 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
             <%= for subtitle <- @subtitle do %>
               {render_slot(subtitle)}
             <% end %>
-            <span>
-              <.icon
-                id={"#{@id}-icon-open"}
-                name="hero-chevron-up"
-                class={["w-4 h-4", if(!@expanded, do: "hidden")]}
-              />
-              <.icon
-                id={"#{@id}-icon-closed"}
-                name="hero-chevron-down"
-                class={["w-4 h-4", if(@expanded, do: "hidden")]}
-              />
-            </span>
+            <.icon
+              id={"#{@id}-chevron"}
+              name="hero-chevron-down"
+              class={[
+                "w-4 h-4 transition-transform duration-150",
+                @expanded && "rotate-180"
+              ]}
+            />
           </div>
         </button>
         <.copy_button

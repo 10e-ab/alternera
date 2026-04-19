@@ -87,8 +87,11 @@
           </span>
         </div>
         <.icon
-          name={if @show_install_guide, do: "hero-chevron-up", else: "hero-chevron-down"}
-          class="w-4 h-4 text-gray-400 flex-shrink-0"
+          name="hero-chevron-down"
+          class={
+            "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+              if(@show_install_guide, do: "rotate-180", else: "")
+          }
         />
       </button>
       <%= if @show_install_guide do %>
@@ -505,8 +508,11 @@ sudo update-ca-trust</pre>
           </span>
         </div>
         <.icon
-          name={if @show_proxy_guide, do: "hero-chevron-up", else: "hero-chevron-down"}
-          class="w-4 h-4 text-gray-400 flex-shrink-0"
+          name="hero-chevron-down"
+          class={
+            "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+              if(@show_proxy_guide, do: "rotate-180", else: "")
+          }
         />
       </button>
       <%= if @show_proxy_guide do %>

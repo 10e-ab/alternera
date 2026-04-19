@@ -268,6 +268,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                     data-expanded={is_expanded && "true"}
                     class={[
                       "group transition-all duration-150 border-l-2",
+                      is_expanded && "row-expanded",
                       if(is_expanded,
                         do: "bg-gray-50 dark:bg-gray-700 border-gray-300 dark:border-gray-600",
                         else:
@@ -275,42 +276,45 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                       )
                     ]}
                   >
-                    <%!-- Main row content (click to expand/collapse) --%>
+                    <%!-- Main row content (click to expand/collapse). Only
+                         row-expanded is toggled client-side; the CSS
+                         transition-transform handles the initial 0°→90°
+                         rotation smoothly. row-expand-queued (spinner) is
+                         added by the server via push_event if the row is
+                         pending. rp:before-toggle runs first so that a
+                         mid-spin collapse commits the animation state to
+                         inline style and cancels the spinner cleanly
+                         before row-expanded is removed. --%>
                     <div
-                      phx-click={server_side_expansion && @expand_event}
-                      phx-target={server_side_expansion && @expand_target}
-                      phx-value-id={server_side_expansion && row_unique_id}
+                      phx-click={
+                        server_side_expansion &&
+                          Phoenix.LiveView.JS.dispatch("rp:before-toggle",
+                            to: "##{dom_id || "row-#{row_unique_id}"}"
+                          )
+                          |> Phoenix.LiveView.JS.toggle_class("row-expanded",
+                            to: "##{dom_id || "row-#{row_unique_id}"}"
+                          )
+                          |> Phoenix.LiveView.JS.push(@expand_event,
+                            target: @expand_target,
+                            value: %{id: row_unique_id}
+                          )
+                      }
                       data-expand-label={@row_label && @row_label.(row)}
                       class={[
                         "main-row-content flex items-center w-full relative cursor-pointer",
-                        "phx-click-loading:bg-blue-100 phx-click-loading:dark:bg-blue-900/50 phx-click-loading:opacity-75",
                         @resizable && "pr-6"
                       ]}
                     >
-                      <%!-- Loading spinner in first column --%>
-                      <div class="hidden phx-click-loading:flex absolute left-0.5 top-1/2 -translate-y-1/2 z-10">
-                        <svg
-                          class="animate-spin h-3 w-3 text-blue-600 dark:text-blue-400"
-                          xmlns="http://www.w3.org/2000/svg"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                        >
-                          <circle
-                            class="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            stroke-width="4"
-                          >
-                          </circle>
-                          <path
-                            class="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                          >
-                          </path>
-                        </svg>
+                      <%!-- Expand/collapse chevron. Single persistent element
+                           that rotates smoothly via CSS. For server-side
+                           expansion the rotation is driven by is_expanded;
+                           for client-side it's driven by the .row-expanded
+                           class toggled by the RowExpander hook. --%>
+                      <div class="expand-chevron-slot flex-shrink-0 pl-2 -mr-2 flex items-center">
+                        <.icon
+                          name="hero-chevron-right"
+                          class="expand-chevron w-3.5 h-3.5 text-gray-400 transition-transform duration-150"
+                        />
                       </div>
                       <div
                         :for={col <- @col}

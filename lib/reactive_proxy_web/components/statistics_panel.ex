@@ -71,50 +71,39 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
       if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
       @class
     ]}>
-      <%!-- Collapsed State: Show title --%>
+      <%!-- Persistent chevron+label button. Single element across states so
+           the chevron rotates smoothly via CSS. --%>
       <button
-        :if={@collapsed}
         type="button"
         phx-click="toggle_stats_panel"
         data-palette-section="Actions"
-        class="flex items-center gap-1.5 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Expand statistics"
+        class={[
+          "flex items-center gap-1.5 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1",
+          !@collapsed && "mb-3"
+        ]}
+        aria-label={if @collapsed, do: "Expand statistics", else: "Collapse statistics"}
       >
         <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-right" class="w-4 h-4" />
+          <.icon
+            name="hero-chevron-right"
+            class={
+              "w-4 h-4 transition-transform duration-150 " <>
+                if(@collapsed, do: "", else: "rotate-90")
+            }
+          />
         </div>
-        <h2 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+        <h2
+          :if={@collapsed}
+          class="flex-1 text-sm font-semibold text-gray-900 dark:text-white"
+        >
           {@title}
         </h2>
-      </button>
-
-      <%!-- Expanded State: Show subtitle only --%>
-      <button
-        :if={!@collapsed && @subtitle}
-        type="button"
-        phx-click="toggle_stats_panel"
-        data-palette-section="Actions"
-        class="flex items-center gap-1.5 mb-3 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Collapse statistics"
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-down" class="w-4 h-4" />
-        </div>
-        <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+        <p
+          :if={!@collapsed && @subtitle}
+          class="flex-1 text-sm text-gray-600 dark:text-gray-400"
+        >
           {@subtitle}
         </p>
-      </button>
-
-      <%!-- Expanded State without subtitle: Show chevron only --%>
-      <button
-        :if={!@collapsed && !@subtitle}
-        type="button"
-        phx-click="toggle_stats_panel"
-        data-palette-section="Actions"
-        class="mb-3 p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors rounded cursor-pointer"
-        aria-label="Collapse statistics"
-      >
-        <.icon name="hero-chevron-down" class="w-4 h-4" />
       </button>
 
       <%!-- Statistics Grid (collapsible) --%>

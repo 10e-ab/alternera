@@ -163,30 +163,49 @@
       if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
     ]}
   >
-    <div :if={@filters_collapsed} class="flex items-center gap-2">
+    <div class={[
+      "flex items-center gap-2",
+      !@filters_collapsed && "mb-4"
+    ]}>
+      <%!-- Persistent chevron+label button. The chevron is a single element
+           that rotates 90° when expanded so the transition is smooth (instead
+           of swapping between chevron-right and chevron-down, which tears
+           the DOM). --%>
       <button
         type="button"
         phx-click="toggle_filters"
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-expand-filters
-        class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Expand Filters"
+        class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+        aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
       >
         <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-right" class="w-4 h-4" />
+          <.icon
+            name="hero-chevron-right"
+            class={
+              "w-4 h-4 transition-transform duration-150 " <>
+                if(@filters_collapsed, do: "", else: "rotate-90")
+            }
+          />
         </div>
-        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+        <h3
+          :if={@filters_collapsed}
+          class="text-sm font-semibold text-gray-900 dark:text-white"
+        >
           Filters
         </h3>
         <span
-          :if={@active_filter_count > 0}
+          :if={@filters_collapsed && @active_filter_count > 0}
           class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
         >
           {@active_filter_count}
         </span>
+        <p :if={!@filters_collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+          Filter HTTP exchanges with multiple criteria
+        </p>
       </button>
-      <form phx-change="change_http_time_range" phx-target={@myself}>
+      <form :if={@filters_collapsed} phx-change="change_http_time_range" phx-target={@myself}>
         <select
           name="time_range"
           aria-label="Time Range"
@@ -207,7 +226,7 @@
         </select>
       </form>
       <form
-        :if={@http_time_range == :custom}
+        :if={@filters_collapsed and @http_time_range == :custom}
         phx-change="change_date_range"
         phx-target={@myself}
         class="flex items-center gap-2"
@@ -239,14 +258,21 @@
           ]}
         />
       </form>
-      <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
+      <span
+        :if={@filters_collapsed}
+        class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap"
+      >
         <%= if @loading do %>
           Loading...
         <% else %>
           Showing {@displayed_count} exchanges
         <% end %>
       </span>
-      <div data-palette-section="Actions" class="flex items-center gap-1">
+      <div
+        :if={@filters_collapsed}
+        data-palette-section="Actions"
+        class="flex items-center gap-1"
+      >
         <button
           type="button"
           phx-click="clear_filters"
@@ -304,23 +330,6 @@
         </button>
       </div>
     </div>
-
-    <button
-      :if={!@filters_collapsed}
-      type="button"
-      phx-click="toggle_filters"
-      phx-target={@myself}
-      data-palette-section="Actions"
-      class="flex items-center gap-1.5 mb-4 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-      aria-label="Collapse Filters"
-    >
-      <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-        <.icon name="hero-chevron-down" class="w-4 h-4" />
-      </div>
-      <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-        Filter HTTP exchanges with multiple criteria
-      </p>
-    </button>
 
     <.form
       :if={!@filters_collapsed}

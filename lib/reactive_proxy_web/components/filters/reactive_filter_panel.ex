@@ -164,37 +164,54 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
         {if @collapsed, do: "Expand #{@item_type} filters", else: "Collapse #{@item_type} filters"}
       </button>
 
-      <%!-- Collapsed view --%>
-      <div :if={@collapsed} class="flex items-center gap-2">
-        <%!-- Expand button: chevron + title + active count badge only --%>
+      <%!-- Persistent chevron+label button. Single element across both states
+           so the chevron rotates smoothly via CSS instead of icon-swapping. --%>
+      <div class={[
+        "flex items-center gap-2",
+        !@collapsed && "mb-4"
+      ]}>
         <button
           type="button"
           phx-click={@toggle_event}
           phx-target={@target}
           data-palette-expand-filters
           data-palette-section="Actions"
-          class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Expand Filters"
+          class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label={if @collapsed, do: "Expand Filters", else: "Collapse Filters"}
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-            <.icon name="hero-chevron-right" class="w-4 h-4" />
+            <.icon
+              name="hero-chevron-right"
+              class={
+                "w-4 h-4 transition-transform duration-150 " <>
+                  if(@collapsed, do: "", else: "rotate-90")
+              }
+            />
           </div>
-          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+          <h3 :if={@collapsed} class="text-sm font-semibold text-gray-900 dark:text-white">
             Filters
           </h3>
           <span
-            :if={@active_filter_count > 0}
+            :if={@collapsed && @active_filter_count > 0}
             class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
           >
             {@active_filter_count}
           </span>
+          <p :if={!@collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+            {@filter_description || "Filter #{@item_type}"}
+          </p>
         </button>
         <%!-- Optional collapsed controls (e.g. time range select) --%>
-        <%= for extra <- @collapsed_extra do %>
-          {render_slot(extra)}
+        <%= if @collapsed do %>
+          <%= for extra <- @collapsed_extra do %>
+            {render_slot(extra)}
+          <% end %>
         <% end %>
         <%!-- Item count (right side) --%>
-        <span class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
+        <span
+          :if={@collapsed}
+          class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap"
+        >
           <%= if @loading do %>
             Loading...
           <% else %>
@@ -202,7 +219,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           <% end %>
         </span>
         <%!-- Collapsed action buttons --%>
-        <div data-palette-section="Actions" class="flex items-center gap-2">
+        <div :if={@collapsed} data-palette-section="Actions" class="flex items-center gap-2">
           <%!-- Clear button --%>
           <button
             type="button"
@@ -272,24 +289,6 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           <% end %>
         </div>
       </div>
-
-      <%!-- Expanded view --%>
-      <button
-        :if={!@collapsed}
-        type="button"
-        phx-click={@toggle_event}
-        phx-target={@target}
-        data-palette-section="Actions"
-        class="flex items-center gap-1.5 mb-4 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Collapse Filters"
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-down" class="w-4 h-4" />
-        </div>
-        <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-          {@filter_description || "Filter #{@item_type}"}
-        </p>
-      </button>
 
       <.form
         :if={!@collapsed}

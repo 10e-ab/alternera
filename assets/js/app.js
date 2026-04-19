@@ -1022,7 +1022,7 @@ const RowExpander = {
 
         detailsDiv.style.display = "none";
         // Remove expanded styling
-        row.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        row.classList.remove("row-expanded", "bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
         // Add collapsed/hover styling
         row.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
 
@@ -1050,7 +1050,7 @@ const RowExpander = {
       if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
         detailsDiv.style.display = "block";
         // Add expanded styling
-        row.classList.add("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        row.classList.add("row-expanded", "bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
         // Remove collapsed/hover styling
         row.classList.remove("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
 
@@ -1066,7 +1066,7 @@ const RowExpander = {
       } else {
         detailsDiv.style.display = "none";
         // Remove expanded styling
-        row.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
+        row.classList.remove("row-expanded", "bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
         // Add collapsed/hover styling
         row.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
 
@@ -2133,6 +2133,89 @@ topbar.config({
 });
 window.addEventListener("phx:page-loading-start", (_info) => topbar.show(300));
 window.addEventListener("phx:page-loading-stop", (_info) => topbar.hide());
+
+// Toggle the chevron-spinner on a pending exchange row whose expansion is
+// queued until the response arrives. Added on click; removed when the row
+// is patched on completion or when the user collapses a still-pending row.
+// If the chevron is already close to the 90° "home" position, remove
+// immediately; otherwise wait for the current spin iteration to finish so
+// it lands smoothly at 90° (no mid-lap snap).
+window.addEventListener("phx:mark_row_expand_queued", (e) => {
+  const { id, queued } = e.detail || {};
+  if (!id) return;
+  const row = document.querySelector(`[data-row-id="${CSS.escape(String(id))}"]`);
+  if (!row) return;
+  if (queued) {
+    row.classList.add("row-expand-queued");
+    return;
+  }
+  if (!row.classList.contains("row-expand-queued")) return;
+  const chevron = row.querySelector(".expand-chevron-slot [class*='hero-chevron']");
+  if (!chevron) {
+    row.classList.remove("row-expand-queued");
+    return;
+  }
+  // If the chevron is already close to its 90° rest position, stop now.
+  const angleFromNinety = chevronAngleDeltaFrom90(chevron);
+  if (angleFromNinety !== null && angleFromNinety <= 15) {
+    row.classList.remove("row-expand-queued");
+    return;
+  }
+  // Mid-lap: wait for the current iteration to finish so the chevron lands
+  // at 90° before the class is removed.
+  const finish = () => row.classList.remove("row-expand-queued");
+  chevron.addEventListener("animationiteration", finish, { once: true });
+  // Safety net: if no iteration event fires within ~1.2s, clear anyway.
+  setTimeout(() => {
+    chevron.removeEventListener("animationiteration", finish);
+    row.classList.remove("row-expand-queued");
+  }, 1200);
+});
+
+// Returns the angular distance (0–180°) between the chevron's current
+// rotation and the 90° rest position, or null if we couldn't read it.
+function chevronAngleDeltaFrom90(chevron) {
+  const transform = getComputedStyle(chevron).transform;
+  if (!transform || transform === "none") return null;
+  // matrix(a, b, c, d, tx, ty) — for 2D rotate: angle = atan2(b, a)
+  const match = transform.match(/^matrix\(\s*([-\d.]+),\s*([-\d.]+),/);
+  if (!match) return null;
+  const a = parseFloat(match[1]);
+  const b = parseFloat(match[2]);
+  const degrees = (Math.atan2(b, a) * 180) / Math.PI;
+  const diff = Math.abs(((degrees - 90 + 540) % 360) - 180);
+  return 180 - diff;
+}
+
+// Fires before the row-expanded class is toggled. If the row is about to
+// collapse (currently expanded) AND has a running spin animation, commit
+// its current computed transform to inline style and cancel the animation
+// now — so once row-expanded is removed, the rotation-transition picks up
+// from the captured transform and animates back to 0° smoothly. We also
+// remove row-expand-queued here so the chevron stops spinning immediately
+// instead of waiting for the server's round-trip.
+window.addEventListener("rp:before-toggle", (e) => {
+  const row = e.target;
+  if (!row || !row.classList) return;
+  // Only act on collapse (pre-toggle state: currently expanded).
+  if (!row.classList.contains("row-expanded")) return;
+  if (!row.classList.contains("row-expand-queued")) return;
+  const chevron = row.querySelector(".expand-chevron-slot [class*='hero-chevron']");
+  if (!chevron) return;
+  const animations = chevron.getAnimations?.() || [];
+  animations.forEach((a) => {
+    try {
+      a.commitStyles();
+      a.cancel();
+    } catch (_e) {
+      /* ignore — browser may throw if animation already finished */
+    }
+  });
+  row.classList.remove("row-expand-queued");
+  requestAnimationFrame(() => {
+    chevron.style.transform = "";
+  });
+});
 // connect if there are any LiveViews on the page
 liveSocket.connect();
 initKeyboardShortcuts();

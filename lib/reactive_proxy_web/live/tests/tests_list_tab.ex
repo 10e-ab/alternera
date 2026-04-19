@@ -3052,11 +3052,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               ]}
               style={"padding-left: #{@depth * 20 + 12}px"}
             >
-              <%= if is_expanded do %>
-                <.icon name="hero-chevron-down" class="w-4 h-4 text-gray-400 flex-shrink-0" />
-              <% else %>
-                <.icon name="hero-chevron-right" class="w-4 h-4 text-gray-400 flex-shrink-0" />
-              <% end %>
+              <.icon
+                name="hero-chevron-right"
+                class={
+                  "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                    if(is_expanded, do: "rotate-90", else: "")
+                }
+              />
               <span class="inline-flex items-center gap-1.5">
                 <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
                 <span class="text-gray-900 dark:text-white">{group.value}</span>
@@ -3093,11 +3095,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               aria-label={"Expand test: #{test.name}"}
             >
               <div class="flex items-center gap-2 min-w-0 flex-1">
-                <%= if is_row_expanded do %>
-                  <.icon name="hero-chevron-down" class="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                <% else %>
-                  <.icon name="hero-chevron-right" class="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                <% end %>
+                <.icon
+                  name="hero-chevron-right"
+                  class={
+                    "w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                      if(is_row_expanded, do: "rotate-90", else: "")
+                  }
+                />
                 <span class={[
                   "w-2 h-2 rounded-full flex-shrink-0",
                   test.enabled && "bg-green-500",
@@ -3462,12 +3466,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           >
             <% is_exec_expanded =
               get_in(@expanded_sections, [@test.id, "executions"]) || false %>
-            <%= if is_exec_expanded do %>
-              <.icon name="hero-chevron-down" class="w-4 h-4" />
-            <% else %>
-              <.icon name="hero-chevron-right" class="w-4 h-4" />
-            <% end %>
-            Recent Executions
+            <.icon
+              name="hero-chevron-right"
+              class={
+                "w-4 h-4 transition-transform duration-150 " <>
+                  if(is_exec_expanded, do: "rotate-90", else: "")
+              }
+            /> Recent Executions
           </button>
           <button
             type="button"

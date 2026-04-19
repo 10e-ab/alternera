@@ -481,10 +481,11 @@
                         <%= if has_partitions do %>
                           <span class="text-gray-400">
                             <.icon
-                              name={
-                                if expanded, do: "hero-chevron-down", else: "hero-chevron-right"
+                              name="hero-chevron-right"
+                              class={
+                                "w-3.5 h-3.5 transition-transform duration-150 " <>
+                                  if(expanded, do: "rotate-90", else: "")
                               }
-                              class="w-3.5 h-3.5"
                             />
                           </span>
                         <% else %>

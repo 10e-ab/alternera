@@ -180,11 +180,14 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
                 phx-value-version-id={version.id}
                 class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
               >
-                <%= if @expanded_version == version.id do %>
-                  <span class="hero-chevron-up w-4 h-4" />
-                <% else %>
-                  <span class="hero-chevron-down w-4 h-4" />
-                <% end %>
+                <% version_expanded = @expanded_version == version.id %>
+                <.icon
+                  name="hero-chevron-down"
+                  class={
+                    "w-4 h-4 transition-transform duration-150 " <>
+                      if(version_expanded, do: "rotate-180", else: "")
+                  }
+                />
               </button>
             </div>
 

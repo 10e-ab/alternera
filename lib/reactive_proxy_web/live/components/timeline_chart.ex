@@ -79,8 +79,11 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
             <.icon
-              name={if @collapsed, do: "hero-chevron-right", else: "hero-chevron-down"}
-              class="w-4 h-4"
+              name="hero-chevron-right"
+              class={
+                "w-4 h-4 transition-transform duration-150 " <>
+                  if(@collapsed, do: "", else: "rotate-90")
+              }
             />
           </div>
           <%= if @loading do %>

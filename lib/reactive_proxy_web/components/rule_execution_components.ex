@@ -55,37 +55,56 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
         "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
         if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
       ]}>
-        <%!-- Collapsed State --%>
-        <div :if={@filters_collapsed} class="flex items-center gap-2">
+        <%!-- Persistent chevron+label button (chevron rotates smoothly) --%>
+        <div class={[
+          "flex items-center gap-2",
+          !@filters_collapsed && "mb-4"
+        ]}>
           <button
             type="button"
             phx-click="toggle_filters"
             phx-target={@target}
             data-palette-section="Actions"
-            class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-            aria-label="Expand filters"
+            class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label={if @filters_collapsed, do: "Expand filters", else: "Collapse filters"}
           >
             <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-              <.icon name="hero-chevron-right" class="w-4 h-4" />
+              <.icon
+                name="hero-chevron-right"
+                class={
+                  "w-4 h-4 transition-transform duration-150 " <>
+                    if(@filters_collapsed, do: "", else: "rotate-90")
+                }
+              />
             </div>
-            <h3 class="flex-1 text-sm font-semibold text-gray-900 dark:text-white">
+            <h3
+              :if={@filters_collapsed}
+              class="text-sm font-semibold text-gray-900 dark:text-white"
+            >
               Filters
             </h3>
             <span
-              :if={@rules_active_filter_count > 0}
+              :if={@filters_collapsed && @rules_active_filter_count > 0}
               class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
             >
               {@rules_active_filter_count}
             </span>
-            <span class="text-sm text-gray-500 dark:text-gray-400">
+            <span :if={@filters_collapsed} class="text-sm text-gray-500 dark:text-gray-400">
               <%= if @loading do %>
                 Loading...
               <% else %>
                 Rule executions
               <% end %>
             </span>
+            <p
+              :if={!@filters_collapsed}
+              class="flex-1 text-sm text-gray-600 dark:text-gray-400"
+            >
+              Filter applied routing rules
+            </p>
           </button>
           <button
+            :if={@filters_collapsed}
             type="button"
             phx-click="clear_rules_filters"
             phx-target={@target}
@@ -103,6 +122,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             <.icon name="hero-x-mark" class="w-4 h-4" />
           </button>
           <button
+            :if={@filters_collapsed}
             type="button"
             phx-click="toggle_pause"
             phx-target={@target}
@@ -116,6 +136,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             <% end %>
           </button>
           <button
+            :if={@filters_collapsed}
             type="button"
             phx-click="refresh"
             phx-target={@target}
@@ -135,24 +156,6 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
             <.icon name="hero-arrow-path" class={["w-4 h-4", @loading && "animate-spin"]} />
           </button>
         </div>
-
-        <%!-- Expanded State --%>
-        <button
-          :if={!@filters_collapsed}
-          type="button"
-          phx-click="toggle_filters"
-          phx-target={@target}
-          data-palette-section="Actions"
-          class="flex items-center gap-1.5 mb-4 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Collapse filters"
-        >
-          <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-            <.icon name="hero-chevron-down" class="w-4 h-4" />
-          </div>
-          <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-            Filter applied routing rules
-          </p>
-        </button>
 
         <.form
           :if={!@filters_collapsed}

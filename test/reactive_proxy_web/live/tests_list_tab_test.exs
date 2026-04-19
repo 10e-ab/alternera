@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
   # Use the main-row-content div (not the collapse button) for expand clicks
   defp expand_test_row(view, test_id) do
     view
-    |> element(~s(div.main-row-content[phx-click="toggle_expand"][phx-value-id="#{test_id}"]))
+    |> element(~s([data-row-id="#{test_id}"] div.main-row-content))
     |> render_click()
   end
 

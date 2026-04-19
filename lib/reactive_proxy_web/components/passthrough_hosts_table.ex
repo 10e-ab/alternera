@@ -131,32 +131,47 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           ],
           & &1
         ) %>
-      <div :if={@filters_collapsed} class="flex items-center gap-2">
-        <%!-- Expand button: chevron + title + active count badge only --%>
+      <%!-- Persistent chevron+label button (chevron rotates smoothly) --%>
+      <div class={[
+        "flex items-center gap-2",
+        !@filters_collapsed && "mb-4"
+      ]}>
         <button
           type="button"
           phx-click="toggle_filters"
           phx-target={@target}
           data-palette-section="Actions"
           data-palette-expand-filters
-          class="flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-          aria-label="Expand Filters"
+          class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          aria-label={if @filters_collapsed, do: "Expand Filters", else: "Collapse Filters"}
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-            <.icon name="hero-chevron-right" class="w-4 h-4" />
+            <.icon
+              name="hero-chevron-right"
+              class={
+                "w-4 h-4 transition-transform duration-150 " <>
+                  if(@filters_collapsed, do: "", else: "rotate-90")
+              }
+            />
           </div>
-          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+          <h3
+            :if={@filters_collapsed}
+            class="text-sm font-semibold text-gray-900 dark:text-white"
+          >
             Filters
           </h3>
           <span
-            :if={active_filter_count > 0}
+            :if={@filters_collapsed && active_filter_count > 0}
             class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
           >
             {active_filter_count}
           </span>
+          <p :if={!@filters_collapsed} class="flex-1 text-sm text-gray-600 dark:text-gray-400">
+            Filter passthrough hosts
+          </p>
         </button>
         <%!-- Time Range Select --%>
-        <form phx-change="change_time_range" phx-target={@target}>
+        <form :if={@filters_collapsed} phx-change="change_time_range" phx-target={@target}>
           <select
             name="time_range"
             aria-label="Time Range"
@@ -169,13 +184,14 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         </form>
         <%!-- Item count --%>
         <span
-          :if={@hosts_data && @hosts_data.total_count > 0}
+          :if={@filters_collapsed && @hosts_data && @hosts_data.total_count > 0}
           class="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap"
         >
           Showing {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)} of {@hosts_data.total_count} hosts
         </span>
         <%!-- Clear button --%>
         <button
+          :if={@filters_collapsed}
           type="button"
           phx-click="clear_passthrough_filters"
           phx-target={@target}
@@ -195,6 +211,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         </button>
         <%!-- Pause button --%>
         <button
+          :if={@filters_collapsed}
           type="button"
           phx-click="toggle_pause"
           phx-target={@target}
@@ -210,6 +227,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         </button>
         <%!-- Refresh button --%>
         <button
+          :if={@filters_collapsed}
           type="button"
           phx-click="refresh"
           phx-target={@target}
@@ -220,24 +238,6 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           <.icon name="hero-arrow-path" class="w-4 h-4" />
         </button>
       </div>
-
-      <%!-- Expanded State --%>
-      <button
-        :if={!@filters_collapsed}
-        type="button"
-        phx-click="toggle_filters"
-        phx-target={@target}
-        data-palette-section="Actions"
-        class="flex items-center gap-1.5 mb-4 w-full text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
-        aria-label="Collapse Filters"
-      >
-        <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-400">
-          <.icon name="hero-chevron-down" class="w-4 h-4" />
-        </div>
-        <p class="flex-1 text-sm text-gray-600 dark:text-gray-400">
-          Filter passthrough hosts
-        </p>
-      </button>
 
       <form :if={!@filters_collapsed} phx-change="filter_hosts" phx-target={@target}>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -1230,27 +1230,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
             socket
             |> update(:expanded_message_cache, &Map.put(&1, message_id, cached))
             |> stream_insert(:ws_messages_stream, Map.put(cached, :expanded, true))
+            # Clear client-added queued-spinner class once data is loaded.
+            |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
 
           {:error, error} ->
             Logger.warning("[WS Messages] Failed to load message details: #{inspect(error)}")
-            socket
+            push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
         end
 
       {:error, error} ->
         Logger.debug("[WS Messages] Message not found in DB: #{inspect(error)}")
-        socket
+        push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
     end
   end
 
   defp force_restream_message(socket, message_id) do
     case Map.pop(socket.assigns.expanded_message_cache, message_id) do
       {nil, _cache} ->
-        socket
+        push_event(socket, "mark_row_expand_queued", %{id: message_id, queued: false})
 
       {message, updated_cache} ->
         socket
         |> assign(:expanded_message_cache, updated_cache)
         |> stream_insert(:ws_messages_stream, message)
+        |> push_event("mark_row_expand_queued", %{id: message_id, queued: false})
     end
   end
 
