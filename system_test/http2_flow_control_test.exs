@@ -28,9 +28,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.IntegrityHelpers
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.IntegrityHelpers
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host "127.0.0.1"
   @proxy_port 8888

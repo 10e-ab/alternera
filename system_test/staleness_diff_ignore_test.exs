@@ -30,10 +30,10 @@ defmodule ReactiveProxy.SystemTest.StalenessDiffIgnoreTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Testing.{IgnoreRuleMatcher, ResponseDiffer, Test}
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.Testing.{IgnoreRuleMatcher, ResponseDiffer, Test}
 
   @phoenix_base_url "http://localhost:4000/api"
 
@@ -234,29 +234,37 @@ defmodule ReactiveProxy.SystemTest.StalenessDiffIgnoreTest do
   defp create_fake_exchange(tenant_id, opts) do
     alias ReactiveProxy.Proxy.HttpExchange
 
-    now = DateTime.utc_now()
-
-    attrs = %{
-      tenant_id: tenant_id,
-      url: opts[:url] || "http://example.com/api/data",
-      method: opts[:method] || "GET",
-      status_code: opts[:status_code] || 200,
-      request_headers: opts[:request_headers] || %{},
-      response_headers: opts[:response_headers] || %{"content-type" => "application/json"},
-      response_text_body: opts[:response_body] || ~s({"key": "value"}),
-      response_content_type: opts[:content_type] || "application/json",
-      requested_at: opts[:requested_at] || now,
-      responded_at: opts[:responded_at] || now,
-      query_params: opts[:query_params] || %{}
-    }
+    attrs = build_fake_exchange_attrs(tenant_id, opts)
 
     case Ash.create(HttpExchange, attrs, tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, exchange} -> exchange
+      {:ok, exchange} ->
+        exchange
+
       {:error, error} ->
         Logger.error("Failed to create fake exchange: #{inspect(error)}")
         raise "Failed to create fake exchange"
     end
   end
+
+  defp build_fake_exchange_attrs(tenant_id, opts) do
+    now = DateTime.utc_now()
+
+    %{
+      tenant_id: tenant_id,
+      url: opt(opts, :url, "http://example.com/api/data"),
+      method: opt(opts, :method, "GET"),
+      status_code: opt(opts, :status_code, 200),
+      request_headers: opt(opts, :request_headers, %{}),
+      response_headers: opt(opts, :response_headers, %{"content-type" => "application/json"}),
+      response_text_body: opt(opts, :response_body, ~s({"key": "value"})),
+      response_content_type: opt(opts, :content_type, "application/json"),
+      requested_at: opt(opts, :requested_at, now),
+      responded_at: opt(opts, :responded_at, now),
+      query_params: opt(opts, :query_params, %{})
+    }
+  end
+
+  defp opt(opts, key, default), do: opts[key] || default
 
   # Count pending update candidates for a test
   defp count_pending_candidates(test_id, tenant_id) do

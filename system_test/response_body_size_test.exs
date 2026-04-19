@@ -45,8 +45,8 @@ defmodule ReactiveProxy.SystemTest.ResponseBodySizeTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   # Test various sizes to catch size-dependent bugs
   # The bug was observed with ~40MB files, so we test multiple sizes

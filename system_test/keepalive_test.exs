@@ -25,8 +25,8 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host ~c"127.0.0.1"
   @proxy_port 8888

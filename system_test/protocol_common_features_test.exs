@@ -32,9 +32,10 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
 
   require Logger
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
+  alias Plug.Conn.Query
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :parameterized
@@ -318,7 +319,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
       TestServer.add("/encoded-query-test",
         via: :get,
         to: fn conn ->
-          params = Plug.Conn.Query.decode(conn.query_string)
+          params = Query.decode(conn.query_string)
           Plug.Conn.send_resp(conn, 200, Jason.encode!(params))
         end
       )

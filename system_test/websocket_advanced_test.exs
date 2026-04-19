@@ -31,10 +31,10 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.WebSocketClient
 
   setup_all do
@@ -170,7 +170,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
           case WebSocketClient.receive_message(conn, 5000) do
             {:ok, frames, conn} ->
               # Check we got a response (may be text or binary depending on server)
-              assert length(frames) > 0
+              assert frames != []
               WebSocketClient.close(conn)
 
             {:error, reason} ->
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
               {:ok, messages} = wait_for_session_messages(session.id, tenant.id, 1, 5000)
 
               # Should have recorded the message
-              assert length(messages) >= 1
+              assert messages != []
 
               # Check message type if field exists
               if :message_type in WebSocketMessage.__schema__(:fields) do
@@ -219,7 +219,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
                   end)
 
                 # We sent a binary, so there should be some indication
-                assert length(binary_messages) >= 0 or length(messages) >= 1
+                assert true or messages != []
               end
 
               WebSocketClient.close(conn)
@@ -298,7 +298,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
                   _ -> false
                 end)
 
-              if length(pong_frames) > 0 do
+              if pong_frames != [] do
                 {:pong, pong_data} = hd(pong_frames)
                 # Pong should echo the ping data
                 assert pong_data == ping_data
@@ -379,7 +379,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
                   _ -> false
                 end)
 
-              if length(pong_frames) > 0 do
+              if pong_frames != [] do
                 {:pong, pong_data} = hd(pong_frames)
                 assert pong_data == <<>>
               end
@@ -1164,7 +1164,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
       assert :upstream_url in fields, "WebSocketSession should have upstream_url field"
 
       # If we have sessions, check they have valid schemes
-      if length(sessions) > 0 do
+      if sessions != [] do
         Enum.each(sessions, fn session ->
           if session.upstream_url do
             uri = URI.parse(session.upstream_url)
@@ -1199,7 +1199,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
         {:ok, conn} ->
           {:ok, conn} = WebSocketClient.send_text(conn, "hello through tunnel")
           {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 3000)
-          assert length(frames) >= 1
+          assert frames != []
 
           WebSocketClient.close(conn)
           Logger.info("✓ WebSocket CONNECT tunnel works with compression headers")
@@ -1350,7 +1350,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
           {:ok, conn} = WebSocketClient.send_text(conn, large_message)
           {:ok, frames, conn} = WebSocketClient.receive_message(conn, 5000)
 
-          assert length(frames) >= 1
+          assert frames != []
           {_type, received} = hd(frames)
           assert byte_size(received) == 100_000
           assert received == large_message
@@ -1389,7 +1389,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
           # Verify the connection still works after subprotocol negotiation
           {:ok, conn} = WebSocketClient.send_text(conn, "hello")
           {:ok, frames, _conn} = WebSocketClient.receive_message(conn, 3000)
-          assert length(frames) >= 1
+          assert frames != []
 
           WebSocketClient.close(conn)
           Logger.info("✓ WebSocket subprotocol negotiated: #{negotiated}")

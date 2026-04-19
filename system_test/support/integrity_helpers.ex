@@ -15,6 +15,8 @@ defmodule ReactiveProxy.SystemTest.IntegrityHelpers do
 
   require Logger
 
+  alias ReactiveProxy.SystemTest.Http2Client
+
   @doc """
   Calculate SHA256 hash of binary data.
   Returns hex-encoded lowercase string.
@@ -330,7 +332,7 @@ defmodule ReactiveProxy.SystemTest.IntegrityHelpers do
 
     uri = URI.parse(url)
 
-    case ReactiveProxy.SystemTest.Http2Client.request_through_proxy(
+    case Http2Client.request_through_proxy(
            host: uri.host,
            port: uri.port,
            path: uri.path || "/",
@@ -338,40 +340,46 @@ defmodule ReactiveProxy.SystemTest.IntegrityHelpers do
            timeout: timeout
          ) do
       {:ok, response} ->
-        body = response.body
-        actual_hash = sha256(body)
-        actual_size = byte_size(body)
-
-        verified =
-          cond do
-            expected_hash != nil && expected_size != nil ->
-              String.downcase(expected_hash) == actual_hash && expected_size == actual_size
-
-            expected_hash != nil ->
-              String.downcase(expected_hash) == actual_hash
-
-            expected_size != nil ->
-              expected_size == actual_size
-
-            true ->
-              # Try to get hash from response headers
-              header_hash = get_header_value(response.headers, "x-sha256")
-              header_hash != nil && String.downcase(header_hash) == actual_hash
-          end
-
-        {:ok,
-         %{
-           body: body,
-           hash: actual_hash,
-           size: actual_size,
-           verified: verified,
-           protocol: response.protocol,
-           headers: response.headers
-         }}
+        {:ok, build_integrity_result(response, expected_hash, expected_size)}
 
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  defp build_integrity_result(response, expected_hash, expected_size) do
+    body = response.body
+    actual_hash = sha256(body)
+    actual_size = byte_size(body)
+
+    %{
+      body: body,
+      hash: actual_hash,
+      size: actual_size,
+      verified: integrity_verified?(actual_hash, actual_size, expected_hash, expected_size, response),
+      protocol: response.protocol,
+      headers: response.headers
+    }
+  end
+
+  defp integrity_verified?(actual_hash, actual_size, expected_hash, expected_size, _response)
+       when not is_nil(expected_hash) and not is_nil(expected_size) do
+    String.downcase(expected_hash) == actual_hash and expected_size == actual_size
+  end
+
+  defp integrity_verified?(actual_hash, _actual_size, expected_hash, nil, _response)
+       when not is_nil(expected_hash) do
+    String.downcase(expected_hash) == actual_hash
+  end
+
+  defp integrity_verified?(_actual_hash, actual_size, nil, expected_size, _response)
+       when not is_nil(expected_size) do
+    expected_size == actual_size
+  end
+
+  defp integrity_verified?(actual_hash, _actual_size, nil, nil, response) do
+    header_hash = get_header_value(response.headers, "x-sha256")
+    header_hash != nil and String.downcase(header_hash) == actual_hash
   end
 
   # Private helpers

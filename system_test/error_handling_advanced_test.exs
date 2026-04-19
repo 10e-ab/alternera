@@ -28,9 +28,9 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   # @proxy_port 8888
   # @system_test_ip {127, 0, 0, 3}

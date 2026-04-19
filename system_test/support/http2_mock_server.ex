@@ -24,7 +24,10 @@ defmodule ReactiveProxy.SystemTest.Http2MockServer do
   use Agent
   require Logger
 
-  @default_port 0  # Let OS assign a port
+  alias X509.Certificate.Extension
+
+  # Let OS assign a port
+  @default_port 0
 
   def start(opts \\ []) do
     port = Keyword.get(opts, :port, @default_port)
@@ -42,7 +45,7 @@ defmodule ReactiveProxy.SystemTest.Http2MockServer do
       "/CN=localhost",
       validity: 1,
       extensions: [
-        subject_alt_name: X509.Certificate.Extension.subject_alt_name(["localhost", "127.0.0.1"])
+        subject_alt_name: Extension.subject_alt_name(["localhost", "127.0.0.1"])
       ]
     )
 

@@ -6,6 +6,8 @@ defmodule LoadTest.MockServer.CertGenerator do
   Generates self-signed certificates for HTTPS mock servers.
   """
 
+  alias X509.Certificate.Extension
+
   @cert_dir "priv/mock_server_certs"
   @key_file "server.key"
   @cert_file "server.crt"
@@ -32,7 +34,7 @@ defmodule LoadTest.MockServer.CertGenerator do
              validity: 365 * 2,
              extensions: [
                subject_alt_name:
-                 X509.Certificate.Extension.subject_alt_name(["localhost", "127.0.0.1", "::1"])
+                 Extension.subject_alt_name(["localhost", "127.0.0.1", "::1"])
              ]
            ),
          :ok <- File.write(key_path, X509.PrivateKey.to_pem(private_key)),
@@ -324,6 +326,8 @@ defmodule LoadTest.MockServer do
   Starts mock HTTP/HTTPS servers for load testing.
   """
 
+  alias __MODULE__.CertGenerator
+
   @default_num_ports 100
 
   @doc """
@@ -461,7 +465,7 @@ defmodule LoadTest.MockServer do
   end
 
   defp start_https_servers(base_port, num_ports) do
-    case LoadTest.MockServer.CertGenerator.ensure_certs() do
+    case CertGenerator.ensure_certs() do
       {:ok, key_path, cert_path} ->
         results =
           Enum.map(0..(num_ports - 1), fn offset ->

@@ -19,8 +19,8 @@ defmodule ReactiveProxy.SystemTest.HTTP1InboundTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker

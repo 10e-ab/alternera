@@ -643,7 +643,7 @@ defmodule ReactiveProxy.SystemTest.RoutingEngineTest do
       assert exchange != nil
       assert exchange.rules_applied == true
       assert is_list(exchange.applied_rule_ids)
-      assert length(exchange.applied_rule_ids) >= 1
+      assert exchange.applied_rule_ids != []
 
       delete_rule(tenant.id, rule.id, api_key)
     end

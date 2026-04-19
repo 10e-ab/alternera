@@ -25,8 +25,8 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   # Store original settings for cleanup
   @original_settings_key :original_redaction_settings

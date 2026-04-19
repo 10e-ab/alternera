@@ -32,12 +32,12 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SSL.CertificateManager
-  alias ReactiveProxy.SSL.TLSConfig
-  alias ReactiveProxy.SSL.HostnameMatcher
-  alias ReactiveProxy.Settings
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.SSL.HostnameMatcher
+  alias ReactiveProxy.SSL.TLSConfig
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker

@@ -23,9 +23,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   # Tenant IPs
   @tenant_1_ip {127, 0, 0, 3}
@@ -482,7 +482,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
           )
         )
 
-      assert length(closed) > 0,
+      assert closed != [],
              "Expected at least one closed inbound connection after client disconnect"
 
       conn = hd(closed)
@@ -540,7 +540,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
           )
         )
 
-      assert length(closed) > 0, "Expected at least one closed HTTP inbound connection"
+      assert closed != [], "Expected at least one closed HTTP inbound connection"
 
       # Find the one with stats (may be multiple if prior connections exist)
       conn_with_stats = Enum.find(closed, fn c -> c.total_request_count > 0 end)
@@ -586,7 +586,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
           )
         )
 
-      assert length(closed) > 0, "Expected at least one closed inbound connection"
+      assert closed != [], "Expected at least one closed inbound connection"
 
       conn_with_stats = Enum.find(closed, fn c -> c.total_request_count > 0 end)
 
@@ -775,8 +775,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
       t1_inbound = get_inbound_connections(tenant.id, since: before)
       t2_inbound = get_inbound_connections(tenant2.id, since: before)
 
-      assert length(t1_inbound) > 0, "Tenant 1 should have inbound connections"
-      assert length(t2_inbound) > 0, "Tenant 2 should have inbound connections"
+      assert t1_inbound != [], "Tenant 1 should have inbound connections"
+      assert t2_inbound != [], "Tenant 2 should have inbound connections"
 
       # Verify tenant 1's connections have tenant 1's ID
       assert Enum.all?(t1_inbound, fn c -> c.tenant_id == tenant.id end),

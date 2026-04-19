@@ -38,11 +38,11 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
   @moduletag :system_test
   @moduletag :http2_corruption
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.Http2Client
-  alias ReactiveProxy.SystemTest.ControllableMockServer
-  alias ReactiveProxy.SystemTest.IntegrityHelpers
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.ControllableMockServer
+  alias ReactiveProxy.SystemTest.Http2Client
+  alias ReactiveProxy.SystemTest.IntegrityHelpers
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host "127.0.0.1"
   @proxy_port 8888
@@ -314,7 +314,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
           host: "localhost",
           port: mock_port,
           # 50KB, then 5 second delay
-          path: "/partial/51200/5000",
+          path: "/partial/51_200/5000",
           method: "GET",
           headers: [{"x-test-request-id", test_id}],
           # Client timeout > proxy timeout
@@ -332,7 +332,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
           # If we got a response, verify it's not partial corrupted data
           body_size = byte_size(response.body)
           # Server was supposed to send 100KB total
-          expected_total = 51200 * 2
+          expected_total = 51_200 * 2
 
           if body_size < expected_total and body_size > 0 do
             # Partial data received - this is the bug we're trying to prevent

@@ -390,6 +390,44 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   defp parse_comma_set(""), do: MapSet.new()
   defp parse_comma_set(str), do: str |> String.split(",", trim: true) |> MapSet.new()
 
+  defp apply_body_rule_update(socket, test, updated_rules, current_user, tenant_id, path) do
+    case Test.update(test, %{ignored_diff_patterns: updated_rules},
+           actor: current_user,
+           tenant: tenant_id
+         ) do
+      {:ok, updated_test} ->
+        socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
+
+        send(
+          self(),
+          {:tests_list_tab_notify, :success,
+           "Path '#{path}' will be ignored in future diff checks"}
+        )
+
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to add body ignore path: #{inspect(error)}")
+        send(self(), {:tests_list_tab_notify, :error, "Failed to add ignore path"})
+        {:noreply, socket}
+    end
+  end
+
+  defp validate_body_rule(%{"text_regex" => regex}) when is_binary(regex) do
+    case Regex.compile(regex) do
+      {:ok, _} ->
+        :ok
+
+      {:error, {message, position}} ->
+        {:error, "Invalid regex at position #{position}: #{message}"}
+
+      {:error, reason} ->
+        {:error, "Invalid regex: #{inspect(reason)}"}
+    end
+  end
+
+  defp validate_body_rule(_), do: :ok
+
   # Event handlers
 
   @impl true
@@ -1819,44 +1857,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       end
     end
   end
-
-  defp apply_body_rule_update(socket, test, updated_rules, current_user, tenant_id, path) do
-    case Test.update(test, %{ignored_diff_patterns: updated_rules},
-           actor: current_user,
-           tenant: tenant_id
-         ) do
-      {:ok, updated_test} ->
-        socket = socket |> assign(:diff_test, updated_test) |> assign(:ignore_test_result, nil)
-
-        send(
-          self(),
-          {:tests_list_tab_notify, :success,
-           "Path '#{path}' will be ignored in future diff checks"}
-        )
-
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to add body ignore path: #{inspect(error)}")
-        send(self(), {:tests_list_tab_notify, :error, "Failed to add ignore path"})
-        {:noreply, socket}
-    end
-  end
-
-  defp validate_body_rule(%{"text_regex" => regex}) when is_binary(regex) do
-    case Regex.compile(regex) do
-      {:ok, _} ->
-        :ok
-
-      {:error, {message, position}} ->
-        {:error, "Invalid regex at position #{position}: #{message}"}
-
-      {:error, reason} ->
-        {:error, "Invalid regex: #{inspect(reason)}"}
-    end
-  end
-
-  defp validate_body_rule(_), do: :ok
 
   def handle_event(
         "remove_body_ignore_path",

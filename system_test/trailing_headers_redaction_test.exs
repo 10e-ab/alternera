@@ -25,8 +25,8 @@ defmodule ReactiveProxy.SystemTest.TrailingHeadersRedactionTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @original_settings_key :original_trailer_redaction_settings
 

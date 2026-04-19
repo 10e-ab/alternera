@@ -25,9 +25,10 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias Ash.Resource.Info
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.CertificateError
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -294,7 +295,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
         [newest_error | _] = new_errors
         # Error message should be non-empty and informative
         assert newest_error.error_message != nil
-        assert String.length(newest_error.error_message) > 0
+        assert String.newest_error.error_message != []
         Logger.info("Error message: #{newest_error.error_message}")
       else
         Logger.warning("No certificate error recorded for error message test")
@@ -349,7 +350,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
 
       if t1_new_errors do
         # Tenant 1 should have errors
-        assert length(t1_new_errors) > 0
+        assert t1_new_errors != []
         # Tenant 2 should have no new errors from tenant 1's request
         assert t2_new_count == 0,
                "Tenant 2 should not have certificate errors from tenant 1's request"
@@ -368,7 +369,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
     test "direction enum includes expected values", %{tenant: _tenant} do
       # Get the error_direction attribute type info
       # Verify it includes :upstream and :client_handshake
-      attribute = Ash.Resource.Info.attribute(CertificateError, :error_direction)
+      attribute = Info.attribute(CertificateError, :error_direction)
 
       if attribute do
         constraints = attribute.constraints

@@ -32,9 +32,9 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Accounts.{ProxyUser, ProxyIpAddress}
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_port 8888
 
@@ -101,9 +101,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
         ""
       end
 
-    extra_headers =
-      Enum.map(headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
-      |> Enum.join()
+    extra_headers = Enum.map_join(headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
 
     request =
       request_line <>

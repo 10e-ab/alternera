@@ -128,71 +128,73 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   def generate_summary(test, exchange) do
     test_body = get_response_body(test)
     exchange_body = get_response_body(exchange)
+    size_delta = byte_size(exchange_body || "") - byte_size(test_body || "")
 
-    test_size = byte_size(test_body || "")
-    exchange_size = byte_size(exchange_body || "")
+    test_ct = test.response_content_type || ""
+    exchange_ct = exchange.response_content_type || ""
 
-    test_content_type = test.response_content_type || ""
-    exchange_content_type = exchange.response_content_type || ""
+    summary_for_content_type(test_ct, exchange_ct, test_body, exchange_body, size_delta)
+  end
 
-    # Determine content type for summary
+  defp summary_for_content_type(test_ct, exchange_ct, test_body, exchange_body, size_delta) do
     cond do
-      json?(test_content_type) and json?(exchange_content_type) ->
-        json_counts = count_json_changes(test_body, exchange_body)
+      json?(test_ct) and json?(exchange_ct) ->
+        json_summary(test_body, exchange_body, size_delta)
 
-        %{
-          content_type: "json",
-          fields_added: json_counts.fields_added,
-          fields_changed: json_counts.fields_changed,
-          fields_removed: json_counts.fields_removed,
-          array_items_added: json_counts.array_items_added,
-          array_items_removed: json_counts.array_items_removed,
-          total_changes:
-            json_counts.fields_added + json_counts.fields_changed + json_counts.fields_removed +
-              json_counts.array_items_added + json_counts.array_items_removed,
-          size_change_bytes: exchange_size - test_size
-        }
+      xml?(test_ct) or xml?(exchange_ct) ->
+        text_summary("xml", test_body, exchange_body, size_delta)
 
-      xml?(test_content_type) or xml?(exchange_content_type) ->
-        {text_added, text_changed, text_removed} = count_text_changes(test_body, exchange_body)
-
-        %{
-          content_type: "xml",
-          fields_added: text_added,
-          fields_changed: text_changed,
-          fields_removed: text_removed,
-          array_items_added: 0,
-          array_items_removed: 0,
-          total_changes: text_added + text_changed + text_removed,
-          size_change_bytes: exchange_size - test_size
-        }
-
-      text?(test_content_type) or text?(exchange_content_type) ->
-        {text_added, text_changed, text_removed} = count_text_changes(test_body, exchange_body)
-
-        %{
-          content_type: "text",
-          fields_added: text_added,
-          fields_changed: text_changed,
-          fields_removed: text_removed,
-          array_items_added: 0,
-          array_items_removed: 0,
-          total_changes: text_added + text_changed + text_removed,
-          size_change_bytes: exchange_size - test_size
-        }
+      text?(test_ct) or text?(exchange_ct) ->
+        text_summary("text", test_body, exchange_body, size_delta)
 
       true ->
-        %{
-          content_type: "binary",
-          fields_added: 0,
-          fields_changed: 0,
-          fields_removed: 0,
-          array_items_added: 0,
-          array_items_removed: 0,
-          total_changes: 0,
-          size_change_bytes: exchange_size - test_size
-        }
+        binary_summary(size_delta)
     end
+  end
+
+  defp json_summary(test_body, exchange_body, size_delta) do
+    counts = count_json_changes(test_body, exchange_body)
+
+    %{
+      content_type: "json",
+      fields_added: counts.fields_added,
+      fields_changed: counts.fields_changed,
+      fields_removed: counts.fields_removed,
+      array_items_added: counts.array_items_added,
+      array_items_removed: counts.array_items_removed,
+      total_changes:
+        counts.fields_added + counts.fields_changed + counts.fields_removed +
+          counts.array_items_added + counts.array_items_removed,
+      size_change_bytes: size_delta
+    }
+  end
+
+  defp text_summary(content_type, test_body, exchange_body, size_delta) do
+    {added, changed, removed} = count_text_changes(test_body, exchange_body)
+
+    %{
+      content_type: content_type,
+      fields_added: added,
+      fields_changed: changed,
+      fields_removed: removed,
+      array_items_added: 0,
+      array_items_removed: 0,
+      total_changes: added + changed + removed,
+      size_change_bytes: size_delta
+    }
+  end
+
+  defp binary_summary(size_delta) do
+    %{
+      content_type: "binary",
+      fields_added: 0,
+      fields_changed: 0,
+      fields_removed: 0,
+      array_items_added: 0,
+      array_items_removed: 0,
+      total_changes: 0,
+      size_change_bytes: size_delta
+    }
   end
 
   # Private helper functions

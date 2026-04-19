@@ -36,9 +36,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2ToHTTP2PassthroughTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.{SystemTestHelper, ProtocolRequestHelper, ProtocolAssertion}
   alias ReactiveProxy.Proxy.Authenticator
-
+  alias ReactiveProxy.SystemTest.{ProtocolAssertion, ProtocolRequestHelper, SystemTestHelper}
   # Test timeout
   @test_timeout 30_000
 

@@ -24,9 +24,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2OutboundTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.Http2Client
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker

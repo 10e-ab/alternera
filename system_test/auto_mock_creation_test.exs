@@ -30,8 +30,8 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Testing.Test
 
   @phoenix_base_url "http://localhost:4000/api"
@@ -773,7 +773,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
 
       # No mock should be created
       tests = find_tests_by_test_id_header(tenant.id, test_id)
-      assert length(tests) == 0
+      assert tests == []
     end
 
     test "does not update mock when auto_mock_update_enabled is false", %{tenant: tenant} do

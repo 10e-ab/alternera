@@ -78,13 +78,14 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
   def connect_h2c_direct(proxy_host, proxy_port, opts \\ []) do
     client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
 
-    with {:ok, socket} <- :gen_tcp.connect(
-           charlist(proxy_host), proxy_port,
-           [:binary, active: false, ip: client_ip, packet: :raw]
-         ),
-         :ok <- :gen_tcp.send(socket, @connection_preface),
-         {:ok, client} <- do_h2_handshake(socket) do
-      {:ok, client}
+    with {:ok, socket} <-
+           :gen_tcp.connect(
+             charlist(proxy_host),
+             proxy_port,
+             [:binary, active: false, ip: client_ip, packet: :raw]
+           ),
+         :ok <- :gen_tcp.send(socket, @connection_preface) do
+      do_h2_handshake(socket)
     end
   end
 
@@ -285,58 +286,15 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
   defp read_response_loop(client, stream_id, response) do
     case read_frame(client.socket, 10_000) do
       {:ok, %{type: @headers, stream_id: ^stream_id, flags: flags, payload: payload}} ->
-        # Decode HPACK headers
-        case HPAX.decode(payload, client.hpack_decode) do
-          {:ok, headers, new_decode_table} ->
-            client = %{client | hpack_decode: new_decode_table}
-
-            # Check if these are trailers (status already set)
-            if response.status != nil do
-              response = %{response | trailers: headers}
-
-              if Bitwise.band(flags, @flag_end_stream) != 0 do
-                {:ok, client, response}
-              else
-                read_response_loop(client, stream_id, response)
-              end
-            else
-              # Initial response headers
-              status =
-                Enum.find_value(headers, fn
-                  {":status", val} -> String.to_integer(val)
-                  _ -> nil
-                end)
-
-              regular_headers =
-                Enum.reject(headers, fn {k, _v} -> String.starts_with?(k, ":") end)
-
-              response = %{response | status: status, headers: regular_headers}
-
-              if Bitwise.band(flags, @flag_end_stream) != 0 do
-                {:ok, client, response}
-              else
-                read_response_loop(client, stream_id, response)
-              end
-            end
-
-          {:error, reason} ->
-            {:error, {:hpack_decode_error, reason}}
-        end
+        handle_headers_frame(client, stream_id, response, flags, payload)
 
       {:ok, %{type: @data, stream_id: ^stream_id, flags: flags, payload: payload}} ->
-        response = %{response | body: response.body <> payload}
-
-        if Bitwise.band(flags, @flag_end_stream) != 0 do
-          {:ok, client, response}
-        else
-          read_response_loop(client, stream_id, response)
-        end
+        handle_data_frame(client, stream_id, response, flags, payload)
 
       {:ok, %{type: @rst_stream, stream_id: ^stream_id, payload: <<error_code::32>>}} ->
         {:error, {:rst_stream, error_code}}
 
       {:ok, %{type: @window_update}} ->
-        # Ignore WINDOW_UPDATE, keep reading
         read_response_loop(client, stream_id, response)
 
       {:ok, %{type: @settings, flags: flags}} ->
@@ -352,6 +310,45 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  defp handle_headers_frame(client, stream_id, response, flags, payload) do
+    case HPAX.decode(payload, client.hpack_decode) do
+      {:ok, headers, new_decode_table} ->
+        client = %{client | hpack_decode: new_decode_table}
+        response = merge_headers_into_response(response, headers)
+        finish_or_continue(client, stream_id, response, flags)
+
+      {:error, reason} ->
+        {:error, {:hpack_decode_error, reason}}
+    end
+  end
+
+  defp merge_headers_into_response(%{status: nil} = response, headers) do
+    status =
+      Enum.find_value(headers, fn
+        {":status", val} -> String.to_integer(val)
+        _ -> nil
+      end)
+
+    regular_headers = Enum.reject(headers, fn {k, _v} -> String.starts_with?(k, ":") end)
+    %{response | status: status, headers: regular_headers}
+  end
+
+  defp merge_headers_into_response(response, headers) do
+    %{response | trailers: headers}
+  end
+
+  defp handle_data_frame(client, stream_id, response, flags, payload) do
+    finish_or_continue(client, stream_id, %{response | body: response.body <> payload}, flags)
+  end
+
+  defp finish_or_continue(client, stream_id, response, flags) do
+    if Bitwise.band(flags, @flag_end_stream) != 0 do
+      {:ok, client, response}
+    else
+      read_response_loop(client, stream_id, response)
     end
   end
 

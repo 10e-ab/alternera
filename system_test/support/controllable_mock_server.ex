@@ -28,6 +28,8 @@ defmodule ReactiveProxy.SystemTest.ControllableMockServer do
   use Agent
   require Logger
 
+  alias X509.Certificate.Extension
+
   # Let OS assign a port
   @default_port 0
 
@@ -52,7 +54,7 @@ defmodule ReactiveProxy.SystemTest.ControllableMockServer do
         validity: 1,
         extensions: [
           subject_alt_name:
-            X509.Certificate.Extension.subject_alt_name(["localhost", "127.0.0.1"])
+            Extension.subject_alt_name(["localhost", "127.0.0.1"])
         ]
       )
 

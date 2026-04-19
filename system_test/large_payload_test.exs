@@ -32,12 +32,12 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
   """
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.SystemTest.Http2Client
   alias ReactiveProxy.SystemTest.Http2MockServer
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.WebSocketClient
-  alias ReactiveProxy.Proxy.WebSocketSession
-  alias ReactiveProxy.Proxy.WebSocketMessage
 
   require Logger
   require Ash.Query
@@ -937,7 +937,7 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
                   _ -> false
                 end)
 
-              assert length(text_frames) > 0, "Expected at least one text frame"
+              assert text_frames != [], "Expected at least one text frame"
 
               # Verify the echoed message matches
               {:text, received_msg} = hd(text_frames)
@@ -958,14 +958,14 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
                     wait_for_websocket_messages(session.id, tenant.id, 1, 5000)
 
                   # Should have at least one message recorded
-                  assert length(messages) >= 1,
+                  assert messages != [],
                          "Expected at least 1 message, got #{length(messages)}"
 
                   # Find the outbound (sent) message
                   sent_messages =
                     Enum.filter(messages, fn msg -> msg.direction == :outbound end)
 
-                  if length(sent_messages) > 0 do
+                  if sent_messages != [] do
                     sent_msg = hd(sent_messages)
 
                     # Verify the message is marked as large or stored to file

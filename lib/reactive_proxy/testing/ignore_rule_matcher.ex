@@ -738,15 +738,13 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
           |> String.replace_prefix("- ", "")
           |> String.replace_prefix("  ", "")
 
-        cond do
-          is_changed ->
-            element = changed_xml_element_path(content, stack, opening)
-            paths = if element, do: [element | paths], else: paths
-            {paths, stack, opening}
-
-          true ->
-            {new_stack, new_opening} = update_xml_stack(content, stack, opening)
-            {paths, new_stack, new_opening}
+        if is_changed do
+          element = changed_xml_element_path(content, stack, opening)
+          paths = if element, do: [element | paths], else: paths
+          {paths, stack, opening}
+        else
+          {new_stack, new_opening} = update_xml_stack(content, stack, opening)
+          {paths, new_stack, new_opening}
         end
       end)
 
@@ -1034,64 +1032,58 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
   defp add_body_ignore_rule(rules, rule) do
     body_rules = Map.get(rules, "body", %{})
-
-    updated_body =
-      cond do
-        rule["ignore_all"] == true ->
-          Map.put(body_rules, "ignore_all", true)
-
-        rule["ignore_value_changes"] == true ->
-          Map.put(body_rules, "ignore_value_changes", true)
-
-        rule["ignore_structural_changes"] == true ->
-          Map.put(body_rules, "ignore_structural_changes", true)
-
-        rule["ignore_array_length_changes"] == true ->
-          Map.put(body_rules, "ignore_array_length_changes", true)
-
-        rule["path"] != nil ->
-          current_patterns = Map.get(body_rules, "ignored_field_patterns", [])
-          new_pattern = %{"path" => rule["path"], "reason" => rule["reason"] || "User ignored"}
-          Map.put(body_rules, "ignored_field_patterns", current_patterns ++ [new_pattern])
-
-        rule["xml_path"] != nil ->
-          current_patterns = Map.get(body_rules, "ignored_xml_element_patterns", [])
-
-          new_pattern = %{
-            "path" => rule["xml_path"],
-            "reason" => rule["reason"] || "User ignored"
-          }
-
-          Map.put(body_rules, "ignored_xml_element_patterns", current_patterns ++ [new_pattern])
-
-        rule["text_line"] != nil ->
-          current_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
-
-          new_pattern = %{
-            "line" => rule["text_line"],
-            "reason" => rule["reason"] || "User ignored"
-          }
-
-          Map.put(body_rules, "ignored_text_line_patterns", current_patterns ++ [new_pattern])
-
-        rule["text_regex"] != nil ->
-          current_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
-
-          new_pattern = %{
-            "regex" => rule["text_regex"],
-            "reason" => rule["reason"] || "User ignored"
-          }
-
-          Map.put(body_rules, "ignored_text_line_patterns", current_patterns ++ [new_pattern])
-
-        rule["size_threshold"] != nil ->
-          Map.put(body_rules, "ignored_size_change_threshold", rule["size_threshold"])
-
-        true ->
-          body_rules
-      end
-
+    updated_body = apply_body_rule(body_rules, rule)
     Map.put(rules, "body", updated_body)
+  end
+
+  defp apply_body_rule(body_rules, %{"ignore_all" => true}),
+    do: Map.put(body_rules, "ignore_all", true)
+
+  defp apply_body_rule(body_rules, %{"ignore_value_changes" => true}),
+    do: Map.put(body_rules, "ignore_value_changes", true)
+
+  defp apply_body_rule(body_rules, %{"ignore_structural_changes" => true}),
+    do: Map.put(body_rules, "ignore_structural_changes", true)
+
+  defp apply_body_rule(body_rules, %{"ignore_array_length_changes" => true}),
+    do: Map.put(body_rules, "ignore_array_length_changes", true)
+
+  defp apply_body_rule(body_rules, %{"path" => path} = rule) when not is_nil(path) do
+    append_pattern(body_rules, "ignored_field_patterns", %{
+      "path" => path,
+      "reason" => rule["reason"] || "User ignored"
+    })
+  end
+
+  defp apply_body_rule(body_rules, %{"xml_path" => xml_path} = rule) when not is_nil(xml_path) do
+    append_pattern(body_rules, "ignored_xml_element_patterns", %{
+      "path" => xml_path,
+      "reason" => rule["reason"] || "User ignored"
+    })
+  end
+
+  defp apply_body_rule(body_rules, %{"text_line" => line} = rule) when not is_nil(line) do
+    append_pattern(body_rules, "ignored_text_line_patterns", %{
+      "line" => line,
+      "reason" => rule["reason"] || "User ignored"
+    })
+  end
+
+  defp apply_body_rule(body_rules, %{"text_regex" => regex} = rule) when not is_nil(regex) do
+    append_pattern(body_rules, "ignored_text_line_patterns", %{
+      "regex" => regex,
+      "reason" => rule["reason"] || "User ignored"
+    })
+  end
+
+  defp apply_body_rule(body_rules, %{"size_threshold" => threshold}) when not is_nil(threshold),
+    do: Map.put(body_rules, "ignored_size_change_threshold", threshold)
+
+  defp apply_body_rule(body_rules, _rule), do: body_rules
+
+  defp append_pattern(rules, key, pattern) do
+    current = Map.get(rules, key, [])
+    Map.put(rules, key, current ++ [pattern])
   end
 
   defp add_header_ignore_rule(rules, rule) do
@@ -1182,57 +1174,51 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
   defp remove_body_ignore_rule(rules, identifier) do
     body_rules = Map.get(rules, "body", %{})
-
-    updated_body =
-      cond do
-        identifier == "ignore_all" ->
-          Map.put(body_rules, "ignore_all", false)
-
-        identifier == "ignore_value_changes" ->
-          Map.put(body_rules, "ignore_value_changes", false)
-
-        identifier == "ignore_structural_changes" ->
-          Map.put(body_rules, "ignore_structural_changes", false)
-
-        identifier == "ignore_array_length_changes" ->
-          Map.put(body_rules, "ignore_array_length_changes", false)
-
-        identifier == "size_threshold" ->
-          Map.delete(body_rules, "ignored_size_change_threshold")
-
-        String.starts_with?(identifier, "xml:") ->
-          path = String.replace_prefix(identifier, "xml:", "")
-          current_patterns = Map.get(body_rules, "ignored_xml_element_patterns", [])
-          filtered = Enum.reject(current_patterns, fn p -> p["path"] == path end)
-          Map.put(body_rules, "ignored_xml_element_patterns", filtered)
-
-        String.starts_with?(identifier, "text_line:") ->
-          line_str = String.replace_prefix(identifier, "text_line:", "")
-
-          case Integer.parse(line_str) do
-            {line_no, ""} ->
-              current_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
-              filtered = Enum.reject(current_patterns, fn p -> p["line"] == line_no end)
-              Map.put(body_rules, "ignored_text_line_patterns", filtered)
-
-            _ ->
-              body_rules
-          end
-
-        String.starts_with?(identifier, "text_regex:") ->
-          regex = String.replace_prefix(identifier, "text_regex:", "")
-          current_patterns = Map.get(body_rules, "ignored_text_line_patterns", [])
-          filtered = Enum.reject(current_patterns, fn p -> p["regex"] == regex end)
-          Map.put(body_rules, "ignored_text_line_patterns", filtered)
-
-        true ->
-          # Remove by path
-          current_patterns = Map.get(body_rules, "ignored_field_patterns", [])
-          filtered = Enum.reject(current_patterns, fn p -> p["path"] == identifier end)
-          Map.put(body_rules, "ignored_field_patterns", filtered)
-      end
-
+    updated_body = apply_body_removal(body_rules, identifier)
     Map.put(rules, "body", updated_body)
+  end
+
+  defp apply_body_removal(body_rules, "ignore_all"),
+    do: Map.put(body_rules, "ignore_all", false)
+
+  defp apply_body_removal(body_rules, "ignore_value_changes"),
+    do: Map.put(body_rules, "ignore_value_changes", false)
+
+  defp apply_body_removal(body_rules, "ignore_structural_changes"),
+    do: Map.put(body_rules, "ignore_structural_changes", false)
+
+  defp apply_body_removal(body_rules, "ignore_array_length_changes"),
+    do: Map.put(body_rules, "ignore_array_length_changes", false)
+
+  defp apply_body_removal(body_rules, "size_threshold"),
+    do: Map.delete(body_rules, "ignored_size_change_threshold")
+
+  defp apply_body_removal(body_rules, "xml:" <> path) do
+    reject_pattern(body_rules, "ignored_xml_element_patterns", &(&1["path"] == path))
+  end
+
+  defp apply_body_removal(body_rules, "text_line:" <> line_str) do
+    case Integer.parse(line_str) do
+      {line_no, ""} ->
+        reject_pattern(body_rules, "ignored_text_line_patterns", &(&1["line"] == line_no))
+
+      _ ->
+        body_rules
+    end
+  end
+
+  defp apply_body_removal(body_rules, "text_regex:" <> regex) do
+    reject_pattern(body_rules, "ignored_text_line_patterns", &(&1["regex"] == regex))
+  end
+
+  defp apply_body_removal(body_rules, identifier) do
+    # Remove by path
+    reject_pattern(body_rules, "ignored_field_patterns", &(&1["path"] == identifier))
+  end
+
+  defp reject_pattern(rules, key, predicate) do
+    current = Map.get(rules, key, [])
+    Map.put(rules, key, Enum.reject(current, predicate))
   end
 
   defp remove_header_ignore_rule(rules, identifier) do

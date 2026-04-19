@@ -80,7 +80,17 @@ defmodule LoadTest.Http1Client do
     case connect(protocol, assigned_port, mode) do
       {:ok, conn} ->
         {results, conn} =
-          run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode, delay_ms, http_methods, payload_mode)
+          run_requests_on_conn(
+            conn,
+            protocol,
+            count,
+            worker_id,
+            assigned_port,
+            mode,
+            delay_ms,
+            http_methods,
+            payload_mode
+          )
 
         # Close connection when done
         if conn && Mint.HTTP.open?(conn), do: Mint.HTTP.close(conn)
@@ -104,90 +114,120 @@ defmodule LoadTest.Http1Client do
     end
   end
 
-  defp run_requests_on_conn(conn, protocol, count, worker_id, assigned_port, mode, delay_ms, http_methods, payload_mode) do
+  defp run_requests_on_conn(
+         conn,
+         protocol,
+         count,
+         worker_id,
+         assigned_port,
+         mode,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
+    ctx = %{
+      protocol: protocol,
+      worker_id: worker_id,
+      assigned_port: assigned_port,
+      mode: mode,
+      delay_ms: delay_ms,
+      http_methods: http_methods,
+      payload_mode: payload_mode
+    }
+
     Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
-      # Apply pacing delay before each request (except the first)
-      if delay_ms > 0 and i > 1, do: Process.sleep(delay_ms)
-
-      {method, path, body} = pick_request(i, http_methods, payload_mode)
-      start_time = System.monotonic_time(:millisecond)
-
-      case make_request(conn, path, method, body) do
-        {:ok, conn, status_code, bytes_received} ->
-          end_time = System.monotonic_time(:millisecond)
-          Tracker.increment_reused()
-
-          # Treat non-2xx HTTP status codes as errors
-          is_success = is_integer(status_code) and status_code >= 200 and status_code < 300
-
-          result =
-            if is_success do
-              %{
-                status: :success,
-                response_time: end_time - start_time,
-                status_code: status_code,
-                bytes_received: bytes_received,
-                endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
-                worker_id: worker_id,
-                request_id: i
-              }
-            else
-              %{
-                status: :error,
-                response_time: end_time - start_time,
-                error: "HTTP #{status_code}",
-                error_type: :http_error,
-                status_code: status_code,
-                bytes_received: bytes_received,
-                endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
-                worker_id: worker_id,
-                request_id: i,
-                mode: mode
-              }
-            end
-
-          {[result | results], conn}
-
-        {:error, conn, reason} ->
-          end_time = System.monotonic_time(:millisecond)
-          port_count = length(:erlang.ports())
-
-          if System.get_env("LOAD_TEST_VERBOSE") == "1" do
-            IO.puts("      ⚠ Worker #{worker_id} req #{i}: #{inspect(reason)} (#{port_count} ports open)")
-          end
-
-          result = %{
-            status: :error,
-            response_time: end_time - start_time,
-            error: inspect(reason),
-            error_type: :request_failed,
-            bytes_received: 0,
-            endpoint: "#{method} #{protocol}://localhost:#{assigned_port}#{path}",
-            worker_id: worker_id,
-            request_id: i,
-            mode: mode,
-            port_count_at_error: port_count
-          }
-
-          # Try to reconnect if connection closed
-          conn =
-            if conn && Mint.HTTP.open?(conn) do
-              conn
-            else
-              case connect(protocol, assigned_port, mode) do
-                {:ok, new_conn} ->
-                  Tracker.increment_new()
-                  new_conn
-
-                {:error, _} ->
-                  nil
-              end
-            end
-
-          {[result | results], conn}
-      end
+      run_one_request(i, conn, ctx, results)
     end)
     |> then(fn {results, conn} -> {Enum.reverse(results), conn} end)
+  end
+
+  defp run_one_request(i, conn, ctx, results) do
+    if ctx.delay_ms > 0 and i > 1, do: Process.sleep(ctx.delay_ms)
+
+    {method, path, body} = pick_request(i, ctx.http_methods, ctx.payload_mode)
+    start_time = System.monotonic_time(:millisecond)
+
+    case make_request(conn, path, method, body) do
+      {:ok, conn, status_code, bytes_received} ->
+        result = build_response_result(i, method, path, status_code, bytes_received, start_time, ctx)
+        Tracker.increment_reused()
+        {[result | results], conn}
+
+      {:error, conn, reason} ->
+        result = build_error_result(i, method, path, reason, start_time, ctx)
+        conn = ensure_conn(conn, ctx.protocol, ctx.assigned_port, ctx.mode)
+        {[result | results], conn}
+    end
+  end
+
+  defp build_response_result(i, method, path, status_code, bytes_received, start_time, ctx) do
+    end_time = System.monotonic_time(:millisecond)
+    success? = is_integer(status_code) and status_code >= 200 and status_code < 300
+    endpoint = "#{method} #{ctx.protocol}://localhost:#{ctx.assigned_port}#{path}"
+
+    if success? do
+      %{
+        status: :success,
+        response_time: end_time - start_time,
+        status_code: status_code,
+        bytes_received: bytes_received,
+        endpoint: endpoint,
+        worker_id: ctx.worker_id,
+        request_id: i
+      }
+    else
+      %{
+        status: :error,
+        response_time: end_time - start_time,
+        error: "HTTP #{status_code}",
+        error_type: :http_error,
+        status_code: status_code,
+        bytes_received: bytes_received,
+        endpoint: endpoint,
+        worker_id: ctx.worker_id,
+        request_id: i,
+        mode: ctx.mode
+      }
+    end
+  end
+
+  defp build_error_result(i, method, path, reason, start_time, ctx) do
+    end_time = System.monotonic_time(:millisecond)
+    port_count = length(:erlang.ports())
+
+    if System.get_env("LOAD_TEST_VERBOSE") == "1" do
+      IO.puts(
+        "      ⚠ Worker #{ctx.worker_id} req #{i}: #{inspect(reason)} (#{port_count} ports open)"
+      )
+    end
+
+    %{
+      status: :error,
+      response_time: end_time - start_time,
+      error: inspect(reason),
+      error_type: :request_failed,
+      bytes_received: 0,
+      endpoint: "#{method} #{ctx.protocol}://localhost:#{ctx.assigned_port}#{path}",
+      worker_id: ctx.worker_id,
+      request_id: i,
+      mode: ctx.mode,
+      port_count_at_error: port_count
+    }
+  end
+
+  defp ensure_conn(conn, protocol, assigned_port, mode) do
+    if conn && Mint.HTTP.open?(conn) do
+      conn
+    else
+      case connect(protocol, assigned_port, mode) do
+        {:ok, new_conn} ->
+          Tracker.increment_new()
+          new_conn
+
+        {:error, _} ->
+          nil
+      end
+    end
   end
 
   defp connect(:http, port, :direct) do
@@ -308,87 +348,64 @@ defmodule LoadTest.Http1Client do
   # :small = fast endpoints with small responses (~100 bytes)
   # :medium = medium payloads (~73KB request/response bodies)
   defp build_endpoint_configs(http_methods, request_index, payload_mode) do
-    configs = []
+    configs =
+      Enum.flat_map([:get, :post, :put, :patch, :delete], fn method ->
+        if method in http_methods,
+          do: configs_for_method(method, request_index, payload_mode),
+          else: []
+      end)
 
-    # GET endpoints - vary based on payload mode
-    configs = if :get in http_methods do
-      case payload_mode do
-        :small ->
-          # Small: fast endpoints with minimal responses
-          configs ++ [
-            {"GET", "/fast", nil},
-            {"GET", "/json", nil},
-            {"GET", "/health", nil}
-          ]
-        :medium ->
-          # Medium: ~73KB response bodies
-          configs ++ [
-            {"GET", "/medium", nil},
-            {"GET", "/medium", nil},
-            {"GET", "/json", nil}
-          ]
-      end
-    else
-      configs
-    end
+    if configs == [], do: [{"GET", "/fast", nil}], else: configs
+  end
 
-    # POST endpoints - vary based on payload mode
-    configs = if :post in http_methods do
-      case payload_mode do
-        :small ->
-          # Small: small request bodies
-          configs ++ [
-            {"POST", "/small", small_json_body()},
-            {"POST", "/small", small_json_body()}
-          ]
-        :medium ->
-          # Medium: ~73KB request bodies
-          configs ++ [
-            {"POST", "/medium", medium_json_body()},
-            {"POST", "/medium", medium_json_body()}
-          ]
-      end
-    else
-      configs
-    end
+  defp configs_for_method(:get, _idx, :small) do
+    [
+      {"GET", "/fast", nil},
+      {"GET", "/json", nil},
+      {"GET", "/health", nil}
+    ]
+  end
 
-    # PUT endpoints - vary based on payload mode
-    configs = if :put in http_methods do
-      case payload_mode do
-        :small ->
-          configs ++ [{"PUT", "/small/#{request_index}", update_json_body(request_index)}]
-        :medium ->
-          configs ++ [{"PUT", "/medium/#{request_index}", medium_json_body()}]
-      end
-    else
-      configs
-    end
+  defp configs_for_method(:get, _idx, :medium) do
+    [
+      {"GET", "/medium", nil},
+      {"GET", "/medium", nil},
+      {"GET", "/json", nil}
+    ]
+  end
 
-    # PATCH endpoints - vary based on payload mode
-    configs = if :patch in http_methods do
-      case payload_mode do
-        :small ->
-          configs ++ [{"PATCH", "/small/#{request_index}", patch_json_body()}]
-        :medium ->
-          configs ++ [{"PATCH", "/medium/#{request_index}", medium_json_body()}]
-      end
-    else
-      configs
-    end
+  defp configs_for_method(:post, _idx, :small) do
+    [
+      {"POST", "/small", small_json_body()},
+      {"POST", "/small", small_json_body()}
+    ]
+  end
 
-    # DELETE endpoint (always small - delete doesn't have a body)
-    configs = if :delete in http_methods do
-      configs ++ [{"DELETE", "/small/#{request_index}", nil}]
-    else
-      configs
-    end
+  defp configs_for_method(:post, _idx, :medium) do
+    [
+      {"POST", "/medium", medium_json_body()},
+      {"POST", "/medium", medium_json_body()}
+    ]
+  end
 
-    # Fallback to GET if no methods matched
-    if configs == [] do
-      [{"GET", "/fast", nil}]
-    else
-      configs
-    end
+  defp configs_for_method(:put, idx, :small) do
+    [{"PUT", "/small/#{idx}", update_json_body(idx)}]
+  end
+
+  defp configs_for_method(:put, idx, :medium) do
+    [{"PUT", "/medium/#{idx}", medium_json_body()}]
+  end
+
+  defp configs_for_method(:patch, idx, :small) do
+    [{"PATCH", "/small/#{idx}", patch_json_body()}]
+  end
+
+  defp configs_for_method(:patch, idx, :medium) do
+    [{"PATCH", "/medium/#{idx}", medium_json_body()}]
+  end
+
+  defp configs_for_method(:delete, idx, _payload_mode) do
+    [{"DELETE", "/small/#{idx}", nil}]
   end
 
   # Small JSON body for POST requests (~100 bytes)

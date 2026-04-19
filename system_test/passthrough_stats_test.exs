@@ -20,9 +20,9 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.PassthroughStats
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -110,7 +110,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
       stats = wait_for_stats(tenant.id)
 
       # Should have some stats recorded
-      if length(stats) > 0 do
+      if stats != [] do
         total_requests = Enum.reduce(stats, 0, fn s, acc -> acc + (s.request_count || 0) end)
         assert total_requests >= 3, "Expected at least 3 requests, got #{total_requests}"
       end
@@ -159,7 +159,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
           DateTime.to_unix(s.period_start) >= cutoff_unix
         end)
 
-      if length(recent_stats) > 0 do
+      if recent_stats != [] do
         total_sent = Enum.reduce(recent_stats, 0, fn s, acc -> acc + (s.bytes_sent || 0) end)
 
         total_received =
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
           ignored_hosts: []
         })
 
-      if length(stats) > 0 do
+      if stats != [] do
         # Filter stats to only include those created after our test started
         recent_stats =
           Enum.filter(stats, fn s ->
@@ -222,7 +222,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
         # Find stats with response time data from recent requests
         stats_with_times = Enum.filter(recent_stats, fn s -> s.max_response_time_ms != nil end)
 
-        if length(stats_with_times) > 0 do
+        if stats_with_times != [] do
           max_time =
             stats_with_times
             |> Enum.map(& &1.max_response_time_ms)
@@ -273,7 +273,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
       Process.sleep(1000)
       stats = wait_for_stats(tenant.id)
 
-      if length(stats) > 0 do
+      if stats != [] do
         # Combine all status codes from stats
         all_status_codes =
           stats
@@ -302,7 +302,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
       Process.sleep(1500)
       stats = wait_for_stats(tenant.id)
 
-      if length(stats) > 0 do
+      if stats != [] do
         # Stats should be associated with the host
         hosts = stats |> Enum.map(& &1.host) |> Enum.uniq() |> Enum.reject(&is_nil/1)
 
@@ -363,14 +363,14 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
       Process.sleep(1000)
       stats = wait_for_stats(tenant.id)
 
-      if length(stats) > 0 do
+      if stats != [] do
         # All stats should have period timestamps
         stats_with_periods =
           Enum.filter(stats, fn s ->
             s.period_start != nil and s.period_end != nil
           end)
 
-        assert length(stats_with_periods) > 0,
+        assert stats_with_periods != [],
                "Expected stats with period timestamps"
 
         # Period end should be after period start
@@ -414,12 +414,12 @@ defmodule ReactiveProxy.SystemTest.PassthroughStatsTest do
           DateTime.to_unix(s.period_start) >= cutoff_unix
         end)
 
-      if length(recent_stats) > 0 do
+      if recent_stats != [] do
         # Find stats with last_request_at
         stats_with_last =
           Enum.filter(recent_stats, fn s -> s.last_request_at != nil end)
 
-        if length(stats_with_last) > 0 do
+        if stats_with_last != [] do
           most_recent =
             stats_with_last
             |> Enum.max_by(fn s -> DateTime.to_unix(s.last_request_at) end)

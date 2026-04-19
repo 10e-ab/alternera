@@ -640,18 +640,16 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     cache_name = :proxy_ip_cache
 
     # Try local ETS first (for same-VM tests), then HTTP API
-    cond do
+    if :ets.whereis(cache_name) != :undefined do
       # Local ETS table exists (same VM)
-      :ets.whereis(cache_name) != :undefined ->
-        clear_local_cache(cache_name, ip_address, proxy_user_id, tenant_id)
-
+      clear_local_cache(cache_name, ip_address, proxy_user_id, tenant_id)
+    else
       # Use HTTP API to clear cache on remote server
-      true ->
-        force_refresh_ip_cache_via_api(
-          ip_address: ip_address,
-          proxy_user_id: proxy_user_id,
-          tenant_id: tenant_id
-        )
+      force_refresh_ip_cache_via_api(
+        ip_address: ip_address,
+        proxy_user_id: proxy_user_id,
+        tenant_id: tenant_id
+      )
     end
   end
 
@@ -1381,97 +1379,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     method = Keyword.get(opts, :method, :get) |> to_string() |> String.upcase()
     auth = Keyword.get(opts, :auth)
     headers = Keyword.get(opts, :headers, [])
-    # Generate unique test ID for this request
     test_id = Keyword.get(opts, :test_id, generate_test_request_id())
-    # Normalize body - convert empty strings to nil so Mint knows there's no body
-    body =
-      case Keyword.get(opts, :body) do
-        nil -> nil
-        "" -> nil
-        b -> b
-      end
-
+    body = normalize_request_body(Keyword.get(opts, :body))
     from_ip = Keyword.get(opts, :from_ip, @system_test_ip)
 
-    # Parse URL
     uri = URI.parse(url)
     host = uri.host
     port = uri.port || if(uri.scheme == "https", do: 443, else: 80)
     path = (uri.path || "/") <> if(uri.query, do: "?#{uri.query}", else: "")
 
-    # Build headers list - include test ID header for tracking
-    # Phase 2: Add test tenant ID header when configured
-    all_headers = [
-      {"host", "#{host}:#{port}"},
-      {@test_request_id_header, test_id}
-      | get_test_headers() ++ headers
-    ]
-
-    all_headers =
-      if auth do
-        [{"proxy-authorization", auth} | all_headers]
-      else
-        all_headers
-      end
-
-    # Add Content-Length header for requests with bodies
-    # BUT: Don't add it if transfer-encoding header is already present
-    # (per RFC 7230 §3.3.3, these headers are mutually exclusive)
-    all_headers =
-      if body && byte_size(body) > 0 do
-        has_transfer_encoding? =
-          Enum.any?(all_headers, fn {k, _v} ->
-            String.downcase(k) == "transfer-encoding"
-          end)
-
-        if has_transfer_encoding? do
-          all_headers
-        else
-          [{"content-length", to_string(byte_size(body))} | all_headers]
-        end
-      else
-        all_headers
-      end
-
-    # Connect through proxy with specific source IP (like load tests)
+    all_headers = build_proxy_request_headers(host, port, test_id, headers, auth, body)
     local_ip = if is_tuple(from_ip), do: from_ip, else: parse_ip(from_ip)
-
-    # Determine scheme based on URL - HTTPS requires CONNECT tunnel with TLS upgrade
     scheme = if uri.scheme == "https", do: :https, else: :http
-
-    # Proxy transport_opts are for TCP connection to proxy (local IP binding)
-    proxy_transport_opts = [ip: local_ip]
-
-    # For HTTPS, we need to skip certificate verification for test servers with self-signed certs
-    # These transport_opts are for the TLS connection to the upstream server
-    #
-    # For HTTPS CONNECT tunnels, proxy-authorization must be sent during the CONNECT
-    # phase (via :proxy_headers), not to the upstream server. Sending it to the upstream
-    # violates RFC 9113 §8.2.2 when the upstream negotiates HTTP/2.
-    {connect_opts, upstream_headers} =
-      if scheme == :https do
-        # Extract proxy-authorization for the CONNECT request
-        {proxy_auth_headers, upstream_only_headers} =
-          Enum.split_with(all_headers, fn {k, _v} ->
-            String.downcase(k) == "proxy-authorization"
-          end)
-
-        opts = [
-          mode: :passive,
-          proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: proxy_transport_opts]},
-          proxy_headers: proxy_auth_headers,
-          transport_opts: [verify: :verify_none]
-        ]
-
-        {opts, upstream_only_headers}
-      else
-        opts = [
-          mode: :passive,
-          proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: proxy_transport_opts]}
-        ]
-
-        {opts, all_headers}
-      end
+    {connect_opts, upstream_headers} = build_proxy_connect(scheme, all_headers, local_ip)
 
     case Mint.HTTP.connect(scheme, host, port, connect_opts) do
       {:ok, conn} ->
@@ -1481,6 +1401,64 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       {:error, reason} ->
         raise "Failed to connect through proxy: #{inspect(reason)}"
     end
+  end
+
+  defp normalize_request_body(nil), do: nil
+  defp normalize_request_body(""), do: nil
+  defp normalize_request_body(b), do: b
+
+  defp build_proxy_request_headers(host, port, test_id, headers, auth, body) do
+    all_headers = [
+      {"host", "#{host}:#{port}"},
+      {@test_request_id_header, test_id}
+      | get_test_headers() ++ headers
+    ]
+
+    all_headers = maybe_add_proxy_auth(all_headers, auth)
+    maybe_add_content_length(all_headers, body)
+  end
+
+  defp maybe_add_proxy_auth(headers, nil), do: headers
+  defp maybe_add_proxy_auth(headers, auth), do: [{"proxy-authorization", auth} | headers]
+
+  defp maybe_add_content_length(headers, body) when is_binary(body) and byte_size(body) > 0 do
+    # Don't add Content-Length when transfer-encoding is already present
+    # (per RFC 7230 §3.3.3, these headers are mutually exclusive).
+    if Enum.any?(headers, fn {k, _v} -> String.downcase(k) == "transfer-encoding" end) do
+      headers
+    else
+      [{"content-length", to_string(byte_size(body))} | headers]
+    end
+  end
+
+  defp maybe_add_content_length(headers, _body), do: headers
+
+  defp build_proxy_connect(:https, all_headers, local_ip) do
+    # For HTTPS CONNECT tunnels, proxy-authorization must be sent during the CONNECT
+    # phase (via :proxy_headers), not to the upstream server. Sending it to the upstream
+    # violates RFC 9113 §8.2.2 when the upstream negotiates HTTP/2.
+    {proxy_auth_headers, upstream_only_headers} =
+      Enum.split_with(all_headers, fn {k, _v} ->
+        String.downcase(k) == "proxy-authorization"
+      end)
+
+    opts = [
+      mode: :passive,
+      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]},
+      proxy_headers: proxy_auth_headers,
+      transport_opts: [verify: :verify_none]
+    ]
+
+    {opts, upstream_only_headers}
+  end
+
+  defp build_proxy_connect(:http, all_headers, local_ip) do
+    opts = [
+      mode: :passive,
+      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]}
+    ]
+
+    {opts, all_headers}
   end
 
   defp generate_test_request_id do

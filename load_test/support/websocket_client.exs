@@ -241,8 +241,7 @@ defmodule LoadTest.WebSocketClient do
     # Phase 2: Build test headers
     test_headers =
       Common.get_test_headers()
-      |> Enum.map(fn {key, value} -> "#{key}: #{value}\r\n" end)
-      |> Enum.join()
+      |> Enum.map_join(fn {key, value} -> "#{key}: #{value}\r\n" end)
 
     # Send WebSocket upgrade request with test headers
     request = """
@@ -363,7 +362,7 @@ defmodule LoadTest.WebSocketClient do
         len < 126 ->
           <<len::7>>
 
-        len < 65536 ->
+        len < 65_536 ->
           <<126::7, len::16>>
 
         true ->
@@ -567,15 +566,7 @@ defmodule LoadTest.WebSocketClient do
                 }
 
                 # Try to reconnect if connection was lost
-                conn =
-                  if conn do
-                    conn
-                  else
-                    case connect(port, mode) do
-                      {:ok, new_conn} -> new_conn
-                      {:error, _} -> nil
-                    end
-                  end
+                conn = conn || maybe_reconnect(port, mode)
 
                 {[result | acc], conn}
             end
@@ -617,6 +608,13 @@ defmodule LoadTest.WebSocketClient do
 
       {:error, reason} ->
         {:error, conn, reason, nil}
+    end
+  end
+
+  defp maybe_reconnect(port, mode) do
+    case connect(port, mode) do
+      {:ok, new_conn} -> new_conn
+      {:error, _} -> nil
     end
   end
 

@@ -636,7 +636,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
       # First list to get a valid ID
       list_resp = json_api_get("/observatory/test-runs", api_key)
 
-      if length(list_resp.body["data"]) > 0 do
+      if list_resp.body["data"] != [] do
         run_id = hd(list_resp.body["data"])["id"]
         resp = json_api_get("/observatory/test-runs/#{run_id}", api_key)
         assert resp.status == 200
@@ -656,7 +656,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
     test "get test result by id", %{api_key: api_key} do
       list_resp = json_api_get("/observatory/test-results", api_key)
 
-      if length(list_resp.body["data"]) > 0 do
+      if list_resp.body["data"] != [] do
         result_id = hd(list_resp.body["data"])["id"]
         resp = json_api_get("/observatory/test-results/#{result_id}", api_key)
         assert resp.status == 200
@@ -676,7 +676,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
     test "get performance metric by id", %{api_key: api_key} do
       list_resp = json_api_get("/observatory/performance-metrics", api_key)
 
-      if length(list_resp.body["data"]) > 0 do
+      if list_resp.body["data"] != [] do
         metric_id = hd(list_resp.body["data"])["id"]
         resp = json_api_get("/observatory/performance-metrics/#{metric_id}", api_key)
         assert resp.status == 200

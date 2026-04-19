@@ -32,8 +32,8 @@ defmodule ReactiveProxy.SystemTest.Case do
 
   use ExUnit.CaseTemplate
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.DbVerifier
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   using do
     quote do

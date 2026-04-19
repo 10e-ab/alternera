@@ -117,98 +117,91 @@ defmodule LoadTest.Common do
   """
   def analyze_results(worker_results, duration, total_requests, extra_stats \\ %{}) do
     all_results = List.flatten(worker_results)
-
     success_count = Enum.count(all_results, &(&1.status == :success))
     error_count = Enum.count(all_results, &(&1.status == :error))
     errors = Enum.filter(all_results, &(&1.status == :error))
 
-    # Only use successful response times for metrics (failed requests have 0ms times)
+    response_stats = compute_response_stats(all_results)
+    total_bytes = sum_success_bytes(all_results)
+    {requests_per_sec, mb_per_sec} = compute_throughput(success_count, total_bytes, duration)
+
+    base_stats =
+      %{
+        duration: duration,
+        success_rate: compute_success_rate(success_count, total_requests),
+        requests_per_sec: Float.round(requests_per_sec / 1, 1),
+        error_count: error_count,
+        error_breakdown: build_error_breakdown(errors, error_count),
+        bytes_transferred: total_bytes,
+        mb_per_sec: Float.round(mb_per_sec, 3)
+      }
+      |> Map.merge(response_stats)
+
+    Map.merge(base_stats, extra_stats)
+  end
+
+  defp compute_response_stats(all_results) do
     response_times =
       all_results
       |> Enum.filter(&(&1.status == :success))
       |> Enum.map(&Map.get(&1, :response_time))
       |> Enum.sort()
 
-    avg_response =
-      if length(response_times) > 0 do
-        Enum.sum(response_times) / length(response_times)
-      else
-        0
-      end
-
-    median_response = Enum.at(response_times, div(length(response_times), 2)) || 0
-    p95_response = Enum.at(response_times, round(length(response_times) * 0.95) - 1) || 0
-    min_response = List.first(response_times) || 0
-    max_response = List.last(response_times) || 0
-
-    # Sum bytes received from all successful results
-    total_bytes =
-      all_results
-      |> Enum.filter(&(&1.status == :success))
-      |> Enum.reduce(0, fn r, acc -> acc + (Map.get(r, :bytes_received) || 0) end)
-
-    # Use actual duration for req/s, but ensure minimum of 100ms to avoid division issues
-    effective_duration = max(duration, 100)
-    requests_per_sec = success_count / (effective_duration / 1000)
-    duration_sec = effective_duration / 1000
-    mb_per_sec = if duration_sec > 0, do: total_bytes / 1_048_576 / duration_sec, else: 0.0
-
-    error_breakdown =
-      if error_count > 0 do
-        errors
-        |> Enum.group_by(fn e ->
-          type = e[:error_type] || :unknown
-          msg = e[:error] || e[:reason] || "unspecified"
-          {type, msg}
-        end)
-        |> Enum.map(fn {{type, msg}, instances} ->
-          # Get sample ports/endpoints for debugging
-          sample_ports = instances |> Enum.map(&Map.get(&1, :port)) |> Enum.uniq() |> Enum.take(3)
-
-          # Collect port_count_at_error values for correlation with resource pressure
-          port_counts =
-            instances
-            |> Enum.map(&Map.get(&1, :port_count_at_error))
-            |> Enum.reject(&is_nil/1)
-
-          %{
-            type: type,
-            message: msg,
-            count: length(instances),
-            ports: sample_ports,
-            port_counts_at_error: port_counts,
-            endpoints:
-              instances |> Enum.map(&Map.get(&1, :endpoint)) |> Enum.uniq() |> Enum.take(3)
-          }
-        end)
-        |> Enum.sort_by(& &1.count, :desc)
-      else
-        []
-      end
-
-    success_rate =
-      if total_requests > 0 do
-        Float.round(success_count / total_requests * 100.0, 1)
-      else
-        0.0
-      end
-
-    base_stats = %{
-      duration: duration,
-      success_rate: success_rate,
-      requests_per_sec: Float.round(requests_per_sec / 1, 1),
-      min_response: min_response,
-      avg_response: Float.round(avg_response / 1, 1),
-      median_response: median_response,
-      p95_response: p95_response,
-      max_response: max_response,
-      error_count: error_count,
-      error_breakdown: error_breakdown,
-      bytes_transferred: total_bytes,
-      mb_per_sec: Float.round(mb_per_sec, 3)
+    %{
+      avg_response: Float.round(avg_or_zero(response_times) / 1, 1),
+      median_response: Enum.at(response_times, div(length(response_times), 2)) || 0,
+      p95_response: Enum.at(response_times, round(length(response_times) * 0.95) - 1) || 0,
+      min_response: List.first(response_times) || 0,
+      max_response: List.last(response_times) || 0
     }
+  end
 
-    Map.merge(base_stats, extra_stats)
+  defp avg_or_zero([]), do: 0
+  defp avg_or_zero(times), do: Enum.sum(times) / length(times)
+
+  defp sum_success_bytes(all_results) do
+    all_results
+    |> Enum.filter(&(&1.status == :success))
+    |> Enum.reduce(0, fn r, acc -> acc + (Map.get(r, :bytes_received) || 0) end)
+  end
+
+  defp compute_throughput(success_count, total_bytes, duration) do
+    # Use actual duration for req/s, but ensure minimum of 100ms to avoid division issues
+    duration_sec = max(duration, 100) / 1000
+    requests_per_sec = success_count / duration_sec
+    mb_per_sec = if duration_sec > 0, do: total_bytes / 1_048_576 / duration_sec, else: 0.0
+    {requests_per_sec, mb_per_sec}
+  end
+
+  defp compute_success_rate(_success, 0), do: 0.0
+
+  defp compute_success_rate(success_count, total_requests) do
+    Float.round(success_count / total_requests * 100.0, 1)
+  end
+
+  defp build_error_breakdown(_errors, 0), do: []
+
+  defp build_error_breakdown(errors, _count) do
+    errors
+    |> Enum.group_by(fn e ->
+      type = e[:error_type] || :unknown
+      msg = e[:error] || e[:reason] || "unspecified"
+      {type, msg}
+    end)
+    |> Enum.map(&format_error_group/1)
+    |> Enum.sort_by(& &1.count, :desc)
+  end
+
+  defp format_error_group({{type, msg}, instances}) do
+    %{
+      type: type,
+      message: msg,
+      count: length(instances),
+      ports: instances |> Enum.map(&Map.get(&1, :port)) |> Enum.uniq() |> Enum.take(3),
+      port_counts_at_error:
+        instances |> Enum.map(&Map.get(&1, :port_count_at_error)) |> Enum.reject(&is_nil/1),
+      endpoints: instances |> Enum.map(&Map.get(&1, :endpoint)) |> Enum.uniq() |> Enum.take(3)
+    }
   end
 
   @doc """
@@ -310,25 +303,34 @@ defmodule LoadTest.Common do
   # =============================================================================
 
   def display_header(protocol) do
-    title =
-      case protocol do
-        :http -> "HTTP PERFORMANCE COMPARISON RESULTS"
-        :https -> "HTTPS PERFORMANCE COMPARISON RESULTS"
-        :http2 -> "HTTP/2 INBOUND PERFORMANCE COMPARISON RESULTS"
-        :http1_http2 -> "HTTP/1 → HTTP/2 OUTBOUND PERFORMANCE COMPARISON RESULTS"
-        :http2_http1 -> "HTTP/2 → HTTP/1 OUTBOUND PERFORMANCE COMPARISON RESULTS"
-        :https1_https2 -> "HTTPS/1 → HTTP/2 OUTBOUND PERFORMANCE COMPARISON RESULTS"
-        :https2_https1 -> "HTTPS/2 → HTTP/1 OUTBOUND PERFORMANCE COMPARISON RESULTS"
-        :websocket -> "WEBSOCKET PERFORMANCE COMPARISON RESULTS"
-        :http_passthrough -> "HTTP PASSTHROUGH PERFORMANCE COMPARISON RESULTS"
-        :https_passthrough -> "HTTPS PASSTHROUGH PERFORMANCE COMPARISON RESULTS"
-      end
-
     IO.puts("\n")
     IO.puts(String.duplicate("=", 100))
-    IO.puts("📊 #{title}")
+    IO.puts("📊 #{display_header_title(protocol)}")
     IO.puts(String.duplicate("=", 100))
   end
+
+  defp display_header_title(:http), do: "HTTP PERFORMANCE COMPARISON RESULTS"
+  defp display_header_title(:https), do: "HTTPS PERFORMANCE COMPARISON RESULTS"
+  defp display_header_title(:http2), do: "HTTP/2 INBOUND PERFORMANCE COMPARISON RESULTS"
+  defp display_header_title(:http1_http2),
+    do: "HTTP/1 → HTTP/2 OUTBOUND PERFORMANCE COMPARISON RESULTS"
+
+  defp display_header_title(:http2_http1),
+    do: "HTTP/2 → HTTP/1 OUTBOUND PERFORMANCE COMPARISON RESULTS"
+
+  defp display_header_title(:https1_https2),
+    do: "HTTPS/1 → HTTP/2 OUTBOUND PERFORMANCE COMPARISON RESULTS"
+
+  defp display_header_title(:https2_https1),
+    do: "HTTPS/2 → HTTP/1 OUTBOUND PERFORMANCE COMPARISON RESULTS"
+
+  defp display_header_title(:websocket), do: "WEBSOCKET PERFORMANCE COMPARISON RESULTS"
+
+  defp display_header_title(:http_passthrough),
+    do: "HTTP PASSTHROUGH PERFORMANCE COMPARISON RESULTS"
+
+  defp display_header_title(:https_passthrough),
+    do: "HTTPS PASSTHROUGH PERFORMANCE COMPARISON RESULTS"
 
   def display_scenario_header(name, concurrency, total, num_ports) do
     IO.puts("\n### #{name}: #{concurrency} concurrent, #{total} requests, #{num_ports} ports")
@@ -336,36 +338,38 @@ defmodule LoadTest.Common do
   end
 
   def display_table_header(protocol) do
-    direct_label =
-      case protocol do
-        :http -> "Direct HTTP"
-        :https -> "Direct HTTPS"
-        :http2 -> "Direct HTTP/2"
-        :http1_http2 -> "Direct HTTPS/1"
-        :http2_http1 -> "Direct HTTP/2"
-        :https1_https2 -> "Direct HTTPS/1"
-        :https2_https1 -> "Direct HTTP/2"
-        :websocket -> "Direct WS"
-        :http_passthrough -> "Direct HTTP"
-        :https_passthrough -> "Direct HTTPS"
-      end
-
-    IO.puts(format_row(["Metric", direct_label, "Via Proxy", "Overhead"]))
+    IO.puts(format_row(["Metric", direct_table_label(protocol), "Via Proxy", "Overhead"]))
     IO.puts(String.duplicate("-", 80))
   end
 
+  defp direct_table_label(:http), do: "Direct HTTP"
+  defp direct_table_label(:https), do: "Direct HTTPS"
+  defp direct_table_label(:http2), do: "Direct HTTP/2"
+  defp direct_table_label(:http1_http2), do: "Direct HTTPS/1"
+  defp direct_table_label(:http2_http1), do: "Direct HTTP/2"
+  defp direct_table_label(:https1_https2), do: "Direct HTTPS/1"
+  defp direct_table_label(:https2_https1), do: "Direct HTTP/2"
+  defp direct_table_label(:websocket), do: "Direct WS"
+  defp direct_table_label(:http_passthrough), do: "Direct HTTP"
+  defp direct_table_label(:https_passthrough), do: "Direct HTTPS"
+
   def display_basic_metrics(direct, proxy) do
-    # Helper to format req/s - show "N/A" when 0% success rate
-    format_rps = fn rate, success_rate ->
-      if success_rate == 0.0, do: "N/A", else: format_number(rate)
+    print_rps_row(direct, proxy)
+    print_success_rate_row(direct, proxy)
+    print_response_time_rows(direct, proxy)
+    print_duration_row(direct, proxy)
+    print_throughput_rows(direct, proxy)
+
+    if Map.has_key?(direct, :ttfb_avg), do: display_ttfb_metrics(direct, proxy)
+
+    if direct[:integrity_verified] || (proxy && proxy[:integrity_verified]) do
+      display_integrity_metrics(direct, proxy)
     end
 
-    # Helper to format response time - show "N/A" when no successful requests
-    format_time = fn time, success_rate ->
-      if success_rate == 0.0, do: "N/A", else: "#{time}ms"
-    end
+    maybe_warn_success_rate_divergence(direct, proxy)
+  end
 
-    # Calculate overhead only if both have meaningful data
+  defp print_rps_row(direct, proxy) do
     rps_overhead =
       if direct.success_rate > 0 and proxy.success_rate > 0 do
         format_rps_overhead(direct.requests_per_sec, proxy.requests_per_sec)
@@ -376,12 +380,14 @@ defmodule LoadTest.Common do
     IO.puts(
       format_row([
         "Successful req/s",
-        format_rps.(direct.requests_per_sec, direct.success_rate),
-        format_rps.(proxy.requests_per_sec, proxy.success_rate),
+        format_rps_value(direct.requests_per_sec, direct.success_rate),
+        format_rps_value(proxy.requests_per_sec, proxy.success_rate),
         rps_overhead
       ])
     )
+  end
 
+  defp print_success_rate_row(direct, proxy) do
     IO.puts(
       format_row([
         "Success rate",
@@ -390,91 +396,54 @@ defmodule LoadTest.Common do
         "-"
       ])
     )
+  end
 
-    # Only show response time metrics if there are successful requests
+  defp print_response_time_rows(direct, proxy) do
     if proxy.min_response > 0 and direct.min_response > 0 do
-      IO.puts(
-        format_row([
-          "Min response",
-          format_time.(direct.min_response, direct.success_rate),
-          format_time.(proxy.min_response, proxy.success_rate),
-          format_overhead(direct.min_response, proxy.min_response)
-        ])
+      print_response_row(
+        "Min response",
+        direct.min_response,
+        direct.success_rate,
+        proxy.min_response,
+        proxy.success_rate,
+        format_overhead(direct.min_response, proxy.min_response)
       )
     end
 
-    if direct.median_response > 0 or proxy.median_response > 0 do
+    print_optional_response_row("Median response", direct, proxy, &Map.fetch!(&1, :median_response))
+    print_optional_response_row("Avg response", direct, proxy, &Map.fetch!(&1, :avg_response))
+    print_optional_response_row("95th percentile", direct, proxy, &Map.fetch!(&1, :p95_response))
+    print_optional_response_row("Max response", direct, proxy, &Map.fetch!(&1, :max_response))
+  end
+
+  defp print_optional_response_row(label, direct, proxy, getter) do
+    direct_val = getter.(direct)
+    proxy_val = getter.(proxy)
+
+    if direct_val > 0 or proxy_val > 0 do
       overhead =
         if direct.success_rate > 0 and proxy.success_rate > 0 do
-          format_overhead(direct.median_response, proxy.median_response)
+          format_overhead(direct_val, proxy_val)
         else
           "-"
         end
 
-      IO.puts(
-        format_row([
-          "Median response",
-          format_time.(direct.median_response, direct.success_rate),
-          format_time.(proxy.median_response, proxy.success_rate),
-          overhead
-        ])
-      )
+      print_response_row(label, direct_val, direct.success_rate, proxy_val, proxy.success_rate, overhead)
     end
+  end
 
-    if direct.avg_response > 0 or proxy.avg_response > 0 do
-      overhead =
-        if direct.success_rate > 0 and proxy.success_rate > 0 do
-          format_overhead(direct.avg_response, proxy.avg_response)
-        else
-          "-"
-        end
+  defp print_response_row(label, direct_val, direct_rate, proxy_val, proxy_rate, overhead) do
+    IO.puts(
+      format_row([
+        label,
+        format_time_value(direct_val, direct_rate),
+        format_time_value(proxy_val, proxy_rate),
+        overhead
+      ])
+    )
+  end
 
-      IO.puts(
-        format_row([
-          "Avg response",
-          format_time.(direct.avg_response, direct.success_rate),
-          format_time.(proxy.avg_response, proxy.success_rate),
-          overhead
-        ])
-      )
-    end
-
-    if direct.p95_response > 0 or proxy.p95_response > 0 do
-      overhead =
-        if direct.success_rate > 0 and proxy.success_rate > 0 do
-          format_overhead(direct.p95_response, proxy.p95_response)
-        else
-          "-"
-        end
-
-      IO.puts(
-        format_row([
-          "95th percentile",
-          format_time.(direct.p95_response, direct.success_rate),
-          format_time.(proxy.p95_response, proxy.success_rate),
-          overhead
-        ])
-      )
-    end
-
-    if direct.max_response > 0 or proxy.max_response > 0 do
-      overhead =
-        if direct.success_rate > 0 and proxy.success_rate > 0 do
-          format_overhead(direct.max_response, proxy.max_response)
-        else
-          "-"
-        end
-
-      IO.puts(
-        format_row([
-          "Max response",
-          format_time.(direct.max_response, direct.success_rate),
-          format_time.(proxy.max_response, proxy.success_rate),
-          overhead
-        ])
-      )
-    end
-
+  defp print_duration_row(direct, proxy) do
     IO.puts(
       format_row([
         "Total duration",
@@ -483,8 +452,9 @@ defmodule LoadTest.Common do
         format_duration_overhead(direct.duration, proxy.duration)
       ])
     )
+  end
 
-    # Data throughput metrics (always present, show when non-zero)
+  defp print_throughput_rows(direct, proxy) do
     direct_bytes = Map.get(direct, :bytes_transferred, 0)
     proxy_bytes = Map.get(proxy, :bytes_transferred, 0)
 
@@ -492,24 +462,12 @@ defmodule LoadTest.Common do
       direct_mbps = Map.get(direct, :mb_per_sec, 0.0)
       proxy_mbps = Map.get(proxy, :mb_per_sec, 0.0)
 
-      throughput_overhead =
-        if direct_mbps > 0 and proxy_mbps > 0 do
-          pct = (1.0 - proxy_mbps / direct_mbps) * 100.0
-          cond do
-            pct > 0 -> "#{:erlang.float_to_binary(pct, decimals: 1)}% slower"
-            pct < 0 -> "#{:erlang.float_to_binary(abs(pct), decimals: 1)}% faster"
-            true -> "same"
-          end
-        else
-          "-"
-        end
-
       IO.puts(
         format_row([
           "Data throughput",
           "#{:erlang.float_to_binary(direct_mbps, decimals: 2)} MB/s",
           "#{:erlang.float_to_binary(proxy_mbps, decimals: 2)} MB/s",
-          throughput_overhead
+          format_throughput_overhead(direct_mbps, proxy_mbps)
         ])
       )
 
@@ -522,18 +480,22 @@ defmodule LoadTest.Common do
         ])
       )
     end
+  end
 
-    # TTFB section (only for large payloads - keys present via extra_stats)
-    if Map.has_key?(direct, :ttfb_avg) do
-      display_ttfb_metrics(direct, proxy)
+  defp format_throughput_overhead(direct_mbps, proxy_mbps)
+       when direct_mbps > 0 and proxy_mbps > 0 do
+    pct = (1.0 - proxy_mbps / direct_mbps) * 100.0
+
+    cond do
+      pct > 0 -> "#{:erlang.float_to_binary(pct, decimals: 1)}% slower"
+      pct < 0 -> "#{:erlang.float_to_binary(abs(pct), decimals: 1)}% faster"
+      true -> "same"
     end
+  end
 
-    # Integrity section
-    if direct[:integrity_verified] || (proxy && proxy[:integrity_verified]) do
-      display_integrity_metrics(direct, proxy)
-    end
+  defp format_throughput_overhead(_, _), do: "-"
 
-    # Warn if success rates differ significantly - comparison may be misleading
+  defp maybe_warn_success_rate_divergence(direct, proxy) do
     rate_diff = abs(direct.success_rate - proxy.success_rate)
 
     if rate_diff > 20 do
@@ -543,19 +505,27 @@ defmodule LoadTest.Common do
         "  ⚠️  Success rates differ by #{Float.round(rate_diff, 1)}% - comparison may be misleading"
       )
 
-      cond do
-        direct.success_rate < proxy.success_rate ->
-          IO.puts("     Direct connections hitting resource limits (port exhaustion)")
-          IO.puts("     Proxy provides connection pooling advantage at high concurrency")
-
-        proxy.success_rate < direct.success_rate ->
-          IO.puts("     Proxy may be overloaded or hitting connection limits")
-
-        true ->
-          :ok
-      end
+      explain_rate_divergence(direct.success_rate, proxy.success_rate)
     end
   end
+
+  defp explain_rate_divergence(direct_rate, proxy_rate) when direct_rate < proxy_rate do
+    IO.puts("     Direct connections hitting resource limits (port exhaustion)")
+    IO.puts("     Proxy provides connection pooling advantage at high concurrency")
+  end
+
+  defp explain_rate_divergence(direct_rate, proxy_rate) when proxy_rate < direct_rate do
+    IO.puts("     Proxy may be overloaded or hitting connection limits")
+  end
+
+  defp explain_rate_divergence(_, _), do: :ok
+
+  # Show "N/A" when 0% success rate
+  defp format_rps_value(_rate, 0.0), do: "N/A"
+  defp format_rps_value(rate, _success_rate), do: format_number(rate)
+
+  defp format_time_value(_time, 0.0), do: "N/A"
+  defp format_time_value(time, _success_rate), do: "#{time}ms"
 
   def display_errors(label, results) do
     if results.error_count > 0 do
@@ -564,34 +534,37 @@ defmodule LoadTest.Common do
       if results.error_breakdown == [] do
         IO.puts("      (error details not captured)")
       else
-        Enum.each(results.error_breakdown, fn error ->
-          type = error.type || "unknown"
-          # Truncate long error messages for readability
-          msg = error.message |> to_string() |> String.slice(0, 100)
-          IO.puts("      - #{type}: #{msg} (#{error.count}x)")
-
-          # Show affected ports if available
-          ports = error[:ports] || []
-
-          if ports != [] and ports != [nil] do
-            port_str =
-              ports |> Enum.reject(&is_nil/1) |> Enum.map(&to_string/1) |> Enum.join(", ")
-
-            if port_str != "", do: IO.puts("        → affected ports: #{port_str}")
-          end
-
-          # Show BEAM port counts at error time (proves resource pressure correlation)
-          port_counts = error[:port_counts_at_error] || []
-
-          if port_counts != [] do
-            min_pc = Enum.min(port_counts)
-            max_pc = Enum.max(port_counts)
-            avg_pc = div(Enum.sum(port_counts), length(port_counts))
-            IO.puts("        → BEAM ports at error time: min=#{min_pc}, avg=#{avg_pc}, max=#{max_pc}")
-          end
-        end)
+        Enum.each(results.error_breakdown, &print_error_entry/1)
       end
     end
+  end
+
+  defp print_error_entry(error) do
+    type = error.type || "unknown"
+    # Truncate long error messages for readability
+    msg = error.message |> to_string() |> String.slice(0, 100)
+    IO.puts("      - #{type}: #{msg} (#{error.count}x)")
+
+    print_affected_ports(error[:ports] || [])
+    print_port_counts(error[:port_counts_at_error] || [])
+  end
+
+  defp print_affected_ports([]), do: :ok
+  defp print_affected_ports([nil]), do: :ok
+
+  defp print_affected_ports(ports) do
+    port_str = ports |> Enum.reject(&is_nil/1) |> Enum.map_join(", ", &to_string/1)
+
+    if port_str != "", do: IO.puts("        → affected ports: #{port_str}")
+  end
+
+  defp print_port_counts([]), do: :ok
+
+  defp print_port_counts(port_counts) do
+    min_pc = Enum.min(port_counts)
+    max_pc = Enum.max(port_counts)
+    avg_pc = div(Enum.sum(port_counts), length(port_counts))
+    IO.puts("        → BEAM ports at error time: min=#{min_pc}, avg=#{avg_pc}, max=#{max_pc}")
   end
 
   def display_no_proxy_metrics(direct) do

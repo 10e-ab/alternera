@@ -60,7 +60,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
     Req.post(url,
       json: %{
         jsonrpc: "2.0",
-        id: :rand.uniform(10000),
+        id: :rand.uniform(10_000),
         method: method,
         params: params
       },
@@ -167,7 +167,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
             if is_map(result) and Map.has_key?(result, "content") do
               content = result["content"]
 
-              if is_list(content) and length(content) > 0 do
+              if is_list(content) and content != [] do
                 first_content = List.first(content)
                 text = first_content["text"] || ""
                 # Should indicate not found or error
@@ -211,7 +211,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
             if is_map(result) and Map.has_key?(result, "content") do
               content = result["content"]
 
-              if is_list(content) and length(content) > 0 do
+              if is_list(content) and content != [] do
                 first_content = List.first(content)
                 text = first_content["text"] || ""
 

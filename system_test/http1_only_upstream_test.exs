@@ -26,8 +26,8 @@ defmodule ReactiveProxy.SystemTest.HTTP1OnlyUpstreamTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do

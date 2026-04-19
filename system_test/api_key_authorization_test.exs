@@ -29,8 +29,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_port 4000
   @base_url "http://localhost:#{@phoenix_port}"

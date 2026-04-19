@@ -126,10 +126,12 @@ defmodule LoadTest.WebSocketMockServer.Router do
 
   use Plug.Builder
 
+  alias LoadTest.WebSocketMockServer.Handler
+
   plug :call_handler
 
   defp call_handler(conn, _opts) do
-    LoadTest.WebSocketMockServer.Handler.call(conn, [])
+    Handler.call(conn, [])
   end
 end
 
@@ -140,7 +142,7 @@ defmodule LoadTest.WebSocketMockServer do
   """
 
   @default_num_ports 100
-  @default_base_port 19800
+  @default_base_port 19_800
 
   def start(opts \\ []) do
     base_port = opts[:base_port] || @default_base_port

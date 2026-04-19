@@ -26,10 +26,10 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Proxy.WebSocketSession
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.WebSocketClient
 
   setup_all do
@@ -271,7 +271,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
                   _ -> false
                 end)
 
-              assert length(text_frames) > 0
+              assert text_frames != []
               {:text, msg} = hd(text_frames)
               assert msg == "hello from test"
 
@@ -350,7 +350,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
               {:ok, messages} = wait_for_session_messages(session.id, tenant.id, 1, 5000)
 
               # Should have at least one message recorded
-              assert length(messages) >= 1,
+              assert messages != [],
                      "Expected at least 1 message, got #{length(messages)}"
 
               WebSocketClient.close(conn)

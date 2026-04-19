@@ -97,7 +97,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolAssertion do
            """
            No fallback to #{to_protocol} found after #{from_protocol}
 
-           Exchanges: #{Enum.map(exchanges, & &1.protocol_version) |> Enum.join(", ")}
+           Exchanges: #{Enum.map_join(exchanges, ", ", & &1.protocol_version)}
            """
 
     # If reason specified, check error logs or exchange metadata

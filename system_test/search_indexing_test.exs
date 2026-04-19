@@ -25,8 +25,8 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -104,7 +104,7 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
 
       # Search by method
       results = search_exchanges(tenant.id, %{method: "GET"})
-      assert length(results) > 0
+      assert results != []
 
       # Our exchange should be in results
       assert Enum.any?(results, fn ex -> ex.id == exchange.id end)
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
 
       # Search by URL pattern
       results = search_exchanges(tenant.id, %{url: "/api/users"})
-      assert length(results) > 0
+      assert results != []
 
       # Our exchange should be in results
       assert Enum.any?(results, fn ex -> ex.id == exchange.id end)
@@ -642,44 +642,40 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
 
   defp apply_filters(query, filters) do
     require Ash.Query
-
-    Enum.reduce(filters, query, fn {key, value}, q ->
-      case key do
-        :method ->
-          Ash.Query.filter(q, method == ^value)
-
-        :url ->
-          Ash.Query.filter(q, contains(url, ^value))
-
-        :status_code ->
-          Ash.Query.filter(q, status_code == ^value)
-
-        :status_code_range ->
-          case value do
-            "2xx" -> Ash.Query.filter(q, status_code >= 200 and status_code < 300)
-            "3xx" -> Ash.Query.filter(q, status_code >= 300 and status_code < 400)
-            "4xx" -> Ash.Query.filter(q, status_code >= 400 and status_code < 500)
-            "5xx" -> Ash.Query.filter(q, status_code >= 500 and status_code < 600)
-            _ -> q
-          end
-
-        :response_time_min ->
-          Ash.Query.filter(q, response_time_us >= ^value)
-
-        :response_time_max ->
-          Ash.Query.filter(q, response_time_us <= ^value)
-
-        :request_body ->
-          Ash.Query.filter(q, contains(request_text_body, ^value))
-
-        :response_body ->
-          Ash.Query.filter(q, contains(response_text_body, ^value))
-
-        _ ->
-          q
-      end
-    end)
+    Enum.reduce(filters, query, fn {key, value}, q -> apply_filter(q, key, value) end)
   end
+
+  defp apply_filter(q, :method, value), do: Ash.Query.filter(q, method == ^value)
+  defp apply_filter(q, :url, value), do: Ash.Query.filter(q, contains(url, ^value))
+  defp apply_filter(q, :status_code, value), do: Ash.Query.filter(q, status_code == ^value)
+
+  defp apply_filter(q, :status_code_range, "2xx"),
+    do: Ash.Query.filter(q, status_code >= 200 and status_code < 300)
+
+  defp apply_filter(q, :status_code_range, "3xx"),
+    do: Ash.Query.filter(q, status_code >= 300 and status_code < 400)
+
+  defp apply_filter(q, :status_code_range, "4xx"),
+    do: Ash.Query.filter(q, status_code >= 400 and status_code < 500)
+
+  defp apply_filter(q, :status_code_range, "5xx"),
+    do: Ash.Query.filter(q, status_code >= 500 and status_code < 600)
+
+  defp apply_filter(q, :status_code_range, _value), do: q
+
+  defp apply_filter(q, :response_time_min, value),
+    do: Ash.Query.filter(q, response_time_us >= ^value)
+
+  defp apply_filter(q, :response_time_max, value),
+    do: Ash.Query.filter(q, response_time_us <= ^value)
+
+  defp apply_filter(q, :request_body, value),
+    do: Ash.Query.filter(q, contains(request_text_body, ^value))
+
+  defp apply_filter(q, :response_body, value),
+    do: Ash.Query.filter(q, contains(response_text_body, ^value))
+
+  defp apply_filter(q, _key, _value), do: q
 end
 
 # Run the tests and exit with proper code

@@ -29,8 +29,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_port 8888
   @system_test_ip {127, 0, 0, 3}
@@ -103,7 +103,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       # Check that headers were forwarded (may be comma-joined or multiple)
       [{:headers, received}] = :ets.lookup(received_headers, :headers)
       # Plug may receive as list of values or comma-joined
-      assert length(received) >= 1
+      assert received != []
 
       :ets.delete(received_headers)
     end
@@ -703,7 +703,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
 
       try do
         # Very long path (10KB)
-        long_path = String.duplicate("a", 10000)
+        long_path = String.duplicate("a", 10_000)
 
         request = """
         GET http://localhost:9999/#{long_path} HTTP/1.1\r

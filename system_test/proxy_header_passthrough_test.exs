@@ -21,9 +21,9 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Testing.Test
 
   @phoenix_base_url "http://localhost:4000/api"

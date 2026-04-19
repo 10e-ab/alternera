@@ -29,9 +29,8 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
   @moduletag :system_test
   @moduletag :requires_loopback_aliases
 
-  alias ReactiveProxy.SystemTest.{SystemTestHelper, ProtocolAssertion}
   alias ReactiveProxy.Proxy.Authenticator
-
+  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   @proxy_host ~c"127.0.0.1"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @client_ip {127, 0, 0, 3}
@@ -499,11 +498,10 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
     encoded_chunks =
       chunks
       |> Enum.reject(fn chunk -> byte_size(chunk) == 0 end)
-      |> Enum.map(fn chunk ->
+      |> Enum.map_join("", fn chunk ->
         size = byte_size(chunk)
         "#{Integer.to_string(size, 16)}\r\n#{chunk}\r\n"
       end)
-      |> Enum.join("")
 
     # Terminating chunk
     encoded_chunks <> "0\r\n\r\n"
@@ -592,7 +590,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
   defp recv_exact(_socket, 0, _timeout), do: {:ok, <<>>}
 
   defp recv_exact(socket, remaining, timeout) do
-    case :gen_tcp.recv(socket, min(remaining, 65536), timeout) do
+    case :gen_tcp.recv(socket, min(remaining, 65_536), timeout) do
       {:ok, data} ->
         got = byte_size(data)
 

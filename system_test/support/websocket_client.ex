@@ -215,9 +215,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
   defp upgrade_to_websocket_forward(socket, host, port, path, timeout, extra_headers) do
     key = :crypto.strong_rand_bytes(16) |> Base.encode64()
 
-    extra_lines =
-      Enum.map(extra_headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
-      |> Enum.join("")
+    extra_lines = Enum.map_join(extra_headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
     # Forward-mode: absolute URI in the request line
     request =
@@ -286,9 +284,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     # Generate WebSocket key
     key = :crypto.strong_rand_bytes(16) |> Base.encode64()
 
-    extra_lines =
-      Enum.map(extra_headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
-      |> Enum.join("")
+    extra_lines = Enum.map_join(extra_headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
     request =
       "GET #{path} HTTP/1.1\r\n" <>
@@ -430,7 +426,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
         len < 126 ->
           <<len::7>>
 
-        len < 65536 ->
+        len < 65_536 ->
           <<126::7, len::16>>
 
         true ->

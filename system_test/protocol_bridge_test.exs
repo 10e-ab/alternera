@@ -25,8 +25,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @all_inbound [:http1, :https1, :h2c, :h2, :ws, :wss]
   @all_outbound [:http1, :https1, :h2c, :h2]

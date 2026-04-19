@@ -24,15 +24,16 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
   Requires: Proxy server running on port 8888
   """
 
+  alias Plug.Conn.Query
+  alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
+
   use ExUnit.Case,
     async: false,
-    parameterize: ReactiveProxy.SystemTest.ProtocolRequestHelper.full_protocol_matrix()
+    parameterize: ProtocolRequestHelper.full_protocol_matrix()
 
   require Logger
-
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
-  alias ReactiveProxy.Proxy.Authenticator
 
   @moduletag :system_test
   @moduletag :protocol_matrix
@@ -351,7 +352,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       TestServer.add("/query-encoded-#{ctx.protocol}",
         via: :get,
         to: fn conn ->
-          params = Plug.Conn.Query.decode(conn.query_string)
+          params = Query.decode(conn.query_string)
           Plug.Conn.send_resp(conn, 200, Jason.encode!(params))
         end
       )
@@ -372,7 +373,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       TestServer.add("/query-empty-#{ctx.protocol}",
         via: :get,
         to: fn conn ->
-          params = Plug.Conn.Query.decode(conn.query_string)
+          params = Query.decode(conn.query_string)
           Plug.Conn.send_resp(conn, 200, Jason.encode!(params))
         end
       )
@@ -389,7 +390,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
       TestServer.add("/query-array-#{ctx.protocol}",
         via: :get,
         to: fn conn ->
-          params = Plug.Conn.Query.decode(conn.query_string)
+          params = Query.decode(conn.query_string)
           Plug.Conn.send_resp(conn, 200, Jason.encode!(params))
         end
       )

@@ -26,8 +26,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host "127.0.0.1"
   @proxy_port 8888
@@ -248,7 +248,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
           transport_opts: [ip: @client_ip],
           # Mint HTTP/2 settings
           max_concurrent_streams: 50,
-          initial_window_size: 32768
+          initial_window_size: 32_768
         )
 
       assert conn.__struct__ == Mint.HTTP2

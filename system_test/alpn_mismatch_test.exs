@@ -39,9 +39,8 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.{SystemTestHelper, AlpnSimulator, ProtocolAssertion}
   alias ReactiveProxy.Proxy.Authenticator
-
+  alias ReactiveProxy.SystemTest.{AlpnSimulator, ProtocolAssertion, SystemTestHelper}
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok

@@ -279,39 +279,10 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     port = uri.port || if(uri.scheme == "https", do: 443, else: 80)
     path = build_path(uri)
     method_str = method |> to_string() |> String.upcase()
-
-    # Add host header
-    headers = [{"host", "#{host}:#{port}"} | headers]
-
-    # Add content-length for bodies
-    headers =
-      if body && byte_size(body) > 0 do
-        [{"content-length", to_string(byte_size(body))} | headers]
-      else
-        headers
-      end
-
-    # Determine scheme
     scheme = if uri.scheme == "https", do: :https, else: :http
 
-    # Build proxy options
-    proxy_opts = [transport_opts: [ip: client_ip]]
-
-    connect_opts =
-      if scheme == :https do
-        [
-          mode: :passive,
-          proxy: {:http, @proxy_host, @proxy_port, proxy_opts},
-          transport_opts: [verify: :verify_none],
-          # Force HTTP/1.1 by not advertising h2
-          protocols: [:http1]
-        ]
-      else
-        [
-          mode: :passive,
-          proxy: {:http, @proxy_host, @proxy_port, proxy_opts}
-        ]
-      end
+    headers = build_http1_headers(host, port, headers, body)
+    connect_opts = build_http1_connect_opts(scheme, client_ip)
 
     case Mint.HTTP.connect(scheme, host, port, connect_opts) do
       {:ok, conn} ->
@@ -319,16 +290,43 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
         Mint.HTTP.close(conn)
 
         case result do
-          {:ok, response} ->
-            {:ok, Map.put(response, :protocol, :http1)}
-
-          error ->
-            error
+          {:ok, response} -> {:ok, Map.put(response, :protocol, :http1)}
+          error -> error
         end
 
       {:error, reason} ->
         {:error, {:connect_failed, reason}}
     end
+  end
+
+  defp build_http1_headers(host, port, headers, body) do
+    headers = [{"host", "#{host}:#{port}"} | headers]
+
+    if body && byte_size(body) > 0 do
+      [{"content-length", to_string(byte_size(body))} | headers]
+    else
+      headers
+    end
+  end
+
+  defp build_http1_connect_opts(:https, client_ip) do
+    proxy_opts = [transport_opts: [ip: client_ip]]
+
+    [
+      mode: :passive,
+      proxy: {:http, @proxy_host, @proxy_port, proxy_opts},
+      transport_opts: [verify: :verify_none],
+      protocols: [:http1]
+    ]
+  end
+
+  defp build_http1_connect_opts(:http, client_ip) do
+    proxy_opts = [transport_opts: [ip: client_ip]]
+
+    [
+      mode: :passive,
+      proxy: {:http, @proxy_host, @proxy_port, proxy_opts}
+    ]
   end
 
   # HTTP/2 request implementation
@@ -435,44 +433,40 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
 
   # Perform request using Mint
   defp do_mint_request(conn, method, path, headers, body, timeout) do
-    # Normalize body - nil or empty string means no body
-    body =
-      case body do
-        nil -> nil
-        "" -> nil
-        b -> b
-      end
-
-    # For HTTP/2, use streaming for large bodies to handle flow control
-    # Use 4KB chunks - smaller chunks are safer for flow control
-    use_streaming = is_binary(body) && byte_size(body) > @large_body_streaming_threshold &&
-           Mint.HTTP.protocol(conn) == :http2
-
-    request_result =
-      if use_streaming do
-        # Large HTTP/2 body - use streaming with 2KB chunks.
-        # 2KB stays safely under minimum possible window sizes.
-        # Process pending WINDOW_UPDATEs from proxy before streaming
-        conn = drain_window_updates(conn)
-
-        case Mint.HTTP.request(conn, method, path, headers, :stream) do
-          {:ok, conn, ref} ->
-            send_body_streaming(conn, ref, body, 2_048)
-
-          error ->
-            error
-        end
-      else
-        # Small body, no body, or HTTP/1.1 - send inline
-        Mint.HTTP.request(conn, method, path, headers, body)
-      end
+    body = normalize_body(body)
+    request_result = issue_mint_request(conn, method, path, headers, body)
 
     case request_result do
-      {:ok, conn, ref} ->
-        collect_response(conn, ref, timeout)
+      {:ok, conn, ref} -> collect_response(conn, ref, timeout)
+      {:error, _conn, reason} -> {:error, reason}
+    end
+  end
 
-      {:error, _conn, reason} ->
-        {:error, reason}
+  defp normalize_body(nil), do: nil
+  defp normalize_body(""), do: nil
+  defp normalize_body(b), do: b
+
+  defp issue_mint_request(conn, method, path, headers, body) do
+    if streaming_required?(conn, body) do
+      stream_body_request(conn, method, path, headers, body)
+    else
+      Mint.HTTP.request(conn, method, path, headers, body)
+    end
+  end
+
+  defp streaming_required?(conn, body) do
+    is_binary(body) and byte_size(body) > @large_body_streaming_threshold and
+      Mint.HTTP.protocol(conn) == :http2
+  end
+
+  defp stream_body_request(conn, method, path, headers, body) do
+    # Large HTTP/2 body — process pending WINDOW_UPDATE frames first, then stream
+    # in 2KB chunks (stays safely under minimum possible window sizes).
+    conn = drain_window_updates(conn)
+
+    case Mint.HTTP.request(conn, method, path, headers, :stream) do
+      {:ok, conn, ref} -> send_body_streaming(conn, ref, body, 2_048)
+      error -> error
     end
   end
 

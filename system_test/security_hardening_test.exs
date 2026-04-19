@@ -87,9 +87,7 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
         ""
       end
 
-    extra_headers =
-      Enum.map(headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
-      |> Enum.join()
+    extra_headers = Enum.map_join(headers, fn {k, v} -> "#{k}: #{v}\r\n" end)
 
     request =
       request_line <>

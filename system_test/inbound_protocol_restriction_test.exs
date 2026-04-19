@@ -26,8 +26,8 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @all_inbound [:http1, :https1, :h2c, :h2, :ws, :wss]
   @proxy_host "127.0.0.1"
@@ -551,62 +551,78 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
     proxy_host_charlist = String.to_charlist(@proxy_host)
 
     with {:ok, socket} <- :gen_tcp.connect(proxy_host_charlist, @proxy_port, tcp_opts, 5000) do
-      # Send CONNECT request
-      connect_req =
-        "CONNECT #{target_host}:#{target_port} HTTP/1.1\r\n" <>
-          "Host: #{target_host}:#{target_port}\r\n\r\n"
+      do_tls_http1_via_connect(socket, target_host, target_port, path)
+    end
+  end
 
-      :ok = :gen_tcp.send(socket, connect_req)
+  defp do_tls_http1_via_connect(socket, target_host, target_port, path) do
+    case send_connect_and_read_status(socket, target_host, target_port) do
+      {:ok, 200} ->
+        upgrade_and_request_tls(socket, target_host, target_port, path)
 
-      case :gen_tcp.recv(socket, 0, 5000) do
-        {:ok, connect_resp} ->
-          {status, _, _} = parse_http_response(connect_resp)
+      {:ok, status} ->
+        :gen_tcp.close(socket)
+        {:error, {:connect_failed, status}}
 
-          if status == 200 do
-            # Upgrade to TLS — request only http/1.1 via ALPN
-            ssl_opts = [
-              verify: :verify_none,
-              alpn_advertised_protocols: ["http/1.1"],
-              active: false
-            ]
+      {:error, reason} ->
+        :gen_tcp.close(socket)
+        {:error, reason}
+    end
+  end
 
-            case :ssl.connect(socket, ssl_opts, 5000) do
-              {:ok, ssl_socket} ->
-                # Send HTTP/1.1 request over TLS
-                request =
-                  "GET #{path} HTTP/1.1\r\n" <>
-                    "Host: #{target_host}:#{target_port}\r\n" <>
-                    "Connection: close\r\n\r\n"
+  defp send_connect_and_read_status(socket, target_host, target_port) do
+    connect_req =
+      "CONNECT #{target_host}:#{target_port} HTTP/1.1\r\n" <>
+        "Host: #{target_host}:#{target_port}\r\n\r\n"
 
-                :ssl.send(ssl_socket, request)
+    :ok = :gen_tcp.send(socket, connect_req)
 
-                case :ssl.recv(ssl_socket, 0, 5000) do
-                  {:ok, data} ->
-                    {resp_status, _, body} = parse_http_response(data)
-                    :ssl.close(ssl_socket)
-                    {:ok, resp_status, body}
+    case :gen_tcp.recv(socket, 0, 5000) do
+      {:ok, connect_resp} ->
+        {status, _, _} = parse_http_response(connect_resp)
+        {:ok, status}
 
-                  {:error, :closed} ->
-                    {:ok, 403, "connection closed"}
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
 
-                  {:error, reason} ->
-                    :ssl.close(ssl_socket)
-                    {:error, reason}
-                end
+  defp upgrade_and_request_tls(socket, target_host, target_port, path) do
+    ssl_opts = [
+      verify: :verify_none,
+      alpn_advertised_protocols: ["http/1.1"],
+      active: false
+    ]
 
-              {:error, reason} ->
-                :gen_tcp.close(socket)
-                {:error, {:tls_handshake_failed, reason}}
-            end
-          else
-            :gen_tcp.close(socket)
-            {:error, {:connect_failed, status}}
-          end
+    case :ssl.connect(socket, ssl_opts, 5000) do
+      {:ok, ssl_socket} ->
+        request =
+          "GET #{path} HTTP/1.1\r\n" <>
+            "Host: #{target_host}:#{target_port}\r\n" <>
+            "Connection: close\r\n\r\n"
 
-        {:error, reason} ->
-          :gen_tcp.close(socket)
-          {:error, reason}
-      end
+        :ssl.send(ssl_socket, request)
+        recv_tls_response(ssl_socket)
+
+      {:error, reason} ->
+        :gen_tcp.close(socket)
+        {:error, {:tls_handshake_failed, reason}}
+    end
+  end
+
+  defp recv_tls_response(ssl_socket) do
+    case :ssl.recv(ssl_socket, 0, 5000) do
+      {:ok, data} ->
+        {resp_status, _, body} = parse_http_response(data)
+        :ssl.close(ssl_socket)
+        {:ok, resp_status, body}
+
+      {:error, :closed} ->
+        {:ok, 403, "connection closed"}
+
+      {:error, reason} ->
+        :ssl.close(ssl_socket)
+        {:error, reason}
     end
   end
 
@@ -617,67 +633,66 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
     proxy_host_charlist = String.to_charlist(@proxy_host)
 
     with {:ok, socket} <- :gen_tcp.connect(proxy_host_charlist, @proxy_port, tcp_opts, 5000) do
-      # Send CONNECT request
-      connect_req =
-        "CONNECT #{target_host}:#{target_port} HTTP/1.1\r\n" <>
-          "Host: #{target_host}:#{target_port}\r\n\r\n"
+      do_tls_ws_via_connect(socket, target_host, target_port, path)
+    end
+  end
 
-      :ok = :gen_tcp.send(socket, connect_req)
+  defp do_tls_ws_via_connect(socket, target_host, target_port, path) do
+    case send_connect_and_read_status(socket, target_host, target_port) do
+      {:ok, 200} ->
+        upgrade_and_ws_request(socket, target_host, target_port, path)
 
-      case :gen_tcp.recv(socket, 0, 5000) do
-        {:ok, connect_resp} ->
-          {status, _, _} = parse_http_response(connect_resp)
+      {:ok, status} ->
+        :gen_tcp.close(socket)
+        {:error, {:connect_failed, status}}
 
-          if status == 200 do
-            # Upgrade to TLS — proxy does MITM, accept any cert
-            ssl_opts = [
-              verify: :verify_none,
-              alpn_advertised_protocols: ["http/1.1"],
-              active: false
-            ]
+      {:error, reason} ->
+        :gen_tcp.close(socket)
+        {:error, reason}
+    end
+  end
 
-            case :ssl.connect(socket, ssl_opts, 5000) do
-              {:ok, ssl_socket} ->
-                # Send WebSocket upgrade over TLS
-                key = :crypto.strong_rand_bytes(16) |> Base.encode64()
+  defp upgrade_and_ws_request(socket, target_host, target_port, path) do
+    ssl_opts = [
+      verify: :verify_none,
+      alpn_advertised_protocols: ["http/1.1"],
+      active: false
+    ]
 
-                request =
-                  "GET #{path} HTTP/1.1\r\n" <>
-                    "Host: #{target_host}:#{target_port}\r\n" <>
-                    "Upgrade: websocket\r\n" <>
-                    "Connection: Upgrade\r\n" <>
-                    "Sec-WebSocket-Key: #{key}\r\n" <>
-                    "Sec-WebSocket-Version: 13\r\n\r\n"
+    case :ssl.connect(socket, ssl_opts, 5000) do
+      {:ok, ssl_socket} ->
+        key = :crypto.strong_rand_bytes(16) |> Base.encode64()
 
-                :ssl.send(ssl_socket, request)
+        request =
+          "GET #{path} HTTP/1.1\r\n" <>
+            "Host: #{target_host}:#{target_port}\r\n" <>
+            "Upgrade: websocket\r\n" <>
+            "Connection: Upgrade\r\n" <>
+            "Sec-WebSocket-Key: #{key}\r\n" <>
+            "Sec-WebSocket-Version: 13\r\n\r\n"
 
-                case :ssl.recv(ssl_socket, 0, 5000) do
-                  {:ok, data} ->
-                    {resp_status, headers, body} = parse_http_response(data)
-                    :ssl.close(ssl_socket)
-                    {:ok, resp_status, headers, body}
+        :ssl.send(ssl_socket, request)
+        recv_ws_response(ssl_socket)
 
-                  {:error, :closed} ->
-                    {:ok, 403, [], "connection closed"}
+      {:error, reason} ->
+        :gen_tcp.close(socket)
+        {:error, {:tls_handshake_failed, reason}}
+    end
+  end
 
-                  {:error, reason} ->
-                    :ssl.close(ssl_socket)
-                    {:error, reason}
-                end
+  defp recv_ws_response(ssl_socket) do
+    case :ssl.recv(ssl_socket, 0, 5000) do
+      {:ok, data} ->
+        {resp_status, headers, body} = parse_http_response(data)
+        :ssl.close(ssl_socket)
+        {:ok, resp_status, headers, body}
 
-              {:error, reason} ->
-                :gen_tcp.close(socket)
-                {:error, {:tls_handshake_failed, reason}}
-            end
-          else
-            :gen_tcp.close(socket)
-            {:error, {:connect_failed, status}}
-          end
+      {:error, :closed} ->
+        {:ok, 403, [], "connection closed"}
 
-        {:error, reason} ->
-          :gen_tcp.close(socket)
-          {:error, reason}
-      end
+      {:error, reason} ->
+        :ssl.close(ssl_socket)
+        {:error, reason}
     end
   end
 

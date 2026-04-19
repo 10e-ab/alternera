@@ -30,8 +30,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
   @moduletag :system_test
   @moduletag :requires_loopback_aliases
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Verify services

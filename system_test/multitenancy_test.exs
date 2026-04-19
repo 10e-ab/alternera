@@ -33,8 +33,8 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   @moduletag :system_test
   @moduletag :requires_loopback_aliases
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.{Authenticator, HttpExchange}
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:4000/api"
 

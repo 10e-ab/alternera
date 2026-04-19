@@ -493,94 +493,15 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp build_section_update_params("testing", params) do
-    organize_by =
-      (params["default_test_organize_by"] || "")
-      |> String.split(",", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
+    organize_by = parse_csv_list(params["default_test_organize_by"])
 
-    ignored_headers =
-      (params["ignored_diff_headers"] || "")
-      |> String.split("\n", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(fn name ->
-        %{
-          "name" => name,
-          "change_types" => ["added", "removed", "changed"],
-          "reason" => "Tenant-level ignore"
-        }
-      end)
-
-    ignored_header_patterns =
-      (params["ignored_diff_header_patterns"] || "")
-      |> String.split("\n", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(fn pattern ->
-        %{"pattern" => pattern, "reason" => "Tenant-level ignore"}
-      end)
-
-    ignored_body_fields =
-      (params["ignored_diff_body_fields"] || "")
-      |> String.split("\n", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(fn path ->
-        %{"path" => path, "reason" => "Tenant-level ignore"}
-      end)
-
-    ignored_xml_elements =
-      (params["ignored_diff_xml_elements"] || "")
-      |> String.split("\n", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(fn path ->
-        %{"path" => path, "reason" => "Tenant-level ignore"}
-      end)
-
-    ignored_text_lines =
-      (params["ignored_diff_text_lines"] || "")
-      |> String.split("\n", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.map(&parse_text_line_pattern/1)
-      |> Enum.reject(&is_nil/1)
-
-    # Build the ignored_diff_patterns map from all fields
-    headers_map =
-      %{}
-      |> then(fn m ->
-        if ignored_headers != [], do: Map.put(m, "ignored", ignored_headers), else: m
-      end)
-      |> then(fn m ->
-        if ignored_header_patterns != [],
-          do: Map.put(m, "ignored_patterns", ignored_header_patterns),
-          else: m
-      end)
-
-    body_map =
-      %{}
-      |> then(fn m ->
-        if ignored_body_fields != [],
-          do: Map.put(m, "ignored_field_patterns", ignored_body_fields),
-          else: m
-      end)
-      |> then(fn m ->
-        if ignored_xml_elements != [],
-          do: Map.put(m, "ignored_xml_element_patterns", ignored_xml_elements),
-          else: m
-      end)
-      |> then(fn m ->
-        if ignored_text_lines != [],
-          do: Map.put(m, "ignored_text_line_patterns", ignored_text_lines),
-          else: m
-      end)
+    headers_map = build_testing_headers_map(params)
+    body_map = build_testing_body_map(params)
 
     ignored_diff_patterns =
       %{}
-      |> then(fn m -> if headers_map != %{}, do: Map.put(m, "headers", headers_map), else: m end)
-      |> then(fn m -> if body_map != %{}, do: Map.put(m, "body", body_map), else: m end)
+      |> put_if_not_empty("headers", headers_map)
+      |> put_if_not_empty("body", body_map)
 
     %{
       default_test_organize_by: organize_by,
@@ -592,6 +513,74 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp build_section_update_params(_section, _params), do: %{}
+
+  defp build_testing_headers_map(params) do
+    ignored_headers =
+      params["ignored_diff_headers"]
+      |> parse_lines()
+      |> Enum.map(fn name ->
+        %{
+          "name" => name,
+          "change_types" => ["added", "removed", "changed"],
+          "reason" => "Tenant-level ignore"
+        }
+      end)
+
+    ignored_header_patterns =
+      params["ignored_diff_header_patterns"]
+      |> parse_lines()
+      |> Enum.map(fn pattern ->
+        %{"pattern" => pattern, "reason" => "Tenant-level ignore"}
+      end)
+
+    %{}
+    |> put_if_not_empty("ignored", ignored_headers)
+    |> put_if_not_empty("ignored_patterns", ignored_header_patterns)
+  end
+
+  defp build_testing_body_map(params) do
+    ignored_body_fields =
+      params["ignored_diff_body_fields"]
+      |> parse_lines()
+      |> Enum.map(fn path -> %{"path" => path, "reason" => "Tenant-level ignore"} end)
+
+    ignored_xml_elements =
+      params["ignored_diff_xml_elements"]
+      |> parse_lines()
+      |> Enum.map(fn path -> %{"path" => path, "reason" => "Tenant-level ignore"} end)
+
+    ignored_text_lines =
+      params["ignored_diff_text_lines"]
+      |> parse_lines()
+      |> Enum.map(&parse_text_line_pattern/1)
+      |> Enum.reject(&is_nil/1)
+
+    %{}
+    |> put_if_not_empty("ignored_field_patterns", ignored_body_fields)
+    |> put_if_not_empty("ignored_xml_element_patterns", ignored_xml_elements)
+    |> put_if_not_empty("ignored_text_line_patterns", ignored_text_lines)
+  end
+
+  defp parse_csv_list(nil), do: []
+
+  defp parse_csv_list(str) do
+    str
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp parse_lines(nil), do: []
+
+  defp parse_lines(str) do
+    str
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp put_if_not_empty(map, _key, value) when value in [[], %{}], do: map
+  defp put_if_not_empty(map, key, value), do: Map.put(map, key, value)
 
   defp handle_successful_section_update(
          socket,

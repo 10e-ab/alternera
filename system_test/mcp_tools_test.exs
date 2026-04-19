@@ -79,7 +79,7 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
 
     # MCP tool results have content array
     content = result["content"]
-    assert is_list(content) and length(content) > 0, "Expected non-empty content array"
+    assert is_list(content) and content != [], "Expected non-empty content array"
 
     # Parse the text content (JSON string in first content item)
     text = hd(content)["text"]
@@ -98,7 +98,7 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
     if is_map(result) do
       content = result["content"]
 
-      if is_list(content) and length(content) > 0 do
+      if is_list(content) and content != [] do
         text = hd(content)["text"]
         # Check if isError flag is set
         is_error = result["isError"] == true

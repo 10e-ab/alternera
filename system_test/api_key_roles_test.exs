@@ -132,8 +132,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
 
   defp extract_content_text(content_list) when is_list(content_list) do
     content_list
-    |> Enum.map(fn item -> Map.get(item, "text", "") end)
-    |> Enum.join(" ")
+    |> Enum.map_join(" ", fn item -> Map.get(item, "text", "") end)
     |> String.downcase()
   end
 

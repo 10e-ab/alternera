@@ -45,10 +45,10 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
   require Logger
   require Ash.Query
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
-  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SystemTest.ProtocolRequestHelper
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
   @moduletag :protocol_features
@@ -708,66 +708,35 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
     Settings.refresh()
   end
 
+  @rule_name_fragments ~w(http1 h2c -rule- exact-path prefix- regex- method- header-
+                          add-headers remove-header modify-header response-header)
+  @test_name_fragments ~w(http1 h2c mock spy test-)
+
   defp cleanup_test_artifacts(tenant_id) do
-    # Clean up any rules created during tests using individual deletes
-    # (bulk_destroy doesn't work well in system test context)
-    rules =
-      ReactiveProxy.RoutingRules.RoutingRule
-      |> Ash.Query.filter(tenant_id: tenant_id)
-      |> Ash.read!(authorize?: false, tenant: tenant_id)
-      |> Enum.filter(fn rule ->
-        name = rule.name || ""
-        String.contains?(name, "http1") or
-          String.contains?(name, "h2c") or
-          String.contains?(name, "-rule-") or
-          String.contains?(name, "exact-path") or
-          String.contains?(name, "prefix-") or
-          String.contains?(name, "regex-") or
-          String.contains?(name, "method-") or
-          String.contains?(name, "header-") or
-          String.contains?(name, "add-headers") or
-          String.contains?(name, "remove-header") or
-          String.contains?(name, "modify-header") or
-          String.contains?(name, "response-header")
-      end)
+    rules = filter_artifacts_by_name(ReactiveProxy.RoutingRules.RoutingRule, tenant_id, @rule_name_fragments)
+    Enum.each(rules, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
 
-    for rule <- rules do
-      Ash.destroy!(rule, authorize?: false, tenant: tenant_id)
-    end
+    tests = filter_artifacts_by_name(ReactiveProxy.Testing.Test, tenant_id, @test_name_fragments)
+    Enum.each(tests, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
 
-    # Clean up any tests (mocks/spies)
-    tests =
-      ReactiveProxy.Testing.Test
-      |> Ash.Query.filter(tenant_id: tenant_id)
-      |> Ash.read!(authorize?: false, tenant: tenant_id)
-      |> Enum.filter(fn test ->
-        name = test.name || ""
-        String.contains?(name, "http1") or
-          String.contains?(name, "h2c") or
-          String.contains?(name, "mock") or
-          String.contains?(name, "spy") or
-          String.contains?(name, "test-")
-      end)
+    if rules != [], do: SystemTestHelper.invalidate_routing_rules_cache(tenant_id)
+    if tests != [], do: SystemTestHelper.invalidate_tests_cache(tenant_id)
 
-    for test <- tests do
-      Ash.destroy!(test, authorize?: false, tenant: tenant_id)
-    end
-
-    # Explicitly invalidate caches on the proxy server since we're in a separate process
-    if rules != [] do
-      SystemTestHelper.invalidate_routing_rules_cache(tenant_id)
-    end
-
-    if tests != [] do
-      SystemTestHelper.invalidate_tests_cache(tenant_id)
-    end
-
-    # Give time for cache invalidation to propagate
     Process.sleep(100)
   rescue
     e ->
       Logger.warning("Cleanup failed: #{inspect(e)}")
       :ok
+  end
+
+  defp filter_artifacts_by_name(resource, tenant_id, fragments) do
+    resource
+    |> Ash.Query.filter(tenant_id: tenant_id)
+    |> Ash.read!(authorize?: false, tenant: tenant_id)
+    |> Enum.filter(fn artifact ->
+      name = artifact.name || ""
+      Enum.any?(fragments, &String.contains?(name, &1))
+    end)
   end
 end
 

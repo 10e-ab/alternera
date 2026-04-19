@@ -158,124 +158,115 @@ defmodule LoadTest.Http2Client do
   # Run multiple requests on an existing connection using HTTP/2 multiplexing
   # Returns {results, updated_conn} for connection reuse
   defp run_multiplexed_on_connection(conn, requests, worker_id, port, mode, delay_ms, scheme) do
-    # Check if connection is still open, reconnect if needed
-    conn =
-      if conn != nil and Mint.HTTP.open?(conn) do
-        conn
-      else
-        # Connection was closed (server-side or error), try to reconnect
-        case connect(mode, port, scheme) do
-          {:ok, new_conn} ->
-            Tracker.increment_connections()
-            new_conn
-
-          {:error, _reason} ->
-            nil
-        end
-      end
+    conn = ensure_h2_connection(conn, mode, port, scheme)
 
     if conn == nil do
-      # Return errors for all requests
-      results =
-        Enum.map(requests, fn {_port, method, path, _body, i} ->
-          %{
-            status: :error,
-            response_time: 0,
-            error: "connection_lost",
-            error_type: :mint_error,
-            bytes_received: 0,
-            port: port,
-            path: "#{method} #{path}",
-            worker_id: worker_id,
-            request_id: i,
-            mode: mode
-          }
-        end)
-
-      {results, nil}
+      {connection_lost_results(requests, port, worker_id, mode), nil}
     else
-      # Send requests, deferring any that exceed max_concurrent_streams.
-      # Deferred requests are sent inside stream_and_collect as stream slots free up.
-      {conn, pending_requests, send_errors, deferred_requests} =
-        Enum.with_index(requests)
-        |> Enum.reduce({conn, [], [], []}, fn {{req_port, method, path, body, i}, idx},
-                                               {conn, pending, errors, deferred} ->
-          # Apply pacing delay between requests (except the first)
-          if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
-
-          # Build headers - always include Host header with target port
-          # For h2c mode, use the stored target port; for HTTPS/connect modes,
-          # use the assigned port so the proxy routes to the correct backend
-          h2c_target_port = Process.get(:h2c_target_port)
-          target_port = h2c_target_port || req_port
-
-          # Phase 2: Start with test headers for remote testing
-          base_headers = Common.get_test_headers()
-
-          base_headers =
-            if target_port do
-              [{"host", "localhost:#{target_port}"} | base_headers]
-            else
-              base_headers
-            end
-
-          headers =
-            if body do
-              [{"content-type", "application/json"} | base_headers]
-            else
-              base_headers
-            end
-
-          # Start request - for large bodies, just send headers and track body for later
-          req_start = System.monotonic_time(:millisecond)
-
-          case start_request(conn, method, path, headers, body) do
-            {:ok, conn, ref, pending_body} ->
-              Tracker.increment_requests()
-              # pending_body is nil for small bodies (already sent), or {body, 0} for large bodies
-              {conn, [{ref, "#{method} #{path}", i, req_start, pending_body} | pending],
-               errors, deferred}
-
-            {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
-              # Defer for later - will be sent as stream slots free up
-              {conn, pending, errors,
-               [{method, path, headers, body, i} | deferred]}
-
-            {:error, conn, reason} ->
-              # Non-retriable error
-              error_result = %{
-                status: :error,
-                response_time: 0,
-                error: inspect(reason),
-                error_type: :send_failed,
-                bytes_received: 0,
-                port: port,
-                path: "#{method} #{path}",
-                worker_id: worker_id,
-                request_id: i,
-                mode: mode
-              }
-
-              {conn, pending, [error_result | errors], deferred}
-          end
-        end)
-
-      # Stream large bodies, send deferred requests, and collect responses.
-      # Deferred requests are sent as stream slots free up (from completed responses
-      # or SETTINGS updates increasing max_concurrent_streams).
-      {conn, results} =
-        stream_and_collect(
-          conn,
-          pending_requests,
-          Enum.reverse(deferred_requests),
-          worker_id,
-          port,
-          mode
-        )
-
-      # Include send errors in results
-      {results ++ send_errors, conn}
+      send_and_collect_requests(conn, requests, worker_id, port, mode, delay_ms)
     end
+  end
+
+  defp ensure_h2_connection(conn, mode, port, scheme) do
+    if conn != nil and Mint.HTTP.open?(conn) do
+      conn
+    else
+      case connect(mode, port, scheme) do
+        {:ok, new_conn} ->
+          Tracker.increment_connections()
+          new_conn
+
+        {:error, _reason} ->
+          nil
+      end
+    end
+  end
+
+  defp connection_lost_results(requests, port, worker_id, mode) do
+    Enum.map(requests, fn {_port, method, path, _body, i} ->
+      %{
+        status: :error,
+        response_time: 0,
+        error: "connection_lost",
+        error_type: :mint_error,
+        bytes_received: 0,
+        port: port,
+        path: "#{method} #{path}",
+        worker_id: worker_id,
+        request_id: i,
+        mode: mode
+      }
+    end)
+  end
+
+  defp send_and_collect_requests(conn, requests, worker_id, port, mode, delay_ms) do
+    {conn, pending_requests, send_errors, deferred_requests} =
+      Enum.with_index(requests)
+      |> Enum.reduce({conn, [], [], []}, fn {req, idx}, acc ->
+        send_one_request(req, idx, acc, worker_id, port, mode, delay_ms)
+      end)
+
+    {conn, results} =
+      stream_and_collect(
+        conn,
+        pending_requests,
+        Enum.reverse(deferred_requests),
+        worker_id,
+        port,
+        mode
+      )
+
+    {results ++ send_errors, conn}
+  end
+
+  defp send_one_request({req_port, method, path, body, i}, idx, {conn, pending, errors, deferred}, worker_id, port, mode, delay_ms) do
+    if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
+    headers = build_h2_request_headers(req_port, body)
+    req_start = System.monotonic_time(:millisecond)
+
+    case start_request(conn, method, path, headers, body) do
+      {:ok, conn, ref, pending_body} ->
+        Tracker.increment_requests()
+        {conn, [{ref, "#{method} #{path}", i, req_start, pending_body} | pending], errors, deferred}
+
+      {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
+        {conn, pending, errors, [{method, path, headers, body, i} | deferred]}
+
+      {:error, conn, reason} ->
+        error_result =
+          send_error_result(reason, method, path, port, worker_id, i, mode)
+
+        {conn, pending, [error_result | errors], deferred}
+    end
+  end
+
+  defp build_h2_request_headers(req_port, body) do
+    h2c_target_port = Process.get(:h2c_target_port)
+    target_port = h2c_target_port || req_port
+
+    base_headers = Common.get_test_headers()
+
+    base_headers =
+      if target_port,
+        do: [{"host", "localhost:#{target_port}"} | base_headers],
+        else: base_headers
+
+    if body, do: [{"content-type", "application/json"} | base_headers], else: base_headers
+  end
+
+  defp send_error_result(reason, method, path, port, worker_id, i, mode) do
+    %{
+      status: :error,
+      response_time: 0,
+      error: inspect(reason),
+      error_type: :send_failed,
+      bytes_received: 0,
+      port: port,
+      path: "#{method} #{path}",
+      worker_id: worker_id,
+      request_id: i,
+      mode: mode
+    }
   end
 
   # Unified loop that streams pending bodies, sends deferred requests, and collects responses.
@@ -283,174 +274,184 @@ defmodule LoadTest.Http2Client do
   # deferred_requests: requests that couldn't be sent due to max_concurrent_streams limit.
   #   They'll be sent as stream slots free up (from completed responses or SETTINGS updates).
   defp stream_and_collect(conn, pending_requests, deferred_requests, worker_id, port, mode) do
-    # Build tracking state
-    # pending_bodies: %{ref => {body, offset}} for bodies still being sent
-    # pending_responses: %{ref => info} for responses not yet complete
-    pending_bodies =
-      pending_requests
-      |> Enum.filter(fn {_ref, _path, _i, _start, pending} -> pending != nil end)
-      |> Map.new(fn {ref, _path, _i, _start, {body, offset}} -> {ref, {body, offset}} end)
-
-    pending_responses =
-      Map.new(pending_requests, fn {ref, path, i, start, _pending} ->
-        {ref, %{path: path, request_id: i, start_time: start, end_time: nil, status: nil, done: false, bytes_received: 0, stream_error: nil}}
-      end)
-
+    pending_bodies = build_pending_bodies(pending_requests)
+    pending_responses = build_pending_responses(pending_requests)
     deadline = System.monotonic_time(:millisecond) + 60_000
 
     {final_conn, _final_bodies, final_responses, _remaining_deferred} =
-      stream_and_collect_loop(
-        conn,
-        pending_bodies,
-        pending_responses,
-        deferred_requests,
-        deadline
-      )
+      stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred_requests, deadline)
 
-    # Convert to results
     results =
       Enum.map(final_responses, fn {_ref, info} ->
-        end_time = info.end_time || System.monotonic_time(:millisecond)
-
-        cond do
-          info.done and info.stream_error != nil ->
-            # Stream was reset by server (e.g. RST_STREAM REFUSED_STREAM from budget exhaustion)
-            # This is a fast rejection, not a slow timeout.
-            Tracker.increment_errors()
-            %{
-              status: :error,
-              response_time: end_time - info.start_time,
-              error: inspect(info.stream_error),
-              error_type: :stream_refused,
-              bytes_received: 0,
-              port: port,
-              path: info.path,
-              worker_id: worker_id,
-              request_id: info.request_id,
-              mode: mode
-            }
-
-          info.done ->
-            Tracker.increment_requests()
-            Tracker.add_request_time((end_time - info.start_time) * 1_000_000)
-
-            status_code = info.status
-            is_success = is_integer(status_code) and status_code >= 200 and status_code < 300
-
-            if is_success do
-              %{
-                status: :success,
-                response_time: end_time - info.start_time,
-                status_code: status_code,
-                bytes_received: info.bytes_received,
-                port: port,
-                path: info.path,
-                worker_id: worker_id,
-                request_id: info.request_id
-              }
-            else
-              %{
-                status: :error,
-                response_time: end_time - info.start_time,
-                error: if(is_integer(status_code), do: "HTTP #{status_code}", else: "no_status_received"),
-                error_type: if(is_integer(status_code), do: :http_error, else: :no_status),
-                status_code: status_code,
-                bytes_received: info.bytes_received,
-                port: port,
-                path: info.path,
-                worker_id: worker_id,
-                request_id: info.request_id,
-                mode: mode
-              }
-            end
-
-          true ->
-            # Deadline exceeded without any response or reset — true upstream timeout
-            %{
-              status: :error,
-              response_time: end_time - info.start_time,
-              error: "timeout",
-              error_type: :mint_error,
-              bytes_received: 0,
-              port: port,
-              path: info.path,
-              worker_id: worker_id,
-              request_id: info.request_id,
-              mode: mode
-            }
-        end
+        response_to_result(info, port, worker_id, mode)
       end)
 
     {final_conn, results}
   end
 
+  defp build_pending_bodies(pending_requests) do
+    pending_requests
+    |> Enum.filter(fn {_ref, _path, _i, _start, pending} -> pending != nil end)
+    |> Map.new(fn {ref, _path, _i, _start, {body, offset}} -> {ref, {body, offset}} end)
+  end
+
+  defp build_pending_responses(pending_requests) do
+    Map.new(pending_requests, fn {ref, path, i, start, _pending} ->
+      {ref,
+       %{
+         path: path,
+         request_id: i,
+         start_time: start,
+         end_time: nil,
+         status: nil,
+         done: false,
+         bytes_received: 0,
+         stream_error: nil
+       }}
+    end)
+  end
+
+  defp response_to_result(%{done: true, stream_error: err} = info, port, worker_id, mode)
+       when not is_nil(err) do
+    Tracker.increment_errors()
+    end_time = info.end_time || System.monotonic_time(:millisecond)
+
+    %{
+      status: :error,
+      response_time: end_time - info.start_time,
+      error: inspect(err),
+      error_type: :stream_refused,
+      bytes_received: 0,
+      port: port,
+      path: info.path,
+      worker_id: worker_id,
+      request_id: info.request_id,
+      mode: mode
+    }
+  end
+
+  defp response_to_result(%{done: true} = info, port, worker_id, mode) do
+    end_time = info.end_time || System.monotonic_time(:millisecond)
+    Tracker.increment_requests()
+    Tracker.add_request_time((end_time - info.start_time) * 1_000_000)
+    success_or_error_result(info, end_time, port, worker_id, mode)
+  end
+
+  defp response_to_result(info, port, worker_id, mode) do
+    end_time = info.end_time || System.monotonic_time(:millisecond)
+
+    %{
+      status: :error,
+      response_time: end_time - info.start_time,
+      error: "timeout",
+      error_type: :mint_error,
+      bytes_received: 0,
+      port: port,
+      path: info.path,
+      worker_id: worker_id,
+      request_id: info.request_id,
+      mode: mode
+    }
+  end
+
+  defp success_or_error_result(info, end_time, port, worker_id, mode) do
+    status_code = info.status
+
+    if is_integer(status_code) and status_code >= 200 and status_code < 300 do
+      %{
+        status: :success,
+        response_time: end_time - info.start_time,
+        status_code: status_code,
+        bytes_received: info.bytes_received,
+        port: port,
+        path: info.path,
+        worker_id: worker_id,
+        request_id: info.request_id
+      }
+    else
+      %{
+        status: :error,
+        response_time: end_time - info.start_time,
+        error: if(is_integer(status_code), do: "HTTP #{status_code}", else: "no_status_received"),
+        error_type: if(is_integer(status_code), do: :http_error, else: :no_status),
+        status_code: status_code,
+        bytes_received: info.bytes_received,
+        port: port,
+        path: info.path,
+        worker_id: worker_id,
+        request_id: info.request_id,
+        mode: mode
+      }
+    end
+  end
+
   defp stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline) do
-    now = System.monotonic_time(:millisecond)
-    remaining = max(deadline - now, 0)
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
-    # Check if all work is done
-    all_responses_done =
-      deferred == [] and
-        Enum.all?(pending_responses, fn {_ref, info} -> info.done end)
-
-    if all_responses_done or remaining <= 0 do
+    if collect_done?(pending_responses, deferred) or remaining <= 0 do
       {conn, pending_bodies, pending_responses, deferred}
     else
-      # First, drain ALL pending socket messages to process any WINDOW_UPDATE frames
       {conn, pending_responses} = drain_all_messages(conn, pending_responses)
 
-      # Try to send deferred requests now that stream slots may have freed up
-      # (from completed responses or SETTINGS updates increasing max_concurrent_streams)
       {conn, pending_bodies, pending_responses, deferred} =
         try_send_deferred(conn, pending_bodies, pending_responses, deferred)
 
-      # Then try to send chunks for pending bodies
       {conn, pending_bodies} = try_send_body_chunks(conn, pending_bodies, pending_responses)
 
-      # Wait for new messages (only if we still have work to do)
       bodies_pending? = map_size(pending_bodies) > 0
-      has_deferred? = deferred != []
 
       responses_pending? =
-        has_deferred? or Enum.any?(pending_responses, fn {_ref, info} -> not info.done end)
+        deferred != [] or Enum.any?(pending_responses, fn {_ref, info} -> not info.done end)
 
       if bodies_pending? or responses_pending? do
-        # Wait longer for WINDOW_UPDATE if we have pending bodies
-        wait_time = if bodies_pending?, do: min(remaining, 100), else: min(remaining, 10)
-
-        receive do
-          msg ->
-            case Mint.HTTP.stream(conn, msg) do
-              {:ok, conn, responses} ->
-                pending_responses = process_responses(pending_responses, responses)
-
-                stream_and_collect_loop(
-                  conn,
-                  pending_bodies,
-                  pending_responses,
-                  deferred,
-                  deadline
-                )
-
-              {:error, conn, _reason, _responses} ->
-                {conn, pending_bodies, pending_responses, deferred}
-
-              :unknown ->
-                stream_and_collect_loop(
-                  conn,
-                  pending_bodies,
-                  pending_responses,
-                  deferred,
-                  deadline
-                )
-            end
-        after
-          wait_time ->
-            stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline)
-        end
+        wait_for_messages(conn, pending_bodies, pending_responses, deferred, deadline,
+          bodies_pending?: bodies_pending?,
+          remaining: remaining
+        )
       else
         {conn, pending_bodies, pending_responses, deferred}
       end
+    end
+  end
+
+  defp collect_done?(pending_responses, deferred) do
+    deferred == [] and Enum.all?(pending_responses, fn {_ref, info} -> info.done end)
+  end
+
+  defp wait_for_messages(conn, pending_bodies, pending_responses, deferred, deadline, opts) do
+    bodies_pending? = Keyword.fetch!(opts, :bodies_pending?)
+    remaining = Keyword.fetch!(opts, :remaining)
+
+    # Wait longer for WINDOW_UPDATE if we have pending bodies
+    wait_time = if bodies_pending?, do: min(remaining, 100), else: min(remaining, 10)
+
+    receive do
+      msg ->
+        handle_stream_message(
+          msg,
+          conn,
+          pending_bodies,
+          pending_responses,
+          deferred,
+          deadline
+        )
+    after
+      wait_time ->
+        stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline)
+    end
+  end
+
+  defp handle_stream_message(msg, conn, pending_bodies, pending_responses, deferred, deadline) do
+    case Mint.HTTP.stream(conn, msg) do
+      {:ok, conn, responses} ->
+        pending_responses = process_responses(pending_responses, responses)
+        stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline)
+
+      {:error, conn, _reason, _responses} ->
+        {conn, pending_bodies, pending_responses, deferred}
+
+      :unknown ->
+        stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline)
     end
   end
 
@@ -507,50 +508,56 @@ defmodule LoadTest.Http2Client do
   end
 
   defp try_send_body_chunks(conn, pending_bodies, pending_responses) do
-    Enum.reduce(pending_bodies, {conn, %{}}, fn {ref, {body, offset}}, {conn, acc} ->
-      # Check if request is still active (not done and not errored)
-      request_active? =
-        case Map.get(pending_responses, ref) do
-          %{done: true} -> false
-          nil -> false
-          _ -> true
-        end
-
-      if not request_active? do
+    Enum.reduce(pending_bodies, {conn, %{}}, fn {ref, body_state}, {conn, acc} ->
+      if request_active?(pending_responses, ref) do
+        send_body_for_active_request(conn, ref, body_state, acc)
+      else
         # Request already completed, drop this body
         {conn, acc}
-      else
-        if offset >= byte_size(body) do
-          # Body fully sent, send EOF
-          case Mint.HTTP2.stream_request_body(conn, ref, :eof) do
-            {:ok, conn} -> {conn, acc}
-            {:error, conn, _} -> {conn, acc}
-          end
-        else
-          # Try to send a chunk
-          case try_send_one_chunk(conn, ref, body, offset) do
-            {:ok, conn, new_offset} ->
-              if new_offset >= byte_size(body) do
-                # Body fully sent, send EOF
-                case Mint.HTTP2.stream_request_body(conn, ref, :eof) do
-                  {:ok, conn} -> {conn, acc}
-                  {:error, conn, _} -> {conn, acc}
-                end
-              else
-                {conn, Map.put(acc, ref, {body, new_offset})}
-              end
-
-            {:blocked, conn} ->
-              # Keep for next round
-              {conn, Map.put(acc, ref, {body, offset})}
-
-            {:error, conn} ->
-              # Drop this body on error
-              {conn, acc}
-          end
-        end
       end
     end)
+  end
+
+  defp request_active?(pending_responses, ref) do
+    case Map.get(pending_responses, ref) do
+      %{done: true} -> false
+      nil -> false
+      _ -> true
+    end
+  end
+
+  defp send_body_for_active_request(conn, ref, {body, offset}, acc) do
+    if offset >= byte_size(body) do
+      send_body_eof(conn, ref, acc)
+    else
+      send_body_next_chunk(conn, ref, body, offset, acc)
+    end
+  end
+
+  defp send_body_eof(conn, ref, acc) do
+    case Mint.HTTP2.stream_request_body(conn, ref, :eof) do
+      {:ok, conn} -> {conn, acc}
+      {:error, conn, _} -> {conn, acc}
+    end
+  end
+
+  defp send_body_next_chunk(conn, ref, body, offset, acc) do
+    case try_send_one_chunk(conn, ref, body, offset) do
+      {:ok, conn, new_offset} ->
+        if new_offset >= byte_size(body) do
+          send_body_eof(conn, ref, acc)
+        else
+          {conn, Map.put(acc, ref, {body, new_offset})}
+        end
+
+      {:blocked, conn} ->
+        # Keep for next round
+        {conn, Map.put(acc, ref, {body, offset})}
+
+      {:error, conn} ->
+        # Drop this body on error
+        {conn, acc}
+    end
   end
 
   # Drain all pending socket messages to process WINDOW_UPDATE and responses
@@ -652,35 +659,33 @@ defmodule LoadTest.Http2Client do
   # Returns {:ok, conn, new_offset}, {:blocked, conn}, or {:error, conn}
   defp try_send_one_chunk(conn, ref, body, offset) do
     # Check both stream and connection windows
-    # Wrap in try/catch as the request may have been closed by the server
-    try do
-      stream_window = Mint.HTTP2.get_window_size(conn, {:request, ref})
-      conn_window = Mint.HTTP2.get_window_size(conn, :connection)
-      available = min(stream_window, conn_window)
+    # Wraps in implicit try/rescue as the request may have been closed by the server
+    stream_window = Mint.HTTP2.get_window_size(conn, {:request, ref})
+    conn_window = Mint.HTTP2.get_window_size(conn, :connection)
+    available = min(stream_window, conn_window)
 
-      if available <= 0 do
-        {:blocked, conn}
-      else
-        remaining = byte_size(body) - offset
-        chunk_size = min(remaining, min(available, @max_chunk_size))
-        chunk = binary_part(body, offset, chunk_size)
+    if available <= 0 do
+      {:blocked, conn}
+    else
+      remaining = byte_size(body) - offset
+      chunk_size = min(remaining, min(available, @max_chunk_size))
+      chunk = binary_part(body, offset, chunk_size)
 
-        case Mint.HTTP2.stream_request_body(conn, ref, chunk) do
-          {:ok, conn} ->
-            {:ok, conn, offset + chunk_size}
+      case Mint.HTTP2.stream_request_body(conn, ref, chunk) do
+        {:ok, conn} ->
+          {:ok, conn, offset + chunk_size}
 
-          {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, _, _}}} ->
-            {:blocked, conn}
+        {:error, conn, %Mint.HTTPError{reason: {:exceeds_window_size, _, _}}} ->
+          {:blocked, conn}
 
-          {:error, conn, _reason} ->
-            {:error, conn}
-        end
+        {:error, conn, _reason} ->
+          {:error, conn}
       end
-    rescue
-      ArgumentError ->
-        # Request was already closed by the server (RST_STREAM or similar)
-        {:error, conn}
     end
+  rescue
+    ArgumentError ->
+      # Request was already closed by the server (RST_STREAM or similar)
+      {:error, conn}
   end
 
   defp connect(mode, port, scheme)
@@ -794,100 +799,64 @@ defmodule LoadTest.Http2Client do
   # :small = fast endpoints with small responses (~100 bytes)
   # :medium = medium payloads (~73KB request/response bodies)
   defp build_endpoint_configs(http_methods, request_index, payload_mode) do
-    configs = []
-
-    # GET endpoints - vary based on payload mode
     configs =
-      if :get in http_methods do
-        case payload_mode do
-          :small ->
-            # Small: fast endpoints with minimal responses
-            configs ++
-              [
-                {"GET", "/fast", nil},
-                {"GET", "/json", nil},
-                {"GET", "/health", nil}
-              ]
+      Enum.flat_map([:get, :post, :put, :patch, :delete], fn method ->
+        if method in http_methods,
+          do: configs_for_method(method, request_index, payload_mode),
+          else: []
+      end)
 
-          :medium ->
-            # Medium: ~73KB response bodies
-            configs ++
-              [
-                {"GET", "/medium", nil},
-                {"GET", "/medium", nil},
-                {"GET", "/json", nil}
-              ]
-        end
-      else
-        configs
-      end
+    if configs == [], do: [{"GET", "/fast", nil}], else: configs
+  end
 
-    # POST endpoints - vary based on payload mode
-    configs =
-      if :post in http_methods do
-        case payload_mode do
-          :small ->
-            # Small: small request bodies
-            configs ++
-              [
-                {"POST", "/small", small_json_body()},
-                {"POST", "/small", small_json_body()}
-              ]
+  defp configs_for_method(:get, _idx, :small) do
+    [
+      {"GET", "/fast", nil},
+      {"GET", "/json", nil},
+      {"GET", "/health", nil}
+    ]
+  end
 
-          :medium ->
-            # Medium: ~73KB request bodies
-            configs ++
-              [
-                {"POST", "/medium", medium_json_body()},
-                {"POST", "/medium", medium_json_body()}
-              ]
-        end
-      else
-        configs
-      end
+  defp configs_for_method(:get, _idx, :medium) do
+    [
+      {"GET", "/medium", nil},
+      {"GET", "/medium", nil},
+      {"GET", "/json", nil}
+    ]
+  end
 
-    # PUT endpoints - vary based on payload mode
-    configs =
-      if :put in http_methods do
-        case payload_mode do
-          :small ->
-            configs ++ [{"PUT", "/small/#{request_index}", update_json_body(request_index)}]
+  defp configs_for_method(:post, _idx, :small) do
+    [
+      {"POST", "/small", small_json_body()},
+      {"POST", "/small", small_json_body()}
+    ]
+  end
 
-          :medium ->
-            configs ++ [{"PUT", "/medium/#{request_index}", medium_json_body()}]
-        end
-      else
-        configs
-      end
+  defp configs_for_method(:post, _idx, :medium) do
+    [
+      {"POST", "/medium", medium_json_body()},
+      {"POST", "/medium", medium_json_body()}
+    ]
+  end
 
-    # PATCH endpoints - vary based on payload mode
-    configs =
-      if :patch in http_methods do
-        case payload_mode do
-          :small ->
-            configs ++ [{"PATCH", "/small/#{request_index}", patch_json_body()}]
+  defp configs_for_method(:put, idx, :small) do
+    [{"PUT", "/small/#{idx}", update_json_body(idx)}]
+  end
 
-          :medium ->
-            configs ++ [{"PATCH", "/medium/#{request_index}", medium_json_body()}]
-        end
-      else
-        configs
-      end
+  defp configs_for_method(:put, idx, :medium) do
+    [{"PUT", "/medium/#{idx}", medium_json_body()}]
+  end
 
-    # DELETE endpoint (always small - delete doesn't have a body)
-    configs =
-      if :delete in http_methods do
-        configs ++ [{"DELETE", "/small/#{request_index}", nil}]
-      else
-        configs
-      end
+  defp configs_for_method(:patch, idx, :small) do
+    [{"PATCH", "/small/#{idx}", patch_json_body()}]
+  end
 
-    # Fallback to GET if no methods matched
-    if configs == [] do
-      [{"GET", "/fast", nil}]
-    else
-      configs
-    end
+  defp configs_for_method(:patch, idx, :medium) do
+    [{"PATCH", "/medium/#{idx}", medium_json_body()}]
+  end
+
+  defp configs_for_method(:delete, idx, _payload_mode) do
+    [{"DELETE", "/small/#{idx}", nil}]
   end
 
   # Small JSON body for POST requests (~100 bytes)

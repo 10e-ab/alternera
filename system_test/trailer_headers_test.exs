@@ -35,9 +35,8 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.{SystemTestHelper, ProtocolAssertion}
   alias ReactiveProxy.Proxy.Authenticator
-
+  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
@@ -229,7 +228,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
         )
 
       assert response.status == 200
-      assert String.length(response.body) == 20000
+      assert String.length(response.body) == 20_000
 
       # Verify Server-Timing header preserved
       headers_map =

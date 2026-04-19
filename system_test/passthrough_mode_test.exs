@@ -23,9 +23,9 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.PassthroughStats
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -322,7 +322,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
       Process.sleep(1500)
       stats = wait_for_stats(tenant.id)
 
-      if length(stats) > 0 do
+      if stats != [] do
         total_requests = Enum.reduce(stats, 0, fn s, acc -> acc + (s.request_count || 0) end)
         Logger.info("Passthrough stats collected: #{total_requests} requests")
         # Stats should have recorded the passthrough requests
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
       Process.sleep(1500)
       stats = wait_for_stats(tenant.id)
 
-      if length(stats) > 0 do
+      if stats != [] do
         total_sent = Enum.reduce(stats, 0, fn s, acc -> acc + (s.bytes_sent || 0) end)
         total_received = Enum.reduce(stats, 0, fn s, acc -> acc + (s.bytes_received || 0) end)
 

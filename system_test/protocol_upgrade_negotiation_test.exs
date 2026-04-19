@@ -39,9 +39,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolUpgradeNegotiationTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.{SystemTestHelper, ProtocolAssertion}
   alias ReactiveProxy.Proxy.Authenticator
-
+  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok

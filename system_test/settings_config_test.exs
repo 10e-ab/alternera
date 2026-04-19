@@ -24,8 +24,8 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -268,20 +268,20 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       # Set a custom timeout (30 seconds)
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          read_timeout_ms: 30000
+          read_timeout_ms: 30_000
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
-      assert settings.read_timeout_ms == 30000
+      assert settings.read_timeout_ms == 30_000
     end
 
     test "can reset response timeout to default", %{tenant: tenant} do
       # Set a custom timeout first
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
-          read_timeout_ms: 45000
+          read_timeout_ms: 45_000
         })
 
       Process.sleep(100)
@@ -427,16 +427,16 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           http1_pool_size: 20,
-          http1_pool_timeout_ms: 10000,
-          http1_idle_timeout_ms: 60000
+          http1_pool_timeout_ms: 10_000,
+          http1_idle_timeout_ms: 60_000
         })
 
       Process.sleep(200)
 
       settings = get_all_settings(tenant.id)
       assert settings.http1_pool_size == 20
-      assert settings.http1_pool_timeout_ms == 10000
-      assert settings.http1_idle_timeout_ms == 60000
+      assert settings.http1_pool_timeout_ms == 10_000
+      assert settings.http1_idle_timeout_ms == 60_000
     end
 
     test "can configure HTTP/2 pool settings", %{tenant: tenant} do
@@ -613,7 +613,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           recording_mode: "record_all",
           allowed_inbound_protocols: ["http1", "https1", "h2c", "h2", "ws", "wss"],
-          read_timeout_ms: 60000,
+          read_timeout_ms: 60_000,
           retry_policy: "safe",
           enable_response_decompression: true
         })
@@ -623,7 +623,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       settings = get_all_settings(tenant.id)
       assert settings.recording_mode == :record_all
       assert :ws in settings.allowed_inbound_protocols
-      assert settings.read_timeout_ms == 60000
+      assert settings.read_timeout_ms == 60_000
       assert settings.retry_policy == :safe
       assert settings.enable_response_decompression == true
     end
@@ -631,82 +631,83 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
 
   # Helper functions
 
+  @default_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
+  @default_outbound_protocols [:http1, :https1, :h2c, :h2]
+
   defp get_all_settings(tenant_id) do
     alias ReactiveProxy.Accounts.Tenant
 
     case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
-      {:ok, tenant} ->
-        %{
-          # Recording settings
-          recording_mode: tenant.recording_mode,
-          recorded_hosts: tenant.recorded_hosts || [],
-          ignored_hosts: tenant.ignored_hosts || [],
-
-          # Protocol settings
-          allowed_inbound_protocols: tenant.allowed_inbound_protocols || [:http1, :https1, :h2c, :h2, :ws, :wss],
-          allowed_outbound_protocols: tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2],
-          protocol_bridging: tenant.protocol_bridging || :any,
-          allowed_protocol_bridges: tenant.allowed_protocol_bridges || [],
-          retry_policy: tenant.retry_policy,
-          enable_response_decompression: tenant.enable_response_decompression,
-
-          # SSL settings
-          ssl_verification_mode: tenant.ssl_verification_mode,
-          ssl_skip_verification_hostnames: tenant.ssl_skip_verification_hostnames || [],
-
-          # Timeout settings
-          read_timeout_ms: tenant.read_timeout_ms,
-
-          # Retention settings
-          http_exchanges_retention: tenant.http_exchanges_retention,
-          websocket_sessions_retention: tenant.websocket_sessions_retention,
-          rule_executions_retention: tenant.rule_executions_retention,
-          max_http_exchanges_storage_mb: tenant.max_http_exchanges_storage_mb,
-          max_websocket_messages_storage_mb: tenant.max_websocket_messages_storage_mb,
-
-          # Pool settings
-          http1_pool_size: tenant.http1_pool_size,
-          http1_pool_timeout_ms: tenant.http1_pool_timeout_ms,
-          http1_idle_timeout_ms: tenant.http1_idle_timeout_ms,
-          http2_max_connections_per_host: tenant.http2_max_connections_per_host,
-          http2_busy_threshold: tenant.http2_busy_threshold,
-          http2_fallback_to_http1: tenant.http2_fallback_to_http1,
-
-          # Payload storage
-          save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || []
-        }
-
-      {:error, _} ->
-        %{}
+      {:ok, tenant} -> tenant_to_settings(tenant)
+      {:error, _} -> %{}
     end
   end
 
+  defp tenant_to_settings(tenant) do
+    %{
+      recording_mode: tenant.recording_mode,
+      recorded_hosts: list_default(tenant.recorded_hosts),
+      ignored_hosts: list_default(tenant.ignored_hosts),
+      allowed_inbound_protocols: tenant.allowed_inbound_protocols || @default_inbound_protocols,
+      allowed_outbound_protocols: tenant.allowed_outbound_protocols || @default_outbound_protocols,
+      protocol_bridging: tenant.protocol_bridging || :any,
+      allowed_protocol_bridges: list_default(tenant.allowed_protocol_bridges),
+      retry_policy: tenant.retry_policy,
+      enable_response_decompression: tenant.enable_response_decompression,
+      ssl_verification_mode: tenant.ssl_verification_mode,
+      ssl_skip_verification_hostnames: list_default(tenant.ssl_skip_verification_hostnames),
+      read_timeout_ms: tenant.read_timeout_ms,
+      http_exchanges_retention: tenant.http_exchanges_retention,
+      websocket_sessions_retention: tenant.websocket_sessions_retention,
+      rule_executions_retention: tenant.rule_executions_retention,
+      max_http_exchanges_storage_mb: tenant.max_http_exchanges_storage_mb,
+      max_websocket_messages_storage_mb: tenant.max_websocket_messages_storage_mb,
+      http1_pool_size: tenant.http1_pool_size,
+      http1_pool_timeout_ms: tenant.http1_pool_timeout_ms,
+      http1_idle_timeout_ms: tenant.http1_idle_timeout_ms,
+      http2_max_connections_per_host: tenant.http2_max_connections_per_host,
+      http2_busy_threshold: tenant.http2_busy_threshold,
+      http2_fallback_to_http1: tenant.http2_fallback_to_http1,
+      save_large_payload_to_file_domains: list_default(tenant.save_large_payload_to_file_domains)
+    }
+  end
+
+  defp list_default(nil), do: []
+  defp list_default(list), do: list
+
   defp restore_settings(tenant_id, settings) do
-    # Convert atom values back to strings for API
-    api_settings = %{
-      recording_mode: to_string(settings[:recording_mode] || :record_all),
-      recorded_hosts: settings[:recorded_hosts] || [],
-      ignored_hosts: settings[:ignored_hosts] || [],
-      allowed_inbound_protocols: Enum.map(settings[:allowed_inbound_protocols] || [:http1, :https1, :h2c, :h2, :ws, :wss], &to_string/1),
-      allowed_outbound_protocols: Enum.map(settings[:allowed_outbound_protocols] || [:http1, :https1, :h2c, :h2], &to_string/1),
-      protocol_bridging: to_string(settings[:protocol_bridging] || :any),
-      allowed_protocol_bridges: Enum.map(settings[:allowed_protocol_bridges] || [], &to_string/1),
-      retry_policy: to_string(settings[:retry_policy] || :disabled),
+    SystemTestHelper.update_tenant_via_api(tenant_id, settings_to_api(settings))
+  rescue
+    _ -> :ok
+  end
+
+  defp settings_to_api(settings) do
+    %{
+      recording_mode: to_string(get(settings, :recording_mode, :record_all)),
+      recorded_hosts: get(settings, :recorded_hosts, []),
+      ignored_hosts: get(settings, :ignored_hosts, []),
+      allowed_inbound_protocols:
+        atoms_to_strings(get(settings, :allowed_inbound_protocols, @default_inbound_protocols)),
+      allowed_outbound_protocols:
+        atoms_to_strings(get(settings, :allowed_outbound_protocols, @default_outbound_protocols)),
+      protocol_bridging: to_string(get(settings, :protocol_bridging, :any)),
+      allowed_protocol_bridges: atoms_to_strings(get(settings, :allowed_protocol_bridges, [])),
+      retry_policy: to_string(get(settings, :retry_policy, :disabled)),
       enable_response_decompression: settings[:enable_response_decompression],
-      ssl_verification_mode: to_string(settings[:ssl_verification_mode] || :verify_peer),
-      ssl_skip_verification_hostnames: settings[:ssl_skip_verification_hostnames] || [],
+      ssl_verification_mode: to_string(get(settings, :ssl_verification_mode, :verify_peer)),
+      ssl_skip_verification_hostnames: get(settings, :ssl_skip_verification_hostnames, []),
       read_timeout_ms: settings[:read_timeout_ms],
       http1_pool_size: settings[:http1_pool_size],
       http2_max_connections_per_host: settings[:http2_max_connections_per_host],
       http2_busy_threshold: settings[:http2_busy_threshold],
       http2_fallback_to_http1: settings[:http2_fallback_to_http1],
-      save_large_payload_to_file_domains: settings[:save_large_payload_to_file_domains] || []
+      save_large_payload_to_file_domains: get(settings, :save_large_payload_to_file_domains, [])
     }
-
-    SystemTestHelper.update_tenant_via_api(tenant_id, api_settings)
-  rescue
-    _ -> :ok
   end
+
+  defp get(settings, key, default), do: settings[key] || default
+
+  defp atoms_to_strings(list), do: Enum.map(list, &to_string/1)
 end
 
 # Run the tests and exit with proper code

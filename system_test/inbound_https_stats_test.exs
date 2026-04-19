@@ -23,9 +23,9 @@ defmodule ReactiveProxy.SystemTest.InboundHttpsStatsTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Repo
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -116,7 +116,7 @@ defmodule ReactiveProxy.SystemTest.InboundHttpsStatsTest do
           )
         )
 
-      assert length(closed) > 0,
+      assert closed != [],
              "Expected at least one closed HTTPS inbound connection after #{before}"
 
       conn_with_stats = Enum.find(closed, fn c -> c.total_request_count > 0 end)
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.SystemTest.InboundHttpsStatsTest do
           )
         )
 
-      assert length(closed) > 0,
+      assert closed != [],
              "Expected at least one closed HTTPS inbound connection"
 
       conn_with_stats = Enum.find(closed, fn c -> c.total_request_count >= 3 end)

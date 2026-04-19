@@ -8,6 +8,8 @@
           "src/",
           "test/",
           "web/",
+          "load_test/",
+          "system_test/",
           "apps/*/lib/",
           "apps/*/src/",
           "apps/*/test/",

@@ -209,108 +209,118 @@ defmodule LoadTest.LargeFileClient do
          delay_ms,
          verify_integrity
        ) do
-    # Pre-compute expected hash for this file size (only if verifying)
     expected_hash = if verify_integrity, do: get_expected_hash(file_size_mb), else: nil
 
+    ctx = %{
+      protocol: protocol,
+      file_size_mb: file_size_mb,
+      worker_id: worker_id,
+      assigned_port: assigned_port,
+      mode: mode,
+      delay_ms: delay_ms,
+      verify_integrity: verify_integrity,
+      expected_hash: expected_hash
+    }
+
     Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
-      # Apply pacing delay before each request (except the first)
-      if delay_ms > 0 and i > 1, do: Process.sleep(delay_ms)
-
-      path = "/payload/#{file_size_mb}"
-      start_time = System.monotonic_time(:millisecond)
-
-      case download_file(conn, path, start_time, verify_integrity) do
-        {:ok, conn, status_code, bytes_received, ttfb, actual_hash} ->
-          end_time = System.monotonic_time(:millisecond)
-          increment_reused(protocol)
-
-          elapsed = end_time - start_time
-
-          # Treat non-2xx HTTP status codes as errors
-          is_success = is_integer(status_code) and status_code >= 200 and status_code < 300
-
-          result =
-            if is_success do
-              # Verify payload integrity (only if enabled)
-              {hash_valid, integrity_verified} =
-                if verify_integrity do
-                  {actual_hash == expected_hash, true}
-                else
-                  {nil, false}
-                end
-
-              %{
-                status: :success,
-                bytes_received: bytes_received,
-                time_to_first_byte: ttfb,
-                total_time: elapsed,
-                response_time: elapsed,
-                endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
-                worker_id: worker_id,
-                request_id: i,
-                hash_valid: hash_valid,
-                integrity_verified: integrity_verified
-              }
-            else
-              %{
-                status: :error,
-                bytes_received: bytes_received,
-                time_to_first_byte: ttfb,
-                total_time: elapsed,
-                response_time: elapsed,
-                error: if(is_integer(status_code), do: "HTTP #{status_code}", else: "no_status_received"),
-                error_type: if(is_integer(status_code), do: :http_error, else: :no_status),
-                endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
-                worker_id: worker_id,
-                request_id: i,
-                hash_valid: false,
-                integrity_verified: false
-              }
-            end
-
-          {[result | results], conn}
-
-        {:error, conn, reason, _hash} ->
-          end_time = System.monotonic_time(:millisecond)
-
-          elapsed = end_time - start_time
-
-          result = %{
-            status: :error,
-            bytes_received: 0,
-            time_to_first_byte: 0,
-            total_time: elapsed,
-            response_time: elapsed,
-            error: inspect(reason),
-            error_type: :download_failed,
-            endpoint: "#{protocol}://localhost:#{assigned_port}#{path}",
-            worker_id: worker_id,
-            request_id: i,
-            port: assigned_port,
-            mode: mode,
-            hash_valid: false,
-            integrity_verified: false
-          }
-
-          # Try to reconnect if connection closed
-          conn =
-            if conn && Mint.HTTP.open?(conn) do
-              conn
-            else
-              case connect(protocol, assigned_port, mode) do
-                {:ok, new_conn} ->
-                  increment_new(protocol)
-                  new_conn
-
-                {:error, _} ->
-                  nil
-              end
-            end
-
-          {[result | results], conn}
-      end
+      run_one_download(i, conn, ctx, results)
     end)
     |> then(fn {results, conn} -> {Enum.reverse(results), conn} end)
+  end
+
+  defp run_one_download(i, conn, ctx, results) do
+    if ctx.delay_ms > 0 and i > 1, do: Process.sleep(ctx.delay_ms)
+
+    path = "/payload/#{ctx.file_size_mb}"
+    start_time = System.monotonic_time(:millisecond)
+
+    case download_file(conn, path, start_time, ctx.verify_integrity) do
+      {:ok, conn, status_code, bytes_received, ttfb, actual_hash} ->
+        increment_reused(ctx.protocol)
+        result = build_download_result(i, status_code, bytes_received, ttfb, start_time, actual_hash, path, ctx)
+        {[result | results], conn}
+
+      {:error, conn, reason, _hash} ->
+        result = build_download_error(i, reason, start_time, path, ctx)
+        conn = ensure_download_conn(conn, ctx)
+        {[result | results], conn}
+    end
+  end
+
+  defp build_download_result(i, status_code, bytes_received, ttfb, start_time, actual_hash, path, ctx) do
+    elapsed = System.monotonic_time(:millisecond) - start_time
+    success? = is_integer(status_code) and status_code >= 200 and status_code < 300
+    endpoint = "#{ctx.protocol}://localhost:#{ctx.assigned_port}#{path}"
+
+    if success? do
+      {hash_valid, integrity_verified} =
+        if ctx.verify_integrity, do: {actual_hash == ctx.expected_hash, true}, else: {nil, false}
+
+      %{
+        status: :success,
+        bytes_received: bytes_received,
+        time_to_first_byte: ttfb,
+        total_time: elapsed,
+        response_time: elapsed,
+        endpoint: endpoint,
+        worker_id: ctx.worker_id,
+        request_id: i,
+        hash_valid: hash_valid,
+        integrity_verified: integrity_verified
+      }
+    else
+      %{
+        status: :error,
+        bytes_received: bytes_received,
+        time_to_first_byte: ttfb,
+        total_time: elapsed,
+        response_time: elapsed,
+        error:
+          if(is_integer(status_code), do: "HTTP #{status_code}", else: "no_status_received"),
+        error_type: if(is_integer(status_code), do: :http_error, else: :no_status),
+        endpoint: endpoint,
+        worker_id: ctx.worker_id,
+        request_id: i,
+        hash_valid: false,
+        integrity_verified: false
+      }
+    end
+  end
+
+  defp build_download_error(i, reason, start_time, path, ctx) do
+    elapsed = System.monotonic_time(:millisecond) - start_time
+
+    %{
+      status: :error,
+      bytes_received: 0,
+      time_to_first_byte: 0,
+      total_time: elapsed,
+      response_time: elapsed,
+      error: inspect(reason),
+      error_type: :download_failed,
+      endpoint: "#{ctx.protocol}://localhost:#{ctx.assigned_port}#{path}",
+      worker_id: ctx.worker_id,
+      request_id: i,
+      port: ctx.assigned_port,
+      mode: ctx.mode,
+      hash_valid: false,
+      integrity_verified: false
+    }
+  end
+
+  defp ensure_download_conn(conn, ctx) do
+    if conn && Mint.HTTP.open?(conn) do
+      conn
+    else
+      case connect(ctx.protocol, ctx.assigned_port, ctx.mode) do
+        {:ok, new_conn} ->
+          increment_new(ctx.protocol)
+          new_conn
+
+        {:error, _} ->
+          nil
+      end
+    end
   end
 
   defp connect(:http, port, :direct) do
@@ -419,38 +429,15 @@ defmodule LoadTest.LargeFileClient do
     # Use longer timeout for large files (60 seconds)
     case Mint.HTTP.recv(conn, 0, 60_000) do
       {:ok, conn, []} ->
-        # No data yet, retry
         receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, status_code, retries + 1)
 
       {:ok, conn, responses} ->
+        acc0 = {conn, status_code, bytes_received, ttfb, hash_state, false}
+
         {conn, status_code, bytes_received, ttfb, hash_state, done?} =
-          Enum.reduce(responses, {conn, status_code, bytes_received, ttfb, hash_state, false}, fn
-            {:status, ^ref, new_status}, {conn, _status, bytes, ttfb, hash, done?} ->
-              # Record time to first byte on status
-              new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
-              {conn, new_status, bytes, new_ttfb, hash, done?}
-
-            {:headers, ^ref, _headers}, {conn, status, bytes, ttfb, hash, done?} ->
-              # Record time to first byte on headers if not already set
-              new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
-              {conn, status, bytes, new_ttfb, hash, done?}
-
-            {:data, ^ref, data}, {conn, status, bytes, ttfb, hash, done?} ->
-              # Record time to first byte on first data if not already set
-              new_ttfb = ttfb || System.monotonic_time(:millisecond) - start_time
-              # Update streaming hash with this chunk (only if enabled)
-              new_hash = if hash, do: :crypto.hash_update(hash, data), else: nil
-              {conn, status, bytes + byte_size(data), new_ttfb, new_hash, done?}
-
-            {:done, ^ref}, {conn, status, bytes, ttfb, hash, _} ->
-              {conn, status, bytes, ttfb, hash, true}
-
-            _, acc ->
-              acc
-          end)
+          Enum.reduce(responses, acc0, &reduce_download_response(&1, &2, ref, start_time))
 
         if done? do
-          # Finalize the hash (only if enabled)
           final_hash = if hash_state, do: :crypto.hash_final(hash_state), else: nil
           {:ok, conn, status_code, bytes_received, ttfb || 0, final_hash}
         else
@@ -461,6 +448,27 @@ defmodule LoadTest.LargeFileClient do
         {:error, conn, reason, nil}
     end
   end
+
+  defp reduce_download_response({:status, ref, new_status}, {conn, _status, bytes, ttfb, hash, done?}, ref, start_time) do
+    {conn, new_status, bytes, ttfb || elapsed_ms(start_time), hash, done?}
+  end
+
+  defp reduce_download_response({:headers, ref, _headers}, {conn, status, bytes, ttfb, hash, done?}, ref, start_time) do
+    {conn, status, bytes, ttfb || elapsed_ms(start_time), hash, done?}
+  end
+
+  defp reduce_download_response({:data, ref, data}, {conn, status, bytes, ttfb, hash, done?}, ref, start_time) do
+    new_hash = if hash, do: :crypto.hash_update(hash, data), else: nil
+    {conn, status, bytes + byte_size(data), ttfb || elapsed_ms(start_time), new_hash, done?}
+  end
+
+  defp reduce_download_response({:done, ref}, {conn, status, bytes, ttfb, hash, _}, ref, _start_time) do
+    {conn, status, bytes, ttfb, hash, true}
+  end
+
+  defp reduce_download_response(_, acc, _ref, _start_time), do: acc
+
+  defp elapsed_ms(start_time), do: System.monotonic_time(:millisecond) - start_time
 
   # =============================================================================
   # Payload integrity verification

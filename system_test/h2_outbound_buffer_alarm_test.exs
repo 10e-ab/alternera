@@ -47,8 +47,8 @@ defmodule ReactiveProxy.SystemTest.H2OutboundBufferAlarmTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   # Must exceed the 16MB buffer alarm threshold (max_connection_buffer_size_bytes)
   @payload_size 20_000_000

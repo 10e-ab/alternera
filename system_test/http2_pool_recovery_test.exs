@@ -32,8 +32,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2PoolRecoveryTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   # Fixed port for our h2c mock server — must be stable across restarts
   @h2c_port 19_876

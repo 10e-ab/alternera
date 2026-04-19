@@ -38,9 +38,8 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.{SystemTestHelper, ProtocolAssertion}
   alias ReactiveProxy.Proxy.Authenticator
-
+  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
@@ -148,7 +147,7 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       # sends the LAST value. This is a Bandit HTTP/2 bug, not a proxy bug.
       # See: docs/HEADER_TRANSLATION_ISSUES_ROOT_CAUSE.md
       # The proxy correctly handles multi-value headers when it receives them.
-      assert length(set_cookies) >= 1
+      assert set_cookies != []
       # At minimum, we should get the last Set-Cookie header
       assert Enum.any?(set_cookies, &String.contains?(&1, "user=john"))
 

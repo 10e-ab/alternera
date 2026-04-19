@@ -11,8 +11,7 @@
 #   - "System Test 2" tenant (127.0.0.5) - Secondary tenant for multitenancy tests
 
 require Ash.Query
-alias ReactiveProxy.Accounts.{Tenant, ProxyUser, ProxyIpAddress, User, UserTenantMembership}
-
+alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
 # Fixed UUIDs for reproducibility (system tests reference these IDs)
 system_test_user_id = "d4734fc2-6ea1-43ae-9b3d-14b47e4b9285"
 system_test_tenant_id = "b2512db0-3bef-42ec-a13f-02925c297063"
@@ -118,9 +117,9 @@ defmodule SetupHelper do
     # Remove any IPs that aren't the one we want
     extra_ips = Enum.filter(existing_ips, &(&1.ip_address != ip_address))
 
-    if length(extra_ips) > 0 do
+    if extra_ips != [] do
       IO.puts(
-        "  Removing #{length(extra_ips)} extra IP(s): #{Enum.map(extra_ips, & &1.ip_address) |> Enum.join(", ")}"
+        "  Removing #{length(extra_ips)} extra IP(s): #{Enum.map_join(extra_ips, ", ", & &1.ip_address)}"
       )
 
       Enum.each(extra_ips, fn ip ->
@@ -129,7 +128,9 @@ defmodule SetupHelper do
     end
 
     # Create the IP if it doesn't exist
-    unless has_correct_ip do
+    if has_correct_ip do
+      IO.puts("  IP #{ip_address} already configured")
+    else
       IO.puts("  Adding IP #{ip_address}")
 
       Ash.Seed.seed!(ProxyIpAddress, %{
@@ -139,8 +140,6 @@ defmodule SetupHelper do
         active: true,
         description: description
       })
-    else
-      IO.puts("  IP #{ip_address} already configured")
     end
   end
 
@@ -200,7 +199,7 @@ defmodule SetupHelper do
       {:ok, content} ->
         api_key = String.trim(content)
 
-        if String.length(api_key) > 0 do
+        if String.api_key != [] do
           IO.puts("  API key (#{role}) already exists in #{file_path}")
           api_key
         else

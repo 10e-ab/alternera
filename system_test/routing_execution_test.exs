@@ -119,7 +119,7 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
 
       # Query rule executions via MCP
       executions = list_rule_executions(tenant.id, api_key, %{limit: 10})
-      assert length(executions) >= 1
+      assert executions != []
 
       # Find our execution
       execution = Enum.find(executions, fn e -> e["routing_rule_id"] == rule.id end)
@@ -165,7 +165,7 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       Process.sleep(500)
 
       executions = list_rule_executions(tenant.id, api_key, %{routing_rule_id: rule.id, limit: 5})
-      assert length(executions) >= 1
+      assert executions != []
 
       execution = List.first(executions)
       assert execution["execution_time_us"] != nil
@@ -211,7 +211,7 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
       Process.sleep(500)
 
       executions = list_rule_executions(tenant.id, api_key, %{routing_rule_id: rule.id, limit: 5})
-      assert length(executions) >= 1
+      assert executions != []
 
       execution = List.first(executions)
       assert execution["transformations_applied"] != nil

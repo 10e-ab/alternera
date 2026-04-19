@@ -434,8 +434,8 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
     @describetag :http2
     @describetag timeout: 120_000
 
-    alias ReactiveProxy.SystemTest.Http2MockServer
     alias ReactiveProxy.SystemTest.Http2Client
+    alias ReactiveProxy.SystemTest.Http2MockServer
 
     setup %{tenant: tenant} do
       # Enable HTTP/2 for both inbound (client->proxy) and outbound (proxy->upstream) connections
@@ -447,7 +447,7 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       {:ok, h2_port} = Http2MockServer.start()
 
       on_exit(fn ->
-        ReactiveProxy.SystemTest.Http2MockServer.stop()
+        Http2MockServer.stop()
         # Restore HTTP/1.1 mode
         tenant = SystemTestHelper.get_system_test_tenant()
         SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
@@ -572,8 +572,8 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
     @describetag :http2
     @describetag timeout: 120_000
 
-    alias ReactiveProxy.SystemTest.Http2MockServer
     alias ReactiveProxy.SystemTest.Http2Client
+    alias ReactiveProxy.SystemTest.Http2MockServer
 
     setup %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
@@ -583,7 +583,7 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       {:ok, h2_port} = Http2MockServer.start()
 
       on_exit(fn ->
-        ReactiveProxy.SystemTest.Http2MockServer.stop()
+        Http2MockServer.stop()
         tenant = SystemTestHelper.get_system_test_tenant()
         SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
         SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)

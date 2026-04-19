@@ -19,8 +19,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   setup_all do
     # Start the resource tracker
@@ -183,7 +184,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
 
   describe "protocol field verification" do
     test "HttpExchange schema has protocol fields", %{tenant: _tenant} do
-      fields = ReactiveProxy.Proxy.HttpExchange.__schema__(:fields)
+      fields = HttpExchange.__schema__(:fields)
 
       # Verify protocol-related fields exist
       assert :client_protocol in fields, "Expected client_protocol field"

@@ -35,9 +35,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2OnlyUpstreamTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.{SystemTestHelper, ProtocolAssertion}
   alias ReactiveProxy.Proxy.Authenticator
-
+  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   # Helper to read full body in chunks (needed for bodies > default buffer)
   # TestServer's Bandit adapter has some limitations, so we use simple read loop
   defp read_full_body(conn, acc \\ "") do
