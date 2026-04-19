@@ -182,7 +182,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Skip search execution on:
     # 1. Initial navigation (mount) — user must press Search
     # 2. Filter updates (skip_search flag) — URL updates live but search waits for button
-    skip = socket.assigns[:initial_mount] || socket.assigns[:skip_search]
+    #
+    # Exception: when the URL carries deep-link filters (e.g. the "Filter HTTP
+    # exchanges by this run" link from Observatory), auto-execute so the user
+    # lands on results rather than a blank grid. We treat an `advanced_query`
+    # param OR any of the scalar filter params as a deep link.
+    deep_link? = deep_link_params?(params)
+    skip = (socket.assigns[:initial_mount] && !deep_link?) || socket.assigns[:skip_search]
 
     if skip do
       socket =
@@ -3597,28 +3603,46 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Load filters from URL params
+  # Canonical list of URL params that map to user-facing filter inputs.
+  # This is the single source of truth used both by `load_filters_from_params/2`
+  # to seed the filter form AND by `deep_link_params?/1` to decide whether
+  # to auto-execute the search on initial mount. Keeping them derived from
+  # the same list prevents the two from drifting.
+  @filter_keys ~w[id status protocol client_protocol url query_params headers
+                  body response_time_min response_time_max request_body_size
+                  response_body_size connection_id]
+
+  # `methods` is a separate key because it parses into a list rather than
+  # a string. Treated as a filter for both purposes below.
+  @deep_link_keys ["advanced_query", "methods" | @filter_keys]
+
+  defp deep_link_params?(params) do
+    Enum.any?(@deep_link_keys, fn key ->
+      case Map.get(params, key) do
+        v when is_binary(v) and v != "" -> true
+        list when is_list(list) and list != [] -> true
+        _ -> false
+      end
+    end)
+  end
+
+  # Load filters from URL params. The scalar filter keys are derived from
+  # @filter_keys; `methods` (list-valued) and the non-filter view-state
+  # keys (row_limit / time_range / date_from / date_to) are spelled out
+  # individually because they need different handling.
   defp load_filters_from_params(params, default_filters) do
-    %{
-      "id" => get_filter(params, default_filters, "id"),
+    base =
+      Map.new(@filter_keys, fn key ->
+        {key, get_filter(params, default_filters, key)}
+      end)
+
+    Map.merge(base, %{
       "methods" => parse_methods_filter(params, default_filters),
-      "status" => get_filter(params, default_filters, "status"),
-      "protocol" => get_filter(params, default_filters, "protocol"),
-      "client_protocol" => get_filter(params, default_filters, "client_protocol"),
-      "url" => get_filter(params, default_filters, "url"),
-      "query_params" => get_filter(params, default_filters, "query_params"),
-      "headers" => get_filter(params, default_filters, "headers"),
-      "body" => get_filter(params, default_filters, "body"),
-      "response_time_min" => get_filter(params, default_filters, "response_time_min"),
-      "response_time_max" => get_filter(params, default_filters, "response_time_max"),
-      "request_body_size" => get_filter(params, default_filters, "request_body_size"),
-      "response_body_size" => get_filter(params, default_filters, "response_body_size"),
-      "connection_id" => get_filter(params, default_filters, "connection_id"),
       "row_limit" => get_filter(params, default_filters, "row_limit", "100"),
       "time_range" => get_filter(params, default_filters, "time_range"),
       "date_from" => get_filter(params, default_filters, "date_from"),
       "date_to" => get_filter(params, default_filters, "date_to")
-    }
+    })
   end
 
   defp get_filter(params, defaults, key, fallback \\ "") do

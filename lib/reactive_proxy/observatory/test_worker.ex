@@ -214,7 +214,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         Path.join(project_root, "system_test/run_system_test.sh"),
         args: cmd_args,
         cd: project_root,
-        env: [{"MIX_ENV", "dev"}]
+        env: [
+          {"MIX_ENV", "dev"},
+          {"SYSTEM_TEST_RUN_ID", to_string(run_id)}
+        ]
       )
 
     # Try JSON results first, fall back to text parsing
@@ -617,7 +620,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         cd: project_root,
         env: [
           {"TEST_API_KEY", load_test_opts.api_key},
-          {"LOAD_TEST_TENANT_ID", load_test_opts.tenant_id}
+          {"LOAD_TEST_TENANT_ID", load_test_opts.tenant_id},
+          {"LOAD_TEST_RUN_ID", to_string(run.id)}
         ]
       )
 

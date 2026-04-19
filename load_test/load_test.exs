@@ -312,6 +312,12 @@ Code.require_file("support/http2_client.exs", script_dir)
 Code.require_file("support/websocket_client.exs", script_dir)
 Code.require_file("support/large_file_client.exs", script_dir)
 
+# Eagerly realise the run id from the main process before any worker Tasks
+# spawn, so all workers observe the same `x-load-test-run-id` value. This
+# closes the lazy-init race in `LoadTest.Common.run_id/0` and makes the
+# guarantee independent of when `set_scenario_context/1` is called.
+_ = LoadTest.Common.run_id()
+
 # Check if load test IP interface is configured (can we bind to 127.0.0.4?)
 load_test_ip = LoadTest.Setup.load_test_ip()
 load_test_ip_tuple = LoadTest.Setup.load_test_ip_tuple()
@@ -1352,6 +1358,14 @@ defmodule LoadTest.Runner do
 
       IO.puts("   └─ #{direct_label} connection...")
 
+      Common.set_scenario_context(%{
+        protocol: protocol,
+        scenario: name,
+        payload: payload_mode,
+        concurrency: concurrency,
+        methods: Enum.map_join(http_methods, ",", &to_string/1)
+      })
+
       direct_results =
         if payload_mode == :large do
           run_large_scenario(
@@ -1400,6 +1414,14 @@ defmodule LoadTest.Runner do
 
           IO.puts("   └─ #{proxy_label}")
 
+          Common.set_scenario_context(%{
+            protocol: protocol,
+            scenario: name,
+            payload: payload_mode,
+            concurrency: concurrency,
+            methods: Enum.map_join(http_methods, ",", &to_string/1)
+          })
+
           if payload_mode == :large do
             run_large_scenario(
               protocol,
@@ -1430,6 +1452,8 @@ defmodule LoadTest.Runner do
         else
           nil
         end
+
+      Common.set_scenario_context(nil)
 
       # Show immediate error summary if any failures
       show_error_summary(direct_results, proxy_results)

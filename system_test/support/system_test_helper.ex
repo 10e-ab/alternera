@@ -12,6 +12,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User}
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Settings, as: ProxySettings
+  alias ReactiveProxy.SystemTest.RequestHeaders
 
   @test_prefix "test_"
   # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
@@ -21,21 +22,13 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   @phoenix_host System.get_env("PHOENIX_HOST", "127.0.0.1")
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
 
-  # Phase 2: Test tenant ID from environment (for header-based tenant identification)
-  @test_tenant_id System.get_env("TEST_TENANT_ID")
-
   # Phase 4: Test API key for exchange queries
   @test_api_key System.get_env("TEST_API_KEY")
 
-  # Get test headers for remote testing.
-  # Adds X-Test-Tenant-ID header when TEST_TENANT_ID is set.
-  defp get_test_headers do
-    if @test_tenant_id do
-      [{"x-test-tenant-id", @test_tenant_id}]
-    else
-      []
-    end
-  end
+  # Delegates to the shared module so both system_test_helper and
+  # protocol_request_helper produce the same header set.
+  # See RequestHeaders for the full list.
+  defp get_test_headers, do: RequestHeaders.headers()
 
   # Query exchanges via API instead of direct database access.
   # Returns list of exchanges matching the filters.

@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     TestWorker
   }
 
+  alias __MODULE__.ExchangeLink
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -147,7 +148,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          live_output_subscriptions: MapSet.new(),
          # URL state
          url_params: %{},
-         current_uri: "/observatory"
+         current_uri: "/observatory",
+         # Tenant ids used for tenant-aware "Filter HTTP exchanges" links from
+         # the run details panels. Resolved lazily in :load_deferred_state so
+         # they don't block initial render with a synchronous Ash query.
+         load_test_tenant_id: nil,
+         system_test_tenant_id: nil
        )}
     else
       {:ok, push_navigate(socket, to: "/")}
@@ -878,12 +884,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @impl true
   def handle_info(:load_deferred_state, socket) do
     actor = ReactiveProxy.SystemActor.new()
+    tenant_ids = lookup_tenant_ids_by_name(["Load Test", "System Test"])
 
     {:noreply,
      assign(socket,
        system_running?: TestRun.has_active_run?(:system, actor),
        load_running?: TestRun.has_active_run?(:load, actor),
-       system_test_files: list_system_test_files()
+       system_test_files: list_system_test_files(),
+       load_test_tenant_id: Map.get(tenant_ids, "Load Test"),
+       system_test_tenant_id: Map.get(tenant_ids, "System Test")
      )}
   end
 
@@ -1837,6 +1846,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 run={run}
                 data={Map.get(@expanded_data, run.id, %{loading: true})}
                 live_output={Map.get(@live_output, run.id)}
+                load_test_tenant_id={@load_test_tenant_id}
+                system_test_tenant_id={@system_test_tenant_id}
+                timezone={@timezone}
               />
             </:expanded>
           </.reactive_expandable_table>
@@ -1922,6 +1934,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     <div class="space-y-4">
       <.details_grid>
         <.details_section title="Run Info">
+          <.details_field label="Run ID" value={to_string(@run.id)} monospace />
           <.details_field label="Git SHA" value={@run.git_sha || "—"} monospace />
           <.details_field label="Branch" value={@run.git_branch || "—"} />
           <.details_field label="Trigger" value={to_string(@run.trigger)} />
@@ -1932,6 +1945,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <%= if @run.git_commit_message do %>
             <.details_field label="Commit" value={@run.git_commit_message} />
           <% end %>
+          <.exchange_filter_link
+            run={@run}
+            tenant_id={@system_test_tenant_id}
+            timezone={@timezone}
+            header_name="x-test-run-id"
+            tenant_name="System Test"
+          />
         </.details_section>
         <.details_section title="Test Summary">
           <.details_field label="Total Tests" value={to_string(@run.total_tests || 0)} />
@@ -2024,6 +2044,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     <div class="space-y-4">
       <.details_grid>
         <.details_section title="Run Info">
+          <.details_field label="Run ID" value={to_string(@run.id)} monospace />
           <.details_field label="Protocol" value={@run.protocol || "—"} />
           <.details_field label="Payload" value={@run.payload || "small"} />
           <.details_field label="Git SHA" value={@run.git_sha || "—"} monospace />
@@ -2032,6 +2053,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           <.details_field
             label="Duration"
             value={format_duration(@run.started_at, @run.finished_at)}
+          />
+          <.exchange_filter_link
+            run={@run}
+            tenant_id={@load_test_tenant_id}
+            timezone={@timezone}
+            header_name="x-load-test-run-id"
+            tenant_name="Load Test"
           />
         </.details_section>
         <.details_section title="Configuration">
@@ -3893,6 +3921,54 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "/observatory?" <> SafeParams.encode_query(clean_params)
     else
       "/observatory"
+    end
+  end
+
+  # Renders the "Filter HTTP exchanges by this run" link, or a disabled
+  # placeholder when the target tenant id couldn't be resolved (e.g. fresh
+  # dev DB without seeds). The placeholder is shown deliberately so we
+  # don't silently navigate the user into the wrong tenant's exchanges.
+  attr :run, :map, required: true
+  attr :tenant_id, :any, required: true
+  attr :timezone, :string, required: true
+  attr :header_name, :string, required: true
+  attr :tenant_name, :string, required: true
+
+  defp exchange_filter_link(%{tenant_id: tid} = assigns) when tid in [nil, ""] do
+    ~H"""
+    <div
+      class="pt-1 text-xs text-gray-400 dark:text-gray-500"
+      title={"Cannot link to exchanges — '#{@tenant_name}' tenant not found in this environment"}
+    >
+      Filter HTTP exchanges by this run (unavailable — '{@tenant_name}' tenant missing)
+    </div>
+    """
+  end
+
+  defp exchange_filter_link(assigns) do
+    ~H"""
+    <div class="pt-1">
+      <.link
+        navigate={ExchangeLink.build(@run, @tenant_id, @timezone, @header_name)}
+        class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+      >
+        Filter HTTP exchanges by this run →
+      </.link>
+    </div>
+    """
+  end
+
+  # Look up tenant ids for a list of names in a single Ash read. Returns
+  # a `%{name => id}` map; missing tenants simply don't appear in the
+  # result. Called from :load_deferred_state so the synchronous Ash
+  # query doesn't block the LiveView's first paint.
+  defp lookup_tenant_ids_by_name(names) do
+    case ReactiveProxy.Accounts.Tenant
+         |> Ash.Query.filter(name in ^names)
+         |> Ash.Query.select([:id, :name])
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, tenants} -> Map.new(tenants, fn t -> {t.name, t.id} end)
+      _ -> %{}
     end
   end
 end

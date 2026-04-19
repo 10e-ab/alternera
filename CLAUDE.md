@@ -38,6 +38,23 @@ This means:
 
 **If you push without explicit permission, you are violating a critical rule.**
 
+## 🛠️ MUST RUN `mix format` BEFORE EVERY COMMIT 🛠️
+**ABSOLUTE RULE: When the user asks to commit, the FIRST thing you do — before `git add`, before `git status`, before anything else — is run `mix format` on the WHOLE TREE (no path arguments).**
+
+This means:
+- ✅ Run `mix format` (no arguments) the moment "commit" is requested
+- ✅ Then stage, then commit — formatter changes go INTO the same commit
+- ✅ Treat formatter drift as a fix, not as "unrelated noise" — silence is the goal
+- ❌ DO NOT ask the user "should I include the format changes" — just include them
+- ❌ DO NOT skip format because "the drift is pre-existing" — fix it
+- ❌ DO NOT only format your own files and leave other drift untouched — format the whole tree
+- ❌ DO NOT report "ready to commit" while `mix format --check-formatted` would fail
+- ❌ DO NOT propose splitting format into a separate commit — fold it in
+
+**The whole point of having a formatter is that nobody ever has to think about it. If you keep flagging format drift at commit time, you are wasting the user's attention. Just run the formatter.**
+
+**If you commit without running `mix format` first, you are violating a critical rule.**
+
 ## Project guidelines
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
@@ -99,11 +116,11 @@ DO NOT:
 
 
 ## Formatting Guidelines
-- DO NOT run `mix format` automatically after every change
+- DO NOT run `mix format` automatically after every change (it pollutes the diff while you're still iterating)
 - ONLY run `mix format` when:
   1. Explicitly asked by the user
-  2. Before committing changes (when asked to commit)
-- When asked to commit, ALWAYS run `mix format` first, then run `mix precommit` to check for any issues
+  2. Before committing changes — see the "MUST RUN `mix format` BEFORE EVERY COMMIT" critical rule above
+- The pre-commit `mix format` is **non-negotiable** and **whole-tree** (no path arguments). Do not negotiate this with the user; do not propose splitting the formatting into a separate commit; do not flag pre-existing drift as "out of scope". Just run `mix format`, then `mix precommit`, then commit. Format changes go into the same commit as the work.
 
 # Development Guidelines
 * You are allowed to run `mix compile` when needed (e.g., to verify changes compile correctly). Avoid `mix compile --force` unless necessary for a clean rebuild.

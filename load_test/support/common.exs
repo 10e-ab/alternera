@@ -12,19 +12,90 @@ defmodule LoadTest.Common do
   # Phase 2: Test tenant ID from environment (for header-based tenant identification)
   @test_tenant_id System.get_env("TEST_TENANT_ID")
 
+  @run_id_key {__MODULE__, :run_id}
+  @scenario_context_key {__MODULE__, :scenario_context}
+
   def proxy_host, do: @proxy_host
   def proxy_port, do: @proxy_port
 
   @doc """
+  Returns the unique run ID for this load-test invocation. Honors
+  `LOAD_TEST_RUN_ID` from the environment (set by Observatory so the
+  `x-load-test-run-id` header on every exchange matches the Observatory
+  TestRun row), otherwise generates one on first access.
+  """
+  def run_id do
+    case :persistent_term.get(@run_id_key, nil) do
+      nil ->
+        id =
+          case System.get_env("LOAD_TEST_RUN_ID") do
+            v when is_binary(v) and v != "" ->
+              v
+
+            _ ->
+              "lt_" <>
+                (:crypto.strong_rand_bytes(6) |> Base.hex_encode32(case: :lower, padding: false))
+          end
+
+        :persistent_term.put(@run_id_key, id)
+        id
+
+      id ->
+        id
+    end
+  end
+
+  @doc """
+  Set the active scenario context. Subsequent `get_test_headers/0` calls will
+  include these as `x-load-test-*` request headers so the server logs can be
+  correlated back to a specific scenario / mode.
+
+  Pass `nil` to clear.
+
+  NOTE: `:persistent_term.put/2` triggers a global GC. Only call this
+  between scenarios (where we already pause for socket cleanup), never on
+  the per-request hot path.
+
+  The `_ = run_id()` call below is belt-and-suspenders: `load_test.exs`
+  realises the run id at script startup (before any Tasks spawn), so
+  workers already observe the same id. The call here guards against a
+  future refactor that reorders startup.
+  """
+  def set_scenario_context(nil) do
+    :persistent_term.erase(@scenario_context_key)
+    :ok
+  end
+
+  def set_scenario_context(%{} = ctx) do
+    _ = run_id()
+    :persistent_term.put(@scenario_context_key, ctx)
+    :ok
+  end
+
+  @doc """
+  Get the active scenario context (or %{} if none set).
+  """
+  def get_scenario_context do
+    :persistent_term.get(@scenario_context_key, %{})
+  end
+
+  @doc """
   Get test headers for remote testing.
-  Returns list of headers to include in all test requests.
+  Returns list of headers to include in all test requests:
+    - `x-test-tenant-id` (if `TEST_TENANT_ID` env var is set)
+    - `x-load-test-run-id` and any `x-load-test-*` keys from the active
+      scenario context, so individual requests can be identified in the
+      proxy/server logs.
   """
   def get_test_headers do
-    if @test_tenant_id do
-      [{"x-test-tenant-id", @test_tenant_id}]
-    else
-      []
-    end
+    tenant_headers =
+      if @test_tenant_id, do: [{"x-test-tenant-id", @test_tenant_id}], else: []
+
+    scenario_headers =
+      get_scenario_context()
+      |> Enum.map(fn {k, v} -> {"x-load-test-#{k}", to_string(v)} end)
+
+    [{"x-load-test-run-id", run_id()} | tenant_headers ++ scenario_headers]
   end
 
   @doc """

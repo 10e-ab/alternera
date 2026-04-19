@@ -30,6 +30,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   """
 
   require Logger
+  alias ReactiveProxy.SystemTest.RequestHeaders
 
   # Bodies larger than this are sent via streaming to handle HTTP/2 flow control
   @large_body_streaming_threshold 50_000
@@ -40,16 +41,10 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   @system_test_ip {127, 0, 0, 3}
   @test_request_id_header "x-test-request-id"
 
-  # Phase 2: Test tenant ID from environment (for header-based tenant identification)
-  @test_tenant_id System.get_env("TEST_TENANT_ID")
-
-  defp get_test_headers do
-    if @test_tenant_id do
-      [{"x-test-tenant-id", @test_tenant_id}]
-    else
-      []
-    end
-  end
+  # Delegates to the shared module so both protocol_request_helper and
+  # system_test_helper produce the same header set.
+  # See RequestHeaders for the full list.
+  defp get_test_headers, do: RequestHeaders.headers()
 
   @doc """
   Make a request through the proxy with the specified protocol.

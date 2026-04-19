@@ -62,7 +62,9 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
       {:error, reason} -> Logger.warning("Could not start PubSub: #{inspect(reason)}")
     end
 
-    # Load test support files
+    # Load test support files (request_headers must be loaded first because
+    # both system_test_helper and protocol_request_helper delegate to it).
+    Code.require_file("system_test/support/test_request_headers.ex")
     Code.require_file("system_test/support/system_test_helper.ex")
 
     # Reset the system test tenant to known defaults before each test file.
