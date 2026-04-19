@@ -8,7 +8,7 @@
 - [ ] In load and system test send http headers to tell the test name or load test scenario other settings
 ## UI/Frontend
 - [ ] Manually test body transformers
-- [ ] Unify style for hover over collapsed views
+- [x] Unify style for hover over collapsed views — added global `button { cursor: pointer }` rule in `assets/css/app.css` (Tailwind v4 preflight leaves buttons with default cursor)
 - [ ] Improve the diff and UI for test staleness. And make this an optional feature
 ### High Priority
 
