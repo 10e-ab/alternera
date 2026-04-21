@@ -21,6 +21,7 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
   """
 
   use ExUnit.Case, async: false
+  require Ash.Query
   require Logger
 
   @moduletag :system_test
@@ -641,7 +642,6 @@ defmodule ReactiveProxy.SystemTest.SearchIndexingTest do
   end
 
   defp apply_filters(query, filters) do
-    require Ash.Query
     Enum.reduce(filters, query, fn {key, value}, q -> apply_filter(q, key, value) end)
   end
 
