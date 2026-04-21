@@ -675,10 +675,16 @@ observatory_crontab =
   ]
   |> Enum.reject(&is_nil(elem(&1, 0)))
 
+# Disable Oban.Met auto-start so we can supervise it ourselves with tuned
+# options (reporter check_interval raised from the 1s default to 5s to cut
+# idle CPU from the job-counter loop).
+config :oban_met, auto_start: false
+
 # Configure Oban for background job processing
 config :reactive_proxy, Oban,
   repo: ReactiveProxy.ObanRepo,
   plugins: [
+    {Oban.Met, reporter: [check_interval: :timer.seconds(5)]},
     {Oban.Plugins.Cron,
      crontab:
        [
