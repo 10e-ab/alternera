@@ -191,9 +191,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   # Queue sampling configuration
   # Sample interval: how often to capture queue depths
-  @queue_sample_interval_ms 100
-  # Window size: keep 60 seconds of samples (600 samples at 100ms interval)
-  @queue_window_size 600
+  @queue_sample_interval_ms 500
+  # Window size: keep 60 seconds of samples (120 samples at 500ms interval)
+  @queue_window_size 120
   # Flush metrics to database every 60 seconds
   @flush_interval_ms 60_000
   # Broadcast pool stats every 5 seconds
@@ -203,8 +203,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     :metrics,
     :periodic_timer,
     :start_time,
-    # Rolling window of queue samples: [{timestamp_ms, queue_snapshot}]
+    # Rolling window of queue samples as an :queue deque of
+    # {timestamp_ms, queue_snapshot}. FIFO order: front = oldest.
     :queue_history,
+    # Current length of queue_history. Tracked explicitly because :queue.len/1
+    # is O(N); we need to check size every tick to enforce @queue_window_size.
+    :queue_history_size,
     # Timer for periodic queue sampling
     :queue_sample_timer,
     # Track tenants that have been active (for broadcasting zeros when idle)
@@ -601,7 +605,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       metrics: reset_metrics(),
       periodic_timer: nil,
       start_time: System.monotonic_time(:millisecond),
-      queue_history: [],
+      queue_history: :queue.new(),
+      queue_history_size: 0,
       queue_sample_timer: queue_timer,
       active_tenants: MapSet.new()
     }
@@ -625,7 +630,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       | enabled: true,
         metrics: reset_metrics(),
         start_time: System.monotonic_time(:millisecond),
-        queue_history: [],
+        queue_history: :queue.new(),
+        queue_history_size: 0,
         queue_sample_timer: queue_timer
     }
 
@@ -755,13 +761,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     now = System.monotonic_time(:millisecond)
     cutoff = now - window_ms
 
-    # Filter to samples within the window
+    # Filter to samples within the window. :queue.to_list/1 yields samples in
+    # FIFO (chronological) order, matching what the analyzer expects.
     samples =
       state.queue_history
+      |> :queue.to_list()
       |> Enum.filter(fn {ts, _} -> ts >= cutoff end)
-      |> Enum.reverse()
 
-    # Compute analysis
     analysis = analyze_queue_samples(samples)
 
     {:reply, %{samples: samples, analysis: analysis}, state}
@@ -780,19 +786,30 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   def handle_info(:sample_queues, state) do
     if state.queue_sample_timer do
-      # Capture current queue depths
       now = System.monotonic_time(:millisecond)
       snapshot = capture_queue_snapshot()
 
-      # Add to history, keeping only the last @queue_window_size samples
-      new_history =
-        [{now, snapshot} | state.queue_history]
-        |> Enum.take(@queue_window_size)
+      # Enqueue newest at rear; drop oldest from front once we exceed the
+      # window. Using :queue (two-list deque) + explicit size counter avoids
+      # the O(N) list copy the prior Enum.take/2 did on every tick.
+      queued = :queue.in({now, snapshot}, state.queue_history)
 
-      # Schedule next sample
+      {new_history, new_size} =
+        if state.queue_history_size + 1 > @queue_window_size do
+          {:queue.drop(queued), state.queue_history_size}
+        else
+          {queued, state.queue_history_size + 1}
+        end
+
       timer = Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
 
-      {:noreply, %{state | queue_history: new_history, queue_sample_timer: timer}}
+      {:noreply,
+       %{
+         state
+         | queue_history: new_history,
+           queue_history_size: new_size,
+           queue_sample_timer: timer
+       }}
     else
       {:noreply, state}
     end
