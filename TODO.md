@@ -5,7 +5,7 @@
 - [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
 - [ ] Make variables a pro feature
 - [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
-- [ ] In load and system test send http headers to tell the test name or load test scenario other settings
+- [x] In load and system test send http headers to tell the test name or load test scenario other settings
 ## UI/Frontend
 - [ ] Manually test body transformers
 - [x] Unify style for hover over collapsed views — added global `button { cursor: pointer }` rule in `assets/css/app.css` (Tailwind v4 preflight leaves buttons with default cursor)

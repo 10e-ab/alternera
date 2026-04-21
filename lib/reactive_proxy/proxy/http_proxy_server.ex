@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.TlsHandshakeParser
   alias ReactiveProxy.Proxy.TlsInfoExtractor
+  alias ReactiveProxy.Proxy.TrustedForwardedProto
   alias ReactiveProxy.Proxy.WebSocketHandler
   alias ReactiveProxy.Proxy.WebSocketRecorder
   alias ReactiveProxy.RateLimiting.RateLimitChecker
@@ -5811,7 +5812,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("WebSocket upgrade request detected")
     upgrade_start = System.monotonic_time(:microsecond)
 
-    is_ssl = ssl_socket?(socket)
+    inbound_is_ssl = ssl_socket?(socket)
     auth_info = Map.get(request_data, :auth_info, %{})
     tenant_id = Map.get(auth_info, :tenant_id)
     user_id = Map.get(request_data, :user_id)
@@ -5819,16 +5820,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Logger.debug("WebSocket auth_info: #{inspect(auth_info)}")
     Logger.debug("WebSocket tenant_id: #{inspect(tenant_id)}, user_id: #{inspect(user_id)}")
 
-    # Check :ws (cleartext) or :wss (TLS) based on connection type
-    ws_protocol = if is_ssl, do: :wss, else: :ws
+    # Inbound policy is ALWAYS based on the real client connection type — never the
+    # X-Forwarded-Proto header — so a remote client cannot bypass a tenant's
+    # allowed_inbound_protocols by spoofing a forwarded header.
+    ws_protocol = if inbound_is_ssl, do: :wss, else: :ws
     allowed_inbound = Settings.get_allowed_inbound_protocols_set(tenant_id)
     ws_allowed = MapSet.member?(allowed_inbound, ws_protocol)
+
+    # Upstream URL scheme may honor X-Forwarded-Proto, but ONLY when the inbound
+    # request came from a loopback peer — i.e. reactive_proxy is deployed behind
+    # a same-host TLS terminator (Caddy, Nginx). From any non-loopback client,
+    # the header is ignored to prevent scheme spoofing.
+    upstream_is_ssl =
+      inbound_is_ssl or TrustedForwardedProto.https?(request_data)
 
     if ws_allowed do
       process_websocket_upgrade(
         socket,
         request_data,
-        is_ssl,
+        upstream_is_ssl,
         tenant_id,
         user_id,
         auth_info,
