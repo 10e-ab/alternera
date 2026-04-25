@@ -272,7 +272,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "protocol_bridging" => to_string(tenant.protocol_bridging || :any),
       "allowed_protocol_bridges" => Enum.map(tenant.allowed_protocol_bridges || [], &to_string/1),
       "retry_policy" => to_string(tenant.retry_policy || :safe),
-      "enable_response_decompression" => tenant.enable_response_decompression != false
+      "enable_response_decompression" => tenant.enable_response_decompression != false,
+      "force_parse_reserialize" =>
+        if(is_boolean(tenant.force_parse_reserialize),
+          do: to_string(tenant.force_parse_reserialize),
+          else: "true"
+        )
     }
   end
 
@@ -417,7 +422,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       allowed_inbound_protocols: parse_atom_list_field(params["allowed_inbound_protocols"]),
       allowed_outbound_protocols: parse_atom_list_field(params["allowed_outbound_protocols"]),
       retry_policy: safe_to_existing_atom(params["retry_policy"]),
-      enable_response_decompression: params["enable_response_decompression"] == "true"
+      enable_response_decompression: params["enable_response_decompression"] == "true",
+      force_parse_reserialize: params["force_parse_reserialize"] == "true"
     }
 
     # Protocol bridging is a PRO feature — strip from params on Free tier

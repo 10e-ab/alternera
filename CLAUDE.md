@@ -230,6 +230,15 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**021-implement-a-byte** — Byte-Faithful HTTP Forwarding (mitmproxy-style architecture).
+A new HTTP/1.1 forwarding path that copies client request bytes to the upstream verbatim,
+parsing only for routing/recording. New modules in `lib/reactive_proxy/proxy/`:
+`PathSelector`, `Http1RequestParser`, `Http1BodyTee`, `ByteFaithfulForward`. 1:1
+client-to-upstream connection mapping (no pooling on this path), no proxy-injected
+headers (no `X-Forwarded-For`). Validation via existing `load_test/` and `system_test/`,
+compared through Observatory. HTTP/2 stays on the existing parse-and-reserialize path
+in Phase 1. See `specs/021-implement-a-byte/` for spec, plan, and contracts.
+
 ### Commands
 - `/specify [feature description]`: Create new feature specification
 - `/plan [implementation details]`: Generate implementation plan

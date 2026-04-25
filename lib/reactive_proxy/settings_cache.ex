@@ -445,7 +445,13 @@ defmodule ReactiveProxy.SettingsCache do
       protocol_bridging: tenant.protocol_bridging || :any,
       allowed_protocol_bridges: tenant.allowed_protocol_bridges || [],
       allowed_inbound_protocols_set: MapSet.new(allowed_inbound),
-      allowed_outbound_protocols_set: MapSet.new(allowed_outbound)
+      allowed_outbound_protocols_set: MapSet.new(allowed_outbound),
+      # Spec 021-implement-a-byte: defaults to true (safe / parse-reserialize)
+      force_parse_reserialize:
+        if(is_boolean(tenant.force_parse_reserialize),
+          do: tenant.force_parse_reserialize,
+          else: true
+        )
     }
   end
 

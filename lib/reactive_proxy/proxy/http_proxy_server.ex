@@ -544,6 +544,72 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
+    # Spec 021-implement-a-byte: dispatch IP-authenticated HTTP/1.1 traffic to
+    # the byte-faithful path when the tenant has opted in via
+    # `force_parse_reserialize: false`. Tenants that authenticate per-request
+    # via Proxy-Authorization headers fall through to the parse-reserialize
+    # path (no tenant context yet) regardless of their setting.
+    case maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip) do
+      :handled ->
+        :ok
+
+      :continue ->
+        do_handle_http1_connection_parse(socket, initial_data, connection_id, real_client_ip)
+    end
+  end
+
+  defp maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip) do
+    # CONNECT requests are HTTPS tunnel-establishment and require MITM/tunnel
+    # handling; the byte-faithful path forwards plain HTTP/1.1 only.
+    if connect_request?(initial_data) do
+      :continue
+    else
+      do_maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip)
+    end
+  end
+
+  defp connect_request?(<<"CONNECT ", _::binary>>), do: true
+  defp connect_request?(_), do: false
+
+  defp do_maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip) do
+    tenant_id =
+      case ReactiveProxy.Proxy.Authenticator.authenticate([], real_client_ip) do
+        {:ok, _user_id, %{tenant_id: id}} -> id
+        _ -> nil
+      end
+
+    if is_nil(tenant_id) do
+      # Cannot decide path without a tenant — fall through.
+      _ = ReactiveProxy.Proxy.PathSelector.select(:http1, nil, [])
+      :continue
+    else
+      decision = ReactiveProxy.Proxy.PathSelector.select(:http1, tenant_id, [])
+
+      case decision do
+        :byte_faithful ->
+          Logger.debug(
+            "[byte-faithful] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
+          )
+
+          _ =
+            ReactiveProxy.Proxy.ByteFaithfulForward.handle_connection(
+              socket,
+              real_client_ip,
+              tenant_id,
+              %{},
+              initial_data: initial_data
+            )
+
+          close_socket(socket)
+          :handled
+
+        :parse_reserialize ->
+          :continue
+      end
+    end
+  end
+
+  defp do_handle_http1_connection_parse(socket, initial_data, connection_id, real_client_ip) do
     # First, set to http_bin for HTTP parsing
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
     :ok = :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65_536}, {:active, false}])

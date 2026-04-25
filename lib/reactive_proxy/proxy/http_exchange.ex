@@ -141,7 +141,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :proxy_overhead_us,
         # Trailing headers
         :request_trailing_headers,
-        :response_trailing_headers
+        :response_trailing_headers,
+        # Forwarding mode tracking
+        :forwarding_mode
       ]
     end
 
@@ -872,6 +874,16 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :response_trailing_headers, :map do
       description "HTTP response trailing headers (sent after the body) as key-value pairs"
       default %{}
+    end
+
+    # Forwarding mode tracking
+    attribute :forwarding_mode, :atom do
+      allow_nil? false
+      default :parse_reserialize
+      public? true
+      constraints one_of: [:byte_faithful, :parse_reserialize, :mock]
+
+      description "Which forwarding path was used: byte_faithful (mitmproxy-style), parse_reserialize (default), or mock"
     end
 
     create_timestamp :created_at, public?: true

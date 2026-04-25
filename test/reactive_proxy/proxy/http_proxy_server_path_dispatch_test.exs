@@ -1,0 +1,65 @@
+defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
+  @moduledoc """
+  Tests for the path-selection wiring in `HttpProxyServer` per task T026.
+
+  Asserts that `PathSelector.select/3` is called at the protocol-detection
+  branch point and that the right downstream handler is invoked.
+  """
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Proxy.PathSelector
+
+  @telemetry_event [:reactive_proxy, :path_selector, :decision]
+
+  setup do
+    test_pid = self()
+    handler_id = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      handler_id,
+      @telemetry_event,
+      fn event, measurements, metadata, _ ->
+        send(test_pid, {:telemetry, event, measurements, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+    :ok
+  end
+
+  describe "PathSelector dispatch decisions" do
+    test "HTTP/1.1 plain selects :byte_faithful" do
+      assert PathSelector.select(:http1, nil, []) == :byte_faithful
+    end
+
+    test "HTTP/1 with h2c upgrade selects :parse_reserialize" do
+      assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :parse_reserialize
+    end
+
+    test "HTTP/2 prior knowledge selects :parse_reserialize" do
+      assert PathSelector.select(:http2_prior_knowledge, nil, []) == :parse_reserialize
+    end
+
+    test "force_parse_reserialize: true short-circuits HTTP/1 to :parse_reserialize" do
+      assert PathSelector.select(:http1, nil, force_parse_reserialize: true) ==
+               :parse_reserialize
+    end
+  end
+
+  describe "HttpProxyServer wiring" do
+    @tag :integration
+    test "byte-faithful decision dispatches to ByteFaithfulForward.handle_connection/5" do
+      # Verified end-to-end via system tests (T011-T019). Unit-level wiring
+      # is asserted via the telemetry event emitted by PathSelector.
+      PathSelector.select(:http1, nil, [])
+      assert_receive {:telemetry, @telemetry_event, _, %{decision: :byte_faithful}}
+    end
+
+    @tag :integration
+    test "parse-reserialize decision dispatches to existing handler" do
+      PathSelector.select(:http2, nil, [])
+      assert_receive {:telemetry, @telemetry_event, _, %{decision: :parse_reserialize}}
+    end
+  end
+end

@@ -47,7 +47,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :retry_policy,
     :enable_response_decompression,
     :ssl_verification_mode,
-    :ssl_skip_verification_hostnames
+    :ssl_skip_verification_hostnames,
+    :force_parse_reserialize
   ]
 
   @retention_fields [
@@ -562,6 +563,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "List of hostnames that should skip SSL certificate verification (supports wildcards)"
       default []
       public? true
+    end
+
+    attribute :force_parse_reserialize, :boolean do
+      allow_nil? false
+      default true
+      public? true
+
+      description "When true, forces parse-and-reserialize forwarding path for all exchanges (disables byte-faithful path). Defaults to true so byte-faithful path is opt-in."
     end
 
     # Partition-based retention (weeks) for table partitioning

@@ -555,6 +555,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </div>
           </div>
 
+          <div :if={Map.get(@full_exchange, :forwarding_mode)}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Forwarding Mode:
+            </span>
+            <span class="ml-2">
+              <.forwarding_mode_badge mode={Map.get(@full_exchange, :forwarding_mode)} />
+            </span>
+          </div>
+
           <.details_field
             :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
             label="Proxy User"
@@ -914,6 +923,35 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </.badge>
     """
   end
+
+  @doc """
+  Renders a forwarding-mode badge for the byte-faithful path
+  (spec 021-implement-a-byte). Mode is one of `:byte_faithful`,
+  `:parse_reserialize`, or `:mock` (or their string equivalents).
+  """
+  attr :mode, :any, required: true
+
+  def forwarding_mode_badge(assigns) do
+    ~H"""
+    <.badge
+      color={forwarding_mode_color(@mode)}
+      variant="solid"
+      class="text-xs"
+    >
+      {forwarding_mode_label(@mode)}
+    </.badge>
+    """
+  end
+
+  defp forwarding_mode_color(mode) when mode in [:byte_faithful, "byte_faithful"], do: "green"
+  defp forwarding_mode_color(mode) when mode in [:mock, "mock"], do: "purple"
+  defp forwarding_mode_color(_), do: "gray"
+
+  defp forwarding_mode_label(mode) when mode in [:byte_faithful, "byte_faithful"],
+    do: "byte-faithful"
+
+  defp forwarding_mode_label(mode) when mode in [:mock, "mock"], do: "mock"
+  defp forwarding_mode_label(_), do: "parse-and-reserialize"
 
   @doc """
   Renders a status code badge with appropriate coloring.

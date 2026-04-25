@@ -694,9 +694,41 @@
               </p>
             </div>
 
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4">
+              <label class="flex items-start cursor-pointer">
+                <input
+                  type="checkbox"
+                  name="form[force_parse_reserialize]"
+                  value="true"
+                  checked={@form_data["force_parse_reserialize"] == "true"}
+                  class="mt-1 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                />
+                <div class="ml-2">
+                  <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Force parse-and-reserialize for HTTP/1.1
+                  </span>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    When enabled (default), all HTTP/1.1 traffic goes through the parsing path. Disable to use the byte-faithful path: client request bytes are forwarded to the upstream verbatim (preserves header case and ordering, no
+                    <code>X-Forwarded-For</code>
+                    injected). Some recording-related settings become no-ops on the byte-faithful path.
+                  </p>
+                  <%= if @form_data["force_parse_reserialize"] != "true" do %>
+                    <p class="text-xs text-amber-700 dark:text-amber-400 mt-1 font-medium">
+                      ⚠ Byte-faithful mode active. Header rewriting, body redaction, and proxy-injected headers are disabled on this path. See spec 021-implement-a-byte for details.
+                    </p>
+                  <% end %>
+                </div>
+              </label>
+            </div>
+
             <div :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Protocol Bridging
+                <%= if @form_data["force_parse_reserialize"] != "true" do %>
+                  <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                    no-op on byte-faithful
+                  </span>
+                <% end %>
               </label>
               <select
                 name="form[protocol_bridging]"
@@ -1100,6 +1132,16 @@
               variant="small"
             >
               {if @tenant.enable_response_decompression != false, do: "Enabled", else: "Disabled"}
+            </.reactive_badge>
+          </:item>
+          <:item label="Force parse-and-reserialize for HTTP/1.1">
+            <.reactive_badge
+              color={if @tenant.force_parse_reserialize == false, do: "yellow", else: "blue"}
+              variant="small"
+            >
+              {if @tenant.force_parse_reserialize == false,
+                do: "Disabled (byte-faithful)",
+                else: "Enabled"}
             </.reactive_badge>
           </:item>
           <:item label="Recording Mode">

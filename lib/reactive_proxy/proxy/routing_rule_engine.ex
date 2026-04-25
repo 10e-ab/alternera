@@ -144,6 +144,33 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     end
   end
 
+  @doc """
+  Applies routing rules and returns an explicit `ForwardingDecision` per
+  contract `specs/021-implement-a-byte/contracts/internal-modules.md` §
+  RuleEngine. Used by the byte-faithful forwarding path (FR-013) to detect
+  whether rules left the request untouched.
+
+  Returns one of:
+    - `{:unchanged, request}` — no rules matched or rules were read-only
+    - `{:transformed, transformed_request}` — rules mutated the request
+    - `{:mock, mock_response}` — a mock rule fired
+  """
+  @spec apply_with_decision(map, term) ::
+          {:unchanged, map} | {:transformed, map} | {:mock, term}
+  def apply_with_decision(request, tenant_id) do
+    case apply_rules(request, tenant_id, []) do
+      {:ok, %{mock_response: mock} = _transformed, _applied} when not is_nil(mock) ->
+        {:mock, mock}
+
+      {:ok, transformed, applied_rules}
+      when applied_rules == [] or transformed == request ->
+        {:unchanged, request}
+
+      {:ok, transformed, _applied} ->
+        {:transformed, transformed}
+    end
+  end
+
   # NOTE: Admission control functions were removed as HTTP/2 pools
   # have their own backpressure (queue wait, retry logic).
   # The ETS table setup is kept for monitoring via get_admission_stats/0.
