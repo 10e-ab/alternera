@@ -33,6 +33,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   @recv_timeout 30_000
+  @keep_alive_idle_timeout 5_000
   @upstream_connect_timeout 10_000
   @max_request_bytes 1_048_576
   @capture_max_bytes 1_048_576
@@ -54,15 +55,29 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       pipeline_buffer: Keyword.get(opts, :initial_data, <<>>)
     }
 
+    Process.put(:byte_faithful_upstream, nil)
+
     try do
-      result = loop(state)
-      cleanup(state)
-      result
+      loop(state)
     rescue
       e ->
-        Logger.error("ByteFaithfulForward crashed: #{inspect(e)}")
-        cleanup(state)
+        Logger.error(
+          "ByteFaithfulForward crashed: #{inspect(e)}\n" <>
+            Exception.format_stacktrace(__STACKTRACE__)
+        )
+
         {:error, {:exception, e}}
+    after
+      close_tracked_upstream()
+      Process.delete(:byte_faithful_upstream)
+    end
+  end
+
+  defp close_tracked_upstream do
+    case Process.get(:byte_faithful_upstream) do
+      nil -> :ok
+      {:mock, _} -> :ok
+      socket -> :gen_tcp.close(socket)
     end
   end
 
@@ -74,7 +89,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         state = %{state | pipeline_buffer: rest}
         handle_request(parsed, state)
 
-      {:error, :closed} ->
+      {:error, reason} when reason in [:closed, :timeout, :etimedout] ->
+        # Clean disconnect or idle keep-alive expiry — no error to log.
         :ok
 
       {:error, reason} ->
@@ -85,6 +101,9 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   end
 
   defp read_request(state) do
+    # `total: 0` means we haven't observed any request bytes yet — the next
+    # recv is an idle keep-alive wait, so use the short timeout. Once we've
+    # received any bytes of a request, switch to the full @recv_timeout.
     read_request_loop(Http1RequestParser.new(), state.pipeline_buffer, state, 0)
   end
 
@@ -98,7 +117,12 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         {:ok, parsed, rest, state}
 
       {:incomplete, parser} ->
-        case do_recv(state.inbound) do
+        timeout =
+          if total == 0 and buf == <<>>,
+            do: @keep_alive_idle_timeout,
+            else: @recv_timeout
+
+        case do_recv(state.inbound, 0, timeout) do
           {:ok, more} -> read_request_loop(parser, more, state, total + byte_size(more))
           {:error, _} = err -> err
         end
@@ -138,65 +162,171 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # --- :unchanged path ---
 
   defp forward_unchanged(parsed, state) do
+    forward_unchanged(parsed, state, _retry_allowed = true)
+  end
+
+  defp forward_unchanged(parsed, state, retry_allowed) do
     requested_at = DateTime.utc_now()
     started_us = System.monotonic_time(:microsecond)
+    was_cached_upstream = state.upstream != nil
 
     case ensure_upstream(state, parsed) do
       {:ok, state} ->
-        case write_request_bytes(state.upstream, parsed, state.inbound) do
-          {:ok, req_body} ->
-            case relay_response(state.upstream, state.inbound) do
-              {:ok, response} ->
-                response_time_us = System.monotonic_time(:microsecond) - started_us
+        case attempt_request(parsed, state) do
+          {:ok, req_body, response} ->
+            response_time_us = System.monotonic_time(:microsecond) - started_us
+            emit_request_stop(parsed, req_body, response, response_time_us)
 
-                safe_record(parsed, req_body, response, %{
-                  state: state,
-                  requested_at: requested_at,
-                  response_time_us: response_time_us
-                })
+            safe_record(parsed, req_body, response, %{
+              state: state,
+              requested_at: requested_at,
+              response_time_us: response_time_us
+            })
 
-                if keep_alive?(parsed) do
-                  loop(state)
-                else
-                  :ok
-                end
+            state =
+              if Map.get(response, :upstream_keep_alive?, true) do
+                state
+              else
+                emit_upstream_close_observed(state)
+                drop_upstream(state)
+              end
 
-              {:error, reason} ->
-                Logger.warning("ByteFaithfulForward: response relay error: #{inspect(reason)}")
-                send_error(state.inbound, 502)
-                {:error, reason}
+            if keep_alive?(parsed) do
+              loop(state)
+            else
+              :ok
+            end
+
+          {:retry_with_fresh_upstream, reason} ->
+            # Stale cached upstream socket — drop it and retry once with a
+            # fresh upstream. Without this, a half-closed keep-alive socket
+            # forces 1 fresh outbound per inbound request → port exhaustion.
+            if retry_allowed and was_cached_upstream do
+              emit_upstream_event(:retry_after_stale, nil, nil, %{reason: reason})
+              state = drop_upstream(state)
+              forward_unchanged(parsed, state, false)
+            else
+              emit_request_error(parsed, :upstream_unavailable, reason, started_us)
+              Logger.warning("ByteFaithfulForward: upstream connection error: #{inspect(reason)}")
+              send_error(state.inbound, 502)
+              {:error, reason}
             end
 
           {:error, reason} ->
-            Logger.warning("ByteFaithfulForward: request write error: #{inspect(reason)}")
-            send_error(state.inbound, 502)
-            {:error, reason}
+            emit_request_error(parsed, :request_failed, reason, started_us)
+            Logger.warning("ByteFaithfulForward: request error: #{inspect(reason)}")
+            handle_upstream_error(parsed, state, 502, reason)
         end
 
       {:error, reason} ->
+        emit_request_error(parsed, :upstream_connect_failed, reason, started_us)
         Logger.warning("ByteFaithfulForward: upstream connect failed: #{inspect(reason)}")
-        send_error(state.inbound, 502)
-        {:error, reason}
+        handle_upstream_error(parsed, state, 502, reason)
     end
   end
 
-  defp write_request_bytes(upstream, parsed, inbound) do
-    head = parsed.raw_request_line <> parsed.raw_headers
+  # Decide whether an upstream-side error should tear down the inbound
+  # connection or whether we can return 502 and keep the inbound alive
+  # for subsequent requests.
+  #
+  # We only keep inbound alive when:
+  #   * the request had no body (so the inbound stream is in a clean
+  #     post-headers state), and
+  #   * the inbound itself is still healthy (the 502 send succeeded), and
+  #   * the request asked for keep-alive
+  #
+  # When any of these don't hold, we return {:error, reason} so the
+  # connection is torn down. Tearing inbound down on every upstream error
+  # is what causes a load-test client to reconnect on every failure,
+  # which 1:1 multiplies outbound TCP and can drive Bandit's listen
+  # backlog to overflow (`:etimedout` on subsequent connects).
+  defp handle_upstream_error(parsed, state, status, reason) do
+    framing = Http1RequestParser.body_framing(parsed)
 
-    with :ok <- do_send(upstream, head) do
-      framing = Http1RequestParser.body_framing(parsed)
+    if framing == :no_body and keep_alive?(parsed) do
+      case send_error_status(state.inbound, status) do
+        :ok ->
+          state = drop_upstream(state)
+          loop(state)
 
-      case Http1BodyTee.stream(
-             inbound,
-             upstream,
-             framing,
-             {:memory, @capture_max_bytes},
-             []
-           ) do
-        {:ok, captured} -> {:ok, captured || <<>>}
-        {:error, _} = err -> err
+        {:error, _} ->
+          {:error, reason}
       end
+    else
+      send_error(state.inbound, status)
+      {:error, reason}
     end
+  end
+
+  # Send a status response to the inbound that does NOT include
+  # `Connection: close` and that is followed by `Content-Length: N\r\n\r\n`,
+  # so the inbound parser can resync to read the next request.
+  defp send_error_status(socket, status) do
+    body = "Bad Gateway"
+
+    bytes =
+      "HTTP/1.1 #{status} Error\r\nContent-Length: #{byte_size(body)}\r\n\r\n#{body}"
+
+    do_send(socket, bytes)
+  end
+
+  defp attempt_request(parsed, state) do
+    head = parsed.raw_request_line <> parsed.raw_headers
+    framing = Http1RequestParser.body_framing(parsed)
+
+    case do_send(state.upstream, head) do
+      {:error, reason} when reason in [:closed, :epipe, :econnreset] ->
+        # No body bytes consumed yet — caller can safely retry on a fresh
+        # upstream socket.
+        {:retry_with_fresh_upstream, reason}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      :ok ->
+        case stream_body(state.inbound, state.upstream, framing) do
+          {:ok, req_body} ->
+            case relay_response(state.upstream, state.inbound) do
+              {:ok, response} ->
+                {:ok, req_body, response}
+
+              {:error, reason} when reason in [:closed, :timeout, :etimedout] ->
+                # Upstream half-closed after we sent the head but before it
+                # produced a response. Safe to retry on a fresh upstream
+                # IFF the request had no body — otherwise the inbound body
+                # bytes have already been consumed and cannot be replayed.
+                if framing == :no_body do
+                  {:retry_with_fresh_upstream, {:relay_response, reason}}
+                else
+                  {:error, {:relay_response, reason}}
+                end
+
+              {:error, reason} ->
+                {:error, {:relay_response, reason}}
+            end
+
+          {:error, reason} ->
+            {:error, {:stream_body, reason}}
+        end
+    end
+  end
+
+  defp stream_body(inbound, upstream, framing) do
+    case Http1BodyTee.stream(inbound, upstream, framing, {:memory, @capture_max_bytes}, []) do
+      {:ok, captured} -> {:ok, captured || <<>>}
+      {:error, _} = err -> err
+    end
+  end
+
+  defp drop_upstream(state) do
+    case state.upstream do
+      nil -> :ok
+      {:mock, _} -> :ok
+      socket -> :gen_tcp.close(socket)
+    end
+
+    Process.put(:byte_faithful_upstream, nil)
+    %{state | upstream: nil, upstream_addr: nil}
   end
 
   # --- response relay ---
@@ -226,7 +356,15 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                 # 100 Continue is informational; the real response follows.
                 relay_response(upstream, inbound)
               else
-                {:ok, %{status: status, headers: headers_map, body: body_bin}}
+                upstream_keep_alive? = response_keep_alive?(headers_map)
+
+                {:ok,
+                 %{
+                   status: status,
+                   headers: headers_map,
+                   body: body_bin,
+                   upstream_keep_alive?: upstream_keep_alive?
+                 }}
               end
 
             err ->
@@ -236,6 +374,27 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
       {:error, _} = err ->
         err
+    end
+  end
+
+  # If upstream says `Connection: close` (or omits keep-alive on HTTP/1.0)
+  # we must drop our cached socket; the next request through this same
+  # inbound connection would otherwise fail on a half-closed peer and incur
+  # a wasted round-trip + retry. Defaults to true for HTTP/1.1 responses
+  # without Connection: close.
+  defp response_keep_alive?(headers_map) do
+    case Map.get(headers_map, "connection") do
+      nil ->
+        true
+
+      v when is_binary(v) ->
+        tokens =
+          v
+          |> String.downcase()
+          |> String.split(",")
+          |> Enum.map(&String.trim/1)
+
+        not Enum.member?(tokens, "close")
     end
   end
 
@@ -423,30 +582,70 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # --- upstream connection management ---
 
   defp ensure_upstream(%{upstream: nil} = state, parsed) do
-    {host, port} = parse_authority(parsed.host)
+    {host, port} = upstream_target(parsed)
 
-    case :gen_tcp.connect(
-           String.to_charlist(host),
-           port,
-           [:binary, active: false, packet: :raw],
-           @upstream_connect_timeout
-         ) do
-      {:ok, socket} ->
-        {:ok, %{state | upstream: socket, upstream_addr: {host, port}}}
+    cond do
+      host == "" ->
+        {:error, :missing_host}
 
-      {:error, _} = err ->
-        err
+      self_loop?(host, port) ->
+        # Forwarding to (loopback, our own listen port) would fork-bomb the
+        # proxy via accept→reparse→reconnect. Refuse instead.
+        emit_upstream_event(:self_loop_refused, host, port)
+
+        Logger.warning("ByteFaithfulForward: refusing self-loop forward to #{host}:#{port}")
+
+        {:error, :self_loop}
+
+      true ->
+        do_open_upstream(state, host, port)
     end
   end
 
   defp ensure_upstream(%{upstream_addr: {host, port}} = state, parsed) do
-    {req_host, req_port} = parse_authority(parsed.host)
+    {req_host, req_port} = upstream_target(parsed)
 
     if {req_host, req_port} == {host, port} do
+      emit_upstream_event(:reuse, host, port)
       {:ok, state}
     else
+      emit_upstream_event(:host_change_close, host, port)
       :gen_tcp.close(state.upstream)
+      Process.put(:byte_faithful_upstream, nil)
       ensure_upstream(%{state | upstream: nil, upstream_addr: nil}, parsed)
+    end
+  end
+
+  defp do_open_upstream(state, host, port) do
+    # SO_LINGER {true, 0}: when we close the socket, the OS sends RST instead
+    # of FIN-ACK and the source ephemeral port is released immediately
+    # (skipping TIME_WAIT). Critical for the byte-faithful path because the
+    # 1:1 inbound:outbound design churns outbound sockets fast — without
+    # this, ephemeral ports backlog into TIME_WAIT and connect() starts
+    # returning :eaddrnotavail under sustained load. Safe because we only
+    # close after the full HTTP response is received and forwarded; nothing
+    # is in flight at close time.
+    opts = [
+      :binary,
+      {:active, false},
+      {:packet, :raw},
+      {:linger, {true, 0}}
+    ]
+
+    case :gen_tcp.connect(
+           String.to_charlist(host),
+           port,
+           opts,
+           @upstream_connect_timeout
+         ) do
+      {:ok, socket} ->
+        emit_upstream_event(:fresh_open, host, port)
+        Process.put(:byte_faithful_upstream, socket)
+        {:ok, %{state | upstream: socket, upstream_addr: {host, port}}}
+
+      {:error, reason} = err ->
+        emit_upstream_event(:connect_failed, host, port, %{reason: reason})
+        err
     end
   end
 
@@ -460,6 +659,56 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
       [host] ->
         {host, 80}
+    end
+  end
+
+  # Pick the upstream {host, port} for this request.
+  #
+  # When the request line is in absolute-URI form (proxy-style:
+  # `GET http://target/path HTTP/1.1`), the request target IS the routing
+  # target — RFC 7230 §5.3.2 makes it authoritative for proxies. The
+  # `Host:` header may legitimately differ; e.g. Mint's UnsafeProxy emits
+  # the proxy's own address as the Host header, which would loop us back
+  # to ourselves if used.
+  #
+  # For origin-form requests (`GET /path HTTP/1.1`), only the Host header
+  # tells us where to forward.
+  defp upstream_target(parsed) do
+    case parsed.request_target_authority do
+      {host, port} when is_binary(host) and is_integer(port) and port > 0 ->
+        {host, port}
+
+      _ ->
+        parse_authority(parsed.host)
+    end
+  end
+
+  # The proxy listens on `:port` from `:reactive_proxy` config (default 8888).
+  # Forwarding to (loopback host, listen port) would create a fork-bomb where
+  # the proxy connects to itself. Reject all variants of "this host" — the
+  # explicit loopback addresses and `localhost`. Cached at module-attribute
+  # level via `proxy_listen_port/0`.
+  defp self_loop?(host, port) do
+    port == proxy_listen_port() and loopback_host?(host)
+  end
+
+  defp loopback_host?(host) do
+    h = String.downcase(host)
+    h in ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]
+  end
+
+  defp proxy_listen_port do
+    case Process.get(:byte_faithful_listen_port) do
+      nil ->
+        port =
+          Application.get_env(:reactive_proxy, :proxy, [])
+          |> Keyword.get(:port, 8888)
+
+        Process.put(:byte_faithful_listen_port, port)
+        port
+
+      port ->
+        port
     end
   end
 
@@ -487,7 +736,11 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     request_headers_map = headers_list_to_map(parsed.headers)
 
     prepared_request = %{
-      record_id: Ecto.UUID.generate(),
+      # MUST be UUIDv7 — `http_exchanges` is range-partitioned by `id` with
+      # bounds derived from UUIDv7 timestamps. Random UUIDv4 ids fall into
+      # the per-tenant `_default` partition that the LiveView queries don't
+      # read, making byte-faithful traffic invisible after refresh.
+      record_id: Uniq.UUID.uuid7(),
       method: parsed.method |> Atom.to_string() |> String.upcase(),
       url: build_request_url(parsed, path),
       headers: request_headers_map,
@@ -596,24 +849,85 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     :ok
   end
 
-  defp cleanup(%{upstream: nil}), do: :ok
+  # --- telemetry ---
+  #
+  # Events emitted by this module:
+  #
+  #   * [:reactive_proxy, :byte_faithful, :upstream]
+  #       Measurements: %{count: 1}
+  #       Metadata:     %{event: atom, host: binary | nil, port: integer | nil, ...}
+  #       event ∈ [:fresh_open, :reuse, :host_change_close, :retry_after_stale,
+  #                :close_observed, :self_loop_refused, :connect_failed]
+  #
+  #   * [:reactive_proxy, :byte_faithful, :request, :stop]
+  #       Measurements: %{duration: microseconds, request_body_bytes,
+  #                       response_body_bytes}
+  #       Metadata:     %{method, status, http_version, host, port}
+  #
+  #   * [:reactive_proxy, :byte_faithful, :request, :error]
+  #       Measurements: %{duration: microseconds}
+  #       Metadata:     %{kind, reason, method, host, port}
 
-  defp cleanup(%{upstream: socket}) do
-    case socket do
-      {:mock, _} -> :ok
-      _ -> :gen_tcp.close(socket)
-    end
+  defp emit_upstream_event(event, host, port, extra \\ %{}) do
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :upstream],
+      %{count: 1},
+      Map.merge(%{event: event, host: host, port: port}, extra)
+    )
+  end
+
+  defp emit_upstream_close_observed(%{upstream_addr: {host, port}}) do
+    emit_upstream_event(:close_observed, host, port)
+  end
+
+  defp emit_upstream_close_observed(_), do: :ok
+
+  defp emit_request_stop(parsed, req_body, response, duration_us) do
+    {host, port} = upstream_target(parsed)
+
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :request, :stop],
+      %{
+        duration: duration_us,
+        request_body_bytes: byte_size(req_body),
+        response_body_bytes: byte_size(response.body)
+      },
+      %{
+        method: parsed.method,
+        status: response.status,
+        http_version: parsed.http_version,
+        host: host,
+        port: port
+      }
+    )
+  end
+
+  defp emit_request_error(parsed, kind, reason, started_us) do
+    {host, port} = upstream_target(parsed)
+
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :request, :error],
+      %{duration: System.monotonic_time(:microsecond) - started_us},
+      %{
+        kind: kind,
+        reason: reason,
+        method: parsed.method,
+        host: host,
+        port: port
+      }
+    )
   end
 
   # --- socket abstraction (gen_tcp + mock) ---
 
-  defp do_recv(socket), do: do_recv(socket, 0)
+  defp do_recv(socket), do: do_recv(socket, 0, @recv_timeout)
+  defp do_recv(socket, len), do: do_recv(socket, len, @recv_timeout)
 
-  defp do_recv({:mock, pid}, len) do
-    GenServer.call(pid, {:recv, len, @recv_timeout}, @recv_timeout + 1_000)
+  defp do_recv({:mock, pid}, len, timeout) do
+    GenServer.call(pid, {:recv, len, timeout}, timeout + 1_000)
   end
 
-  defp do_recv(socket, len), do: :gen_tcp.recv(socket, len, @recv_timeout)
+  defp do_recv(socket, len, timeout), do: :gen_tcp.recv(socket, len, timeout)
 
   defp do_send({:mock, pid}, data), do: GenServer.call(pid, {:send, data})
   defp do_send(socket, data), do: :gen_tcp.send(socket, data)

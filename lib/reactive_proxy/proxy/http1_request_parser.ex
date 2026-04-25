@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Proxy.Http1RequestParser do
             raw_headers: <<>>,
             method: nil,
             path: nil,
+            request_target_authority: nil,
             http_version: nil,
             headers: [],
             request_line_length: 0,
@@ -29,6 +30,7 @@ defmodule ReactiveProxy.Proxy.Http1RequestParser do
           raw_headers: binary,
           method: atom,
           path: binary,
+          request_target_authority: {String.t(), :inet.port_number()} | nil,
           http_version: {1, 0} | {1, 1},
           headers: [{binary, binary}],
           host: binary,
@@ -62,6 +64,7 @@ defmodule ReactiveProxy.Proxy.Http1RequestParser do
             raw_request_line: raw_request_line,
             method: normalize_method(method),
             path: normalize_path(path),
+            request_target_authority: extract_request_authority(path),
             http_version: version,
             request_line_length: consumed
         }
@@ -140,6 +143,7 @@ defmodule ReactiveProxy.Proxy.Http1RequestParser do
       raw_headers: parser.raw_headers,
       method: parser.method,
       path: parser.path,
+      request_target_authority: parser.request_target_authority,
       http_version: parser.http_version,
       headers: headers,
       host: host,
@@ -149,6 +153,43 @@ defmodule ReactiveProxy.Proxy.Http1RequestParser do
       connection_tokens: connection_tokens
     }
   end
+
+  # Captures the authority component of the request target when the
+  # request line is in absolute-URI form (e.g.
+  # `GET http://example.com:8080/path HTTP/1.1`). For proxies, this is
+  # the *authoritative* upstream target — the `Host:` header may
+  # legitimately differ (e.g. Mint's UnsafeProxy emits the proxy's own
+  # address as the Host header). Returns nil for origin-form requests.
+  defp extract_request_authority({:absoluteURI, scheme, host, port, _path}) do
+    host_str = if is_atom(host), do: Atom.to_string(host), else: to_string(host)
+    {host_str, normalize_authority_port(scheme, port)}
+  end
+
+  defp extract_request_authority(_), do: nil
+
+  defp normalize_authority_port(_scheme, port) when is_integer(port) and port > 0, do: port
+
+  defp normalize_authority_port(scheme, port) when is_binary(port) do
+    case Integer.parse(port) do
+      {n, _} when n > 0 -> n
+      _ -> default_port_for(scheme)
+    end
+  end
+
+  defp normalize_authority_port(scheme, _), do: default_port_for(scheme)
+
+  defp default_port_for(:http), do: 80
+  defp default_port_for(:https), do: 443
+
+  defp default_port_for(scheme) when is_binary(scheme) do
+    case String.downcase(scheme) do
+      "http" -> 80
+      "https" -> 443
+      _ -> 80
+    end
+  end
+
+  defp default_port_for(_), do: 80
 
   defp find_header(headers, lower_name) do
     Enum.find_value(headers, fn {name, value} ->
@@ -195,7 +236,13 @@ defmodule ReactiveProxy.Proxy.Http1RequestParser do
 
   defp normalize_path({:abs_path, path}), do: path
   defp normalize_path({:absoluteURI, _scheme, _host, _port, path}), do: path
-  defp normalize_path({:scheme, host, port}), do: "#{host}:#{port}"
+
+  defp normalize_path({:scheme, host, port}) do
+    h = if is_atom(host), do: Atom.to_string(host), else: to_string(host)
+    p = if is_atom(port), do: Atom.to_string(port), else: to_string(port)
+    h <> ":" <> p
+  end
+
   defp normalize_path(path) when is_binary(path), do: path
 
   defp normalize_path(other) do

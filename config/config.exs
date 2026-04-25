@@ -167,7 +167,7 @@ config :reactive_proxy,
     # Limits concurrent connections in handshake phase to prevent CPU exhaustion
     max_pending_handshakes: 500,
     # Total connection limit across all tenants
-    max_total_connections: 10_000,
+    max_total_connections: 5_000,
 
     # Inbound timeouts (client -> proxy) in milliseconds
     inbound_initial_request_timeout_ms: 30_000,
