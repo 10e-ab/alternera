@@ -3293,11 +3293,145 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats) do
     Logger.debug("[SSL] No HTTP/2 ALPN negotiated for #{host}, parsing as HTTP/1.1")
-    :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
     tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
     inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
 
+    case maybe_dispatch_byte_faithful_ssl(
+           ssl_socket,
+           client_ip,
+           tenant_id,
+           user_id,
+           auth_info,
+           host,
+           port
+         ) do
+      :handled ->
+        # ByteFaithfulForward owned the connection and closed it; honor inbound
+        # connection record close.
+        close_connection(ssl_socket, inbound_id, :normal, conn_stats)
+
+      :continue ->
+        :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
+
+        do_handle_http1_ssl_request_parse(
+          ssl_socket,
+          host,
+          port,
+          client_ip,
+          user_id,
+          auth_info,
+          conn_stats,
+          tenant_id,
+          inbound_id
+        )
+    end
+  end
+
+  # FR-019a: HTTP/1.1 inside a TLS-terminated CONNECT-MITM tunnel uses the same
+  # byte-faithful dispatch rules as plaintext HTTP/1.1. Auth has already happened
+  # on the outer CONNECT request, so `auth_info` already carries `tenant_id` and
+  # we only need to consult PathSelector. Returns `:handled` when the byte-faithful
+  # path took ownership of the SSL socket, `:continue` when the caller should fall
+  # through to the existing parse-reserialize path.
+  defp maybe_dispatch_byte_faithful_ssl(
+         _ssl_socket,
+         _client_ip,
+         nil,
+         _user_id,
+         _auth_info,
+         _host,
+         _port
+       ) do
+    # No tenant context — cannot make a path decision. Fall through.
+    :continue
+  end
+
+  defp maybe_dispatch_byte_faithful_ssl(
+         ssl_socket,
+         client_ip,
+         tenant_id,
+         user_id,
+         auth_info,
+         connect_host,
+         connect_port
+       ) do
+    case ReactiveProxy.Proxy.PathSelector.select(:http1, tenant_id, []) do
+      :parse_reserialize ->
+        :continue
+
+      :byte_faithful ->
+        Logger.debug(
+          "[byte-faithful] dispatching HTTPS HTTP/1.1 inside CONNECT-MITM tunnel from #{client_ip} (tenant=#{tenant_id}, target=#{connect_host}:#{connect_port})"
+        )
+
+        :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
+
+        case :ssl.recv(ssl_socket, 0, 30_000) do
+          {:ok, initial_data} ->
+            byte_faithful_auth_info =
+              auth_info
+              |> Map.take([:method, :ip, :tenant_id, :display_name, :inbound_connection_id])
+              |> Map.put(:proxy_user_id, user_id)
+
+            result =
+              ReactiveProxy.Proxy.ByteFaithfulForward.handle_connection(
+                ssl_socket,
+                client_ip,
+                tenant_id,
+                byte_faithful_auth_info,
+                initial_data: initial_data,
+                upstream_authority: {connect_host, connect_port}
+              )
+
+            case result do
+              {:fallback, _raw_bytes} ->
+                # FR-013 fallback (rule mutation, mock, spy, auto-mock) inside
+                # an SSL tunnel is not yet supported — replaying raw bytes
+                # through the SSL parse-reserialize path requires a transport-
+                # aware variant of `parse_request_from_data` (tracked as T057a).
+                # Until then, log and close so the gap is visible.
+                Logger.warning(
+                  "[byte-faithful] HTTPS rule/mock fallback not yet supported (tenant=#{tenant_id}); closing connection"
+                )
+
+                :handled
+
+              :ok ->
+                :handled
+
+              {:error, reason} ->
+                Logger.warning(
+                  "[byte-faithful] HTTPS forward error (tenant=#{tenant_id}): #{inspect(reason)}"
+                )
+
+                :handled
+            end
+
+          {:error, :closed} ->
+            :handled
+
+          {:error, reason} ->
+            Logger.warning(
+              "[byte-faithful] HTTPS initial recv failed (tenant=#{tenant_id}): #{inspect(reason)}"
+            )
+
+            :handled
+        end
+    end
+  end
+
+  defp do_handle_http1_ssl_request_parse(
+         ssl_socket,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info,
+         conn_stats,
+         tenant_id,
+         inbound_id
+       ) do
     case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
       {:ok, request_data} ->
         # Set process_start_time AFTER parsing — parsing blocks on socket read

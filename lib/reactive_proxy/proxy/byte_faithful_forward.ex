@@ -38,7 +38,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   @max_request_bytes 1_048_576
   @capture_max_bytes 1_048_576
 
-  @type socket :: :gen_tcp.socket() | {:mock, pid}
+  @type socket :: :gen_tcp.socket() | :ssl.sslsocket() | {:mock, pid}
+  @type transport :: :tcp | :tls | :mock
   @type reason :: term
 
   @spec handle_connection(socket, String.t(), Ecto.UUID.t() | nil, map, keyword) ::
@@ -56,6 +57,15 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     }
 
     Process.put(:byte_faithful_upstream, nil)
+    Process.put(:byte_faithful_scheme, scheme_for_transport(transport(inbound_socket)))
+
+    case Keyword.get(opts, :upstream_authority) do
+      {host, port} when is_binary(host) and is_integer(port) and port > 0 ->
+        Process.put(:byte_faithful_upstream_authority, {host, port})
+
+      _ ->
+        :ok
+    end
 
     try do
       loop(state)
@@ -70,14 +80,25 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     after
       close_tracked_upstream()
       Process.delete(:byte_faithful_upstream)
+      Process.delete(:byte_faithful_upstream_authority)
+      Process.delete(:byte_faithful_scheme)
+    end
+  end
+
+  defp scheme_for_transport(:tls), do: "https"
+  defp scheme_for_transport(_), do: "http"
+
+  defp current_scheme do
+    case Process.get(:byte_faithful_scheme) do
+      s when is_binary(s) -> s
+      _ -> "http"
     end
   end
 
   defp close_tracked_upstream do
     case Process.get(:byte_faithful_upstream) do
       nil -> :ok
-      {:mock, _} -> :ok
-      socket -> :gen_tcp.close(socket)
+      socket -> do_close(socket)
     end
   end
 
@@ -254,10 +275,19 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
     case ensure_upstream(state, parsed) do
       {:ok, state} ->
+        ensure_upstream_us = System.monotonic_time(:microsecond) - started_us
+
         case attempt_request(parsed, state) do
-          {:ok, req_body, response} ->
+          {:ok, req_body, response, phases} ->
             response_time_us = System.monotonic_time(:microsecond) - started_us
-            emit_request_stop(parsed, req_body, response, response_time_us)
+
+            emit_request_stop(
+              parsed,
+              req_body,
+              response,
+              response_time_us,
+              Map.put(phases, :ensure_upstream_us, ensure_upstream_us)
+            )
 
             safe_record(parsed, req_body, response, %{
               state: state,
@@ -355,6 +385,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   defp attempt_request(parsed, state) do
     head = parsed.raw_request_line <> parsed.raw_headers
     framing = Http1RequestParser.body_framing(parsed)
+    t_start = System.monotonic_time(:microsecond)
 
     case do_send(state.upstream, head) do
       {:error, reason} when reason in [:closed, :epipe, :econnreset] ->
@@ -366,6 +397,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         {:error, reason}
 
       :ok ->
+        t_after_head = System.monotonic_time(:microsecond)
         # Body bytes that arrived in the same TCP packet as the request head
         # are sitting in `state.pipeline_buffer`; hand them to the body tee so
         # they're forwarded to the upstream before reading more from inbound.
@@ -378,9 +410,19 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
         case stream_body(state.inbound, state.upstream, framing, initial_body) do
           {:ok, req_body} ->
+            t_after_body = System.monotonic_time(:microsecond)
+
             case relay_response(state.upstream, state.inbound) do
               {:ok, response} ->
-                {:ok, req_body, response}
+                t_after_relay = System.monotonic_time(:microsecond)
+
+                phases = %{
+                  send_head_us: t_after_head - t_start,
+                  send_body_us: t_after_body - t_after_head,
+                  relay_response_us: t_after_relay - t_after_body
+                }
+
+                {:ok, req_body, response, phases}
 
               {:error, reason} when reason in [:closed, :timeout, :etimedout] ->
                 # Upstream half-closed after we sent the head but before it
@@ -413,12 +455,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   end
 
   defp drop_upstream(state) do
-    case state.upstream do
-      nil -> :ok
-      {:mock, _} -> :ok
-      socket -> :gen_tcp.close(socket)
-    end
-
+    do_close(state.upstream)
     Process.put(:byte_faithful_upstream, nil)
     %{state | upstream: nil, upstream_addr: nil}
   end
@@ -431,9 +468,14 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # is purely additive and never affects what is written to the inbound socket.
 
   defp relay_response(upstream, inbound) do
+    t0 = System.monotonic_time(:microsecond)
+
     case read_response_head(upstream, <<>>) do
       {:ok, head_bytes, framing, status, headers_map, body_carryover} ->
+        t_after_head_read = System.monotonic_time(:microsecond)
+
         with :ok <- do_send(inbound, head_bytes) do
+          t_after_head_send = System.monotonic_time(:microsecond)
           captured0 = clamp(body_carryover)
 
           result =
@@ -451,13 +493,21 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                 relay_response(upstream, inbound)
               else
                 upstream_keep_alive? = response_keep_alive?(headers_map)
+                t_end = System.monotonic_time(:microsecond)
+
+                phases = %{
+                  upstream_head_us: t_after_head_read - t0,
+                  send_head_to_client_us: t_after_head_send - t_after_head_read,
+                  body_copy_us: t_end - t_after_head_send
+                }
 
                 {:ok,
                  %{
                    status: status,
                    headers: headers_map,
                    body: body_bin,
-                   upstream_keep_alive?: upstream_keep_alive?
+                   upstream_keep_alive?: upstream_keep_alive?,
+                   relay_phases: phases
                  }}
               end
 
@@ -704,13 +754,23 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       {:ok, state}
     else
       emit_upstream_event(:host_change_close, host, port)
-      :gen_tcp.close(state.upstream)
+      do_close(state.upstream)
       Process.put(:byte_faithful_upstream, nil)
       ensure_upstream(%{state | upstream: nil, upstream_addr: nil}, parsed)
     end
   end
 
   defp do_open_upstream(state, host, port) do
+    # Upstream transport mirrors inbound transport: TLS inbound (CONNECT-MITM)
+    # → TLS upstream; plaintext inbound → plaintext upstream. This preserves
+    # the original target authority's scheme end-to-end (FR-019b).
+    case transport(state.inbound) do
+      :tls -> do_open_upstream_tls(state, host, port)
+      _ -> do_open_upstream_tcp(state, host, port)
+    end
+  end
+
+  defp do_open_upstream_tcp(state, host, port) do
     # SO_LINGER {true, 0}: when we close the socket, the OS sends RST instead
     # of FIN-ACK and the source ephemeral port is released immediately
     # (skipping TIME_WAIT). Critical for the byte-faithful path because the
@@ -739,6 +799,72 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
       {:error, reason} = err ->
         emit_upstream_event(:connect_failed, host, port, %{reason: reason})
+        err
+    end
+  end
+
+  defp do_open_upstream_tls(state, host, port) do
+    # FR-019b: reuse the tenant's existing TLS settings (CA bundle, hostname
+    # verification, SNI) — same source the parse-and-reserialize path uses.
+    # ALPN is fixed to http/1.1 because the byte-faithful path does not
+    # bridge to HTTP/2 (FR-016).
+    #
+    # Handshake performance options mirror `mint_http2_pool.ex` so byte-faithful
+    # connections amortize handshake cost the same way the Mint pool does:
+    # `session_tickets: :auto` (TLS 1.3 ticket-based resumption) and
+    # `reuse_sessions: true` (TLS 1.2 session-id resumption) let repeated
+    # connections to the same upstream skip the full handshake. Buffer / nodelay
+    # tuning matches the parse-reserialize path so the comparison isolates the
+    # parse-vs-forward cost rather than transport setup differences.
+    base_opts = [
+      :binary,
+      {:active, false},
+      {:packet, :raw},
+      {:linger, {true, 0}},
+      {:alpn_advertised_protocols, ["http/1.1"]},
+      {:server_name_indication, String.to_charlist(host)},
+      {:versions, [:"tlsv1.3", :"tlsv1.2"]},
+      {:session_tickets, :auto},
+      {:reuse_sessions, true},
+      {:sndbuf, 256 * 1024},
+      {:recbuf, 256 * 1024},
+      {:nodelay, true}
+    ]
+
+    tenant_opts =
+      case state.tenant_id do
+        nil ->
+          []
+
+        tenant_id ->
+          case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+            {:ok, opts} ->
+              opts
+
+            {:error, reason} ->
+              Logger.warning(
+                "[byte-faithful] tenant TLS options unavailable for #{tenant_id}/#{host}: #{inspect(reason)} — falling back to verify_none"
+              )
+
+              [{:verify, :verify_none}]
+          end
+      end
+
+    opts = base_opts ++ tenant_opts
+
+    case :ssl.connect(
+           String.to_charlist(host),
+           port,
+           opts,
+           @upstream_connect_timeout
+         ) do
+      {:ok, socket} ->
+        emit_upstream_event(:fresh_open_tls, host, port)
+        Process.put(:byte_faithful_upstream, socket)
+        {:ok, %{state | upstream: socket, upstream_addr: {host, port}}}
+
+      {:error, reason} = err ->
+        emit_upstream_event(:connect_failed_tls, host, port, %{reason: reason})
         err
     end
   end
@@ -773,7 +899,18 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         {host, port}
 
       _ ->
-        parse_authority(parsed.host)
+        # Inside a TLS-terminated CONNECT-MITM tunnel, the CONNECT target
+        # authority (e.g. `httpbin.org:443`) IS the authoritative upstream
+        # — the inner request line is path-only and the Host header
+        # typically omits the port. Use the explicit authority opt when
+        # present; otherwise fall back to parsing the Host header.
+        case Process.get(:byte_faithful_upstream_authority) do
+          {host, port} when is_binary(host) and is_integer(port) and port > 0 ->
+            {host, port}
+
+          _ ->
+            parse_authority(parsed.host)
+        end
     end
   end
 
@@ -1013,10 +1150,16 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
           "#{host}:#{port}"
 
         _ ->
-          parsed.host
+          case Process.get(:byte_faithful_upstream_authority) do
+            {host, port} when is_binary(host) and is_integer(port) and port > 0 ->
+              "#{host}:#{port}"
+
+            _ ->
+              parsed.host
+          end
       end
 
-    "http://" <> authority <> path
+    current_scheme() <> "://" <> authority <> path
   end
 
   # Build the request shape that `RoutingRuleEngine.apply_with_decision/2`
@@ -1030,11 +1173,18 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
     {host, port} =
       case parsed.request_target_authority do
-        {h, p} when is_binary(h) and is_integer(p) -> {h, p}
-        _ -> parse_host_port(parsed.host)
+        {h, p} when is_binary(h) and is_integer(p) ->
+          {h, p}
+
+        _ ->
+          case Process.get(:byte_faithful_upstream_authority) do
+            {h, p} when is_binary(h) and is_integer(p) and p > 0 -> {h, p}
+            _ -> parse_host_port(parsed.host)
+          end
       end
 
-    url = "http://#{authority(host, port)}#{parsed.path}"
+    scheme = current_scheme()
+    url = "#{scheme}://#{authority(host, port)}#{parsed.path}"
 
     %{
       method: parsed.method |> Atom.to_string() |> String.upcase(),
@@ -1044,7 +1194,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       path: path,
       query_string: query_string(parsed.path),
       query_params: query_params,
-      scheme: "http",
+      scheme: scheme,
       port: port,
       client_ip: state.client_ip,
       tenant_id: state.tenant_id,
@@ -1280,16 +1430,22 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
   defp emit_upstream_close_observed(_), do: :ok
 
-  defp emit_request_stop(parsed, req_body, response, duration_us) do
+  defp emit_request_stop(parsed, req_body, response, duration_us, phases) do
     {host, port} = upstream_target(parsed)
+    relay_phases = Map.get(response, :relay_phases, %{})
 
-    :telemetry.execute(
-      [:reactive_proxy, :byte_faithful, :request, :stop],
+    measurements =
       %{
         duration: duration_us,
         request_body_bytes: byte_size(req_body),
         response_body_bytes: byte_size(response.body)
-      },
+      }
+      |> Map.merge(phases)
+      |> Map.merge(relay_phases)
+
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :request, :stop],
+      measurements,
       %{
         method: parsed.method,
         status: response.status,
@@ -1316,7 +1472,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     )
   end
 
-  # --- socket abstraction (gen_tcp + mock) ---
+  # --- socket abstraction (gen_tcp + ssl + mock) ---
 
   defp do_recv(socket), do: do_recv(socket, 0, @recv_timeout)
   defp do_recv(socket, len), do: do_recv(socket, len, @recv_timeout)
@@ -1325,8 +1481,31 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     GenServer.call(pid, {:recv, len, timeout}, timeout + 1_000)
   end
 
+  defp do_recv(socket, len, timeout) when is_tuple(socket) and elem(socket, 0) == :sslsocket,
+    do: :ssl.recv(socket, len, timeout)
+
   defp do_recv(socket, len, timeout), do: :gen_tcp.recv(socket, len, timeout)
 
   defp do_send({:mock, pid}, data), do: GenServer.call(pid, {:send, data})
+
+  defp do_send(socket, data) when is_tuple(socket) and elem(socket, 0) == :sslsocket,
+    do: :ssl.send(socket, data)
+
   defp do_send(socket, data), do: :gen_tcp.send(socket, data)
+
+  defp do_close(nil), do: :ok
+  defp do_close({:mock, _pid}), do: :ok
+
+  defp do_close(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket,
+    do: :ssl.close(socket)
+
+  defp do_close(socket), do: :gen_tcp.close(socket)
+
+  @doc false
+  @spec transport(socket) :: transport
+  def transport({:mock, _}), do: :mock
+
+  def transport(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket, do: :tls
+
+  def transport(_), do: :tcp
 end

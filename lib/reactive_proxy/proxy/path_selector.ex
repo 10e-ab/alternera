@@ -70,10 +70,21 @@ defmodule ReactiveProxy.Proxy.PathSelector do
     end
   end
 
+  # Byte-faithful supports HTTP/1.1 over either plaintext (`:http1`) or TLS
+  # (`:https1`). The wire protocol is HTTP/1.1 in both cases — the only
+  # difference is the transport. PathSelector returns `:byte_faithful` when
+  # the tenant allows EITHER variant outbound; the actual upstream transport
+  # is decided per-connection from the inbound transport (plain TCP →
+  # `:gen_tcp.connect`, TLS-terminated CONNECT-MITM inbound → `:ssl.connect`).
+  # See spec FR-019b.
   defp http1_outbound_allowed?(tenant_id, opts) do
     case Keyword.fetch(opts, :allowed_outbound_protocols) do
-      {:ok, list} -> :http1 in list
-      :error -> :http1 in tenant_setting(tenant_id, :allowed_outbound_protocols, [:http1, :http2])
+      {:ok, list} ->
+        Enum.any?(list, &(&1 in [:http1, :https1]))
+
+      :error ->
+        list = tenant_setting(tenant_id, :allowed_outbound_protocols, [:http1, :https1])
+        Enum.any?(list, &(&1 in [:http1, :https1]))
     end
   end
 

@@ -211,7 +211,7 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
     end
   end
 
-  # --- socket abstraction (gen_tcp + mock) ---
+  # --- socket abstraction (gen_tcp + ssl + mock) ---
 
   # Virtual socket that pre-yields a static prefix (stored in the process
   # dictionary keyed by `key`) before reading from the underlying socket.
@@ -247,11 +247,17 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
     GenServer.call(pid, {:recv, len, @recv_timeout}, @recv_timeout + 1_000)
   end
 
+  defp do_recv(socket, len) when is_tuple(socket) and elem(socket, 0) == :sslsocket,
+    do: :ssl.recv(socket, len, @recv_timeout)
+
   defp do_recv(socket, len), do: :gen_tcp.recv(socket, len, @recv_timeout)
 
   defp do_send({:mock, pid}, data) do
     GenServer.call(pid, {:send, data})
   end
+
+  defp do_send(socket, data) when is_tuple(socket) and elem(socket, 0) == :sslsocket,
+    do: :ssl.send(socket, data)
 
   defp do_send(socket, data), do: :gen_tcp.send(socket, data)
 
