@@ -38,7 +38,6 @@ defmodule ReactiveProxy.SystemTest.StatusCodeEdgeCasesTest do
 
   @moduletag :system_test
 
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do
@@ -556,6 +555,7 @@ defmodule ReactiveProxy.SystemTest.StatusCodeEdgeCasesTest do
       %{tenant: tenant}
     end
 
+    @tag :byte_faithful_incompatible
     test "all standard status codes work across HTTP/2", %{tenant: tenant} do
       status_codes = [
         200,

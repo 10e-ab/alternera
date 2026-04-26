@@ -137,21 +137,77 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   defp handle_request(parsed, state) do
     rule_request = build_rule_request(parsed, state)
 
-    # Mocks live in the `Tests` resource and are dispatched independently of
-    # the rule engine (FR-005). Check those first so a mock match short-
-    # circuits before any rule evaluation, with no upstream connection.
-    case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
-      {:ok, mock_response} ->
-        write_test_executor_mock(state.inbound, mock_response)
+    cond do
+      auto_mock_request?(rule_request.headers) ->
+        # `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` headers drive the
+        # `AutoMockCreator` from inside the parse-reserialize handler; the
+        # byte-faithful path has no hook for the response-side observation
+        # those need. Fall back so the auto-create/update/delete logic runs.
+        Logger.debug(
+          "ByteFaithfulForward: auto-mock header present, falling back to parse-reserialize"
+        )
 
-        if keep_alive?(parsed) do
-          loop(state)
-        else
-          :ok
+        raw_bytes = parsed.raw_request_line <> parsed.raw_headers <> state.pipeline_buffer
+        {:fallback, raw_bytes}
+
+      true ->
+        # Mocks live in the `Tests` resource and are dispatched independently
+        # of the rule engine (FR-005). Check those first so a mock match
+        # short-circuits before any rule evaluation, with no upstream
+        # connection.
+        case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+          {:ok, mock_response} ->
+            handle_test_executor_mock(parsed, state, mock_response)
+
+          {:spy_and_continue, _spy_info} ->
+            # Spies forward to upstream and inject `reactive-proxy-test-*`
+            # metadata into the response — both impossible without parsing or
+            # reserializing the response. Hand off to the parse-reserialize
+            # handler (same shape as a rule transformation).
+            Logger.debug("ByteFaithfulForward: spy matched, falling back to parse-reserialize")
+
+            raw_bytes = parsed.raw_request_line <> parsed.raw_headers <> state.pipeline_buffer
+            {:fallback, raw_bytes}
+
+          _ ->
+            apply_rules_and_dispatch(parsed, state, rule_request)
         end
+    end
+  end
 
-      _ ->
-        apply_rules_and_dispatch(parsed, state, rule_request)
+  defp auto_mock_request?(headers) when is_map(headers) do
+    case ReactiveProxy.Testing.TestMatcher.check_test_header(headers) do
+      :no_header -> false
+      _ -> true
+    end
+  end
+
+  defp auto_mock_request?(_), do: false
+
+  # Serialize the prepared `Response` (with `reactive-proxy-test-*` metadata
+  # headers from `TestExecutor.create_response/1`) to the inbound socket and
+  # record an exchange with `forwarding_mode: :mock` so the Tests resource
+  # tracks the dispatch the same way as the parse-reserialize path.
+  defp handle_test_executor_mock(parsed, state, mock_response) do
+    requested_at = DateTime.utc_now()
+    started_us = System.monotonic_time(:microsecond)
+    response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+    _ = write_response_struct(state.inbound, response)
+    response_time_us = System.monotonic_time(:microsecond) - started_us
+
+    safe_record_test_executor_mock(
+      parsed,
+      state,
+      mock_response,
+      response,
+      requested_at,
+      response_time_us
+    )
+
+    if keep_alive?(parsed) do
+      loop(state)
+    else
+      :ok
     end
   end
 
@@ -787,8 +843,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       client_ip: state.client_ip,
       user_agent: Map.get(request_headers_map, "user-agent"),
       requested_at: requested_at,
-      user_id: nil,
-      proxy_user_id: nil,
+      user_id: Map.get(state.auth_info, :proxy_user_id),
+      proxy_user_id: Map.get(state.auth_info, :proxy_user_id),
       tenant_id: state.tenant_id,
       auth_method: Map.get(state.auth_info, :method),
       auth_ip: state.client_ip,
@@ -813,6 +869,138 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       response_time_us
     )
   end
+
+  # Mock recording — separate from `do_record/4` because mocks use the
+  # `record_mock_exchange_async/1` API (flat exchange-data shape, runs through
+  # `ExchangeBuffer` with mock-specific test-execution attribution) rather
+  # than `record_exchange_async/3` which builds a prepared_request snapshot.
+  defp safe_record_test_executor_mock(
+         parsed,
+         state,
+         mock_response,
+         response,
+         requested_at,
+         response_time_us
+       ) do
+    try do
+      do_record_test_executor_mock(
+        parsed,
+        state,
+        mock_response,
+        response,
+        requested_at,
+        response_time_us
+      )
+    rescue
+      e ->
+        Logger.error(
+          "ByteFaithfulForward: failed to record mock exchange: #{inspect(e)}\n" <>
+            Exception.format_stacktrace(__STACKTRACE__)
+        )
+    end
+  end
+
+  defp do_record_test_executor_mock(
+         parsed,
+         state,
+         mock_response,
+         response,
+         requested_at,
+         response_time_us
+       ) do
+    {path, query_params} = split_path_and_query(parsed.path)
+    request_headers_map = headers_list_to_map(parsed.headers)
+    metadata = Map.get(mock_response, :metadata, %{})
+
+    response_content_type =
+      response.headers
+      |> flatten_response_headers()
+      |> Enum.find_value(fn {k, v} ->
+        if String.downcase(k) == "content-type", do: v
+      end)
+
+    response_body_fields = build_response_body_fields(response.body)
+
+    exchange_data =
+      %{
+        method: parsed.method |> Atom.to_string() |> String.upcase(),
+        url: build_request_url(parsed, path),
+        request_headers: request_headers_map,
+        query_params: query_params,
+        request_text_body: nil,
+        request_binary_body: nil,
+        request_body_file_path: nil,
+        request_content_type: Map.get(request_headers_map, "content-type"),
+        request_body_size: 0,
+        request_storage_type: :inline,
+        request_is_truncated: false,
+        client_ip: state.client_ip,
+        user_agent: Map.get(request_headers_map, "user-agent"),
+        requested_at: requested_at,
+        auth_method: Map.get(state.auth_info, :method),
+        auth_ip: state.client_ip,
+        status_code: response.status,
+        response_headers: normalize_response_headers_map(response.headers),
+        response_content_type: response_content_type,
+        response_is_truncated: false,
+        response_time_us: response_time_us,
+        responded_at: DateTime.utc_now(),
+        test_executed: true,
+        executed_test_id: Map.get(metadata, :test_id),
+        test_execution_id: Map.get(metadata, :test_execution_id),
+        test_assertion_failed: Map.get(metadata, :assertion_failed, false),
+        client_protocol: format_http_version(parsed.http_version),
+        protocol_version: format_http_version(parsed.http_version),
+        protocol_negotiated: false,
+        forwarding_mode: :mock,
+        tenant_id: state.tenant_id,
+        proxy_user_id: Map.get(state.auth_info, :proxy_user_id)
+      }
+      |> Map.merge(response_body_fields)
+
+    HttpExchangeRecorder.record_mock_exchange_async(exchange_data)
+  end
+
+  defp build_response_body_fields({:stream_file, file_path, size}) do
+    %{
+      response_text_body: nil,
+      response_binary_body: nil,
+      response_body_file_path: file_path,
+      response_body_size: size || 0,
+      response_storage_type: :file
+    }
+  end
+
+  defp build_response_body_fields(body) do
+    body_bin = if is_binary(body), do: body, else: to_string(body || "")
+
+    %{
+      response_text_body: body_bin,
+      response_binary_body: nil,
+      response_body_file_path: nil,
+      response_body_size: byte_size(body_bin),
+      response_storage_type: :inline
+    }
+  end
+
+  # Take the first value from list-valued headers (Plug-style) so the stored
+  # response_headers map matches what `record_mock_exchange/7` in
+  # `HttpProxyServer` produces via `normalize_headers_for_storage/1`.
+  defp normalize_response_headers_map(headers) when is_map(headers) do
+    headers
+    |> Enum.map(fn
+      {k, [first | _]} -> {k, first}
+      {k, v} when is_binary(v) -> {k, v}
+      {k, v} -> {k, to_string(v)}
+    end)
+    |> Map.new()
+  end
+
+  defp normalize_response_headers_map(headers) when is_list(headers) do
+    Map.new(headers, fn {k, v} -> {k, v} end)
+  end
+
+  defp normalize_response_headers_map(_), do: %{}
 
   # The request target wins over the Host header for absolute-form requests
   # (RFC 7230 §5.3.2 — request target is authoritative for proxies; the Host
@@ -938,33 +1126,92 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     "HTTP/1.1 #{status} OK\r\n" <> header_block <> cl <> "\r\n" <> body_bin
   end
 
-  # Serialize a `TestExecutor` mock response. Headers may be either a flat
-  # `%{name => value}` map or `%{name => [value, …]}` (Plug-style). Skips
-  # `content-length` from the test-supplied headers — we always emit our
-  # own based on the actual body bytes.
-  defp write_test_executor_mock(inbound, mock_response) do
-    status = Map.get(mock_response, :status_code) || Map.get(mock_response, :status) || 200
-    body = Map.get(mock_response, :body) || ""
-    body_bin = if is_binary(body), do: body, else: to_string(body)
+  # Serialize a prepared `Response` struct to the inbound socket. Headers may
+  # be either a flat `%{name => value}` map or `%{name => [value, …]}` (Plug-
+  # style). For inline bodies, emits `Content-Length`; for file-backed bodies
+  # (`{:stream_file, path, size}` from `TestExecutor`), emits `Transfer-
+  # Encoding: chunked` and streams the file in 64 KB chunks. Skips any
+  # supplied `content-length`/`transfer-encoding` from the source headers —
+  # we always emit our own framing based on the actual body shape.
+  @file_stream_chunk_size 64 * 1024
+
+  defp write_response_struct(inbound, response) do
+    status = response.status || 200
 
     headers =
-      mock_response
-      |> Map.get(:headers, %{})
+      response.headers
       |> flatten_response_headers()
-      |> Enum.reject(fn {k, _} -> String.downcase(k) == "content-length" end)
+      |> Enum.reject(fn {k, _} ->
+        d = String.downcase(k)
+        d == "content-length" or d == "transfer-encoding"
+      end)
 
     header_block =
       headers
       |> Enum.map(fn {k, v} -> "#{k}: #{v}\r\n" end)
       |> IO.iodata_to_binary()
 
-    bytes =
-      "HTTP/1.1 #{status} OK\r\n" <>
-        header_block <>
-        "Content-Length: #{byte_size(body_bin)}\r\n\r\n" <>
-        body_bin
+    case response.body do
+      {:stream_file, path, _size} ->
+        head =
+          "HTTP/1.1 #{status} OK\r\n" <>
+            header_block <>
+            "Transfer-Encoding: chunked\r\n\r\n"
 
-    do_send(inbound, bytes)
+        with :ok <- do_send(inbound, head),
+             :ok <- stream_file_chunked(inbound, path) do
+          :ok
+        end
+
+      body ->
+        body_bin = if is_binary(body), do: body, else: to_string(body || "")
+
+        bytes =
+          "HTTP/1.1 #{status} OK\r\n" <>
+            header_block <>
+            "Content-Length: #{byte_size(body_bin)}\r\n\r\n" <>
+            body_bin
+
+        do_send(inbound, bytes)
+    end
+  end
+
+  defp stream_file_chunked(inbound, path) do
+    case File.open(path, [:read, :binary, :raw]) do
+      {:ok, file} ->
+        try do
+          :ok = stream_file_chunks(file, inbound)
+          do_send(inbound, "0\r\n\r\n")
+        after
+          File.close(file)
+        end
+
+      {:error, reason} ->
+        Logger.error(
+          "ByteFaithfulForward: failed to open mock body file #{path}: #{inspect(reason)}"
+        )
+
+        do_send(inbound, "0\r\n\r\n")
+    end
+  end
+
+  defp stream_file_chunks(file, inbound) do
+    case IO.binread(file, @file_stream_chunk_size) do
+      :eof ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("ByteFaithfulForward: error reading mock body chunk: #{inspect(reason)}")
+        :ok
+
+      data when is_binary(data) ->
+        chunk = [Integer.to_string(byte_size(data), 16), "\r\n", data, "\r\n"]
+
+        case do_send(inbound, IO.iodata_to_binary(chunk)) do
+          :ok -> stream_file_chunks(file, inbound)
+          err -> err
+        end
+    end
   end
 
   defp flatten_response_headers(headers) when is_map(headers) do

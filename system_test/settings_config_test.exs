@@ -24,7 +24,6 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
 
   @moduletag :system_test
 
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
@@ -299,6 +298,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       assert settings.read_timeout_ms == nil
     end
 
+    @tag :byte_faithful_incompatible
     test "response timeout affects slow requests", %{tenant: tenant} do
       # Set a very short timeout (2 seconds)
       {:ok, _} =

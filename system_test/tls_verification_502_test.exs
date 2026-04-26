@@ -20,8 +20,8 @@ defmodule ReactiveProxy.SystemTest.TLSVerification502Test do
   require Logger
 
   @moduletag :system_test
-
   @moduletag :byte_faithful_incompatible
+
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host ~c"127.0.0.1"

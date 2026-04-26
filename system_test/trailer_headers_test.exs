@@ -35,7 +35,6 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
 
   @moduletag :system_test
 
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do
@@ -79,6 +78,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       %{tenant: tenant}
     end
 
+    @tag :byte_faithful_incompatible
     test "chunked response with trailer headers forwarded", %{tenant: tenant} do
       TestServer.add("/chunked-with-trailers",
         via: :get,
@@ -183,6 +183,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       %{tenant: tenant}
     end
 
+    @tag :byte_faithful_incompatible
     test "HTTP/2 response with trailers converted to chunked", %{tenant: tenant} do
       TestServer.add("/h2-with-trailers",
         via: :get,
@@ -210,6 +211,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       """)
     end
 
+    @tag :byte_faithful_incompatible
     test "large HTTP/2 response with server timing trailers", %{tenant: tenant} do
       TestServer.add("/h2-server-timing",
         via: :get,
@@ -565,6 +567,7 @@ defmodule ReactiveProxy.SystemTest.TrailerHeadersTest do
       """)
     end
 
+    @tag :byte_faithful_incompatible
     test "forced HTTP/2 converts trailers to HEADERS frame", %{tenant: tenant} do
       # HTTP/2-only server
       TestServer.start(

@@ -582,19 +582,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # with headers (covers Proxy-Authorization tenants). Any partial-head
   # case falls through to parse-reserialize.
   defp authenticate_for_byte_faithful(initial_data, real_client_ip) do
-    case ReactiveProxy.Proxy.Authenticator.authenticate([], real_client_ip) do
-      {:ok, _user_id, %{tenant_id: id}} ->
-        id
+    # Try IP-only first; on miss, peek headers from `initial_data` and retry.
+    # `Authenticator.authenticate/2` expects a header map (not a list), and
+    # `verify_both_auth` is invoked even on IP hits to validate any present
+    # `Proxy-Authorization` header against the bound user — so peeking
+    # headers up-front is the right shape for both `:ip`-only and `:both`-
+    # mode tenants.
+    case peek_request_headers(initial_data) do
+      {:ok, headers} ->
+        case ReactiveProxy.Proxy.Authenticator.authenticate(headers, real_client_ip) do
+          {:ok, user_id, %{tenant_id: tenant_id} = info} ->
+            {tenant_id, user_id, info}
 
-      _ ->
-        case peek_request_headers(initial_data) do
-          {:ok, headers} ->
-            case ReactiveProxy.Proxy.Authenticator.authenticate(headers, real_client_ip) do
-              {:ok, _user_id, %{tenant_id: id}} -> id
-              _ -> nil
-            end
+          _ ->
+            nil
+        end
 
-          :incomplete ->
+      :incomplete ->
+        case ReactiveProxy.Proxy.Authenticator.authenticate(%{}, real_client_ip) do
+          {:ok, user_id, %{tenant_id: tenant_id} = info} ->
+            {tenant_id, user_id, info}
+
+          _ ->
             nil
         end
     end
@@ -622,45 +631,47 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # peek the request headers from initial_data and retry — this catches
     # tenants identified by Proxy-Authorization without forcing every IP-auth
     # connection to parse a request head.
-    tenant_id =
-      authenticate_for_byte_faithful(initial_data, real_client_ip)
+    case authenticate_for_byte_faithful(initial_data, real_client_ip) do
+      nil ->
+        # Cannot decide path without a tenant — fall through.
+        _ = ReactiveProxy.Proxy.PathSelector.select(:http1, nil, [])
+        :continue
 
-    if is_nil(tenant_id) do
-      # Cannot decide path without a tenant — fall through.
-      _ = ReactiveProxy.Proxy.PathSelector.select(:http1, nil, [])
-      :continue
-    else
-      decision = ReactiveProxy.Proxy.PathSelector.select(:http1, tenant_id, [])
-
-      case decision do
-        :byte_faithful ->
-          Logger.debug(
-            "[byte-faithful] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
-          )
-
-          result =
-            ReactiveProxy.Proxy.ByteFaithfulForward.handle_connection(
-              socket,
-              real_client_ip,
-              tenant_id,
-              %{},
-              initial_data: initial_data
+      {tenant_id, user_id, auth_info} ->
+        case ReactiveProxy.Proxy.PathSelector.select(:http1, tenant_id, []) do
+          :byte_faithful ->
+            Logger.debug(
+              "[byte-faithful] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
             )
 
-          case result do
-            {:fallback, raw_bytes} ->
-              # Don't close the inbound — the parse-reserialize handler takes
-              # over ownership.
-              {:fallback, raw_bytes}
+            byte_faithful_auth_info =
+              auth_info
+              |> Map.take([:method, :ip, :tenant_id, :display_name])
+              |> Map.put(:proxy_user_id, user_id)
 
-            _ ->
-              close_socket(socket)
-              :handled
-          end
+            result =
+              ReactiveProxy.Proxy.ByteFaithfulForward.handle_connection(
+                socket,
+                real_client_ip,
+                tenant_id,
+                byte_faithful_auth_info,
+                initial_data: initial_data
+              )
 
-        :parse_reserialize ->
-          :continue
-      end
+            case result do
+              {:fallback, raw_bytes} ->
+                # Don't close the inbound — the parse-reserialize handler takes
+                # over ownership.
+                {:fallback, raw_bytes}
+
+              _ ->
+                close_socket(socket)
+                :handled
+            end
+
+          :parse_reserialize ->
+            :continue
+        end
     end
   end
 
