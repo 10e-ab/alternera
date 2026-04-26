@@ -3325,6 +3325,36 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           tenant_id,
           inbound_id
         )
+
+      {:fallback, raw_bytes} ->
+        # T057a: byte-faithful detected a rule mutation / mock / spy / auto-mock
+        # and handed back the already-read request bytes. Parse them in-place
+        # and continue through the parse-reserialize SSL pipeline. We bypass
+        # `parse_ssl_request/4` (which would re-read the socket and stall,
+        # since the bytes are already consumed) and feed the bytes directly
+        # to `parse_complete_raw_http_request/2`.
+        case parse_complete_raw_http_request(raw_bytes, client_ip) do
+          {:ok, request_data} ->
+            dispatch_parsed_ssl_request(
+              ssl_socket,
+              request_data,
+              host,
+              port,
+              client_ip,
+              user_id,
+              auth_info,
+              tenant_id,
+              conn_stats
+            )
+
+          {:error, reason} ->
+            Logger.warning(
+              "[byte-faithful] SSL fallback parse failed for #{host}: #{inspect(reason)}"
+            )
+
+            send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
+            close_connection(ssl_socket, inbound_id, :normal, conn_stats)
+        end
     end
   end
 
@@ -3385,17 +3415,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               )
 
             case result do
-              {:fallback, _raw_bytes} ->
+              {:fallback, raw_bytes} ->
                 # FR-013 fallback (rule mutation, mock, spy, auto-mock) inside
-                # an SSL tunnel is not yet supported — replaying raw bytes
-                # through the SSL parse-reserialize path requires a transport-
-                # aware variant of `parse_request_from_data` (tracked as T057a).
-                # Until then, log and close so the gap is visible.
-                Logger.warning(
-                  "[byte-faithful] HTTPS rule/mock fallback not yet supported (tenant=#{tenant_id}); closing connection"
-                )
-
-                :handled
+                # an SSL tunnel: the byte-faithful path read but did not forward
+                # the request bytes, then handed them back. The caller replays
+                # them through the SSL parse-reserialize handler (see T057a).
+                {:fallback, raw_bytes}
 
               :ok ->
                 :handled
@@ -3434,16 +3459,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
       {:ok, request_data} ->
-        # Set process_start_time AFTER parsing — parsing blocks on socket read
-        # for keep-alive connections, so including it would inflate overhead
-        process_start_time = System.monotonic_time(:microsecond)
-
-        request_data =
-          request_data
-          |> prepare_ssl_request_data(host, port)
-          |> Map.put(:process_start_time, process_start_time)
-
-        handle_ssl_test_matching(
+        dispatch_parsed_ssl_request(
           ssl_socket,
           request_data,
           host,
@@ -3476,6 +3492,41 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         send_ssl_error_response(ssl_socket, 400, "Bad Request")
         close_connection(ssl_socket, inbound_id, :normal, conn_stats)
     end
+  end
+
+  # Common continuation for both `parse_ssl_request/4` (live socket) and
+  # the byte-faithful raw-bytes fallback path (T057a). Sets
+  # `process_start_time` after parsing — parsing blocks on socket read for
+  # keep-alive connections, so including it would inflate overhead.
+  defp dispatch_parsed_ssl_request(
+         ssl_socket,
+         request_data,
+         host,
+         port,
+         client_ip,
+         user_id,
+         auth_info,
+         tenant_id,
+         conn_stats
+       ) do
+    process_start_time = System.monotonic_time(:microsecond)
+
+    request_data =
+      request_data
+      |> prepare_ssl_request_data(host, port)
+      |> Map.put(:process_start_time, process_start_time)
+
+    handle_ssl_test_matching(
+      ssl_socket,
+      request_data,
+      host,
+      port,
+      client_ip,
+      user_id,
+      auth_info,
+      tenant_id,
+      conn_stats
+    )
   end
 
   defp prepare_ssl_request_data(request_data, host, port) do
