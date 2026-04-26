@@ -64,6 +64,39 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulRecordingSchemaTest do
     refute is_nil(exchange.requested_at)
   end
 
+  test "absolute-form request records URL from request target, not Host header" do
+    {upstream_port, server_task} = BF.start_capture_upstream()
+
+    test_id = "bf-absurl-#{System.unique_integer([:positive])}"
+
+    # Absolute-form per RFC 7230 §5.3.2. The Host header points at a *different*
+    # authority (a placeholder that is NOT where we routed). The recorded URL
+    # must reflect the request target, which is authoritative for proxies.
+    request =
+      [
+        "GET http://127.0.0.1:#{upstream_port}/abs HTTP/1.1\r\n",
+        "Host: not-the-upstream.example:1234\r\n",
+        "User-Agent: BFAbsUrl/1.0\r\n",
+        "X-Test-Request-Id: #{test_id}\r\n",
+        "Connection: close\r\n",
+        "\r\n"
+      ]
+      |> IO.iodata_to_binary()
+
+    {:ok, sock} = BF.connect_proxy()
+    :ok = :gen_tcp.send(sock, request)
+    _ = BF.recv_response(sock, 3_000)
+    :gen_tcp.close(sock)
+
+    _ = Task.await(server_task, 10_000)
+
+    exchange = wait_for_recording(test_id, 5_000)
+
+    assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
+    assert exchange.url == "http://127.0.0.1:#{upstream_port}/abs"
+    refute exchange.url =~ "not-the-upstream.example"
+  end
+
   defp wait_for_recording(test_id, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
     do_wait(test_id, deadline)

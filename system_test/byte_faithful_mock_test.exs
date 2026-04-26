@@ -10,11 +10,9 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulMockTest do
   incoming HTTP/1.1 request on the byte-faithful path. The proxy returns
   the mock response and never opens an upstream connection (FR-005).
 
-  Status: SKIPPED — mock integration with the byte-faithful path is
-  pending. The byte-faithful path queries `RoutingRuleEngine.apply_with_decision`
-  for the `{:mock, ...}` decision, but mocks live in the `Tests` resource
-  and aren't yet bridged into rule-engine `mock_response` values for this
-  path. Un-skip when the bridge is in place.
+  Wired: byte_faithful_forward.ex `handle_request/2` now calls
+  `TestExecutor.execute/2` before invoking the rule engine. A mock match
+  short-circuits with no upstream connection.
   """
   use ExUnit.Case, async: false
   require Logger
@@ -39,7 +37,6 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulMockTest do
     {:ok, api_key: api_key}
   end
 
-  @tag :skip
   test "mock match short-circuits without opening upstream", %{api_key: api_key} do
     mock_path = "/bf-mock-#{System.unique_integer([:positive])}"
     mock_body = "I am a mock response, the upstream was never contacted."

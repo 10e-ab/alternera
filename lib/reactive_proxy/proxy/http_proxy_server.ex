@@ -555,6 +555,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       :continue ->
         do_handle_http1_connection_parse(socket, initial_data, connection_id, real_client_ip)
+
+      {:fallback, raw_bytes} ->
+        # FR-014: byte-faithful path detected a rule transformation and
+        # handed the connection back. Re-feed the raw request bytes to the
+        # parse-reserialize handler.
+        do_handle_http1_connection_parse(socket, raw_bytes, connection_id, real_client_ip)
     end
   end
 
@@ -571,12 +577,53 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp connect_request?(<<"CONNECT ", _::binary>>), do: true
   defp connect_request?(_), do: false
 
+  # Resolve tenant_id for byte-faithful dispatch. IP-only first; if that
+  # yields nothing, parse the request head from `initial_data` and retry
+  # with headers (covers Proxy-Authorization tenants). Any partial-head
+  # case falls through to parse-reserialize.
+  defp authenticate_for_byte_faithful(initial_data, real_client_ip) do
+    case ReactiveProxy.Proxy.Authenticator.authenticate([], real_client_ip) do
+      {:ok, _user_id, %{tenant_id: id}} ->
+        id
+
+      _ ->
+        case peek_request_headers(initial_data) do
+          {:ok, headers} ->
+            case ReactiveProxy.Proxy.Authenticator.authenticate(headers, real_client_ip) do
+              {:ok, _user_id, %{tenant_id: id}} -> id
+              _ -> nil
+            end
+
+          :incomplete ->
+            nil
+        end
+    end
+  end
+
+  @doc false
+  # Exposed for unit testing. Returns `{:ok, headers_map}` when the head is
+  # complete in `initial_data`, or `:incomplete` when more bytes are needed.
+  # Header keys are downcased so callers can do `Map.get(headers, "proxy-authorization")`
+  # regardless of how the client cased the original header.
+  def peek_request_headers(initial_data) do
+    parser = ReactiveProxy.Proxy.Http1RequestParser.new()
+
+    case ReactiveProxy.Proxy.Http1RequestParser.feed(parser, initial_data) do
+      {:complete, %{headers: headers}, _rest} ->
+        {:ok, Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)}
+
+      _ ->
+        :incomplete
+    end
+  end
+
   defp do_maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip) do
+    # Try IP-only auth first (fast path for IP-bound tenants). If that fails,
+    # peek the request headers from initial_data and retry — this catches
+    # tenants identified by Proxy-Authorization without forcing every IP-auth
+    # connection to parse a request head.
     tenant_id =
-      case ReactiveProxy.Proxy.Authenticator.authenticate([], real_client_ip) do
-        {:ok, _user_id, %{tenant_id: id}} -> id
-        _ -> nil
-      end
+      authenticate_for_byte_faithful(initial_data, real_client_ip)
 
     if is_nil(tenant_id) do
       # Cannot decide path without a tenant — fall through.
@@ -591,7 +638,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             "[byte-faithful] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
           )
 
-          _ =
+          result =
             ReactiveProxy.Proxy.ByteFaithfulForward.handle_connection(
               socket,
               real_client_ip,
@@ -600,8 +647,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               initial_data: initial_data
             )
 
-          close_socket(socket)
-          :handled
+          case result do
+            {:fallback, raw_bytes} ->
+              # Don't close the inbound — the parse-reserialize handler takes
+              # over ownership.
+              {:fallback, raw_bytes}
+
+            _ ->
+              close_socket(socket)
+              :handled
+          end
 
         :parse_reserialize ->
           :continue

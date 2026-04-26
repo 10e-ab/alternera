@@ -12,11 +12,10 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulRuleFallbackTest do
   reflects this with `forwarding_mode: :parse_reserialize`, and the upstream
   observes the mutated bytes (FR-004, FR-014).
 
-  Status: SKIPPED — pending parse-reserialize fallback wiring. The byte-
-  faithful path's transformed-rule branch currently has a TODO at
-  `byte_faithful_forward.ex` line ~142 (returns 502 instead of falling
-  through to parse-reserialize). This is a documented deferred gap; un-skip
-  this test once the fallback is wired.
+  Wired: byte_faithful_forward.ex returns `{:fallback, raw_bytes}` when the
+  rule engine reports a transformation; the dispatcher in
+  http_proxy_server.ex hands the inbound socket to
+  do_handle_http1_connection_parse with the original raw bytes re-prepended.
   """
   use ExUnit.Case, async: false
   require Ash.Query
@@ -46,7 +45,6 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulRuleFallbackTest do
   end
 
   @tag :rule_fallback
-  @tag :skip
   test "header-mutating rule causes parse-reserialize fallback", %{api_key: api_key} do
     test_id = "bf-rule-fallback-#{System.unique_integer([:positive])}"
 

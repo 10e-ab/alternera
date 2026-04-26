@@ -135,18 +135,44 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # --- per-request dispatch ---
 
   defp handle_request(parsed, state) do
-    case RoutingRuleEngine.apply_with_decision(parsed, state.tenant_id) do
+    rule_request = build_rule_request(parsed, state)
+
+    # Mocks live in the `Tests` resource and are dispatched independently of
+    # the rule engine (FR-005). Check those first so a mock match short-
+    # circuits before any rule evaluation, with no upstream connection.
+    case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+      {:ok, mock_response} ->
+        write_test_executor_mock(state.inbound, mock_response)
+
+        if keep_alive?(parsed) do
+          loop(state)
+        else
+          :ok
+        end
+
+      _ ->
+        apply_rules_and_dispatch(parsed, state, rule_request)
+    end
+  end
+
+  defp apply_rules_and_dispatch(parsed, state, rule_request) do
+    case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id) do
       {:unchanged, _} ->
         forward_unchanged(parsed, state)
 
       {:transformed, _transformed} ->
-        # TODO: hand off to existing parse-reserialize handler
-        Logger.warning(
-          "ByteFaithfulForward: rule transformation requires parse-reserialize fallback (not yet wired)"
+        # FR-014: any rule mutation invalidates byte fidelity. Hand the inbound
+        # socket back to the parse-reserialize handler with the raw request
+        # bytes (head + already-buffered body bytes) re-prepended, so the
+        # existing handler re-parses and forwards normally. The recorded
+        # exchange picks up `forwarding_mode: :parse_reserialize` from
+        # `HttpExchangeRecorder` defaults.
+        Logger.debug(
+          "ByteFaithfulForward: rule transformed request, falling back to parse-reserialize"
         )
 
-        send_error(state.inbound, 502)
-        {:error, :fallback_not_wired}
+        raw_bytes = parsed.raw_request_line <> parsed.raw_headers <> state.pipeline_buffer
+        {:fallback, raw_bytes}
 
       {:mock, mock} ->
         write_mock_response(state.inbound, mock)
@@ -788,8 +814,79 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     )
   end
 
+  # The request target wins over the Host header for absolute-form requests
+  # (RFC 7230 §5.3.2 — request target is authoritative for proxies; the Host
+  # header may legitimately be the proxy's own address). Origin-form requests
+  # have no request_target_authority, so fall back to Host.
   defp build_request_url(parsed, path) do
-    "http://" <> parsed.host <> path
+    authority =
+      case parsed.request_target_authority do
+        {host, port} when is_binary(host) and is_integer(port) and port > 0 ->
+          "#{host}:#{port}"
+
+        _ ->
+          parsed.host
+      end
+
+    "http://" <> authority <> path
+  end
+
+  # Build the request shape that `RoutingRuleEngine.apply_with_decision/2`
+  # expects (mirrors `apply_routing_rules/3` in `HttpProxyServer`). The
+  # rule engine reads `:headers` as a map (string keys), `:host`, `:path`,
+  # `:scheme`, `:port`, etc. The byte-faithful parser stores headers as a
+  # list of tuples — convert here.
+  defp build_rule_request(parsed, state) do
+    {path, query_params} = split_path_and_query(parsed.path)
+    headers_map = headers_list_to_map(parsed.headers)
+
+    {host, port} =
+      case parsed.request_target_authority do
+        {h, p} when is_binary(h) and is_integer(p) -> {h, p}
+        _ -> parse_host_port(parsed.host)
+      end
+
+    url = "http://#{authority(host, port)}#{parsed.path}"
+
+    %{
+      method: parsed.method |> Atom.to_string() |> String.upcase(),
+      url: url,
+      headers: headers_map,
+      host: host,
+      path: path,
+      query_string: query_string(parsed.path),
+      query_params: query_params,
+      scheme: "http",
+      port: port,
+      client_ip: state.client_ip,
+      tenant_id: state.tenant_id,
+      body: <<>>
+    }
+  end
+
+  defp parse_host_port(host_header) when is_binary(host_header) do
+    case String.split(host_header, ":", parts: 2) do
+      [h, p] ->
+        case Integer.parse(p) do
+          {port, _} -> {h, port}
+          :error -> {h, 80}
+        end
+
+      [h] ->
+        {h, 80}
+    end
+  end
+
+  defp parse_host_port(_), do: {"", 80}
+
+  defp authority(host, 80), do: host
+  defp authority(host, port), do: "#{host}:#{port}"
+
+  defp query_string(full_path) do
+    case String.split(full_path, "?", parts: 2) do
+      [_] -> ""
+      [_, q] -> q
+    end
   end
 
   defp split_path_and_query(full_path) do
@@ -840,6 +937,48 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
     "HTTP/1.1 #{status} OK\r\n" <> header_block <> cl <> "\r\n" <> body_bin
   end
+
+  # Serialize a `TestExecutor` mock response. Headers may be either a flat
+  # `%{name => value}` map or `%{name => [value, …]}` (Plug-style). Skips
+  # `content-length` from the test-supplied headers — we always emit our
+  # own based on the actual body bytes.
+  defp write_test_executor_mock(inbound, mock_response) do
+    status = Map.get(mock_response, :status_code) || Map.get(mock_response, :status) || 200
+    body = Map.get(mock_response, :body) || ""
+    body_bin = if is_binary(body), do: body, else: to_string(body)
+
+    headers =
+      mock_response
+      |> Map.get(:headers, %{})
+      |> flatten_response_headers()
+      |> Enum.reject(fn {k, _} -> String.downcase(k) == "content-length" end)
+
+    header_block =
+      headers
+      |> Enum.map(fn {k, v} -> "#{k}: #{v}\r\n" end)
+      |> IO.iodata_to_binary()
+
+    bytes =
+      "HTTP/1.1 #{status} OK\r\n" <>
+        header_block <>
+        "Content-Length: #{byte_size(body_bin)}\r\n\r\n" <>
+        body_bin
+
+    do_send(inbound, bytes)
+  end
+
+  defp flatten_response_headers(headers) when is_map(headers) do
+    Enum.flat_map(headers, fn
+      {k, values} when is_list(values) -> Enum.map(values, &{to_string(k), to_string(&1)})
+      {k, v} -> [{to_string(k), to_string(v)}]
+    end)
+  end
+
+  defp flatten_response_headers(headers) when is_list(headers) do
+    Enum.map(headers, fn {k, v} -> {to_string(k), to_string(v)} end)
+  end
+
+  defp flatten_response_headers(_), do: []
 
   # --- helpers ---
 

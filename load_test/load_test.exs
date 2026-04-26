@@ -641,6 +641,13 @@ defmodule LoadTest.Scenarios do
     IO.puts(String.duplicate("-", 60))
     IO.puts("\nUse -s <number> or -s <name> to run specific scenarios")
     IO.puts("Examples: -s 1  |  -s 3,4,5  |  -s heavy  |  -s peak")
+
+    IO.puts("\nByte-faithful scenarios (separate scripts, not run via this harness):")
+    IO.puts("  6. Connection burst         load_test/scenarios/06_connection_burst.exs")
+    IO.puts("  7. Slow-client backpressure load_test/scenarios/07_slow_client_backpressure.exs")
+    IO.puts("  8. Slow-upstream backpr.    load_test/scenarios/08_slow_upstream_backpressure.exs")
+    IO.puts("  9. Mixed mock+forwarded     load_test/scenarios/09_mixed_mock_keepalive.exs")
+    IO.puts("  See load_test/scenarios/README.md for invocation.")
   end
 
   @doc "Get scenarios for a protocol and payload mode"
@@ -956,6 +963,17 @@ defmodule LoadTest.Runner do
       )
 
       IO.puts("Use --list to see available scenarios")
+
+      if cfg.scenario_filter && Regex.match?(~r/\b[6-9]\b/, cfg.scenario_filter) do
+        IO.puts("")
+
+        IO.puts(
+          "Note: byte-faithful scenarios 6–9 are standalone scripts, not run via this harness."
+        )
+
+        IO.puts("See load_test/scenarios/README.md for invocation.")
+      end
+
       System.halt(1)
     end
 

@@ -62,4 +62,30 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
       assert_receive {:telemetry, @telemetry_event, _, %{decision: :parse_reserialize}}
     end
   end
+
+  describe "peek_request_headers/1 — gap #3 (header-authed dispatch)" do
+    alias ReactiveProxy.Proxy.HttpProxyServer
+
+    test "extracts headers from a complete request head" do
+      data =
+        "GET / HTTP/1.1\r\n" <>
+          "Host: x.example\r\n" <>
+          "Proxy-Authorization: Basic Zm9vOmJhcg==\r\n" <>
+          "User-Agent: curl\r\n\r\n"
+
+      assert {:ok, headers} = HttpProxyServer.peek_request_headers(data)
+      assert Map.get(headers, "proxy-authorization") == "Basic Zm9vOmJhcg=="
+      assert Map.get(headers, "host") == "x.example"
+    end
+
+    test "downcases keys so basic-auth lookup is case-agnostic" do
+      data = "GET / HTTP/1.1\r\nHost: x\r\nPROXY-AUTHORIZATION: Bearer t\r\n\r\n"
+      assert {:ok, headers} = HttpProxyServer.peek_request_headers(data)
+      assert Map.get(headers, "proxy-authorization") == "Bearer t"
+    end
+
+    test "returns :incomplete when head boundary is not present" do
+      assert :incomplete = HttpProxyServer.peek_request_headers("GET / HTTP/1.1\r\nHost: x\r\n")
+    end
+  end
 end
