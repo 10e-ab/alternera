@@ -78,6 +78,7 @@
         label="Result"
         name="result"
         value={@filters["result"] || "all"}
+        default="all"
         options={[
           {"All Results", "all"},
           {"Success", "success"},
@@ -100,6 +101,7 @@
         label="Type"
         name="type"
         value={@filters["type"] || "all"}
+        default="all"
         options={type_options}
       />
     </div>
@@ -110,6 +112,7 @@
         label="Time Range"
         name="time_range"
         value={if @time_range == :custom, do: "custom", else: to_string(@time_range)}
+        default="60"
         options={FilterHelpers.time_range_options()}
         id="executions-time-range-filter"
         phx-change="change_time_range"

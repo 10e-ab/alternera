@@ -156,6 +156,7 @@
         label="Status"
         name="filters[status]"
         value={Map.get(@ws_session_filters, "status", "all")}
+        default="all"
         options={[
           {"All", "all"},
           {"Active", "active"},
@@ -170,6 +171,7 @@
         label="Time Range"
         name="time_range"
         value={to_string(@ws_time_range || "")}
+        default="60"
         options={FilterHelpers.time_range_options()}
         id="ws-time-range"
         phx-change="change_ws_time_range"

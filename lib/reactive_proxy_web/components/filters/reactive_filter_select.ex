@@ -50,12 +50,26 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterSelect do
 
   attr :prompt, :string, default: nil, doc: "Prompt option text (e.g., 'All', 'Select...')"
   attr :class, :string, default: "", doc: "Additional CSS classes for container"
+
+  attr :default, :string,
+    default: "",
+    doc:
+      "Default value — when @value differs, the label is highlighted to indicate an active filter"
+
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_select(assigns) do
+    assigns = assign(assigns, :active?, assigns.value not in [nil, "", assigns.default])
+
     ~H"""
     <div class={@class}>
-      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+      <label class={[
+        "block text-sm font-medium mb-2",
+        if(@active?,
+          do: "text-amber-500 dark:text-amber-400",
+          else: "text-gray-700 dark:text-gray-300"
+        )
+      ]}>
         {@label}
       </label>
       <select

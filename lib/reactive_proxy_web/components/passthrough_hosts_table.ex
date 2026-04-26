@@ -102,7 +102,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :loading, :boolean, default: false
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
-  attr :time_range, :any, default: 5
+  attr :time_range, :any, default: 60
   attr :date_from, :string, default: nil
   attr :date_to, :string, default: nil
   attr :paused, :boolean, default: false
@@ -280,6 +280,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             label="Time Range"
             name="time_range"
             value={to_string(@time_range)}
+            default="60"
             options={FilterHelpers.time_range_options()}
             id="time-range"
             phx-change="change_time_range"

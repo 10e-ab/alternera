@@ -85,12 +85,14 @@
           label="Status"
           name="filters[enabled]"
           value={@filters["enabled"]}
+          default="all"
           options={[{"All", "all"}, {"Enabled", "enabled"}, {"Disabled", "disabled"}]}
         />
         <.reactive_filter_select
           label="Continue"
           name="filters[continue]"
           value={@filters["continue"]}
+          default="all"
           options={[{"All", "all"}, {"Yes", "yes"}, {"No", "no"}]}
         />
         <:action>

@@ -267,6 +267,7 @@
                     label="Time Range"
                     name="filters[time_range]"
                     value={@filters["time_range"] || ""}
+                    default="60"
                     options={FilterHelpers.time_range_options()}
                     phx-change="time_range_changed"
                   />

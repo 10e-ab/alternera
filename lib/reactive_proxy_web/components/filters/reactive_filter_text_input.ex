@@ -41,12 +41,26 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterTextInput do
   attr :step, :string, default: nil, doc: "Step value for number inputs"
   attr :class, :string, default: "", doc: "Additional CSS classes for container"
   attr :error, :string, default: nil, doc: "Validation error message displayed below the input"
+
+  attr :default, :string,
+    default: "",
+    doc:
+      "Default value — when @value differs, the label is highlighted to indicate an active filter"
+
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_text_input(assigns) do
+    assigns = assign(assigns, :active?, assigns.value not in [nil, "", assigns.default])
+
     ~H"""
     <div class={@class}>
-      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+      <label class={[
+        "block text-sm font-medium mb-2",
+        if(@active?,
+          do: "text-amber-500 dark:text-amber-400",
+          else: "text-gray-700 dark:text-gray-300"
+        )
+      ]}>
         {@label}
       </label>
       <div class="relative">

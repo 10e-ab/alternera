@@ -48,9 +48,17 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup do
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def reactive_filter_checkbox_group(assigns) do
+    assigns = assign(assigns, :active?, is_list(assigns.selected) and assigns.selected != [])
+
     ~H"""
     <div class={["row-span-2", @class]}>
-      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+      <label class={[
+        "block text-sm font-medium mb-2",
+        if(@active?,
+          do: "text-amber-500 dark:text-amber-400",
+          else: "text-gray-700 dark:text-gray-300"
+        )
+      ]}>
         {@label}
       </label>
       <%!-- Hidden input to ensure empty array is sent when no checkboxes are checked --%>

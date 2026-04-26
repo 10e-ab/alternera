@@ -573,6 +573,7 @@
               do: "custom",
               else: to_string(@http_time_range)
           }
+          default="60"
           options={FilterHelpers.time_range_options()}
           id="time-range-filter"
           phx-change="change_http_time_range"

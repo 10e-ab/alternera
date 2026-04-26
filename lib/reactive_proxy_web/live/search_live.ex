@@ -4313,7 +4313,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     "response_body_size" => "",
     "connection_id" => "",
     "row_limit" => "100",
-    "time_range" => "5",
+    "time_range" => "60",
     "date_from" => "",
     "date_to" => ""
   }

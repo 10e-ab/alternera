@@ -308,6 +308,7 @@
               label="Time Range"
               name="time_range"
               value={to_string(@conn_time_range || "")}
+              default="60"
               options={FilterHelpers.time_range_options()}
               id="conn-time-range-filter"
               phx-change="change_conn_time_range"

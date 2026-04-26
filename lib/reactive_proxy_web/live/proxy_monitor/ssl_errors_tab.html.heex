@@ -136,6 +136,7 @@
         label="Time Range"
         name="time_range"
         value={to_string(@errors_time_range || "")}
+        default="60"
         options={FilterHelpers.time_range_options()}
         id="error-time-range-filter"
         phx-change="change_errors_time_range"

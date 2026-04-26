@@ -12,6 +12,8 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
   import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1]
+  import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
+  import ReactiveProxyWeb.Filters.ReactiveFilterSelect
 
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -27,7 +29,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
   attr :tenant_id, :string, default: nil
-  attr :time_range, :any, default: 5
+  attr :time_range, :any, default: 60
   attr :date_from, :string, default: ""
   attr :date_to, :string, default: ""
   attr :page, :integer, default: 1
@@ -167,123 +169,64 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
         >
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
             <%!-- Rule Name Search --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Rule Name
-              </label>
-              <input
-                type="text"
-                name="rules_filters[rule_name]"
-                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("rule_name", "")}
-                placeholder="rule1|rule2"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
+            <.reactive_filter_text_input
+              label="Rule Name"
+              name="rules_filters[rule_name]"
+              value={Map.get(assigns, :rules_filters, %{}) |> Map.get("rule_name", "")}
+              placeholder="rule1|rule2"
+            />
 
             <%!-- Host Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Host
-              </label>
-              <input
-                type="text"
-                name="rules_filters[host]"
-                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("host", "")}
-                placeholder="google|api"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
+            <.reactive_filter_text_input
+              label="Host"
+              name="rules_filters[host]"
+              value={Map.get(assigns, :rules_filters, %{}) |> Map.get("host", "")}
+              placeholder="google|api"
+            />
 
             <%!-- Path Search --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Path
-              </label>
-              <input
-                type="text"
-                name="rules_filters[path]"
-                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("path", "")}
-                placeholder="/api|/users"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-            </div>
+            <.reactive_filter_text_input
+              label="Path"
+              name="rules_filters[path]"
+              value={Map.get(assigns, :rules_filters, %{}) |> Map.get("path", "")}
+              placeholder="/api|/users"
+            />
 
             <%!-- Exchange ID Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Exchange ID
-              </label>
-              <input
-                type="text"
-                name="rules_filters[exchange_id]"
-                value={Map.get(assigns, :rules_filters, %{}) |> Map.get("exchange_id", "")}
-                placeholder="UUID..."
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-              />
-            </div>
+            <.reactive_filter_text_input
+              label="Exchange ID"
+              name="rules_filters[exchange_id]"
+              value={Map.get(assigns, :rules_filters, %{}) |> Map.get("exchange_id", "")}
+              placeholder="UUID..."
+            />
 
             <%!-- Status Filter --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Status
-              </label>
-              <select
-                name="rules_filters[status]"
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option
-                  value="all"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "all"
-                  }
-                >
-                  All
-                </option>
-                <option
-                  value="success"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "success"
-                  }
-                >
-                  Success
-                </option>
-                <option
-                  value="error"
-                  selected={
-                    Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all") == "error"
-                  }
-                >
-                  Error
-                </option>
-              </select>
-            </div>
+            <.reactive_filter_select
+              label="Status"
+              name="rules_filters[status]"
+              value={Map.get(assigns, :rules_filters, %{}) |> Map.get("status", "all")}
+              default="all"
+              options={[
+                {"All", "all"},
+                {"Success", "success"},
+                {"Error", "error"}
+              ]}
+            />
 
             <%!-- Time Range --%>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Time Range
-              </label>
-              <select
-                name="time_range"
-                phx-change="change_rules_time_range"
-                phx-target={@target}
-                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-                  <option
-                    value={value}
-                    selected={
-                      cond do
-                        value == "custom" -> @time_range == :custom or @time_range == "custom"
-                        true -> to_string(@time_range) == value
-                      end
-                    }
-                  >
-                    {label}
-                  </option>
-                <% end %>
-              </select>
-            </div>
+            <.reactive_filter_select
+              label="Time Range"
+              name="time_range"
+              value={
+                if @time_range == :custom or @time_range == "custom",
+                  do: "custom",
+                  else: to_string(@time_range)
+              }
+              default="60"
+              options={FilterHelpers.time_range_options()}
+              phx-change="change_rules_time_range"
+              phx-target={@target}
+            />
             <%!-- Custom Date Range Inputs --%>
             <div :if={@time_range == :custom or @time_range == "custom"}>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">

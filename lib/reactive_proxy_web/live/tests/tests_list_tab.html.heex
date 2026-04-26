@@ -31,6 +31,7 @@
         label="Status"
         name="filters[enabled]"
         value={@filters["enabled"] || "all"}
+        default="all"
         options={[
           {"All", "all"},
           {"Enabled", "enabled"},
@@ -45,6 +46,7 @@
         label="Priority"
         name="filters[priority]"
         value={@filters["priority"] || "all"}
+        default="all"
         options={[
           {"All", "all"},
           {"High (1-50)", "high"},
@@ -61,6 +63,7 @@
           label="Type"
           name="filters[type]"
           value={@filters["type"] || "all"}
+          default="all"
           options={[
             {"All", "all"},
             {"Mocks", "mock"},

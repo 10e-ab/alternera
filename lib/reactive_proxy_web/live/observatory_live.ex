@@ -57,7 +57,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Default values for URL params - params matching these are omitted from the URL
   @defaults %{
     "tab" => "load",
-    "time_range" => "1440",
+    "time_range" => "60",
     "protocol" => "http",
     "scenario" => "1",
     "payload" => "small",
@@ -121,7 +121,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          last_failed_files: [],
          show_system_selector: false,
          # Trends
-         time_range: "1440",
+         time_range: "60",
          protocols: ["http"],
          scenarios: [1],
          payloads: ["small"],
@@ -1379,6 +1379,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             label="Time Range"
             name="time_range"
             value={@time_range}
+            default="60"
             options={FilterHelpers.time_range_options()}
             phx-change="change_time_range"
           />

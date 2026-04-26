@@ -11,7 +11,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :tenant_id, :string, required: true
   attr :hosts_data, :map, default: nil
   attr :hosts_loading, :boolean, default: false
-  attr :time_range, :any, default: 5
+  attr :time_range, :any, default: 60
   attr :date_from, :string, default: nil
   attr :date_to, :string, default: nil
   attr :streams, :map, required: true

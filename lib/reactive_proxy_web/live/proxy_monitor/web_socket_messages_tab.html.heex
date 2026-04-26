@@ -131,6 +131,7 @@
         label="Direction"
         name="ws_message_filters[direction]"
         value={@ws_message_filters["direction"] || "all"}
+        default="all"
         options={[
           {"All", "all"},
           {"Client → Server", "client_to_server"},
@@ -145,6 +146,7 @@
         label="Type"
         name="ws_message_filters[message_type]"
         value={@ws_message_filters["message_type"] || "all"}
+        default="all"
         options={[
           {"All", "all"},
           {"Text", "text"},
@@ -161,7 +163,8 @@
       <.reactive_filter_select
         label="Time Range"
         name="ws_message_filters[time_range]"
-        value={@ws_message_filters["time_range"] || ""}
+        value={@ws_message_filters["time_range"] || "60"}
+        default="60"
         options={FilterHelpers.time_range_options()}
       />
     </div>

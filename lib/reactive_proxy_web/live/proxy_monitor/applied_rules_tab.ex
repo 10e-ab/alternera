@@ -32,7 +32,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
      |> assign(:new_rules_count, 0)
      |> assign(:paused, false)
      |> assign(:pending_updates, 0)
-     |> assign(:rules_time_range, 5)
+     |> assign(:rules_time_range, 60)
      |> assign(:rules_custom_range, false)
      |> assign(:rules_filters, default_filters())
      |> assign(:filter_form, to_form(default_filters()))
