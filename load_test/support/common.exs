@@ -326,6 +326,9 @@ defmodule LoadTest.Common do
 
   defp display_header_title(:websocket), do: "WEBSOCKET PERFORMANCE COMPARISON RESULTS"
 
+  defp display_header_title(:websocket_tls),
+    do: "WEBSOCKET TLS (wss) PERFORMANCE COMPARISON RESULTS"
+
   defp display_header_title(:http_passthrough),
     do: "HTTP PASSTHROUGH PERFORMANCE COMPARISON RESULTS"
 
@@ -350,6 +353,7 @@ defmodule LoadTest.Common do
   defp direct_table_label(:https1_https2), do: "Direct HTTPS/1"
   defp direct_table_label(:https2_https1), do: "Direct HTTP/2"
   defp direct_table_label(:websocket), do: "Direct WS"
+  defp direct_table_label(:websocket_tls), do: "Direct WSS"
   defp direct_table_label(:http_passthrough), do: "Direct HTTP"
   defp direct_table_label(:https_passthrough), do: "Direct HTTPS"
 

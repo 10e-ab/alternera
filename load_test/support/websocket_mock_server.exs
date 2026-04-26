@@ -147,18 +147,32 @@ defmodule LoadTest.WebSocketMockServer do
   def start(opts \\ []) do
     base_port = opts[:base_port] || @default_base_port
     num_ports = opts[:num_ports] || @default_num_ports
+    tls? = Keyword.get(opts, :tls, false)
+
+    tls_opts =
+      if tls? do
+        case LoadTest.MockServer.CertGenerator.ensure_certs() do
+          {:ok, key_path, cert_path} ->
+            [scheme: :https, certfile: cert_path, keyfile: key_path]
+
+          {:error, reason} ->
+            raise "WebSocket TLS mock server cert generation failed: #{inspect(reason)}"
+        end
+      else
+        [scheme: :http]
+      end
 
     results =
       Enum.map(0..(num_ports - 1), fn offset ->
         port = base_port + offset
 
-        bandit_opts = [
-          port: port,
-          plug: LoadTest.WebSocketMockServer.Router,
-          scheme: :http,
-          startup_log: false,
-          thousand_island_options: [num_acceptors: 100]
-        ]
+        bandit_opts =
+          [
+            port: port,
+            plug: LoadTest.WebSocketMockServer.Router,
+            startup_log: false,
+            thousand_island_options: [num_acceptors: 100]
+          ] ++ tls_opts
 
         case Bandit.start_link(bandit_opts) do
           {:ok, pid} -> {:ok, {port, pid}}
@@ -169,8 +183,10 @@ defmodule LoadTest.WebSocketMockServer do
     successes = Enum.filter(results, &match?({:ok, _}, &1))
     ports = Enum.map(successes, fn {:ok, {port, _}} -> port end)
 
+    label = if tls?, do: "WebSocket TLS", else: "WebSocket"
+
     IO.puts(
-      "✅ Started #{length(successes)} WebSocket mock servers (ports #{base_port}-#{base_port + num_ports - 1})"
+      "✅ Started #{length(successes)} #{label} mock servers (ports #{base_port}-#{base_port + num_ports - 1})"
     )
 
     {:ok, ports}

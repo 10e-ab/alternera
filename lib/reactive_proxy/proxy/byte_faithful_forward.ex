@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   alias ReactiveProxy.Proxy.Http1RequestParser
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Proxy.WebSocketRecorder
 
   @recv_timeout 30_000
   @keep_alive_idle_timeout 5_000
@@ -55,6 +56,19 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       opts: opts,
       pipeline_buffer: Keyword.get(opts, :initial_data, <<>>)
     }
+
+    # Defensive: byte-faithful reads raw bytes via `:gen_tcp.recv` /
+    # `:ssl.recv`. If a prior code path left the inbound socket in
+    # `packet: :http_bin` mode (the parse-reserialize handler does
+    # this), `recv/2` returns `{:http_request, ...}` tuples instead of
+    # binaries and the request loop crashes on `byte_size/1`. Force
+    # raw mode here so the contract is unconditional.
+    _ =
+      case transport(inbound_socket) do
+        :tcp -> :inet.setopts(inbound_socket, packet: :raw)
+        :tls -> :ssl.setopts(inbound_socket, packet: :raw)
+        :mock -> :ok
+      end
 
     Process.put(:byte_faithful_upstream, nil)
     Process.put(:byte_faithful_scheme, scheme_for_transport(transport(inbound_socket)))
@@ -309,6 +323,34 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
               :ok
             end
 
+          {:upgraded, req_body, response, phases, state} ->
+            # WebSocket upgrade is terminal: the relay has closed both
+            # sockets, recording records the 101 handshake exchange,
+            # and we return `:ok` so the caller does NOT iterate `loop/1`.
+            # The state's `upstream` is no longer valid; clear it from
+            # the process dict so any caller-side cleanup is a no-op.
+            response_time_us = System.monotonic_time(:microsecond) - started_us
+
+            emit_request_stop(
+              parsed,
+              req_body,
+              response,
+              response_time_us,
+              Map.put(phases, :ensure_upstream_us, ensure_upstream_us)
+            )
+
+            safe_record(parsed, req_body, response, %{
+              state: state,
+              requested_at: requested_at,
+              response_time_us: response_time_us
+            })
+
+            safe_record_ws_session(parsed, response, state)
+            emit_ws_relay_stop(state, Map.get(response, :ws_summary, %{}))
+
+            Process.put(:byte_faithful_upstream, nil)
+            :ok
+
           {:retry_with_fresh_upstream, reason} ->
             # Stale cached upstream socket — drop it and retry once with a
             # fresh upstream. Without this, a half-closed keep-alive socket
@@ -414,7 +456,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
             state = %{state | pipeline_buffer: leftover}
             t_after_body = System.monotonic_time(:microsecond)
 
-            case relay_response(state.upstream, state.inbound) do
+            case relay_response(state.upstream, state.inbound, parsed, state) do
               {:ok, response} ->
                 t_after_relay = System.monotonic_time(:microsecond)
 
@@ -425,6 +467,20 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                 }
 
                 {:ok, req_body, response, phases, state}
+
+              {:upgraded, response} ->
+                # WebSocket upgrade — relay has owned and closed both
+                # sockets. The connection is terminal (FR-019h). Caller
+                # MUST NOT loop and MUST NOT reuse `state.upstream`.
+                t_after_relay = System.monotonic_time(:microsecond)
+
+                phases = %{
+                  send_head_us: t_after_head - t_start,
+                  send_body_us: t_after_body - t_after_head,
+                  relay_response_us: t_after_relay - t_after_body
+                }
+
+                {:upgraded, req_body, response, phases, state}
 
               {:error, reason} when reason in [:closed, :timeout, :etimedout] ->
                 # Upstream half-closed after we sent the head but before it
@@ -469,10 +525,64 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # status, headers map, and body buffer are returned for recording — capture
   # is purely additive and never affects what is written to the inbound socket.
 
-  defp relay_response(upstream, inbound) do
+  defp relay_response(upstream, inbound, parsed, state) do
     t0 = System.monotonic_time(:microsecond)
 
     case read_response_head(upstream, <<>>) do
+      {:ok, head_bytes, :upgrade, status, headers_map, body_carryover} ->
+        # `body_carryover` here is anything the upstream sent on the same
+        # recv as the 101 head — typically empty, but possible if the
+        # upstream coalesced. Push the head verbatim into the inbound,
+        # then transfer ownership of both sockets to the WebSocket relay.
+        # The relay closes both sockets when done.
+        t_after_head_read = System.monotonic_time(:microsecond)
+
+        with :ok <- do_send(inbound, head_bytes) do
+          t_after_head_send = System.monotonic_time(:microsecond)
+
+          relay_opts = build_relay_recorders(parsed, state, headers_map)
+
+          # Whatever bundled body bytes the upstream sent with the 101
+          # head — if any — must reach the inbound (already done by
+          # the upstream-side recorder via the relay's u2c feed), so
+          # push them to the inbound socket too, in order, before
+          # active mode takes over.
+          _ =
+            if body_carryover != <<>> do
+              do_send(inbound, body_carryover)
+            else
+              :ok
+            end
+
+          relay_result =
+            ReactiveProxy.Proxy.ByteFaithfulWebSocketRelay.relay(inbound, upstream, relay_opts)
+
+          case relay_result do
+            {:ok, ws_summary} ->
+              t_end = System.monotonic_time(:microsecond)
+
+              phases = %{
+                upstream_head_us: t_after_head_read - t0,
+                send_head_to_client_us: t_after_head_send - t_after_head_read,
+                body_copy_us: t_end - t_after_head_send
+              }
+
+              {:upgraded,
+               %{
+                 status: status,
+                 headers: headers_map,
+                 body: <<>>,
+                 upstream_keep_alive?: false,
+                 relay_phases: phases,
+                 ws_summary: ws_summary,
+                 ws_session_id: Keyword.get(relay_opts, :session_id)
+               }}
+
+            {:error, _} = err ->
+              err
+          end
+        end
+
       {:ok, head_bytes, framing, status, headers_map, body_carryover} ->
         t_after_head_read = System.monotonic_time(:microsecond)
 
@@ -492,7 +602,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
             {:ok, body_bin} ->
               if status == 100 do
                 # 100 Continue is informational; the real response follows.
-                relay_response(upstream, inbound)
+                relay_response(upstream, inbound, parsed, state)
               else
                 upstream_keep_alive? = response_keep_alive?(headers_map)
                 t_end = System.monotonic_time(:microsecond)
@@ -590,16 +700,27 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         _ -> 0
       end
 
+    # Preserve original-case header names for the recording (FR-002 +
+    # the entire reason byte-faithful exists). Lowercased forms are
+    # only used for case-insensitive lookup of framing-control headers
+    # below; the recorded map keeps the case the upstream sent.
     pairs =
       Enum.map(header_lines, fn line ->
         case String.split(line, ":", parts: 2) do
-          [k, v] -> {String.downcase(String.trim(k)), String.trim(v)}
+          [k, v] -> {String.trim(k), String.trim(v)}
           _ -> {"", ""}
         end
       end)
 
     framing =
       cond do
+        # 101 Switching Protocols is terminal: after the head + headers
+        # are forwarded, the connection is no longer HTTP — it switches
+        # to whatever protocol the Upgrade header named (typically
+        # WebSocket). Surface this distinct from `:no_body` so
+        # `relay_response/2` can hand the sockets to the WebSocket relay
+        # instead of looping back for the next HTTP request (FR-019g/h).
+        status == 101 -> :upgrade
         status in [204, 304] or div(status, 100) == 1 -> :no_body
         chunked_response?(pairs) -> :chunked
         cl = content_length(pairs) -> {:length, cl}
@@ -609,35 +730,62 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     {framing, status, headers_pairs_to_map(pairs)}
   end
 
-  # Build a map for the recorder. Most headers are joined with ", " on
-  # duplicate; Set-Cookie is kept as a list because cookie attributes may
-  # legitimately contain commas (HttpExchangeRecorder.normalize_response_headers
-  # follows the same convention).
+  # Build a map for the recorder. Header names keep the case the upstream
+  # sent. Duplicates with names that match case-insensitively (RFC 7230
+  # §3.2 — header names are case-insensitive for matching but case
+  # SHOULD be preserved as transmitted) are joined into a single slot
+  # under the FIRST-seen case, with values combined per RFC 7230 §3.2.2.
+  # Set-Cookie is kept as a list because cookie attributes may
+  # legitimately contain commas
+  # (`HttpExchangeRecorder.normalize_response_headers` follows the same
+  # convention).
   defp headers_pairs_to_map(pairs) do
-    Enum.reduce(pairs, %{}, fn
-      {"", _}, acc ->
-        acc
+    {map, _index} =
+      Enum.reduce(pairs, {%{}, %{}}, fn
+        {"", _}, acc ->
+          acc
 
-      {"set-cookie", v}, acc ->
-        Map.update(acc, "set-cookie", [v], fn
-          list when is_list(list) -> list ++ [v]
-          existing -> [existing, v]
-        end)
+        {k, v}, {map, index} ->
+          lower = String.downcase(k)
 
-      {k, v}, acc ->
-        Map.update(acc, k, v, fn existing -> existing <> ", " <> v end)
-    end)
+          cond do
+            lower == "set-cookie" ->
+              # Use the first-seen case as the slot key, accumulate into
+              # a list so each cookie stays a separate header.
+              case Map.get(index, lower) do
+                nil ->
+                  {Map.put(map, k, [v]), Map.put(index, lower, k)}
+
+                existing_key ->
+                  {Map.update!(map, existing_key, fn
+                     list when is_list(list) -> list ++ [v]
+                     other -> [other, v]
+                   end), index}
+              end
+
+            true ->
+              case Map.get(index, lower) do
+                nil ->
+                  {Map.put(map, k, v), Map.put(index, lower, k)}
+
+                existing_key ->
+                  {Map.update!(map, existing_key, fn old -> old <> ", " <> v end), index}
+              end
+          end
+      end)
+
+    map
   end
 
   defp chunked_response?(headers) do
-    case Enum.find(headers, fn {k, _} -> k == "transfer-encoding" end) do
-      {_, v} -> String.downcase(v) |> String.contains?("chunked")
-      nil -> false
-    end
+    Enum.any?(headers, fn {k, v} ->
+      String.downcase(k) == "transfer-encoding" and
+        String.contains?(String.downcase(v), "chunked")
+    end)
   end
 
   defp content_length(headers) do
-    case Enum.find(headers, fn {k, _} -> k == "content-length" end) do
+    case Enum.find(headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
       {_, v} ->
         case Integer.parse(String.trim(v)) do
           {n, _} when n >= 0 -> n
@@ -966,7 +1114,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   defp do_record(parsed, req_body, response, ctx) do
     %{state: state, requested_at: requested_at, response_time_us: response_time_us} = ctx
     {path, query_params} = split_path_and_query(parsed.path)
-    request_headers_map = headers_list_to_map(parsed.headers)
+    request_headers_map = headers_list_to_map(parse_raw_request_headers(parsed.raw_headers))
 
     prepared_request = %{
       # MUST be UUIDv7 — `http_exchanges` is range-partitioned by `id` with
@@ -1041,6 +1189,170 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
   defp upstream_tls_private(_state), do: %{}
 
+  # Build the relay options for a WebSocket upgrade. Creates the
+  # `WebSocketSession` row up-front so the per-frame recorders have a
+  # session_id to attribute messages to. Detects per-message-deflate
+  # from the response's `Sec-WebSocket-Extensions` header and sets up
+  # per-direction inflate contexts on the recorders.
+  defp build_relay_recorders(nil, _state, _response_headers), do: []
+  defp build_relay_recorders(_parsed, nil, _response_headers), do: []
+
+  defp build_relay_recorders(parsed, state, response_headers) do
+    pmd? = response_pmd_negotiated?(response_headers)
+    {upstream_host, upstream_port} = upstream_host_port(parsed)
+    {path, query_params} = split_path_and_query(parsed.path)
+    request_headers_map = headers_list_to_map(parse_raw_request_headers(parsed.raw_headers))
+
+    session_id = Uniq.UUID.uuid7()
+
+    attrs = %{
+      session_id: session_id,
+      tenant_id: state.tenant_id,
+      client_ip: state.client_ip,
+      client_port: 0,
+      upstream_url: build_websocket_url(parsed, path, state),
+      query_params: query_params,
+      upstream_host: upstream_host,
+      upstream_port: upstream_port,
+      protocol: ws_protocol(state),
+      headers: request_headers_map,
+      metadata: %{forwarding_mode: "byte_faithful"},
+      inbound_connection_id: Map.get(state.auth_info, :inbound_connection_id)
+    }
+
+    case WebSocketRecorder.record_session_buffered(attrs) do
+      {:ok, _} ->
+        WebSocketRecorder.record_connection(session_id, response_headers)
+
+        c2u_recorder =
+          ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder.new(
+            session_id,
+            :client_to_server,
+            pmd: pmd?
+          )
+
+        u2c_recorder =
+          ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder.new(
+            session_id,
+            :server_to_client,
+            pmd: pmd?
+          )
+
+        [
+          session_id: session_id,
+          c2u_recorder: c2u_recorder,
+          u2c_recorder: u2c_recorder
+        ]
+
+      err ->
+        Logger.error(
+          "ByteFaithfulForward: WebSocketRecorder.record_session_buffered failed: #{inspect(err)}"
+        )
+
+        []
+    end
+  rescue
+    e ->
+      Logger.error(
+        "ByteFaithfulForward: build_relay_recorders failed: #{inspect(e)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
+      []
+  end
+
+  defp response_pmd_negotiated?(headers_map) do
+    case Map.get(headers_map, "sec-websocket-extensions") do
+      nil -> false
+      v when is_binary(v) -> String.contains?(String.downcase(v), "permessage-deflate")
+      _ -> false
+    end
+  end
+
+  # Record a WebSocketSession row + final byte counters for an upgrade
+  # that came through the byte-faithful relay. Per FR-019k there are
+  # NO websocket_message rows on this path — frames stay opaque to
+  # the proxy.
+  defp safe_record_ws_session(parsed, response, state) do
+    try do
+      do_record_ws_session(parsed, response, state)
+    rescue
+      e ->
+        Logger.error(
+          "ByteFaithfulForward: failed to record ws session: #{inspect(e)}\n" <>
+            Exception.format_stacktrace(__STACKTRACE__)
+        )
+    end
+  end
+
+  defp do_record_ws_session(_parsed, response, _state) do
+    ws_summary = Map.get(response, :ws_summary, %{})
+    bytes_c2u = Map.get(ws_summary, :bytes_client_to_upstream, 0)
+    bytes_u2c = Map.get(ws_summary, :bytes_upstream_to_client, 0)
+    close_reason = Map.get(ws_summary, :close_reason, :half_close)
+
+    case Map.get(response, :ws_session_id) do
+      nil ->
+        # `build_relay_recorders/3` failed to create the session row
+        # (e.g. recorder unavailable). Nothing to update — log and
+        # continue so forwarding stays healthy.
+        Logger.warning(
+          "ByteFaithfulForward: WS upgrade had no session_id; skipping stats/close update"
+        )
+
+      session_id when is_binary(session_id) ->
+        WebSocketRecorder.update_stats(session_id, bytes_c2u, bytes_u2c)
+        WebSocketRecorder.record_close(session_id, nil, Atom.to_string(close_reason))
+    end
+
+    :ok
+  end
+
+  defp ws_protocol(state) do
+    case transport(state.inbound) do
+      :tls -> "wss"
+      _ -> "ws"
+    end
+  end
+
+  # Build a `ws://` or `wss://` URL for the WebSocket session row,
+  # matching the parse-reserialize convention in
+  # `http_proxy_server.ex:build_websocket_url/2`. The byte-faithful
+  # `http_exchange` row for the 101 still records `http://` / `https://`
+  # (it's an HTTP/1.1 upgrade exchange in that schema), but
+  # `WebSocketSession.upstream_url` is the WS-scheme URL because that's
+  # what operators expect when looking at WebSocket recordings.
+  defp build_websocket_url(parsed, path, _state) do
+    url = build_request_url(parsed, path)
+
+    cond do
+      String.starts_with?(url, "https://") -> String.replace_prefix(url, "https://", "wss://")
+      String.starts_with?(url, "http://") -> String.replace_prefix(url, "http://", "ws://")
+      true -> url
+    end
+  end
+
+  defp upstream_host_port(parsed) do
+    headers_map = headers_list_to_map(parse_raw_request_headers(parsed.raw_headers))
+
+    case Map.get(headers_map, "host") do
+      nil ->
+        {Map.get(parsed, :host, "unknown"), Map.get(parsed, :port, 0)}
+
+      host_value when is_binary(host_value) ->
+        case String.split(host_value, ":", parts: 2) do
+          [h, p_str] ->
+            case Integer.parse(p_str) do
+              {p, _} -> {h, p}
+              _ -> {h, 0}
+            end
+
+          [h] ->
+            {h, 0}
+        end
+    end
+  end
+
   # Mock recording — separate from `do_record/4` because mocks use the
   # `record_mock_exchange_async/1` API (flat exchange-data shape, runs through
   # `ExchangeBuffer` with mock-specific test-execution attribution) rather
@@ -1080,7 +1392,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
          response_time_us
        ) do
     {path, query_params} = split_path_and_query(parsed.path)
-    request_headers_map = headers_list_to_map(parsed.headers)
+    request_headers_map = headers_list_to_map(parse_raw_request_headers(parsed.raw_headers))
     metadata = Map.get(mock_response, :metadata, %{})
 
     response_content_type =
@@ -1203,7 +1515,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # list of tuples — convert here.
   defp build_rule_request(parsed, state) do
     {path, query_params} = split_path_and_query(parsed.path)
-    headers_map = headers_list_to_map(parsed.headers)
+    headers_map = headers_list_to_map(parse_raw_request_headers(parsed.raw_headers))
 
     {host, port} =
       case parsed.request_target_authority do
@@ -1268,12 +1580,52 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     end
   end
 
+  # Same case-preserving + case-insensitive-deduplication shape as
+  # `headers_pairs_to_map/1`, but for request headers. **Note**:
+  # `Http1RequestParser` builds `parsed.headers` from
+  # `:erlang.decode_packet(:httph_bin, ...)`, which canonicalizes case
+  # ("X-MixedCase-Custom" → "X-Mixedcase-Custom") for unknown headers
+  # and normalizes known ones. For byte-faithful recording fidelity we
+  # MUST preserve the original case the client sent — those exact
+  # bytes live in `parsed.raw_headers`, so callers should pass that
+  # via `parse_raw_request_headers/1` rather than `parsed.headers`
+  # directly. Existing call sites have been migrated; this helper
+  # accepts whatever list it gets.
   defp headers_list_to_map(headers) do
-    Enum.reduce(headers, %{}, fn {k, v}, acc ->
-      key = String.downcase(k)
-      Map.update(acc, key, v, fn existing -> existing <> ", " <> v end)
+    {map, _index} =
+      Enum.reduce(headers, {%{}, %{}}, fn {k, v}, {map, index} ->
+        lower = String.downcase(k)
+
+        case Map.get(index, lower) do
+          nil ->
+            {Map.put(map, k, v), Map.put(index, lower, k)}
+
+          existing_key ->
+            {Map.update!(map, existing_key, fn old -> old <> ", " <> v end), index}
+        end
+      end)
+
+    map
+  end
+
+  # Parse the raw header block (everything after the request line, up
+  # to and including the terminating "\r\n\r\n") into a list of
+  # `{original_case_name, value}` pairs. This bypasses the case-
+  # normalizing `:httph_bin` decoder so recordings show the exact case
+  # the client wrote on the wire — same principle byte-faithful uses
+  # for forwarding (FR-002 generalized to recording fidelity).
+  defp parse_raw_request_headers(raw_headers) when is_binary(raw_headers) do
+    raw_headers
+    |> String.split("\r\n")
+    |> Enum.flat_map(fn line ->
+      case String.split(line, ":", parts: 2) do
+        [k, v] when k != "" -> [{String.trim(k), String.trim(v)}]
+        _ -> []
+      end
     end)
   end
+
+  defp parse_raw_request_headers(_), do: []
 
   defp format_http_version({1, 0}), do: "HTTP/1.0"
   defp format_http_version({1, 1}), do: "HTTP/1.1"
@@ -1463,6 +1815,22 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   end
 
   defp emit_upstream_close_observed(_), do: :ok
+
+  defp emit_ws_relay_stop(state, ws_summary) do
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :websocket, :stop],
+      %{
+        duration_us: Map.get(ws_summary, :duration_us, 0),
+        bytes_client_to_upstream: Map.get(ws_summary, :bytes_client_to_upstream, 0),
+        bytes_upstream_to_client: Map.get(ws_summary, :bytes_upstream_to_client, 0)
+      },
+      %{
+        tenant_id: state.tenant_id,
+        transport: transport(state.inbound),
+        close_reason: Map.get(ws_summary, :close_reason, :half_close)
+      }
+    )
+  end
 
   defp emit_request_stop(parsed, req_body, response, duration_us, phases) do
     {host, port} = upstream_target(parsed)

@@ -47,6 +47,13 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
 
   @moduletag :system_test
 
+  # T075 (Phase 3.9): 15/16 of these tests pass on the byte-faithful
+  # relay. The one that fails is "WebSocket upgrade rejected when ws
+  # not in allowed_inbound_protocols" — the byte-faithful path currently
+  # forwards the WS upgrade without enforcing tenant-level `:ws` policy
+  # (parse-reserialize's WebSocketHandler does that check). Surfacing
+  # this policy on byte-faithful is a separate follow-up; until then,
+  # this whole file stays tagged so we don't regress the policy test.
   @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}

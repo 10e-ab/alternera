@@ -205,7 +205,7 @@ defmodule ReactiveProxyWeb.TestController do
     protocol_str = params["protocol"] || params[:protocol]
 
     valid_protocols =
-      ~w(http https http2 websocket http1_http2 http2_http1 https1_https2 https2_https1 http_passthrough https_passthrough)
+      ~w(http https http2 websocket websocket_tls http1_http2 http2_http1 https1_https2 https2_https1 http_passthrough https_passthrough)
 
     protocol =
       if protocol_str in valid_protocols do

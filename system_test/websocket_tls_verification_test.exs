@@ -20,6 +20,11 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
 
   @moduletag :system_test
 
+  # T075 (Phase 3.9): These tests exercise forward-mode WSS (absolute
+  # `https://` URI in the request line over a plaintext inbound). The
+  # byte-faithful path only opens TLS to the upstream when the inbound
+  # is TLS-via-CONNECT-MITM (FR-019b). Forward-mode plaintext→TLS
+  # bridging stays on parse-reserialize.
   @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.SystemTest.SystemTestHelper
 

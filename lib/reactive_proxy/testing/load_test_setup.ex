@@ -108,6 +108,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
              :https1_https2,
              :https2_https1,
              :websocket,
+             :websocket_tls,
              :http_passthrough,
              :https_passthrough
            ] do
@@ -366,6 +367,12 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   # WebSocket: HTTP/1.1 + WS protocols inbound, HTTP/1.1 outbound
   defp protocol_settings(:websocket), do: {[:http1, :https1, :ws, :wss], [:http1, :https1]}
+
+  # WebSocket TLS (wss): same shape as :websocket — both inbound HTTPS
+  # (CONNECT-MITM) and outbound HTTPS need to be allowed for the relay
+  # to connect to the TLS upstream. The actual transport switch is
+  # driven by the client doing CONNECT then `:ssl.connect`.
+  defp protocol_settings(:websocket_tls), do: {[:http1, :https1, :ws, :wss], [:http1, :https1]}
 
   # Passthrough protocols: same as regular HTTP/HTTPS
   defp protocol_settings(:http_passthrough), do: {[:http1], [:http1]}

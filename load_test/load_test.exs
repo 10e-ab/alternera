@@ -245,6 +245,12 @@ protocol =
     "ws" ->
       :websocket
 
+    "websocket_tls" ->
+      :websocket_tls
+
+    "wss" ->
+      :websocket_tls
+
     "http_passthrough" ->
       :http_passthrough
 
@@ -262,7 +268,7 @@ protocol =
 
     other ->
       IO.puts(
-        "Error: Invalid protocol '#{other}'. Must be http, https, http2, http1_http2, http2_http1, https1_https2, https2_https1, websocket, http_passthrough, or https_passthrough."
+        "Error: Invalid protocol '#{other}'. Must be http, https, http2, http1_http2, http2_http1, https1_https2, https2_https1, websocket, websocket_tls (alias: wss), http_passthrough, or https_passthrough."
       )
 
       System.halt(1)
@@ -473,6 +479,13 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
+  def for_protocol(:websocket_tls) do
+    # Same shape as :websocket. The cost shape is different (TLS
+    # handshake on each leg, no plaintext) so the same scenarios
+    # exercise different per-connection-setup overhead.
+    for_protocol(:websocket)
+  end
+
   # Passthrough scenarios test traffic that bypasses recording
   # These use the same scenarios as regular HTTP/HTTPS but traffic is not recorded
   def for_protocol(:http_passthrough) do
@@ -580,6 +593,8 @@ defmodule LoadTest.Scenarios do
       {"10MB concurrent", 10, 10, 20, 10}
     ]
   end
+
+  def for_protocol_large(:websocket_tls), do: for_protocol_large(:websocket)
 
   # Passthrough large payload scenarios
   def for_protocol_large(:http_passthrough) do
@@ -910,16 +925,22 @@ defmodule LoadTest.Runner do
     mock_protocol = mock_server_protocol(protocol)
 
     {ports, mock_servers} =
-      if mock_protocol == :websocket do
-        {:ok, ports} = WebSocketMockServer.start()
-        {ports, nil}
-      else
-        {:ok, ports, servers} = MockServer.start(mock_protocol)
-        {ports, servers}
+      cond do
+        mock_protocol == :websocket ->
+          {:ok, ports} = WebSocketMockServer.start()
+          {ports, nil}
+
+        mock_protocol == :websocket_tls ->
+          {:ok, ports} = WebSocketMockServer.start(tls: true)
+          {ports, nil}
+
+        true ->
+          {:ok, ports, servers} = MockServer.start(mock_protocol)
+          {ports, servers}
       end
 
     base_port =
-      if mock_protocol == :websocket do
+      if mock_protocol in [:websocket, :websocket_tls] do
         WebSocketMockServer.default_base_port()
       else
         MockServer.default_base_port(mock_protocol)
@@ -1209,6 +1230,7 @@ defmodule LoadTest.Runner do
   defp protocol_title(:https1_https2), do: "HTTPS/1 → HTTP/2 Outbound"
   defp protocol_title(:https2_https1), do: "HTTPS/2 → HTTP/1 Outbound"
   defp protocol_title(:websocket), do: "WebSocket"
+  defp protocol_title(:websocket_tls), do: "WebSocket TLS (wss)"
   defp protocol_title(:http_passthrough), do: "HTTP Passthrough"
   defp protocol_title(:https_passthrough), do: "HTTPS Passthrough"
 
@@ -1272,6 +1294,11 @@ defmodule LoadTest.Runner do
     WebSocketTracker.attach_telemetry()
   end
 
+  defp start_tracker(:websocket_tls) do
+    WebSocketTracker.start_link()
+    WebSocketTracker.attach_telemetry()
+  end
+
   defp start_tracker(:http_passthrough) do
     Http1Tracker.start_link()
     Http1Tracker.attach_telemetry()
@@ -1295,6 +1322,7 @@ defmodule LoadTest.Runner do
   defp reset_tracker(:https2_https1), do: Http2Tracker.reset()
   defp reset_tracker(:http2), do: Http2Tracker.reset()
   defp reset_tracker(:websocket), do: WebSocketTracker.reset()
+  defp reset_tracker(:websocket_tls), do: WebSocketTracker.reset()
   defp reset_tracker(:http_passthrough), do: Http1Tracker.reset()
   defp reset_tracker(:https_passthrough), do: Http1Tracker.reset()
 
@@ -1452,6 +1480,7 @@ defmodule LoadTest.Runner do
   defp direct_label(:http2_http1, _title), do: "Direct HTTP/1.1"
   defp direct_label(:https2_https1, _title), do: "Direct HTTPS/1.1"
   defp direct_label(:websocket, _title), do: "Direct WebSocket"
+  defp direct_label(:websocket_tls, _title), do: "Direct WebSocket (TLS)"
   defp direct_label(_protocol, title), do: "Direct #{title}"
 
   defp proxy_label(:http), do: "Through proxy..."
@@ -1462,6 +1491,10 @@ defmodule LoadTest.Runner do
   defp proxy_label(:https2_https1), do: "HTTP/2 through proxy (HTTPS → HTTP/1 outbound)..."
   defp proxy_label(:http2), do: "HTTP/2 through proxy to mock servers..."
   defp proxy_label(:websocket), do: "WebSocket through proxy (CONNECT tunnel)..."
+
+  defp proxy_label(:websocket_tls),
+    do: "WebSocket TLS through proxy (CONNECT-MITM + inner TLS handshake)..."
+
   defp proxy_label(:http_passthrough), do: "Through proxy (passthrough, no recording)..."
   defp proxy_label(:https_passthrough), do: "Through proxy (CONNECT tunnel, passthrough)..."
 
@@ -1764,6 +1797,36 @@ defmodule LoadTest.Runner do
        ) do
     # WebSocket doesn't use HTTP methods in the same way
     WebSocketClient.run_scenario(concurrency, total, num_ports, iterations, mode, ports, delay_ms)
+  end
+
+  defp run_scenario(
+         :websocket_tls,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         _http_methods,
+         _payload_mode
+       ) do
+    tls_mode =
+      case mode do
+        :direct -> :direct_tls
+        :proxy -> :proxy_tls
+        other -> other
+      end
+
+    WebSocketClient.run_scenario(
+      concurrency,
+      total,
+      num_ports,
+      iterations,
+      tls_mode,
+      ports,
+      delay_ms
+    )
   end
 
   # Passthrough protocols use the underlying HTTP/HTTPS clients
@@ -2081,6 +2144,7 @@ defmodule LoadTest.Runner do
   defp direct_results_label(:https2_https1), do: "Direct HTTP/2"
   defp direct_results_label(:http2), do: "Direct HTTP/2"
   defp direct_results_label(:websocket), do: "Direct WebSocket"
+  defp direct_results_label(:websocket_tls), do: "Direct WebSocket (TLS)"
   defp direct_results_label(:http_passthrough), do: "Direct HTTP"
   defp direct_results_label(:https_passthrough), do: "Direct HTTPS"
 
@@ -2169,6 +2233,10 @@ defmodule LoadTest.Runner do
     WebSocketClient.display_websocket_stats(direct, proxy)
   end
 
+  defp display_protocol_specific_stats(:websocket_tls, direct, proxy) do
+    WebSocketClient.display_websocket_stats(direct, proxy)
+  end
+
   defp display_protocol_specific_stats(:http_passthrough, direct, proxy) do
     Http1Client.display_connection_stats(direct, proxy)
   end
@@ -2209,6 +2277,10 @@ defmodule LoadTest.Runner do
     WebSocketClient.display_no_proxy_websocket_stats(direct)
   end
 
+  defp display_no_proxy_protocol_stats(:websocket_tls, direct) do
+    WebSocketClient.display_no_proxy_websocket_stats(direct)
+  end
+
   defp display_no_proxy_protocol_stats(:http_passthrough, direct) do
     Http1Client.display_no_proxy_connection_stats(direct)
   end
@@ -2246,6 +2318,10 @@ defmodule LoadTest.Runner do
   end
 
   defp display_summary(:websocket, base_port, num_ports) do
+    WebSocketClient.display_summary(base_port, num_ports)
+  end
+
+  defp display_summary(:websocket_tls, base_port, num_ports) do
     WebSocketClient.display_summary(base_port, num_ports)
   end
 
