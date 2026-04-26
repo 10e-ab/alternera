@@ -28,6 +28,7 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
 
   @moduletag :system_test
 
+  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_port 8888

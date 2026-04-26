@@ -284,7 +284,17 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         {:error, reason}
 
       :ok ->
-        case stream_body(state.inbound, state.upstream, framing) do
+        # Body bytes that arrived in the same TCP packet as the request head
+        # are sitting in `state.pipeline_buffer`; hand them to the body tee so
+        # they're forwarded to the upstream before reading more from inbound.
+        # Length-framed framing accounts for them in the size budget; chunked
+        # framing parses them as the start of the chunked stream. We must
+        # clear the pipeline_buffer so it is not double-consumed if the next
+        # request arrives on the same connection.
+        initial_body = state.pipeline_buffer
+        state = %{state | pipeline_buffer: <<>>}
+
+        case stream_body(state.inbound, state.upstream, framing, initial_body) do
           {:ok, req_body} ->
             case relay_response(state.upstream, state.inbound) do
               {:ok, response} ->
@@ -311,8 +321,10 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     end
   end
 
-  defp stream_body(inbound, upstream, framing) do
-    case Http1BodyTee.stream(inbound, upstream, framing, {:memory, @capture_max_bytes}, []) do
+  defp stream_body(inbound, upstream, framing, initial_data) do
+    opts = [initial_data: initial_data]
+
+    case Http1BodyTee.stream(inbound, upstream, framing, {:memory, @capture_max_bytes}, opts) do
       {:ok, captured} -> {:ok, captured || <<>>}
       {:error, _} = err -> err
     end

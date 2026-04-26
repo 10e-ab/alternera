@@ -27,16 +27,56 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
           {:ok, binary | Path.t() | nil} | {:error, term}
   def stream(_from, _to, :no_body, _capture, _opts), do: {:ok, nil}
 
-  def stream(from, to, framing, capture, _opts) do
+  def stream(from, to, framing, capture, opts) do
     cap = init_capture(capture)
+    initial = Keyword.get(opts, :initial_data, <<>>)
 
     result =
       case framing do
-        {:length, n} -> stream_length(from, to, n, cap)
-        :chunked -> stream_chunked(from, to, cap)
+        {:length, n} -> stream_length_with_prefix(from, to, n, initial, cap)
+        :chunked -> stream_chunked_with_prefix(from, to, initial, cap)
       end
 
     finalize_capture(result, cap)
+  end
+
+  # When the request parser leaves body bytes in the pipeline buffer (because
+  # the inbound TCP packet carried both the request head and (part of) the
+  # body), forward them to the upstream and the capture before reading more
+  # from the inbound socket. For length-framed bodies, never write more than
+  # `n` bytes; any leftover is real pipelining for the next request.
+  defp stream_length_with_prefix(from, to, n, <<>>, cap), do: stream_length(from, to, n, cap)
+
+  defp stream_length_with_prefix(from, to, n, prefix, cap) when is_binary(prefix) do
+    {to_send, _leftover} =
+      if byte_size(prefix) > n do
+        <<head::binary-size(n), tail::binary>> = prefix
+        {head, tail}
+      else
+        {prefix, <<>>}
+      end
+
+    case do_send(to, to_send) do
+      :ok ->
+        cap = capture_bytes(cap, to_send)
+        stream_length(from, to, n - byte_size(to_send), cap)
+
+      {:error, reason} ->
+        {:error, {:upstream_send_failed, reason}}
+    end
+  end
+
+  defp stream_chunked_with_prefix(from, to, <<>>, cap), do: stream_chunked(from, to, cap)
+
+  defp stream_chunked_with_prefix(from, to, prefix, cap) do
+    key = {__MODULE__, :prefix, make_ref()}
+    Process.put(key, prefix)
+
+    try do
+      stream_chunked({:prefixed, key, from}, to, cap)
+    after
+      Process.delete(key)
+    end
   end
 
   # --- length-framed ---
@@ -172,6 +212,36 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
   end
 
   # --- socket abstraction (gen_tcp + mock) ---
+
+  # Virtual socket that pre-yields a static prefix (stored in the process
+  # dictionary keyed by `key`) before reading from the underlying socket.
+  # Each recv consumes bytes from the prefix; once empty, recvs go to `inner`.
+  defp do_recv({:prefixed, key, inner}, len) do
+    case Process.get(key, <<>>) do
+      <<>> ->
+        do_recv(inner, len)
+
+      buf ->
+        cond do
+          len == 0 ->
+            Process.put(key, <<>>)
+            {:ok, buf}
+
+          byte_size(buf) >= len ->
+            <<head::binary-size(len), rest::binary>> = buf
+            Process.put(key, rest)
+            {:ok, head}
+
+          true ->
+            Process.put(key, <<>>)
+
+            case do_recv(inner, len - byte_size(buf)) do
+              {:ok, more} -> {:ok, buf <> more}
+              err -> err
+            end
+        end
+    end
+  end
 
   defp do_recv({:mock, pid}, len) do
     GenServer.call(pid, {:recv, len, @recv_timeout}, @recv_timeout + 1_000)

@@ -31,6 +31,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   require Logger
 
   @moduletag :system_test
+  @moduletag :byte_faithful_incompatible
   @moduletag :requires_loopback_aliases
 
   alias ReactiveProxy.Proxy.{Authenticator, HttpExchange}

@@ -32,6 +32,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
 
   @moduletag :system_test
 
+  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper

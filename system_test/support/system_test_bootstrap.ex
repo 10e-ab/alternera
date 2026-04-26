@@ -14,6 +14,9 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
 
   require Logger
 
+  @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
+  @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
+
   def start do
     # Set log level to info to reduce noise during tests
     Logger.configure(level: :info)
@@ -72,8 +75,42 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
     reset_tenant_defaults()
 
+    # Spec 021-implement-a-byte (T037): when the system test tenants run on the
+    # byte-faithful forwarding path, the tests in the categories listed in
+    # `specs/021-implement-a-byte/T037-triage-notes.md` rely on parse-reserialize
+    # semantics (decompression for storage, header injection, rule transformations,
+    # protocol bridging, …) and are intentionally not exercised on this path.
+    # Mark them with `@moduletag :byte_faithful_incompatible` and exclude them at
+    # the ExUnit configuration level when force_parse_reserialize is false for
+    # the primary system test tenant.
+    configure_byte_faithful_excludes()
+
     Logger.info("[SystemTest] Bootstrap complete - connected to database")
     :ok
+  end
+
+  defp configure_byte_faithful_excludes do
+    if byte_faithful_active?() do
+      Logger.info(
+        "[SystemTest] Byte-faithful path active for system test tenant — " <>
+          "excluding tests tagged :byte_faithful_incompatible"
+      )
+
+      ExUnit.configure(exclude: [:byte_faithful_incompatible])
+    else
+      :ok
+    end
+  end
+
+  defp byte_faithful_active? do
+    alias ReactiveProxy.Accounts.Tenant
+
+    case Tenant.get_by_id(%{id: @system_test_tenant_id}, authorize?: false) do
+      {:ok, %{force_parse_reserialize: false}} -> true
+      _ -> false
+    end
+  rescue
+    _ -> false
   end
 
   @doc """
@@ -93,9 +130,6 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
       end
     end
   end
-
-  @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
-  @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
 
   defp reset_tenant_defaults do
     alias ReactiveProxy.SystemTest.SystemTestHelper

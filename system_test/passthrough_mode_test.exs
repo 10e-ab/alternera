@@ -23,6 +23,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
 
   @moduletag :system_test
 
+  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.PassthroughStats
   alias ReactiveProxy.SystemTest.SystemTestHelper

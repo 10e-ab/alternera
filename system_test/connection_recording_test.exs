@@ -23,6 +23,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
   @moduletag :system_test
 
+  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Repo
   alias ReactiveProxy.SystemTest.SystemTestHelper

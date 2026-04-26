@@ -25,6 +25,7 @@ defmodule ReactiveProxy.SystemTest.DataProtectionTest do
 
   @moduletag :system_test
 
+  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 

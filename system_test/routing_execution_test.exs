@@ -27,6 +27,7 @@ defmodule ReactiveProxy.SystemTest.RoutingExecutionTest do
 
   @moduletag :system_test
 
+  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:4000/api"

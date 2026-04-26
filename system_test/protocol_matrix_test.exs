@@ -36,6 +36,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolMatrixTest do
   require Logger
 
   @moduletag :system_test
+  @moduletag :byte_faithful_incompatible
   @moduletag :protocol_matrix
 
   # Timeouts

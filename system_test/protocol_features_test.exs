@@ -51,6 +51,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
+  @moduletag :byte_faithful_incompatible
   @moduletag :protocol_features
 
   setup_all context do

@@ -30,6 +30,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
 
   @moduletag :system_test
 
+  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Testing.Test
