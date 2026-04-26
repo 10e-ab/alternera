@@ -31,7 +31,6 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   require Logger
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
   @moduletag :requires_loopback_aliases
 
   alias ReactiveProxy.Proxy.{Authenticator, HttpExchange}
@@ -593,6 +592,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   end
 
   describe "Settings isolation" do
+    @tag :byte_faithful_incompatible
     test "redaction settings are isolated between tenants", %{
       tenant1: tenant1,
       tenant2: tenant2
