@@ -326,6 +326,123 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHelper do
     {port, task}
   end
 
+  @doc """
+  Start a raw TLS upstream that handles `n` sequential requests on the same
+  accepted TLS connection. Returns `{port, task}`. The task resolves to a list
+  of `n` decrypted-request byte buffers in order.
+
+  Used to verify FR-010 over HTTPS: 1:1 inbound→upstream TLS connection
+  reuse across multiple requests inside a single CONNECT-MITM tunnel.
+  """
+  def start_tls_keepalive_upstream(n, opts \\ []) do
+    accept_timeout = Keyword.get(opts, :accept_timeout, 10_000)
+    recv_timeout = Keyword.get(opts, :recv_timeout, 10_000)
+    cn = Keyword.get(opts, :cn, "localhost")
+
+    {cert_der, key_entry} = self_signed_cert(cn)
+
+    {:ok, listen} =
+      :ssl.listen(0, [
+        :binary,
+        {:active, false},
+        {:reuseaddr, true},
+        {:ip, {127, 0, 0, 1}},
+        {:cert, cert_der},
+        {:key, key_entry},
+        {:alpn_preferred_protocols, ["http/1.1"]}
+      ])
+
+    {:ok, {_ip, port}} = :ssl.sockname(listen)
+    parent = self()
+    ref = make_ref()
+
+    task =
+      Task.async(fn ->
+        send(parent, {ref, :listening})
+
+        with {:ok, sock} <- :ssl.transport_accept(listen, accept_timeout),
+             {:ok, ssl_sock} <- :ssl.handshake(sock, [], 5_000) do
+          result = tls_read_n_requests(ssl_sock, n, [], <<>>, recv_timeout)
+
+          Process.sleep(50)
+          :ssl.close(ssl_sock)
+          :ssl.close(listen)
+          result
+        else
+          err ->
+            :ssl.close(listen)
+            err
+        end
+      end)
+
+    receive do
+      {^ref, :listening} -> :ok
+    after
+      1_000 -> :ok
+    end
+
+    {port, task}
+  end
+
+  defp tls_read_n_requests(_sock, 0, acc, _carry, _timeout), do: Enum.reverse(acc)
+
+  defp tls_read_n_requests(sock, n, acc, carry, timeout) do
+    case tls_extract_one_request(sock, carry, timeout) do
+      {:ok, request_bytes, leftover} ->
+        body = "OK"
+        response =
+          "HTTP/1.1 200 OK\r\nContent-Length: #{byte_size(body)}\r\n\r\n" <> body
+
+        :ok = :ssl.send(sock, response)
+        tls_read_n_requests(sock, n - 1, [request_bytes | acc], leftover, timeout)
+
+      {:error, _reason} ->
+        Enum.reverse(acc)
+    end
+  end
+
+  defp tls_extract_one_request(sock, carry, timeout) do
+    case tls_ensure_headers(sock, carry, timeout) do
+      {:ok, full} ->
+        [head, tail] = :binary.split(full, "\r\n\r\n")
+        cl = content_length(head)
+
+        cond do
+          cl == 0 ->
+            {:ok, head <> "\r\n\r\n", tail}
+
+          byte_size(tail) >= cl ->
+            <<body::binary-size(cl), rest::binary>> = tail
+            {:ok, head <> "\r\n\r\n" <> body, rest}
+
+          true ->
+            need = cl - byte_size(tail)
+
+            case :ssl.recv(sock, need, timeout) do
+              {:ok, more} ->
+                {:ok, head <> "\r\n\r\n" <> tail <> more, <<>>}
+
+              other ->
+                other
+            end
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp tls_ensure_headers(sock, acc, timeout) do
+    if String.contains?(acc, "\r\n\r\n") do
+      {:ok, acc}
+    else
+      case :ssl.recv(sock, 0, timeout) do
+        {:ok, data} -> tls_ensure_headers(sock, acc <> data, timeout)
+        other -> other
+      end
+    end
+  end
+
   defp tls_recv_full_request(sock, acc, timeout, body_bytes) do
     case :ssl.recv(sock, 0, timeout) do
       {:ok, data} ->

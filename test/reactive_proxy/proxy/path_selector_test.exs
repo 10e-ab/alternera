@@ -83,6 +83,54 @@ defmodule ReactiveProxy.Proxy.PathSelectorTest do
       opts = [allowed_outbound_protocols: [:http1, :http2]]
       assert PathSelector.select(:http1, nil, opts) == :byte_faithful
     end
+
+    test "allowed_outbound_protocols [:https1] alone keeps :byte_faithful for HTTP/1 (T053)" do
+      # `:https1` is HTTP/1.1 over TLS — same application-layer protocol as
+      # `:http1`, so an HTTP/1 inbound is forwardable byte-faithful even when
+      # the tenant restricts outbound to HTTPS only. The Load Test tenant uses
+      # `[:https1]` for its HTTPS scenarios; without this lift it would
+      # silently fall back to parse-reserialize.
+      opts = [allowed_outbound_protocols: [:https1]]
+      assert PathSelector.select(:http1, nil, opts) == :byte_faithful
+      assert PathSelector.select(:http1_websocket_upgrade, nil, opts) == :byte_faithful
+    end
+
+    test "allowed_outbound_protocols [:http1, :https1] keeps :byte_faithful (T053)" do
+      opts = [allowed_outbound_protocols: [:http1, :https1]]
+      assert PathSelector.select(:http1, nil, opts) == :byte_faithful
+    end
+
+    test "allowed_outbound_protocols [:http2] (no http1, no https1) forces :parse_reserialize (T053)" do
+      opts = [allowed_outbound_protocols: [:http2]]
+      assert PathSelector.select(:http1, nil, opts) == :parse_reserialize
+    end
+  end
+
+  describe "select/3 — transport independence (T053)" do
+    # The selector takes a detected protocol atom, not a socket. Once protocol
+    # detection has classified the inbound traffic as `:http1`, the path
+    # decision MUST be the same whether that detection came from a plaintext
+    # `:gen_tcp` socket or from a `:ssl` socket inside a CONNECT-MITM tunnel.
+
+    test "byte-faithful decision is independent of how :http1 was detected" do
+      # Both legs land on the same `:http1` atom; selector cannot observe a
+      # difference. Identity test asserting we don't accidentally branch on
+      # something the selector doesn't have.
+      assert PathSelector.select(:http1, nil, []) == :byte_faithful
+
+      assert PathSelector.select(:http1, nil, allowed_outbound_protocols: [:http1]) ==
+               :byte_faithful
+
+      assert PathSelector.select(:http1, nil, allowed_outbound_protocols: [:https1]) ==
+               :byte_faithful
+    end
+
+    test "force_parse_reserialize overrides regardless of inbound transport" do
+      # Whether the inbound was plaintext or TLS, the tenant override wins.
+      opts = [force_parse_reserialize: true]
+      assert PathSelector.select(:http1, nil, opts) == :parse_reserialize
+      assert PathSelector.select(:http1_websocket_upgrade, nil, opts) == :parse_reserialize
+    end
   end
 
   describe "select/3 — telemetry" do

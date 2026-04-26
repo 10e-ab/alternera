@@ -74,6 +74,39 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForwardTest do
     end
   end
 
+  describe "transport/1 — socket abstraction (T052)" do
+    test "classifies a :gen_tcp port as :tcp" do
+      {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+
+      try do
+        assert ByteFaithfulForward.transport(listen) == :tcp
+      after
+        :gen_tcp.close(listen)
+      end
+    end
+
+    test "classifies an OTP :sslsocket tuple as :tls" do
+      # OTP's ssl socket is an 8-element record tagged :sslsocket. We don't need
+      # a live TLS handshake to verify dispatch — the abstraction matches on the
+      # tag via `is_tuple(s) and elem(s, 0) == :sslsocket`.
+      sslsocket = :erlang.make_tuple(8, :placeholder, [{1, :sslsocket}])
+      assert elem(sslsocket, 0) == :sslsocket
+      assert ByteFaithfulForward.transport(sslsocket) == :tls
+    end
+
+    test "classifies a {:mock, pid} marker as :mock" do
+      assert ByteFaithfulForward.transport({:mock, self()}) == :mock
+    end
+
+    test "matches an 8-tuple :sslsocket — guard uses elem/0, not literal 3-tuple match" do
+      # Regression guard: an earlier draft used a literal `{:sslsocket, _, _}`
+      # match which would NEVER match a real OTP ssl socket (8 elements). The
+      # current implementation must dispatch on `elem(s, 0)` so any arity works.
+      eight = :erlang.make_tuple(8, :_x, [{1, :sslsocket}])
+      assert ByteFaithfulForward.transport(eight) == :tls
+    end
+  end
+
   # --- helpers ---
 
   defp pair_loopback_sockets do
