@@ -278,7 +278,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         ensure_upstream_us = System.monotonic_time(:microsecond) - started_us
 
         case attempt_request(parsed, state) do
-          {:ok, req_body, response, phases} ->
+          {:ok, req_body, response, phases, state} ->
             response_time_us = System.monotonic_time(:microsecond) - started_us
 
             emit_request_stop(
@@ -398,18 +398,20 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
       :ok ->
         t_after_head = System.monotonic_time(:microsecond)
-        # Body bytes that arrived in the same TCP packet as the request head
+        # Body bytes that arrived in the same inbound packet as the request head
         # are sitting in `state.pipeline_buffer`; hand them to the body tee so
         # they're forwarded to the upstream before reading more from inbound.
         # Length-framed framing accounts for them in the size budget; chunked
-        # framing parses them as the start of the chunked stream. We must
-        # clear the pipeline_buffer so it is not double-consumed if the next
-        # request arrives on the same connection.
+        # framing parses them as the start of the chunked stream. The body tee
+        # returns any prefix bytes that exceeded the body size as `leftover` —
+        # those are the start of the next pipelined request and must go back
+        # into `pipeline_buffer` for the next iteration of `loop/1`.
         initial_body = state.pipeline_buffer
         state = %{state | pipeline_buffer: <<>>}
 
         case stream_body(state.inbound, state.upstream, framing, initial_body) do
-          {:ok, req_body} ->
+          {:ok, req_body, leftover} ->
+            state = %{state | pipeline_buffer: leftover}
             t_after_body = System.monotonic_time(:microsecond)
 
             case relay_response(state.upstream, state.inbound) do
@@ -422,7 +424,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                   relay_response_us: t_after_relay - t_after_body
                 }
 
-                {:ok, req_body, response, phases}
+                {:ok, req_body, response, phases, state}
 
               {:error, reason} when reason in [:closed, :timeout, :etimedout] ->
                 # Upstream half-closed after we sent the head but before it
@@ -449,7 +451,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     opts = [initial_data: initial_data]
 
     case Http1BodyTee.stream(inbound, upstream, framing, {:memory, @capture_max_bytes}, opts) do
-      {:ok, captured} -> {:ok, captured || <<>>}
+      {:ok, captured, leftover} -> {:ok, captured || <<>>, leftover}
       {:error, _} = err -> err
     end
   end

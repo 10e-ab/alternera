@@ -24,8 +24,14 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
           | :discard
 
   @spec stream(socket :: any, socket :: any, framing, capture_target, keyword) ::
-          {:ok, binary | Path.t() | nil} | {:error, term}
-  def stream(_from, _to, :no_body, _capture, _opts), do: {:ok, nil}
+          {:ok, binary | Path.t() | nil, binary} | {:error, term}
+  def stream(_from, _to, :no_body, _capture, opts) do
+    # `:no_body` requests can still arrive with an `:initial_data` prefix when
+    # the inbound packet pipelined the next request behind this one. The whole
+    # prefix is leftover for the next request — we don't forward any of it as
+    # body since this request has no body.
+    {:ok, nil, Keyword.get(opts, :initial_data, <<>>)}
+  end
 
   def stream(from, to, framing, capture, opts) do
     cap = init_capture(capture)
@@ -41,14 +47,23 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
   end
 
   # When the request parser leaves body bytes in the pipeline buffer (because
-  # the inbound TCP packet carried both the request head and (part of) the
-  # body), forward them to the upstream and the capture before reading more
-  # from the inbound socket. For length-framed bodies, never write more than
-  # `n` bytes; any leftover is real pipelining for the next request.
-  defp stream_length_with_prefix(from, to, n, <<>>, cap), do: stream_length(from, to, n, cap)
+  # the inbound packet — TCP segment for plaintext, TLS record for HTTPS —
+  # carried both the request head and (part of) the body, plus possibly the
+  # start of the next pipelined request), forward up to `n` body bytes and
+  # return the rest as `leftover`. The caller pushes the leftover back into
+  # the connection's pipeline buffer so the next request iteration parses
+  # it instead of dropping bytes (which would cause `:malformed_request_line`
+  # on the next request — common with TLS because TLS records aggregate
+  # multiple HTTP messages into one record more often than TCP segments do).
+  defp stream_length_with_prefix(from, to, n, <<>>, cap) do
+    case stream_length(from, to, n, cap) do
+      {:ok, cap} -> {:ok, cap, <<>>}
+      err -> err
+    end
+  end
 
   defp stream_length_with_prefix(from, to, n, prefix, cap) when is_binary(prefix) do
-    {to_send, _leftover} =
+    {to_send, leftover} =
       if byte_size(prefix) > n do
         <<head::binary-size(n), tail::binary>> = prefix
         {head, tail}
@@ -59,21 +74,33 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
     case do_send(to, to_send) do
       :ok ->
         cap = capture_bytes(cap, to_send)
-        stream_length(from, to, n - byte_size(to_send), cap)
+
+        case stream_length(from, to, n - byte_size(to_send), cap) do
+          {:ok, cap} -> {:ok, cap, leftover}
+          err -> err
+        end
 
       {:error, reason} ->
         {:error, {:upstream_send_failed, reason}}
     end
   end
 
-  defp stream_chunked_with_prefix(from, to, <<>>, cap), do: stream_chunked(from, to, cap)
+  defp stream_chunked_with_prefix(from, to, <<>>, cap) do
+    case stream_chunked(from, to, cap) do
+      {:ok, cap} -> {:ok, cap, <<>>}
+      err -> err
+    end
+  end
 
   defp stream_chunked_with_prefix(from, to, prefix, cap) do
     key = {__MODULE__, :prefix, make_ref()}
     Process.put(key, prefix)
 
     try do
-      stream_chunked({:prefixed, key, from}, to, cap)
+      case stream_chunked({:prefixed, key, from}, to, cap) do
+        {:ok, cap} -> {:ok, cap, Process.get(key, <<>>)}
+        err -> err
+      end
     after
       Process.delete(key)
     end
@@ -295,17 +322,17 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
     {:file, path, fd}
   end
 
-  defp finalize_capture({:ok, cap}, _) do
+  defp finalize_capture({:ok, cap, leftover}, _) do
     case cap do
       :discard ->
-        {:ok, nil}
+        {:ok, nil, leftover}
 
       {:memory, _max, acc} ->
-        {:ok, acc}
+        {:ok, acc, leftover}
 
       {:file, path, fd} ->
         File.close(fd)
-        {:ok, path}
+        {:ok, path, leftover}
     end
   end
 

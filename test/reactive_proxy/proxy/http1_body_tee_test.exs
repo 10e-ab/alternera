@@ -87,16 +87,39 @@ defmodule ReactiveProxy.Proxy.Http1BodyTeeTest do
       from = socket()
       to = socket()
       MockSocket.push_recv(elem(from, 1), "hello world")
-      assert {:ok, captured} = Http1BodyTee.stream(from, to, {:length, 11}, {:memory, 1024}, [])
+
+      assert {:ok, captured, leftover} =
+               Http1BodyTee.stream(from, to, {:length, 11}, {:memory, 1024}, [])
+
       assert MockSocket.sent(elem(to, 1)) == "hello world"
       assert captured == "hello world"
+      assert leftover == <<>>
     end
 
-    test "no_body framing yields no transfer" do
+    test "returns prefix leftover beyond content-length as `leftover`" do
       from = socket()
       to = socket()
-      assert {:ok, nil} = Http1BodyTee.stream(from, to, :no_body, :discard, [])
+      # No socket data — body fits entirely in the prefix, plus pipelined next-request bytes.
+      assert {:ok, captured, leftover} =
+               Http1BodyTee.stream(from, to, {:length, 5}, {:memory, 1024},
+                 initial_data: "abcdeNEXT_REQUEST_LINE\r\n"
+               )
+
+      assert MockSocket.sent(elem(to, 1)) == "abcde"
+      assert captured == "abcde"
+      assert leftover == "NEXT_REQUEST_LINE\r\n"
+    end
+
+    test "no_body framing returns initial_data as leftover" do
+      from = socket()
+      to = socket()
+      assert {:ok, nil, <<>>} = Http1BodyTee.stream(from, to, :no_body, :discard, [])
       assert MockSocket.sent(elem(to, 1)) == ""
+
+      assert {:ok, nil, "GET /next HTTP/1.1\r\n"} =
+               Http1BodyTee.stream(from, to, :no_body, :discard,
+                 initial_data: "GET /next HTTP/1.1\r\n"
+               )
     end
   end
 
@@ -106,9 +129,20 @@ defmodule ReactiveProxy.Proxy.Http1BodyTeeTest do
       to = socket()
       body = "5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\n\r\n"
       MockSocket.push_recv(elem(from, 1), body)
-      assert {:ok, _captured} = Http1BodyTee.stream(from, to, :chunked, :discard, [])
+      assert {:ok, _captured, <<>>} = Http1BodyTee.stream(from, to, :chunked, :discard, [])
       sent = MockSocket.sent(elem(to, 1))
       assert sent == body
+    end
+
+    test "chunked leftover beyond final chunk goes to leftover" do
+      from = socket()
+      to = socket()
+      body = "5\r\nhello\r\n0\r\n\r\nGET /next HTTP/1.1\r\n"
+
+      assert {:ok, _captured, leftover} =
+               Http1BodyTee.stream(from, to, :chunked, :discard, initial_data: body)
+
+      assert leftover == "GET /next HTTP/1.1\r\n"
     end
   end
 
@@ -117,7 +151,10 @@ defmodule ReactiveProxy.Proxy.Http1BodyTeeTest do
       from = socket()
       to = socket()
       MockSocket.push_recv(elem(from, 1), String.duplicate("a", 100))
-      assert {:ok, captured} = Http1BodyTee.stream(from, to, {:length, 100}, {:memory, 10}, [])
+
+      assert {:ok, captured, _leftover} =
+               Http1BodyTee.stream(from, to, {:length, 100}, {:memory, 10}, [])
+
       assert byte_size(captured) == 10
       assert MockSocket.sent(elem(to, 1)) == String.duplicate("a", 100)
     end
@@ -131,7 +168,9 @@ defmodule ReactiveProxy.Proxy.Http1BodyTeeTest do
       MockSocket.push_recv(elem(from, 1), "abcdef")
 
       try do
-        assert {:ok, ^path} = Http1BodyTee.stream(from, to, {:length, 6}, {:file, path}, [])
+        assert {:ok, ^path, _leftover} =
+                 Http1BodyTee.stream(from, to, {:length, 6}, {:file, path}, [])
+
         assert File.read!(path) == "abcdef"
       after
         File.rm(path)
@@ -142,7 +181,7 @@ defmodule ReactiveProxy.Proxy.Http1BodyTeeTest do
       from = socket()
       to = socket()
       MockSocket.push_recv(elem(from, 1), "abc")
-      assert {:ok, nil} = Http1BodyTee.stream(from, to, {:length, 3}, :discard, [])
+      assert {:ok, nil, <<>>} = Http1BodyTee.stream(from, to, {:length, 3}, :discard, [])
     end
   end
 
@@ -152,7 +191,7 @@ defmodule ReactiveProxy.Proxy.Http1BodyTeeTest do
       to = socket(send_delay: 50)
       MockSocket.push_recv(elem(from, 1), String.duplicate("x", 1000))
       t0 = System.monotonic_time(:millisecond)
-      assert {:ok, _} = Http1BodyTee.stream(from, to, {:length, 1000}, :discard, [])
+      assert {:ok, _, _} = Http1BodyTee.stream(from, to, {:length, 1000}, :discard, [])
       elapsed = System.monotonic_time(:millisecond) - t0
       # If reader didn't pause for sender, this would finish well below 50ms.
       assert elapsed >= 50
