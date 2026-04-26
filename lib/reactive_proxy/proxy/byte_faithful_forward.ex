@@ -991,15 +991,19 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       forwarding_mode: :byte_faithful,
       record_execution: false,
       original_body_size: byte_size(req_body),
-      inbound_connection_id: nil,
+      # Plumbed through `maybe_dispatch_byte_faithful_ssl/7` (HTTPS) and the
+      # plain-TCP dispatcher when present on the auth_info. The
+      # `connection_recording_h2_test` HTTPS-CONNECT case asserts this is set.
+      inbound_connection_id: Map.get(state.auth_info, :inbound_connection_id),
       request_trailing_headers: []
     }
 
-    response_struct = %{
+    response_struct = %ReactiveProxy.Proxy.Response{
       status: response.status,
       headers: response.headers,
       body: response.body,
-      trailers: []
+      trailers: [],
+      private: upstream_tls_private(state)
     }
 
     HttpExchangeRecorder.record_exchange_async(
@@ -1008,6 +1012,34 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       response_time_us
     )
   end
+
+  # T059 / FR-019b recording metadata: when the upstream leg used TLS,
+  # populate `response.private` with the same fields the parse-reserialize
+  # path uses (`alpn_protocol`, `protocol_negotiated`). The recorder reads
+  # these via `extract_protocol_info/1` and writes them onto the
+  # `http_exchange` row. No schema changes — these attributes already
+  # exist on the resource.
+  defp upstream_tls_private(%{upstream: upstream}) when not is_nil(upstream) do
+    case transport(upstream) do
+      :tls ->
+        case :ssl.negotiated_protocol(upstream) do
+          {:ok, proto} when is_binary(proto) ->
+            %{alpn_protocol: proto, protocol_negotiated: true}
+
+          _ ->
+            %{alpn_protocol: nil, protocol_negotiated: false}
+        end
+
+      _ ->
+        %{}
+    end
+  rescue
+    # Closed/torn-down sockets can raise on `:ssl.negotiated_protocol/1`;
+    # recording is best-effort and must never break forwarding.
+    _ -> %{}
+  end
+
+  defp upstream_tls_private(_state), do: %{}
 
   # Mock recording — separate from `do_record/4` because mocks use the
   # `record_mock_exchange_async/1` API (flat exchange-data shape, runs through
