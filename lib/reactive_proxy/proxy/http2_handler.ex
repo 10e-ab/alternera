@@ -331,6 +331,330 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   @doc """
+  Dispatches an HTTP/2 connection between the byte-faithful path and the
+  existing parse-and-reserialize handler based on `PathSelector`'s decision
+  (feature 022 wiring, T044/T046).
+
+  When `PathSelector` returns `{:byte_faithful, entry_point}`:
+
+    * peeks the first inbound HEADERS frame to extract `:authority`,
+    * opens an upstream socket (TLS+ALPN-h2 for `:h2_alpn`, plain TCP for
+      `:h2_cleartext`/`:h2_upgrade`),
+    * hands both sockets to `ByteFaithfulH2Forward.handle_upgrade_takeover/4`
+      with the consumed prefix bytes as replay input.
+
+  When upstream connect fails AFTER inbound bytes were peeked, returns
+  `{:fallback_with_replay, ...}` so the legacy handler can resume from the
+  exact byte stream (no HPACK corruption).
+
+  Returns the forwarder's stats summary map (or whatever `handle_connection/9`
+  returns when path-selector picked parse-reserialize).
+  """
+  @spec dispatch_byte_faithful_or_handle(
+          socket :: :gen_tcp.socket() | :ssl.sslsocket(),
+          tenant_id :: Ecto.UUID.t() | nil,
+          opts :: keyword()
+        ) :: map() | :ok | {:error, term()}
+  def dispatch_byte_faithful_or_handle(socket, tenant_id, opts) do
+    protocol = Keyword.get(opts, :protocol, :http2_prior_knowledge)
+    path_decision = ReactiveProxy.Proxy.PathSelector.select(protocol, tenant_id, [])
+
+    case path_decision do
+      {:byte_faithful, entry_point} ->
+        case attempt_byte_faithful(socket, tenant_id, entry_point, opts) do
+          {:ok, summary} ->
+            summary
+
+          {:fallback, reason} ->
+            Logger.debug(fn ->
+              "[ByteFaithfulH2Forward] falling back to parse-reserialize: #{inspect(reason)}"
+            end)
+
+            invoke_legacy_handler(socket, opts)
+
+          {:fallback_with_replay, reason, prefix_bytes} ->
+            Logger.debug(fn ->
+              "[ByteFaithfulH2Forward] falling back to parse-reserialize (replaying #{byte_size(prefix_bytes)} consumed bytes): #{inspect(reason)}"
+            end)
+
+            invoke_legacy_handler(socket, Keyword.put(opts, :remaining_data, prefix_bytes))
+        end
+
+      :parse_reserialize ->
+        invoke_legacy_handler(socket, opts)
+    end
+  end
+
+  defp invoke_legacy_handler(socket, opts) do
+    handle_connection(
+      socket,
+      Keyword.get(opts, :remaining_data, <<>>),
+      Keyword.fetch!(opts, :connection_id),
+      Keyword.get(opts, :client_ip),
+      Keyword.get(opts, :user_id),
+      Keyword.get(opts, :auth_info, %{}),
+      Keyword.get(opts, :socket_type, :gen_tcp),
+      Keyword.get(opts, :settings_sent, false),
+      Keyword.get(opts, :initial_request)
+    )
+  end
+
+  # ── byte-faithful H2 dispatch (T044) ────────────────────────────────────
+
+  # Read inbound bytes until we see the first HEADERS frame, decode just
+  # enough HPACK to extract :authority + :scheme, open the upstream socket,
+  # then hand off to ByteFaithfulH2Forward.handle_upgrade_takeover/4 with
+  # all the buffered raw bytes as prefix.
+  defp attempt_byte_faithful(inbound_sock, tenant_id, entry_point, opts) do
+    transport = Keyword.get(opts, :socket_type, :gen_tcp)
+    remaining = Keyword.get(opts, :remaining_data, <<>>)
+    client_ip = Keyword.get(opts, :client_ip)
+
+    Logger.debug(fn ->
+      "[ByteFaithfulH2Forward] attempt: entry_point=#{inspect(entry_point)} " <>
+        "tenant=#{inspect(tenant_id)} initial_remaining_bytes=#{byte_size(remaining)}"
+    end)
+
+    # Phase 1: consume inbound bytes until the first HEADERS frame so we can
+    # peek at :authority. Once bytes are drained, we cannot hand back to the
+    # legacy handler unless we replay them via :fallback_with_replay (which
+    # passes prefix_bytes through Http2Handler.handle_connection's
+    # remaining_data parameter, preserving HPACK decoder state).
+    case read_until_first_headers(inbound_sock, transport, remaining) do
+      {:ok, prefix_bytes, authority, scheme} ->
+        Logger.debug(fn ->
+          "[ByteFaithfulH2Forward] peeked HEADERS: scheme=#{inspect(scheme)} " <>
+            "authority=#{inspect(authority)} prefix_size=#{byte_size(prefix_bytes)}"
+        end)
+
+        run_byte_faithful_or_close(
+          inbound_sock,
+          transport,
+          tenant_id,
+          entry_point,
+          authority,
+          scheme,
+          prefix_bytes,
+          client_ip
+        )
+
+      {:error, reason} ->
+        # Failure BEFORE consuming bytes: safe to fall back to legacy.
+        {:fallback, reason}
+    end
+  end
+
+  defp run_byte_faithful_or_close(
+         inbound_sock,
+         transport,
+         tenant_id,
+         entry_point,
+         authority,
+         scheme,
+         prefix_bytes,
+         client_ip
+       ) do
+    with {:ok, host, port} <- resolve_authority(authority, scheme, entry_point),
+         _ =
+           Logger.debug(fn -> "[ByteFaithfulH2Forward] resolved to #{inspect(host)}:#{port}" end),
+         {:ok, upstream_sock} <- open_upstream(host, port, entry_point) do
+      Logger.debug(fn ->
+        "[ByteFaithfulH2Forward] upstream connected (entry_point=#{inspect(entry_point)})"
+      end)
+
+      :ok = send_h2_preface_and_settings(upstream_sock)
+
+      forwarder_opts = [
+        tenant_id: tenant_id,
+        entry_point: entry_point,
+        inbound_connection_id: Uniq.UUID.uuid7(),
+        recording_context: %{},
+        client_ip: client_ip
+      ]
+
+      # Run the forwarder in this process (the accept_worker / connection
+      # handler context). The accept_worker already owns the inbound socket,
+      # and we own the upstream socket from `:gen_tcp.connect/4`. No
+      # `controlling_process/2` dance needed.
+      case ReactiveProxy.Proxy.ByteFaithfulH2Forward.handle_upgrade_takeover(
+             inbound_sock,
+             upstream_sock,
+             prefix_bytes,
+             forwarder_opts
+           ) do
+        {:ok, summary} when is_map(summary) -> {:ok, summary}
+        other -> {:ok, %{summary: other}}
+      end
+    else
+      {:error, reason} ->
+        Logger.debug(fn ->
+          "[ByteFaithfulH2Forward] post-peek failure (#{inspect(reason)}) — " <>
+            "falling back with #{byte_size(prefix_bytes)} bytes of consumed prefix replayed"
+        end)
+
+        # Hand back via fallback-with-replay so the dispatcher can pass
+        # `prefix_bytes` to Http2Handler.handle_connection's `remaining_data`
+        # parameter; the legacy GenServer treats it as bytes already read
+        # from the socket and resumes parsing without HPACK corruption.
+        _unused = transport
+        {:fallback_with_replay, reason, prefix_bytes}
+    end
+  end
+
+  defp read_until_first_headers(sock, transport, already_buffered) do
+    do_read_until_first_headers(
+      sock,
+      transport,
+      already_buffered,
+      already_buffered,
+      ReactiveProxy.Proxy.H2FrameRouter.new(),
+      ReactiveProxy.Proxy.H2HpackCodecPair.new(4096, 4096)
+    )
+  end
+
+  # `cumulative` — every byte read from inbound, replayed verbatim to the
+  # forwarder via `handle_upgrade_takeover`'s prefix argument.
+  # `new_bytes` — only the bytes not yet fed to the parser; passed to
+  # `H2FrameRouter.feed/2` (which keeps its own internal accumulator).
+  defp do_read_until_first_headers(sock, transport, cumulative, new_bytes, router, codec) do
+    case ReactiveProxy.Proxy.H2FrameRouter.feed(router, new_bytes) do
+      {:ok, frames, router_after} ->
+        case find_authority(frames, codec) do
+          {:ok, authority, scheme, _codec_after} ->
+            {:ok, cumulative, authority, scheme}
+
+          :not_found ->
+            case do_recv(sock, transport, 5_000) do
+              {:ok, more} ->
+                do_read_until_first_headers(
+                  sock,
+                  transport,
+                  cumulative <> more,
+                  more,
+                  router_after,
+                  codec
+                )
+
+              {:error, reason} ->
+                {:error, {:recv_for_headers, reason}}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        {:error, {:frame_parse, reason}}
+    end
+  end
+
+  defp find_authority(frames, codec) do
+    Enum.reduce_while(frames, {:not_found, codec}, fn
+      {:headers, _stream_id, _end_stream, _end_headers, hbf}, {_, codec} ->
+        case ReactiveProxy.Proxy.H2HpackCodecPair.decode(codec, hbf) do
+          {:ok, headers, codec_after} ->
+            authority = pseudo(headers, ":authority")
+            scheme = pseudo(headers, ":scheme") || "http"
+
+            if authority do
+              {:halt, {:ok, authority, scheme, codec_after}}
+            else
+              {:halt, {:error, :missing_authority}}
+            end
+
+          {:error, reason} ->
+            {:halt, {:error, {:hpack_decode, reason}}}
+        end
+
+      _other, acc ->
+        {:cont, acc}
+    end)
+    |> case do
+      {:ok, _, _, _} = ok -> ok
+      {:error, _} = err -> err
+      _ -> :not_found
+    end
+  end
+
+  defp pseudo(headers, key) do
+    case List.keyfind(headers, key, 0) do
+      {_, v} -> v
+      _ -> nil
+    end
+  end
+
+  defp resolve_authority(authority, scheme, entry_point) do
+    default_port =
+      cond do
+        scheme == "https" -> 443
+        entry_point == :h2_alpn -> 443
+        true -> 80
+      end
+
+    case String.split(authority, ":", parts: 2) do
+      [host] ->
+        {:ok, String.to_charlist(host), default_port}
+
+      [host, port_str] ->
+        case Integer.parse(port_str) do
+          {port, ""} -> {:ok, String.to_charlist(host), port}
+          _ -> {:error, {:bad_authority_port, authority}}
+        end
+    end
+  end
+
+  defp open_upstream(host, port, :h2_alpn) do
+    # ALPN-h2 inbound: the client expects HTTPS to upstream too. Negotiate
+    # h2 on the upstream side; if the upstream accepts only http/1.1 we
+    # signal fallback so the dispatcher returns to parse-reserialize
+    # (FR-H-016a).
+    ssl_opts = [
+      :binary,
+      active: false,
+      verify: :verify_none,
+      alpn_advertised_protocols: ["h2"],
+      versions: [:"tlsv1.2", :"tlsv1.3"]
+    ]
+
+    case :ssl.connect(host, port, ssl_opts, 5_000) do
+      {:ok, sock} ->
+        case :ssl.negotiated_protocol(sock) do
+          {:ok, "h2"} ->
+            {:ok, sock}
+
+          other ->
+            :ssl.close(sock)
+            {:error, {:upstream_alpn_mismatch, other}}
+        end
+
+      {:error, reason} ->
+        {:error, {:upstream_tls_connect, host, port, reason}}
+    end
+  end
+
+  defp open_upstream(host, port, _other_entry_point) do
+    case :gen_tcp.connect(host, port, [:binary, active: false], 5_000) do
+      {:ok, sock} -> {:ok, sock}
+      {:error, reason} -> {:error, {:upstream_connect, host, port, reason}}
+    end
+  end
+
+  defp send_h2_preface_and_settings(sock) when is_port(sock) do
+    preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+    empty_settings = <<0::24, 0x4::8, 0::8, 0::1, 0::31>>
+    :gen_tcp.send(sock, preface <> empty_settings)
+  end
+
+  defp send_h2_preface_and_settings(sock) when is_tuple(sock) and elem(sock, 0) == :sslsocket do
+    preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+    empty_settings = <<0::24, 0x4::8, 0::8, 0::1, 0::31>>
+    :ssl.send(sock, preface <> empty_settings)
+  end
+
+  defp do_recv(sock, :gen_tcp, timeout), do: :gen_tcp.recv(sock, 0, timeout)
+  defp do_recv(sock, :ssl, timeout), do: :ssl.recv(sock, 0, timeout)
+
+  @doc """
   Handles an HTTP/2 connection after the preface has been validated.
 
   Starts a GenServer process to handle the connection asynchronously.

@@ -499,19 +499,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
            initial_data
          ) do
       {:ok, remaining_data} ->
-        # Hand off to HTTP/2 handler
-        # Note: Authentication and tenant preference checking happens in Http2Handler
-        # after we receive the first HEADERS frame with authentication credentials
-        user_id = nil
-        auth_info = %{}
+        # T044 dispatch: route through PathSelector. For h2c prior-knowledge,
+        # IP-based auth gives us a tenant_id which lets PathSelector decide
+        # whether byte-faithful applies. We DO NOT propagate the authenticated
+        # auth_info into the legacy handler — h2c expects auth_info == %{}
+        # so its first-HEADERS auth flow runs (Http2Handler line 1394).
+        tenant_id =
+          case ReactiveProxy.Proxy.Authenticator.authenticate(%{}, client_ip) do
+            {:ok, _uid, %{tenant_id: tid}} -> tid
+            _ -> nil
+          end
 
-        Http2Handler.handle_connection(
+        Http2Handler.dispatch_byte_faithful_or_handle(
           socket,
-          remaining_data,
-          connection_id,
-          client_ip,
-          user_id,
-          auth_info
+          tenant_id,
+          protocol: :http2_prior_knowledge,
+          remaining_data: remaining_data,
+          connection_id: connection_id,
+          client_ip: client_ip,
+          user_id: nil,
+          auth_info: %{},
+          socket_type: :gen_tcp,
+          settings_sent: false
         )
 
       {:error, reason} ->
@@ -639,7 +648,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {tenant_id, user_id, auth_info} ->
         case ReactiveProxy.Proxy.PathSelector.select(:http1, tenant_id, []) do
-          :byte_faithful ->
+          {:byte_faithful, :h1} ->
             Logger.debug(
               "[byte-faithful] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
             )
@@ -3249,6 +3258,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
 
     inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
+    tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id)
     expected_preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
     case :ssl.recv(ssl_socket, 24, 5000) do
@@ -3256,16 +3266,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         Logger.debug("[SSL] HTTP/2 preface validated for #{host}, starting handler")
         connection_id = :erlang.unique_integer([:positive])
 
+        # T044/T046: route through the byte-faithful dispatcher. PathSelector
+        # consults the tenant's H2 outbound allowance; if granted, the H2
+        # connection is forwarded byte-faithful (entry point :h2_alpn).
+        # Otherwise dispatch falls back to the existing GenServer handler.
         h2_stats =
-          Http2Handler.handle_connection(
+          Http2Handler.dispatch_byte_faithful_or_handle(
             ssl_socket,
-            <<>>,
-            connection_id,
-            client_ip,
-            user_id,
-            auth_info,
-            :ssl,
-            false
+            tenant_id,
+            protocol: :tls_alpn_h2,
+            remaining_data: <<>>,
+            connection_id: connection_id,
+            client_ip: client_ip,
+            user_id: user_id,
+            auth_info: auth_info,
+            socket_type: :ssl,
+            settings_sent: false
           )
 
         stats = normalize_h2_stats(h2_stats)
@@ -3282,14 +3298,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp normalize_h2_stats(nil), do: %{request_count: 0, bytes_sent: 0, bytes_received: 0}
+  defp normalize_h2_stats(:ok), do: %{request_count: 0, bytes_sent: 0, bytes_received: 0}
 
-  defp normalize_h2_stats(h2_stats) do
+  defp normalize_h2_stats(h2_stats) when is_map(h2_stats) do
     %{
-      request_count: h2_stats[:request_count] || 0,
-      bytes_sent: h2_stats[:bytes_sent] || 0,
-      bytes_received: h2_stats[:bytes_received] || 0
+      request_count: h2_stats[:request_count] || h2_stats[:streams_total] || 0,
+      bytes_sent: h2_stats[:bytes_sent] || h2_stats[:bytes_out] || 0,
+      bytes_received: h2_stats[:bytes_received] || h2_stats[:bytes_in] || 0
     }
   end
+
+  defp normalize_h2_stats(_other),
+    do: %{request_count: 0, bytes_sent: 0, bytes_received: 0}
 
   defp handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats) do
     Logger.debug("[SSL] No HTTP/2 ALPN negotiated for #{host}, parsing as HTTP/1.1")
@@ -3390,7 +3410,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       :parse_reserialize ->
         :continue
 
-      :byte_faithful ->
+      {:byte_faithful, :h1} ->
         Logger.debug(
           "[byte-faithful] dispatching HTTPS HTTP/1.1 inside CONNECT-MITM tunnel from #{client_ip} (tenant=#{tenant_id}, target=#{connect_host}:#{connect_port})"
         )

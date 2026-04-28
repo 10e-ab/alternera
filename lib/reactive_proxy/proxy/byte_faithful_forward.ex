@@ -1592,20 +1592,20 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # directly. Existing call sites have been migrated; this helper
   # accepts whatever list it gets.
   defp headers_list_to_map(headers) do
-    {map, _index} =
-      Enum.reduce(headers, {%{}, %{}}, fn {k, v}, {map, index} ->
-        lower = String.downcase(k)
+    # Lowercase keys in the JSON map representation. Wire-level case is
+    # preserved separately via the verbatim raw bytes forwarded to upstream
+    # (and asserted by byte_faithful_header_case_test). The lowercase JSON
+    # representation matches what the parse-reserialize path stores, which
+    # keeps the system_controller test_id query (e.request_headers ->>
+    # 'x-test-request-id') consistent across both paths.
+    Enum.reduce(headers, %{}, fn {k, v}, acc ->
+      lower = String.downcase(k)
 
-        case Map.get(index, lower) do
-          nil ->
-            {Map.put(map, k, v), Map.put(index, lower, k)}
-
-          existing_key ->
-            {Map.update!(map, existing_key, fn old -> old <> ", " <> v end), index}
-        end
-      end)
-
-    map
+      case Map.get(acc, lower) do
+        nil -> Map.put(acc, lower, v)
+        existing -> Map.put(acc, lower, existing <> ", " <> v)
+      end
+    end)
   end
 
   # Parse the raw header block (everything after the request line, up

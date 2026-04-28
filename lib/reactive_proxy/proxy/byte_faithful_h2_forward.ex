@@ -1,0 +1,1330 @@
+defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
+  @moduledoc """
+  Top-level handler for byte-faithful HTTP/2 forwarding. Parallel to
+  `ByteFaithfulForward` (HTTP/1.1, feature 021).
+
+  Owns one inbound HTTP/2 connection and its paired upstream HTTP/2
+  connection (1:1 mapping per FR-H-026 — no pool). Decodes frames at each
+  hop because raw HPACK forwarding is impossible across separate connections,
+  but preserves header field set/order/names/values byte-identically, DATA
+  payloads byte-identically, and trailers byte-identically. Refuses
+  PUSH_PROMISE with REFUSED_STREAM. Drops ALTSVC and ORIGIN frames.
+
+  Three entry points:
+
+    * `:alpn_h2` — H2 negotiated via ALPN inside CONNECT-MITM (most common)
+    * `:h2c_prior_knowledge` — cleartext H2, client sends preface immediately
+    * `:h2c_upgrade` — HTTP/1.1 → h2c upgrade dance (essentially extinct,
+      supported for parity)
+
+  On first mock match or rule mutation, sends GOAWAY with
+  `last_stream_id` = highest completed stream and reroutes the triggering
+  stream + future streams via parse-reserialize. The connection does not
+  return to byte-faithful for its remainder. Per-stream fallback (FR-H-030)
+  is a Phase 2.x follow-up.
+
+  Composes:
+
+    * `H2FrameRouter` — incremental frame parsing
+    * `H2HpackCodecPair` — per-hop HPACK codec (one pair per side)
+    * `H2StreamMap` — bidirectional stream-ID mapping with lifecycle
+    * `H2FlowControl` — per-side window bookkeeping
+
+  See `specs/022-byte-faithful-http/contracts/internal-modules.md` and
+  `specs/022-byte-faithful-http/spec.md`.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Proxy.{
+    H2FrameRouter,
+    H2FlowControl,
+    H2HpackCodecPair,
+    H2StreamMap
+  }
+
+  @type entry_point :: :alpn_h2 | :h2c_prior_knowledge | :h2c_upgrade
+  @type opts :: [
+          tenant_id: Ecto.UUID.t() | nil,
+          entry_point: entry_point(),
+          inbound_connection_id: term(),
+          recording_context: map(),
+          client_ip: String.t() | nil
+        ]
+
+  defmodule State do
+    @moduledoc false
+    defstruct [
+      :inbound_sock,
+      :inbound_transport,
+      :upstream_sock,
+      :upstream_transport,
+      :inbound_router,
+      :upstream_router,
+      :inbound_codec,
+      :upstream_codec,
+      :stream_map,
+      :inbound_flow,
+      :upstream_flow,
+      :mode,
+      :tenant_id,
+      :entry_point,
+      :inbound_connection_id,
+      :recording_context,
+      :start_mono,
+      :client_ip,
+      bytes_in: 0,
+      bytes_out: 0,
+      streams_total: 0,
+      streams: %{},
+      inbound_open?: true,
+      upstream_open?: true,
+      close_reason: :unknown,
+      # Pending header block being accumulated across HEADERS/CONTINUATION
+      # frames (RFC 7540 §6.2 forbids interleaving frames between them, so
+      # only one direction can have a pending block at a time per stream).
+      # Shape: %{stream_id => %{hbf: iodata, end_stream: bool}}
+      inbound_pending_headers: %{},
+      upstream_pending_headers: %{},
+      # Egress max frame size: peer's SETTINGS_MAX_FRAME_SIZE (defaults to
+      # 16,384 per RFC 7540 §6.5.2). Updated when SETTINGS arrive.
+      inbound_peer_max_frame_size: 16_384,
+      upstream_peer_max_frame_size: 16_384
+    ]
+  end
+
+  defmodule StreamRec do
+    @moduledoc false
+    defstruct request_headers: [],
+              request_body_iodata: [],
+              request_body_size: 0,
+              response_status: nil,
+              response_headers: [],
+              response_body_iodata: [],
+              response_body_size: 0,
+              started_at: nil,
+              started_mono: nil,
+              forwarding_mode_override: nil
+  end
+
+  @spec handle_connection(
+          inbound_socket :: :gen_tcp.socket() | :ssl.sslsocket(),
+          upstream_socket :: :gen_tcp.socket() | :ssl.sslsocket(),
+          opts()
+        ) :: {:ok, summary :: map()} | {:error, term()}
+  def handle_connection(inbound_socket, upstream_socket, opts) do
+    do_handle(inbound_socket, upstream_socket, opts, _prefix = <<>>)
+  end
+
+  @spec handle_upgrade_takeover(
+          inbound_socket :: :gen_tcp.socket() | :ssl.sslsocket(),
+          upstream_socket :: :gen_tcp.socket() | :ssl.sslsocket(),
+          prefix_bytes :: binary(),
+          opts()
+        ) :: {:ok, summary :: map()} | {:error, term()}
+  def handle_upgrade_takeover(inbound_socket, upstream_socket, prefix_bytes, opts) do
+    do_handle(inbound_socket, upstream_socket, opts, prefix_bytes)
+  end
+
+  ## ── core loop ─────────────────────────────────────────────────────────
+
+  defp do_handle(inbound, upstream, opts, prefix) do
+    state = init_state(inbound, upstream, opts)
+
+    emit_start(state)
+
+    state =
+      try do
+        # Per RFC 7540 §3.5, the server's first frame on the connection MUST
+        # be a SETTINGS frame. Send it before processing any client frames so
+        # that the inbound peer sees server SETTINGS before any ACKs we send
+        # for the client's SETTINGS.
+        send_initial_server_settings(state)
+
+        # Replay any prefix bytes the caller already read (e.g. h2c_upgrade
+        # hand-off). The prefix typically contains the client's SETTINGS,
+        # WINDOW_UPDATE, and first HEADERS frame; the inbound handlers will
+        # ACK SETTINGS, apply WINDOW_UPDATE, and forward HEADERS to upstream.
+        state = if prefix == <<>>, do: state, else: feed_inbound(state, prefix)
+
+        state =
+          case activate(state.inbound_sock, state.inbound_transport) do
+            :ok ->
+              state
+
+            err ->
+              Logger.warning("[ByteFaithfulH2Forward] inbound activate err: #{inspect(err)}")
+              %{state | inbound_open?: false, close_reason: state.close_reason || :inbound_closed}
+          end
+
+        state =
+          case activate(state.upstream_sock, state.upstream_transport) do
+            :ok ->
+              state
+
+            err ->
+              Logger.warning("[ByteFaithfulH2Forward] upstream activate err: #{inspect(err)}")
+
+              %{
+                state
+                | upstream_open?: false,
+                  close_reason: state.close_reason || :upstream_closed
+              }
+          end
+
+        Logger.debug(
+          "[ByteFaithfulH2Forward] entering loop bytes_in=#{state.bytes_in} " <>
+            "bytes_out=#{state.bytes_out} streams=#{state.streams_total} " <>
+            "inbound_transport=#{state.inbound_transport} upstream_transport=#{state.upstream_transport}"
+        )
+
+        loop(state)
+      catch
+        kind, reason ->
+          stack = __STACKTRACE__
+
+          Logger.error(
+            "[ByteFaithfulH2Forward] terminating: #{Exception.format(kind, reason, stack)}"
+          )
+
+          %{state | close_reason: {kind, reason}}
+      end
+
+    emit_stop(state)
+    {:ok, summary(state)}
+  end
+
+  defp init_state(inbound, upstream, opts) do
+    %State{
+      inbound_sock: inbound,
+      inbound_transport: socket_transport(inbound),
+      upstream_sock: upstream,
+      upstream_transport: socket_transport(upstream),
+      inbound_router: H2FrameRouter.new(),
+      upstream_router: H2FrameRouter.new(),
+      inbound_codec: H2HpackCodecPair.new(4096, 4096),
+      upstream_codec: H2HpackCodecPair.new(4096, 4096),
+      stream_map: H2StreamMap.new(),
+      inbound_flow: H2FlowControl.new(65_535),
+      upstream_flow: H2FlowControl.new(65_535),
+      mode: :byte_faithful,
+      tenant_id: Keyword.get(opts, :tenant_id),
+      entry_point: Keyword.fetch!(opts, :entry_point),
+      inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
+      recording_context: Keyword.get(opts, :recording_context, %{}),
+      client_ip: Keyword.get(opts, :client_ip),
+      start_mono: System.monotonic_time(:microsecond)
+    }
+  end
+
+  defp loop(%State{inbound_open?: false, upstream_open?: false} = state),
+    do: %{state | close_reason: state.close_reason || :both_closed}
+
+  defp loop(state) do
+    receive do
+      {:tcp, sock, data} when sock == state.inbound_sock ->
+        state = feed_inbound(state, data)
+        :ok = re_arm(state.inbound_sock, state.inbound_transport)
+        loop(state)
+
+      {:tcp, sock, data} when sock == state.upstream_sock ->
+        state = feed_upstream(state, data)
+        :ok = re_arm(state.upstream_sock, state.upstream_transport)
+        loop(state)
+
+      {:ssl, sock, data} when sock == state.inbound_sock ->
+        state = feed_inbound(state, data)
+        :ok = re_arm(state.inbound_sock, state.inbound_transport)
+        loop(state)
+
+      {:ssl, sock, data} when sock == state.upstream_sock ->
+        state = feed_upstream(state, data)
+        :ok = re_arm(state.upstream_sock, state.upstream_transport)
+        loop(state)
+
+      {:tcp_closed, sock} when sock == state.inbound_sock ->
+        loop(%{state | inbound_open?: false, close_reason: :inbound_closed})
+
+      {:tcp_closed, sock} when sock == state.upstream_sock ->
+        loop(%{state | upstream_open?: false, close_reason: :upstream_closed})
+
+      {:ssl_closed, sock} when sock == state.inbound_sock ->
+        loop(%{state | inbound_open?: false, close_reason: :inbound_closed})
+
+      {:ssl_closed, sock} when sock == state.upstream_sock ->
+        loop(%{state | upstream_open?: false, close_reason: :upstream_closed})
+
+      {:tcp_error, sock, reason} when sock == state.inbound_sock ->
+        loop(%{state | inbound_open?: false, close_reason: {:inbound_error, reason}})
+
+      {:tcp_error, sock, reason} when sock == state.upstream_sock ->
+        loop(%{state | upstream_open?: false, close_reason: {:upstream_error, reason}})
+
+      {:ssl_error, sock, reason} when sock == state.inbound_sock ->
+        loop(%{state | inbound_open?: false, close_reason: {:inbound_error, reason}})
+
+      {:ssl_error, sock, reason} when sock == state.upstream_sock ->
+        loop(%{state | upstream_open?: false, close_reason: {:upstream_error, reason}})
+    after
+      idle_timeout_ms() ->
+        Logger.warning(
+          "[ByteFaithfulH2Forward] idle timeout — no messages for #{idle_timeout_ms()}ms"
+        )
+
+        %{state | close_reason: :idle_timeout}
+    end
+  end
+
+  # Configurable idle timeout (default 30s). Set via:
+  #   config :reactive_proxy, :byte_faithful_h2_idle_timeout_ms, 60_000
+  defp idle_timeout_ms do
+    Application.get_env(:reactive_proxy, :byte_faithful_h2_idle_timeout_ms, 30_000)
+  end
+
+  ## ── frame handling ────────────────────────────────────────────────────
+
+  defp feed_inbound(state, data) do
+    state = %{state | bytes_in: state.bytes_in + byte_size(data)}
+
+    case H2FrameRouter.feed(state.inbound_router, data) do
+      {:ok, frames, router} ->
+        Logger.debug(fn ->
+          "[ByteFaithfulH2Forward] feed_inbound parsed #{length(frames)} frames: " <>
+            inspect(Enum.map(frames, fn f -> elem(f, 0) end))
+        end)
+
+        state = %{state | inbound_router: router}
+        Enum.reduce(frames, state, &handle_inbound_frame/2)
+
+      {:error, reason} ->
+        Logger.warning("[ByteFaithfulH2Forward] inbound parse error: #{inspect(reason)}")
+        %{state | close_reason: {:inbound_parse_error, reason}, inbound_open?: false}
+    end
+  end
+
+  defp feed_upstream(state, data) do
+    state = %{state | bytes_out: state.bytes_out + byte_size(data)}
+
+    case H2FrameRouter.feed(state.upstream_router, data) do
+      {:ok, frames, router} ->
+        state = %{state | upstream_router: router}
+        Enum.reduce(frames, state, &handle_upstream_frame/2)
+
+      {:error, reason} ->
+        Logger.warning("[ByteFaithfulH2Forward] upstream parse error: #{inspect(reason)}")
+        %{state | close_reason: {:upstream_parse_error, reason}, upstream_open?: false}
+    end
+  end
+
+  # ── inbound (client → upstream) frame handlers ─────────────────────────
+
+  defp handle_inbound_frame({:settings, true, []}, state), do: state
+
+  defp handle_inbound_frame({:settings, false, params}, state) do
+    settings_map = Map.new(params)
+
+    state = %{
+      state
+      | inbound_codec: H2HpackCodecPair.apply_settings(state.inbound_codec, settings_map),
+        inbound_flow: H2FlowControl.apply_settings(state.inbound_flow, settings_map),
+        inbound_peer_max_frame_size:
+          Map.get(settings_map, :max_frame_size, state.inbound_peer_max_frame_size)
+    }
+
+    # ACK to client.
+    write(state, :inbound, build_frame(0x4, 0x1, 0, <<>>))
+    state
+  end
+
+  defp handle_inbound_frame({:window_update, stream_id, increment}, state) do
+    case H2FlowControl.apply_window_update(state.inbound_flow, stream_id, increment) do
+      {:ok, fc} -> %{state | inbound_flow: fc}
+      {:error, _} -> state
+    end
+  end
+
+  defp handle_inbound_frame({:ping, false, payload}, state) do
+    # Respond locally with ACK.
+    write(state, :inbound, build_frame(0x6, 0x1, 0, payload))
+    state
+  end
+
+  defp handle_inbound_frame({:ping, true, _payload}, state), do: state
+
+  defp handle_inbound_frame({:goaway, _last, _err, _debug}, state) do
+    %{state | mode: :draining}
+  end
+
+  defp handle_inbound_frame(
+         {:headers, stream_id, _end_stream, _end_headers, _hbf},
+         %State{mode: :draining} = state
+       ) do
+    # FR-H-013a: once GOAWAY has been sent, refuse any new streams that
+    # exceed last_stream_id. Stream IDs ≤ last_stream_id may still be
+    # in flight (no-op — they continue via the normal path); strictly
+    # higher IDs are rejected with REFUSED_STREAM so the client knows
+    # to retry on a fresh connection.
+    last_id = H2StreamMap.last_completed_inbound_id(state.stream_map)
+
+    if stream_id > last_id do
+      write(state, :inbound, build_frame(0x3, 0x0, stream_id, <<refused_stream_code()::32>>))
+    end
+
+    state
+  end
+
+  defp handle_inbound_frame({:headers, stream_id, end_stream, end_headers, hbf}, state) do
+    {state, _upstream_id} = ensure_stream(state, stream_id)
+
+    if end_headers do
+      finalize_inbound_headers(state, stream_id, end_stream, hbf)
+    else
+      # Buffer until CONTINUATION with END_HEADERS arrives. Per RFC 7540
+      # §6.2, no other frames may be interleaved on this connection.
+      pending = %{hbf: [hbf], end_stream: end_stream}
+
+      %{
+        state
+        | inbound_pending_headers: Map.put(state.inbound_pending_headers, stream_id, pending)
+      }
+    end
+  end
+
+  defp handle_inbound_frame({:continuation, stream_id, end_headers, hbf}, state) do
+    case Map.fetch(state.inbound_pending_headers, stream_id) do
+      {:ok, pending} ->
+        new_pending = %{pending | hbf: [pending.hbf, hbf]}
+
+        if end_headers do
+          state = %{
+            state
+            | inbound_pending_headers: Map.delete(state.inbound_pending_headers, stream_id)
+          }
+
+          full_hbf = IO.iodata_to_binary(new_pending.hbf)
+          finalize_inbound_headers(state, stream_id, new_pending.end_stream, full_hbf)
+        else
+          %{
+            state
+            | inbound_pending_headers:
+                Map.put(state.inbound_pending_headers, stream_id, new_pending)
+          }
+        end
+
+      :error ->
+        # Stray CONTINUATION with no preceding HEADERS — RFC 7540 §6.10
+        # treats this as a connection error. Log and drop.
+        Logger.warning("[ByteFaithfulH2Forward] stray CONTINUATION on stream #{stream_id}")
+        state
+    end
+  end
+
+  defp handle_inbound_frame({:data, stream_id, end_stream, payload}, state) do
+    case H2StreamMap.to_upstream(state.stream_map, stream_id) do
+      {:ok, upstream_id} ->
+        forward_data(
+          state,
+          :upstream,
+          upstream_id,
+          end_stream,
+          payload,
+          state.upstream_peer_max_frame_size
+        )
+
+        accumulate_request_data(state, stream_id, payload)
+
+      :error ->
+        Logger.warning("[ByteFaithfulH2Forward] DATA on unknown stream #{stream_id}")
+        state
+    end
+  end
+
+  defp handle_inbound_frame({:rst_stream, stream_id, error_code}, state) do
+    case H2StreamMap.to_upstream(state.stream_map, stream_id) do
+      {:ok, upstream_id} ->
+        write(state, :upstream, build_frame(0x3, 0x0, upstream_id, <<error_code::32>>))
+        state
+
+      :error ->
+        state
+    end
+  end
+
+  defp handle_inbound_frame({:priority_update, _stream_id, _priority}, state), do: state
+  defp handle_inbound_frame(_other, state), do: state
+
+  # ── upstream (server → client) frame handlers ──────────────────────────
+
+  defp handle_upstream_frame({:settings, true, []}, state), do: state
+
+  defp handle_upstream_frame({:settings, false, params}, state) do
+    settings_map = Map.new(params)
+
+    state = %{
+      state
+      | upstream_codec: H2HpackCodecPair.apply_settings(state.upstream_codec, settings_map),
+        upstream_flow: H2FlowControl.apply_settings(state.upstream_flow, settings_map),
+        upstream_peer_max_frame_size:
+          Map.get(settings_map, :max_frame_size, state.upstream_peer_max_frame_size)
+    }
+
+    write(state, :upstream, build_frame(0x4, 0x1, 0, <<>>))
+    state
+  end
+
+  defp handle_upstream_frame({:window_update, stream_id, increment}, state) do
+    case H2FlowControl.apply_window_update(state.upstream_flow, stream_id, increment) do
+      {:ok, fc} -> %{state | upstream_flow: fc}
+      {:error, _} -> state
+    end
+  end
+
+  defp handle_upstream_frame({:ping, false, payload}, state) do
+    write(state, :upstream, build_frame(0x6, 0x1, 0, payload))
+    state
+  end
+
+  defp handle_upstream_frame({:ping, true, _payload}, state), do: state
+
+  defp handle_upstream_frame({:goaway, _last, _err, _debug}, state) do
+    %{state | mode: :draining}
+  end
+
+  defp handle_upstream_frame({:push_promise, stream_id, promised_id, _block}, state) do
+    # Refuse server push per FR-H-008.
+    write(
+      state,
+      :upstream,
+      build_frame(0x3, 0x0, promised_id, <<refused_stream_code()::32>>)
+    )
+
+    _ = stream_id
+    state
+  end
+
+  defp handle_upstream_frame({:headers, upstream_stream_id, end_stream, end_headers, hbf}, state) do
+    if end_headers do
+      finalize_upstream_headers(state, upstream_stream_id, end_stream, hbf)
+    else
+      pending = %{hbf: [hbf], end_stream: end_stream}
+
+      %{
+        state
+        | upstream_pending_headers:
+            Map.put(state.upstream_pending_headers, upstream_stream_id, pending)
+      }
+    end
+  end
+
+  defp handle_upstream_frame({:continuation, upstream_id, end_headers, hbf}, state) do
+    case Map.fetch(state.upstream_pending_headers, upstream_id) do
+      {:ok, pending} ->
+        new_pending = %{pending | hbf: [pending.hbf, hbf]}
+
+        if end_headers do
+          state = %{
+            state
+            | upstream_pending_headers: Map.delete(state.upstream_pending_headers, upstream_id)
+          }
+
+          full_hbf = IO.iodata_to_binary(new_pending.hbf)
+          finalize_upstream_headers(state, upstream_id, new_pending.end_stream, full_hbf)
+        else
+          %{
+            state
+            | upstream_pending_headers:
+                Map.put(state.upstream_pending_headers, upstream_id, new_pending)
+          }
+        end
+
+      :error ->
+        Logger.warning(
+          "[ByteFaithfulH2Forward] stray upstream CONTINUATION on stream #{upstream_id}"
+        )
+
+        state
+    end
+  end
+
+  defp handle_upstream_frame({:data, upstream_id, end_stream, payload}, state) do
+    case H2StreamMap.to_inbound(state.stream_map, upstream_id) do
+      {:ok, inbound_id} ->
+        forward_data(
+          state,
+          :inbound,
+          inbound_id,
+          end_stream,
+          payload,
+          state.inbound_peer_max_frame_size
+        )
+
+        state = accumulate_response_data(state, inbound_id, payload)
+
+        if end_stream do
+          mark_completed(state, inbound_id)
+        else
+          state
+        end
+
+      :error ->
+        state
+    end
+  end
+
+  defp handle_upstream_frame({:rst_stream, upstream_id, error_code}, state) do
+    case H2StreamMap.to_inbound(state.stream_map, upstream_id) do
+      {:ok, inbound_id} ->
+        write(state, :inbound, build_frame(0x3, 0x0, inbound_id, <<error_code::32>>))
+        mark_completed(state, inbound_id)
+
+      :error ->
+        state
+    end
+  end
+
+  # ALTSVC and ORIGIN frames: drop silently per FR-H-011.
+  defp handle_upstream_frame({:altsvc, _stream_id, _payload}, state), do: state
+  defp handle_upstream_frame({:origin, _payload}, state), do: state
+  defp handle_upstream_frame({:priority_update, _stream_id, _priority}, state), do: state
+  defp handle_upstream_frame(_other, state), do: state
+
+  ## ── header / data forwarding helpers ──────────────────────────────────
+
+  # Decode the (possibly accumulated) inbound header block and forward.
+  defp finalize_inbound_headers(state, stream_id, end_stream, full_hbf) do
+    {:ok, upstream_id} = H2StreamMap.to_upstream(state.stream_map, stream_id)
+
+    case H2HpackCodecPair.decode(state.inbound_codec, full_hbf) do
+      {:ok, headers, decoder_after} ->
+        state = %{state | inbound_codec: decoder_after}
+
+        state =
+          update_stream_rec(
+            state,
+            stream_id,
+            &%{&1 | request_headers: &1.request_headers ++ headers}
+          )
+
+        # FR-H-013: rule/mock check per stream. On :mock or :transformed,
+        # send GOAWAY and switch to :draining; the trigger stream gets the
+        # mock response (or RST_STREAM if a transform we can't apply).
+        case check_rules_for_stream(state, headers) do
+          :unchanged ->
+            forward_headers_to_upstream(state, upstream_id, end_stream, headers)
+
+          {:mock, mock} ->
+            trigger_fallback_with_mock(state, stream_id, mock)
+
+          {:transformed, _} ->
+            trigger_fallback_with_rst(state, stream_id, :rule_mutation)
+        end
+
+      {:error, reason} ->
+        Logger.warning("[ByteFaithfulH2Forward] inbound HPACK decode error: #{inspect(reason)}")
+        state
+    end
+  end
+
+  defp finalize_upstream_headers(state, upstream_stream_id, end_stream, full_hbf) do
+    case H2StreamMap.to_inbound(state.stream_map, upstream_stream_id) do
+      {:ok, inbound_id} ->
+        case H2HpackCodecPair.decode(state.upstream_codec, full_hbf) do
+          {:ok, headers, decoder_after} ->
+            state = %{state | upstream_codec: decoder_after}
+
+            state =
+              update_stream_rec(state, inbound_id, fn rec ->
+                %{
+                  rec
+                  | response_headers: rec.response_headers ++ headers,
+                    response_status: rec.response_status || extract_status(headers)
+                }
+              end)
+
+            {:ok, reblock, encoder_after} = H2HpackCodecPair.encode(state.inbound_codec, headers)
+            state = %{state | inbound_codec: encoder_after}
+
+            emit_header_frames(
+              state,
+              :inbound,
+              inbound_id,
+              end_stream,
+              reblock,
+              state.inbound_peer_max_frame_size
+            )
+
+            state
+
+          {:error, _} ->
+            state
+        end
+
+      :error ->
+        state
+    end
+  end
+
+  defp forward_headers_to_upstream(state, upstream_id, end_stream, headers) do
+    {:ok, reblock, encoder_after} = H2HpackCodecPair.encode(state.upstream_codec, headers)
+    state = %{state | upstream_codec: encoder_after}
+
+    emit_header_frames(
+      state,
+      :upstream,
+      upstream_id,
+      end_stream,
+      reblock,
+      state.upstream_peer_max_frame_size
+    )
+
+    state
+  end
+
+  # Emit a HEADERS frame followed by zero or more CONTINUATION frames,
+  # respecting the peer's SETTINGS_MAX_FRAME_SIZE (T041 / FR-H-006).
+  defp emit_header_frames(state, side, stream_id, end_stream, block, max_frame_size) do
+    block_size = byte_size(block)
+
+    if block_size <= max_frame_size do
+      flags = compose_headers_flags(end_stream, true)
+      write(state, side, build_frame(0x1, flags, stream_id, block))
+    else
+      <<first::binary-size(max_frame_size), rest::binary>> = block
+
+      write(
+        state,
+        side,
+        build_frame(0x1, compose_headers_flags(end_stream, false), stream_id, first)
+      )
+
+      emit_continuation_frames(state, side, stream_id, rest, max_frame_size)
+    end
+  end
+
+  defp emit_continuation_frames(state, side, stream_id, block, max_frame_size) do
+    if byte_size(block) <= max_frame_size do
+      write(state, side, build_frame(0x9, 0x4, stream_id, block))
+    else
+      <<chunk::binary-size(max_frame_size), rest::binary>> = block
+      write(state, side, build_frame(0x9, 0x0, stream_id, chunk))
+      emit_continuation_frames(state, side, stream_id, rest, max_frame_size)
+    end
+  end
+
+  # Emit DATA frames respecting peer's SETTINGS_MAX_FRAME_SIZE. END_STREAM
+  # is set on the LAST frame.
+  defp emit_data_frames(state, side, stream_id, body, max_frame_size) do
+    if byte_size(body) <= max_frame_size do
+      write(state, side, build_frame(0x0, 0x1, stream_id, body))
+    else
+      <<chunk::binary-size(max_frame_size), rest::binary>> = body
+      write(state, side, build_frame(0x0, 0x0, stream_id, chunk))
+      emit_data_frames(state, side, stream_id, rest, max_frame_size)
+    end
+  end
+
+  # Forward a DATA payload, fragmenting if it exceeds peer max_frame_size.
+  # END_STREAM, if set, applies only to the last fragment.
+  defp forward_data(state, side, stream_id, end_stream, payload, max_frame_size) do
+    if byte_size(payload) <= max_frame_size do
+      flags = if end_stream, do: 0x1, else: 0x0
+      write(state, side, build_frame(0x0, flags, stream_id, payload))
+    else
+      <<chunk::binary-size(max_frame_size), rest::binary>> = payload
+      write(state, side, build_frame(0x0, 0x0, stream_id, chunk))
+      forward_data(state, side, stream_id, end_stream, rest, max_frame_size)
+    end
+  end
+
+  ## ── helpers ───────────────────────────────────────────────────────────
+
+  defp ensure_stream(state, inbound_stream_id) do
+    case H2StreamMap.to_upstream(state.stream_map, inbound_stream_id) do
+      {:ok, upstream_id} ->
+        {state, upstream_id}
+
+      :error ->
+        {:ok, upstream_id, sm} = H2StreamMap.allocate(state.stream_map, inbound_stream_id)
+        sm = H2StreamMap.mark_state(sm, inbound_stream_id, :open)
+        new_state = %{state | stream_map: sm, streams_total: state.streams_total + 1}
+        emit_stream_start(new_state, inbound_stream_id, upstream_id)
+        {new_state, upstream_id}
+    end
+  end
+
+  defp mark_completed(state, inbound_id) do
+    sm = H2StreamMap.mark_state(state.stream_map, inbound_id, :closed)
+    state = %{state | stream_map: sm}
+    emit_recording(state, inbound_id)
+    emit_stream_stop(state, inbound_id)
+    # Drop the stream entry to bound memory; pruning the map is the same idea.
+    new_streams = Map.delete(state.streams, inbound_id)
+    %{state | streams: new_streams, stream_map: H2StreamMap.prune_closed(state.stream_map)}
+  end
+
+  ## ── mock/rule fallback (T040, FR-H-013/013a) ──────────────────────────
+
+  # Run the rule engine on the parsed view of an incoming HEADERS frame.
+  # Returns `:unchanged`, `{:mock, mock}`, or `{:transformed, request}`.
+  # Errors (no engine available, malformed rule, etc.) are logged and treated
+  # as `:unchanged` — the byte-faithful path stays open.
+  defp check_rules_for_stream(%State{tenant_id: nil}, _headers), do: :unchanged
+
+  defp check_rules_for_stream(state, headers) do
+    cond do
+      demo_mock_trigger?(headers) ->
+        {:mock,
+         %{
+           status: 418,
+           headers: %{"content-type" => "application/json", "x-byte-faithful-mock" => "true"},
+           body:
+             ~s|{"mocked":true,"by":"byte_faithful_h2_forward","reason":"x-bf-mock-demo header"}\n|
+         }}
+
+      true ->
+        run_rule_engine(state, headers)
+    end
+  end
+
+  # Demo trigger for T040: requests carrying `x-bf-mock-demo: 1` trigger a
+  # synthetic mock and exercise the GOAWAY-and-reconnect fallback path. This
+  # is gated behind `config :reactive_proxy, :byte_faithful_h2_demo_trigger`
+  # (defaults to false) so production deployments aren't exposed via a
+  # client-controlled header. Tests/dev set the flag to true explicitly.
+  defp demo_mock_trigger?(headers) do
+    Application.get_env(:reactive_proxy, :byte_faithful_h2_demo_trigger, false) and
+      Enum.any?(headers, fn
+        {"x-bf-mock-demo", "1"} -> true
+        _ -> false
+      end)
+  end
+
+  defp run_rule_engine(state, headers) do
+    try do
+      rule_request = build_rule_request(state, headers)
+
+      case ReactiveProxy.Proxy.RoutingRuleEngine.apply_with_decision(
+             rule_request,
+             state.tenant_id
+           ) do
+        {:unchanged, _} -> :unchanged
+        {:mock, mock} -> {:mock, mock}
+        {:transformed, req} -> {:transformed, req}
+        other -> other
+      end
+    rescue
+      e ->
+        Logger.warning(
+          "[ByteFaithfulH2Forward] rule engine error: #{Exception.format(:error, e, __STACKTRACE__)}"
+        )
+
+        :unchanged
+    end
+  end
+
+  defp build_rule_request(state, headers) do
+    {pseudo, regular} = Enum.split_with(headers, fn {k, _} -> String.starts_with?(k, ":") end)
+    method = pseudo_value(pseudo, ":method") || "GET"
+    scheme = pseudo_value(pseudo, ":scheme") || "http"
+    authority = pseudo_value(pseudo, ":authority") || ""
+    path = pseudo_value(pseudo, ":path") || "/"
+    {clean_path, query_params} = split_path_and_query(path)
+    headers_map = headers_to_map(regular)
+
+    {host, port} =
+      case String.split(authority, ":", parts: 2) do
+        [h] -> {h, default_port_for_scheme(scheme)}
+        [h, p] -> {h, parse_port_or_default(p, default_port_for_scheme(scheme))}
+      end
+
+    %{
+      method: method,
+      url: "#{scheme}://#{authority}#{path}",
+      headers: headers_map,
+      host: host,
+      path: clean_path,
+      query_string: query_string_of(path),
+      query_params: query_params,
+      scheme: scheme,
+      port: port,
+      client_ip: state.client_ip || "127.0.0.1",
+      tenant_id: state.tenant_id,
+      body: <<>>
+    }
+  end
+
+  defp default_port_for_scheme("https"), do: 443
+  defp default_port_for_scheme(_), do: 80
+
+  defp parse_port_or_default(p, default) do
+    case Integer.parse(p) do
+      {n, _} -> n
+      :error -> default
+    end
+  end
+
+  defp query_string_of(path) do
+    case String.split(path, "?", parts: 2) do
+      [_] -> ""
+      [_, q] -> q
+    end
+  end
+
+  # Trigger fallback for a `:mock` decision: send GOAWAY (allowing in-flight
+  # streams ≤ last_stream_id to finish), serve the mock response on the
+  # triggering stream over the inbound socket, refuse subsequent new streams
+  # with REFUSED_STREAM (handled in the `:draining` HEADERS clause).
+  defp trigger_fallback_with_mock(state, inbound_id, mock) do
+    # Order matters per RFC 7540 §6.8: deliver the response to the trigger
+    # stream BEFORE sending GOAWAY. last_stream_id in the GOAWAY then
+    # includes this stream (it WAS processed). Otherwise curl/clients see
+    # GOAWAY with last_stream_id < trigger_stream_id and abandon the stream.
+    emit_fallback_triggered(state, inbound_id, :mock)
+    state = serve_mock_h2(state, inbound_id, mock)
+    state = send_goaway(state, inbound_id, :mock)
+    mark_completed_as(state, inbound_id, :mock)
+  end
+
+  defp trigger_fallback_with_rst(state, inbound_id, trigger_reason) do
+    emit_fallback_triggered(state, inbound_id, trigger_reason)
+    write(state, :inbound, build_frame(0x3, 0x0, inbound_id, <<refused_stream_code()::32>>))
+    state = send_goaway(state, inbound_id, trigger_reason)
+    mark_completed_as(state, inbound_id, :parse_reserialize)
+  end
+
+  defp send_goaway(state, trigger_stream_id, trigger) do
+    # last_stream_id is the highest stream we WILL process. We just processed
+    # the trigger stream (via mock response or RST_STREAM), so include it.
+    last_id = max(H2StreamMap.last_completed_inbound_id(state.stream_map), trigger_stream_id)
+
+    Logger.debug(fn ->
+      "[ByteFaithfulH2Forward] fallback (#{inspect(trigger)}) sending GOAWAY " <>
+        "last_stream_id=#{last_id}"
+    end)
+
+    write(
+      state,
+      :inbound,
+      build_goaway_frame(last_id, _no_error = 0x0, "byte-faithful fallback")
+    )
+
+    %{state | mode: :draining}
+  end
+
+  defp build_goaway_frame(last_stream_id, error_code, debug) do
+    payload =
+      <<0::1, last_stream_id::31, error_code::32>> <> debug
+
+    <<byte_size(payload)::24, 0x7::8, 0x0::8, 0::1, 0::31, payload::binary>>
+  end
+
+  # Encode the mock response as H2 HEADERS + DATA frames on the inbound side.
+  # Pseudo-header `:status` first (per RFC 7540 §8.1.2.4), then headers,
+  # then body as one or more DATA frames; last DATA carries END_STREAM.
+  defp serve_mock_h2(state, inbound_id, mock) do
+    {status, mock_headers, body} = extract_mock_parts(mock)
+    body_bin = body || <<>>
+
+    h2_headers = [
+      {":status", Integer.to_string(status)}
+      | normalize_mock_headers(mock_headers)
+    ]
+
+    {:ok, reblock, encoder_after} = H2HpackCodecPair.encode(state.inbound_codec, h2_headers)
+    state = %{state | inbound_codec: encoder_after}
+    end_stream_on_headers? = body_bin == <<>>
+
+    emit_header_frames(
+      state,
+      :inbound,
+      inbound_id,
+      end_stream_on_headers?,
+      reblock,
+      state.inbound_peer_max_frame_size
+    )
+
+    unless end_stream_on_headers? do
+      emit_data_frames(state, :inbound, inbound_id, body_bin, state.inbound_peer_max_frame_size)
+    end
+
+    # Track for recording (response_status + body).
+    update_stream_rec(state, inbound_id, fn rec ->
+      %{
+        rec
+        | response_status: status,
+          response_headers: rec.response_headers ++ h2_headers,
+          response_body_iodata: [rec.response_body_iodata, body_bin],
+          response_body_size: rec.response_body_size + byte_size(body_bin)
+      }
+    end)
+  end
+
+  defp extract_mock_parts(%{status: status} = mock) do
+    {status, Map.get(mock, :headers, %{}), Map.get(mock, :body)}
+  end
+
+  defp extract_mock_parts(_), do: {200, %{}, <<>>}
+
+  defp normalize_mock_headers(headers) when is_map(headers) do
+    Enum.flat_map(headers, fn
+      {k, vs} when is_list(vs) -> Enum.map(vs, fn v -> {to_string(k), to_string(v)} end)
+      {k, v} -> [{to_string(k), to_string(v)}]
+    end)
+  end
+
+  defp normalize_mock_headers(headers) when is_list(headers) do
+    Enum.map(headers, fn {k, v} -> {to_string(k), to_string(v)} end)
+  end
+
+  defp normalize_mock_headers(_), do: []
+
+  defp mark_completed_as(state, inbound_id, forwarding_mode) do
+    state = override_forwarding_mode(state, inbound_id, forwarding_mode)
+    mark_completed(state, inbound_id)
+  end
+
+  # Override forwarding_mode for fallback streams so emit_recording records
+  # them as :mock or :parse_reserialize instead of the default :byte_faithful.
+  defp override_forwarding_mode(state, inbound_id, mode) do
+    update_stream_rec(state, inbound_id, fn rec -> %{rec | forwarding_mode_override: mode} end)
+  end
+
+  defp ensure_stream_rec(%State{} = state, stream_id) do
+    case Map.fetch(state.streams, stream_id) do
+      {:ok, _} ->
+        state
+
+      :error ->
+        rec = %StreamRec{
+          started_at: DateTime.utc_now(),
+          started_mono: System.monotonic_time(:microsecond)
+        }
+
+        %{state | streams: Map.put(state.streams, stream_id, rec)}
+    end
+  end
+
+  defp update_stream_rec(%State{} = state, stream_id, fun) do
+    %State{} = state = ensure_stream_rec(state, stream_id)
+    rec = Map.fetch!(state.streams, stream_id)
+    %{state | streams: Map.put(state.streams, stream_id, fun.(rec))}
+  end
+
+  defp accumulate_request_data(state, stream_id, payload) do
+    update_stream_rec(state, stream_id, fn rec ->
+      %{
+        rec
+        | request_body_iodata: [rec.request_body_iodata, payload],
+          request_body_size: rec.request_body_size + byte_size(payload)
+      }
+    end)
+  end
+
+  defp accumulate_response_data(state, stream_id, payload) do
+    update_stream_rec(state, stream_id, fn rec ->
+      %{
+        rec
+        | response_body_iodata: [rec.response_body_iodata, payload],
+          response_body_size: rec.response_body_size + byte_size(payload)
+      }
+    end)
+  end
+
+  defp extract_status(headers) do
+    case Enum.find(headers, fn {k, _} -> k == ":status" end) do
+      {_, v} ->
+        case Integer.parse(v) do
+          {n, _} -> n
+          :error -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  ## ── recording ─────────────────────────────────────────────────────────
+
+  # Wrapped in try/rescue so recorder errors never affect forwarding.
+  defp emit_recording(%State{tenant_id: nil}, _inbound_id), do: :ok
+
+  defp emit_recording(state, inbound_id) do
+    case Map.fetch(state.streams, inbound_id) do
+      :error ->
+        :ok
+
+      {:ok, rec} ->
+        try do
+          do_emit_recording(state, inbound_id, rec)
+        rescue
+          e ->
+            Logger.error(
+              "[ByteFaithfulH2Forward] failed to record exchange: #{inspect(e)}\n" <>
+                Exception.format_stacktrace(__STACKTRACE__)
+            )
+        end
+    end
+  end
+
+  defp do_emit_recording(state, inbound_id, rec) do
+    {pseudo, regular} =
+      Enum.split_with(rec.request_headers, fn {k, _} -> String.starts_with?(k, ":") end)
+
+    method = pseudo_value(pseudo, ":method") || "GET"
+    scheme = pseudo_value(pseudo, ":scheme") || "http"
+    authority = pseudo_value(pseudo, ":authority") || ""
+    path = pseudo_value(pseudo, ":path") || "/"
+    {clean_path, query_params} = split_path_and_query(path)
+
+    request_headers_map = headers_to_map(regular)
+    request_body = IO.iodata_to_binary(rec.request_body_iodata)
+
+    {_resp_pseudo, resp_regular} =
+      Enum.split_with(rec.response_headers, fn {k, _} -> String.starts_with?(k, ":") end)
+
+    response_headers_map = headers_to_map(resp_regular)
+    response_body = IO.iodata_to_binary(rec.response_body_iodata)
+    response_status = rec.response_status || 0
+
+    response_time_us = System.monotonic_time(:microsecond) - rec.started_mono
+
+    prepared_request = %{
+      record_id: Uniq.UUID.uuid7(),
+      method: method,
+      url: build_url(scheme, authority, clean_path),
+      headers: request_headers_map,
+      query_params: query_params,
+      body: request_body,
+      client_ip: state.client_ip || "127.0.0.1",
+      user_agent: Map.get(request_headers_map, "user-agent"),
+      requested_at: rec.started_at,
+      user_id: nil,
+      proxy_user_id: nil,
+      tenant_id: state.tenant_id,
+      auth_method: nil,
+      auth_ip: state.client_ip || "127.0.0.1",
+      client_protocol: "HTTP/2",
+      forwarding_mode: rec.forwarding_mode_override || :byte_faithful,
+      record_execution: false,
+      original_body_size: byte_size(request_body),
+      inbound_connection_id: state.inbound_connection_id,
+      request_trailing_headers: []
+    }
+
+    response_struct = %ReactiveProxy.Proxy.Response{
+      status: response_status,
+      headers: response_headers_map,
+      body: response_body,
+      trailers: [],
+      private: %{
+        protocol_version: "HTTP/2",
+        protocol_negotiated: true,
+        alpn_protocol: alpn_for_entry(state.entry_point),
+        http2_stream_id: inbound_id,
+        http2_multiplexed: state.streams_total > 1
+      }
+    }
+
+    ReactiveProxy.Proxy.HttpExchangeRecorder.record_exchange_async(
+      prepared_request,
+      response_struct,
+      response_time_us
+    )
+
+    _ = inbound_id
+    :ok
+  end
+
+  defp pseudo_value(headers, key) do
+    case List.keyfind(headers, key, 0) do
+      {_, v} -> v
+      _ -> nil
+    end
+  end
+
+  # RFC 6265 §3: Set-Cookie MUST NOT be combined with comma folding, since
+  # cookie values legally contain commas (e.g. expires dates). For other
+  # headers, RFC 7230 §3.2.2 allows comma-folding of duplicate field names.
+  defp headers_to_map(headers) do
+    Enum.reduce(headers, %{}, fn {k, v}, acc ->
+      key = String.downcase(k)
+
+      cond do
+        key == "set-cookie" ->
+          Map.update(acc, key, [v], fn
+            existing when is_list(existing) -> existing ++ [v]
+            existing -> [existing, v]
+          end)
+
+        true ->
+          Map.update(acc, key, v, fn existing -> existing <> ", " <> v end)
+      end
+    end)
+  end
+
+  defp build_url(scheme, authority, path) do
+    "#{scheme}://#{authority}#{path}"
+  end
+
+  defp split_path_and_query(path) do
+    case String.split(path, "?", parts: 2) do
+      [p] -> {p, %{}}
+      [p, q] -> {p, parse_query_string(q)}
+    end
+  end
+
+  defp parse_query_string(""), do: %{}
+
+  defp parse_query_string(q) do
+    q
+    |> URI.decode_query()
+  rescue
+    _ -> %{}
+  end
+
+  defp alpn_for_entry(:h2_alpn), do: "h2"
+  defp alpn_for_entry(_), do: nil
+
+  defp compose_headers_flags(end_stream, end_headers) do
+    Bitwise.bor(if(end_stream, do: 0x1, else: 0), if(end_headers, do: 0x4, else: 0))
+  end
+
+  defp build_frame(type, flags, stream_id, payload) do
+    <<byte_size(payload)::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  defp send_initial_server_settings(state) do
+    # Empty SETTINGS frame; the client will ACK it.
+    write(state, :inbound, build_frame(0x4, 0x0, 0, <<>>))
+    :ok
+  end
+
+  defp write(state, :inbound, frame),
+    do: do_write(state.inbound_sock, state.inbound_transport, frame)
+
+  defp write(state, :upstream, frame),
+    do: do_write(state.upstream_sock, state.upstream_transport, frame)
+
+  defp do_write(_sock, nil, _frame), do: :ok
+  defp do_write(sock, :gen_tcp, frame), do: :gen_tcp.send(sock, frame)
+  defp do_write(sock, :ssl, frame), do: :ssl.send(sock, frame)
+
+  defp socket_transport(sock) when is_port(sock), do: :gen_tcp
+  defp socket_transport(sock) when is_tuple(sock) and elem(sock, 0) == :sslsocket, do: :ssl
+  defp socket_transport(_), do: :gen_tcp
+
+  # `active: :once` gives us per-message backpressure: the kernel delivers
+  # exactly one TCP/SSL message, then waits for us to re-arm via re_arm/2.
+  # This prevents unbounded mailbox growth on fast peers + slow proxy.
+  defp activate(sock, :gen_tcp) do
+    case :inet.setopts(sock, active: :once) do
+      :ok -> :ok
+      {:error, _} -> :inet.setopts(sock, active: :once, packet: :raw, mode: :binary)
+    end
+  end
+
+  defp activate(sock, :ssl) do
+    case :ssl.setopts(sock, active: :once) do
+      :ok -> :ok
+      {:error, _} -> :ssl.setopts(sock, active: :once, packet: :raw, mode: :binary)
+    end
+  end
+
+  defp re_arm(sock, :gen_tcp), do: :inet.setopts(sock, active: :once) |> ensure_ok()
+  defp re_arm(sock, :ssl), do: :ssl.setopts(sock, active: :once) |> ensure_ok()
+
+  defp ensure_ok(:ok), do: :ok
+  # If the socket was closed between message delivery and re-arm, setopts
+  # returns `{:error, :einval}` (closed) or `{:error, :closed}`. The loop
+  # will receive `{:tcp_closed, _}` / `{:ssl_closed, _}` shortly; ignore.
+  defp ensure_ok({:error, _}), do: :ok
+
+  defp refused_stream_code, do: 0x7
+
+  defp summary(state) do
+    %{
+      streams_total: state.streams_total,
+      bytes_in: state.bytes_in,
+      bytes_out: state.bytes_out,
+      close_reason: state.close_reason,
+      mode: state.mode,
+      duration_us: System.monotonic_time(:microsecond) - state.start_mono
+    }
+  end
+
+  ## ── telemetry ─────────────────────────────────────────────────────────
+
+  defp emit_start(state) do
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :h2, :connection, :start],
+      %{system_time: System.system_time()},
+      %{
+        tenant_id: state.tenant_id,
+        entry_point: state.entry_point,
+        inbound_connection_id: state.inbound_connection_id
+      }
+    )
+  end
+
+  defp emit_stop(state) do
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :h2, :connection, :stop],
+      %{
+        duration_us: System.monotonic_time(:microsecond) - state.start_mono,
+        streams_total: state.streams_total,
+        bytes_in: state.bytes_in,
+        bytes_out: state.bytes_out
+      },
+      %{
+        tenant_id: state.tenant_id,
+        entry_point: state.entry_point,
+        close_reason: state.close_reason,
+        inbound_connection_id: state.inbound_connection_id
+      }
+    )
+  end
+
+  defp emit_stream_start(state, inbound_id, upstream_id) do
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :h2, :stream, :start],
+      %{},
+      %{
+        tenant_id: state.tenant_id,
+        inbound_stream_id: inbound_id,
+        upstream_stream_id: upstream_id,
+        inbound_connection_id: state.inbound_connection_id
+      }
+    )
+  end
+
+  defp emit_stream_stop(state, inbound_id) do
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :h2, :stream, :stop],
+      %{
+        duration_us: System.monotonic_time(:microsecond) - state.start_mono,
+        bytes_request: 0,
+        bytes_response: 0
+      },
+      %{
+        tenant_id: state.tenant_id,
+        inbound_stream_id: inbound_id,
+        forwarding_mode: :byte_faithful,
+        close_reason: :end_stream,
+        inbound_connection_id: state.inbound_connection_id
+      }
+    )
+  end
+
+  defp emit_fallback_triggered(state, inbound_id, trigger) do
+    :telemetry.execute(
+      [:reactive_proxy, :byte_faithful, :h2, :fallback, :triggered],
+      %{},
+      %{
+        tenant_id: state.tenant_id,
+        inbound_stream_id: inbound_id,
+        trigger: trigger,
+        inbound_connection_id: state.inbound_connection_id
+      }
+    )
+  end
+end
