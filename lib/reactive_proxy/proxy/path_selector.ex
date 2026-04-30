@@ -84,38 +84,16 @@ defmodule ReactiveProxy.Proxy.PathSelector do
     end
   end
 
+  # H2 byte-faithful uses the same per-tenant `force_parse_reserialize` flag
+  # as H1 (Settings.get_force_parse_reserialize/1, surfaced as the "Enable
+  # byte-faithful forwarding" toggle in the admin UI). One setting drives
+  # both protocols — flipping it on for a tenant enables byte-faithful for
+  # H1 and H2 alike.
   defp decide_h2(protocol, tenant_id, opts) do
     cond do
       force_parse_reserialize?(tenant_id, opts) -> :parse_reserialize
       not h2_outbound_allowed?(tenant_id, opts) -> :parse_reserialize
-      not byte_faithful_h2_enabled?(tenant_id, opts) -> :parse_reserialize
       true -> {:byte_faithful, h2_entry_point(protocol)}
-    end
-  end
-
-  # Byte-faithful HTTP/2 is opt-in per tenant. Until we add a tenant-settings
-  # column, opt-in is via Application config:
-  #
-  #   config :reactive_proxy, byte_faithful_h2_enabled_tenants: ["uuid", ...]
-  #   config :reactive_proxy, byte_faithful_h2_enabled_for_all: true
-  #
-  # Tests can also pass `enable_byte_faithful_h2: true` in opts to bypass
-  # the global gate without touching application config.
-  defp byte_faithful_h2_enabled?(tenant_id, opts) do
-    cond do
-      Keyword.get(opts, :enable_byte_faithful_h2, false) ->
-        true
-
-      Application.get_env(:reactive_proxy, :byte_faithful_h2_enabled_for_all, false) ->
-        true
-
-      tenant_id == nil ->
-        false
-
-      true ->
-        allowlist = Application.get_env(:reactive_proxy, :byte_faithful_h2_enabled_tenants, [])
-        tenant_id_str = to_string(tenant_id)
-        tenant_id_str in Enum.map(allowlist, &to_string/1)
     end
   end
 

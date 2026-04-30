@@ -705,16 +705,14 @@
                 />
                 <div class="ml-2">
                   <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Enable byte-faithful forwarding for HTTP/1.1
+                    Enable byte-faithful forwarding (HTTP/1.1 and HTTP/2)
                   </span>
                   <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    When enabled, client request bytes are forwarded to the upstream verbatim (preserves header case and ordering, no
-                    <code>X-Forwarded-For</code>
-                    injected). When disabled (default), traffic goes through the parse-and-reserialize path. Some recording-related settings become no-ops on the byte-faithful path.
+                    When enabled, client request bytes are forwarded to the upstream verbatim. HTTP/1.1 is copied byte-for-byte; HTTP/2 is parsed at each hop (HPACK contexts can't be shared across connections) but preserves header order/values, DATA payloads, and trailers byte-identically. No proxy-injected headers (no <code>X-Forwarded-For</code>). When disabled (default), traffic goes through the parse-and-reserialize path. Some recording-related settings become no-ops on the byte-faithful path.
                   </p>
                   <%= if @form_data["enable_byte_faithful"] == "true" do %>
                     <p class="text-xs text-amber-700 dark:text-amber-400 mt-1 font-medium">
-                      ⚠ Byte-faithful mode active. Header rewriting, body redaction, and proxy-injected headers are disabled on this path. See spec 021-implement-a-byte for details.
+                      ⚠ Byte-faithful mode active for HTTP/1.1 and HTTP/2. Header rewriting, body redaction, and proxy-injected headers are disabled on this path. See specs 021-implement-a-byte and 022-byte-faithful-http for details.
                     </p>
                   <% end %>
                 </div>
@@ -1134,7 +1132,7 @@
               {if @tenant.enable_response_decompression != false, do: "Enabled", else: "Disabled"}
             </.reactive_badge>
           </:item>
-          <:item label="Byte-faithful forwarding for HTTP/1.1">
+          <:item label="Byte-faithful forwarding (HTTP/1.1 and HTTP/2)">
             <.reactive_badge
               color={if @tenant.force_parse_reserialize == false, do: "yellow", else: "blue"}
               variant="small"

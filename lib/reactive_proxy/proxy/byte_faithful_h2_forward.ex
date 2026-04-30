@@ -336,6 +336,11 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
     state
   end
 
+  # WINDOW_UPDATE from the inbound peer increments OUR send window TO inbound,
+  # i.e. how much DATA the proxy may push toward the browser. It is per-hop
+  # state (not forwarded to upstream); the proxy's recv window with upstream
+  # is managed separately via eager WINDOW_UPDATEs we emit when we consume
+  # upstream DATA (see handle_upstream_frame({:data, ...})).
   defp handle_inbound_frame({:window_update, stream_id, increment}, state) do
     case H2FlowControl.apply_window_update(state.inbound_flow, stream_id, increment) do
       {:ok, fc} -> %{state | inbound_flow: fc}
@@ -430,6 +435,11 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
           payload,
           state.upstream_peer_max_frame_size
         )
+
+        # Eagerly refill our recv window with the inbound peer for both the
+        # connection and this stream. Without this the inbound side stalls
+        # at 64 KB on large uploads (RFC default initial window).
+        replenish_recv_window(state, :inbound, stream_id, byte_size(payload))
 
         accumulate_request_data(state, stream_id, payload)
 
@@ -557,6 +567,11 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
           payload,
           state.inbound_peer_max_frame_size
         )
+
+        # Eagerly refill our recv window with the upstream peer. Without
+        # this, large responses (e.g. JS bundles) stall at 64 KB because
+        # upstream's send window never reopens.
+        replenish_recv_window(state, :upstream, upstream_id, byte_size(payload))
 
         state = accumulate_response_data(state, inbound_id, payload)
 
@@ -734,6 +749,21 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
       write(state, side, build_frame(0x0, 0x0, stream_id, chunk))
       forward_data(state, side, stream_id, end_stream, rest, max_frame_size)
     end
+  end
+
+  # Eagerly refill the proxy's recv window for `bytes` just consumed on
+  # `side` (`:inbound` or `:upstream`). Sends WINDOW_UPDATE for both the
+  # connection (stream_id 0) and the specific stream so the peer's send
+  # window reopens immediately. Required because the peer's recv-window
+  # (e.g. browser's) is too far away to drive the proxy's recv-window with
+  # upstream — the proxy must signal its own consumption.
+  defp replenish_recv_window(_state, _side, _stream_id, 0), do: :ok
+
+  defp replenish_recv_window(state, side, stream_id, bytes) when bytes > 0 do
+    increment = bytes
+    write(state, side, build_frame(0x8, 0x0, 0, <<0::1, increment::31>>))
+    write(state, side, build_frame(0x8, 0x0, stream_id, <<0::1, increment::31>>))
+    :ok
   end
 
   ## ── helpers ───────────────────────────────────────────────────────────
