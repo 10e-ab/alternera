@@ -260,6 +260,37 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
+    test "update_variable forbidden for log_viewer even when feature is on", %{
+      tenant: tenant,
+      log_viewer_actor: actor
+    } do
+      {:ok, var} = create_variable(tenant, "VIEWER_NO_UPDATE", "v")
+
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:update_variable, %{
+                 variable_id: var.id,
+                 value: "new"
+               })
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
+    test "delete_variable forbidden for log_viewer even when feature is on", %{
+      tenant: tenant,
+      log_viewer_actor: actor
+    } do
+      {:ok, var} = create_variable(tenant, "VIEWER_NO_DELETE", "v")
+
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:delete_variable, %{variable_id: var.id})
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
     test "get_variable succeeds when feature is on for tenant_admin", %{
       tenant: tenant,
       tenant_admin_actor: actor
