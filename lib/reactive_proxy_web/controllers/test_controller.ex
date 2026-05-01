@@ -1135,6 +1135,11 @@ defmodule ReactiveProxyWeb.TestController do
 
     routing_rule_id = params["routing_rule_id"]
     limit = min(parse_int(params["limit"], 100), 500)
+    # Bound the scan via the indexed `inserted_at` so we don't full-scan all
+    # weekly partitions as the table grows. Mirrors the `since_seconds`
+    # parameter on `list_exchanges`.
+    since_seconds = parse_int(params["since_seconds"], 300)
+    cutoff = DateTime.from_unix!(System.os_time(:second) - since_seconds)
 
     query =
       if routing_rule_id do
@@ -1145,7 +1150,10 @@ defmodule ReactiveProxyWeb.TestController do
         |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
       end
 
-    query = Ash.Query.limit(query, limit)
+    query =
+      query
+      |> Ash.Query.filter(inserted_at >= ^cutoff)
+      |> Ash.Query.limit(limit)
 
     case Ash.read(query, authorize?: false, tenant: tenant_id) do
       {:ok, executions} ->

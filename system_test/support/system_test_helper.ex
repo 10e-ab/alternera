@@ -2210,6 +2210,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         else: params
 
     params = if opts[:limit], do: params ++ ["limit=#{opts[:limit]}"], else: params
+
+    params =
+      if opts[:since_seconds],
+        do: params ++ ["since_seconds=#{opts[:since_seconds]}"],
+        else: params
+
     path = "/rule-executions?#{Enum.join(params, "&")}"
 
     case test_api_get(path) do
