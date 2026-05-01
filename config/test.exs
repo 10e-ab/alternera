@@ -8,6 +8,9 @@ config :reactive_proxy,
   test_mode_enabled: true,
   # Enable dev routes in test so we can verify they require authentication
   dev_routes: true,
+  # Run ConnectionRecorder writes inline so they participate in the SQL
+  # sandbox transaction (production uses Task.start for non-blocking writes).
+  sync_connection_recorder: true,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,
