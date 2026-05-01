@@ -146,6 +146,9 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     end
   end
 
+  # Each test in this block is responsible for setting :variables to the
+  # required state via Application.put_env before calling Ash actions.
+  # (The outer setup's on_exit restores the original env after every test.)
   describe "MCP actions" do
     setup %{user: user} do
       # Build an actor that satisfies ApiKeyRole — the MCP policies look up

@@ -18,6 +18,9 @@ defmodule ReactiveProxy.Policies.FeatureEnabled do
     "licensing feature #{inspect(feature)} is enabled"
   end
 
+  # No nil-actor guard — this check is actor-agnostic. Authentication is
+  # enforced by separate policies; feature availability is the same answer
+  # regardless of whether an actor is present.
   @impl Ash.Policy.SimpleCheck
   def match?(_actor, _context, opts) do
     # The `:feature` option must be an atom listed in
