@@ -50,7 +50,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
 
       {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}")
 
-      refute html =~ ~s(<button type="button" data-tab-id="variables")
+      refute html =~ ~s(phx-value-tab="variables")
     end
 
     test "Variables tab content is hidden even when navigated directly", %{
@@ -106,7 +106,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
 
       {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}")
 
-      assert html =~ "Variables"
+      assert html =~ ~s(phx-value-tab="variables")
     end
 
     test "Ash Variable read returns variables for tenant member", %{
@@ -140,6 +140,87 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
                Variable
                |> Ash.Query.filter(tenant_id == ^tenant.id)
                |> Ash.read(tenant: tenant.id, actor: outsider)
+    end
+  end
+
+  describe "MCP actions" do
+    setup %{user: user} do
+      # Build an actor that satisfies ApiKeyRole — the MCP policies look up
+      # actor.__metadata__[:api_key].role to authorize.
+      tenant_admin_actor = %{user | __metadata__: %{api_key: %{role: :tenant_admin}}}
+      log_viewer_actor = %{user | __metadata__: %{api_key: %{role: :log_viewer}}}
+
+      {:ok, tenant_admin_actor: tenant_admin_actor, log_viewer_actor: log_viewer_actor}
+    end
+
+    test "list_variables is forbidden when :variables feature is off", %{
+      tenant: tenant,
+      tenant_admin_actor: actor
+    } do
+      Application.put_env(:reactive_proxy, :features, %{variables: false})
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:list_variables, %{})
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
+    test "create_variable is forbidden when :variables feature is off", %{
+      tenant: tenant,
+      tenant_admin_actor: actor
+    } do
+      Application.put_env(:reactive_proxy, :features, %{variables: false})
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:create_variable, %{
+                 key: "BLOCKED",
+                 value: "v"
+               })
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
+    test "delete_variable is forbidden when :variables feature is off", %{
+      tenant: tenant,
+      tenant_admin_actor: actor
+    } do
+      {:ok, var} = create_variable(tenant, "TO_DELETE", "v")
+
+      Application.put_env(:reactive_proxy, :features, %{variables: false})
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:delete_variable, %{variable_id: var.id})
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
+    test "list_variables succeeds when feature is on for tenant_admin", %{
+      tenant: tenant,
+      tenant_admin_actor: actor
+    } do
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+
+      {:ok, _var} = create_variable(tenant, "VISIBLE", "v")
+
+      assert {:ok, %{variables: [%{key: "VISIBLE"}], count: 1}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:list_variables, %{})
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
+    test "create_variable forbidden for log_viewer even when feature is on", %{
+      tenant: tenant,
+      log_viewer_actor: actor
+    } do
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:create_variable, %{
+                 key: "WRITE_BLOCKED",
+                 value: "v"
+               })
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
   end
 
