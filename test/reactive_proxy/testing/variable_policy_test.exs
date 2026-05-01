@@ -112,6 +112,66 @@ defmodule ReactiveProxy.Testing.VariablePolicyTest do
                |> Ash.create(tenant: tenant.id, actor: nil)
     end
 
+    test "ActorTenantMembership raises on misuse with non-changeset context", %{tenant: tenant} do
+      # Direct test of the check's defensive guard: if the check is ever
+      # mistakenly used in a :read policy, the context has :query instead
+      # of :changeset and we want it to fail loudly, not silently deny.
+      user = ReactiveProxy.TestHelpers.create_user()
+      ReactiveProxy.TestHelpers.create_membership(user, tenant, "tenant_admin")
+
+      assert_raise ArgumentError, ~r/only supports create actions/, fn ->
+        ReactiveProxy.Checks.ActorTenantMembership.match?(
+          user,
+          %{query: :stub_not_a_changeset},
+          roles: [:tenant_admin]
+        )
+      end
+    end
+
+    test "ActorTenantMembership raises on unknown role atom", %{tenant: tenant} do
+      user = ReactiveProxy.TestHelpers.create_user()
+      ReactiveProxy.TestHelpers.create_membership(user, tenant, "tenant_admin")
+
+      changeset =
+        Variable
+        |> Ash.Changeset.for_create(
+          :create,
+          %{key: "TEST", value: "v", is_global: true},
+          tenant: tenant.id,
+          actor: user
+        )
+
+      assert_raise ArgumentError, ~r/unknown role.*:bogus_role/, fn ->
+        ReactiveProxy.Checks.ActorTenantMembership.match?(
+          user,
+          %{changeset: changeset},
+          roles: [:bogus_role]
+        )
+      end
+    end
+
+    test "ActorTenantMembership raises on empty :roles list", %{tenant: tenant} do
+      user = ReactiveProxy.TestHelpers.create_user()
+      ReactiveProxy.TestHelpers.create_membership(user, tenant, "tenant_admin")
+
+      changeset =
+        Variable
+        |> Ash.Changeset.for_create(
+          :create,
+          %{key: "TEST", value: "v", is_global: true},
+          tenant: tenant.id,
+          actor: user
+        )
+
+      assert_raise ArgumentError, ~r/cannot be an empty list/, fn ->
+        ReactiveProxy.Checks.ActorTenantMembership.match?(
+          user,
+          %{changeset: changeset},
+          roles: []
+        )
+      end
+    end
+
     test "super_admin bypass still permits create", %{tenant: tenant} do
       user = ReactiveProxy.TestHelpers.create_user(%{is_super_admin: true})
 

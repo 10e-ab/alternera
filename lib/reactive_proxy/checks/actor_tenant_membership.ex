@@ -11,9 +11,17 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
 
     * `:roles` - optional list of role atoms to require. Must be a subset of
       `#{inspect([:tenant_admin, :test_admin, :log_viewer])}`. Unknown roles
-      raise at policy evaluation time so typos surface loudly instead of
-      silently denying every request. When omitted, any non-disabled
-      membership matches.
+      raise the first time the policy is evaluated so typos surface loudly
+      instead of silently denying every request. When omitted, any
+      non-disabled membership matches.
+
+  ## Scope
+
+  Only valid for **create** actions, where the changeset carries `tenant_id`.
+  For `:read`/`:update`/`:destroy`, use the relationship-based
+  `expr(exists(tenant.memberships, ...))` pattern instead — the record
+  exists, so Ash can traverse `tenant.memberships`. Reusing this check on
+  non-create actions raises `ArgumentError` rather than silently denying.
   """
   use Ash.Policy.SimpleCheck
 
@@ -27,21 +35,39 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
   def describe(opts) do
     case Keyword.get(opts, :roles) do
       nil -> "actor has a membership in the target tenant"
-      roles -> "actor has a membership with role in #{inspect(roles)} in the target tenant"
+      roles -> "actor has a #{inspect(roles)} membership in the target tenant"
     end
   end
 
+  # NOTE: `Ash.Policy.SimpleCheck` does not expose an `init/1` callback in
+  # this Ash version (verified against deps/ash/lib/ash/policy/{check,
+  # simple_check}.ex), so option validation has to run in `match?/3`. The
+  # cost is trivial — `Enum.reject` over a 2-element list against a
+  # 3-element module attribute — and the validation raises on the first
+  # request, well before any malformed config can cause harm.
   @impl Ash.Policy.SimpleCheck
   def match?(nil, _context, _opts), do: false
 
-  def match?(%ReactiveProxy.Accounts.User{id: user_id}, %{changeset: changeset}, opts) do
-    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
-    roles = validate_roles(Keyword.get(opts, :roles))
+  def match?(%ReactiveProxy.Accounts.User{id: user_id} = _actor, context, opts) do
+    case Map.get(context, :changeset) do
+      nil ->
+        # Surface misuse loudly: this check requires a changeset
+        # (i.e. a create action). Falling through to a silent `false`
+        # would deny access without explanation if the check were ever
+        # copied to a `:read` policy (which has `:query`, no `:changeset`).
+        raise ArgumentError,
+              "ActorTenantMembership only supports create actions (changeset-based). " <>
+                "For :read/:update/:destroy, use expr(exists(tenant.memberships, ...))."
 
-    if is_nil(tenant_id) or is_nil(user_id) do
-      false
-    else
-      membership_exists?(user_id, tenant_id, roles)
+      changeset ->
+        tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+        roles = validate_roles(Keyword.get(opts, :roles))
+
+        if is_nil(tenant_id) or is_nil(user_id) do
+          false
+        else
+          membership_exists?(user_id, tenant_id, roles)
+        end
     end
   end
 
