@@ -78,6 +78,28 @@ defmodule ReactiveProxy.Testing.VariablePolicyTest do
                |> Ash.create(tenant: tenant.id, actor: user)
     end
 
+    test "denies disabled tenant_admin membership", %{tenant: tenant} do
+      user = ReactiveProxy.TestHelpers.create_user()
+      membership = ReactiveProxy.TestHelpers.create_membership(user, tenant, "tenant_admin")
+
+      # Disable the membership — the role is still tenant_admin, but the
+      # membership should not grant access.
+      {:ok, _} =
+        membership
+        |> Ash.Changeset.for_update(:update, %{disabled: true})
+        |> Ash.update(authorize?: false, tenant: tenant.id)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "FORBIDDEN_DISABLED_MEMBER", value: "v", is_global: true},
+                 tenant: tenant.id,
+                 actor: user
+               )
+               |> Ash.create(tenant: tenant.id, actor: user)
+    end
+
     test "denies nil actor", %{tenant: tenant} do
       assert {:error, %Ash.Error.Forbidden{}} =
                Variable
