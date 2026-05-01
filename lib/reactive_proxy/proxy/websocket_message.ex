@@ -383,6 +383,14 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
            on: [:create]
   end
 
+  # CRITICAL: without this block, `Ash.read(..., tenant: tenant_id)` would
+  # silently ignore the tenant argument and return rows from EVERY tenant.
+  # Matches the strategy on `WebSocketSession` and `HttpExchange`.
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   attributes do
     uuid_primary_key :id
 
