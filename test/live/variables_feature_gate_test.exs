@@ -65,6 +65,9 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
       {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
       refute html =~ "BASE_URL"
+      # Direct URL navigation to the disabled tab shows a clear empty state
+      # rather than a blank content area
+      assert html =~ "Variables are not available on your current plan"
     end
 
     test "Ash Variable read filters all results for unauthorized actor", %{

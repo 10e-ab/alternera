@@ -6,6 +6,9 @@
   exit: "medium",
   threshold: "medium",
   format: "txt",
+  # CSP is set via the custom PutCspHeaders plug; HTTPS is enforced via
+  # force_ssl in runtime.exs. These are global config concerns Sobelow can't
+  # detect, so the ignore is intentionally repo-wide rather than per-file.
   ignore: ["Config.CSP", "Config.HTTPS"],
   ignore_files: []
 ]
