@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Testing.VariablePolicyTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.Checks.ActorTenantMembership
   alias ReactiveProxy.Testing.Variable
 
   describe "Variable :create policy" do
@@ -138,7 +139,7 @@ defmodule ReactiveProxy.Testing.VariablePolicyTest do
       ReactiveProxy.TestHelpers.create_membership(user, tenant, "tenant_admin")
 
       assert_raise ArgumentError, ~r/only supports create actions/, fn ->
-        ReactiveProxy.Checks.ActorTenantMembership.match?(
+        ActorTenantMembership.match?(
           user,
           %{query: :stub_not_a_changeset},
           roles: [:tenant_admin]
@@ -160,7 +161,7 @@ defmodule ReactiveProxy.Testing.VariablePolicyTest do
         )
 
       assert_raise ArgumentError, ~r/unknown role.*:bogus_role/, fn ->
-        ReactiveProxy.Checks.ActorTenantMembership.match?(
+        ActorTenantMembership.match?(
           user,
           %{changeset: changeset},
           roles: [:bogus_role]
@@ -182,7 +183,7 @@ defmodule ReactiveProxy.Testing.VariablePolicyTest do
         )
 
       assert_raise ArgumentError, ~r/cannot be an empty list/, fn ->
-        ReactiveProxy.Checks.ActorTenantMembership.match?(
+        ActorTenantMembership.match?(
           user,
           %{changeset: changeset},
           roles: []
