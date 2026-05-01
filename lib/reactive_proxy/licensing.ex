@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Licensing do
     scheduled_scenarios
     test_staleness
     metrics
+    variables
   )a
 
   @doc """

@@ -705,8 +705,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       if should_update_test do
         ed = get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
         cms = build_condition_match_status(socket, ed, should_update_test)
-        av = load_available_variables(assigns.tenant_id, test, assigns.current_user)
-        ae = load_available_environments(assigns.tenant_id, assigns.current_user)
+
+        {av, ae} =
+          if ReactiveProxy.Licensing.feature_enabled?(:variables) do
+            {load_available_variables(assigns.tenant_id, test, assigns.current_user),
+             load_available_environments(assigns.tenant_id, assigns.current_user)}
+          else
+            {[], []}
+          end
+
         {ed, cms, av, ae}
       else
         {socket.assigns[:exchange_data] || empty_exchange_data(),
@@ -3496,7 +3503,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     </div>
 
     <%!-- Environment Selection --%>
-    <div>
+    <div :if={ReactiveProxy.Licensing.feature_enabled?(:variables)}>
       <label
         for="test_environment_id"
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"

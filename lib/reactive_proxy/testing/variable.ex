@@ -255,6 +255,15 @@ defmodule ReactiveProxy.Testing.Variable do
       authorize_if always()
     end
 
+    # Feature gate: variables resource is only accessible when the
+    # :variables licensing feature is enabled. forbid_unless short-circuits
+    # to :forbidden when off; authorize_if always() lets the role-based
+    # policies below have final say when on.
+    policy always() do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
+      authorize_if always()
+    end
+
     policy action_type(:create) do
       authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
                     roles: [:tenant_admin, :test_admin]}

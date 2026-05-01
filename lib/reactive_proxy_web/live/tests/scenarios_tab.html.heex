@@ -969,7 +969,7 @@
         </div>
 
         <%!-- Environment Selection --%>
-        <div>
+        <div :if={ReactiveProxy.Licensing.feature_enabled?(:variables)}>
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
             Environments
           </label>

@@ -1,0 +1,135 @@
+defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
+  @moduledoc """
+  Verifies the :variables licensing feature gates UI navigation, tab content,
+  and Ash policy authorization end-to-end.
+
+  Runs synchronously because it mutates the global :features application env.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Testing.Variable
+  require Ash.Query
+
+  setup do
+    original_features = Application.get_env(:reactive_proxy, :features)
+
+    on_exit(fn ->
+      if is_nil(original_features),
+        do: Application.delete_env(:reactive_proxy, :features),
+        else: Application.put_env(:reactive_proxy, :features, original_features)
+    end)
+
+    unique_id = System.unique_integer([:positive])
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        email: "var-gate-#{unique_id}@test.com",
+        name: "Var Gate User #{unique_id}",
+        current_tenant_id: tenant.id
+      })
+
+    {:ok, user: user, tenant: tenant}
+  end
+
+  describe "with :variables feature disabled" do
+    setup do
+      Application.put_env(:reactive_proxy, :features, %{variables: false})
+      :ok
+    end
+
+    test "Variables tab is hidden in tenant navigation", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, user)
+
+      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}")
+
+      refute html =~ ~s(<button type="button" data-tab-id="variables")
+    end
+
+    test "Variables tab content is hidden even when navigated directly", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, _var} = create_variable(tenant, "BASE_URL", "https://api.example.com")
+
+      conn = log_in_user(conn, user)
+
+      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      refute html =~ "BASE_URL"
+    end
+
+    test "Ash Variable read filters all results for unauthorized actor", %{
+      tenant: tenant,
+      user: user
+    } do
+      {:ok, _var} = create_variable(tenant, "TEST_KEY", "x")
+
+      # Ash applies policy checks as filters on reads (returns empty rather
+      # than erroring); the user cannot see any variables when the feature
+      # is off.
+      assert {:ok, []} =
+               Variable
+               |> Ash.Query.filter(tenant_id == ^tenant.id)
+               |> Ash.read(tenant: tenant.id, actor: user)
+    end
+
+    test "Ash Variable create returns Forbidden", %{tenant: tenant, user: user} do
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Variable
+               |> Ash.Changeset.for_create(:create, %{
+                 tenant_id: tenant.id,
+                 key: "BLOCKED",
+                 value: "v",
+                 is_global: true
+               })
+               |> Ash.create(tenant: tenant.id, actor: user)
+    end
+  end
+
+  describe "with :variables feature enabled" do
+    setup do
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      :ok
+    end
+
+    test "Variables tab is visible", %{conn: conn, user: user, tenant: tenant} do
+      conn = log_in_user(conn, user)
+
+      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}")
+
+      assert html =~ "Variables"
+    end
+
+    test "Ash Variable read returns variables for tenant member", %{
+      tenant: tenant,
+      user: user
+    } do
+      {:ok, _var} = create_variable(tenant, "TEST_KEY", "value")
+
+      assert {:ok, [%Variable{key: "TEST_KEY"}]} =
+               Variable
+               |> Ash.Query.filter(tenant_id == ^tenant.id)
+               |> Ash.read(tenant: tenant.id, actor: user)
+    end
+  end
+
+  defp create_variable(tenant, key, value) do
+    Variable
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      key: key,
+      value: value,
+      is_global: true
+    })
+    |> Ash.create(authorize?: false, tenant: tenant.id)
+  end
+end

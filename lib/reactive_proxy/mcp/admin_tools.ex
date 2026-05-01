@@ -888,10 +888,16 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     # Read: any authenticated role
     policy action([
              :list_proxy_users,
-             :list_tenant_members,
-             :list_variables,
-             :get_variable
+             :list_tenant_members
            ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # Variables read: requires :variables feature to be enabled
+    policy action([:list_variables, :get_variable]) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
+
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
@@ -916,8 +922,10 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
 
-    # Variable management: test_admin or tenant_admin
+    # Variable management: test_admin or tenant_admin, requires :variables feature
     policy action([:create_variable, :update_variable, :delete_variable]) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
+
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
   end
