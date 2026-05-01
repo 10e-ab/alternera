@@ -421,28 +421,51 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # passes prefix_bytes through Http2Handler.handle_connection's
     # remaining_data parameter, preserving HPACK decoder state).
     case read_until_first_headers(inbound_sock, transport, remaining) do
-      {:ok, prefix_bytes, authority, scheme} ->
+      {:ok, prefix_bytes, authority, scheme, path} ->
         Logger.debug(fn ->
           "[ByteFaithfulH2Forward] peeked HEADERS: scheme=#{inspect(scheme)} " <>
-            "authority=#{inspect(authority)} prefix_size=#{byte_size(prefix_bytes)}"
+            "authority=#{inspect(authority)} path=#{inspect(path)} " <>
+            "prefix_size=#{byte_size(prefix_bytes)}"
         end)
 
-        run_byte_faithful_or_close(
-          inbound_sock,
-          transport,
-          tenant_id,
-          entry_point,
-          authority,
-          scheme,
-          prefix_bytes,
-          client_ip
-        )
+        # Forward-proxy h2c clients (and absolute-URI HTTP/1.1→h2c upgrades)
+        # send `:authority` = proxy's own listening address with the upstream
+        # encoded as an absolute URI in `:path`. The byte-faithful path resolves
+        # upstream from `:authority` and would connect to the proxy itself,
+        # looping. Rewriting the request to relative form would also break
+        # byte-faithfulness. Fall back to parse-reserialize, which already
+        # handles this case (see http2_handler.ex extract_host_from_path_or_authority/2).
+        if absolute_uri_path?(path) do
+          Logger.debug(fn ->
+            "[ByteFaithfulH2Forward] absolute-URI in :path — falling back to parse-reserialize " <>
+              "(path=#{inspect(path)} authority=#{inspect(authority)})"
+          end)
+
+          {:fallback_with_replay, :absolute_uri_path, prefix_bytes}
+        else
+          run_byte_faithful_or_close(
+            inbound_sock,
+            transport,
+            tenant_id,
+            entry_point,
+            authority,
+            scheme,
+            prefix_bytes,
+            client_ip
+          )
+        end
 
       {:error, reason} ->
         # Failure BEFORE consuming bytes: safe to fall back to legacy.
         {:fallback, reason}
     end
   end
+
+  defp absolute_uri_path?(path) when is_binary(path) do
+    String.starts_with?(path, "http://") or String.starts_with?(path, "https://")
+  end
+
+  defp absolute_uri_path?(_), do: false
 
   defp run_byte_faithful_or_close(
          inbound_sock,
@@ -520,8 +543,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     case ReactiveProxy.Proxy.H2FrameRouter.feed(router, new_bytes) do
       {:ok, frames, router_after} ->
         case find_authority(frames, codec) do
-          {:ok, authority, scheme, _codec_after} ->
-            {:ok, cumulative, authority, scheme}
+          {:ok, authority, scheme, path, _codec_after} ->
+            {:ok, cumulative, authority, scheme, path}
 
           :not_found ->
             case do_recv(sock, transport, 5_000) do
@@ -555,9 +578,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           {:ok, headers, codec_after} ->
             authority = pseudo(headers, ":authority")
             scheme = pseudo(headers, ":scheme") || "http"
+            path = pseudo(headers, ":path") || "/"
 
             if authority do
-              {:halt, {:ok, authority, scheme, codec_after}}
+              {:halt, {:ok, authority, scheme, path, codec_after}}
             else
               {:halt, {:error, :missing_authority}}
             end
@@ -570,7 +594,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         {:cont, acc}
     end)
     |> case do
-      {:ok, _, _, _} = ok -> ok
+      {:ok, _, _, _, _} = ok -> ok
       {:error, _} = err -> err
       _ -> :not_found
     end
