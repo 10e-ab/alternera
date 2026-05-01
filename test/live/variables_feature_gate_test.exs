@@ -120,6 +120,27 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
                |> Ash.Query.filter(tenant_id == ^tenant.id)
                |> Ash.read(tenant: tenant.id, actor: user)
     end
+
+    test "non-tenant-member cannot read variables even when feature is on", %{tenant: tenant} do
+      # Verifies the feature gate's `authorize_if always()` does not bypass
+      # the role-based read policy below it. Ash AND's all policies, so the
+      # read policy's tenant-membership filter still applies and an outsider
+      # sees zero rows.
+      unique_id = System.unique_integer([:positive])
+
+      outsider =
+        create_user(%{
+          email: "outsider-#{unique_id}@test.com",
+          name: "Outsider #{unique_id}"
+        })
+
+      {:ok, _var} = create_variable(tenant, "SECRET_VAR", "should-not-be-visible")
+
+      assert {:ok, []} =
+               Variable
+               |> Ash.Query.filter(tenant_id == ^tenant.id)
+               |> Ash.read(tenant: tenant.id, actor: outsider)
+    end
   end
 
   defp create_variable(tenant, key, value) do

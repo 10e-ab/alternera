@@ -257,8 +257,10 @@ defmodule ReactiveProxy.Testing.Variable do
 
     # Feature gate: variables resource is only accessible when the
     # :variables licensing feature is enabled. forbid_unless short-circuits
-    # to :forbidden when off; authorize_if always() lets the role-based
-    # policies below have final say when on.
+    # to :forbidden when off; authorize_if always() makes this policy
+    # :authorized when on so it doesn't block (Ash AND's all policies and
+    # treats :unknown as forbidden — the role policies below still need to
+    # authorize independently).
     policy always() do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
       authorize_if always()
