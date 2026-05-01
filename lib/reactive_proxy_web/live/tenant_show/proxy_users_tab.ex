@@ -454,7 +454,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
     {rule_available_versions, rule_active_version} =
       case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id,
-             actor: ReactiveProxy.SystemActor.new()
+             actor: ReactiveProxy.SystemActor.new(),
+             tenant: tenant_id
            ) do
         {:ok, [status | _]} ->
           {status.available_versions || [], status.active_version}

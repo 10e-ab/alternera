@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           duration_seconds: 28,
           status: :success
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       assert cleanup_stats.tenant_id == tenant.id
       assert cleanup_stats.cleanup_date == Date.utc_today()
@@ -70,7 +70,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           cleanup_date: Date.utc_today(),
           status: :success
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       assert cleanup_stats.tenant_id == tenant.id
       assert cleanup_stats.cleanup_date == Date.utc_today()
@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           cleanup_date: Date.utc_today(),
           status: :success
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: fake_tenant_id)
       end
     end
 
@@ -108,7 +108,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
             cleanup_date: Date.utc_today(),
             status: status
           })
-          |> Ash.create!(authorize?: false)
+          |> Ash.create!(authorize?: false, tenant: tenant.id)
 
         assert cleanup_stats.status == status
       end
@@ -121,7 +121,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           cleanup_date: Date.utc_today(),
           status: :invalid_status
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
       end
     end
 
@@ -134,7 +134,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           status: :success,
           http_exchanges_deleted: -1
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
       end
     end
 
@@ -147,7 +147,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           status: :success,
           storage_freed_mb: -10.5
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
       end
     end
 
@@ -168,7 +168,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           websocket_sessions_deleted: 0,
           error_details: error_details
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       assert cleanup_stats.status == :partial_failure
       assert cleanup_stats.error_details == error_details
@@ -184,7 +184,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           status: :success,
           http_exchanges_deleted: i * 10
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
       end
 
       # Query by tenant_id
@@ -192,7 +192,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
         CleanupStats
         |> Ash.Query.filter(expr(tenant_id == ^tenant.id))
         |> Ash.Query.sort(cleanup_date: :desc)
-        |> Ash.read!(authorize?: false)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
 
       assert length(stats) == 3
       assert Enum.at(stats, 0).http_exchanges_deleted == 10
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
         cleanup_date: two_days_ago,
         status: :success
       })
-      |> Ash.create!(authorize?: false)
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       CleanupStats
       |> Ash.Changeset.for_create(:create, %{
@@ -220,7 +220,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
         cleanup_date: yesterday,
         status: :success
       })
-      |> Ash.create!(authorize?: false)
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
 
       # Query by date range
       stats =
@@ -232,7 +232,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
               cleanup_date <= ^today
           )
         )
-        |> Ash.read!(authorize?: false)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
 
       assert length(stats) == 1
       assert Enum.at(stats, 0).cleanup_date == yesterday
@@ -246,9 +246,10 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           cleanup_date: Date.utc_today(),
           status: :success
         })
-        |> Ash.create!(authorize?: false)
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-      # Load the tenant relationship
+      # Load the tenant relationship (Tenant resource has no multitenancy block,
+      # so no `tenant:` option is needed here).
       loaded_stats =
         cleanup_stats
         |> Ash.load!(:tenant, authorize?: false)

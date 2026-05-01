@@ -135,11 +135,12 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   end
 
   defp get_last_successful_cleanup(tenant_id) do
+    # tenant_id filter is auto-injected by Ash multitenancy via the `tenant:` opt
     CleanupStats
-    |> Ash.Query.filter(expr(tenant_id == ^tenant_id and status == :success))
+    |> Ash.Query.filter(expr(status == :success))
     |> Ash.Query.sort(inserted_at: :desc)
     |> Ash.Query.limit(1)
-    |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
+    |> Ash.read!(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
     |> case do
       [%{inserted_at: inserted_at}] -> inserted_at
       [] -> nil
@@ -256,7 +257,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         status: status,
         error_details: error_details
       })
-      |> Ash.create(actor: ReactiveProxy.SystemActor.new())
+      |> Ash.create(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
 
     case result do
       {:ok, cleanup_stat} ->

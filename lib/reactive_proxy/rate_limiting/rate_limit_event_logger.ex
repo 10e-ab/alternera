@@ -31,7 +31,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
                threshold_value: threshold_value,
                occurred_at: DateTime.utc_now()
              },
-             actor: ReactiveProxy.SystemActor.new()
+             actor: ReactiveProxy.SystemActor.new(),
+             tenant: tenant_id
            ) do
         {:ok, _event} ->
           :ok
@@ -59,7 +60,8 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
                event_type: "auto_resumed",
                occurred_at: DateTime.utc_now()
              },
-             actor: ReactiveProxy.SystemActor.new()
+             actor: ReactiveProxy.SystemActor.new(),
+             tenant: tenant_id
            ) do
         {:ok, _event} ->
           :ok
@@ -96,7 +98,10 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
 
       attrs = if admin_id, do: Map.put(attrs, :admin_id, admin_id), else: attrs
 
-      case RateLimitEvent.create(attrs, actor: ReactiveProxy.SystemActor.new()) do
+      case RateLimitEvent.create(attrs,
+             actor: ReactiveProxy.SystemActor.new(),
+             tenant: tenant_id
+           ) do
         {:ok, _event} ->
           :ok
 
