@@ -14,7 +14,8 @@ defmodule ReactiveProxy.Policies.FeatureEnabled do
 
   @impl Ash.Policy.Check
   def describe(opts) do
-    "licensing feature #{inspect(opts[:feature])} is enabled"
+    feature = Keyword.fetch!(opts, :feature)
+    "licensing feature #{inspect(feature)} is enabled"
   end
 
   @impl Ash.Policy.SimpleCheck
