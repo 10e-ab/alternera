@@ -256,6 +256,53 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
                })
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
+
+    test "create_variable succeeds when feature is on for tenant_admin", %{
+      tenant: tenant,
+      tenant_admin_actor: actor
+    } do
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+
+      assert {:ok, %{key: "NEW_VAR", value: "v"}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:create_variable, %{
+                 key: "NEW_VAR",
+                 value: "v",
+                 is_global: true
+               })
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
+    test "update_variable succeeds when feature is on for tenant_admin", %{
+      tenant: tenant,
+      tenant_admin_actor: actor
+    } do
+      {:ok, var} = create_variable(tenant, "BEFORE_UPDATE", "old")
+
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+
+      assert {:ok, %{value: "new"}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:update_variable, %{
+                 variable_id: var.id,
+                 value: "new"
+               })
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
+    test "delete_variable succeeds when feature is on for tenant_admin", %{
+      tenant: tenant,
+      tenant_admin_actor: actor
+    } do
+      {:ok, var} = create_variable(tenant, "BEFORE_DELETE", "v")
+
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+
+      assert {:ok, %{deleted: true}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:delete_variable, %{variable_id: var.id})
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
   end
 
   defp create_variable(tenant, key, value) do
