@@ -32,13 +32,17 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   # Query exchanges via API instead of direct database access.
   # Returns list of exchanges matching the filters.
-  defp api_get_exchanges(tenant_id, test_id) do
+  # `since_seconds` bounds the server-side scan via the indexed `requested_at`
+  # column so the controller doesn't full-scan every weekly partition for the
+  # JSONB `x-test-request-id` filter.
+  defp api_get_exchanges(tenant_id, test_id, since_seconds \\ 300) do
     # Use API if TEST_API_KEY is set, otherwise fall back to database
     if @test_api_key do
       api_base_url = System.get_env("API_BASE_URL", "http://#{@phoenix_host}:#{@phoenix_port}")
 
       url =
-        "#{api_base_url}/api/test/exchanges?tenant_id=#{tenant_id}&test_id=#{URI.encode(test_id)}&limit=50"
+        "#{api_base_url}/api/test/exchanges?tenant_id=#{tenant_id}&test_id=#{URI.encode(test_id)}" <>
+          "&limit=50&since_seconds=#{since_seconds}"
 
       headers = [
         {"Authorization", "Bearer #{@test_api_key}"},
@@ -59,15 +63,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           )
 
           # Fall back to database
-          database_get_exchanges(tenant_id, test_id)
+          database_get_exchanges(tenant_id, test_id, since_seconds)
 
         other ->
           Logger.warning("Unexpected API response: #{inspect(other)}, falling back to database")
-          database_get_exchanges(tenant_id, test_id)
+          database_get_exchanges(tenant_id, test_id, since_seconds)
       end
     else
       # No API key, use database
-      database_get_exchanges(tenant_id, test_id)
+      database_get_exchanges(tenant_id, test_id, since_seconds)
     end
   end
 
@@ -115,9 +119,14 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp parse_atom(val) when is_binary(val), do: String.to_existing_atom(val)
 
   # Query exchanges via direct database access (fallback).
-  defp database_get_exchanges(tenant_id, test_id) do
+  defp database_get_exchanges(tenant_id, test_id, since_seconds \\ 300) do
+    # DateTime.add/4 needs a tz database; use a Unix-second computation that
+    # only depends on the standard UTC handling.
+    cutoff = DateTime.from_unix!(System.os_time(:second) - since_seconds)
+
     case HttpExchange
          |> Ash.Query.filter(tenant_id == ^tenant_id)
+         |> Ash.Query.filter(requested_at >= ^cutoff)
          |> Ash.Query.sort(requested_at: :desc)
          |> Ash.Query.limit(50)
          |> Ash.read(authorize?: false, tenant: tenant_id) do
@@ -1743,6 +1752,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   ## Options
     - `:timeout` - Maximum time to wait in ms (default: 2000)
     - `:interval` - Polling interval in ms (default: 100)
+    - `:since_seconds` - Only consider exchanges newer than this many seconds
+      (default: 300). Bounds the server-side scan via the indexed
+      `requested_at` column; without this the controller would scan every
+      partition for the JSONB `x-test-request-id` filter.
 
   ## Example
 
@@ -1753,14 +1766,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def wait_for_exchange_by_test_id(tenant_id, test_id, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, 2000)
     interval = Keyword.get(opts, :interval, 100)
+    since_seconds = Keyword.get(opts, :since_seconds, 300)
     deadline = System.monotonic_time(:millisecond) + timeout
 
-    do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline)
+    do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline, since_seconds)
   end
 
-  defp do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline) do
+  defp do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline, since_seconds) do
     # Phase 4: Query exchanges via API if available, otherwise use database
-    exchanges = api_get_exchanges(tenant_id, test_id)
+    exchanges = api_get_exchanges(tenant_id, test_id, since_seconds)
 
     exchange = List.first(exchanges)
 
@@ -1768,7 +1782,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       nil ->
         if System.monotonic_time(:millisecond) < deadline do
           Process.sleep(interval)
-          do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline)
+          do_wait_for_exchange_by_test_id(tenant_id, test_id, interval, deadline, since_seconds)
         else
           nil
         end

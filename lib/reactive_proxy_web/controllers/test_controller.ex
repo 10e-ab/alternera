@@ -450,8 +450,19 @@ defmodule ReactiveProxyWeb.TestController do
     status = params["status"]
     limit = min(parse_int(params["limit"], 100), 1000)
     offset = parse_int(params["offset"], 0)
+    # Time window cutoff. Defaults to last 5 minutes so the planner can use
+    # the (tenant_id, requested_at) index and skip older partitions instead
+    # of scanning every row in every weekly partition for the JSONB filter.
+    # Tests that need a wider window can pass `since_seconds` explicitly.
+    since_seconds = parse_int(params["since_seconds"], 300)
+    # Avoid DateTime.add/4's tz-database dependency by computing the cutoff
+    # via Unix seconds.
+    cutoff = DateTime.from_unix!(System.os_time(:second) - since_seconds)
 
-    query = from(e in HttpExchange, where: e.tenant_id == ^tenant_id)
+    query =
+      from(e in HttpExchange,
+        where: e.tenant_id == ^tenant_id and e.requested_at >= ^cutoff
+      )
 
     query =
       if test_id do
