@@ -100,6 +100,24 @@ defmodule ReactiveProxy.Testing.VariablePolicyTest do
                |> Ash.create(tenant: tenant.id, actor: user)
     end
 
+    test "denies non-User actor (e.g. API key struct)", %{tenant: tenant} do
+      # The check's final fallthrough denies any actor that isn't a
+      # ReactiveProxy.Accounts.User. API keys arrive at the resource as a
+      # User actor with __metadata__[:api_key] set (see ApiKey.SignInWithApiKey),
+      # so this asserts the defensive denial for actors that *aren't* User.
+      api_key_actor = %ReactiveProxy.Accounts.ApiKey{id: Ecto.UUID.generate()}
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "FORBIDDEN_API_KEY_ACTOR", value: "v", is_global: true},
+                 tenant: tenant.id,
+                 actor: api_key_actor
+               )
+               |> Ash.create(tenant: tenant.id, actor: api_key_actor)
+    end
+
     test "denies nil actor", %{tenant: tenant} do
       assert {:error, %Ash.Error.Forbidden{}} =
                Variable
