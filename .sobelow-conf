@@ -1,0 +1,11 @@
+[
+  verbose: false,
+  private: false,
+  skip: true,
+  router: "lib/reactive_proxy_web/router.ex",
+  exit: "medium",
+  threshold: "medium",
+  format: "txt",
+  ignore: ["Config.CSP", "Config.HTTPS"],
+  ignore_files: []
+]
