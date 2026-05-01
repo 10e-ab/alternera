@@ -19,6 +19,11 @@ defmodule ReactiveProxy.Policies.FeatureEnabled do
 
   @impl Ash.Policy.SimpleCheck
   def match?(_actor, _context, opts) do
+    # The `:feature` option must be an atom listed in
+    # `ReactiveProxy.Licensing.@valid_features`. Unknown atoms raise
+    # `ArgumentError` from `Licensing.feature_enabled?/1` when this check
+    # is first evaluated — a typo will surface as a hard crash on the
+    # first authorization attempt, not a silent deny.
     feature = opts[:feature] || raise ArgumentError, "FeatureEnabled requires :feature option"
     ReactiveProxy.Licensing.feature_enabled?(feature)
   end
