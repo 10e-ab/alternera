@@ -258,6 +258,13 @@ defmodule ReactiveProxy.Testing.Variable do
     # Feature gate: variables resource is only accessible when the
     # :variables licensing feature is enabled.
     #
+    # NOTE: the three `bypass` policies above (AshAuthentication interaction,
+    # super_admin via SuperAdminCheck, system actors) short-circuit before
+    # this check, so those actors are NOT subject to the feature gate.
+    # That is intentional: background workers must run regardless of
+    # licensing, and super_admin bypass is itself controlled by the
+    # :super_admin_bypass feature flag inside SuperAdminCheck.
+    #
     # IMPORTANT: `authorize_if always()` is intentional and load-bearing.
     # `forbid_unless` only produces :forbidden (feature off) or :unknown
     # (feature on, no opinion). Ash AND's all policies and treats :unknown
