@@ -48,9 +48,9 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}")
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
 
-      refute html =~ ~s(phx-value-tab="variables")
+      refute has_element?(view, "[phx-value-tab='variables']")
     end
 
     test "Variables tab content is hidden even when navigated directly", %{
@@ -107,9 +107,9 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     test "Variables tab is visible", %{conn: conn, user: user, tenant: tenant} do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}")
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
 
-      assert html =~ ~s(phx-value-tab="variables")
+      assert has_element?(view, "[phx-value-tab='variables']")
     end
 
     test "Ash Variable read returns variables for tenant member", %{
