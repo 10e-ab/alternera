@@ -265,6 +265,11 @@ defmodule ReactiveProxy.Testing.Variable do
     # licensing, and super_admin bypass is itself controlled by the
     # :super_admin_bypass feature flag inside SuperAdminCheck.
     #
+    # Any new `bypass` policy added above this line will likewise be exempt
+    # from the :variables feature gate. If that is not the desired behavior
+    # for a new actor type, gate it inside the bypass condition or place
+    # the new policy below this block.
+    #
     # IMPORTANT: `authorize_if always()` is intentional and load-bearing.
     # `forbid_unless` only produces :forbidden (feature off) or :unknown
     # (feature on, no opinion). Ash AND's all policies and treats :unknown
