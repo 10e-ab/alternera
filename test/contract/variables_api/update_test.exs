@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.UpdateTest do
           %{key: "ORIGINAL_KEY", value: "original-value", is_global: true},
           tenant: tenant.id
         )
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       {:ok, tenant_id: tenant.id, conn: conn, var: var}
     end
@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.UpdateTest do
           %{key: "SECRET_KEY", value: "old-secret", is_secret: true, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       params = %{
         "data" => %{
@@ -169,7 +169,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.UpdateTest do
           %{key: "OTHER", value: "other", is_global: true},
           tenant: other_tenant.id
         )
-        |> Ash.create(tenant: other_tenant.id)
+        |> Ash.create(tenant: other_tenant.id, authorize?: false)
 
       params = %{
         "data" => %{

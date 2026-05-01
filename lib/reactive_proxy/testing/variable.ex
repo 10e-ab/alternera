@@ -256,7 +256,8 @@ defmodule ReactiveProxy.Testing.Variable do
     end
 
     policy action_type(:create) do
-      authorize_if always()
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin]}
     end
 
     policy action_type([:update, :destroy]) do

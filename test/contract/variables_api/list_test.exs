@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "BASE_URL", value: "https://api.example.com", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _var2} =
         ReactiveProxy.Testing.Variable
@@ -65,7 +65,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "API_KEY", value: "secret-key", is_secret: true, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn
@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "SECRET_KEY", value: "super-secret-value", is_secret: true, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn
@@ -110,7 +110,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "PUBLIC_URL", value: "https://example.com", is_secret: false, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn
@@ -127,7 +127,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _global_var} =
         ReactiveProxy.Testing.Variable
@@ -136,7 +136,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "GLOBAL_VAR", value: "global", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _env_var} =
         ReactiveProxy.Testing.Variable
@@ -145,7 +145,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "ENV_VAR", value: "env", is_global: false, environment_id: env.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn
@@ -161,7 +161,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _global_var} =
         ReactiveProxy.Testing.Variable
@@ -170,7 +170,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "GLOBAL_VAR", value: "global", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _env_var} =
         ReactiveProxy.Testing.Variable
@@ -179,7 +179,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "ENV_VAR", value: "env", is_global: false, environment_id: env.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn
@@ -201,7 +201,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "MY_VAR", value: "mine", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _other_var} =
         ReactiveProxy.Testing.Variable
@@ -210,7 +210,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.ListTest do
           %{key: "OTHER_VAR", value: "other", is_global: true},
           tenant: other_tenant.id
         )
-        |> Ash.create(tenant: other_tenant.id)
+        |> Ash.create(tenant: other_tenant.id, authorize?: false)
 
       conn =
         conn

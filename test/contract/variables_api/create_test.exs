@@ -173,7 +173,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
           %{key: "DUPLICATE", value: "original", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       params = %{
         "data" => %{
@@ -214,7 +214,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
           %{key: "URL", value: "dev.example.com", environment_id: env1.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       params = %{
         "data" => %{

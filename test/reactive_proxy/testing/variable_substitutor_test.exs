@@ -288,7 +288,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
           %{key: "GLOBAL_URL", value: "https://global.com", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       result = VariableSubstitutor.load_variables(tenant_id, nil)
 
@@ -299,7 +299,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _var} =
         ReactiveProxy.Testing.Variable
@@ -308,7 +308,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
           %{key: "ENV_URL", value: "https://prod.com", environment_id: env.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       result = VariableSubstitutor.load_variables(tenant_id, env.id)
 
@@ -319,7 +319,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _global_var} =
         ReactiveProxy.Testing.Variable
@@ -328,7 +328,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
           %{key: "BASE_URL", value: "https://global.com", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _env_var} =
         ReactiveProxy.Testing.Variable
@@ -337,7 +337,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
           %{key: "BASE_URL", value: "https://prod.com", environment_id: env.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       result = VariableSubstitutor.load_variables(tenant_id, env.id)
 
@@ -352,7 +352,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
           %{key: "API_SECRET", value: "super-secret-value", is_secret: true, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       result = VariableSubstitutor.load_variables(tenant_id, nil)
 
@@ -367,7 +367,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
           %{key: "API_KEY", value: "secret", is_secret: true, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _var2} =
         ReactiveProxy.Testing.Variable
@@ -376,7 +376,7 @@ defmodule ReactiveProxy.Testing.VariableSubstitutorTest do
           %{key: "BASE_URL", value: "https://example.com", is_secret: false, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {_variables, secret_keys} = VariableSubstitutor.load_variables_with_secrets(tenant_id, nil)
 
