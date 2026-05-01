@@ -260,6 +260,20 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
                |> Ash.run_action(actor: actor, tenant: tenant.id)
     end
 
+    test "get_variable succeeds when feature is on for tenant_admin", %{
+      tenant: tenant,
+      tenant_admin_actor: actor
+    } do
+      {:ok, var} = create_variable(tenant, "GETTABLE", "v")
+
+      Application.put_env(:reactive_proxy, :features, %{variables: true})
+
+      assert {:ok, %{key: "GETTABLE"}} =
+               ReactiveProxy.Mcp.AdminTools
+               |> Ash.ActionInput.for_action(:get_variable, %{variable_id: var.id})
+               |> Ash.run_action(actor: actor, tenant: tenant.id)
+    end
+
     test "create_variable succeeds when feature is on for tenant_admin", %{
       tenant: tenant,
       tenant_admin_actor: actor
