@@ -21,6 +21,7 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
   @type capture_target ::
           {:memory, non_neg_integer}
           | {:file, Path.t()}
+          | {:body_tee, ReactiveProxy.Proxy.BodyTee.t()}
           | :discard
 
   @spec stream(socket :: any, socket :: any, framing, capture_target, keyword) ::
@@ -298,6 +299,8 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
     {:file, path, fd}
   end
 
+  defp init_capture({:body_tee, tee}), do: {:body_tee, tee}
+
   defp init_capture(:discard), do: :discard
 
   defp capture_bytes(:discard, _bytes), do: :discard
@@ -322,6 +325,10 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
     {:file, path, fd}
   end
 
+  defp capture_bytes({:body_tee, tee}, bytes) do
+    {:body_tee, ReactiveProxy.Proxy.BodyTee.capture(tee, bytes)}
+  end
+
   defp finalize_capture({:ok, cap, leftover}, _) do
     case cap do
       :discard ->
@@ -333,12 +340,19 @@ defmodule ReactiveProxy.Proxy.Http1BodyTee do
       {:file, path, fd} ->
         File.close(fd)
         {:ok, path, leftover}
+
+      {:body_tee, tee} ->
+        # Hand the (still-open) tee back to the caller so it can finalize
+        # at the right point — typically alongside the response tee in
+        # `do_record`. The tee carries its own file FD when in :file mode.
+        {:ok, {:body_tee, tee}, leftover}
     end
   end
 
   defp finalize_capture({:error, _} = err, cap) do
     case cap do
       {:file, _path, fd} -> File.close(fd)
+      {:body_tee, tee} -> ReactiveProxy.Proxy.BodyTee.discard(tee)
       _ -> :ok
     end
 

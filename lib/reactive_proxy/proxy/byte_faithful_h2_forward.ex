@@ -1232,11 +1232,11 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
     # + BodyStorage.store_body); file-spilled goes via `body_storage`
     # short-circuit so the file is registered as-is.
     {request_body, request_original_size, request_body_storage, request_content_type_for_storage} =
-      shape_recording_body(rec.request_body_tee, request_headers_map)
+      BodyTee.to_recording_result(rec.request_body_tee, request_headers_map)
 
     {response_body, _response_original_size, response_body_storage,
      response_content_type_for_storage} =
-      shape_recording_body(rec.response_body_tee, response_headers_map)
+      BodyTee.to_recording_result(rec.response_body_tee, response_headers_map)
 
     prepared_request =
       %{
@@ -1289,72 +1289,6 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
 
     _ = inbound_id
     :ok
-  end
-
-  # Translate a finalized BodyTee result into the recorder's input shape.
-  # Returns {body :: binary, original_body_size, body_storage_or_nil, content_type_or_nil}.
-  #
-  # * inline (not truncated) → body bytes inline; recorder runs full pipeline
-  # * inline (truncated)     → body bytes inline; original_body_size reflects
-  #                            true wire size; recorder marks is_truncated
-  #                            via the body_storage map it builds. We pass
-  #                            a pre-built body_storage here so truncation
-  #                            is preserved verbatim.
-  # * file                    → body bytes empty; body_storage carries the
-  #                            file_path; recorder skips BodyStorage.store_body
-  # * discarded               → body bytes empty; sizes reflect what crossed
-  #                            the wire; no storage_result built (recorder's
-  #                            empty-body path applies)
-  defp shape_recording_body(nil, _headers_map), do: {<<>>, 0, nil, nil}
-
-  defp shape_recording_body(tee, headers_map) do
-    content_type = Map.get(headers_map, "content-type")
-
-    case BodyTee.finalize(tee) do
-      {:inline, body, size, false} ->
-        {body, size, nil, content_type}
-
-      {:inline, body, size, true} ->
-        # Recorder won't know we truncated unless we tell it. Build the
-        # storage_result so is_truncated flows through to the DB.
-        storage = %{
-          storage_type: detect_inline_storage_type(body),
-          content: body,
-          file_path: nil,
-          content_type: content_type || "application/octet-stream",
-          size: size,
-          is_truncated: true,
-          was_decompressed: false,
-          content_encoding: Map.get(headers_map, "content-encoding")
-        }
-
-        {body, size, {:ok, storage}, content_type}
-
-      {:file, path, size} ->
-        storage = %{
-          storage_type: :file,
-          content: nil,
-          file_path: path,
-          content_type: content_type || "application/octet-stream",
-          size: size,
-          is_truncated: false,
-          was_decompressed: false,
-          content_encoding: Map.get(headers_map, "content-encoding")
-        }
-
-        {<<>>, size, {:ok, storage}, content_type}
-
-      {:discarded, size} ->
-        {<<>>, size, nil, content_type}
-    end
-  end
-
-  defp detect_inline_storage_type(body) when is_binary(body) do
-    cond do
-      String.contains?(body, <<0>>) -> :inline_binary
-      String.printable?(body) -> :inline_text
-      true -> :inline_binary
-    end
   end
 
   defp maybe_put(map, _key, nil), do: map

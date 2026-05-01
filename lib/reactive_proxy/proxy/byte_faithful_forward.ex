@@ -27,6 +27,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   """
 
   require Logger
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.Http1BodyTee
   alias ReactiveProxy.Proxy.Http1RequestParser
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
@@ -37,7 +39,6 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   @keep_alive_idle_timeout 5_000
   @upstream_connect_timeout 10_000
   @max_request_bytes 1_048_576
-  @capture_max_bytes 1_048_576
 
   @type socket :: :gen_tcp.socket() | :ssl.sslsocket() | {:mock, pid}
   @type transport :: :tcp | :tls | :mock
@@ -292,18 +293,17 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         ensure_upstream_us = System.monotonic_time(:microsecond) - started_us
 
         case attempt_request(parsed, state) do
-          {:ok, req_body, response, phases, state} ->
+          {:ok, response, phases, state} ->
             response_time_us = System.monotonic_time(:microsecond) - started_us
 
             emit_request_stop(
               parsed,
-              req_body,
               response,
               response_time_us,
               Map.put(phases, :ensure_upstream_us, ensure_upstream_us)
             )
 
-            safe_record(parsed, req_body, response, %{
+            safe_record(parsed, response, %{
               state: state,
               requested_at: requested_at,
               response_time_us: response_time_us
@@ -323,7 +323,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
               :ok
             end
 
-          {:upgraded, req_body, response, phases, state} ->
+          {:upgraded, response, phases, state} ->
             # WebSocket upgrade is terminal: the relay has closed both
             # sockets, recording records the 101 handshake exchange,
             # and we return `:ok` so the caller does NOT iterate `loop/1`.
@@ -333,13 +333,12 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
             emit_request_stop(
               parsed,
-              req_body,
               response,
               response_time_us,
               Map.put(phases, :ensure_upstream_us, ensure_upstream_us)
             )
 
-            safe_record(parsed, req_body, response, %{
+            safe_record(parsed, response, %{
               state: state,
               requested_at: requested_at,
               response_time_us: response_time_us
@@ -451,12 +450,20 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         initial_body = state.pipeline_buffer
         state = %{state | pipeline_buffer: <<>>}
 
-        case stream_body(state.inbound, state.upstream, framing, initial_body) do
-          {:ok, req_body, leftover} ->
+        # Initialize the request and response body tees once we know the
+        # request URL. Both tees share the same on_overflow strategy
+        # (computed from URL host + tenant's save_large_payload_to_file_domains),
+        # different content-type defaults so the on-disk file extension is
+        # correct if we spill.
+        request_tee = init_body_tee(parsed, state, default_content_type(parsed))
+        response_tee = init_body_tee(parsed, state, "application/octet-stream")
+
+        case stream_body(state.inbound, state.upstream, framing, request_tee, initial_body) do
+          {:ok, request_tee_after, leftover} ->
             state = %{state | pipeline_buffer: leftover}
             t_after_body = System.monotonic_time(:microsecond)
 
-            case relay_response(state.upstream, state.inbound, parsed, state) do
+            case relay_response(state.upstream, state.inbound, parsed, state, response_tee) do
               {:ok, response} ->
                 t_after_relay = System.monotonic_time(:microsecond)
 
@@ -466,7 +473,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                   relay_response_us: t_after_relay - t_after_body
                 }
 
-                {:ok, req_body, response, phases, state}
+                response = Map.put(response, :request_body_tee, request_tee_after)
+                {:ok, response, phases, state}
 
               {:upgraded, response} ->
                 # WebSocket upgrade — relay has owned and closed both
@@ -480,13 +488,17 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                   relay_response_us: t_after_relay - t_after_body
                 }
 
-                {:upgraded, req_body, response, phases, state}
+                response = Map.put(response, :request_body_tee, request_tee_after)
+                {:upgraded, response, phases, state}
 
               {:error, reason} when reason in [:closed, :timeout, :etimedout] ->
                 # Upstream half-closed after we sent the head but before it
                 # produced a response. Safe to retry on a fresh upstream
                 # IFF the request had no body — otherwise the inbound body
                 # bytes have already been consumed and cannot be replayed.
+                BodyTee.discard(request_tee_after)
+                BodyTee.discard(response_tee)
+
                 if framing == :no_body do
                   {:retry_with_fresh_upstream, {:relay_response, reason}}
                 else
@@ -494,21 +506,57 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                 end
 
               {:error, reason} ->
+                BodyTee.discard(request_tee_after)
+                BodyTee.discard(response_tee)
                 {:error, {:relay_response, reason}}
             end
 
           {:error, reason} ->
+            BodyTee.discard(request_tee)
+            BodyTee.discard(response_tee)
             {:error, {:stream_body, reason}}
         end
     end
   end
 
-  defp stream_body(inbound, upstream, framing, initial_data) do
+  defp stream_body(inbound, upstream, framing, request_tee, initial_data) do
     opts = [initial_data: initial_data]
 
-    case Http1BodyTee.stream(inbound, upstream, framing, {:memory, @capture_max_bytes}, opts) do
-      {:ok, captured, leftover} -> {:ok, captured || <<>>, leftover}
+    case Http1BodyTee.stream(inbound, upstream, framing, {:body_tee, request_tee}, opts) do
+      {:ok, {:body_tee, tee_after}, leftover} -> {:ok, tee_after, leftover}
+      # `:no_body` framing returns `nil` — pass the (untouched) tee back.
+      {:ok, nil, leftover} -> {:ok, request_tee, leftover}
       {:error, _} = err -> err
+    end
+  end
+
+  defp init_body_tee(parsed, state, default_content_type) do
+    url = build_request_url(parsed, parsed.path)
+
+    on_overflow =
+      if state.tenant_id,
+        do: BodyStorage.overflow_strategy_for(url, state.tenant_id),
+        else: :truncate
+
+    BodyTee.init(
+      on_overflow: on_overflow,
+      threshold: BodyStorage.inline_threshold(),
+      tenant_id: state.tenant_id,
+      record_id: Uniq.UUID.uuid7(),
+      url: url,
+      content_type: default_content_type
+    )
+  end
+
+  defp default_content_type(parsed) do
+    case parse_raw_request_headers(parsed.raw_headers) do
+      headers when is_list(headers) ->
+        Enum.find_value(headers, "application/octet-stream", fn {k, v} ->
+          if String.downcase(k) == "content-type", do: v
+        end)
+
+      _ ->
+        "application/octet-stream"
     end
   end
 
@@ -525,7 +573,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # status, headers map, and body buffer are returned for recording — capture
   # is purely additive and never affects what is written to the inbound socket.
 
-  defp relay_response(upstream, inbound, parsed, state) do
+  defp relay_response(upstream, inbound, parsed, state, response_tee) do
     t0 = System.monotonic_time(:microsecond)
 
     case read_response_head(upstream, <<>>) do
@@ -588,7 +636,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
         with :ok <- do_send(inbound, head_bytes) do
           t_after_head_send = System.monotonic_time(:microsecond)
-          captured0 = clamp(body_carryover)
+          captured0 = BodyTee.capture(response_tee, body_carryover)
 
           result =
             case framing do
@@ -599,10 +647,16 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
             end
 
           case result do
-            {:ok, body_bin} ->
+            {:ok, body_tee_after} ->
               if status == 100 do
                 # 100 Continue is informational; the real response follows.
-                relay_response(upstream, inbound, parsed, state)
+                # Discard the (likely empty) tee from the 100 and start fresh
+                # for the real response, since the tee carries an FD if it
+                # spilled — though for an interim 100 with empty body it
+                # won't have spilled.
+                BodyTee.discard(body_tee_after)
+                fresh_tee = init_body_tee(parsed, state, "application/octet-stream")
+                relay_response(upstream, inbound, parsed, state, fresh_tee)
               else
                 upstream_keep_alive? = response_keep_alive?(headers_map)
                 t_end = System.monotonic_time(:microsecond)
@@ -617,13 +671,15 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                  %{
                    status: status,
                    headers: headers_map,
-                   body: body_bin,
+                   body: <<>>,
+                   body_tee: body_tee_after,
                    upstream_keep_alive?: upstream_keep_alive?,
                    relay_phases: phases
                  }}
               end
 
             err ->
+              BodyTee.discard(response_tee)
               err
           end
         end
@@ -804,7 +860,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       {:ok, bytes} ->
         case do_send(to, bytes) do
           :ok ->
-            copy_bytes(from, to, n - byte_size(bytes), append_capture(captured, bytes))
+            copy_bytes(from, to, n - byte_size(bytes), BodyTee.capture(captured, bytes))
 
           err ->
             err
@@ -824,7 +880,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         case do_send(to, bytes) do
           :ok ->
             window = binary_tail(tail <> bytes, 5)
-            captured = append_capture(captured, bytes)
+            captured = BodyTee.capture(captured, bytes)
 
             if window == "0\r\n\r\n" do
               {:ok, captured}
@@ -848,7 +904,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     case do_recv(from) do
       {:ok, bytes} ->
         case do_send(to, bytes) do
-          :ok -> copy_until_close(from, to, append_capture(captured, bytes))
+          :ok -> copy_until_close(from, to, BodyTee.capture(captured, bytes))
           err -> err
         end
 
@@ -859,19 +915,6 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         err
     end
   end
-
-  defp append_capture(acc, bytes) do
-    remaining = @capture_max_bytes - byte_size(acc)
-
-    cond do
-      remaining <= 0 -> acc
-      byte_size(bytes) <= remaining -> acc <> bytes
-      true -> acc <> binary_part(bytes, 0, remaining)
-    end
-  end
-
-  defp clamp(bin) when byte_size(bin) <= @capture_max_bytes, do: bin
-  defp clamp(bin), do: binary_part(bin, 0, @capture_max_bytes)
 
   # --- upstream connection management ---
 
@@ -1099,9 +1142,9 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # The wire bytes have already been sent at this point — capture is purely
   # observational.
 
-  defp safe_record(parsed, req_body, response, ctx) do
+  defp safe_record(parsed, response, ctx) do
     try do
-      do_record(parsed, req_body, response, ctx)
+      do_record(parsed, response, ctx)
     rescue
       e ->
         Logger.error(
@@ -1111,48 +1154,63 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     end
   end
 
-  defp do_record(parsed, req_body, response, ctx) do
+  defp do_record(parsed, response, ctx) do
     %{state: state, requested_at: requested_at, response_time_us: response_time_us} = ctx
     {path, query_params} = split_path_and_query(parsed.path)
     request_headers_map = headers_list_to_map(parse_raw_request_headers(parsed.raw_headers))
+    response_headers_map = downcase_keys(response.headers)
 
-    prepared_request = %{
-      # MUST be UUIDv7 — `http_exchanges` is range-partitioned by `id` with
-      # bounds derived from UUIDv7 timestamps. Random UUIDv4 ids fall into
-      # the per-tenant `_default` partition that the LiveView queries don't
-      # read, making byte-faithful traffic invisible after refresh.
-      record_id: Uniq.UUID.uuid7(),
-      method: parsed.method |> Atom.to_string() |> String.upcase(),
-      url: build_request_url(parsed, path),
-      headers: request_headers_map,
-      query_params: query_params,
-      body: req_body,
-      client_ip: state.client_ip,
-      user_agent: Map.get(request_headers_map, "user-agent"),
-      requested_at: requested_at,
-      user_id: Map.get(state.auth_info, :proxy_user_id),
-      proxy_user_id: Map.get(state.auth_info, :proxy_user_id),
-      tenant_id: state.tenant_id,
-      auth_method: Map.get(state.auth_info, :method),
-      auth_ip: state.client_ip,
-      client_protocol: format_http_version(parsed.http_version),
-      forwarding_mode: :byte_faithful,
-      record_execution: false,
-      original_body_size: byte_size(req_body),
-      # Plumbed through `maybe_dispatch_byte_faithful_ssl/7` (HTTPS) and the
-      # plain-TCP dispatcher when present on the auth_info. The
-      # `connection_recording_h2_test` HTTPS-CONNECT case asserts this is set.
-      inbound_connection_id: Map.get(state.auth_info, :inbound_connection_id),
-      request_trailing_headers: []
-    }
+    # Finalize both BodyTees and shape into the recorder's input. Inline
+    # results pass through `body` + `original_body_size`; truncated and
+    # file-spilled results carry a complete `BodyStorage.storage_result()`
+    # via `body_storage`, which the recorder treats as authoritative.
+    {request_body, request_original_size, request_body_storage, _} =
+      BodyTee.to_recording_result(Map.get(response, :request_body_tee), request_headers_map)
 
-    response_struct = %ReactiveProxy.Proxy.Response{
-      status: response.status,
-      headers: response.headers,
-      body: response.body,
-      trailers: [],
-      private: upstream_tls_private(state)
-    }
+    {response_body, _response_original_size, response_body_storage, _} =
+      BodyTee.to_recording_result(Map.get(response, :body_tee), response_headers_map)
+
+    prepared_request =
+      %{
+        # MUST be UUIDv7 — `http_exchanges` is range-partitioned by `id` with
+        # bounds derived from UUIDv7 timestamps. Random UUIDv4 ids fall into
+        # the per-tenant `_default` partition that the LiveView queries don't
+        # read, making byte-faithful traffic invisible after refresh.
+        record_id: Uniq.UUID.uuid7(),
+        method: parsed.method |> Atom.to_string() |> String.upcase(),
+        url: build_request_url(parsed, path),
+        headers: request_headers_map,
+        query_params: query_params,
+        body: request_body,
+        client_ip: state.client_ip,
+        user_agent: Map.get(request_headers_map, "user-agent"),
+        requested_at: requested_at,
+        user_id: Map.get(state.auth_info, :proxy_user_id),
+        proxy_user_id: Map.get(state.auth_info, :proxy_user_id),
+        tenant_id: state.tenant_id,
+        auth_method: Map.get(state.auth_info, :method),
+        auth_ip: state.client_ip,
+        client_protocol: format_http_version(parsed.http_version),
+        forwarding_mode: :byte_faithful,
+        record_execution: false,
+        original_body_size: request_original_size,
+        # Plumbed through `maybe_dispatch_byte_faithful_ssl/7` (HTTPS) and the
+        # plain-TCP dispatcher when present on the auth_info. The
+        # `connection_recording_h2_test` HTTPS-CONNECT case asserts this is set.
+        inbound_connection_id: Map.get(state.auth_info, :inbound_connection_id),
+        request_trailing_headers: []
+      }
+      |> maybe_put_body_storage(request_body_storage)
+
+    response_struct =
+      %ReactiveProxy.Proxy.Response{
+        status: response.status,
+        headers: response.headers,
+        body: response_body,
+        trailers: [],
+        private: upstream_tls_private(state)
+      }
+      |> maybe_put_response_body_storage(response_body_storage)
 
     HttpExchangeRecorder.record_exchange_async(
       prepared_request,
@@ -1160,6 +1218,20 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       response_time_us
     )
   end
+
+  defp maybe_put_body_storage(map, nil), do: map
+  defp maybe_put_body_storage(map, {:ok, _} = storage), do: Map.put(map, :body_storage, storage)
+
+  defp maybe_put_response_body_storage(response, nil), do: response
+
+  defp maybe_put_response_body_storage(response, {:ok, _} = storage),
+    do: Map.put(response, :body_storage, storage)
+
+  defp downcase_keys(headers) when is_map(headers) do
+    Map.new(headers, fn {k, v} -> {String.downcase(to_string(k)), v} end)
+  end
+
+  defp downcase_keys(_), do: %{}
 
   # T059 / FR-019b recording metadata: when the upstream leg used TLS,
   # populate `response.private` with the same fields the parse-reserialize
@@ -1832,15 +1904,27 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     )
   end
 
-  defp emit_request_stop(parsed, req_body, response, duration_us, phases) do
+  defp emit_request_stop(parsed, response, duration_us, phases) do
     {host, port} = upstream_target(parsed)
     relay_phases = Map.get(response, :relay_phases, %{})
+
+    request_body_bytes =
+      case Map.get(response, :request_body_tee) do
+        %BodyTee{total_size: n} -> n
+        _ -> 0
+      end
+
+    response_body_bytes =
+      case Map.get(response, :body_tee) do
+        %BodyTee{total_size: n} -> n
+        _ -> byte_size(response.body)
+      end
 
     measurements =
       %{
         duration: duration_us,
-        request_body_bytes: byte_size(req_body),
-        response_body_bytes: byte_size(response.body)
+        request_body_bytes: request_body_bytes,
+        response_body_bytes: response_body_bytes
       }
       |> Map.merge(phases)
       |> Map.merge(relay_phases)

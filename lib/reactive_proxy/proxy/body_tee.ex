@@ -305,4 +305,73 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   end
 
   def discard(%__MODULE__{}), do: :ok
+
+  @doc """
+  Finalize a tee and shape the result for the recording pipeline.
+
+  Returns `{body, size, body_storage, content_type}`:
+
+    * `body` — inline bytes (empty for file/discarded modes)
+    * `size` — true byte count that crossed the wire
+    * `body_storage` — `nil` for the common inline-not-truncated case
+      (so the recorder runs the regular pipeline), or `{:ok, map}` for
+      truncated-inline / file / cases where the byte-faithful path
+      already has a complete `BodyStorage.storage_result()`
+    * `content_type` — pulled from the headers map; `nil` if absent
+
+  `headers_map` is the request- or response-headers map (lower-cased
+  keys). Used for content-type and content-encoding hints. `nil` tee
+  shapes as zero-length empty inline.
+  """
+  @spec to_recording_result(t() | nil, map()) ::
+          {binary(), non_neg_integer(), {:ok, map()} | nil, String.t() | nil}
+  def to_recording_result(nil, _headers_map), do: {<<>>, 0, nil, nil}
+
+  def to_recording_result(%__MODULE__{} = tee, headers_map) do
+    content_type = Map.get(headers_map, "content-type")
+
+    case finalize(tee) do
+      {:inline, body, size, false} ->
+        {body, size, nil, content_type}
+
+      {:inline, body, size, true} ->
+        storage = %{
+          storage_type: detect_inline_storage_type(body),
+          content: body,
+          file_path: nil,
+          content_type: content_type || "application/octet-stream",
+          size: size,
+          is_truncated: true,
+          was_decompressed: false,
+          content_encoding: Map.get(headers_map, "content-encoding")
+        }
+
+        {body, size, {:ok, storage}, content_type}
+
+      {:file, path, size} ->
+        storage = %{
+          storage_type: :file,
+          content: nil,
+          file_path: path,
+          content_type: content_type || "application/octet-stream",
+          size: size,
+          is_truncated: false,
+          was_decompressed: false,
+          content_encoding: Map.get(headers_map, "content-encoding")
+        }
+
+        {<<>>, size, {:ok, storage}, content_type}
+
+      {:discarded, size} ->
+        {<<>>, size, nil, content_type}
+    end
+  end
+
+  defp detect_inline_storage_type(body) when is_binary(body) do
+    cond do
+      String.contains?(body, <<0>>) -> :inline_binary
+      String.printable?(body) -> :inline_text
+      true -> :inline_binary
+    end
+  end
 end
