@@ -49,6 +49,12 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
 
   defp validate_roles(nil), do: nil
 
+  defp validate_roles([]) do
+    raise ArgumentError,
+          "ActorTenantMembership: :roles cannot be an empty list — " <>
+            "omit the option entirely to allow any membership, or list valid roles"
+  end
+
   defp validate_roles(roles) when is_list(roles) do
     case Enum.reject(roles, &(&1 in @valid_roles)) do
       [] ->

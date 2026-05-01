@@ -1,0 +1,107 @@
+defmodule ReactiveProxy.Testing.VariablePolicyTest do
+  @moduledoc """
+  Authorization tests for the `ReactiveProxy.Testing.Variable` create policy.
+
+  Asserts that the policy actually denies callers without a tenant_admin or
+  test_admin membership — guarding against a regression that would silently
+  re-open `authorize_if always()`.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.Testing.Variable
+
+  describe "Variable :create policy" do
+    setup do
+      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      {:ok, tenant: tenant}
+    end
+
+    test "allows tenant_admin to create variables", %{tenant: tenant} do
+      user = ReactiveProxy.TestHelpers.create_user()
+      ReactiveProxy.TestHelpers.create_membership(user, tenant, "tenant_admin")
+
+      assert {:ok, _var} =
+               Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "OK_TENANT_ADMIN", value: "v", is_global: true},
+                 tenant: tenant.id,
+                 actor: user
+               )
+               |> Ash.create(tenant: tenant.id, actor: user)
+    end
+
+    test "allows test_admin to create variables", %{tenant: tenant} do
+      user = ReactiveProxy.TestHelpers.create_user()
+      ReactiveProxy.TestHelpers.create_membership(user, tenant, "test_admin")
+
+      assert {:ok, _var} =
+               Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "OK_TEST_ADMIN", value: "v", is_global: true},
+                 tenant: tenant.id,
+                 actor: user
+               )
+               |> Ash.create(tenant: tenant.id, actor: user)
+    end
+
+    test "denies log_viewer membership", %{tenant: tenant} do
+      user = ReactiveProxy.TestHelpers.create_user()
+      ReactiveProxy.TestHelpers.create_membership(user, tenant, "log_viewer")
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "FORBIDDEN_LOG_VIEWER", value: "v", is_global: true},
+                 tenant: tenant.id,
+                 actor: user
+               )
+               |> Ash.create(tenant: tenant.id, actor: user)
+    end
+
+    test "denies user with no membership in this tenant", %{tenant: tenant} do
+      other_tenant = ReactiveProxy.TestHelpers.create_tenant()
+      user = ReactiveProxy.TestHelpers.create_user()
+      # Membership in a different tenant — should not grant access here.
+      ReactiveProxy.TestHelpers.create_membership(user, other_tenant, "tenant_admin")
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "FORBIDDEN_OTHER_TENANT", value: "v", is_global: true},
+                 tenant: tenant.id,
+                 actor: user
+               )
+               |> Ash.create(tenant: tenant.id, actor: user)
+    end
+
+    test "denies nil actor", %{tenant: tenant} do
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "FORBIDDEN_NIL_ACTOR", value: "v", is_global: true},
+                 tenant: tenant.id,
+                 actor: nil
+               )
+               |> Ash.create(tenant: tenant.id, actor: nil)
+    end
+
+    test "super_admin bypass still permits create", %{tenant: tenant} do
+      user = ReactiveProxy.TestHelpers.create_user(%{is_super_admin: true})
+
+      assert {:ok, _var} =
+               Variable
+               |> Ash.Changeset.for_create(
+                 :create,
+                 %{key: "OK_SUPER_ADMIN", value: "v", is_global: true},
+                 tenant: tenant.id,
+                 actor: user
+               )
+               |> Ash.create(tenant: tenant.id, actor: user)
+    end
+  end
+end

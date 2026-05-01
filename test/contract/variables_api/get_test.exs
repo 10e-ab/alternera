@@ -125,7 +125,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, var} =
         ReactiveProxy.Testing.Variable
