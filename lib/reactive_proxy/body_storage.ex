@@ -14,7 +14,13 @@ defmodule ReactiveProxy.BodyStorage do
 
   # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
   # HttpProxyServer.init/1 caches this value into persistent_term for zero-cost hot-path reads.
-  defp inline_threshold do
+  @doc """
+  Returns the inline-vs-file storage threshold in bytes. Bodies below this
+  size are stored inline in the database; bodies at or above are either
+  stored to disk (allowlisted domains) or truncated to this size.
+  """
+  @spec inline_threshold() :: non_neg_integer()
+  def inline_threshold do
     :persistent_term.get(
       {ReactiveProxy.Proxy.HttpProxyServer, :streaming_threshold},
       Defaults.body_inline_threshold_bytes()
@@ -489,7 +495,15 @@ defmodule ReactiveProxy.BodyStorage do
     end
   end
 
-  defp generate_file_path(record_id, tenant_id, url, content_type) do
+  @doc """
+  Generates the canonical on-disk path for a body file based on tenant,
+  record id, url, and content type. Creates parent directories as needed.
+
+  Public so callers that stream bodies to disk (e.g. `BodyTee`) write to
+  the same path scheme that `store_body/9` would use.
+  """
+  @spec generate_file_path(String.t(), String.t() | nil, String.t(), String.t()) :: String.t()
+  def generate_file_path(record_id, tenant_id, url, content_type) do
     # Create tenant-based directory structure with date subdirectories
     date = Date.utc_today()
     year = to_string(date.year)
@@ -682,6 +696,34 @@ defmodule ReactiveProxy.BodyStorage do
     end
   rescue
     _ -> "unknown"
+  end
+
+  @doc """
+  Decides the overflow strategy for a body whose recording-buffer crosses
+  the inline threshold, given the request URL and tenant id. Returns
+  `:spill_to_file` if the URL's host matches a pattern in the tenant's
+  `save_large_payload_to_file_domains`, otherwise `:truncate`.
+
+  Used by `ReactiveProxy.Proxy.BodyTee.init/1` callers in the byte-faithful
+  paths so they consume the same allowlist as the legacy parse-reserialize
+  path. tenant_id may be nil — returns `:truncate` in that case.
+  """
+  @spec overflow_strategy_for(String.t(), String.t() | nil) :: :spill_to_file | :truncate
+  def overflow_strategy_for(_url, nil), do: :truncate
+
+  def overflow_strategy_for(url, tenant_id) when is_binary(url) and is_binary(tenant_id) do
+    patterns = ReactiveProxy.Settings.get_save_large_payload_to_file_domains(tenant_id)
+    if matches_any_pattern?(url, patterns), do: :spill_to_file, else: :truncate
+  end
+
+  def overflow_strategy_for(_, _), do: :truncate
+
+  defp matches_any_pattern?(_url, []), do: false
+  defp matches_any_pattern?(_url, nil), do: false
+
+  defp matches_any_pattern?(url, patterns) when is_list(patterns) do
+    host = URI.parse(url).host || ""
+    Enum.any?(patterns, &match_domain_pattern?(host, &1))
   end
 
   @doc """

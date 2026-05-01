@@ -36,6 +36,9 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.BodyTee
+
   alias ReactiveProxy.Proxy.{
     H2FrameRouter,
     H2FlowControl,
@@ -96,12 +99,12 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
   defmodule StreamRec do
     @moduledoc false
     defstruct request_headers: [],
-              request_body_iodata: [],
-              request_body_size: 0,
+              request_body_tee: nil,
               response_status: nil,
               response_headers: [],
-              response_body_iodata: [],
-              response_body_size: 0,
+              response_body_tee: nil,
+              record_id: nil,
+              request_url: nil,
               started_at: nil,
               started_mono: nil,
               forwarding_mode_override: nil
@@ -189,6 +192,13 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
 
           %{state | close_reason: {kind, reason}}
       end
+
+    # Safety net: any stream that didn't reach mark_completed/2 (crash,
+    # connection drop, idle timeout) may have an open file-mode BodyTee.
+    # Discard them so we don't leak partial files on disk. mark_completed/2
+    # already finalized happy-path streams, so this is a no-op for those —
+    # discard/1 on a memory-mode or already-finalized tee is harmless.
+    discard_open_body_tees(state)
 
     emit_stop(state)
     {:ok, summary(state)}
@@ -620,6 +630,13 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
             &%{&1 | request_headers: &1.request_headers ++ headers}
           )
 
+        # Initialize the request body tee. URL + content-type are now known;
+        # tenant's `save_large_payload_to_file_domains` decides whether
+        # overflow spills to disk or truncates. This must happen BEFORE any
+        # DATA frame for this stream arrives — RFC 7540 §6.2 forbids
+        # interleaving so HEADERS finish first.
+        state = init_request_body_tee(state, stream_id, headers)
+
         # FR-H-013: rule/mock check per stream. On :mock or :transformed,
         # send GOAWAY and switch to :draining; the trigger stream gets the
         # mock response (or RST_STREAM if a transform we can't apply).
@@ -655,6 +672,10 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
                     response_status: rec.response_status || extract_status(headers)
                 }
               end)
+
+            # Initialize response body tee with the response's content-type
+            # so the on-disk file (if we spill) gets the correct extension.
+            state = init_response_body_tee(state, inbound_id, headers)
 
             {:ok, reblock, encoder_after} = H2HpackCodecPair.encode(state.inbound_codec, headers)
             state = %{state | inbound_codec: encoder_after}
@@ -763,6 +784,95 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
     increment = bytes
     write(state, side, build_frame(0x8, 0x0, 0, <<0::1, increment::31>>))
     write(state, side, build_frame(0x8, 0x0, stream_id, <<0::1, increment::31>>))
+    :ok
+  end
+
+  ## ── BodyTee init helpers ──────────────────────────────────────────────
+
+  # Initialize the request body tee for `stream_id`. Computes URL,
+  # content-type, and overflow strategy (spill_to_file vs truncate) from
+  # the request headers + tenant settings, allocates a record_id (used as
+  # the file basename if we spill), and stashes URL + record_id on the
+  # StreamRec so do_emit_recording reuses them.
+  defp init_request_body_tee(state, stream_id, headers) do
+    {pseudo, regular} =
+      Enum.split_with(headers, fn {k, _} -> String.starts_with?(k, ":") end)
+
+    scheme = pseudo_value(pseudo, ":scheme") || "http"
+    authority = pseudo_value(pseudo, ":authority") || ""
+    path = pseudo_value(pseudo, ":path") || "/"
+    {clean_path, _query} = split_path_and_query(path)
+    url = build_url(scheme, authority, clean_path)
+    content_type = header_value(regular, "content-type") || "application/octet-stream"
+    record_id = Uniq.UUID.uuid7()
+
+    on_overflow =
+      if state.tenant_id,
+        do: BodyStorage.overflow_strategy_for(url, state.tenant_id),
+        else: :truncate
+
+    tee =
+      BodyTee.init(
+        on_overflow: on_overflow,
+        threshold: BodyStorage.inline_threshold(),
+        tenant_id: state.tenant_id,
+        record_id: record_id,
+        url: url,
+        content_type: content_type
+      )
+
+    update_stream_rec(state, stream_id, fn rec ->
+      %{rec | request_body_tee: tee, record_id: record_id, request_url: url}
+    end)
+  end
+
+  # Initialize the response body tee for `inbound_id`. Reuses the URL +
+  # record_id that init_request_body_tee already stashed on the StreamRec;
+  # picks content-type from response headers so the on-disk extension
+  # matches the response body type.
+  defp init_response_body_tee(state, inbound_id, headers) do
+    case Map.fetch(state.streams, inbound_id) do
+      {:ok, rec} ->
+        regular = Enum.reject(headers, fn {k, _} -> String.starts_with?(k, ":") end)
+        url = rec.request_url || ""
+        content_type = header_value(regular, "content-type") || "application/octet-stream"
+
+        on_overflow =
+          if state.tenant_id && url != "",
+            do: BodyStorage.overflow_strategy_for(url, state.tenant_id),
+            else: :truncate
+
+        tee =
+          BodyTee.init(
+            on_overflow: on_overflow,
+            threshold: BodyStorage.inline_threshold(),
+            tenant_id: state.tenant_id,
+            record_id: rec.record_id || Uniq.UUID.uuid7(),
+            url: url,
+            content_type: content_type
+          )
+
+        %{state | streams: Map.put(state.streams, inbound_id, %{rec | response_body_tee: tee})}
+
+      :error ->
+        state
+    end
+  end
+
+  defp header_value(headers, key) do
+    Enum.find_value(headers, fn {k, v} -> if String.downcase(k) == key, do: v end)
+  end
+
+  # Walk all live streams and discard any open file-mode tee. Called from
+  # connection teardown so a crashed forwarder doesn't leak partial files.
+  # finalize_completed_streams (via mark_completed) is the happy path; this
+  # is the safety net.
+  defp discard_open_body_tees(%State{streams: streams}) do
+    Enum.each(streams, fn {_id, rec} ->
+      if rec.request_body_tee, do: BodyTee.discard(rec.request_body_tee)
+      if rec.response_body_tee, do: BodyTee.discard(rec.response_body_tee)
+    end)
+
     :ok
   end
 
@@ -977,14 +1087,20 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
       emit_data_frames(state, :inbound, inbound_id, body_bin, state.inbound_peer_max_frame_size)
     end
 
-    # Track for recording (response_status + body).
+    # Track for recording (response_status + body). The response tee was
+    # never initialized via finalize_upstream_headers (we never got an
+    # upstream response — we faked one), so init it here against the mock
+    # headers and capture the synthetic body into it.
+    state = init_response_body_tee(state, inbound_id, h2_headers)
+
     update_stream_rec(state, inbound_id, fn rec ->
+      tee = rec.response_body_tee || BodyTee.init(on_overflow: :discard)
+
       %{
         rec
         | response_status: status,
           response_headers: rec.response_headers ++ h2_headers,
-          response_body_iodata: [rec.response_body_iodata, body_bin],
-          response_body_size: rec.response_body_size + byte_size(body_bin)
+          response_body_tee: BodyTee.capture(tee, body_bin)
       }
     end)
   end
@@ -1042,21 +1158,15 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
 
   defp accumulate_request_data(state, stream_id, payload) do
     update_stream_rec(state, stream_id, fn rec ->
-      %{
-        rec
-        | request_body_iodata: [rec.request_body_iodata, payload],
-          request_body_size: rec.request_body_size + byte_size(payload)
-      }
+      tee = rec.request_body_tee || BodyTee.init(on_overflow: :discard)
+      %{rec | request_body_tee: BodyTee.capture(tee, payload)}
     end)
   end
 
   defp accumulate_response_data(state, stream_id, payload) do
     update_stream_rec(state, stream_id, fn rec ->
-      %{
-        rec
-        | response_body_iodata: [rec.response_body_iodata, payload],
-          response_body_size: rec.response_body_size + byte_size(payload)
-      }
+      tee = rec.response_body_tee || BodyTee.init(on_overflow: :discard)
+      %{rec | response_body_tee: BodyTee.capture(tee, payload)}
     end)
   end
 
@@ -1107,53 +1217,69 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
     {clean_path, query_params} = split_path_and_query(path)
 
     request_headers_map = headers_to_map(regular)
-    request_body = IO.iodata_to_binary(rec.request_body_iodata)
 
     {_resp_pseudo, resp_regular} =
       Enum.split_with(rec.response_headers, fn {k, _} -> String.starts_with?(k, ":") end)
 
     response_headers_map = headers_to_map(resp_regular)
-    response_body = IO.iodata_to_binary(rec.response_body_iodata)
     response_status = rec.response_status || 0
 
     response_time_us = System.monotonic_time(:microsecond) - rec.started_mono
 
-    prepared_request = %{
-      record_id: Uniq.UUID.uuid7(),
-      method: method,
-      url: build_url(scheme, authority, clean_path),
-      headers: request_headers_map,
-      query_params: query_params,
-      body: request_body,
-      client_ip: state.client_ip || "127.0.0.1",
-      user_agent: Map.get(request_headers_map, "user-agent"),
-      requested_at: rec.started_at,
-      user_id: nil,
-      proxy_user_id: nil,
-      tenant_id: state.tenant_id,
-      auth_method: nil,
-      auth_ip: state.client_ip || "127.0.0.1",
-      client_protocol: "HTTP/2",
-      forwarding_mode: rec.forwarding_mode_override || :byte_faithful,
-      record_execution: false,
-      original_body_size: byte_size(request_body),
-      inbound_connection_id: state.inbound_connection_id,
-      request_trailing_headers: []
-    }
+    # Finalize both BodyTees. Each returns either an inline binary, a
+    # file-spilled path, or a discarded marker. The recording shape differs:
+    # inline goes via `body` + `original_body_size` (recorder runs redaction
+    # + BodyStorage.store_body); file-spilled goes via `body_storage`
+    # short-circuit so the file is registered as-is.
+    {request_body, request_original_size, request_body_storage, request_content_type_for_storage} =
+      shape_recording_body(rec.request_body_tee, request_headers_map)
 
-    response_struct = %ReactiveProxy.Proxy.Response{
-      status: response_status,
-      headers: response_headers_map,
-      body: response_body,
-      trailers: [],
-      private: %{
-        protocol_version: "HTTP/2",
-        protocol_negotiated: true,
-        alpn_protocol: alpn_for_entry(state.entry_point),
-        http2_stream_id: inbound_id,
-        http2_multiplexed: state.streams_total > 1
+    {response_body, _response_original_size, response_body_storage,
+     response_content_type_for_storage} =
+      shape_recording_body(rec.response_body_tee, response_headers_map)
+
+    prepared_request =
+      %{
+        record_id: rec.record_id || Uniq.UUID.uuid7(),
+        method: method,
+        url: rec.request_url || build_url(scheme, authority, clean_path),
+        headers: request_headers_map,
+        query_params: query_params,
+        body: request_body,
+        client_ip: state.client_ip || "127.0.0.1",
+        user_agent: Map.get(request_headers_map, "user-agent"),
+        requested_at: rec.started_at,
+        user_id: nil,
+        proxy_user_id: nil,
+        tenant_id: state.tenant_id,
+        auth_method: nil,
+        auth_ip: state.client_ip || "127.0.0.1",
+        client_protocol: "HTTP/2",
+        forwarding_mode: rec.forwarding_mode_override || :byte_faithful,
+        record_execution: false,
+        original_body_size: request_original_size,
+        inbound_connection_id: state.inbound_connection_id,
+        request_trailing_headers: []
       }
-    }
+      |> maybe_put(:body_storage, request_body_storage)
+      |> maybe_put(:content_type, request_content_type_for_storage)
+
+    response_struct =
+      %ReactiveProxy.Proxy.Response{
+        status: response_status,
+        headers: response_headers_map,
+        body: response_body,
+        trailers: [],
+        private: %{
+          protocol_version: "HTTP/2",
+          protocol_negotiated: true,
+          alpn_protocol: alpn_for_entry(state.entry_point),
+          http2_stream_id: inbound_id,
+          http2_multiplexed: state.streams_total > 1
+        }
+      }
+      |> maybe_put_response_storage(response_body_storage)
+      |> maybe_put_response_content_type(response_content_type_for_storage)
 
     ReactiveProxy.Proxy.HttpExchangeRecorder.record_exchange_async(
       prepared_request,
@@ -1163,6 +1289,90 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulH2Forward do
 
     _ = inbound_id
     :ok
+  end
+
+  # Translate a finalized BodyTee result into the recorder's input shape.
+  # Returns {body :: binary, original_body_size, body_storage_or_nil, content_type_or_nil}.
+  #
+  # * inline (not truncated) → body bytes inline; recorder runs full pipeline
+  # * inline (truncated)     → body bytes inline; original_body_size reflects
+  #                            true wire size; recorder marks is_truncated
+  #                            via the body_storage map it builds. We pass
+  #                            a pre-built body_storage here so truncation
+  #                            is preserved verbatim.
+  # * file                    → body bytes empty; body_storage carries the
+  #                            file_path; recorder skips BodyStorage.store_body
+  # * discarded               → body bytes empty; sizes reflect what crossed
+  #                            the wire; no storage_result built (recorder's
+  #                            empty-body path applies)
+  defp shape_recording_body(nil, _headers_map), do: {<<>>, 0, nil, nil}
+
+  defp shape_recording_body(tee, headers_map) do
+    content_type = Map.get(headers_map, "content-type")
+
+    case BodyTee.finalize(tee) do
+      {:inline, body, size, false} ->
+        {body, size, nil, content_type}
+
+      {:inline, body, size, true} ->
+        # Recorder won't know we truncated unless we tell it. Build the
+        # storage_result so is_truncated flows through to the DB.
+        storage = %{
+          storage_type: detect_inline_storage_type(body),
+          content: body,
+          file_path: nil,
+          content_type: content_type || "application/octet-stream",
+          size: size,
+          is_truncated: true,
+          was_decompressed: false,
+          content_encoding: Map.get(headers_map, "content-encoding")
+        }
+
+        {body, size, {:ok, storage}, content_type}
+
+      {:file, path, size} ->
+        storage = %{
+          storage_type: :file,
+          content: nil,
+          file_path: path,
+          content_type: content_type || "application/octet-stream",
+          size: size,
+          is_truncated: false,
+          was_decompressed: false,
+          content_encoding: Map.get(headers_map, "content-encoding")
+        }
+
+        {<<>>, size, {:ok, storage}, content_type}
+
+      {:discarded, size} ->
+        {<<>>, size, nil, content_type}
+    end
+  end
+
+  defp detect_inline_storage_type(body) when is_binary(body) do
+    cond do
+      String.contains?(body, <<0>>) -> :inline_binary
+      String.printable?(body) -> :inline_text
+      true -> :inline_binary
+    end
+  end
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  defp maybe_put_response_storage(response, nil), do: response
+
+  defp maybe_put_response_storage(response, {:ok, _} = storage) do
+    Map.put(response, :body_storage, storage)
+  end
+
+  defp maybe_put_response_content_type(response, nil), do: response
+
+  defp maybe_put_response_content_type(response, content_type) do
+    # Stash content-type in private so downstream code can pick it up if
+    # needed; harmless when ignored.
+    private = Map.get(response, :private, %{})
+    %{response | private: Map.put(private, :content_type, content_type)}
   end
 
   defp pseudo_value(headers, key) do

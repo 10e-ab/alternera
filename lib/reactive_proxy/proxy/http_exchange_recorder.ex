@@ -578,7 +578,25 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp store_request_body(prepared_request, record_id, tenant_id, tenant) do
-    do_store_request_body(prepared_request.body, prepared_request, record_id, tenant_id, tenant)
+    # Mirror the response-side `body_storage` short-circuit (see
+    # handle_response_body_storage/2). Byte-faithful paths build the
+    # storage_result themselves via BodyTee — file spills are already on
+    # disk at the canonical path, truncated inline bodies already carry
+    # the is_truncated flag — so we use the prebuilt result verbatim
+    # rather than rerunning BodyStorage.store_body/9 on a placeholder.
+    case Map.get(prepared_request, :body_storage) do
+      {:ok, storage_info} when is_map(storage_info) ->
+        storage_info
+
+      _ ->
+        do_store_request_body(
+          prepared_request.body,
+          prepared_request,
+          record_id,
+          tenant_id,
+          tenant
+        )
+    end
   end
 
   defp do_store_request_body(nil, _prepared_request, _record_id, _tenant_id, _tenant),

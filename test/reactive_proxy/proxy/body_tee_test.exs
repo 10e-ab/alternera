@@ -1,0 +1,176 @@
+defmodule ReactiveProxy.Proxy.BodyTeeTest do
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Proxy.BodyTee
+
+  @threshold 1024
+
+  setup do
+    # Use a per-test scratch dir so spilled files don't collide between tests
+    # and so cleanup is straightforward.
+    scratch = Path.join(System.tmp_dir!(), "body_tee_test_#{:erlang.unique_integer([:positive])}")
+    File.mkdir_p!(scratch)
+
+    prev = Application.get_env(:reactive_proxy, :storage_paths, [])
+    Application.put_env(:reactive_proxy, :storage_paths, body_storage_dir: scratch)
+
+    on_exit(fn ->
+      Application.put_env(:reactive_proxy, :storage_paths, prev)
+      _ = File.rm_rf(scratch)
+    end)
+
+    {:ok, scratch: scratch}
+  end
+
+  describe "init/1" do
+    test "discard mode requires no other options" do
+      tee = BodyTee.init(on_overflow: :discard)
+      assert tee.mode == :discard
+      assert tee.threshold == 0
+    end
+
+    test "spill_to_file/truncate default threshold is BodyStorage.inline_threshold/0" do
+      expected = ReactiveProxy.BodyStorage.inline_threshold()
+      tee = BodyTee.init(on_overflow: :truncate)
+      assert tee.threshold == expected
+      assert tee.mode == :memory
+    end
+
+    test "explicit threshold overrides default" do
+      tee = BodyTee.init(on_overflow: :truncate, threshold: 42)
+      assert tee.threshold == 42
+    end
+
+    test "raises if on_overflow missing" do
+      assert_raise KeyError, fn -> BodyTee.init([]) end
+    end
+  end
+
+  describe "memory-only path (below threshold)" do
+    test "captures bytes in iodata accumulator", _ctx do
+      tee =
+        BodyTee.init(on_overflow: :truncate, threshold: @threshold)
+        |> BodyTee.capture("hello ")
+        |> BodyTee.capture("world")
+
+      assert {:inline, "hello world", 11, false} = BodyTee.finalize(tee)
+    end
+
+    test "empty captures are no-ops", _ctx do
+      tee = BodyTee.init(on_overflow: :truncate, threshold: @threshold)
+      tee = BodyTee.capture(tee, <<>>)
+      tee = BodyTee.capture(tee, "")
+      assert {:inline, "", 0, false} = BodyTee.finalize(tee)
+    end
+
+    test "iodata input is normalized to binary" do
+      tee =
+        BodyTee.init(on_overflow: :truncate, threshold: @threshold)
+        |> BodyTee.capture(["a", ["b", "c"], "d"])
+
+      assert {:inline, "abcd", 4, false} = BodyTee.finalize(tee)
+    end
+  end
+
+  describe "truncate overflow" do
+    test "stops appending past threshold but keeps total_size honest" do
+      tee =
+        BodyTee.init(on_overflow: :truncate, threshold: 10)
+        |> BodyTee.capture(String.duplicate("a", 8))
+        |> BodyTee.capture(String.duplicate("b", 20))
+
+      # First chunk fits (8 bytes). Second chunk: 2 bytes fill the buffer to
+      # the 10-byte cap, the remaining 18 bytes are dropped from the
+      # recording but counted in total_size.
+      assert {:inline, body, 28, true} = BodyTee.finalize(tee)
+      assert body == "aaaaaaaabb"
+    end
+
+    test "single oversized chunk truncates cleanly" do
+      tee =
+        BodyTee.init(on_overflow: :truncate, threshold: 5)
+        |> BodyTee.capture("0123456789")
+
+      assert {:inline, "01234", 10, true} = BodyTee.finalize(tee)
+    end
+
+    test "subsequent captures after truncation only update total_size" do
+      tee =
+        BodyTee.init(on_overflow: :truncate, threshold: 4)
+        |> BodyTee.capture("aaaa")
+        |> BodyTee.capture("bb")
+        |> BodyTee.capture("ccc")
+
+      assert {:inline, "aaaa", 9, true} = BodyTee.finalize(tee)
+    end
+  end
+
+  describe "spill_to_file overflow" do
+    test "spills to a file once threshold is exceeded; file contains all bytes",
+         %{scratch: _scratch} do
+      tee =
+        BodyTee.init(
+          on_overflow: :spill_to_file,
+          threshold: 10,
+          tenant_id: nil,
+          record_id: "rec-#{:rand.uniform(1_000_000)}",
+          url: "https://example.com/upload",
+          content_type: "application/octet-stream"
+        )
+        |> BodyTee.capture(String.duplicate("a", 8))
+        # Crosses threshold mid-chunk
+        |> BodyTee.capture(String.duplicate("b", 20))
+
+      assert {:file, path, 28} = BodyTee.finalize(tee)
+      assert File.exists?(path)
+      assert File.read!(path) == String.duplicate("a", 8) <> String.duplicate("b", 20)
+    end
+
+    test "subsequent chunks after spill go to file, not memory" do
+      tee =
+        BodyTee.init(
+          on_overflow: :spill_to_file,
+          threshold: 5,
+          tenant_id: nil,
+          record_id: "rec-#{:rand.uniform(1_000_000)}",
+          url: "https://example.com/big",
+          content_type: "text/plain"
+        )
+        |> BodyTee.capture("aaaaa")
+        |> BodyTee.capture("bbbbb")
+        |> BodyTee.capture("ccccc")
+
+      assert {:file, path, 15} = BodyTee.finalize(tee)
+      assert File.read!(path) == "aaaaabbbbbccccc"
+    end
+
+    test "discard/1 closes file and removes it" do
+      tee =
+        BodyTee.init(
+          on_overflow: :spill_to_file,
+          threshold: 3,
+          tenant_id: nil,
+          record_id: "rec-#{:rand.uniform(1_000_000)}",
+          url: "https://example.com/abort",
+          content_type: "text/plain"
+        )
+        |> BodyTee.capture("aaaa")
+
+      path = tee.file_path
+      assert File.exists?(path)
+      assert :ok = BodyTee.discard(tee)
+      refute File.exists?(path)
+    end
+  end
+
+  describe "discard mode" do
+    test "captures nothing but still tracks total_size" do
+      tee =
+        BodyTee.init(on_overflow: :discard)
+        |> BodyTee.capture("hello")
+        |> BodyTee.capture(String.duplicate("x", 1_000_000))
+
+      assert {:discarded, 1_000_005} = BodyTee.finalize(tee)
+    end
+  end
+end
