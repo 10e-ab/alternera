@@ -271,7 +271,7 @@ defmodule ReactiveProxy.Testing.Variable do
     # as forbidden, which would block every role-based policy below from
     # ever granting access. The trailing `authorize_if always()` upgrades
     # :unknown -> :authorized when the feature is on, allowing the role
-    # policies below to make the final access decision. See PR #59.
+    # policies below to make the final access decision.
     policy always() do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
       authorize_if always()
