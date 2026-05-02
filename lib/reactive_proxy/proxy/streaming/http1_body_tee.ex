@@ -323,6 +323,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
 
   defp do_recv(socket, len), do: :gen_tcp.recv(socket, len, @recv_timeout)
 
+  # `to: nil` is the capture-only mode: bytes are read from `from` and
+  # captured (memory/file/body_tee/inspection_buffer) but never written
+  # downstream. Used by the deferred-forward H1 path that pre-buffers the
+  # request body before opening the upstream connection.
+  defp do_send(nil, _data), do: :ok
+
   defp do_send({:mock, pid}, data) do
     GenServer.call(pid, {:send, data})
   end

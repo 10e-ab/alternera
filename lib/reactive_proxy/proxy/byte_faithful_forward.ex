@@ -189,27 +189,79 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         {:fallback, raw_bytes}
 
       true ->
-        # Mocks live in the `Tests` resource and are dispatched independently
-        # of the rule engine (FR-005). Check those first so a mock match
-        # short-circuits before any rule evaluation, with no upstream
-        # connection.
-        case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
-          {:ok, mock_response} ->
-            handle_test_executor_mock(parsed, state, mock_response)
+        # Phase B: when the path-selector says inspection_buffer: :allocate
+        # and the body is length-framed and fits under the cap, pre-buffer
+        # the body from inbound before contacting upstream. The captured
+        # bytes feed both the inspection buffer (for matcher evaluation +
+        # telemetry) and a forward-replay buffer (for sending to upstream
+        # if no mock matches). On match the upstream is never contacted.
+        case maybe_pre_buffer_body(parsed, state) do
+          {:pre_buffered, body, leftover, ib, state} ->
+            rule_request = Map.put(rule_request, :body, body)
+            handle_request_with_body(parsed, state, rule_request, body, leftover, ib)
 
-          {:spy_and_continue, _spy_info} ->
-            # Spies forward to upstream and inject `reactive-proxy-test-*`
-            # metadata into the response — both impossible without parsing or
-            # reserializing the response. Hand off to the parse-reserialize
-            # handler (same shape as a rule transformation).
-            Logger.debug("ByteFaithfulForward: spy matched, falling back to parse-reserialize")
-
-            raw_bytes = parsed.raw_request_line <> parsed.raw_headers <> state.pipeline_buffer
-            {:fallback, raw_bytes}
-
-          _ ->
-            apply_rules_and_dispatch(parsed, state, rule_request)
+          {:no_pre_buffer, state} ->
+            handle_request_without_body(parsed, state, rule_request)
         end
+    end
+  end
+
+  defp handle_request_without_body(parsed, state, rule_request) do
+    # Mocks live in the `Tests` resource and are dispatched independently
+    # of the rule engine (FR-005). Check those first so a mock match
+    # short-circuits before any rule evaluation, with no upstream
+    # connection.
+    case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+      {:ok, mock_response} ->
+        handle_test_executor_mock(parsed, state, mock_response)
+
+      {:spy_and_continue, _spy_info} ->
+        # Spies forward to upstream and inject `reactive-proxy-test-*`
+        # metadata into the response — both impossible without parsing or
+        # reserializing the response. Hand off to the parse-reserialize
+        # handler (same shape as a rule transformation).
+        Logger.debug("ByteFaithfulForward: spy matched, falling back to parse-reserialize")
+
+        raw_bytes = parsed.raw_request_line <> parsed.raw_headers <> state.pipeline_buffer
+        {:fallback, raw_bytes}
+
+      _ ->
+        apply_rules_and_dispatch(parsed, state, rule_request)
+    end
+  end
+
+  defp handle_request_with_body(parsed, state, rule_request, body, leftover, ib) do
+    # Stash the pre-buffered body + inspection buffer in state so that the
+    # downstream forward path (attempt_request) can replay the body to
+    # upstream without re-reading from inbound, and the InspectionBuffer
+    # is finalized exactly once (telemetry fires from finalize).
+    state =
+      state
+      |> Map.put(:preloaded_body, body)
+      |> Map.put(:preloaded_leftover, leftover)
+      |> Map.put(:preloaded_inspection, ib)
+
+    case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+      {:ok, mock_response} ->
+        handle_test_executor_mock(parsed, state, mock_response)
+
+      {:spy_and_continue, _spy_info} ->
+        Logger.debug("ByteFaithfulForward: spy matched, falling back to parse-reserialize")
+
+        # The body was already drained from inbound into `body`; we must
+        # re-prepend it to the raw bytes so the parse-reserialize handler
+        # sees an intact request. The inspection buffer is released without
+        # firing :buffered, since matcher evaluation moves to the legacy
+        # path now.
+        _ = release_inspection_buffer(ib)
+
+        raw_bytes =
+          parsed.raw_request_line <> parsed.raw_headers <> body <> leftover
+
+        {:fallback, raw_bytes}
+
+      _ ->
+        apply_rules_and_dispatch(parsed, state, rule_request)
     end
   end
 
@@ -241,6 +293,12 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       requested_at,
       response_time_us
     )
+
+    # When mock dispatch followed a Phase B pre-buffered body, fire the
+    # `:buffered` telemetry now (no upstream was contacted). The leftover
+    # bytes carry any pipelined-next-request bytes back into the loop.
+    state = finalize_preloaded_inspection(state)
+    state = restore_pipeline_from_preload(state)
 
     if keep_alive?(parsed) do
       loop(state)
@@ -460,28 +518,51 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         request_tee = init_body_tee(parsed, state, default_content_type(parsed))
         response_tee = init_body_tee(parsed, state, "application/octet-stream")
 
-        # Allocate a per-request InspectionBuffer when the path-selector
-        # decision says `inspection_buffer: :allocate` (a body matcher is
-        # active for this tenant). Returns `nil` otherwise. The buffer is
-        # threaded through `stream_body` and finalized after the body is
-        # fully consumed; telemetry fires there. T044.
-        inspection_buffer = maybe_allocate_inspection_buffer(parsed, state)
+        # When the body was pre-buffered (Phase B path), send it directly
+        # to upstream from the captured bytes and skip the streaming read
+        # loop — inbound has already been drained for this request. The
+        # inspection buffer travels on `state.preloaded_inspection` and is
+        # finalized below. Otherwise, allocate a per-request inspection
+        # buffer here (Phase A streaming path).
+        body_result =
+          case Map.get(state, :preloaded_body) do
+            nil ->
+              inspection_buffer = maybe_allocate_inspection_buffer(parsed, state)
 
-        case stream_body(
-               state.inbound,
-               state.upstream,
-               framing,
-               request_tee,
-               initial_body,
-               inspection_buffer
-             ) do
+              stream_body(
+                state.inbound,
+                state.upstream,
+                framing,
+                request_tee,
+                initial_body,
+                inspection_buffer
+              )
+
+            body ->
+              send_preloaded_body(
+                state.upstream,
+                body,
+                request_tee,
+                Map.get(state, :preloaded_leftover, <<>>),
+                Map.get(state, :preloaded_inspection)
+              )
+          end
+
+        case body_result do
           {:ok, request_tee_after, leftover, inspection_buffer_after} ->
-            state = %{state | pipeline_buffer: leftover}
+            state =
+              state
+              |> Map.put(:pipeline_buffer, leftover)
+              |> Map.put(:preloaded_body, nil)
+              |> Map.put(:preloaded_leftover, nil)
+              |> Map.put(:preloaded_inspection, nil)
+
             t_after_body = System.monotonic_time(:microsecond)
 
             # Fire `:buffered` (or `:skipped`) telemetry. Phase A: the
             # decoded view is discarded immediately; matcher re-evaluation
-            # against the buffered body is Phase B.
+            # against the buffered body runs in `handle_request_with_body`
+            # (Phase B). Either way, telemetry fires once per request.
             _ = finalize_inspection_buffer(inspection_buffer_after)
 
             case relay_response(state.upstream, state.inbound, parsed, state, response_tee) do
@@ -535,9 +616,24 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
           {:error, reason} ->
             BodyTee.discard(request_tee)
             BodyTee.discard(response_tee)
-            _ = release_inspection_buffer(inspection_buffer)
+            _ = release_inspection_buffer(Map.get(state, :preloaded_inspection))
             {:error, {:stream_body, reason}}
         end
+    end
+  end
+
+  # Send a pre-buffered request body to upstream in one shot, feeding the
+  # captured bytes into the request tee for byte-faithful recording. The
+  # inspection buffer was already filled during pre-buffer; we just hand
+  # it back to the caller for finalization.
+  defp send_preloaded_body(upstream, body, request_tee, leftover, ib) do
+    case do_send(upstream, body) do
+      :ok ->
+        tee_after = ReactiveProxy.Proxy.BodyTee.capture(request_tee, body)
+        {:ok, tee_after, leftover, ib}
+
+      {:error, reason} ->
+        {:error, {:upstream_send_failed, reason}}
     end
   end
 
@@ -563,14 +659,99 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # no decision is in scope (e.g. caller bypassed Forwarder) or when the
   # decision is `inspection_buffer: :skip`.
   defp maybe_allocate_inspection_buffer(parsed, state) do
-    decision =
-      case Keyword.get(state.opts, :streaming_decision) do
-        %{} = d -> d
-        _ -> %{inspection_buffer: :skip}
-      end
-
+    decision = streaming_decision(state)
     encoding = request_content_encoding(parsed)
     StreamingForwarder.maybe_allocate_buffer(decision, encoding, tenant_id: state.tenant_id)
+  end
+
+  defp streaming_decision(state) do
+    case Keyword.get(state.opts, :streaming_decision) do
+      %{} = d -> d
+      _ -> %{inspection_buffer: :skip}
+    end
+  end
+
+  # Phase B: pre-buffer the request body from inbound BEFORE TestExecutor
+  # runs, so body matchers see the actual bytes and a mock match can
+  # short-circuit upstream contact.
+  #
+  # Eligibility (v1, length-framed only):
+  #
+  #   * Streaming decision says `inspection_buffer: :allocate`.
+  #   * Body framing is `{:length, n}` AND `n` is within the inspection
+  #     cap (`body_inspect_max_bytes`).
+  #
+  # All other shapes (`:no_body`, `:chunked`, length > cap) fall through to
+  # the streaming-during-forward path; matcher evaluation against the body
+  # is not available in those cases for v1. Returns:
+  #
+  #   * `{:pre_buffered, body, leftover, ib, state}` on success
+  #   * `{:no_pre_buffer, state}` when not eligible or pre-buffering failed
+  defp maybe_pre_buffer_body(parsed, state) do
+    decision = streaming_decision(state)
+    framing = Http1RequestParser.body_framing(parsed)
+
+    cond do
+      Map.get(decision, :inspection_buffer) != :allocate ->
+        {:no_pre_buffer, state}
+
+      framing == :no_body ->
+        {:no_pre_buffer, state}
+
+      true ->
+        cap = Map.get(decision, :inspection_cap_bytes) || 1_048_576
+
+        case framing do
+          {:length, n} when n <= cap -> do_pre_buffer_body(parsed, state, framing, n)
+          _ -> {:no_pre_buffer, state}
+        end
+    end
+  end
+
+  defp do_pre_buffer_body(parsed, state, framing, n) do
+    ib = maybe_allocate_inspection_buffer(parsed, state)
+    initial = state.pipeline_buffer
+    state = %{state | pipeline_buffer: <<>>}
+
+    opts = [initial_data: initial, inspection_buffer: ib]
+    # Capture into memory bounded to the body length; `to: nil` is the
+    # capture-only mode (no forwarding to upstream — upstream isn't open
+    # yet). The byte-faithful tee is initialized later in attempt_request
+    # against the captured body.
+    case Http1BodyTee.stream(state.inbound, nil, framing, {:memory, n}, opts) do
+      {:ok, body, leftover, ib_after} ->
+        {:pre_buffered, body || <<>>, leftover, ib_after, state}
+
+      {:error, _reason} ->
+        _ = release_inspection_buffer(ib)
+        # Restore the prefix so the existing path can attempt the read
+        # without losing any already-arrived body bytes.
+        {:no_pre_buffer, %{state | pipeline_buffer: initial}}
+    end
+  end
+
+  defp finalize_preloaded_inspection(state) do
+    case Map.get(state, :preloaded_inspection) do
+      nil ->
+        state
+
+      ib ->
+        _ = finalize_inspection_buffer(ib)
+        Map.put(state, :preloaded_inspection, nil)
+    end
+  end
+
+  defp restore_pipeline_from_preload(state) do
+    case Map.get(state, :preloaded_leftover) do
+      nil ->
+        state
+
+      leftover ->
+        state
+        |> Map.put(:pipeline_buffer, leftover)
+        |> Map.put(:preloaded_body, nil)
+        |> Map.put(:preloaded_leftover, nil)
+    end
   end
 
   defp finalize_inspection_buffer(nil), do: :ok
