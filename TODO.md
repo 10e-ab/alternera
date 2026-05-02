@@ -2,8 +2,8 @@
 - [-] Add support for partition by day and by month
   - [ ] Test day partitioning
   - [ ] Test month partitioning
-- [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
-- [ ] Make variables a pro feature
+- [x] Suppress Sobelow false positives via `.sobelow-conf` (set threshold/exit to medium, ignore Config.CSP/HTTPS — CSP via custom `PutCspHeaders` plug, HTTPS via `force_ssl` in runtime.exs; inline `# sobelow_skip` for `CertificateController.download/2` config-driven path)
+- [x] Gate variables behind `:variables` licensing flag — Variables tab + tab content in tenant show, Environment selector in test editor, scenarios environment selector, all 5 MCP actions (`list_variables`, `get_variable`, `create_variable`, `update_variable`, `delete_variable`), and `Variable` Ash resource policies for JSON:API. New `ReactiveProxy.Policies.FeatureEnabled` reusable check.
 - [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
 - [x] In load and system test send http headers to tell the test name or load test scenario other settings
 ## UI/Frontend

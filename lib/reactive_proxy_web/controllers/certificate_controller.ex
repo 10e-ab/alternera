@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.CertificateController do
   Downloads the application's default CA certificate.
   This is the original endpoint for backwards compatibility.
   """
+  # sobelow_skip ["Traversal.FileModule"]
   def download(conn, _params) do
     # Path to the CA certificate from configuration (not user input)
     ca_cert_file =

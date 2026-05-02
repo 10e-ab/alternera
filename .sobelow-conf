@@ -1,0 +1,17 @@
+[
+  verbose: false,
+  private: false,
+  # skip: true honors inline `# sobelow_skip ["Module.Check"]` annotations
+  # (e.g. on CertificateController.download/2). Independent of the `ignore`
+  # list below — that filters whole check modules, not specific functions.
+  skip: true,
+  router: "lib/reactive_proxy_web/router.ex",
+  exit: "medium",
+  threshold: "medium",
+  format: "txt",
+  # CSP is set via the custom PutCspHeaders plug; HTTPS is enforced via
+  # force_ssl in runtime.exs. These are global config concerns Sobelow can't
+  # detect, so the ignore is intentionally repo-wide rather than per-file.
+  ignore: ["Config.CSP", "Config.HTTPS"],
+  ignore_files: []
+]
