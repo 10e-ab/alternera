@@ -25,26 +25,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
           | :discard
 
   @spec stream(socket :: any, socket :: any, framing, capture_target, keyword) ::
-          {:ok, binary | Path.t() | nil, binary} | {:error, term}
+          {:ok, binary | Path.t() | nil, binary}
+          | {:ok, binary | Path.t() | nil, binary, term | nil}
+          | {:error, term}
   def stream(_from, _to, :no_body, _capture, opts) do
     # `:no_body` requests can still arrive with an `:initial_data` prefix when
     # the inbound packet pipelined the next request behind this one. The whole
     # prefix is leftover for the next request — we don't forward any of it as
     # body since this request has no body.
-    {:ok, nil, Keyword.get(opts, :initial_data, <<>>)}
+    leftover = Keyword.get(opts, :initial_data, <<>>)
+
+    case Keyword.fetch(opts, :inspection_buffer) do
+      {:ok, ib} -> {:ok, nil, leftover, ib}
+      :error -> {:ok, nil, leftover}
+    end
   end
 
   def stream(from, to, framing, capture, opts) do
     cap = init_capture(capture)
     initial = Keyword.get(opts, :initial_data, <<>>)
+    ib = Keyword.get(opts, :inspection_buffer)
 
     result =
       case framing do
-        {:length, n} -> stream_length_with_prefix(from, to, n, initial, cap)
-        :chunked -> stream_chunked_with_prefix(from, to, initial, cap)
+        {:length, n} -> stream_length_with_prefix(from, to, n, initial, cap, ib)
+        :chunked -> stream_chunked_with_prefix(from, to, initial, cap, ib)
       end
 
-    finalize_capture(result, cap)
+    finalize_capture(result, cap, Keyword.has_key?(opts, :inspection_buffer))
   end
 
   # When the request parser leaves body bytes in the pipeline buffer (because
@@ -56,14 +64,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
   # it instead of dropping bytes (which would cause `:malformed_request_line`
   # on the next request — common with TLS because TLS records aggregate
   # multiple HTTP messages into one record more often than TCP segments do).
-  defp stream_length_with_prefix(from, to, n, <<>>, cap) do
-    case stream_length(from, to, n, cap) do
-      {:ok, cap} -> {:ok, cap, <<>>}
+  defp stream_length_with_prefix(from, to, n, <<>>, cap, ib) do
+    case stream_length(from, to, n, cap, ib) do
+      {:ok, cap, ib} -> {:ok, cap, <<>>, ib}
       err -> err
     end
   end
 
-  defp stream_length_with_prefix(from, to, n, prefix, cap) when is_binary(prefix) do
+  defp stream_length_with_prefix(from, to, n, prefix, cap, ib) when is_binary(prefix) do
     {to_send, leftover} =
       if byte_size(prefix) > n do
         <<head::binary-size(n), tail::binary>> = prefix
@@ -75,9 +83,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
     case do_send(to, to_send) do
       :ok ->
         cap = capture_bytes(cap, to_send)
+        ib = feed_inspection(ib, to_send)
 
-        case stream_length(from, to, n - byte_size(to_send), cap) do
-          {:ok, cap} -> {:ok, cap, leftover}
+        case stream_length(from, to, n - byte_size(to_send), cap, ib) do
+          {:ok, cap, ib} -> {:ok, cap, leftover, ib}
           err -> err
         end
 
@@ -86,20 +95,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
     end
   end
 
-  defp stream_chunked_with_prefix(from, to, <<>>, cap) do
-    case stream_chunked(from, to, cap) do
-      {:ok, cap} -> {:ok, cap, <<>>}
+  defp stream_chunked_with_prefix(from, to, <<>>, cap, ib) do
+    case stream_chunked(from, to, cap, ib) do
+      {:ok, cap, ib} -> {:ok, cap, <<>>, ib}
       err -> err
     end
   end
 
-  defp stream_chunked_with_prefix(from, to, prefix, cap) do
+  defp stream_chunked_with_prefix(from, to, prefix, cap, ib) do
     key = {__MODULE__, :prefix, make_ref()}
     Process.put(key, prefix)
 
     try do
-      case stream_chunked({:prefixed, key, from}, to, cap) do
-        {:ok, cap} -> {:ok, cap, Process.get(key, <<>>)}
+      case stream_chunked({:prefixed, key, from}, to, cap, ib) do
+        {:ok, cap, ib} -> {:ok, cap, Process.get(key, <<>>), ib}
         err -> err
       end
     after
@@ -109,9 +118,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
 
   # --- length-framed ---
 
-  defp stream_length(_from, _to, 0, cap), do: {:ok, cap}
+  defp stream_length(_from, _to, 0, cap, ib), do: {:ok, cap, ib}
 
-  defp stream_length(from, to, remaining, cap) do
+  defp stream_length(from, to, remaining, cap, ib) do
     want = min(remaining, @recv_chunk)
 
     case do_recv(from, want) do
@@ -119,7 +128,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
         case do_send(to, bytes) do
           :ok ->
             cap = capture_bytes(cap, bytes)
-            stream_length(from, to, remaining - byte_size(bytes), cap)
+            ib = feed_inspection(ib, bytes)
+            stream_length(from, to, remaining - byte_size(bytes), cap, ib)
 
           {:error, reason} ->
             {:error, {:upstream_send_failed, reason}}
@@ -132,7 +142,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
 
   # --- chunked ---
 
-  defp stream_chunked(from, to, cap) do
+  defp stream_chunked(from, to, cap, ib) do
     case read_chunk_size_line(from, <<>>) do
       {:ok, line, size} ->
         case do_send(to, line) do
@@ -141,13 +151,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
 
             if size == 0 do
               # read trailers up to terminating empty CRLF line
-              read_until_empty_line(from, to, cap)
+              case read_until_empty_line(from, to, cap) do
+                {:ok, cap} -> {:ok, cap, ib}
+                err -> err
+              end
             else
-              # read `size` bytes + trailing CRLF
-              case copy_n(from, to, size, cap) do
-                {:ok, cap} ->
+              # read `size` bytes (chunk body — fed to inspection buffer) +
+              # trailing CRLF (framing — captured for byte-faithful tee but
+              # NOT fed to inspection).
+              case copy_n_body(from, to, size, cap, ib) do
+                {:ok, cap, ib} ->
                   case copy_n(from, to, 2, cap) do
-                    {:ok, cap} -> stream_chunked(from, to, cap)
+                    {:ok, cap} -> stream_chunked(from, to, cap, ib)
                     err -> err
                   end
 
@@ -232,6 +247,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
         case do_send(to, bytes) do
           :ok -> copy_n(from, to, n - byte_size(bytes), capture_bytes(cap, bytes))
           {:error, reason} -> {:error, {:upstream_send_failed, reason}}
+        end
+
+      {:error, reason} ->
+        {:error, {:inbound_recv_failed, reason}}
+    end
+  end
+
+  # Copy `n` body bytes from `from` to `to`, capturing into both the byte-
+  # faithful tee (`cap`) and the inspection buffer (`ib`). Used for chunked
+  # body bytes and any other byte-faithful body site that also needs
+  # InspectionBuffer feeding. Inspection buffer receives **decoded** body
+  # bytes only — chunked framing (size lines, trailing CRLFs, trailers) goes
+  # through `copy_n` instead.
+  defp copy_n_body(_from, _to, 0, cap, ib), do: {:ok, cap, ib}
+
+  defp copy_n_body(from, to, n, cap, ib) do
+    want = min(n, @recv_chunk)
+
+    case do_recv(from, want) do
+      {:ok, bytes} ->
+        case do_send(to, bytes) do
+          :ok ->
+            cap = capture_bytes(cap, bytes)
+            ib = feed_inspection(ib, bytes)
+            copy_n_body(from, to, n - byte_size(bytes), cap, ib)
+
+          {:error, reason} ->
+            {:error, {:upstream_send_failed, reason}}
         end
 
       {:error, reason} ->
@@ -329,27 +372,56 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
     {:body_tee, ReactiveProxy.Proxy.BodyTee.capture(tee, bytes)}
   end
 
-  defp finalize_capture({:ok, cap, leftover}, _) do
-    case cap do
-      :discard ->
-        {:ok, nil, leftover}
+  # --- inspection buffer feed ---
+  #
+  # `feed_inspection/2` is the body-only feed for
+  # `ReactiveProxy.Proxy.Streaming.InspectionBuffer`. The buffer is allocated
+  # by the caller (Forwarder via `maybe_allocate_buffer/3`) and threaded
+  # through stream_length / stream_chunked. Returns the (possibly terminal)
+  # buffer struct, never `nil` once one was provided. `nil` means the caller
+  # didn't request inspection; all feed calls are no-ops.
 
-      {:memory, _max, acc} ->
-        {:ok, acc, leftover}
+  defp feed_inspection(nil, _bytes), do: nil
 
-      {:file, path, fd} ->
-        File.close(fd)
-        {:ok, path, leftover}
+  defp feed_inspection(buf, <<>>), do: buf
 
-      {:body_tee, tee} ->
-        # Hand the (still-open) tee back to the caller so it can finalize
-        # at the right point — typically alongside the response tee in
-        # `do_record`. The tee carries its own file FD when in :file mode.
-        {:ok, {:body_tee, tee}, leftover}
+  defp feed_inspection(buf, bytes) when is_binary(bytes) do
+    case ReactiveProxy.Proxy.Streaming.InspectionBuffer.feed(buf, bytes) do
+      {:ok, next} -> next
+      {:over_cap, next} -> next
+      {:over_time, next} -> next
+      {:encoding_unsupported, next} -> next
     end
   end
 
-  defp finalize_capture({:error, _} = err, cap) do
+  defp finalize_capture({:ok, cap, leftover, ib}, _, has_ib?) do
+    captured =
+      case cap do
+        :discard ->
+          nil
+
+        {:memory, _max, acc} ->
+          acc
+
+        {:file, path, fd} ->
+          File.close(fd)
+          path
+
+        # Hand the (still-open) tee back to the caller so it can finalize
+        # at the right point — typically alongside the response tee in
+        # `do_record`. The tee carries its own file FD when in :file mode.
+        {:body_tee, tee} ->
+          {:body_tee, tee}
+      end
+
+    if has_ib? do
+      {:ok, captured, leftover, ib}
+    else
+      {:ok, captured, leftover}
+    end
+  end
+
+  defp finalize_capture({:error, _} = err, cap, _has_ib?) do
     case cap do
       {:file, _path, fd} -> File.close(fd)
       {:body_tee, tee} -> ReactiveProxy.Proxy.BodyTee.discard(tee)

@@ -29,8 +29,10 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   require Logger
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.BodyTee
+  alias ReactiveProxy.Proxy.Streaming.Forwarder, as: StreamingForwarder
   alias ReactiveProxy.Proxy.Streaming.Http1BodyTee
   alias ReactiveProxy.Proxy.Streaming.Http1RequestParser
+  alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.WebSocketRecorder
@@ -458,10 +460,29 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         request_tee = init_body_tee(parsed, state, default_content_type(parsed))
         response_tee = init_body_tee(parsed, state, "application/octet-stream")
 
-        case stream_body(state.inbound, state.upstream, framing, request_tee, initial_body) do
-          {:ok, request_tee_after, leftover} ->
+        # Allocate a per-request InspectionBuffer when the path-selector
+        # decision says `inspection_buffer: :allocate` (a body matcher is
+        # active for this tenant). Returns `nil` otherwise. The buffer is
+        # threaded through `stream_body` and finalized after the body is
+        # fully consumed; telemetry fires there. T044.
+        inspection_buffer = maybe_allocate_inspection_buffer(parsed, state)
+
+        case stream_body(
+               state.inbound,
+               state.upstream,
+               framing,
+               request_tee,
+               initial_body,
+               inspection_buffer
+             ) do
+          {:ok, request_tee_after, leftover, inspection_buffer_after} ->
             state = %{state | pipeline_buffer: leftover}
             t_after_body = System.monotonic_time(:microsecond)
+
+            # Fire `:buffered` (or `:skipped`) telemetry. Phase A: the
+            # decoded view is discarded immediately; matcher re-evaluation
+            # against the buffered body is Phase B.
+            _ = finalize_inspection_buffer(inspection_buffer_after)
 
             case relay_response(state.upstream, state.inbound, parsed, state, response_tee) do
               {:ok, response} ->
@@ -514,19 +535,80 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
           {:error, reason} ->
             BodyTee.discard(request_tee)
             BodyTee.discard(response_tee)
+            _ = release_inspection_buffer(inspection_buffer)
             {:error, {:stream_body, reason}}
         end
     end
   end
 
-  defp stream_body(inbound, upstream, framing, request_tee, initial_data) do
-    opts = [initial_data: initial_data]
+  defp stream_body(inbound, upstream, framing, request_tee, initial_data, inspection_buffer) do
+    opts = [initial_data: initial_data, inspection_buffer: inspection_buffer]
 
     case Http1BodyTee.stream(inbound, upstream, framing, {:body_tee, request_tee}, opts) do
-      {:ok, {:body_tee, tee_after}, leftover} -> {:ok, tee_after, leftover}
+      {:ok, {:body_tee, tee_after}, leftover, ib_after} ->
+        {:ok, tee_after, leftover, ib_after}
+
       # `:no_body` framing returns `nil` — pass the (untouched) tee back.
-      {:ok, nil, leftover} -> {:ok, request_tee, leftover}
-      {:error, _} = err -> err
+      {:ok, nil, leftover, ib_after} ->
+        {:ok, request_tee, leftover, ib_after}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  # Allocate an InspectionBuffer for this request iff the streaming
+  # decision says to. Reads `Content-Encoding` from the parsed raw headers
+  # and hands it to `Forwarder.maybe_allocate_buffer/3`. Returns `nil` when
+  # no decision is in scope (e.g. caller bypassed Forwarder) or when the
+  # decision is `inspection_buffer: :skip`.
+  defp maybe_allocate_inspection_buffer(parsed, state) do
+    decision =
+      case Keyword.get(state.opts, :streaming_decision) do
+        %{} = d -> d
+        _ -> %{inspection_buffer: :skip}
+      end
+
+    encoding = request_content_encoding(parsed)
+    StreamingForwarder.maybe_allocate_buffer(decision, encoding, tenant_id: state.tenant_id)
+  end
+
+  defp finalize_inspection_buffer(nil), do: :ok
+
+  defp finalize_inspection_buffer(buf) do
+    # Phase A: the decoded view is fired through telemetry but not consumed
+    # by the matcher engine yet (Phase B). Ignore the return.
+    _ = InspectionBuffer.complete(buf)
+    :ok
+  end
+
+  defp release_inspection_buffer(nil), do: :ok
+  defp release_inspection_buffer(buf), do: InspectionBuffer.release(buf)
+
+  defp request_content_encoding(parsed) do
+    headers = parse_raw_request_headers(parsed.raw_headers)
+
+    value =
+      Enum.find_value(headers, fn {k, v} ->
+        if String.downcase(k) == "content-encoding", do: v
+      end)
+
+    parse_content_encoding(value)
+  end
+
+  defp parse_content_encoding(nil), do: :identity
+  defp parse_content_encoding(""), do: :identity
+
+  defp parse_content_encoding(value) when is_binary(value) do
+    case value |> String.trim() |> String.downcase() do
+      "" -> :identity
+      "identity" -> :identity
+      "gzip" -> :gzip
+      "x-gzip" -> :gzip
+      "deflate" -> :deflate
+      "br" -> :br
+      "zstd" -> :zstd
+      _ -> :unsupported
     end
   end
 

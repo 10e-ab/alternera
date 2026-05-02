@@ -114,22 +114,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   ## Dispatch ---------------------------------------------------------------
 
-  defp dispatch_h1(inbound_socket, ctx, _decision, opts) do
+  defp dispatch_h1(inbound_socket, ctx, decision, opts) do
     # The existing byte-faithful H1 forward path is the streaming H1 path
     # for feature 023 — it parses headers, tees body bytes, opens an
     # upstream connection (or checks one out of the pool when wired by
     # T045), and forwards verbatim. The label "byte_faithful" survives
     # the rename in T060.
+    #
+    # `streaming_decision` is threaded through so BFF can allocate an
+    # `InspectionBuffer` per-request when the path-selector says
+    # `inspection_buffer: :allocate`. T044.
     ByteFaithfulForward.handle_connection(
       inbound_socket,
       Map.get(ctx, :client_ip, "0.0.0.0"),
       Map.get(ctx, :tenant_id),
       Map.get(ctx, :auth_info),
-      Keyword.merge([forwarding_mode: :streaming], opts)
+      Keyword.merge([forwarding_mode: :streaming, streaming_decision: decision], opts)
     )
   end
 
-  defp dispatch_h2(inbound_socket, ctx, _decision, opts) do
+  defp dispatch_h2(inbound_socket, ctx, decision, opts) do
     upstream_socket = Map.get(ctx, :upstream_socket)
 
     if upstream_socket == nil do
@@ -147,7 +151,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
         [
           tenant_id: Map.get(ctx, :tenant_id),
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
-          forwarding_mode: :streaming
+          forwarding_mode: :streaming,
+          streaming_decision: decision
         ],
         opts
       )

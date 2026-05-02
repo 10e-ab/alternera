@@ -100,6 +100,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
       # compatibility with feature 022 callers; the streaming forwarder
       # passes `:streaming` here to satisfy FR-034 on the unified path.
       forwarding_mode_default: :byte_faithful,
+      # T044: PathSelector decision for this connection. Carries
+      # `inspection_buffer: :allocate | :skip` and `inspection_cap_bytes`,
+      # used by `init_request_body_tee/3` to allocate per-stream
+      # `InspectionBuffer`s. `nil` when caller bypassed Forwarder.
+      streaming_decision: nil,
       bytes_in: 0,
       bytes_out: 0,
       streams_total: 0,
@@ -124,6 +129,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
     @moduledoc false
     defstruct request_headers: [],
               request_body_tee: nil,
+              # T044: per-stream InspectionBuffer holding the **decoded** body
+              # view for body-matcher rules/mocks. Allocated in
+              # `init_request_body_tee/3` when the streaming decision says
+              # `inspection_buffer: :allocate` and the request actually has a
+              # body. Fed alongside `request_body_tee` from inbound DATA
+              # frames; finalized when the inbound DATA arrives with
+              # `end_stream: true`. `nil` when no buffer is needed for this
+              # stream.
+              request_inspection_buffer: nil,
               response_status: nil,
               response_headers: [],
               response_body_tee: nil,
@@ -258,7 +272,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
       recording_context: Keyword.get(opts, :recording_context, %{}),
       client_ip: Keyword.get(opts, :client_ip),
       start_mono: System.monotonic_time(:microsecond),
-      forwarding_mode_default: Keyword.get(opts, :forwarding_mode, :byte_faithful)
+      forwarding_mode_default: Keyword.get(opts, :forwarding_mode, :byte_faithful),
+      streaming_decision: Keyword.get(opts, :streaming_decision)
     }
   end
 
@@ -493,7 +508,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
         # at 64 KB on large uploads (RFC default initial window).
         replenish_recv_window(state, :inbound, stream_id, byte_size(payload))
 
-        accumulate_request_data(state, stream_id, payload)
+        state = accumulate_request_data(state, stream_id, payload)
+
+        # T044: finalize the inspection buffer on end-of-request. Phase A:
+        # decoded view is fired through telemetry and discarded; matcher
+        # re-evaluation is Phase B.
+        if end_stream do
+          finalize_request_inspection_buffer(state, stream_id)
+        else
+          state
+        end
 
       :error ->
         Logger.warning("[ByteFaithfulH2Forward] DATA on unknown stream #{stream_id}")
@@ -677,7 +701,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
         # overflow spills to disk or truncates. This must happen BEFORE any
         # DATA frame for this stream arrives — RFC 7540 §6.2 forbids
         # interleaving so HEADERS finish first.
-        state = init_request_body_tee(state, stream_id, headers)
+        #
+        # `end_stream` controls whether we allocate an `InspectionBuffer`:
+        # `end_stream: true` on HEADERS means there's no body, so allocating
+        # would just produce a noisy `:skipped` telemetry on release.
+        state = init_request_body_tee(state, stream_id, end_stream, headers)
 
         # FR-H-013: rule/mock check per stream. On :mock or :transformed,
         # send GOAWAY and switch to :draining; the trigger stream gets the
@@ -836,16 +864,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
   # the request headers + tenant settings, allocates a record_id (used as
   # the file basename if we spill), and stashes URL + record_id on the
   # StreamRec so do_emit_recording reuses them.
-  # TODO(T044 — InspectionBuffer integration): in addition to the BodyTee
-  # below (which is the byte-faithful spill-to-disk path), tee the same
-  # DATA chunks into a per-stream inspection buffer. The recorder/rule
-  # engine reads from the inspection buffer without blocking forward
-  # progress on the upstream socket. Wire-up:
-  # ReactiveProxy.Proxy.Streaming.InspectionBuffer.put(buffer, stream_id, :request, chunk).
-  # The same TODO applies symmetrically to init_response_body_tee/3 and to
-  # the DATA-frame handlers (handle_inbound_frame/{:data,...} and
-  # handle_upstream_frame/{:data,...}).
-  defp init_request_body_tee(state, stream_id, headers) do
+  #
+  # T044: also allocates a per-stream `InspectionBuffer` when the streaming
+  # decision says `inspection_buffer: :allocate` AND the request actually
+  # has a body (`end_stream: false` on HEADERS). The buffer is fed alongside
+  # the BodyTee from inbound DATA frames in `accumulate_request_data/3` and
+  # finalized when the inbound DATA arrives with `end_stream: true`.
+  defp init_request_body_tee(state, stream_id, end_stream, headers) do
     {pseudo, regular} =
       Enum.split_with(headers, fn {k, _} -> String.starts_with?(k, ":") end)
 
@@ -872,9 +897,51 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
         content_type: content_type
       )
 
+    inspection_buffer = maybe_allocate_request_inspection_buffer(state, end_stream, regular)
+
     update_stream_rec(state, stream_id, fn rec ->
-      %{rec | request_body_tee: tee, record_id: record_id, request_url: url}
+      %{
+        rec
+        | request_body_tee: tee,
+          record_id: record_id,
+          request_url: url,
+          request_inspection_buffer: inspection_buffer
+      }
     end)
+  end
+
+  defp maybe_allocate_request_inspection_buffer(_state, true, _regular), do: nil
+
+  defp maybe_allocate_request_inspection_buffer(state, false, regular) do
+    decision =
+      case state.streaming_decision do
+        %{} = d -> d
+        _ -> %{inspection_buffer: :skip}
+      end
+
+    encoding = parse_content_encoding(header_value(regular, "content-encoding"))
+
+    ReactiveProxy.Proxy.Streaming.Forwarder.maybe_allocate_buffer(
+      decision,
+      encoding,
+      tenant_id: state.tenant_id
+    )
+  end
+
+  defp parse_content_encoding(nil), do: :identity
+  defp parse_content_encoding(""), do: :identity
+
+  defp parse_content_encoding(value) when is_binary(value) do
+    case value |> String.trim() |> String.downcase() do
+      "" -> :identity
+      "identity" -> :identity
+      "gzip" -> :gzip
+      "x-gzip" -> :gzip
+      "deflate" -> :deflate
+      "br" -> :br
+      "zstd" -> :zstd
+      _ -> :unsupported
+    end
   end
 
   # Initialize the response body tee for `inbound_id`. Reuses the URL +
@@ -922,6 +989,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
     Enum.each(streams, fn {_id, rec} ->
       if rec.request_body_tee, do: BodyTee.discard(rec.request_body_tee)
       if rec.response_body_tee, do: BodyTee.discard(rec.response_body_tee)
+      # T044: release any unfinalized inspection buffer so the
+      # `:body_inspection, :skipped` telemetry fires once. Streams that
+      # reached end_stream have already completed and cleared the field.
+      if rec.request_inspection_buffer,
+        do: ReactiveProxy.Proxy.Streaming.InspectionBuffer.release(rec.request_inspection_buffer)
     end)
 
     :ok
@@ -994,6 +1066,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
     emit_recording(state, inbound_id)
     emit_stream_stop(state, inbound_id)
     state = release_stream_budget(state, inbound_id)
+    # T044: release any inspection buffer that didn't reach end_stream
+    # (e.g. upstream replied + RST'd before client finished sending body).
+    # Fires `:body_inspection, :skipped` if it was still buffering.
+    case Map.fetch(state.streams, inbound_id) do
+      {:ok, %StreamRec{request_inspection_buffer: buf}} when not is_nil(buf) ->
+        _ = ReactiveProxy.Proxy.Streaming.InspectionBuffer.release(buf)
+
+      _ ->
+        :ok
+    end
+
     # Drop the stream entry to bound memory; pruning the map is the same idea.
     new_streams = Map.delete(state.streams, inbound_id)
     %{state | streams: new_streams, stream_map: H2StreamMap.prune_closed(state.stream_map)}
@@ -1284,8 +1367,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
   defp accumulate_request_data(state, stream_id, payload) do
     update_stream_rec(state, stream_id, fn rec ->
       tee = rec.request_body_tee || BodyTee.init(on_overflow: :discard)
-      %{rec | request_body_tee: BodyTee.capture(tee, payload)}
+
+      # T044: feed the **decoded** DATA payload (H2 DATA frames carry no
+      # transport-level framing — `payload` is already body-bytes) into the
+      # InspectionBuffer alongside the byte-faithful tee.
+      ib_after = feed_request_inspection_buffer(rec.request_inspection_buffer, payload)
+
+      %{
+        rec
+        | request_body_tee: BodyTee.capture(tee, payload),
+          request_inspection_buffer: ib_after
+      }
     end)
+  end
+
+  defp feed_request_inspection_buffer(nil, _payload), do: nil
+  defp feed_request_inspection_buffer(buf, <<>>), do: buf
+
+  defp feed_request_inspection_buffer(buf, payload) when is_binary(payload) do
+    case ReactiveProxy.Proxy.Streaming.InspectionBuffer.feed(buf, payload) do
+      {:ok, next} -> next
+      {:over_cap, next} -> next
+      {:over_time, next} -> next
+      {:encoding_unsupported, next} -> next
+    end
+  end
+
+  # Called once when the inbound DATA frame's `end_stream` is set. Fires
+  # `:buffered` (or `:skipped`) telemetry exactly once per stream. The
+  # decoded view is dropped — matcher re-evaluation against the buffered
+  # body is Phase B (T044 follow-up).
+  defp finalize_request_inspection_buffer(state, stream_id) do
+    case Map.fetch(state.streams, stream_id) do
+      {:ok, %StreamRec{request_inspection_buffer: nil}} ->
+        state
+
+      {:ok, %StreamRec{request_inspection_buffer: buf} = rec} ->
+        _ = ReactiveProxy.Proxy.Streaming.InspectionBuffer.complete(buf)
+        new_rec = %{rec | request_inspection_buffer: nil}
+        %{state | streams: Map.put(state.streams, stream_id, new_rec)}
+
+      :error ->
+        state
+    end
   end
 
   defp accumulate_response_data(state, stream_id, payload) do

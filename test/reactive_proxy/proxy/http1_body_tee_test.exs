@@ -206,4 +206,78 @@ defmodule ReactiveProxy.Proxy.Http1BodyTeeTest do
       assert {:error, _} = Http1BodyTee.stream(from, to, {:length, 10}, :discard, [])
     end
   end
+
+  describe "stream/5 — inspection buffer" do
+    alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
+
+    test "length-framed body feeds every byte into the inspection buffer" do
+      from = socket()
+      to = socket()
+      MockSocket.push_recv(elem(from, 1), "hello world")
+
+      buf = InspectionBuffer.allocate(1024, :identity, [])
+
+      assert {:ok, _captured, _leftover, buf_after} =
+               Http1BodyTee.stream(from, to, {:length, 11}, :discard, inspection_buffer: buf)
+
+      assert {:ok, "hello world"} = InspectionBuffer.complete(buf_after)
+    end
+
+    test "chunked body feeds only chunk-body bytes (not framing) into inspection buffer" do
+      from = socket()
+      to = socket()
+      # 5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n  → decoded body is "hello world"
+      MockSocket.push_recv(elem(from, 1), "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+
+      buf = InspectionBuffer.allocate(1024, :identity, [])
+
+      assert {:ok, _captured, _leftover, buf_after} =
+               Http1BodyTee.stream(from, to, :chunked, :discard, inspection_buffer: buf)
+
+      assert {:ok, "hello world"} = InspectionBuffer.complete(buf_after)
+    end
+
+    test "no_body returns 4-tuple when inspection_buffer opt provided" do
+      from = socket()
+      to = socket()
+      buf = InspectionBuffer.allocate(1024, :identity, [])
+
+      assert {:ok, nil, <<>>, ^buf} =
+               Http1BodyTee.stream(from, to, :no_body, :discard, inspection_buffer: buf)
+    end
+
+    test "passing inspection_buffer: nil returns 4-tuple with nil buffer" do
+      from = socket()
+      to = socket()
+      MockSocket.push_recv(elem(from, 1), "abc")
+
+      assert {:ok, _captured, _leftover, nil} =
+               Http1BodyTee.stream(from, to, {:length, 3}, :discard, inspection_buffer: nil)
+    end
+
+    test "absent inspection_buffer opt preserves the legacy 3-tuple return" do
+      from = socket()
+      to = socket()
+      MockSocket.push_recv(elem(from, 1), "abc")
+
+      assert {:ok, _captured, _leftover} =
+               Http1BodyTee.stream(from, to, {:length, 3}, :discard, [])
+    end
+
+    test "over-cap inspection buffer transitions to :over_cap and skip telemetry" do
+      from = socket()
+      to = socket()
+      MockSocket.push_recv(elem(from, 1), String.duplicate("x", 100))
+
+      # Cap is 10 — feeding 100 bytes flips to :over_cap.
+      buf = InspectionBuffer.allocate(10, :identity, [])
+
+      assert {:ok, _captured, _leftover, buf_after} =
+               Http1BodyTee.stream(from, to, {:length, 100}, :discard, inspection_buffer: buf)
+
+      assert {:skip, :over_cap} = InspectionBuffer.complete(buf_after)
+      # Forward path is unaffected — all 100 bytes hit upstream.
+      assert byte_size(MockSocket.sent(elem(to, 1))) == 100
+    end
+  end
 end

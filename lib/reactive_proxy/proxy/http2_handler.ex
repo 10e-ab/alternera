@@ -487,13 +487,29 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
       :ok = send_h2_preface_and_settings(upstream_sock)
 
+      # T044: surface the PathSelector streaming decision so H2Codec can
+      # allocate per-stream `InspectionBuffer`s for tenants with
+      # body-matcher rules/mocks. `:legacy` shouldn't reach here (the
+      # caller already routed legacy decisions away from the byte-faithful
+      # path) but we tolerate it by leaving `streaming_decision: nil`.
+      streaming_decision =
+        case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(
+               legacy_protocol_for_entry_point(entry_point),
+               tenant_id,
+               []
+             ) do
+          {:streaming, decision} -> decision
+          :legacy -> nil
+        end
+
       forwarder_opts = [
         tenant_id: tenant_id,
         entry_point: entry_point,
         inbound_connection_id: Uniq.UUID.uuid7(),
         recording_context: %{},
         client_ip: client_ip,
-        forwarding_mode: :streaming
+        forwarding_mode: :streaming,
+        streaming_decision: streaming_decision
       ]
 
       # Run the forwarder in this process (the accept_worker / connection
@@ -607,6 +623,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       _ -> nil
     end
   end
+
+  # Map H2Codec's entry_point atom to the PathSelector legacy-protocol
+  # vocabulary so we can call `PathSelector.select_streaming/3` without
+  # restructuring the upstream call chain. T044.
+  defp legacy_protocol_for_entry_point(:alpn_h2), do: :tls_alpn_h2
+  defp legacy_protocol_for_entry_point(:h2_alpn), do: :tls_alpn_h2
+  defp legacy_protocol_for_entry_point(:h2c_prior_knowledge), do: :http2_prior_knowledge
+  defp legacy_protocol_for_entry_point(:h2c_upgrade), do: :http1_h2c_upgrade
+  defp legacy_protocol_for_entry_point(_), do: :http2_prior_knowledge
 
   defp resolve_authority(authority, scheme, entry_point) do
     default_port =
