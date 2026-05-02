@@ -925,9 +925,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  Renders a forwarding-mode badge for the byte-faithful path
-  (spec 021-implement-a-byte). Mode is one of `:byte_faithful`,
-  `:parse_reserialize`, or `:mock` (or their string equivalents).
+  Renders a forwarding-mode badge. Mode is one of `:streaming`
+  (feature 023 unified streaming path; was `:byte_faithful` pre-023),
+  `:parse_reserialize` (legacy), or `:mock` (or their string equivalents).
   """
   attr :mode, :any, required: true
 
@@ -943,9 +943,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     """
   end
 
+  defp forwarding_mode_color(mode) when mode in [:streaming, "streaming"], do: "green"
   defp forwarding_mode_color(mode) when mode in [:byte_faithful, "byte_faithful"], do: "green"
   defp forwarding_mode_color(mode) when mode in [:mock, "mock"], do: "purple"
   defp forwarding_mode_color(_), do: "gray"
+
+  defp forwarding_mode_label(mode) when mode in [:streaming, "streaming"], do: "streaming"
 
   defp forwarding_mode_label(mode) when mode in [:byte_faithful, "byte_faithful"],
     do: "byte-faithful"
