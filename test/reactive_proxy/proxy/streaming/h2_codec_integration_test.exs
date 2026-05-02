@@ -29,6 +29,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H2CodecIntegrationTest do
     {client, server}
   end
 
+  defp schedule_close(socks, delay_ms) do
+    parent = self()
+
+    spawn(fn ->
+      # Hand sockets to this helper so it can close them.
+      receive do
+        :handover -> :ok
+      end
+
+      Process.sleep(delay_ms)
+      Enum.each(socks, fn s -> :gen_tcp.close(s) end)
+      send(parent, :sockets_closed)
+    end)
+    |> tap(fn pid ->
+      Enum.each(socks, fn s ->
+        case :gen_tcp.controlling_process(s, pid) do
+          :ok -> :ok
+          # already-closed/inval — fine, nothing to close
+          {:error, _} -> :ok
+        end
+      end)
+
+      send(pid, :handover)
+    end)
+
+    :ok
+  end
+
+  # Like `loopback_pair/0`, but transfers controlling-process ownership of
+  # the accepted socket to the calling (test) process before the
+  # accept-task exits — otherwise Erlang auto-closes the socket when the
+  # task terminates and `handle_connection/3` has nothing to talk to.
+  defp owned_loopback_pair do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    server =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "loopback accept timeout"
+      end
+
+    {client, server}
+  end
+
   defp default_opts(extra \\ []) do
     Keyword.merge(
       [
@@ -194,6 +252,151 @@ defmodule ReactiveProxy.Proxy.Streaming.H2CodecIntegrationTest do
       flunk(
         "contract scenario — exercised by system_test/byte_faithful_h2_goaway_test.exs (T026)"
       )
+    end
+  end
+
+  describe "Phase B (T044 follow-up) — body pre-buffer + deferred HEADERS" do
+    # When the streaming decision says `inspection_buffer: :allocate` AND
+    # the request is length-framed within the cap, HEADERS forwarding to
+    # upstream is deferred until the full body has been received and
+    # TestExecutor has been consulted. With `tenant_id: nil` the executor
+    # short-circuits to `:no_mock`, exercising the flush path: the
+    # `:body_inspection, :buffered` event fires exactly once when
+    # `complete_phase_b_inspection/3` finalizes the under-cap buffer.
+    test "fires :buffered telemetry once per under-cap body" do
+      {inbound_client, inbound_server} = owned_loopback_pair()
+      {upstream_client, upstream_server} = owned_loopback_pair()
+
+      attach_telemetry([
+        [:reactive_proxy, :streaming, :body_inspection, :buffered],
+        [:reactive_proxy, :streaming, :body_inspection, :skipped],
+        [:reactive_proxy, :byte_faithful, :h2, :connection, :start],
+        [:reactive_proxy, :byte_faithful, :h2, :connection, :stop],
+        [:reactive_proxy, :streaming, :h2, :stream, :start]
+      ])
+
+      body = "{\"k\":\"v\"}"
+
+      headers = [
+        {:store, ":method", "POST"},
+        {:store, ":scheme", "http"},
+        {:store, ":authority", "example.invalid:80"},
+        {:store, ":path", "/phase-b"},
+        {:store, "content-type", "application/json"},
+        {:store, "content-length", to_string(byte_size(body))}
+      ]
+
+      {hbf, _enc} = HPAX.encode(headers, HPAX.new(4096))
+      hbf_bin = IO.iodata_to_binary(hbf)
+
+      empty_settings = <<0::24, 0x4::8, 0::8, 0::1, 0::31>>
+      headers_frame = <<byte_size(hbf_bin)::24, 0x1::8, 0x4::8, 0::1, 1::31, hbf_bin::binary>>
+      data_frame = <<byte_size(body)::24, 0x0::8, 0x1::8, 0::1, 1::31, body::binary>>
+
+      # `H2Codec.handle_connection/3` expects the inbound preface to have
+      # already been consumed by the dispatcher (see HttpProxyServer
+      # validate_http2_preface). Send only frames here — no preface — so
+      # the FrameRouter sees a valid frame stream from byte 0.
+      :gen_tcp.send(inbound_client, empty_settings <> headers_frame <> data_frame)
+      :gen_tcp.send(upstream_server, empty_settings)
+
+      schedule_close([inbound_client, upstream_server], 200)
+      Application.put_env(:reactive_proxy, :byte_faithful_h2_idle_timeout_ms, 1_500)
+
+      on_exit(fn ->
+        Application.delete_env(:reactive_proxy, :byte_faithful_h2_idle_timeout_ms)
+      end)
+
+      _result =
+        H2Codec.handle_connection(
+          inbound_server,
+          upstream_client,
+          default_opts(
+            tenant_id: nil,
+            streaming_decision: %{
+              codec: :h2,
+              transport: :tcp,
+              inspection_buffer: :allocate,
+              inspection_cap_bytes: 1_048_576
+            }
+          )
+        )
+
+      assert_receive {:telemetry_event,
+                      [:reactive_proxy, :byte_faithful, :h2, :connection, :start], _, _},
+                     1_000
+
+      assert_receive {:telemetry_event, [:reactive_proxy, :streaming, :h2, :stream, :start], _,
+                      _},
+                     1_000
+
+      assert_receive {:telemetry_event,
+                      [:reactive_proxy, :streaming, :body_inspection, :buffered],
+                      %{decoded_size: 9, wire_size: 9}, %{encoding: :identity}},
+                     1_000
+
+      refute_receive {:telemetry_event,
+                      [:reactive_proxy, :streaming, :body_inspection, :buffered], _, _},
+                     100
+    end
+
+    test "no Phase B for end_stream-on-HEADERS (no body); no :buffered event" do
+      {inbound_client, inbound_server} = owned_loopback_pair()
+      {upstream_client, upstream_server} = owned_loopback_pair()
+
+      attach_telemetry([
+        [:reactive_proxy, :streaming, :body_inspection, :buffered],
+        [:reactive_proxy, :streaming, :body_inspection, :skipped]
+      ])
+
+      headers = [
+        {:store, ":method", "GET"},
+        {:store, ":scheme", "http"},
+        {:store, ":authority", "example.invalid:80"},
+        {:store, ":path", "/no-body"}
+      ]
+
+      {hbf, _enc} = HPAX.encode(headers, HPAX.new(4096))
+      hbf_bin = IO.iodata_to_binary(hbf)
+
+      empty_settings = <<0::24, 0x4::8, 0::8, 0::1, 0::31>>
+
+      # END_STREAM=0x1 + END_HEADERS=0x4 set on the HEADERS frame.
+      headers_frame = <<byte_size(hbf_bin)::24, 0x1::8, 0x5::8, 0::1, 1::31, hbf_bin::binary>>
+
+      :gen_tcp.send(inbound_client, empty_settings <> headers_frame)
+      :gen_tcp.send(upstream_server, empty_settings)
+
+      schedule_close([inbound_client, upstream_server], 200)
+      Application.put_env(:reactive_proxy, :byte_faithful_h2_idle_timeout_ms, 1_500)
+
+      on_exit(fn ->
+        Application.delete_env(:reactive_proxy, :byte_faithful_h2_idle_timeout_ms)
+      end)
+
+      _result =
+        H2Codec.handle_connection(
+          inbound_server,
+          upstream_client,
+          default_opts(
+            tenant_id: nil,
+            streaming_decision: %{
+              codec: :h2,
+              transport: :tcp,
+              inspection_buffer: :allocate,
+              inspection_cap_bytes: 1_048_576
+            }
+          )
+        )
+
+      # No body → no inspection buffer was allocated → no telemetry.
+      refute_receive {:telemetry_event,
+                      [:reactive_proxy, :streaming, :body_inspection, :buffered], _, _},
+                     200
+
+      refute_receive {:telemetry_event, [:reactive_proxy, :streaming, :body_inspection, :skipped],
+                      _, _},
+                     200
     end
   end
 

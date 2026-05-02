@@ -150,7 +150,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
               # ensure_stream/2 successfully claims a slot for this stream id;
               # `false` on legacy/refused streams. Release happens in
               # mark_completed/2 (and in the connection-teardown sweep).
-              claimed?: false
+              claimed?: false,
+              # Phase B (T044 follow-up): per-stream gating used to defer
+              # HEADERS forwarding to upstream until the full request body
+              # has been received and run through TestExecutor. Set in
+              # `finalize_inbound_headers/4` when the streaming decision is
+              # `:allocate` and the request is length-framed within the
+              # inspection cap; cleared in `flush_phase_b/2` when the body
+              # has been forwarded, or when a mock short-circuits the path.
+              phase_b_eligible?: false,
+              # Decoded request headers held back from upstream while
+              # Phase B accumulates the body (only set when eligible).
+              phase_b_request_headers: nil,
+              # Wire-byte accumulator for DATA payloads that have been
+              # buffered locally but not yet forwarded to upstream.
+              # iodata; flushed via `forward_data` on the no-mock path.
+              phase_b_buffered_data: []
   end
 
   @spec handle_connection(
@@ -494,29 +509,51 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
   defp handle_inbound_frame({:data, stream_id, end_stream, payload}, state) do
     case H2StreamMap.to_upstream(state.stream_map, stream_id) do
       {:ok, upstream_id} ->
-        forward_data(
-          state,
-          :upstream,
-          upstream_id,
-          end_stream,
-          payload,
-          state.upstream_peer_max_frame_size
-        )
+        if phase_b_stream?(state, stream_id) do
+          # Phase B: HEADERS were withheld from upstream. Buffer DATA
+          # locally; on end_stream run TestExecutor → mock or flush.
+          # `accumulate_request_data` continues to feed the inspection
+          # buffer + body tee just like the non-Phase-B path; the only
+          # difference is that we don't `forward_data` to upstream.
+          replenish_recv_window(state, :inbound, stream_id, byte_size(payload))
 
-        # Eagerly refill our recv window with the inbound peer for both the
-        # connection and this stream. Without this the inbound side stalls
-        # at 64 KB on large uploads (RFC default initial window).
-        replenish_recv_window(state, :inbound, stream_id, byte_size(payload))
+          state =
+            update_stream_rec(state, stream_id, fn rec ->
+              %{rec | phase_b_buffered_data: [rec.phase_b_buffered_data, payload]}
+            end)
 
-        state = accumulate_request_data(state, stream_id, payload)
+          state = accumulate_request_data(state, stream_id, payload)
 
-        # T044: finalize the inspection buffer on end-of-request. Phase A:
-        # decoded view is fired through telemetry and discarded; matcher
-        # re-evaluation is Phase B.
-        if end_stream do
-          finalize_request_inspection_buffer(state, stream_id)
+          if end_stream do
+            dispatch_phase_b_end_stream(state, stream_id)
+          else
+            state
+          end
         else
-          state
+          forward_data(
+            state,
+            :upstream,
+            upstream_id,
+            end_stream,
+            payload,
+            state.upstream_peer_max_frame_size
+          )
+
+          # Eagerly refill our recv window with the inbound peer for both the
+          # connection and this stream. Without this the inbound side stalls
+          # at 64 KB on large uploads (RFC default initial window).
+          replenish_recv_window(state, :inbound, stream_id, byte_size(payload))
+
+          state = accumulate_request_data(state, stream_id, payload)
+
+          # T044: finalize the inspection buffer on end-of-request. Phase A:
+          # decoded view is fired through telemetry and discarded; Phase B
+          # handles re-evaluation on eligible streams via the branch above.
+          if end_stream do
+            finalize_request_inspection_buffer(state, stream_id)
+          else
+            state
+          end
         end
 
       :error ->
@@ -712,7 +749,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
         # mock response (or RST_STREAM if a transform we can't apply).
         case check_rules_for_stream(state, headers) do
           :unchanged ->
-            forward_headers_to_upstream(state, upstream_id, end_stream, headers)
+            dispatch_after_inbound_headers(state, stream_id, upstream_id, end_stream, headers)
 
           {:mock, mock} ->
             trigger_fallback_with_mock(state, stream_id, mock)
@@ -785,6 +822,250 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
 
     state
   end
+
+  ## ── Phase B dispatch (T044 follow-up) ─────────────────────────────────
+
+  # Per-stream entry point taken after the rule engine returns `:unchanged`.
+  # Three outcomes:
+  #
+  #   * Phase B eligible (body matcher could fire AND request is length-framed
+  #     within `body_inspect_max_bytes`): defer HEADERS forwarding; the DATA
+  #     handler will accumulate and run TestExecutor on end_stream.
+  #
+  #   * end_stream:true on HEADERS (no body): run TestExecutor with empty body
+  #     immediately. On match: serve the mock and short-circuit. Otherwise:
+  #     forward HEADERS as today.
+  #
+  #   * Has a body but ineligible (chunked, over-cap, no content-length): run
+  #     TestExecutor with empty body — body matchers won't fire but URL/header
+  #     matchers still can short-circuit a mock before HEADERS leave for
+  #     upstream. Otherwise: forward HEADERS as today.
+  defp dispatch_after_inbound_headers(state, stream_id, upstream_id, end_stream, headers) do
+    cond do
+      not end_stream and phase_b_eligible?(state, stream_id, headers) ->
+        defer_for_phase_b(state, stream_id, headers)
+
+      true ->
+        case run_test_executor(state, headers, <<>>) do
+          {:mock, mock_response} ->
+            test_response =
+              ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+            trigger_fallback_with_mock(state, stream_id, response_to_mock_payload(test_response))
+
+          _ ->
+            forward_headers_to_upstream(state, upstream_id, end_stream, headers)
+        end
+    end
+  end
+
+  # Phase B eligibility (v1, length-framed only):
+  #
+  #   * Streaming decision says `inspection_buffer: :allocate` (i.e. the
+  #     tenant has at least one body-matcher rule or test, set by
+  #     `TenantFlags.refresh_for_tenant/1`).
+  #   * The request carries a `content-length` header.
+  #   * The advertised length is within `inspection_cap_bytes` (default
+  #     1 MiB).
+  #
+  # All other shapes — chunked-equivalent (no content-length), oversized
+  # bodies — fall through to the current immediate-forward behavior. Body
+  # matchers won't fire for those in v1, mirroring the H1 Phase B limits.
+  defp phase_b_stream?(state, stream_id) do
+    case Map.fetch(state.streams, stream_id) do
+      {:ok, %StreamRec{phase_b_eligible?: true}} -> true
+      _ -> false
+    end
+  end
+
+  defp phase_b_eligible?(state, stream_id, headers) do
+    decision =
+      case state.streaming_decision do
+        %{} = d -> d
+        _ -> %{}
+      end
+
+    if Map.get(decision, :inspection_buffer) != :allocate do
+      false
+    else
+      cap = Map.get(decision, :inspection_cap_bytes) || 1_048_576
+      regular = Enum.reject(headers, fn {k, _} -> String.starts_with?(k, ":") end)
+
+      case content_length_header(regular) do
+        {:ok, n} when n >= 0 and n <= cap ->
+          # Re-check: the inspection buffer must actually have been allocated
+          # for this stream (i.e. body present + decision said allocate).
+          # `init_request_body_tee/4` already gated on end_stream:false, so
+          # this is just a defensive sanity check.
+          case Map.fetch(state.streams, stream_id) do
+            {:ok, %StreamRec{request_inspection_buffer: ib}} when not is_nil(ib) -> true
+            _ -> false
+          end
+
+        _ ->
+          false
+      end
+    end
+  end
+
+  defp content_length_header(regular) do
+    case header_value(regular, "content-length") do
+      nil ->
+        :no_content_length
+
+      v when is_binary(v) ->
+        case Integer.parse(String.trim(v)) do
+          {n, ""} -> {:ok, n}
+          _ -> :invalid
+        end
+    end
+  end
+
+  # Mark the stream eligible and stash headers; HEADERS frame is NOT sent
+  # to upstream. `accumulate_request_data/3` will continue to feed the
+  # inspection buffer + body tee from inbound DATA frames as today; the
+  # DATA handler in `handle_inbound_frame/2` skips `forward_data` and
+  # appends payloads to `phase_b_buffered_data` until end_stream.
+  defp defer_for_phase_b(state, stream_id, headers) do
+    update_stream_rec(state, stream_id, fn rec ->
+      %{
+        rec
+        | phase_b_eligible?: true,
+          phase_b_request_headers: headers,
+          phase_b_buffered_data: []
+      }
+    end)
+  end
+
+  # Called from the DATA handler when end_stream arrives on a Phase B
+  # eligible stream. Completes the inspection buffer to obtain the decoded
+  # view, runs TestExecutor with the body, and either serves a mock (no
+  # upstream contact) or flushes HEADERS + buffered DATA to upstream.
+  defp dispatch_phase_b_end_stream(state, stream_id) do
+    case Map.fetch(state.streams, stream_id) do
+      {:ok, %StreamRec{phase_b_eligible?: true} = rec} ->
+        {body_for_matchers, state} = complete_phase_b_inspection(state, stream_id, rec)
+        headers = rec.phase_b_request_headers || rec.request_headers
+
+        case run_test_executor(state, headers, body_for_matchers) do
+          {:mock, mock_response} ->
+            test_response =
+              ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+            trigger_fallback_with_mock(state, stream_id, response_to_mock_payload(test_response))
+
+          _ ->
+            flush_phase_b(state, stream_id)
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  # `complete/1` returns `{:ok, decoded}` on success or `{:skip, reason}`
+  # in any non-complete terminal state. On `:skip`, body matchers are run
+  # against an empty body — same effect as if the body were absent — but
+  # URL/header matchers can still match. Either way, the buffer is
+  # finalized exactly once and the `:buffered`/`:skipped` telemetry fires.
+  defp complete_phase_b_inspection(state, stream_id, rec) do
+    case rec.request_inspection_buffer do
+      nil ->
+        {<<>>, state}
+
+      buf ->
+        body =
+          case ReactiveProxy.Proxy.Streaming.InspectionBuffer.complete(buf) do
+            {:ok, decoded} -> decoded
+            {:skip, _reason} -> <<>>
+          end
+
+        new_state = update_stream_rec(state, stream_id, &%{&1 | request_inspection_buffer: nil})
+        {body, new_state}
+    end
+  end
+
+  # No mock matched — forward the deferred HEADERS to upstream, then
+  # forward the buffered DATA (with end_stream on the last frame), then
+  # clear Phase B state so subsequent DATA frames (if any — there shouldn't
+  # be any after end_stream) are forwarded directly.
+  defp flush_phase_b(state, stream_id) do
+    case Map.fetch(state.streams, stream_id) do
+      {:ok, %StreamRec{phase_b_eligible?: true} = rec} ->
+        {:ok, upstream_id} = H2StreamMap.to_upstream(state.stream_map, stream_id)
+
+        headers = rec.phase_b_request_headers || rec.request_headers
+        buffered = IO.iodata_to_binary(rec.phase_b_buffered_data)
+        has_body? = byte_size(buffered) > 0
+
+        state = forward_headers_to_upstream(state, upstream_id, not has_body?, headers)
+
+        state =
+          if has_body? do
+            forward_data(
+              state,
+              :upstream,
+              upstream_id,
+              true,
+              buffered,
+              state.upstream_peer_max_frame_size
+            )
+
+            state
+          else
+            state
+          end
+
+        update_stream_rec(state, stream_id, fn r ->
+          %{
+            r
+            | phase_b_eligible?: false,
+              phase_b_request_headers: nil,
+              phase_b_buffered_data: []
+          }
+        end)
+
+      _ ->
+        state
+    end
+  end
+
+  defp run_test_executor(%State{tenant_id: nil}, _headers, _body), do: :no_mock
+
+  defp run_test_executor(state, headers, body) do
+    rule_request =
+      state
+      |> build_rule_request(headers)
+      |> Map.put(:body, body)
+
+    try do
+      case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+        {:ok, mock_response} -> {:mock, mock_response}
+        _ -> :no_mock
+      end
+    rescue
+      e ->
+        Logger.warning(
+          "[ByteFaithfulH2Forward] TestExecutor error: " <>
+            Exception.format(:error, e, __STACKTRACE__)
+        )
+
+        :no_mock
+    end
+  end
+
+  # `TestExecutor.create_response/1` returns a `%Response{}` shape; the
+  # H2 mock serializer (`serve_mock_h2/3`) expects the rule-mock payload
+  # shape (`%{status:, headers:, body:}`). Bridge them.
+  defp response_to_mock_payload(%ReactiveProxy.Proxy.Response{
+         status: status,
+         headers: headers,
+         body: body
+       }) do
+    %{status: status, headers: headers, body: body || <<>>}
+  end
+
+  defp response_to_mock_payload(other), do: other
 
   # Emit a HEADERS frame followed by zero or more CONTINUATION frames,
   # respecting the peer's SETTINGS_MAX_FRAME_SIZE (T041 / FR-H-006).
