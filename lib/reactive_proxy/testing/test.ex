@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Testing.Test do
   """
 
   require Logger
+  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.TestMatcher
 
@@ -144,6 +145,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -187,6 +189,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -231,6 +234,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -489,6 +493,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -536,6 +541,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -612,6 +618,27 @@ defmodule ReactiveProxy.Testing.Test do
   end
 
   defp filter_illegal_headers(_), do: %{}
+
+  # Recompute body_inspection_required / body_mutation_required for the
+  # tenant after a Test resource change, so PathSelector routes the next
+  # request correctly. Without this, adding/removing a body matcher
+  # wouldn't flip the streaming inspection decision until the next
+  # explicit test compile.
+  defp refresh_tenant_flags(nil), do: :ok
+
+  defp refresh_tenant_flags(tenant_id) do
+    case TenantFlags.refresh_for_tenant(tenant_id) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[TenantFlags] refresh failed after test change for #{tenant_id}: #{inspect(reason)}"
+        )
+
+        :ok
+    end
+  end
 
   # Check if response_text_body exceeds threshold and store to file if needed
   # This enables chunked streaming for large mock response bodies

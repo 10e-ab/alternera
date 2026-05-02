@@ -325,12 +325,28 @@ defmodule ReactiveProxy.Settings.TenantFlags do
       # live under a "matchers" or "conditions" key inside it.
       get_nested_list(entity, :conditions, "matchers"),
       get_nested_list(entity, :conditions, "conditions"),
+      # Test.conditions / Test.assertions are also frequently stored as a
+      # map keyed by matcher name (e.g. `%{"request_body_json" => %{...}}`),
+      # where each value is the matcher spec itself. Treat those values as
+      # candidates too.
+      get_map_values(entity, :conditions),
+      get_map_values(entity, :assertions),
       # Test.assertions in the Ash schema is a JSONB map. Inline assertions
       # may live under an "assertions" or "checks" key inside it.
       get_nested_list(entity, :assertions, "assertions"),
       get_nested_list(entity, :assertions, "checks")
     ]
     |> Enum.concat()
+  end
+
+  # Return the values of a map field on `entity`, filtering to maps only.
+  # Used for the Ash JSONB shape where Test.conditions is a map keyed by
+  # matcher name and each value is a matcher spec with its own "type" key.
+  defp get_map_values(entity, key) when is_atom(key) do
+    case fetch_field(entity, key) do
+      %{} = m -> for {_k, v} <- m, is_map(v), do: v
+      _ -> []
+    end
   end
 
   defp body_inspection_type?(%{} = entry) do
