@@ -1,8 +1,10 @@
 name: Sobelow Low-Threshold Audit
 
-# Weekly audit of low-confidence Sobelow findings. The main CI (elixir.yml)
-# enforces medium-and-above via .sobelow-conf to keep PRs green; this workflow
-# surfaces drift in the suppressed low-threshold findings as a non-blocking
+# Weekly audit of low-confidence Sobelow findings. .sobelow-conf sets
+# threshold: medium (so low-confidence findings are filtered out of every
+# scan), and elixir.yml further passes --exit=high on the CLI so PR CI only
+# fails on high findings. This workflow re-runs the scan at low threshold to
+# surface anything the medium filter is hiding, reporting via a non-blocking
 # GitHub issue. See PR #59 for the rationale.
 on:
   schedule:
@@ -46,23 +48,33 @@ jobs:
       run: chown -R ci:ci deps _build 2>/dev/null || true
     - name: Install dependencies
       run: runuser -u ci -- mix deps.get
+    - name: Compile
+      # Sobelow analyses compiled BEAM files. The main CI gets implicit
+      # compilation from `mix test`; this workflow skips tests, so a cold
+      # cache or partial cache restore would leave _build empty and produce
+      # incomplete scans without an explicit compile step.
+      run: runuser -u ci -- mix compile
 
     - name: Sobelow (low threshold)
       id: sobelow
       run: |
-        # CLI flags override .sobelow-conf, so this scans at low threshold
-        # regardless of the medium settings checked into the repo. The
-        # ignore list (Config.CSP, Config.HTTPS) is intentionally retained
-        # since those are global concerns Sobelow can't detect.
+        # CLI flags override .sobelow-conf's threshold/exit, so this scans
+        # at low regardless of the medium settings checked into the repo.
+        # The ignore list (Config.CSP, Config.HTTPS) is intentionally
+        # retained since those are global concerns Sobelow can't detect.
         set +e
         output=$(runuser -u ci -- mix sobelow --threshold low --exit low -i Config.CSP,Config.HTTPS --compact 2>&1)
         exit_code=$?
         set -e
         echo "$output"
+        # Use a random heredoc delimiter so a literal "EOF"-like string in
+        # sobelow's output (file paths, error messages) can't truncate the
+        # GITHUB_OUTPUT value.
+        delimiter=$(openssl rand -hex 16)
         echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
-        echo "output<<SOBELOW_EOF" >> $GITHUB_OUTPUT
+        echo "output<<$delimiter" >> $GITHUB_OUTPUT
         echo "$output" >> $GITHUB_OUTPUT
-        echo "SOBELOW_EOF" >> $GITHUB_OUTPUT
+        echo "$delimiter" >> $GITHUB_OUTPUT
         # Never fail the workflow — findings are reported via issue, not exit code.
         exit 0
 
