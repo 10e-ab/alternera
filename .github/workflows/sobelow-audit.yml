@@ -60,10 +60,14 @@ jobs:
       run: |
         # CLI flags override .sobelow-conf's threshold/exit, so this scans
         # at low regardless of the medium settings checked into the repo.
+        # --no-skip bypasses .sobelow-conf's `skip: true`, which would
+        # otherwise cause inline `# sobelow_skip [...]` annotations to hide
+        # findings from the audit too — and the whole point of this
+        # workflow is to re-surface what the normal scan filters out.
         # The ignore list (Config.CSP, Config.HTTPS) is intentionally
         # retained since those are global concerns Sobelow can't detect.
         set +e
-        output=$(runuser -u ci -- mix sobelow --threshold low --exit low -i Config.CSP,Config.HTTPS --compact 2>&1)
+        output=$(runuser -u ci -- mix sobelow --threshold low --exit low --no-skip -i Config.CSP,Config.HTTPS --compact 2>&1)
         exit_code=$?
         set -e
         echo "$output"
@@ -137,6 +141,8 @@ jobs:
             repo: context.repo.repo,
             labels: 'security-audit',
             state: 'open',
+            sort: 'created',
+            direction: 'desc',
             per_page: 1
           });
 

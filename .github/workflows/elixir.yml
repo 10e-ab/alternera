@@ -72,9 +72,10 @@ jobs:
       run: |
         output=$(runuser -u ci -- mix credo --strict 2>&1) || exit_code=$?
         echo "$output"
-        echo "output<<EOF" >> $GITHUB_OUTPUT
+        delimiter=$(openssl rand -hex 16)
+        echo "output<<$delimiter" >> $GITHUB_OUTPUT
         echo "$output" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
+        echo "$delimiter" >> $GITHUB_OUTPUT
         exit ${exit_code:-0}
     - name: Comment on PR (Credo)
       if: failure() && steps.credo.outcome == 'failure' && github.event_name == 'pull_request'
@@ -96,9 +97,10 @@ jobs:
       run: |
         output=$(runuser -u ci -- mix sobelow --exit=high -i Config.CSP,Config.HTTPS --compact 2>&1) || exit_code=$?
         echo "$output"
-        echo "output<<EOF" >> $GITHUB_OUTPUT
+        delimiter=$(openssl rand -hex 16)
+        echo "output<<$delimiter" >> $GITHUB_OUTPUT
         echo "$output" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
+        echo "$delimiter" >> $GITHUB_OUTPUT
         exit ${exit_code:-0}
     - name: Comment on PR (Sobelow)
       if: failure() && steps.sobelow.outcome == 'failure' && github.event_name == 'pull_request'
