@@ -198,6 +198,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
         {:ok, _} -> {:normal, :ok}
         {:error, r} -> {:error, r}
         :ok -> {:normal, :ok}
+        {:fallback, _} -> {:fallback, :fallback}
         _ -> {:unknown, :unknown}
       end
 
@@ -235,6 +236,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
         {:ok, _} -> :ok
         {:error, _} -> :error
         :ok -> :ok
+        {:fallback, _} -> :fallback
         _ -> :unknown
       end
 

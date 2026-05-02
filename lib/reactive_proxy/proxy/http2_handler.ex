@@ -492,7 +492,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         entry_point: entry_point,
         inbound_connection_id: Uniq.UUID.uuid7(),
         recording_context: %{},
-        client_ip: client_ip
+        client_ip: client_ip,
+        forwarding_mode: :streaming
       ]
 
       # Run the forwarder in this process (the accept_worker / connection

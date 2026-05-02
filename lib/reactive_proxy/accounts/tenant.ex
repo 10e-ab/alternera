@@ -369,6 +369,11 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
+  changes do
+    change ReactiveProxy.Accounts.Changes.RefreshSettingsCache,
+      on: [:create, :update]
+  end
+
   validations do
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_rate_limits/2]}
 

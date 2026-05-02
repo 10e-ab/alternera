@@ -643,14 +643,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case authenticate_for_byte_faithful(initial_data, real_client_ip) do
       nil ->
         # Cannot decide path without a tenant — fall through.
-        _ = ReactiveProxy.Proxy.Streaming.PathSelector.select(:http1, nil, [])
+        _ = ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, nil, [])
         :continue
 
       {tenant_id, user_id, auth_info} ->
-        case ReactiveProxy.Proxy.Streaming.PathSelector.select(:http1, tenant_id, []) do
-          {:byte_faithful, :h1} ->
+        case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, tenant_id, []) do
+          {:streaming, decision} ->
             Logger.debug(
-              "[byte-faithful] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
+              "[streaming] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
             )
 
             byte_faithful_auth_info =
@@ -658,12 +658,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               |> Map.take([:method, :ip, :tenant_id, :display_name])
               |> Map.put(:proxy_user_id, user_id)
 
+            ctx = %{
+              decision: {:streaming, decision},
+              tenant_id: tenant_id,
+              client_ip: real_client_ip,
+              auth_info: byte_faithful_auth_info,
+              inbound_connection_id: Map.get(byte_faithful_auth_info, :inbound_connection_id)
+            }
+
             result =
-              ReactiveProxy.Proxy.ByteFaithfulForward.handle_connection(
+              ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection(
                 socket,
-                real_client_ip,
-                tenant_id,
-                byte_faithful_auth_info,
+                ctx,
                 initial_data: initial_data
               )
 
@@ -678,7 +684,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 :handled
             end
 
-          :parse_reserialize ->
+          :legacy ->
             :continue
         end
     end
@@ -3406,13 +3412,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          connect_host,
          connect_port
        ) do
-    case ReactiveProxy.Proxy.Streaming.PathSelector.select(:http1, tenant_id, []) do
-      :parse_reserialize ->
+    case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, tenant_id, []) do
+      :legacy ->
         :continue
 
-      {:byte_faithful, :h1} ->
+      {:streaming, %{codec: :h1} = decision} ->
         Logger.debug(
-          "[byte-faithful] dispatching HTTPS HTTP/1.1 inside CONNECT-MITM tunnel from #{client_ip} (tenant=#{tenant_id}, target=#{connect_host}:#{connect_port})"
+          "[streaming] dispatching HTTPS HTTP/1.1 inside CONNECT-MITM tunnel from #{client_ip} (tenant=#{tenant_id}, target=#{connect_host}:#{connect_port})"
         )
 
         :ssl.setopts(ssl_socket, [{:packet, :raw}, {:active, false}])
@@ -3424,12 +3430,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               |> Map.take([:method, :ip, :tenant_id, :display_name, :inbound_connection_id])
               |> Map.put(:proxy_user_id, user_id)
 
+            ctx = %{
+              decision: {:streaming, %{decision | transport: :tls}},
+              tenant_id: tenant_id,
+              client_ip: client_ip,
+              auth_info: byte_faithful_auth_info,
+              inbound_connection_id: Map.get(byte_faithful_auth_info, :inbound_connection_id)
+            }
+
             result =
-              ReactiveProxy.Proxy.ByteFaithfulForward.handle_connection(
+              ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection(
                 ssl_socket,
-                client_ip,
-                tenant_id,
-                byte_faithful_auth_info,
+                ctx,
                 initial_data: initial_data,
                 upstream_authority: {connect_host, connect_port}
               )

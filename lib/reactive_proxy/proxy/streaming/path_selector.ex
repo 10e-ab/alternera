@@ -202,6 +202,36 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
     end
   end
 
+  @doc """
+  Like `select/3`, but returns the rich `{:streaming, decision} | :legacy`
+  shape so callers can hand the decision to
+  `ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection/3`.
+
+  Same flag/setting lookup as `select/3` — this is the streaming-aware
+  entry point used by `HttpProxyServer` to route through the Forwarder.
+  """
+  @spec select_streaming(atom(), binary() | nil, keyword()) ::
+          {:streaming, streaming_decision()} | :legacy
+  def select_streaming(protocol, tenant_id, opts \\ []) do
+    {inbound_protocol, transport, _legacy_entry_point} = legacy_protocol_to_args(protocol)
+
+    flags = legacy_load_flags(tenant_id, opts)
+    allowed = legacy_load_allowed_outbound(tenant_id, opts)
+
+    args = %{
+      tenant_id: tenant_id,
+      tenant_flags: flags,
+      allowed_outbound_protocols: allowed,
+      inbound_protocol: inbound_protocol,
+      transport: transport
+    }
+
+    case decide(args) do
+      {:streaming, decision} -> {:streaming, decision}
+      {:legacy, _reason} -> :legacy
+    end
+  end
+
   defp legacy_protocol_to_args(:http1), do: {:http1, :tcp, :h1}
   defp legacy_protocol_to_args(:http1_websocket_upgrade), do: {:http1, :tcp, :h1}
   defp legacy_protocol_to_args(:http1_h2c_upgrade), do: {:h2c_upgrade, :tcp, :h2_upgrade}
