@@ -340,7 +340,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     * peeks the first inbound HEADERS frame to extract `:authority`,
     * opens an upstream socket (TLS+ALPN-h2 for `:h2_alpn`, plain TCP for
       `:h2_cleartext`/`:h2_upgrade`),
-    * hands both sockets to `ByteFaithfulH2Forward.handle_upgrade_takeover/4`
+    * hands both sockets to `Streaming.H2Codec.handle_upgrade_takeover/4`
       with the consumed prefix bytes as replay input.
 
   When upstream connect fails AFTER inbound bytes were peeked, returns
@@ -357,7 +357,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         ) :: map() | :ok | {:error, term()}
   def dispatch_byte_faithful_or_handle(socket, tenant_id, opts) do
     protocol = Keyword.get(opts, :protocol, :http2_prior_knowledge)
-    path_decision = ReactiveProxy.Proxy.PathSelector.select(protocol, tenant_id, [])
+    path_decision = ReactiveProxy.Proxy.Streaming.PathSelector.select(protocol, tenant_id, [])
 
     case path_decision do
       {:byte_faithful, entry_point} ->
@@ -403,7 +403,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   # Read inbound bytes until we see the first HEADERS frame, decode just
   # enough HPACK to extract :authority + :scheme, open the upstream socket,
-  # then hand off to ByteFaithfulH2Forward.handle_upgrade_takeover/4 with
+  # then hand off to Streaming.H2Codec.handle_upgrade_takeover/4 with
   # all the buffered raw bytes as prefix.
   defp attempt_byte_faithful(inbound_sock, tenant_id, entry_point, opts) do
     transport = Keyword.get(opts, :socket_type, :gen_tcp)
@@ -499,7 +499,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       # handler context). The accept_worker already owns the inbound socket,
       # and we own the upstream socket from `:gen_tcp.connect/4`. No
       # `controlling_process/2` dance needed.
-      case ReactiveProxy.Proxy.ByteFaithfulH2Forward.handle_upgrade_takeover(
+      case ReactiveProxy.Proxy.Streaming.H2Codec.handle_upgrade_takeover(
              inbound_sock,
              upstream_sock,
              prefix_bytes,
@@ -530,8 +530,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       transport,
       already_buffered,
       already_buffered,
-      ReactiveProxy.Proxy.H2FrameRouter.new(),
-      ReactiveProxy.Proxy.H2HpackCodecPair.new(4096, 4096)
+      ReactiveProxy.Proxy.Streaming.H2FrameRouter.new(),
+      ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.new(4096, 4096)
     )
   end
 
@@ -540,7 +540,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # `new_bytes` — only the bytes not yet fed to the parser; passed to
   # `H2FrameRouter.feed/2` (which keeps its own internal accumulator).
   defp do_read_until_first_headers(sock, transport, cumulative, new_bytes, router, codec) do
-    case ReactiveProxy.Proxy.H2FrameRouter.feed(router, new_bytes) do
+    case ReactiveProxy.Proxy.Streaming.H2FrameRouter.feed(router, new_bytes) do
       {:ok, frames, router_after} ->
         case find_authority(frames, codec) do
           {:ok, authority, scheme, path, _codec_after} ->
@@ -574,7 +574,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp find_authority(frames, codec) do
     Enum.reduce_while(frames, {:not_found, codec}, fn
       {:headers, _stream_id, _end_stream, _end_headers, hbf}, {_, codec} ->
-        case ReactiveProxy.Proxy.H2HpackCodecPair.decode(codec, hbf) do
+        case ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.decode(codec, hbf) do
           {:ok, headers, codec_after} ->
             authority = pseudo(headers, ":authority")
             scheme = pseudo(headers, ":scheme") || "http"

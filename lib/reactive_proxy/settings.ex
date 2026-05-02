@@ -190,6 +190,23 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Get the `body_inspect_max_bytes` cap for a tenant.
+
+  Per-tenant limit on how many decoded body bytes the streaming path will
+  buffer for inspection (matchers/predicates/inline assertions). Above
+  the cap, body inspection is skipped but forwarding proceeds.
+
+  Defaults to 1 MiB when the setting isn't present (e.g. before the
+  feature 023 migration is applied).
+
+  See `docs/STREAMING_TENANT_SETTINGS.md` for tuning guidance.
+  """
+  def get_body_inspect_max_bytes(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :body_inspect_max_bytes, 1_048_576)
+  end
+
+  @doc """
   Get protocol bridging policy for a tenant.
   Returns atom: :any, :same_only, :upgrade_only, or :explicit.
   """

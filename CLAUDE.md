@@ -230,23 +230,40 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
-**021-implement-a-byte** — Byte-Faithful HTTP/1.1 Forwarding (mitmproxy-style architecture).
-A new HTTP/1.1 forwarding path that copies client request bytes to the upstream verbatim,
-parsing only for routing/recording. Modules in `lib/reactive_proxy/proxy/`: `PathSelector`,
-`Http1RequestParser`, `Http1BodyTee`, `ByteFaithfulForward`. 1:1 client-to-upstream
-connection mapping (no pooling), no proxy-injected headers. Phase 3.8/3.9 complete (HTTPS
-via CONNECT-MITM + WebSocket relay with per-frame recording); rollout gate (T064 Observatory
-comparison) still open. See `specs/021-implement-a-byte/`.
+**023-streaming-proxy** — Streaming Proxy (unified forwarding path, supersedes 021/022).
+Replaces the 021/022 byte-faithful + parse-and-reserialize dual-path architecture with a
+single streaming forwarding path covering HTTP/1.1, HTTP/2, and WebSocket. Re-anchors
+the H2 sub-modules and the H1 parser/tee under `lib/reactive_proxy/proxy/streaming/`:
+`H1Codec`, `H2Codec`, `WebSocketRelay`, `Forwarder`, `PathSelector`, `InspectionBuffer`,
+`Compression`, plus the 5 H2 sub-modules. Three new tenant settings:
+`body_inspect_max_bytes` (operator-tunable cap on the inspection buffer, default 1 MiB),
+and the derived `body_inspection_required` / `body_mutation_required` flags written by
+`ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1` when the rule or test compiler
+runs. `force_parse_reserialize` is the **migration lever** — tenants stay on legacy
+parse-and-reserialize until explicitly opted in. Body-mutating rules force a tenant onto
+legacy automatically. Streaming H2 integrates with `ReactiveProxy.Proxy.StreamBudget`
+(claim/release per stream + connection-teardown sweep, RST_STREAM(REFUSED_STREAM) on
+budget exhaustion). Pool integration on the streaming path is deferred to a Phase 3.5
+follow-up (codecs currently use 1:1 connection mapping inherited from 021/022 — see
+`docs/STREAMING_POOL_INTEGRATION.md`). Phase 3.4 complete; Phase 3.5 (load tests +
+default-on rollout decision) gated on operator approval. See `specs/023-streaming-proxy/`,
+`docs/STREAMING_TENANT_SETTINGS.md`, `docs/STREAMING_SETTINGS_AUDIT.md`.
 
-**022-byte-faithful-http** — Byte-Faithful HTTP/2 Forwarding (Phase 2 of 021).
-Parsed-but-faithful architecture: the proxy decodes H2 frames at each hop (raw frame
-forwarding is impossible across separate HPACK contexts), but preserves header order
-and values byte-identically, DATA bytes verbatim, trailers verbatim. New modules:
-`ByteFaithfulH2Forward`, `H2FrameRouter`, `H2HpackCodecPair`, `H2StreamMap`, `H2FlowControl`,
-`H2PrefaceDetector`. Three entry points: ALPN h2 inside CONNECT-MITM, h2c prior-knowledge,
-HTTP/1.1→h2c upgrade. 1:1 connection mapping (no pool — explicit trade-off). Mock or
-rule mutation triggers GOAWAY-and-reconnect for the whole connection (per-stream fallback
-is a Phase 2.x follow-up). PUSH_PROMISE refused. See `specs/022-byte-faithful-http/`.
+**021-implement-a-byte** *(superseded by 023)* — Byte-Faithful HTTP/1.1 Forwarding
+(mitmproxy-style architecture). A new HTTP/1.1 forwarding path that copies client
+request bytes to the upstream verbatim, parsing only for routing/recording. Modules
+re-anchored under `lib/reactive_proxy/proxy/streaming/` by feature 023. The original
+`PathSelector` was deleted in T060 (partial); `ByteFaithfulForward` remains as the
+H1 streaming workhorse pending fold-in to `Streaming.H1Codec`. See
+`specs/021-implement-a-byte/`.
+
+**022-byte-faithful-http** *(superseded by 023)* — Byte-Faithful HTTP/2 Forwarding.
+Parsed-but-faithful: decodes H2 frames at each hop, preserves header order and values
+byte-identically, DATA bytes verbatim, trailers verbatim. The `ByteFaithfulH2Forward`
+module was renamed to `Streaming.H2Codec` and the 5 sub-modules
+(`H2FrameRouter`, `H2HpackCodecPair`, `H2StreamMap`, `H2FlowControl`,
+`H2PrefaceDetector`) moved under `lib/reactive_proxy/proxy/streaming/` by T032-T036.
+PUSH_PROMISE still refused. See `specs/022-byte-faithful-http/`.
 
 ### Commands
 - `/specify [feature description]`: Create new feature specification

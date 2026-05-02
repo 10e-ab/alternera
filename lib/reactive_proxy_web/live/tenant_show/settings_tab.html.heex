@@ -719,6 +719,61 @@
               </label>
             </div>
 
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4 space-y-4">
+              <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                Streaming body inspection
+              </h4>
+
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Body inspection cap (bytes)
+                </label>
+                <input
+                  type="number"
+                  name="form[body_inspect_max_bytes]"
+                  value={@form_data["body_inspect_max_bytes"]}
+                  min="0"
+                  step="1024"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  Per-tenant cap on how many decoded body bytes the streaming path will buffer for matchers, body predicates, and inline assertions. Above the cap, body inspection is skipped but forwarding still proceeds. Default 1,048,576 (1&nbsp;MiB). See <code>docs/STREAMING_TENANT_SETTINGS.md</code>.
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Body inspection required
+                    <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+                      derived
+                    </span>
+                  </label>
+                  <div class="px-3 py-2 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md text-gray-700 dark:text-gray-300">
+                    {@form_data["body_inspection_required"]}
+                  </div>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Derived flag — true when any rule, mock, or test reads the request body. Written by the rule compiler; read-only here.
+                  </p>
+                </div>
+
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Body mutation required
+                    <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+                      derived
+                    </span>
+                  </label>
+                  <div class="px-3 py-2 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md text-gray-700 dark:text-gray-300">
+                    {@form_data["body_mutation_required"]}
+                  </div>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Derived flag — true when any rule mutates a body. When true, the rule compiler also forces parse-and-reserialize for this tenant.
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Protocol Bridging

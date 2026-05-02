@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
   """
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.Proxy.PathSelector
+  alias ReactiveProxy.Proxy.Streaming.PathSelector
 
   @telemetry_event [:reactive_proxy, :path_selector, :decision]
 

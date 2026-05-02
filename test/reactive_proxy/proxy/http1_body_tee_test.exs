@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Http1BodyTeeTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Proxy.Http1BodyTee
+  alias ReactiveProxy.Proxy.Streaming.Http1BodyTee
 
   # Mock socket that implements just enough of the gen_tcp interface used by the tee.
   # Uses a GenServer to record sent bytes and serve received bytes from a queue.

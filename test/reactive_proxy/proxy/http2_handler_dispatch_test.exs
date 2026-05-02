@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
 
   describe "byte-faithful dispatch (PathSelector returns {:byte_faithful, :h2_alpn})" do
     @tag :pending
-    test "spawns ByteFaithfulH2Forward and transfers socket ownership" do
+    test "spawns Streaming.H2Codec and transfers socket ownership" do
       # The full assertion is a system-test concern (T016). Here we want to
       # observe the dispatch via telemetry: when path_selector says
       # {:byte_faithful, :h2_alpn}, the byte-faithful connection :start event
@@ -69,7 +69,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
 
       # Even without driving Http2Handler, this confirms the telemetry surface
       # is intact and can be observed once T042+T044 land.
-      ReactiveProxy.Proxy.PathSelector.select(:tls_alpn_h2, nil,
+      ReactiveProxy.Proxy.Streaming.PathSelector.select(:tls_alpn_h2, nil,
         force_parse_reserialize: false,
         allowed_outbound_protocols: [:h2],
         # Bypass per-tenant opt-in gate; production paths require either

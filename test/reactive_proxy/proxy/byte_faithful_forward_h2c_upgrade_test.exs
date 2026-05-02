@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForwardH2cUpgradeTest do
     test "exposes a helper that recognizes Upgrade: h2c + HTTP2-Settings on the first request" do
       # Contract (021 extension, 022's T045): ByteFaithfulForward learns to
       # detect the h2c upgrade dance and hand off to
-      # ByteFaithfulH2Forward.handle_upgrade_takeover/4. The detection is
+      # Streaming.H2Codec.handle_upgrade_takeover/4. The detection is
       # internal to handle_connection/5; this test asserts the existence of
       # a test-visible helper that classifies a parsed request as
       # "h2c-upgrade-eligible". Until T045 lands, the helper does not exist.
@@ -24,7 +24,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForwardH2cUpgradeTest do
     end
 
     @tag :pending
-    test "upstream 101 → forwarded verbatim, sockets handed to ByteFaithfulH2Forward.handle_upgrade_takeover/4" do
+    test "upstream 101 → forwarded verbatim, sockets handed to Streaming.H2Codec.handle_upgrade_takeover/4" do
       flunk(
         "contract scenario — exercised by system_test/byte_faithful_h2_upgrade_test.exs (T018)"
       )

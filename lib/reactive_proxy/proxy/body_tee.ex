@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   Sink-only body capture for the byte-faithful forwarding paths.
 
   The byte-faithful paths (`ByteFaithfulForward` for HTTP/1.1 and
-  `ByteFaithfulH2Forward` for HTTP/2) forward bytes to the peer via direct
+  `Streaming.H2Codec` for HTTP/2) forward bytes to the peer via direct
   socket writes; the bytes captured here are used **only** for recording.
 
   Three storage modes, picked at `init/1` time:

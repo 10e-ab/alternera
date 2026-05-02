@@ -29,8 +29,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   require Logger
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.BodyTee
-  alias ReactiveProxy.Proxy.Http1BodyTee
-  alias ReactiveProxy.Proxy.Http1RequestParser
+  alias ReactiveProxy.Proxy.Streaming.Http1BodyTee
+  alias ReactiveProxy.Proxy.Streaming.Http1RequestParser
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.WebSocketRecorder
@@ -603,7 +603,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
             end
 
           relay_result =
-            ReactiveProxy.Proxy.ByteFaithfulWebSocketRelay.relay(inbound, upstream, relay_opts)
+            ReactiveProxy.Proxy.Streaming.WebSocketRelay.relay(inbound, upstream, relay_opts)
 
           case relay_result do
             {:ok, ws_summary} ->
@@ -1191,7 +1191,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         auth_method: Map.get(state.auth_info, :method),
         auth_ip: state.client_ip,
         client_protocol: format_http_version(parsed.http_version),
-        forwarding_mode: :byte_faithful,
+        forwarding_mode: Keyword.get(state.opts, :forwarding_mode, :byte_faithful),
         record_execution: false,
         original_body_size: request_original_size,
         # Plumbed through `maybe_dispatch_byte_faithful_ssl/7` (HTTPS) and the
@@ -1288,7 +1288,10 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       upstream_port: upstream_port,
       protocol: ws_protocol(state),
       headers: request_headers_map,
-      metadata: %{forwarding_mode: "byte_faithful"},
+      metadata: %{
+        forwarding_mode:
+          state.opts |> Keyword.get(:forwarding_mode, :byte_faithful) |> Atom.to_string()
+      },
       inbound_connection_id: Map.get(state.auth_info, :inbound_connection_id)
     }
 

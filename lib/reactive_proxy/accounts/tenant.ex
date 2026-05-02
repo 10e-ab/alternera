@@ -16,7 +16,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
   # Focused field groups for specific update actions
   # This allows more granular updates with better validation
 
-  @basic_fields [:name, :disabled]
+  @basic_fields [
+    :name,
+    :disabled,
+    # Streaming derived flags — written by `ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1`.
+    :body_inspection_required,
+    :body_mutation_required
+  ]
 
   @masking_fields [
     :mask_headers,
@@ -48,7 +54,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :enable_response_decompression,
     :ssl_verification_mode,
     :ssl_skip_verification_hostnames,
-    :force_parse_reserialize
+    :force_parse_reserialize,
+    # Streaming inspection cap — operator-tunable.
+    :body_inspect_max_bytes
   ]
 
   @retention_fields [
@@ -571,6 +579,31 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
 
       description "When true, forces parse-and-reserialize forwarding path for all exchanges (disables byte-faithful path). Defaults to true so byte-faithful path is opt-in."
+    end
+
+    attribute :body_inspect_max_bytes, :integer do
+      allow_nil? false
+      default 1_048_576
+      public? true
+      constraints min: 0
+
+      description "Per-tenant cap (bytes) on how much of a request/response body the streaming path will buffer for inspection (matchers, predicates, inline assertions). Above the cap, body inspection is skipped but forwarding still proceeds."
+    end
+
+    attribute :body_inspection_required, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Derived flag (written by TenantFlags). True when any rule/mock/test for this tenant inspects bodies; tells the streaming forwarder whether to allocate an inspection buffer."
+    end
+
+    attribute :body_mutation_required, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Derived flag (written by TenantFlags). True when any rule for this tenant mutates bodies; routes the tenant to the legacy parse-and-reserialize path (sets force_parse_reserialize: true)."
     end
 
     # Partition-based retention (weeks) for table partitioning

@@ -624,9 +624,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # Header keys are downcased so callers can do `Map.get(headers, "proxy-authorization")`
   # regardless of how the client cased the original header.
   def peek_request_headers(initial_data) do
-    parser = ReactiveProxy.Proxy.Http1RequestParser.new()
+    parser = ReactiveProxy.Proxy.Streaming.Http1RequestParser.new()
 
-    case ReactiveProxy.Proxy.Http1RequestParser.feed(parser, initial_data) do
+    case ReactiveProxy.Proxy.Streaming.Http1RequestParser.feed(parser, initial_data) do
       {:complete, %{headers: headers}, _rest} ->
         {:ok, Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)}
 
@@ -643,11 +643,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case authenticate_for_byte_faithful(initial_data, real_client_ip) do
       nil ->
         # Cannot decide path without a tenant — fall through.
-        _ = ReactiveProxy.Proxy.PathSelector.select(:http1, nil, [])
+        _ = ReactiveProxy.Proxy.Streaming.PathSelector.select(:http1, nil, [])
         :continue
 
       {tenant_id, user_id, auth_info} ->
-        case ReactiveProxy.Proxy.PathSelector.select(:http1, tenant_id, []) do
+        case ReactiveProxy.Proxy.Streaming.PathSelector.select(:http1, tenant_id, []) do
           {:byte_faithful, :h1} ->
             Logger.debug(
               "[byte-faithful] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
@@ -3406,7 +3406,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          connect_host,
          connect_port
        ) do
-    case ReactiveProxy.Proxy.PathSelector.select(:http1, tenant_id, []) do
+    case ReactiveProxy.Proxy.Streaming.PathSelector.select(:http1, tenant_id, []) do
       :parse_reserialize ->
         :continue
 

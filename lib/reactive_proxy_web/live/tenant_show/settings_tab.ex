@@ -277,7 +277,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
         if(is_boolean(tenant.force_parse_reserialize),
           do: to_string(tenant.force_parse_reserialize == false),
           else: "false"
-        )
+        ),
+      # Feature 023 streaming — body_inspect_max_bytes is operator-tunable;
+      # the two derived booleans are read-only (rule compiler writes them).
+      "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
+      "body_inspection_required" => to_string(tenant.body_inspection_required || false),
+      "body_mutation_required" => to_string(tenant.body_mutation_required || false)
     }
   end
 
@@ -423,7 +428,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       allowed_outbound_protocols: parse_atom_list_field(params["allowed_outbound_protocols"]),
       retry_policy: safe_to_existing_atom(params["retry_policy"]),
       enable_response_decompression: params["enable_response_decompression"] == "true",
-      force_parse_reserialize: params["enable_byte_faithful"] != "true"
+      force_parse_reserialize: params["enable_byte_faithful"] != "true",
+      body_inspect_max_bytes: parse_integer_field(params["body_inspect_max_bytes"]) || 1_048_576
     }
 
     # Protocol bridging is a PRO feature — strip from params on Free tier

@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Http1RequestParserTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Proxy.Http1RequestParser
+  alias ReactiveProxy.Proxy.Streaming.Http1RequestParser
 
   describe "feed/2 — simple GET" do
     test "parses minimal GET, preserves raw bytes" do

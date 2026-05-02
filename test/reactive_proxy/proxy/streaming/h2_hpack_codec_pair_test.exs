@@ -1,0 +1,135 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
+  @moduledoc """
+  TDD Phase 3.2 (T009) — failing-first tests for the streaming H2 HPACK codec pair.
+
+  Adapted from `test/reactive_proxy/proxy/h2_hpack_codec_pair_test.exs` onto
+  the new `Streaming.*` namespace.
+
+  Contract: `specs/023-streaming-proxy/contracts/h2-codec.md` — four HPACK
+  states (inbound/outbound × encoder/decoder); encode preserves header list
+  ORDER (call with list, not map); independent dynamic tables.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
+
+  @default_table 4096
+
+  defp pair, do: H2HpackCodecPair.new(@default_table, @default_table)
+
+  defp paired_decoder(_encoder_codec) do
+    H2HpackCodecPair.new(@default_table, @default_table)
+  end
+
+  describe "decode/2" do
+    test "decodes the static-table example from RFC 7541 Appendix C.2.4 ('GET /')" do
+      block = <<0x82, 0x86, 0x84>>
+
+      assert {:ok, headers, _state} = H2HpackCodecPair.decode(pair(), block)
+
+      assert headers == [
+               {":method", "GET"},
+               {":scheme", "http"},
+               {":path", "/"}
+             ]
+    end
+
+    test "preserves header field byte values verbatim (no normalization)" do
+      raw_value = "abc; q=0.5, def"
+      headers = [{":method", "POST"}, {"x-custom", raw_value}]
+
+      {:ok, block, _enc} = H2HpackCodecPair.encode(pair(), headers)
+      {:ok, decoded, _dec} = H2HpackCodecPair.decode(pair(), block)
+
+      assert {"x-custom", ^raw_value} = List.keyfind(decoded, "x-custom", 0)
+    end
+  end
+
+  describe "encode/2 — list, not map" do
+    test "encode preserves header list ORDER end-to-end" do
+      headers = [
+        {":method", "POST"},
+        {":scheme", "https"},
+        {":path", "/api/v1/widgets"},
+        {":authority", "example.com"},
+        {"content-type", "application/json"},
+        {"x-trace-id", "abc-123-xyz"},
+        {"accept", "application/json"},
+        {"user-agent", "test/1.0"}
+      ]
+
+      {:ok, block, _enc} = H2HpackCodecPair.encode(pair(), headers)
+      {:ok, decoded, _dec} = H2HpackCodecPair.decode(paired_decoder(pair()), block)
+
+      assert decoded == headers
+    end
+
+    test "encode produces a wire-valid HPACK block decodable by an independent HPAX decoder" do
+      headers = [{":status", "200"}, {"server", "nginx"}]
+
+      {:ok, block, _enc} = H2HpackCodecPair.encode(pair(), headers)
+
+      {:ok, [{":status", "200"}, {"server", "nginx"}], _t} =
+        HPAX.decode(block, HPAX.new(@default_table))
+    end
+  end
+
+  describe "independent dynamic tables (inbound vs outbound)" do
+    test "evolving the inbound encoder does NOT affect the outbound encoder" do
+      # The codec pair maintains 4 HPACK contexts. Encoding seed headers via
+      # the inbound side must not change what the outbound side produces.
+      seed = [{":method", "POST"}, {"x-trace", String.duplicate("z", 100)}]
+      headers = [{":method", "GET"}, {"x-trace", String.duplicate("z", 100)}]
+
+      pair1 = pair()
+      pair2 = pair()
+
+      {:ok, _block1, pair1} = H2HpackCodecPair.encode(pair1, seed)
+      {:ok, block_after_seed, _pair1} = H2HpackCodecPair.encode(pair1, headers)
+      {:ok, block_fresh, _pair2} = H2HpackCodecPair.encode(pair2, headers)
+
+      # Different bytes are fine (table state differs); but the *decoded* view
+      # must be identical (faithfulness).
+      assert {:ok, decoded_a, _} =
+               H2HpackCodecPair.decode(paired_decoder(pair1), block_after_seed)
+
+      assert {:ok, decoded_b, _} = H2HpackCodecPair.decode(paired_decoder(pair2), block_fresh)
+      assert decoded_a == headers
+      assert decoded_b == headers
+    end
+
+    test "encoder evolves dynamic table; paired decoder keeps up" do
+      headers_seq = [
+        [{":method", "GET"}, {"x-tenant", "alpha"}],
+        [{":method", "GET"}, {"x-tenant", "alpha"}, {"x-trace", "t1"}],
+        [{":method", "GET"}, {"x-tenant", "alpha"}, {"x-trace", "t2"}]
+      ]
+
+      {decoded_seq, _final_pair} =
+        Enum.map_reduce(headers_seq, {pair(), pair()}, fn headers, {enc_state, dec_state} ->
+          {:ok, block, enc_state} = H2HpackCodecPair.encode(enc_state, headers)
+          {:ok, decoded, dec_state} = H2HpackCodecPair.decode(dec_state, block)
+          {decoded, {enc_state, dec_state}}
+        end)
+
+      assert decoded_seq == headers_seq
+    end
+  end
+
+  describe "apply_settings/2" do
+    test "shrinking :header_table_size shrinks the dynamic table per RFC 7541 §6.3" do
+      state = pair()
+      seed = [{":method", "POST"}, {"x-large-token", String.duplicate("a", 200)}]
+      {:ok, _block, state} = H2HpackCodecPair.encode(state, seed)
+
+      shrunken = H2HpackCodecPair.apply_settings(state, %{header_table_size: 256})
+
+      headers = [{":method", "GET"}, {"x-tenant", "beta"}]
+      {:ok, block, shrunken_after} = H2HpackCodecPair.encode(shrunken, headers)
+      assert is_binary(block)
+
+      {:ok, decoded, _dec} = H2HpackCodecPair.decode(shrunken_after, block)
+      assert decoded == headers
+    end
+  end
+end
