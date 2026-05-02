@@ -1,5 +1,6 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/remote_telemetry.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -27,47 +28,70 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
   @moduletag :streaming
 
   alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
+  @tenant_id BF.system_test_tenant_id()
+  @phoenix_base_url "http://localhost:4000/api"
   @cap_bytes 1_048_576
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
     unless proxy_running, do: raise("Proxy server must be running on port 8888")
 
-    {:ok, agent} = Agent.start_link(fn -> [] end)
+    api_key = SystemTestHelper.get_system_test_api_key()
+    cleanup_all_tests(@tenant_id, api_key)
 
+    # Body-matcher mock active for the whole file. Under-cap test: body
+    # carries `$.action == "approve"` so the matcher fires and returns
+    # the mock. Over-cap test: matcher is skipped (over_cap), URL still
+    # matches but mock body is then NOT firing because TestExecutor
+    # treats a skipped matcher as "no match" for that condition.
+    {:ok, mock} =
+      create_mock(
+        @tenant_id,
+        %{
+          name: "Compressed body matcher fixture",
+          conditions: %{
+            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api/orders"},
+            "request_body_json" => %{
+              "type" => "request_body_json",
+              "operator" => "json_path",
+              "json_path" => "$.action",
+              "expected_value" => "approve"
+            }
+          },
+          status_code: 200,
+          response_text_body: "{\"mock\":\"fired\"}"
+        },
+        api_key
+      )
+
+    on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
+
+    Process.sleep(300)
+
+    :ok
+  end
+
+  setup do
     handler_id = "streaming-gzip-matcher-#{System.unique_integer([:positive])}"
 
-    :telemetry.attach_many(
+    RemoteTelemetry.attach(
       handler_id,
       [
         [:reactive_proxy, :streaming, :body_inspection, :buffered],
         [:reactive_proxy, :streaming, :body_inspection, :skipped]
-      ],
-      fn event, measurements, metadata, _ ->
-        Agent.update(agent, fn acc -> [{event, measurements, metadata} | acc] end)
-      end,
-      nil
+      ]
     )
 
-    on_exit(fn -> :telemetry.detach(handler_id) end)
+    on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
 
-    %{telemetry_agent: agent}
-  end
-
-  setup ctx do
-    Agent.update(ctx.telemetry_agent, fn _ -> [] end)
-    # TODO(T044/T046): tenant fixture `streaming-body-match` with:
-    #   * body_inspect_max_bytes: 1_048_576 (1 MB)
-    #   * mock with request_body_json matcher that fires on
-    #     $.action == "approve" on /api/orders
-    #   * NO body-mutating rules (so streaming is selected)
+    _ = RemoteTelemetry.drain(0)
     :ok
   end
 
-  test "gzip body, decompressed 50 KB under 1 MB cap: matcher fires; no upstream contact",
-       %{telemetry_agent: agent} do
+  test "gzip body, decompressed 50 KB under 1 MB cap: matcher fires; no upstream contact" do
     decoded = build_json_for_match(50_000)
     compressed = :zlib.gzip(decoded)
 
@@ -101,7 +125,7 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
     # Mock fired against decoded view — response is from the mock.
     assert response =~ "HTTP/1.1", "No response received from proxy"
 
-    events = collect_events(agent)
+    events = RemoteTelemetry.drain(500)
 
     assert Enum.any?(events, fn {event, _meas, _md} ->
              event == [:reactive_proxy, :streaming, :body_inspection, :buffered]
@@ -116,8 +140,7 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
            "Did not expect :skipped/:over_cap for under-cap body"
   end
 
-  test "gzip body, wire 100 KB but decompressed 5 MB: matcher SKIPS over_cap; compressed bytes forwarded verbatim",
-       %{telemetry_agent: agent} do
+  test "gzip body, wire 100 KB but decompressed 5 MB: matcher SKIPS over_cap; compressed bytes forwarded verbatim" do
     # Build a JSON body that decompresses to 5 MB but compresses very small
     # (high-redundancy filler: `aaaa...`).
     target_decoded = 5 * @cap_bytes
@@ -125,6 +148,7 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
     compressed = :zlib.gzip(decoded)
 
     assert byte_size(decoded) > @cap_bytes
+
     assert byte_size(compressed) < @cap_bytes,
            "Test invariant: compressed wire size must be below cap to exercise the " <>
              "decompressed-size > cap branch"
@@ -166,7 +190,7 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
     """
 
     # The matcher skipped with reason :over_cap.
-    events = collect_events(agent)
+    events = RemoteTelemetry.drain(500)
 
     assert Enum.any?(events, fn {event, _meas, md} ->
              event == [:reactive_proxy, :streaming, :body_inspection, :skipped] and
@@ -190,8 +214,57 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
     prefix <> filler <> suffix
   end
 
-  defp collect_events(agent) do
-    Agent.get(agent, & &1) |> Enum.reverse()
+  defp create_mock(tenant_id, attrs, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/tests"
+
+    attrs_with_defaults =
+      Map.merge(
+        %{tenant_id: tenant_id, type: "mock", enabled: true, priority: 1, status_code: 200},
+        attrs
+      )
+
+    body = Jason.encode!(%{data: %{type: "test", attributes: attrs_with_defaults}})
+
+    case Req.post(url, body: body, headers: auth_headers(api_key)) do
+      {:ok, %{status: status, body: response_body}} when status in [200, 201] ->
+        {:ok, %{id: get_in(response_body, ["data", "id"])}}
+
+      {:ok, %{status: status, body: body}} ->
+        {:error, {status, body}}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp delete_test(tenant_id, test_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/tests/#{test_id}"
+    Req.delete(url, headers: auth_headers(api_key))
+    :ok
+  end
+
+  defp cleanup_all_tests(tenant_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/tests"
+
+    case Req.get(url, headers: auth_headers(api_key)) do
+      {:ok, %{status: 200, body: %{"data" => tests}}} ->
+        for %{"id" => id} <- tests do
+          delete_test(tenant_id, id, api_key)
+        end
+
+      _ ->
+        :ok
+    end
+
+    :ok
+  end
+
+  defp auth_headers(api_key) do
+    [
+      {"authorization", "Bearer #{api_key}"},
+      {"content-type", "application/vnd.api+json"},
+      {"accept", "application/vnd.api+json"}
+    ]
   end
 end
 

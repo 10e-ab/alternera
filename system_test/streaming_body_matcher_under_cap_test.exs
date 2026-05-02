@@ -1,5 +1,6 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/remote_telemetry.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -46,6 +47,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:4000/api"
@@ -63,54 +65,49 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
   end
 
   setup do
-    {:ok, agent} = Agent.start_link(fn -> [] end)
     handler_id = "streaming-body-buffered-#{:erlang.unique_integer([:positive])}"
 
-    :telemetry.attach(
+    RemoteTelemetry.attach(
       handler_id,
-      [:reactive_proxy, :streaming, :body_inspection, :buffered],
-      fn _event, measurements, metadata, _ ->
-        Agent.update(agent, fn list -> [{measurements, metadata} | list] end)
-      end,
-      nil
+      [[:reactive_proxy, :streaming, :body_inspection, :buffered]]
     )
 
-    on_exit(fn ->
-      :telemetry.detach(handler_id)
-      Agent.stop(agent)
-    end)
+    on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
 
-    {:ok, telemetry_agent: agent}
+    {:ok, handler_id: handler_id}
   end
 
   test "50KB JSON matching mock fires; no upstream contact; :buffered event recorded", %{
-    api_key: api_key,
-    telemetry_agent: agent
+    api_key: api_key
   } do
     mock_path = "/api/orders-#{System.unique_integer([:positive])}"
 
     {:ok, mock} =
-      create_mock(@tenant_id, %{
-        name: "Body matcher mock #{mock_path}",
-        conditions: %{
-          "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
-          "request_body_json" => %{
-            "type" => "request_body_json",
-            "operator" => "json_path",
-            "json_path" => "$.user.id",
-            "expected_value" => "42"
-          }
+      create_mock(
+        @tenant_id,
+        %{
+          name: "Body matcher mock #{mock_path}",
+          conditions: %{
+            "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
+            "request_body_json" => %{
+              "type" => "request_body_json",
+              "operator" => "json_path",
+              "json_path" => "$.user.id",
+              "expected_value" => "42"
+            }
+          },
+          status_code: 200,
+          response_text_body: "{\"mock\":\"fired\"}",
+          response_headers: %{"content-type" => "application/json"}
         },
-        status_code: 200,
-        response_text_body: "{\"mock\":\"fired\"}",
-        response_headers: %{"content-type" => "application/json"}
-      }, api_key)
+        api_key
+      )
 
     on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
     Process.sleep(500)
 
     # Build a ~50 KB JSON body whose `$.user.id` is 42.
-    padding = String.duplicate("x", 49_000)
+    padding = String.duplicate("x", 50_000)
     json_body = ~s({"user":{"id":42,"name":"alice"},"padding":"#{padding}"})
 
     assert byte_size(json_body) >= 50_000 and byte_size(json_body) < 1_048_576,
@@ -164,7 +161,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
            "Upstream sentinel observed connection — body-matcher mock did not short-circuit"
 
     Process.sleep(200)
-    events = Agent.get(agent, & &1)
+    events = RemoteTelemetry.drain()
 
     assert events != [],
            """
@@ -179,21 +176,25 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
     mock_path = "/api/orders-no-match-#{System.unique_integer([:positive])}"
 
     {:ok, mock} =
-      create_mock(@tenant_id, %{
-        name: "Body matcher mock that won't match #{mock_path}",
-        conditions: %{
-          "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
-          "request_body_json" => %{
-            "type" => "request_body_json",
-            "operator" => "json_path",
-            "json_path" => "$.user.id",
-            "expected_value" => "999"
-          }
+      create_mock(
+        @tenant_id,
+        %{
+          name: "Body matcher mock that won't match #{mock_path}",
+          conditions: %{
+            "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
+            "request_body_json" => %{
+              "type" => "request_body_json",
+              "operator" => "json_path",
+              "json_path" => "$.user.id",
+              "expected_value" => "999"
+            }
+          },
+          status_code: 200,
+          response_text_body: "{\"mock\":\"should_not_fire\"}",
+          response_headers: %{"content-type" => "application/json"}
         },
-        status_code: 200,
-        response_text_body: "{\"mock\":\"should_not_fire\"}",
-        response_headers: %{"content-type" => "application/json"}
-      }, api_key)
+        api_key
+      )
 
     on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
     Process.sleep(500)
@@ -244,20 +245,24 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
     other_path = "/api/other-#{System.unique_integer([:positive])}"
 
     {:ok, mock} =
-      create_mock(@tenant_id, %{
-        name: "URL+body gated mock #{mock_path}",
-        conditions: %{
-          "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
-          "request_body_json" => %{
-            "type" => "request_body_json",
-            "operator" => "json_path",
-            "json_path" => "$.user.id",
-            "expected_value" => "42"
-          }
+      create_mock(
+        @tenant_id,
+        %{
+          name: "URL+body gated mock #{mock_path}",
+          conditions: %{
+            "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
+            "request_body_json" => %{
+              "type" => "request_body_json",
+              "operator" => "json_path",
+              "json_path" => "$.user.id",
+              "expected_value" => "42"
+            }
+          },
+          status_code: 200,
+          response_text_body: "{\"mock\":\"fired\"}"
         },
-        status_code: 200,
-        response_text_body: "{\"mock\":\"fired\"}"
-      }, api_key)
+        api_key
+      )
 
     on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
     Process.sleep(500)
@@ -293,26 +298,29 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
   end
 
   test ":buffered telemetry fires exactly once per under-cap body", %{
-    api_key: api_key,
-    telemetry_agent: agent
+    api_key: api_key
   } do
     mock_path = "/api/orders-once-#{System.unique_integer([:positive])}"
 
     {:ok, mock} =
-      create_mock(@tenant_id, %{
-        name: "Buffered-once mock #{mock_path}",
-        conditions: %{
-          "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
-          "request_body_json" => %{
-            "type" => "request_body_json",
-            "operator" => "json_path",
-            "json_path" => "$.k",
-            "expected_value" => "1"
-          }
+      create_mock(
+        @tenant_id,
+        %{
+          name: "Buffered-once mock #{mock_path}",
+          conditions: %{
+            "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
+            "request_body_json" => %{
+              "type" => "request_body_json",
+              "operator" => "json_path",
+              "json_path" => "$.k",
+              "expected_value" => "1"
+            }
+          },
+          status_code: 200,
+          response_text_body: "ok"
         },
-        status_code: 200,
-        response_text_body: "ok"
-      }, api_key)
+        api_key
+      )
 
     on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
     Process.sleep(500)
@@ -336,7 +344,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
     :gen_tcp.close(sock)
 
     Process.sleep(300)
-    events = Agent.get(agent, & &1)
+    events = RemoteTelemetry.drain()
 
     assert length(events) == 1,
            """

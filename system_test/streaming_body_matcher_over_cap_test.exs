@@ -1,5 +1,6 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/remote_telemetry.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -28,6 +29,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @tenant_id BF.system_test_tenant_id()
@@ -37,47 +39,73 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   # view but aborts when buffer hits the cap.
   @over_cap_size 5 * 1_048_576
 
+  @phoenix_base_url "http://localhost:4000/api"
+
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
     unless proxy_running, do: raise("Proxy server must be running on port 8888")
 
-    # Telemetry collector: capture skip + buffered events for assertions.
-    {:ok, agent} = Agent.start_link(fn -> [] end)
+    api_key = SystemTestHelper.get_system_test_api_key()
+    cleanup_all_tests(@tenant_id, api_key)
 
+    # Body-matcher mock active for the whole file: makes
+    # body_inspection_required: true on the tenant so the inspection
+    # buffer is allocated for every request. The matcher itself is
+    # designed to never fire (the body never has $.action == "never"),
+    # so the over-cap path uniformly skips and forwards to upstream.
+    {:ok, mock} =
+      create_mock(
+        @tenant_id,
+        %{
+          name: "Over-cap inspection driver",
+          conditions: %{
+            "url" => %{"type" => "url", "operator" => "contains", "pattern" => "/api/orders"},
+            "request_body_json" => %{
+              "type" => "request_body_json",
+              "operator" => "json_path",
+              "json_path" => "$.action",
+              "expected_value" => "__never_match__"
+            }
+          },
+          status_code: 200,
+          response_text_body: "{\"mock\":\"fired\"}"
+        },
+        api_key
+      )
+
+    on_exit(fn ->
+      delete_test(@tenant_id, mock.id, api_key)
+    end)
+
+    # Give the TenantFlags refresh + SettingsCache update a moment to land
+    # before the first test sends its request.
+    Process.sleep(300)
+
+    {:ok, api_key: api_key}
+  end
+
+  setup do
+    # Per-test handler id keeps events scoped to the calling process. The
+    # relay runs on the proxy node and forwards events here as messages.
     handler_id = "streaming-body-matcher-over-cap-#{System.unique_integer([:positive])}"
 
-    :telemetry.attach_many(
+    RemoteTelemetry.attach(
       handler_id,
       [
         [:reactive_proxy, :streaming, :body_inspection, :skipped],
         [:reactive_proxy, :streaming, :body_inspection, :buffered]
-      ],
-      fn event, measurements, metadata, _config ->
-        Agent.update(agent, fn acc -> [{event, measurements, metadata} | acc] end)
-      end,
-      nil
+      ]
     )
 
-    on_exit(fn -> :telemetry.detach(handler_id) end)
+    on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
 
-    %{telemetry_agent: agent}
-  end
+    # Drain any messages already queued so each test starts clean.
+    _ = RemoteTelemetry.drain(0)
 
-  setup ctx do
-    # Reset the agent before each test so we only capture this test's events.
-    Agent.update(ctx.telemetry_agent, fn _ -> [] end)
-    # TODO(T044/T046): configure tenant fixture `streaming-body-match`:
-    #   * body_inspect_max_bytes: 1_048_576 (1 MB)
-    #   * mock with request_body_json matcher on /api/orders
-    #   * header rule (e.g. add X-Tenant-Id) so we can verify "header rules
-    #     still apply alongside skipped body matcher".
-    # For now this test will fail at runtime because the streaming path
-    # and these fixtures do not exist yet.
     :ok
   end
 
-  test "5 MB JSON over 1 MB cap: matcher skipped, forwarding proceeds streaming",
-       %{telemetry_agent: agent} do
+  test "5 MB JSON over 1 MB cap: matcher skipped, forwarding proceeds streaming" do
     {upstream_port, server_task} = BF.start_capture_upstream(body_bytes: @over_cap_size)
 
     test_id = "streaming-over-cap-#{System.unique_integer([:positive])}"
@@ -107,8 +135,10 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     # bytes match what the client sent (the over-cap skip must NOT prevent
     # forwarding — that is the whole point of FR-029a).
     assert is_binary(upstream_bytes), "Upstream did not receive the request"
+
     assert byte_size(upstream_bytes) >= byte_size(request),
            "Upstream did not receive the full request body — forwarding broke under over-cap skip"
+
     assert upstream_bytes == request,
            "Body bytes diverged from client send — streaming path did not preserve body bytes"
 
@@ -116,7 +146,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     # 200 OK, not a synthesized mock response.
     assert response =~ "200", "Expected 200 from upstream, got:\n#{response}"
 
-    events = collect_events(agent)
+    events = RemoteTelemetry.drain(500)
 
     skipped =
       Enum.filter(events, fn
@@ -138,13 +168,13 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     exchange = wait_for_recording(test_id, 10_000)
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
+
     assert exchange.forwarding_mode == :streaming,
            "Expected :streaming forwarding_mode (mock was skipped over cap), got " <>
              inspect(exchange.forwarding_mode)
   end
 
-  test "URL/method/header mocks/rules still apply alongside the skipped body matcher",
-       %{telemetry_agent: _agent} do
+  test "URL/method/header mocks/rules still apply alongside the skipped body matcher" do
     # TODO(T044/T046): configure a URL-only mock for `/api/orders/forced-mock`
     # on the same tenant. The body matcher mock above is on `/api/orders`;
     # this URL is different so the URL mock should fire even though body
@@ -192,10 +222,6 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     prefix <> filler <> suffix
   end
 
-  defp collect_events(agent) do
-    Agent.get(agent, & &1) |> Enum.reverse()
-  end
-
   defp wait_for_recording(test_id, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout
     do_wait(test_id, deadline)
@@ -228,6 +254,59 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
       {:ok, [ex]} -> ex
       _ -> nil
     end
+  end
+
+  defp create_mock(tenant_id, attrs, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/tests"
+
+    attrs_with_defaults =
+      Map.merge(
+        %{tenant_id: tenant_id, type: "mock", enabled: true, priority: 1, status_code: 200},
+        attrs
+      )
+
+    body = Jason.encode!(%{data: %{type: "test", attributes: attrs_with_defaults}})
+
+    case Req.post(url, body: body, headers: auth_headers(api_key)) do
+      {:ok, %{status: status, body: response_body}} when status in [200, 201] ->
+        {:ok, %{id: get_in(response_body, ["data", "id"])}}
+
+      {:ok, %{status: status, body: body}} ->
+        {:error, {status, body}}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp delete_test(tenant_id, test_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/tests/#{test_id}"
+    Req.delete(url, headers: auth_headers(api_key))
+    :ok
+  end
+
+  defp cleanup_all_tests(tenant_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/tests"
+
+    case Req.get(url, headers: auth_headers(api_key)) do
+      {:ok, %{status: 200, body: %{"data" => tests}}} ->
+        for %{"id" => id} <- tests do
+          delete_test(tenant_id, id, api_key)
+        end
+
+      _ ->
+        :ok
+    end
+
+    :ok
+  end
+
+  defp auth_headers(api_key) do
+    [
+      {"authorization", "Bearer #{api_key}"},
+      {"content-type", "application/vnd.api+json"},
+      {"accept", "application/vnd.api+json"}
+    ]
   end
 end
 
