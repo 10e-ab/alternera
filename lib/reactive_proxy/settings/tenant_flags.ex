@@ -125,11 +125,18 @@ defmodule ReactiveProxy.Settings.TenantFlags do
     mocks = Map.get(sources, :mocks, []) |> List.wrap()
     tests = Map.get(sources, :tests, []) |> List.wrap()
 
-    inspection_inputs = rules ++ mocks ++ tests
+    # Only enabled rules/mocks/tests count — a disabled rule has zero
+    # runtime effect, so its body-transform shouldn't pin the tenant on
+    # the legacy path.
+    active_rules = Enum.filter(rules, &enabled?/1)
+    active_mocks = Enum.filter(mocks, &enabled?/1)
+    active_tests = Enum.filter(tests, &enabled?/1)
+
+    inspection_inputs = active_rules ++ active_mocks ++ active_tests
 
     %{
       body_inspection_required: Enum.any?(inspection_inputs, &reads_body?/1),
-      body_mutation_required: Enum.any?(rules, &mutates_body?/1)
+      body_mutation_required: Enum.any?(active_rules, &mutates_body?/1)
     }
   end
 
@@ -158,6 +165,18 @@ defmodule ReactiveProxy.Settings.TenantFlags do
       # leak unsupported features into streaming.
       %{body_inspection_required: true, body_mutation_required: true}
   end
+
+  # Default to enabled when the field is absent (test stub maps without
+  # an :enabled key are treated as active — matches existing test
+  # fixtures that don't carry the field).
+  defp enabled?(entry) when is_map(entry) do
+    case Map.get(entry, :enabled, Map.get(entry, "enabled", true)) do
+      false -> false
+      _ -> true
+    end
+  end
+
+  defp enabled?(_), do: true
 
   @doc """
   Recompute the derived flags for `tenant_id`, persist them to the tenant

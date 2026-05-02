@@ -1197,6 +1197,31 @@
                 else: "Disabled (parse-and-reserialize)"}
             </.reactive_badge>
           </:item>
+          <:item label="Body inspection cap">
+            <.reactive_badge color="blue" variant="small">
+              {format_bytes(@tenant.body_inspect_max_bytes || 1_048_576)}
+            </.reactive_badge>
+          </:item>
+          <:item label="Body inspection required (derived)">
+            <.reactive_badge
+              color={if @tenant.body_inspection_required, do: "purple", else: "gray"}
+              variant="small"
+            >
+              {if @tenant.body_inspection_required,
+                do: "Active — buffering bodies for matchers/predicates",
+                else: "Inactive — no body buffering"}
+            </.reactive_badge>
+          </:item>
+          <:item label="Body mutation required (derived)">
+            <.reactive_badge
+              color={if @tenant.body_mutation_required, do: "red", else: "gray"}
+              variant="small"
+            >
+              {if @tenant.body_mutation_required,
+                do: "Active — pinned to parse-and-reserialize",
+                else: "Inactive"}
+            </.reactive_badge>
+          </:item>
           <:item label="Recording Mode">
             <.reactive_badge
               color={if @tenant.recording_mode == :record_selected, do: "purple", else: "blue"}
