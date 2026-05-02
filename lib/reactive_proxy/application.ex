@@ -53,6 +53,11 @@ defmodule ReactiveProxy.Application do
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()
 
+    # Initialize tenant streaming-flags cache (ETS table) — owned by this
+    # application supervisor process so it persists for the proxy's lifetime
+    # instead of being created lazily by short-lived proxy workers.
+    ReactiveProxy.Settings.TenantFlags.init_cache()
+
     # Initialize HTTP/2 direct writer ETS table for bypassing GenServer mailbox
     H2DirectWriter.init()
 

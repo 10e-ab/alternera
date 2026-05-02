@@ -43,38 +43,29 @@ tenants = Ash.read!(Tenant, actor: actor)
       body_mutation_required: mutation?
     } = ReactiveProxy.Settings.TenantFlags.compute(tenant)
 
-    needs_basic_update? =
+    # We deliberately persist only the derived booleans. The PathSelector
+    # routes `body_mutation_required: true` tenants to legacy regardless
+    # of `force_parse_reserialize`, so we don't auto-flip the operator's
+    # `force_parse_reserialize` flag here.
+    needs_update? =
       tenant.body_inspection_required != inspection? or
         tenant.body_mutation_required != mutation?
 
-    needs_protocol_update? =
-      mutation? and tenant.force_parse_reserialize != true
-
     cond do
-      not needs_basic_update? and not needs_protocol_update? ->
+      not needs_update? ->
         Logger.debug("[backfill] tenant #{tenant.id}: no change")
         {updated_acc, skipped_acc + 1}
 
       true ->
-        if needs_basic_update? do
-          tenant
-          |> Ash.Changeset.for_update(:update_basic, %{
-            body_inspection_required: inspection?,
-            body_mutation_required: mutation?
-          })
-          |> Ash.update!(actor: actor)
-        end
-
-        if needs_protocol_update? do
-          tenant
-          |> Ash.Changeset.for_update(:update_protocol, %{
-            force_parse_reserialize: true
-          })
-          |> Ash.update!(actor: actor)
-        end
+        tenant
+        |> Ash.Changeset.for_update(:update_basic, %{
+          body_inspection_required: inspection?,
+          body_mutation_required: mutation?
+        })
+        |> Ash.update!(actor: actor)
 
         Logger.info(
-          "[backfill] tenant #{tenant.id}: inspection=#{inspection?} mutation=#{mutation?} parse_reserialize=#{needs_protocol_update?}"
+          "[backfill] tenant #{tenant.id}: inspection=#{inspection?} mutation=#{mutation?}"
         )
 
         {updated_acc + 1, skipped_acc}

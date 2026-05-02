@@ -62,7 +62,9 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
         name: "Add X-Tenant-Id on streaming path #{test_id}",
         # Match the path so the rule fires.
         host_pattern: ".*",
-        path_pattern: rule_path,
+        conditions: [
+          %{type: "path", operator: "equals", pattern: rule_path}
+        ],
         enabled: true,
         priority: 1,
         request_transformations: [
@@ -129,7 +131,9 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
       create_routing_rule(@tenant_id, %{
         name: "Mode check rule #{test_id}",
         host_pattern: ".*",
-        path_pattern: rule_path,
+        conditions: [
+          %{type: "path", operator: "equals", pattern: rule_path}
+        ],
         enabled: true,
         priority: 1,
         request_transformations: [

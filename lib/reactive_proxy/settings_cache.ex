@@ -451,7 +451,11 @@ defmodule ReactiveProxy.SettingsCache do
         if(is_boolean(tenant.force_parse_reserialize),
           do: tenant.force_parse_reserialize,
           else: true
-        )
+        ),
+      # Spec 023-streaming-proxy: derived streaming flags + inspection cap
+      body_inspect_max_bytes: tenant.body_inspect_max_bytes || 1_048_576,
+      body_inspection_required: tenant.body_inspection_required || false,
+      body_mutation_required: tenant.body_mutation_required || false
     }
   end
 

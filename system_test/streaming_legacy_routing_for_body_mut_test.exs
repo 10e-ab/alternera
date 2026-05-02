@@ -85,7 +85,9 @@ defmodule ReactiveProxy.SystemTest.StreamingLegacyRoutingForBodyMutTest do
       create_routing_rule(@tenant_id, %{
         name: "Body replace rule #{test_id}",
         host_pattern: ".*",
-        path_pattern: rule_path,
+        conditions: [
+          %{type: "path", operator: "equals", pattern: rule_path}
+        ],
         enabled: true,
         priority: 1,
         request_transformations: [
@@ -179,7 +181,9 @@ defmodule ReactiveProxy.SystemTest.StreamingLegacyRoutingForBodyMutTest do
       create_routing_rule(@tenant_id, %{
         name: "No-stream-attempt rule #{test_id}",
         host_pattern: ".*",
-        path_pattern: rule_path,
+        conditions: [
+          %{type: "path", operator: "equals", pattern: rule_path}
+        ],
         enabled: true,
         priority: 1,
         request_transformations: [

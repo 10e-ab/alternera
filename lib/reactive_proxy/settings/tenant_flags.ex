@@ -189,37 +189,68 @@ defmodule ReactiveProxy.Settings.TenantFlags do
   end
 
   defp persist_flags(tenant_id, flags, actor) do
+    # We persist the two derived booleans only. We deliberately do NOT
+    # touch `force_parse_reserialize` from here:
+    #
+    #   * `force_parse_reserialize` is operator-set. Auto-flipping it on
+    #     would trap the operator's flag at `true` forever (because we
+    #     have no signal for when to flip it back off).
+    #   * `PathSelector` already checks `body_mutation_required` first
+    #     and routes those tenants to legacy regardless of
+    #     `force_parse_reserialize`. The redundant write was the bug
+    #     that pinned tenants on the legacy path even after the
+    #     mutating rule was removed.
     with {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: actor),
          basic_attrs = %{
            body_inspection_required: flags.body_inspection_required,
            body_mutation_required: flags.body_mutation_required
          },
-         {:ok, tenant} <-
+         {:ok, updated} <-
            tenant
            |> Ash.Changeset.for_update(:update_basic, basic_attrs)
-           |> Ash.update(actor: actor),
-         :ok <- maybe_force_parse_reserialize(tenant, flags, actor) do
+           |> Ash.update(actor: actor) do
+      # Refresh the settings cache so PathSelector / Settings.* read the
+      # newly-persisted derived flags on the next request. Without this
+      # the ETS-backed SettingsCache holds the prior tenant snapshot
+      # until its periodic full refresh (default 60s).
+      _ = ReactiveProxy.SettingsCache.update_tenant_settings(tenant_id, updated)
       :ok
     else
       {:error, reason} -> {:error, reason}
     end
   end
 
-  defp maybe_force_parse_reserialize(tenant, %{body_mutation_required: true}, actor) do
-    if tenant.force_parse_reserialize do
-      :ok
-    else
-      tenant
-      |> Ash.Changeset.for_update(:update_protocol, %{force_parse_reserialize: true})
-      |> Ash.update(actor: actor)
-      |> case do
-        {:ok, _} -> :ok
-        {:error, reason} -> {:error, reason}
-      end
+  @doc """
+  Initialize the ETS-backed lookup table.
+
+  Called from `ReactiveProxy.Application.start/2` so the table is owned by
+  the application supervisor process (long-lived) rather than whichever
+  proxy worker happens to call `lookup/1` first. Race-safe: subsequent
+  invocations are no-ops.
+  """
+  @spec init_cache() :: :ok
+  def init_cache do
+    case :ets.whereis(@ets_table) do
+      :undefined ->
+        try do
+          :ets.new(@ets_table, [
+            :named_table,
+            :public,
+            :set,
+            read_concurrency: true,
+            write_concurrency: true
+          ])
+
+          :ok
+        rescue
+          # Race: another caller (test setup, restart, ...) won the create.
+          ArgumentError -> :ok
+        end
+
+      _ref ->
+        :ok
     end
   end
-
-  defp maybe_force_parse_reserialize(_tenant, _flags, _actor), do: :ok
 
   @doc """
   Cache `flags` for `tenant_id` in the ETS-backed lookup table.
@@ -370,13 +401,18 @@ defmodule ReactiveProxy.Settings.TenantFlags do
   defp ensure_table do
     case :ets.whereis(@ets_table) do
       :undefined ->
-        :ets.new(@ets_table, [
-          :named_table,
-          :public,
-          :set,
-          read_concurrency: true,
-          write_concurrency: true
-        ])
+        try do
+          :ets.new(@ets_table, [
+            :named_table,
+            :public,
+            :set,
+            read_concurrency: true,
+            write_concurrency: true
+          ])
+        rescue
+          # Race: another process won the create. The table now exists; reuse it.
+          ArgumentError -> @ets_table
+        end
 
       _ref ->
         @ets_table

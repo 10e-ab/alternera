@@ -220,24 +220,35 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   end
 
   defp legacy_load_flags(tenant_id, opts) do
+    # Single source of truth: SettingsCache. The cache row carries
+    # `force_parse_reserialize` plus the streaming-derived booleans, all
+    # refreshed together when a tenant is updated.
+    settings = safe_get_settings(tenant_id)
+
     fpr =
       case Keyword.fetch(opts, :force_parse_reserialize) do
         {:ok, value} -> value
-        :error -> safe_setting(tenant_id, :get_force_parse_reserialize, true)
-      end
-
-    derived =
-      case ReactiveProxy.Settings.TenantFlags.lookup(tenant_id) do
-        {:ok, derived} -> derived
-        :error -> %{body_inspection_required: false, body_mutation_required: false}
+        :error -> Map.get(settings, :force_parse_reserialize, true)
       end
 
     %{
       force_parse_reserialize: fpr,
-      body_mutation_required: Map.get(derived, :body_mutation_required, false),
-      body_inspection_required: Map.get(derived, :body_inspection_required, false),
-      body_inspect_max_bytes: safe_setting(tenant_id, :get_body_inspect_max_bytes, 1_048_576)
+      body_mutation_required: Map.get(settings, :body_mutation_required, false),
+      body_inspection_required: Map.get(settings, :body_inspection_required, false),
+      body_inspect_max_bytes: Map.get(settings, :body_inspect_max_bytes, 1_048_576)
     }
+  end
+
+  defp safe_get_settings(nil), do: %{}
+
+  defp safe_get_settings(tenant_id) when is_binary(tenant_id) do
+    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
+      ReactiveProxy.SettingsCache.get_settings(tenant_id)
+    else
+      %{}
+    end
+  rescue
+    _ -> %{}
   end
 
   defp legacy_load_allowed_outbound(tenant_id, opts) do
