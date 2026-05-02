@@ -67,7 +67,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
       refute has_element?(view, "*", "BASE_URL")
       # Direct URL navigation to the disabled tab shows a clear empty state
       # rather than a blank content area
-      assert has_element?(view, "p", "Variables are not available on your current plan")
+      assert has_element?(view, "p", "Variables are not available on your current plan.")
     end
 
     test "Ash Variable read filters all results for unauthorized actor", %{
