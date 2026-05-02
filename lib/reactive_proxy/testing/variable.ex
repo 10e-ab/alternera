@@ -270,13 +270,20 @@ defmodule ReactiveProxy.Testing.Variable do
     # for a new actor type, gate it inside the bypass condition or place
     # the new policy below this block.
     #
-    # IMPORTANT: `authorize_if always()` is intentional and load-bearing.
-    # `forbid_unless` only produces :forbidden (feature off) or :unknown
-    # (feature on, no opinion). Ash AND's all policies and treats :unknown
-    # as forbidden, which would block every role-based policy below from
-    # ever granting access. The trailing `authorize_if always()` upgrades
-    # :unknown -> :authorized when the feature is on, allowing the role
-    # policies below to make the final access decision.
+    # IMPORTANT: `authorize_if always()` is intentional and load-bearing,
+    # but for a subtle reason specific to Ash read action semantics.
+    # `forbid_unless` returns :forbidden (feature off) or :unknown (feature
+    # on, no opinion). :unknown alone leaves the action without an explicit
+    # :authorized verdict, and Ash only converts the role policies' below
+    # `authorize_if expr(...)` clauses into row-level SQL filters when the
+    # action has already been granted authorization. Without the trailing
+    # `authorize_if always()`, legitimate members would see `{:ok, []}`
+    # (zero rows returned) on read instead of their tenant's variables.
+    #
+    # NB: for write resources where every action type is covered by an
+    # explicit role policy below, this pattern is safe; on a resource where
+    # some action paths are unguarded, `authorize_if always()` here would
+    # over-authorize — a footgun if this pattern is copied elsewhere.
     policy always() do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
       authorize_if always()
