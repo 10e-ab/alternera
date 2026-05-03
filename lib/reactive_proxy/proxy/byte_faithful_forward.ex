@@ -241,9 +241,16 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   end
 
   # Stash the captured prefix + resume framing in state so `attempt_request`
-  # can send the prefix and stream the rest from inbound. URL/header-only
-  # mocks are NOT checked here (step 5 will add that with body drain).
-  # Body matchers couldn't run anyway since the decoded view is truncated.
+  # can send the prefix and stream the rest from inbound. Body matchers
+  # cannot run on an over-cap body — the decoded view is truncated — but
+  # URL/header-only mocks still get a chance via `TestExecutor.execute/2`
+  # with `body=<<>>`. On match, drain the rest of the body so keep-alive
+  # survives, then dispatch the mock.
+  #
+  # Spy-and-continue on over-cap is a documented v1.5 limitation: the
+  # spy match falls through to streaming forward without spy semantics,
+  # because we'd need to capture and rewrite the response and the request
+  # body has already been partially consumed.
   defp handle_request_over_cap(parsed, state, rule_request, prefix, leftover, ib, resume) do
     state =
       state
@@ -252,7 +259,46 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       |> Map.put(:preloaded_inspection, ib)
       |> Map.put(:preloaded_resume, resume)
 
-    apply_rules_and_dispatch(parsed, state, rule_request)
+    case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+      {:ok, mock_response} ->
+        case drain_remaining_body(state, resume) do
+          :ok ->
+            # The body-continuation bytes that pre_buffer returned as
+            # `leftover` were just consumed by the drain. Clear so
+            # `restore_pipeline_from_preload` resets `pipeline_buffer`
+            # to <<>>, not back to the now-stale leftover.
+            state = Map.put(state, :preloaded_leftover, <<>>)
+            handle_test_executor_mock(parsed, state, mock_response)
+
+          {:error, reason} ->
+            Logger.warning(
+              "ByteFaithfulForward: drain after over-cap mock failed: #{inspect(reason)}"
+            )
+
+            _ = finalize_inspection_buffer(ib)
+            :ok
+        end
+
+      _ ->
+        apply_rules_and_dispatch(parsed, state, rule_request)
+    end
+  end
+
+  # Consume and discard the remainder of the inbound body after pre_buffer
+  # captured the over-cap prefix. Used when a URL/header-only mock fires
+  # mid-body — we have to read past the body terminator before the next
+  # pipelined request can be parsed cleanly. `to: nil` + `:discard` makes
+  # `Http1BodyTee.stream/5` send-nothing; the existing chunked / length
+  # parsers handle the framing.
+  defp drain_remaining_body(state, resume) do
+    initial = Map.get(state, :preloaded_leftover) || <<>>
+    opts = [initial_data: initial]
+
+    case Http1BodyTee.stream(state.inbound, nil, resume, :discard, opts) do
+      {:ok, _captured, _leftover} -> :ok
+      {:ok, _captured, _leftover, _ib} -> :ok
+      {:error, _} = err -> err
+    end
   end
 
   defp handle_request_with_body(parsed, state, rule_request, body, leftover, ib) do
