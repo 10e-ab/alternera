@@ -200,15 +200,15 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
             rule_request = Map.put(rule_request, :body, matcher_body)
             handle_request_with_body(parsed, state, rule_request, body, leftover, ib)
 
-          # Chunked over-cap: pre_buffer consumed a prefix of the body to
-          # discover the cap was exceeded, but body matchers can't run on
-          # a truncated decoded view. Fall back to the legacy parse-
-          # reserialize handler with the captured bytes re-prepended so
-          # the legacy chunked parser sees an intact body. Step 4 will
-          # replace this with `send_prefix_then_stream` so chunked
-          # over-cap stays on the streaming forward path.
-          {:fallback, raw_bytes} ->
-            {:fallback, raw_bytes}
+          # Body exceeded the inspection cap. We've captured a clean-
+          # boundary prefix; the rest is still on the inbound socket.
+          # Body matchers can't run (decoded view truncated) so we skip
+          # the TestExecutor mock check entirely — step 5 will add
+          # URL/header-only mock dispatch with body drain. The forward
+          # path uses `send_prefix_then_stream` to keep the request on
+          # the streaming codec rather than falling back to legacy.
+          {:cap_exceeded, prefix, leftover, ib, resume, state} ->
+            handle_request_over_cap(parsed, state, rule_request, prefix, leftover, ib, resume)
 
           {:no_pre_buffer, state} ->
             handle_request_without_body(parsed, state, rule_request)
@@ -238,6 +238,21 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       _ ->
         apply_rules_and_dispatch(parsed, state, rule_request)
     end
+  end
+
+  # Stash the captured prefix + resume framing in state so `attempt_request`
+  # can send the prefix and stream the rest from inbound. URL/header-only
+  # mocks are NOT checked here (step 5 will add that with body drain).
+  # Body matchers couldn't run anyway since the decoded view is truncated.
+  defp handle_request_over_cap(parsed, state, rule_request, prefix, leftover, ib, resume) do
+    state =
+      state
+      |> Map.put(:preloaded_prefix, prefix)
+      |> Map.put(:preloaded_leftover, leftover)
+      |> Map.put(:preloaded_inspection, ib)
+      |> Map.put(:preloaded_resume, resume)
+
+    apply_rules_and_dispatch(parsed, state, rule_request)
   end
 
   defp handle_request_with_body(parsed, state, rule_request, body, leftover, ib) do
@@ -329,11 +344,18 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         # existing handler re-parses and forwards normally. The recorded
         # exchange picks up `forwarding_mode: :parse_reserialize` from
         # `HttpExchangeRecorder` defaults.
+        #
+        # When pre-buffered (Phase B), the body bytes have been drained
+        # from inbound — re-prepend them too so the legacy chunked /
+        # length parser sees an intact body. For over-cap chunked, the
+        # remaining body is still on the socket and the legacy parser
+        # reads it after consuming the prefix from raw_bytes.
         Logger.debug(
           "ByteFaithfulForward: rule transformed request, falling back to parse-reserialize"
         )
 
-        raw_bytes = parsed.raw_request_line <> parsed.raw_headers <> state.pipeline_buffer
+        _ = release_inspection_buffer(Map.get(state, :preloaded_inspection))
+        raw_bytes = build_fallback_raw_bytes(parsed, state)
         {:fallback, raw_bytes}
 
       {:mock, mock} ->
@@ -530,13 +552,27 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
         # When the body was pre-buffered (Phase B path), send it directly
         # to upstream from the captured bytes and skip the streaming read
-        # loop — inbound has already been drained for this request. The
-        # inspection buffer travels on `state.preloaded_inspection` and is
-        # finalized below. Otherwise, allocate a per-request inspection
-        # buffer here (Phase A streaming path).
+        # loop — inbound has already been drained for this request.
+        # `:preloaded_body` is the under-cap full body; `:preloaded_prefix`
+        # is the over-cap captured prefix that needs prefix-then-stream.
+        # The inspection buffer travels on `state.preloaded_inspection`
+        # and is finalized below. Otherwise, allocate a per-request
+        # inspection buffer here (Phase A streaming path).
         body_result =
-          case Map.get(state, :preloaded_body) do
-            nil ->
+          cond do
+            Map.get(state, :preloaded_body) != nil ->
+              send_preloaded_body(
+                state.upstream,
+                Map.get(state, :preloaded_body),
+                request_tee,
+                Map.get(state, :preloaded_leftover, <<>>),
+                Map.get(state, :preloaded_inspection)
+              )
+
+            Map.get(state, :preloaded_prefix) != nil ->
+              send_prefix_then_stream(state, request_tee)
+
+            true ->
               inspection_buffer = maybe_allocate_inspection_buffer(parsed, state)
 
               stream_body(
@@ -547,15 +583,6 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
                 initial_body,
                 inspection_buffer
               )
-
-            body ->
-              send_preloaded_body(
-                state.upstream,
-                body,
-                request_tee,
-                Map.get(state, :preloaded_leftover, <<>>),
-                Map.get(state, :preloaded_inspection)
-              )
           end
 
         case body_result do
@@ -564,6 +591,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
               state
               |> Map.put(:pipeline_buffer, leftover)
               |> Map.put(:preloaded_body, nil)
+              |> Map.put(:preloaded_prefix, nil)
+              |> Map.put(:preloaded_resume, nil)
               |> Map.put(:preloaded_leftover, nil)
               |> Map.put(:preloaded_inspection, nil)
 
@@ -647,6 +676,49 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     end
   end
 
+  # Phase B over-cap: the captured prefix has been recorded byte-faithfully
+  # but the body is too large to inspect fully. Send the prefix to upstream,
+  # then continue streaming the rest from inbound with the resume framing.
+  # The inspection buffer is in `:over_cap` state; further `feed/2` calls
+  # are no-ops, but threading it through keeps `wire_size` accurate for
+  # telemetry's eventual `:skipped` event.
+  defp send_prefix_then_stream(state, request_tee) do
+    prefix = Map.get(state, :preloaded_prefix)
+    leftover_init = Map.get(state, :preloaded_leftover, <<>>)
+    ib = Map.get(state, :preloaded_inspection)
+    resume = Map.get(state, :preloaded_resume)
+
+    case do_send(state.upstream, prefix) do
+      :ok ->
+        tee_after_prefix = ReactiveProxy.Proxy.BodyTee.capture(request_tee, prefix)
+
+        opts = [initial_data: leftover_init, inspection_buffer: ib]
+
+        case Http1BodyTee.stream(
+               state.inbound,
+               state.upstream,
+               resume,
+               {:body_tee, tee_after_prefix},
+               opts
+             ) do
+          {:ok, {:body_tee, tee_after}, leftover, ib_after} ->
+            {:ok, tee_after, leftover, ib_after}
+
+          # `:no_body` resume can't actually happen here (resume is
+          # always {:length, _} or :chunked) but cover the shape for
+          # completeness.
+          {:ok, nil, leftover, ib_after} ->
+            {:ok, tee_after_prefix, leftover, ib_after}
+
+          {:error, _} = err ->
+            err
+        end
+
+      {:error, reason} ->
+        {:error, {:upstream_send_failed, reason}}
+    end
+  end
+
   defp stream_body(inbound, upstream, framing, request_tee, initial_data, inspection_buffer) do
     opts = [initial_data: initial_data, inspection_buffer: inspection_buffer]
 
@@ -688,28 +760,26 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # Eligibility:
   #
   #   * Streaming decision says `inspection_buffer: :allocate`.
-  #   * Body framing is `{:length, n}` with `n <= cap`, OR `:chunked`.
+  #   * Body framing is `{:length, _}` or `:chunked`.
   #
-  # `:no_body` and length > cap fall through to the streaming-during-
-  # forward path. Chunked falls into `pre_buffer/4` which decides full
-  # vs over-cap by reading until the inspection buffer's `:over_cap`
-  # transition fires.
+  # `:no_body` falls through to the streaming-during-forward path.
+  # `pre_buffer/4` decides full vs over-cap: length under-cap fits in
+  # one shot; length over-cap captures `cap` bytes; chunked reads
+  # chunks until the inspection buffer's `:over_cap` transition.
   #
   # Returns:
   #
   #   * `{:pre_buffered, body, matcher_body, leftover, ib, state}` —
-  #     body is the byte-faithful captured body; matcher_body is the
-  #     decoded view appropriate for the matcher engine (raw bytes for
-  #     length-framed identity bodies, `peek_decoded(ib)` for chunked).
-  #   * `{:fallback, raw_bytes}` — chunked over-cap. Captured prefix +
-  #     leftover are re-prepended to raw_bytes so the legacy parse-
-  #     reserialize handler sees an intact body. The inspection buffer
-  #     is finalized (firing `:skipped`) before the fallback. (Step 4
-  #     will replace this with a streaming-forward prefix path so over-
-  #     cap chunked stays on the streaming codec.)
-  #   * `{:no_pre_buffer, state}` — not eligible, or pre-buffering failed
-  #     before consuming any body bytes (the original prefix is restored
-  #     into `pipeline_buffer`).
+  #     under-cap. body is the byte-faithful captured body; matcher_body
+  #     is the decoded view appropriate for matcher input (raw bytes
+  #     for length-framed identity, `peek_decoded(ib)` for chunked).
+  #   * `{:cap_exceeded, prefix, leftover, ib, resume, state}` — body
+  #     exceeded the cap. `prefix` is the byte-faithful captured prefix;
+  #     `resume` is `{:length, remaining}` or `:chunked`. The forward
+  #     path sends `prefix` to upstream then streams the rest with
+  #     `framing = resume` and `initial_data = leftover`.
+  #   * `{:no_pre_buffer, state}` — not eligible, or pre-buffering
+  #     failed before consuming any bytes (`pipeline_buffer` restored).
   defp maybe_pre_buffer_body(parsed, state) do
     decision = streaming_decision(state)
     framing = Http1RequestParser.body_framing(parsed)
@@ -725,7 +795,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         cap = Map.get(decision, :inspection_cap_bytes) || 1_048_576
 
         case framing do
-          {:length, n} when n <= cap -> do_pre_buffer_body(parsed, state, framing, cap)
+          {:length, _n} -> do_pre_buffer_body(parsed, state, framing, cap)
           :chunked -> do_pre_buffer_body(parsed, state, :chunked, cap)
           _ -> {:no_pre_buffer, state}
         end
@@ -744,15 +814,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         matcher_body = compute_matcher_body(framing, body, ib_after)
         {:pre_buffered, body, matcher_body, leftover, ib_after, state}
 
-      {:over_cap, prefix, leftover, ib_after, _resume} ->
-        # Body matchers can't run (decoded view truncated). Fire `:skipped`
-        # via finalize, then hand the legacy parse-reserialize handler an
-        # intact request: head + captured prefix + any leftover. The
-        # remaining body chunks are still on the inbound socket; the
-        # legacy chunked parser reads them.
-        _ = finalize_inspection_buffer(ib_after)
-        raw_bytes = parsed.raw_request_line <> parsed.raw_headers <> prefix <> leftover
-        {:fallback, raw_bytes}
+      {:over_cap, prefix, leftover, ib_after, resume} ->
+        {:cap_exceeded, prefix, leftover, ib_after, resume, state}
 
       {:error, _reason} ->
         _ = release_inspection_buffer(ib)
@@ -760,6 +823,28 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         # without losing any already-arrived body bytes.
         {:no_pre_buffer, %{state | pipeline_buffer: initial}}
     end
+  end
+
+  # Construct raw bytes for legacy parse-reserialize fallback. Includes
+  # any Phase-B preloaded body bytes (full body for under-cap, captured
+  # prefix for over-cap) plus the leftover, so the legacy handler sees
+  # an intact body. For non-pre-buffered requests this collapses to the
+  # original behavior: head + pipeline_buffer.
+  defp build_fallback_raw_bytes(parsed, state) do
+    preloaded =
+      cond do
+        Map.get(state, :preloaded_body) != nil -> Map.get(state, :preloaded_body)
+        Map.get(state, :preloaded_prefix) != nil -> Map.get(state, :preloaded_prefix)
+        true -> <<>>
+      end
+
+    leftover = Map.get(state, :preloaded_leftover) || <<>>
+
+    parsed.raw_request_line <>
+      parsed.raw_headers <>
+      state.pipeline_buffer <>
+      preloaded <>
+      leftover
   end
 
   # Length-framed identity bodies: matcher input = raw bytes (current
@@ -796,6 +881,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         state
         |> Map.put(:pipeline_buffer, leftover)
         |> Map.put(:preloaded_body, nil)
+        |> Map.put(:preloaded_prefix, nil)
+        |> Map.put(:preloaded_resume, nil)
         |> Map.put(:preloaded_leftover, nil)
     end
   end

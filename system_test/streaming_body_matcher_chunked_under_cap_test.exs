@@ -7,26 +7,28 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
   @moduledoc """
-  Step 3 of `docs/PHASE_B_H1_PARTIAL_FLUSH.md` — chunked under-cap body
-  matcher dispatch.
+  Steps 3 and 4 of `docs/PHASE_B_H1_PARTIAL_FLUSH.md` — chunked body
+  matcher dispatch (under-cap full + over-cap prefix-then-stream).
 
-  Tenant has a mock with a `request_body_json` matcher. A client sends
-  a `Transfer-Encoding: chunked` JSON request whose decoded size fits
-  the inspection cap (1 MiB default). The proxy:
+  Tenant has a mock with a `request_body_json` matcher. The proxy:
 
     1. Pre-buffers the chunked body via `Http1BodyTee.pre_buffer/4`,
        capturing the byte-faithful chunk-encoded bytes and feeding
        decoded body bytes to the inspection buffer.
-    2. Hands the *decoded* view (via `InspectionBuffer.peek_decoded/1`)
-       to the matcher engine — the byte-faithful body carries chunk
-       framing matchers can't parse.
-    3. Either fires the mock (no upstream contact) when the JSON
-       matches, OR forwards the byte-faithful body verbatim to upstream
-       when it doesn't.
+    2. Under-cap: hands the *decoded* view (via
+       `InspectionBuffer.peek_decoded/1`) to the matcher engine — the
+       byte-faithful body carries chunk framing matchers can't parse —
+       and either fires the mock or forwards the byte-faithful body
+       verbatim to upstream.
+    3. Over-cap: skips body matchers (decoded view truncated) and runs
+       `send_prefix_then_stream` so the captured prefix is sent + the
+       rest of the body is streamed from inbound.
 
   Tests cover:
     - chunked JSON matches → mock fires; no upstream contact (#3)
     - chunked JSON does not match → upstream gets bytes (#4)
+    - chunked JSON OVER cap → matchers skipped; upstream gets full
+      body via prefix-then-stream (#6)
   """
   use ExUnit.Case, async: false
   require Logger
@@ -200,6 +202,82 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
            Sent #{byte_size(json_body)} bytes JSON; upstream got
            #{byte_size(upstream_decoded)} bytes decoded.
            """
+  end
+
+  test "chunked JSON OVER cap → matchers skipped; full body forwarded via prefix-then-stream", %{
+    api_key: api_key
+  } do
+    mock_path = "/api/chunked-overcap-#{System.unique_integer([:positive])}"
+
+    {:ok, mock} =
+      create_mock(
+        @tenant_id,
+        %{
+          name: "Chunked body matcher mock for over-cap test #{mock_path}",
+          conditions: %{
+            "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path},
+            "request_body_json" => %{
+              "type" => "request_body_json",
+              "operator" => "json_path",
+              "json_path" => "$.user.id",
+              "expected_value" => "42"
+            }
+          },
+          status_code: 200,
+          response_text_body: ~s({"mock":"should_not_fire"}),
+          response_headers: %{"content-type" => "application/json"}
+        },
+        api_key
+      )
+
+    on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
+    Process.sleep(500)
+
+    # 1.5 MB body — exceeds the default 1 MiB inspection cap. Body matcher
+    # cannot run; the prefix-then-stream forward path must deliver the
+    # full body to upstream byte-for-byte.
+    padding = String.duplicate("z", 1_500_000)
+    json_body = ~s({"user":{"id":42,"name":"alice"},"padding":"#{padding}"})
+
+    {upstream_port, server_task} =
+      BF.start_capture_upstream(expect_close: true, recv_timeout: 30_000)
+
+    request =
+      [
+        "POST #{mock_path} HTTP/1.1\r\n",
+        "Host: 127.0.0.1:#{upstream_port}\r\n",
+        "Content-Type: application/json\r\n",
+        "Transfer-Encoding: chunked\r\n",
+        "Connection: close\r\n",
+        "\r\n",
+        encode_chunked(json_body, chunk_size: 16_384)
+      ]
+      |> IO.iodata_to_binary()
+
+    {:ok, sock} = BF.connect_proxy()
+    :ok = :gen_tcp.send(sock, request)
+    response = BF.recv_response(sock, 15_000)
+    :gen_tcp.close(sock)
+
+    refute response =~ "should_not_fire",
+           "Mock fired despite over-cap body (matcher must skip): #{inspect(response)}"
+
+    upstream_bytes = Task.await(server_task, 30_000)
+    assert is_binary(upstream_bytes), "Upstream did not capture: #{inspect(upstream_bytes)}"
+
+    upstream_decoded = decode_chunked_body(upstream_bytes)
+
+    assert byte_size(upstream_decoded) == byte_size(json_body),
+           """
+           Decoded upstream body size mismatch — prefix-then-stream
+           dropped or duplicated bytes.
+
+           Sent: #{byte_size(json_body)} bytes JSON
+           Got:  #{byte_size(upstream_decoded)} bytes decoded
+           """
+
+    assert upstream_decoded == json_body,
+           "Body bytes diverged from client send — prefix-then-stream did not preserve body"
   end
 
   # ------------------------------------------------------------------
