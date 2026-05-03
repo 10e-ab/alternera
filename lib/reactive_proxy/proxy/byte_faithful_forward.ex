@@ -196,9 +196,19 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         # telemetry) and a forward-replay buffer (for sending to upstream
         # if no mock matches). On match the upstream is never contacted.
         case maybe_pre_buffer_body(parsed, state) do
-          {:pre_buffered, body, leftover, ib, state} ->
-            rule_request = Map.put(rule_request, :body, body)
+          {:pre_buffered, body, matcher_body, leftover, ib, state} ->
+            rule_request = Map.put(rule_request, :body, matcher_body)
             handle_request_with_body(parsed, state, rule_request, body, leftover, ib)
+
+          # Chunked over-cap: pre_buffer consumed a prefix of the body to
+          # discover the cap was exceeded, but body matchers can't run on
+          # a truncated decoded view. Fall back to the legacy parse-
+          # reserialize handler with the captured bytes re-prepended so
+          # the legacy chunked parser sees an intact body. Step 4 will
+          # replace this with `send_prefix_then_stream` so chunked
+          # over-cap stays on the streaming forward path.
+          {:fallback, raw_bytes} ->
+            {:fallback, raw_bytes}
 
           {:no_pre_buffer, state} ->
             handle_request_without_body(parsed, state, rule_request)
@@ -675,18 +685,31 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # runs, so body matchers see the actual bytes and a mock match can
   # short-circuit upstream contact.
   #
-  # Eligibility (v1, length-framed only):
+  # Eligibility:
   #
   #   * Streaming decision says `inspection_buffer: :allocate`.
-  #   * Body framing is `{:length, n}` AND `n` is within the inspection
-  #     cap (`body_inspect_max_bytes`).
+  #   * Body framing is `{:length, n}` with `n <= cap`, OR `:chunked`.
   #
-  # All other shapes (`:no_body`, `:chunked`, length > cap) fall through to
-  # the streaming-during-forward path; matcher evaluation against the body
-  # is not available in those cases for v1. Returns:
+  # `:no_body` and length > cap fall through to the streaming-during-
+  # forward path. Chunked falls into `pre_buffer/4` which decides full
+  # vs over-cap by reading until the inspection buffer's `:over_cap`
+  # transition fires.
   #
-  #   * `{:pre_buffered, body, leftover, ib, state}` on success
-  #   * `{:no_pre_buffer, state}` when not eligible or pre-buffering failed
+  # Returns:
+  #
+  #   * `{:pre_buffered, body, matcher_body, leftover, ib, state}` —
+  #     body is the byte-faithful captured body; matcher_body is the
+  #     decoded view appropriate for the matcher engine (raw bytes for
+  #     length-framed identity bodies, `peek_decoded(ib)` for chunked).
+  #   * `{:fallback, raw_bytes}` — chunked over-cap. Captured prefix +
+  #     leftover are re-prepended to raw_bytes so the legacy parse-
+  #     reserialize handler sees an intact body. The inspection buffer
+  #     is finalized (firing `:skipped`) before the fallback. (Step 4
+  #     will replace this with a streaming-forward prefix path so over-
+  #     cap chunked stays on the streaming codec.)
+  #   * `{:no_pre_buffer, state}` — not eligible, or pre-buffering failed
+  #     before consuming any body bytes (the original prefix is restored
+  #     into `pipeline_buffer`).
   defp maybe_pre_buffer_body(parsed, state) do
     decision = streaming_decision(state)
     framing = Http1RequestParser.body_framing(parsed)
@@ -702,25 +725,34 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         cap = Map.get(decision, :inspection_cap_bytes) || 1_048_576
 
         case framing do
-          {:length, n} when n <= cap -> do_pre_buffer_body(parsed, state, framing, n)
+          {:length, n} when n <= cap -> do_pre_buffer_body(parsed, state, framing, cap)
+          :chunked -> do_pre_buffer_body(parsed, state, :chunked, cap)
           _ -> {:no_pre_buffer, state}
         end
     end
   end
 
-  defp do_pre_buffer_body(parsed, state, framing, n) do
+  defp do_pre_buffer_body(parsed, state, framing, cap) do
     ib = maybe_allocate_inspection_buffer(parsed, state)
     initial = state.pipeline_buffer
     state = %{state | pipeline_buffer: <<>>}
 
     opts = [initial_data: initial, inspection_buffer: ib]
-    # Capture into memory bounded to the body length; `to: nil` is the
-    # capture-only mode (no forwarding to upstream — upstream isn't open
-    # yet). The byte-faithful tee is initialized later in attempt_request
-    # against the captured body.
-    case Http1BodyTee.stream(state.inbound, nil, framing, {:memory, n}, opts) do
-      {:ok, body, leftover, ib_after} ->
-        {:pre_buffered, body || <<>>, leftover, ib_after, state}
+
+    case Http1BodyTee.pre_buffer(state.inbound, framing, cap, opts) do
+      {:full, body, leftover, ib_after} ->
+        matcher_body = compute_matcher_body(framing, body, ib_after)
+        {:pre_buffered, body, matcher_body, leftover, ib_after, state}
+
+      {:over_cap, prefix, leftover, ib_after, _resume} ->
+        # Body matchers can't run (decoded view truncated). Fire `:skipped`
+        # via finalize, then hand the legacy parse-reserialize handler an
+        # intact request: head + captured prefix + any leftover. The
+        # remaining body chunks are still on the inbound socket; the
+        # legacy chunked parser reads them.
+        _ = finalize_inspection_buffer(ib_after)
+        raw_bytes = parsed.raw_request_line <> parsed.raw_headers <> prefix <> leftover
+        {:fallback, raw_bytes}
 
       {:error, _reason} ->
         _ = release_inspection_buffer(ib)
@@ -729,6 +761,20 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         {:no_pre_buffer, %{state | pipeline_buffer: initial}}
     end
   end
+
+  # Length-framed identity bodies: matcher input = raw bytes (current
+  # behavior). Chunked: matcher input = decoded view from the inspection
+  # buffer (the byte-faithful body carries chunk framing matchers can't
+  # parse). Compressed length-framed bodies still pass raw bytes today
+  # — `peek_decoded` would be the soft-fix but is out of scope for now.
+  defp compute_matcher_body(:chunked, _body, ib) do
+    case InspectionBuffer.peek_decoded(ib) do
+      {:ok, decoded} -> decoded
+      {:skip, _} -> <<>>
+    end
+  end
+
+  defp compute_matcher_body({:length, _}, body, _ib), do: body
 
   defp finalize_preloaded_inspection(state) do
     case Map.get(state, :preloaded_inspection) do
