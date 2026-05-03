@@ -86,7 +86,8 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
             tenant_id: nil,
             decompression_ns: 0,
             telemetry_emitted?: false,
-            release_flag: nil
+            release_flag: nil,
+            telemetry_flag: nil
 
   @default_timeout_ms 5_000
 
@@ -103,7 +104,8 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
       started_at_ns: System.monotonic_time(:nanosecond),
       timeout_ms: Keyword.get(opts, :timeout_ms, @default_timeout_ms),
       tenant_id: Keyword.get(opts, :tenant_id),
-      release_flag: :atomics.new(1, signed: false)
+      release_flag: :atomics.new(1, signed: false),
+      telemetry_flag: :atomics.new(1, signed: false)
     }
 
     case Compression.init(encoding) do
@@ -228,6 +230,27 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
   end
 
   @doc """
+  Return the current decoded view as a binary without firing telemetry,
+  finalizing the buffer, or releasing the decompressor.
+
+  Used by Phase B when matchers need the decoded body for evaluation
+  before the buffer's lifecycle ends — e.g. for chunked transfer-encoded
+  requests, the byte-faithful captured bytes carry chunk framing, but
+  matchers need the body content. Returns `{:skip, terminal}` if the
+  buffer is in any non-success terminal state.
+  """
+  @spec peek_decoded(t()) :: {:ok, binary()} | {:skip, atom()}
+  def peek_decoded(%__MODULE__{state: :buffering} = buf),
+    do: {:ok, IO.iodata_to_binary(buf.decoded)}
+
+  def peek_decoded(%__MODULE__{state: :complete} = buf),
+    do: {:ok, IO.iodata_to_binary(buf.decoded)}
+
+  def peek_decoded(%__MODULE__{state: terminal})
+      when terminal in [:over_cap, :over_time, :encoding_unsupported, :released],
+      do: {:skip, terminal}
+
+  @doc """
   Release any underlying decompressor resources and discard the decoded
   buffer. After `release/1`, `feed/2` returns an error tuple — never
   `{:ok, _}`.
@@ -295,19 +318,21 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
   defp maybe_emit_buffered(%__MODULE__{telemetry_emitted?: true}, _ns), do: :ok
 
   defp maybe_emit_buffered(%__MODULE__{} = buf, total_buffer_ns) do
-    :telemetry.execute(
-      [:reactive_proxy, :streaming, :body_inspection, :buffered],
-      %{
-        decoded_size: buf.decoded_size,
-        wire_size: buf.wire_size,
-        decompression_ns: buf.decompression_ns,
-        total_buffer_ns: total_buffer_ns
-      },
-      %{
-        tenant_id: buf.tenant_id,
-        encoding: buf.encoding
-      }
-    )
+    if claim_telemetry(buf) do
+      :telemetry.execute(
+        [:reactive_proxy, :streaming, :body_inspection, :buffered],
+        %{
+          decoded_size: buf.decoded_size,
+          wire_size: buf.wire_size,
+          decompression_ns: buf.decompression_ns,
+          total_buffer_ns: total_buffer_ns
+        },
+        %{
+          tenant_id: buf.tenant_id,
+          encoding: buf.encoding
+        }
+      )
+    end
 
     :ok
   end
@@ -315,20 +340,33 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
   defp maybe_emit_skipped(%__MODULE__{telemetry_emitted?: true}, _reason), do: :ok
 
   defp maybe_emit_skipped(%__MODULE__{} = buf, reason) do
-    :telemetry.execute(
-      [:reactive_proxy, :streaming, :body_inspection, :skipped],
-      %{
-        decoded_size_at_skip: buf.decoded_size,
-        wire_size_at_skip: buf.wire_size
-      },
-      %{
-        tenant_id: buf.tenant_id,
-        reason: reason,
-        cap_bytes: buf.cap_bytes,
-        encoding: buf.encoding
-      }
-    )
+    if claim_telemetry(buf) do
+      :telemetry.execute(
+        [:reactive_proxy, :streaming, :body_inspection, :skipped],
+        %{
+          decoded_size_at_skip: buf.decoded_size,
+          wire_size_at_skip: buf.wire_size
+        },
+        %{
+          tenant_id: buf.tenant_id,
+          reason: reason,
+          cap_bytes: buf.cap_bytes,
+          encoding: buf.encoding
+        }
+      )
+    end
 
     :ok
+  end
+
+  # Atomic CAS on the telemetry flag — `true` if this caller wins the
+  # race and should emit, `false` if telemetry has already been emitted
+  # for this buffer. Buffers allocated before `telemetry_flag` was added
+  # (or in tests bypassing `allocate/3`) have `nil`; treat as "go ahead"
+  # — there is no shared state to race on.
+  defp claim_telemetry(%__MODULE__{telemetry_flag: nil}), do: true
+
+  defp claim_telemetry(%__MODULE__{telemetry_flag: ref}) do
+    :atomics.compare_exchange(ref, 1, 0, 1) == :ok
   end
 end

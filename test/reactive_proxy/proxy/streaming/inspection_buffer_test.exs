@@ -248,6 +248,87 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
     end
   end
 
+  describe "peek_decoded/1" do
+    test "returns the current decoded view without firing telemetry" do
+      handler_id = "ib-peek-no-fire-#{System.unique_integer([:positive])}"
+      caller = self()
+
+      :telemetry.attach(
+        handler_id,
+        [:reactive_proxy, :streaming, :body_inspection, :buffered],
+        fn _, _, _, _ -> send(caller, :buffered_fired) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      buf = InspectionBuffer.allocate(1024, :identity, tenant_id: "t1")
+      {:ok, buf} = InspectionBuffer.feed(buf, "hello world")
+
+      assert {:ok, "hello world"} = InspectionBuffer.peek_decoded(buf)
+      refute_receive :buffered_fired, 50
+
+      assert {:ok, "hello world"} = InspectionBuffer.complete(buf)
+      assert_receive :buffered_fired, 200
+    end
+
+    test "returns {:skip, terminal} for over_cap buffer" do
+      buf = InspectionBuffer.allocate(4, :identity, tenant_id: "t1")
+      {:over_cap, buf} = InspectionBuffer.feed(buf, "abcdefgh")
+
+      assert {:skip, :over_cap} = InspectionBuffer.peek_decoded(buf)
+    end
+  end
+
+  describe "complete/1 telemetry idempotency" do
+    test "second complete/1 call does NOT re-fire :buffered telemetry" do
+      handler_id = "ib-idempotent-#{System.unique_integer([:positive])}"
+      caller = self()
+
+      :telemetry.attach(
+        handler_id,
+        [:reactive_proxy, :streaming, :body_inspection, :buffered],
+        fn _, _, _, _ -> send(caller, :buffered) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      buf = InspectionBuffer.allocate(1024, :identity, tenant_id: "t1")
+      {:ok, buf} = InspectionBuffer.feed(buf, "abc")
+
+      assert {:ok, "abc"} = InspectionBuffer.complete(buf)
+      assert_receive :buffered, 200
+
+      # Re-complete on the same atomics flag must NOT re-fire.
+      assert {:ok, "abc"} = InspectionBuffer.complete(%{buf | state: :complete})
+      refute_receive :buffered, 100
+    end
+
+    test "second complete/1 call on over_cap buffer does NOT re-fire :skipped" do
+      handler_id = "ib-idempotent-skip-#{System.unique_integer([:positive])}"
+      caller = self()
+
+      :telemetry.attach(
+        handler_id,
+        [:reactive_proxy, :streaming, :body_inspection, :skipped],
+        fn _, _, _, _ -> send(caller, :skipped) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      buf = InspectionBuffer.allocate(4, :identity, tenant_id: "t1")
+      {:over_cap, buf} = InspectionBuffer.feed(buf, "abcdefgh")
+
+      assert {:skip, :over_cap} = InspectionBuffer.complete(buf)
+      assert_receive :skipped, 200
+
+      assert {:skip, :over_cap} = InspectionBuffer.complete(buf)
+      refute_receive :skipped, 100
+    end
+  end
+
   describe "release/1" do
     test "release returns :ok and the buffer is no longer feedable" do
       buf = InspectionBuffer.allocate(1024, :identity, tenant_id: "t1")
