@@ -55,6 +55,217 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1BodyTee do
     finalize_capture(result, cap, Keyword.has_key?(opts, :inspection_buffer))
   end
 
+  @doc """
+  Pre-buffer an HTTP/1.1 request body from `socket` for body-matcher
+  evaluation, BEFORE the upstream connection is open.
+
+  Used by Phase B of the streaming H1 codec. Reads body bytes (verbatim,
+  byte-faithfully) and feeds the inspection buffer with decoded body
+  bytes for matcher input. Stops at one of three points:
+
+    * `:full` — body fully captured (length: `n` bytes; chunked:
+      terminator chunk read).
+    * `:over_cap` — body exceeds the cap. Capture stops at a clean
+      framing boundary so the caller can resume forwarding the rest
+      via `stream/5` with `framing = resume`. Length: stops after
+      exactly `cap_bytes` body bytes. Chunked: stops after the chunk
+      whose decoded-size pushes the running total over cap (via the
+      inspection buffer's own `:over_cap` transition).
+
+  ## Returns
+
+    * `{:full, body, leftover, ib}` — `body` is the captured byte-faithful
+      body (length: raw bytes; chunked: size lines + bodies + CRLFs +
+      trailers). `leftover` is any bytes that arrived in the same socket
+      read past the body — pipelined-next-request bytes. `ib` is the
+      inspection buffer in `:buffering` state (caller calls `complete/1`).
+    * `{:over_cap, prefix, leftover, ib, resume}` — `prefix` is the
+      byte-faithful captured prefix. `leftover` is body-continuation
+      bytes that arrived in the same socket read past the prefix — the
+      caller passes them as `initial_data` to the resume `stream/5`
+      call. `ib` is in a terminal state (`:over_cap` typically; caller
+      calls `release/1` or `complete/1` which fires `:skipped`).
+      `resume` is `{:length, remaining_n}` or `:chunked`.
+    * `{:error, reason}` — caller is responsible for releasing the
+      inspection buffer (if one was passed via opts).
+
+  ## Options
+
+    * `:initial_data` — bytes already read from the socket (typically
+      from `state.pipeline_buffer`); consumed before reading more.
+    * `:inspection_buffer` — `InspectionBuffer.t()` to feed body bytes
+      into. Required for the `:over_cap` branch to fire correctly,
+      since the cap decision is driven by the buffer's `:over_cap`
+      state transition.
+  """
+  @spec pre_buffer(socket :: any, framing, non_neg_integer, keyword) ::
+          {:full, binary, binary, term | nil}
+          | {:over_cap, binary, binary, term | nil, framing}
+          | {:error, term}
+  def pre_buffer(from, {:length, n}, cap_bytes, opts) do
+    initial = Keyword.get(opts, :initial_data, <<>>)
+    ib = Keyword.get(opts, :inspection_buffer)
+
+    if n <= cap_bytes do
+      pre_buffer_length_full(from, n, initial, ib)
+    else
+      pre_buffer_length_over_cap(from, n, cap_bytes, initial, ib)
+    end
+  end
+
+  def pre_buffer(from, :chunked, cap_bytes, opts) do
+    initial = Keyword.get(opts, :initial_data, <<>>)
+    ib = Keyword.get(opts, :inspection_buffer)
+
+    key = {__MODULE__, :prefix, make_ref()}
+    Process.put(key, initial)
+
+    try do
+      case do_pre_buffer_chunked({:prefixed, key, from}, cap_bytes, <<>>, ib) do
+        {:full, captured, ib} ->
+          {:full, captured, Process.get(key, <<>>), ib}
+
+        {:over_cap, captured, ib} ->
+          {:over_cap, captured, Process.get(key, <<>>), ib, :chunked}
+
+        {:error, _} = err ->
+          err
+      end
+    after
+      Process.delete(key)
+    end
+  end
+
+  defp pre_buffer_length_full(_from, 0, prefix, ib),
+    do: {:full, <<>>, prefix, ib}
+
+  defp pre_buffer_length_full(from, n, prefix, ib) do
+    cond do
+      byte_size(prefix) >= n ->
+        <<body::binary-size(n), leftover::binary>> = prefix
+        ib = feed_inspection(ib, body)
+        {:full, body, leftover, ib}
+
+      true ->
+        ib = feed_inspection(ib, prefix)
+        need = n - byte_size(prefix)
+
+        case read_exact(from, need, <<>>, ib) do
+          {:ok, more, ib} -> {:full, prefix <> more, <<>>, ib}
+          {:error, _} = err -> err
+        end
+    end
+  end
+
+  defp pre_buffer_length_over_cap(from, n, cap, prefix, ib) do
+    remaining_n = n - cap
+
+    cond do
+      byte_size(prefix) >= cap ->
+        <<head::binary-size(cap), tail::binary>> = prefix
+        ib = feed_inspection(ib, head)
+        {:over_cap, head, tail, ib, {:length, remaining_n}}
+
+      true ->
+        ib = feed_inspection(ib, prefix)
+        need = cap - byte_size(prefix)
+
+        case read_exact(from, need, <<>>, ib) do
+          {:ok, more, ib} -> {:over_cap, prefix <> more, <<>>, ib, {:length, remaining_n}}
+          {:error, _} = err -> err
+        end
+    end
+  end
+
+  defp read_exact(_from, 0, acc, ib), do: {:ok, acc, ib}
+
+  defp read_exact(from, remaining, acc, ib) do
+    want = min(remaining, @recv_chunk)
+
+    case do_recv(from, want) do
+      {:ok, bytes} ->
+        ib = feed_inspection(ib, bytes)
+        read_exact(from, remaining - byte_size(bytes), acc <> bytes, ib)
+
+      {:error, reason} ->
+        {:error, {:inbound_recv_failed, reason}}
+    end
+  end
+
+  defp do_pre_buffer_chunked(from, cap, captured, ib) do
+    case read_chunk_size_line(from, <<>>) do
+      {:ok, line, 0} ->
+        captured = captured <> line
+
+        case read_trailers_capture(from, captured) do
+          {:ok, captured} -> {:full, captured, ib}
+          {:error, _} = err -> err
+        end
+
+      {:ok, line, size} ->
+        captured = captured <> line
+
+        case read_n_capture(from, size) do
+          {:ok, body_bytes} ->
+            captured = captured <> body_bytes
+            ib = feed_inspection(ib, body_bytes)
+
+            case read_n_capture(from, 2) do
+              {:ok, crlf} ->
+                captured = captured <> crlf
+
+                if ib_over_cap?(ib) do
+                  {:over_cap, captured, ib}
+                else
+                  do_pre_buffer_chunked(from, cap, captured, ib)
+                end
+
+              {:error, reason} ->
+                {:error, {:inbound_recv_failed, reason}}
+            end
+
+          {:error, reason} ->
+            {:error, {:inbound_recv_failed, reason}}
+        end
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  # The chunked cap decision is driven by the inspection buffer's own
+  # `:over_cap` (decoded size >= cap) state transition. Without an IB
+  # the chunked path runs to the terminator regardless of cap_bytes —
+  # tests can pass `cap_bytes = :infinity` to make this explicit, but
+  # in production callers always supply an IB.
+  defp ib_over_cap?(nil), do: false
+  defp ib_over_cap?(%{state: :over_cap}), do: true
+  defp ib_over_cap?(%{state: :over_time}), do: true
+  defp ib_over_cap?(%{state: :encoding_unsupported}), do: true
+  defp ib_over_cap?(_), do: false
+
+  defp read_n_capture(_from, 0), do: {:ok, <<>>}
+  defp read_n_capture(from, n), do: read_n_acc(from, n, <<>>)
+
+  defp read_n_acc(_from, 0, acc), do: {:ok, acc}
+
+  defp read_n_acc(from, n, acc) do
+    want = min(n, @recv_chunk)
+
+    case do_recv(from, want) do
+      {:ok, bytes} -> read_n_acc(from, n - byte_size(bytes), acc <> bytes)
+      err -> err
+    end
+  end
+
+  defp read_trailers_capture(from, captured) do
+    case read_until_crlf(from, <<>>) do
+      {:ok, "\r\n" = line} -> {:ok, captured <> line}
+      {:ok, line} -> read_trailers_capture(from, captured <> line)
+      err -> err
+    end
+  end
+
   # When the request parser leaves body bytes in the pipeline buffer (because
   # the inbound packet — TCP segment for plaintext, TLS record for HTTPS —
   # carried both the request head and (part of) the body, plus possibly the
