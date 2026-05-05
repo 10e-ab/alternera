@@ -165,7 +165,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
               # Wire-byte accumulator for DATA payloads that have been
               # buffered locally but not yet forwarded to upstream.
               # iodata; flushed via `forward_data` on the no-mock path.
-              phase_b_buffered_data: []
+              phase_b_buffered_data: [],
+              # Phase B (H2) over-cap partial-flush: set true after the
+              # `dispatch_phase_b_over_cap/2` branch has run for this
+              # stream, so subsequent DATA frames don't repeatedly invoke
+              # `TestExecutor.execute/2` once the matcher buffer has gone
+              # `:over_cap`. Reset to default on stream completion.
+              phase_b_over_cap_dispatched?: false,
+              # Set after a mid-stream mock dispatch on over-cap. The
+              # inbound peer is still streaming request DATA frames at
+              # that point; subsequent DATA on this stream is dropped
+              # (window replenished) until the connection drains.
+              phase_b_canceled?: false
   end
 
   @spec handle_connection(
@@ -373,7 +384,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
 
       {:error, reason} ->
         Logger.warning("[ByteFaithfulH2Forward] inbound parse error: #{inspect(reason)}")
-        %{state | close_reason: {:inbound_parse_error, reason}, inbound_open?: false}
+
+        # Symmetric fail-fast: when inbound framing breaks, we can't
+        # forward more frames upstream and can't deliver responses
+        # downstream — close both so the codec exits promptly rather
+        # than parking until the 30s idle timeout.
+        %{
+          state
+          | close_reason: {:inbound_parse_error, reason},
+            inbound_open?: false,
+            upstream_open?: false
+        }
     end
   end
 
@@ -387,7 +408,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
 
       {:error, reason} ->
         Logger.warning("[ByteFaithfulH2Forward] upstream parse error: #{inspect(reason)}")
-        %{state | close_reason: {:upstream_parse_error, reason}, upstream_open?: false}
+
+        # Fail fast: when upstream's framing breaks, the codec can never
+        # forward responses to inbound. Sitting in the loop until inbound
+        # idles out (30s) lets the inbound peer hang on every in-flight
+        # stream, which under load makes Mint clients open a fresh
+        # connection per stuck request and amplifies inbound fan-out into
+        # a self-reinforcing loop. Mark BOTH sides closed so `loop/1`
+        # terminates and the inbound socket is shut down promptly.
+        %{
+          state
+          | close_reason: {:upstream_parse_error, reason},
+            upstream_open?: false,
+            inbound_open?: false
+        }
     end
   end
 
@@ -457,9 +491,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
     case ensure_stream(state, stream_id) do
       {:refused, state} ->
         # FR-016a: StreamBudget claim refused. Emit RST_STREAM(REFUSED_STREAM)
-        # to the inbound peer and drop the request without forwarding.
+        # but the HPACK header block must still be advanced through the
+        # decoder — RFC 7541 §2.2 requires every received block to be
+        # processed in order to keep the per-connection dynamic table in
+        # sync with the sender's encoder, even if the stream is rejected.
+        # Skipping the decode here desyncs the decoder and every subsequent
+        # HEADERS on this connection fails with `index_not_found`.
         write(state, :inbound, build_frame(0x3, 0x0, stream_id, <<refused_stream_code()::32>>))
-        state
+
+        if end_headers do
+          decode_and_discard_inbound_hbf(state, hbf)
+        else
+          pending = %{hbf: [hbf], end_stream: end_stream, refused?: true}
+
+          %{
+            state
+            | inbound_pending_headers: Map.put(state.inbound_pending_headers, stream_id, pending)
+          }
+        end
 
       {:ok, state, _upstream_id} ->
         if end_headers do
@@ -467,7 +516,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
         else
           # Buffer until CONTINUATION with END_HEADERS arrives. Per RFC 7540
           # §6.2, no other frames may be interleaved on this connection.
-          pending = %{hbf: [hbf], end_stream: end_stream}
+          pending = %{hbf: [hbf], end_stream: end_stream, refused?: false}
 
           %{
             state
@@ -489,7 +538,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
           }
 
           full_hbf = IO.iodata_to_binary(new_pending.hbf)
-          finalize_inbound_headers(state, stream_id, new_pending.end_stream, full_hbf)
+
+          if Map.get(new_pending, :refused?, false) do
+            # Stream was refused at HEADERS arrival — RST has been emitted,
+            # but we still need to advance the HPACK decoder dynamic table
+            # to stay in sync with the sender (see refused-branch comment
+            # above).
+            decode_and_discard_inbound_hbf(state, full_hbf)
+          else
+            finalize_inbound_headers(state, stream_id, new_pending.end_stream, full_hbf)
+          end
         else
           %{
             state
@@ -506,7 +564,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
     end
   end
 
+  # Decode an inbound HPACK block and update the connection's decoder state,
+  # discarding the resulting headers. Used when a stream has been refused
+  # but RFC 7541 §2.2 still requires us to process the block to keep the
+  # decoder's dynamic table in sync with the sender's encoder. A decode
+  # failure here (already a desynced state) is logged but not surfaced —
+  # the connection will continue to fail subsequent HEADERS frames anyway.
+  defp decode_and_discard_inbound_hbf(state, full_hbf) do
+    case H2HpackCodecPair.decode(state.inbound_codec, full_hbf) do
+      {:ok, _headers, decoder_after} ->
+        %{state | inbound_codec: decoder_after}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ByteFaithfulH2Forward] inbound HPACK decode error on refused stream: #{inspect(reason)}"
+        )
+
+        state
+    end
+  end
+
   defp handle_inbound_frame({:data, stream_id, end_stream, payload}, state) do
+    cond do
+      phase_b_canceled_stream?(state, stream_id) ->
+        # Mid-stream mock fired on over-cap; the inbound peer is still
+        # sending request DATA. Replenish the recv window and discard
+        # the payload — the stream is already "complete" from our side.
+        replenish_recv_window(state, :inbound, stream_id, byte_size(payload))
+        state
+
+      true ->
+        forward_inbound_data(state, stream_id, end_stream, payload)
+    end
+  end
+
+  defp forward_inbound_data(state, stream_id, end_stream, payload) do
     case H2StreamMap.to_upstream(state.stream_map, stream_id) do
       {:ok, upstream_id} ->
         if phase_b_stream?(state, stream_id) do
@@ -524,10 +616,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
 
           state = accumulate_request_data(state, stream_id, payload)
 
-          if end_stream do
-            dispatch_phase_b_end_stream(state, stream_id)
-          else
-            state
+          cond do
+            # Over-cap dispatch wins over end_stream when both fire on
+            # the same DATA frame. `flush_phase_b/2` and the mock branch
+            # both honor end_stream by sending all buffered DATA with
+            # end_stream:true to upstream (or by serving the mock and
+            # marking the stream canceled, after which no further inbound
+            # frames matter for this stream).
+            phase_b_over_cap_dispatch_due?(state, stream_id) ->
+              dispatch_phase_b_over_cap(state, stream_id)
+
+            end_stream ->
+              dispatch_phase_b_end_stream(state, stream_id)
+
+            true ->
+              state
           end
         else
           forward_data(
@@ -959,6 +1062,121 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
         end
 
       _ ->
+        state
+    end
+  end
+
+  defp phase_b_canceled_stream?(state, stream_id) do
+    case Map.fetch(state.streams, stream_id) do
+      {:ok, %StreamRec{phase_b_canceled?: true}} -> true
+      _ -> false
+    end
+  end
+
+  # The IB transitions to `:over_cap` when the decoded body exceeds the
+  # inspection cap. The phase_b_eligible? gate already filters bodies
+  # whose advertised content-length is over cap, so this only fires for
+  # compressed bodies whose decompressed size exceeds the cap mid-stream
+  # (or for malformed clients that lie about content-length). Once
+  # dispatched, the flag suppresses repeated TestExecutor calls on every
+  # subsequent DATA frame for the same stream.
+  defp phase_b_over_cap_dispatch_due?(state, stream_id) do
+    case Map.fetch(state.streams, stream_id) do
+      {:ok,
+       %StreamRec{
+         phase_b_eligible?: true,
+         phase_b_over_cap_dispatched?: false,
+         request_inspection_buffer: %{state: :over_cap}
+       }} ->
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  # Mid-stream over-cap dispatch (analogue of H1 step 5). The decoded
+  # request body has exceeded the inspection cap, so body matchers can't
+  # run — but URL/header-only mocks still get a chance via TestExecutor
+  # with `body=<<>>`. On match, serve the mock now (mid-stream),
+  # finalize the inspection buffer to fire `:skipped` once, mark the
+  # stream canceled so subsequent inbound DATA is replenished+discarded,
+  # and trigger the standard mock-fallback (GOAWAY + serve). On no
+  # match, fall through to `flush_phase_b/2` — the buffered HEADERS +
+  # DATA leave for upstream now and `phase_b_eligible?` is cleared,
+  # so subsequent DATA frames forward directly via the non-phase-B
+  # branch and the IB is finalized as `:skipped` at end_stream.
+  defp dispatch_phase_b_over_cap(state, stream_id) do
+    state =
+      update_stream_rec(state, stream_id, fn rec ->
+        %{rec | phase_b_over_cap_dispatched?: true}
+      end)
+
+    case Map.fetch(state.streams, stream_id) do
+      {:ok, %StreamRec{phase_b_eligible?: true} = rec} ->
+        headers = rec.phase_b_request_headers || rec.request_headers
+
+        case run_test_executor(state, headers, <<>>) do
+          {:mock, mock_response} ->
+            emit_phase_b_over_cap_dispatched(state, stream_id, :mock)
+
+            test_response =
+              ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+            state = finalize_phase_b_inspection_for_skip(state, stream_id)
+
+            state =
+              update_stream_rec(state, stream_id, fn r ->
+                %{r | phase_b_canceled?: true, phase_b_buffered_data: []}
+              end)
+
+            trigger_fallback_with_mock(
+              state,
+              stream_id,
+              response_to_mock_payload(test_response)
+            )
+
+          _ ->
+            emit_phase_b_over_cap_dispatched(state, stream_id, :flush)
+            # If over_cap fires on the same DATA frame that carries
+            # end_stream, no subsequent frame will run the non-phase-B
+            # `finalize_request_inspection_buffer/2` path. Finalize
+            # inline so `:skipped` telemetry always fires once.
+            state = finalize_phase_b_inspection_for_skip(state, stream_id)
+            flush_phase_b(state, stream_id)
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  defp emit_phase_b_over_cap_dispatched(state, stream_id, outcome) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched],
+      %{system_time: System.system_time()},
+      %{
+        tenant_id: state.tenant_id,
+        inbound_stream_id: stream_id,
+        outcome: outcome
+      }
+    )
+  end
+
+  # Fire the `:skipped` telemetry now (the mock branch handles the
+  # entire request inline; there's no end_stream finalize to run).
+  # `complete/1` is idempotent — even if a later finalize path runs,
+  # telemetry won't double-fire.
+  defp finalize_phase_b_inspection_for_skip(state, stream_id) do
+    case Map.fetch(state.streams, stream_id) do
+      {:ok, %StreamRec{request_inspection_buffer: nil}} ->
+        state
+
+      {:ok, %StreamRec{request_inspection_buffer: buf}} ->
+        _ = ReactiveProxy.Proxy.Streaming.InspectionBuffer.complete(buf)
+        update_stream_rec(state, stream_id, &%{&1 | request_inspection_buffer: nil})
+
+      :error ->
         state
     end
   end
