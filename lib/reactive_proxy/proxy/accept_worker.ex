@@ -78,6 +78,24 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
     accept_connection(state)
   end
 
+  # ConnectionTracker leak fix: spawned handler fns are unlinked from this
+  # worker but linked to their per-connection sub-process (e.g. the
+  # `Http2Handler` GenServer started via `start_link/2` from inside the
+  # handler). When that GenServer crashes with reason != :normal/:shutdown
+  # the link signal propagates to the spawned fn, which dies WITHOUT
+  # running its `try/.../after` cleanup — so `ConnectionTracker.unregister/1`
+  # never fires and the ETS row leaks until `cleanup_stale/0` runs (5
+  # minutes by default).
+  #
+  # We monitor the handler pid in `handle_admitted_connection/3` so that
+  # any handler exit — normal or abnormal — surfaces as a DOWN message
+  # here and cleanup runs immediately.
+  @impl true
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
+    ConnectionTracker.cleanup_by_pid(pid)
+    {:noreply, state}
+  end
+
   @impl true
   def terminate(reason, state) do
     Logger.info(
@@ -242,6 +260,13 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
     # ConnectionTracker.cleanup_stale/0), the DOWN monitor fires and the
     # admission token is automatically released.
     ConnectionAdmission.transfer_to_handler(admission_token, handler_pid)
+
+    # Monitor the handler so that any exit (including link-propagated
+    # crashes from a sub-process like Http2Handler that bypass the
+    # handler's `try/.../after`) triggers a DOWN here, and we clean up
+    # the ConnectionTracker row immediately rather than waiting for the
+    # idle-timeout sweep.
+    Process.monitor(handler_pid)
 
     # Transfer socket ownership to the handler process
     case :gen_tcp.controlling_process(client_socket, handler_pid) do
