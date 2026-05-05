@@ -435,24 +435,47 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # looping. Rewriting the request to relative form would also break
         # byte-faithfulness. Fall back to parse-reserialize, which already
         # handles this case (see http2_handler.ex extract_host_from_path_or_authority/2).
-        if absolute_uri_path?(path) do
-          Logger.debug(fn ->
-            "[ByteFaithfulH2Forward] absolute-URI in :path — falling back to parse-reserialize " <>
-              "(path=#{inspect(path)} authority=#{inspect(authority)})"
-          end)
+        #
+        # Two flavours of this trap:
+        #
+        #   * Absolute-URI in :path (HTTP/1.1 forward proxy upgraded to h2c).
+        #   * `:authority` itself points at the proxy's own listening port —
+        #     this is what `Mint.HTTP2.connect(:http, proxy_host, proxy_port)`
+        #     produces: Mint sets `:authority` from the connect target, and
+        #     the real upstream is in the `host` request header. Without this
+        #     check the proxy opens an outbound TCP socket to its own listener
+        #     and unbounded recursion follows (each loopback connection lands
+        #     on whatever tenant matches 127.0.0.1, which then forwards again
+        #     to the same `:authority`).
+        cond do
+          absolute_uri_path?(path) ->
+            Logger.debug(fn ->
+              "[ByteFaithfulH2Forward] absolute-URI in :path — falling back to parse-reserialize " <>
+                "(path=#{inspect(path)} authority=#{inspect(authority)})"
+            end)
 
-          {:fallback_with_replay, :absolute_uri_path, prefix_bytes}
-        else
-          run_byte_faithful_or_close(
-            inbound_sock,
-            transport,
-            tenant_id,
-            entry_point,
-            authority,
-            scheme,
-            prefix_bytes,
-            client_ip
-          )
+            {:fallback_with_replay, :absolute_uri_path, prefix_bytes}
+
+          authority_points_to_self?(authority) ->
+            Logger.debug(fn ->
+              "[ByteFaithfulH2Forward] :authority resolves to proxy itself " <>
+                "(#{inspect(authority)}) — falling back to parse-reserialize to avoid " <>
+                "self-loop; legacy handler will use the host header instead"
+            end)
+
+            {:fallback_with_replay, :authority_self_loop, prefix_bytes}
+
+          true ->
+            run_byte_faithful_or_close(
+              inbound_sock,
+              transport,
+              tenant_id,
+              entry_point,
+              authority,
+              scheme,
+              prefix_bytes,
+              client_ip
+            )
         end
 
       {:error, reason} ->
@@ -466,6 +489,40 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp absolute_uri_path?(_), do: false
+
+  # Returns true when the H2 `:authority` pseudo-header's port matches the
+  # proxy's own listening port. Mint clients that connect to the proxy via
+  # `Mint.HTTP2.connect(:http, host, proxy_port)` set `:authority` to the
+  # connect target, so without this check the byte-faithful path would open
+  # an upstream socket back to the proxy's own listener and recurse. The real
+  # upstream is in the `host` header, which the parse-reserialize handler
+  # prefers via `extract_host_from_path_or_authority/2`.
+  #
+  # Detection is intentionally port-only: there is no legitimate scenario in
+  # which a request reaching this proxy would have a real upstream listening
+  # on the same port the proxy itself uses (regardless of hostname). If you
+  # ever do run the proxy and a real upstream on the same port via different
+  # interfaces, treat that as a misconfiguration.
+  defp authority_points_to_self?(authority) when is_binary(authority) do
+    proxy_port = Application.get_env(:reactive_proxy, :proxy_port, 8888)
+
+    case String.split(authority, ":", parts: 2) do
+      [_host, port_str] ->
+        case Integer.parse(port_str) do
+          {^proxy_port, ""} -> true
+          _ -> false
+        end
+
+      [_host_only] ->
+        # No port in :authority means the URL scheme's default port (80 for
+        # http, 443 for https). The proxy's plaintext h2c listener runs on
+        # `proxy_port` (default 8888) which is never a default port, so a
+        # bare-host :authority cannot collide with it.
+        false
+    end
+  end
+
+  defp authority_points_to_self?(_), do: false
 
   defp run_byte_faithful_or_close(
          inbound_sock,
@@ -1951,6 +2008,24 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # ensures completed streams are removed from state.streams before we check.
     state = drain_pending_completions(state)
 
+    # Trailing HEADERS (RFC 7540 §8.1) arrive on an already-open stream and
+    # do NOT open a new stream — they carry request trailers after the body.
+    # Skip both the max_concurrent_streams check and the StreamBudget claim
+    # here: the stream was already counted and a slot was already claimed
+    # at initial HEADERS, and there is no second release path for a second
+    # claim. handle_headers_frame_impl/4 routes the trailer to
+    # handle_request_trailer_headers/6 internally.
+    if Map.has_key?(state.streams, stream_id) do
+      case handle_headers_frame_impl(stream_id, payload, flags, state) do
+        {:error, _, _} = error -> error
+        {:continue, _} = ok -> ok
+      end
+    else
+      handle_initial_headers_frame(stream_id, payload, flags, state)
+    end
+  end
+
+  defp handle_initial_headers_frame(stream_id, payload, flags, state) do
     # Enforce max_concurrent_streams limit (RFC 7540 Section 5.1.2)
     # Streams are deleted from state.streams on completion (never set to :closed),
     # so map_size is an accurate O(1) count of active streams.
