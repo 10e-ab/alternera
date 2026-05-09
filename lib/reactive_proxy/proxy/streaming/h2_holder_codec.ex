@@ -130,6 +130,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # connection.
       inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
       idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, @idle_timeout_ms),
+      # Override for upstream resolution: when set, all streams on this
+      # connection use this value as the effective `:authority` for
+      # picking the upstream host:port. Set by Http2Handler when the
+      # client's `:authority` pseudo-header points at the proxy itself
+      # (Mint h2c forward-proxy pattern); the override is the host
+      # request header value. Forwarded `:authority` bytes are unchanged.
+      upstream_authority_override: Keyword.get(opts, :upstream_authority_override),
       router: H2FrameRouter.new(),
       hpack: H2HpackCodecPair.new(4096, 4096),
       flow: H2FlowControl.new(@rfc_default_window),
@@ -446,11 +453,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp h2_internal_error_for(_), do: @h2_internal_error
 
   defp extract_upstream_target(headers, state) do
+    # Override (set by Http2Handler when :authority points at the proxy)
+    # takes precedence — see :upstream_authority_override doc in init_state.
+    # Falls back to the request's :authority pseudo-header.
     authority =
-      Enum.find_value(headers, fn
-        {":authority", v} -> v
-        _ -> false
-      end)
+      state.upstream_authority_override ||
+        Enum.find_value(headers, fn
+          {":authority", v} -> v
+          _ -> false
+        end)
 
     scheme =
       headers

@@ -421,11 +421,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # passes prefix_bytes through Http2Handler.handle_connection's
     # remaining_data parameter, preserving HPACK decoder state).
     case read_until_first_headers(inbound_sock, transport, remaining) do
-      {:ok, prefix_bytes, authority, scheme, path} ->
+      {:ok, prefix_bytes, authority, scheme, path, host_header} ->
         Logger.debug(fn ->
           "[ByteFaithfulH2Forward] peeked HEADERS: scheme=#{inspect(scheme)} " <>
-            "authority=#{inspect(authority)} path=#{inspect(path)} " <>
-            "prefix_size=#{byte_size(prefix_bytes)}"
+            "authority=#{inspect(authority)} host=#{inspect(host_header)} " <>
+            "path=#{inspect(path)} prefix_size=#{byte_size(prefix_bytes)}"
         end)
 
         # Forward-proxy h2c clients (and absolute-URI HTTP/1.1→h2c upgrades)
@@ -457,13 +457,47 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             {:fallback_with_replay, :absolute_uri_path, prefix_bytes}
 
           authority_points_to_self?(authority) ->
-            Logger.debug(fn ->
-              "[ByteFaithfulH2Forward] :authority resolves to proxy itself " <>
-                "(#{inspect(authority)}) — falling back to parse-reserialize to avoid " <>
-                "self-loop; legacy handler will use the host header instead"
-            end)
+            # Mint h2c proxy clients always set `:authority` to their
+            # connect target (the proxy). The real upstream is in the
+            # `host` request header. Use it instead of falling back to
+            # parse-reserialize — same signal the legacy handler uses.
+            #
+            # We forward `:authority` unchanged on the wire (still
+            # byte-faithful); we just override which upstream we
+            # CONNECT to. Most upstreams ignore `:authority` and
+            # dispatch by Host header anyway.
+            case usable_host_override(host_header) do
+              nil ->
+                Logger.debug(fn ->
+                  "[ByteFaithfulH2Forward] :authority resolves to proxy itself and no usable " <>
+                    "host header — falling back to parse-reserialize " <>
+                    "(authority=#{inspect(authority)} host=#{inspect(host_header)})"
+                end)
 
-            {:fallback_with_replay, :authority_self_loop, prefix_bytes}
+                {:fallback_with_replay, :authority_self_loop, prefix_bytes}
+
+              override ->
+                Logger.debug(fn ->
+                  "[ByteFaithfulH2Forward] :authority resolves to proxy itself; using host " <>
+                    "header for upstream resolution (host=#{inspect(host_header)})"
+                end)
+
+                # Pass override as the EXPLICIT override arg, not as the
+                # `authority` slot — the latter is only used by the legacy
+                # H2 codec branch. The holder codec needs to know this is a
+                # connection-level override (not per-request).
+                run_byte_faithful_or_close(
+                  inbound_sock,
+                  transport,
+                  tenant_id,
+                  entry_point,
+                  authority,
+                  scheme,
+                  prefix_bytes,
+                  client_ip,
+                  override
+                )
+            end
 
           true ->
             run_byte_faithful_or_close(
@@ -532,15 +566,31 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          authority,
          scheme,
          prefix_bytes,
-         client_ip
+         client_ip,
+         upstream_authority_override \\ nil
        ) do
     # FR-017b: when streaming_h2_via_holder is enabled, hand off to
     # the holder-aware H2 codec which manages its own pooled upstream
     # connections via H2ConnectionHolder.acquire/5. The codec extracts
     # the upstream target from each request's :authority pseudo-header
     # — no need for the dispatcher to pre-resolve+connect upstream.
+    #
+    # `upstream_authority_override` is set ONLY when the caller detected
+    # a self-loop on `:authority` and substituted a host-header value
+    # (Mint h2c forward-proxy pattern). For the normal case (real
+    # per-request :authority), it stays nil and the holder codec uses
+    # each request's own :authority — important for H2 connections that
+    # serve multiple hosts on one TCP connection.
     if h2_via_holder?(tenant_id) do
-      run_holder_codec(inbound_sock, tenant_id, entry_point, scheme, prefix_bytes, client_ip)
+      run_holder_codec(
+        inbound_sock,
+        tenant_id,
+        entry_point,
+        scheme,
+        prefix_bytes,
+        client_ip,
+        upstream_authority_override
+      )
     else
       run_legacy_h2_codec(
         inbound_sock,
@@ -555,15 +605,32 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp run_holder_codec(inbound_sock, tenant_id, entry_point, scheme, prefix_bytes, client_ip) do
-    case ReactiveProxy.Proxy.Streaming.H2HolderCodec.handle_connection(inbound_sock,
-           tenant_id: tenant_id,
-           client_ip: client_ip,
-           upstream_scheme: scheme,
-           entry_point: entry_point,
-           inbound_connection_id: Uniq.UUID.uuid7(),
-           prefix_bytes: prefix_bytes
-         ) do
+  defp run_holder_codec(
+         inbound_sock,
+         tenant_id,
+         entry_point,
+         scheme,
+         prefix_bytes,
+         client_ip,
+         upstream_authority_override \\ nil
+       ) do
+    base_opts = [
+      tenant_id: tenant_id,
+      client_ip: client_ip,
+      upstream_scheme: scheme,
+      entry_point: entry_point,
+      inbound_connection_id: Uniq.UUID.uuid7(),
+      prefix_bytes: prefix_bytes
+    ]
+
+    opts =
+      if upstream_authority_override do
+        Keyword.put(base_opts, :upstream_authority_override, upstream_authority_override)
+      else
+        base_opts
+      end
+
+    case ReactiveProxy.Proxy.Streaming.H2HolderCodec.handle_connection(inbound_sock, opts) do
       {:ok, summary} when is_map(summary) -> {:ok, summary}
       other -> {:ok, %{summary: other}}
     end
@@ -685,8 +752,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     case ReactiveProxy.Proxy.Streaming.H2FrameRouter.feed(router, new_bytes) do
       {:ok, frames, router_after} ->
         case find_authority(frames, codec) do
-          {:ok, authority, scheme, path, _codec_after} ->
-            {:ok, cumulative, authority, scheme, path}
+          {:ok, authority, scheme, path, host_header, _codec_after} ->
+            {:ok, cumulative, authority, scheme, path, host_header}
 
           :not_found ->
             case do_recv(sock, transport, 5_000) do
@@ -721,9 +788,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             authority = pseudo(headers, ":authority")
             scheme = pseudo(headers, ":scheme") || "http"
             path = pseudo(headers, ":path") || "/"
+            # Mint h2c proxy clients set `:authority` to their connect
+            # target (the proxy itself) and put the real upstream in
+            # the `host` request header. We extract host here so the
+            # caller can use it as upstream when `:authority` is self.
+            host_header = regular_header(headers, "host")
 
             if authority do
-              {:halt, {:ok, authority, scheme, path, codec_after}}
+              {:halt, {:ok, authority, scheme, path, host_header, codec_after}}
             else
               {:halt, {:error, :missing_authority}}
             end
@@ -736,11 +808,30 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         {:cont, acc}
     end)
     |> case do
-      {:ok, _, _, _, _} = ok -> ok
+      {:ok, _, _, _, _, _} = ok -> ok
       {:error, _} = err -> err
       _ -> :not_found
     end
   end
+
+  defp regular_header(headers, name) do
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == name, do: v
+    end)
+  end
+
+  # A host header is usable as an upstream override when it's:
+  #   * present and non-empty
+  #   * NOT pointing at the proxy itself (otherwise we'd just trade
+  #     authority self-loop for host-header self-loop)
+  defp usable_host_override(nil), do: nil
+  defp usable_host_override(""), do: nil
+
+  defp usable_host_override(host) when is_binary(host) do
+    if authority_points_to_self?(host), do: nil, else: host
+  end
+
+  defp usable_host_override(_), do: nil
 
   defp pseudo(headers, key) do
     case List.keyfind(headers, key, 0) do
