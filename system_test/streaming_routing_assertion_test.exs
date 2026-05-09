@@ -1,4 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
+Code.require_file("system_test/support/byte_faithful_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -32,7 +33,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   @moduletag :streaming
 
   require Ash.Query
-  alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.{ByteFaithfulHelper, SystemTestHelper}
 
   @proxy_host "127.0.0.1"
   @proxy_port 8888
@@ -49,16 +50,29 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
     unless proxy_running, do: raise("Proxy server must be running on port 8888")
 
-    # Spin one Bandit upstream for the whole file. All tests share it.
+    # Spin one Bandit upstream per protocol the proxy might forward to.
     {:ok, h1_port} = start_h1_upstream()
     {:ok, h2c_port} = start_h2c_upstream()
+    {:ok, h1_tls_port} = start_h1_tls_upstream()
 
     on_exit(fn ->
       stop_upstream(:h1)
       stop_upstream(:h2c)
+      stop_upstream(:h1_tls)
     end)
 
-    %{h1_port: h1_port, h2c_port: h2c_port}
+    # `localhost` must be in the system_test tenant's
+    # `ssl_skip_verification_hostnames` for the proxy to accept the
+    # self-signed cert minted by our test upstreams.
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+
+    on_exit(fn ->
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+    end)
+
+    %{h1_port: h1_port, h2c_port: h2c_port, h1_tls_port: h1_tls_port}
   end
 
   describe "HTTP/1.1 forward proxy (raw socket → proxy)" do
@@ -128,6 +142,51 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
     end
   end
 
+  describe "HTTPS via CONNECT-MITM (h1 inside TLS tunnel)" do
+    test "uses H1PoolForwarder (records forwarding_mode = :h1_pool)", %{h1_tls_port: port} do
+      test_id = "routing-https-h1-#{System.unique_integer([:positive])}"
+
+      {:ok, ssl_sock} =
+        ByteFaithfulHelper.connect_https_proxy("localhost", port, from_ip: @client_ip)
+
+      req =
+        "GET /probe HTTP/1.1\r\n" <>
+          "Host: localhost:#{port}\r\n" <>
+          "User-Agent: StreamingRoutingTest/https-h1\r\n" <>
+          "X-Test-Request-Id: #{test_id}\r\n" <>
+          "Connection: close\r\n\r\n"
+
+      :ok = :ssl.send(ssl_sock, req)
+      _ = ByteFaithfulHelper.recv_tls_response(ssl_sock, 3_000)
+      :ssl.close(ssl_sock)
+
+      ex = wait_for_exchange(test_id)
+
+      assert ex,
+             "no exchange recorded for #{test_id} within #{@recording_wait_ms}ms — request didn't go through proxy or recording is broken"
+
+      assert ex.forwarding_mode == :h1_pool,
+             "expected :h1_pool but got #{inspect(ex.forwarding_mode)} — HTTPS h1 via CONNECT-MITM " <>
+               "fell back from the H1 pool path. Verify dispatch_h1_via_pool routes CONNECT-MITM " <>
+               "h1 traffic through H1PoolForwarder."
+    end
+  end
+
+  # NOT covered by this file (deferred — would require raw HTTP/2 frame
+  # engineering since Mint doesn't let you take over an existing TLS
+  # socket, and there's no convenient h2c-with-non-self-authority
+  # client library):
+  #
+  #   * HTTPS H2 via CONNECT-MITM tunnel with h2 ALPN inside —
+  #     The holder path IS exercised by the h2c forward-proxy test
+  #     above (which is what Mint clients produce); a CONNECT-MITM-
+  #     with-h2 test would mostly catch CONNECT-MITM dispatch
+  #     regressions, not holder regressions.
+  #
+  #   * h2c prior-knowledge with `:authority` pointing at a real
+  #     upstream (not the proxy) — Mint always sets `:authority` to
+  #     its connect target, so this case requires a non-Mint client.
+
   ## ── upstream helpers ──────────────────────────────────────────────────
 
   defmodule UpstreamRouter do
@@ -160,6 +219,57 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
       err ->
         err
     end
+  end
+
+  defp start_h1_tls_upstream do
+    {key_pem, cert_pem} = generate_self_signed_cert()
+    tmp = System.tmp_dir!()
+
+    key_path =
+      Path.join(tmp, "routing_h1_tls_key_#{System.unique_integer([:positive])}.pem")
+
+    cert_path =
+      Path.join(tmp, "routing_h1_tls_cert_#{System.unique_integer([:positive])}.pem")
+
+    File.write!(key_path, key_pem)
+    File.write!(cert_path, cert_pem)
+
+    opts = [
+      plug: UpstreamRouter,
+      port: 0,
+      scheme: :https,
+      keyfile: key_path,
+      certfile: cert_path,
+      startup_log: false,
+      http_2_options: [enabled: false]
+    ]
+
+    case Bandit.start_link(opts) do
+      {:ok, pid} ->
+        {:ok, {_ip, port}} = ThousandIsland.listener_info(pid)
+        Process.put({:upstream, :h1_tls}, pid)
+        {:ok, port}
+
+      err ->
+        err
+    end
+  end
+
+  defp generate_self_signed_cert do
+    key = X509.PrivateKey.new_ec(:secp256r1)
+
+    cert =
+      X509.Certificate.self_signed(
+        key,
+        "/CN=localhost",
+        validity: 1,
+        extensions: [
+          subject_alt_name:
+            X509.Certificate.Extension.subject_alt_name(["localhost", "127.0.0.1"])
+        ]
+      )
+
+    {X509.PrivateKey.to_pem(key), X509.Certificate.to_pem(cert)}
   end
 
   defp start_h2c_upstream do
