@@ -78,6 +78,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           {:ok, pid()} | {:error, term()}
   def acquire(tenant_id, host, port, scheme, opts \\ [])
       when scheme in [:http, :https] and is_integer(port) do
+    # Fast path: registry hit without coordinator round-trip. The
+    # coordinator only matters when no holder exists yet for this key
+    # — once one is registered, every caller can find it directly.
+    key = {tenant_id, host, port, scheme}
+
+    case pick_holder(key) do
+      {:ok, pid} ->
+        {:ok, pid}
+
+      :spawn_new ->
+        # No holder yet (or all draining/over-capacity). Route through
+        # the per-key acquire coordinator so concurrent acquires for
+        # the same key share one connect+handshake instead of racing
+        # to spawn duplicate holders.
+        ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator.acquire(
+          tenant_id,
+          host,
+          port,
+          scheme,
+          opts
+        )
+    end
+  end
+
+  @doc false
+  # Internal: the actual pick-or-spawn logic, called by
+  # `H2AcquireCoordinator.handle_call/3` after the per-key serializer
+  # has guaranteed we're the only caller for this key. Public so the
+  # coordinator module can reach it; not part of the documented API.
+  @spec do_acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
+          {:ok, pid()} | {:error, term()}
+  def do_acquire(tenant_id, host, port, scheme, opts) do
     key = {tenant_id, host, port, scheme}
 
     case pick_holder(key) do

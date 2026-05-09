@@ -112,7 +112,12 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # Streaming-path upstream connection registries/supervisors (FR-017a/b).
           # Must come before HttpProxyServer so codecs can acquire holders.
           ReactiveProxy.Proxy.Streaming.H2HolderRegistry,
-          ReactiveProxy.Proxy.Streaming.H2HolderSupervisor
+          ReactiveProxy.Proxy.Streaming.H2HolderSupervisor,
+          # Per-key acquire serializer registry + supervisor — closes
+          # the race that previously let concurrent `acquire/5` calls
+          # spawn duplicate upstream holders for the same key.
+          ReactiveProxy.Proxy.Streaming.H2AcquireRegistry,
+          ReactiveProxy.Proxy.Streaming.H2AcquireSupervisor
         ] ++ proxy_server_child()
 
     # Use :rest_for_one strategy:
