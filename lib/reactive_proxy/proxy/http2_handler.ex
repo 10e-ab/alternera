@@ -540,7 +540,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # the upstream target from each request's :authority pseudo-header
     # — no need for the dispatcher to pre-resolve+connect upstream.
     if h2_via_holder?(tenant_id) do
-      run_holder_codec(inbound_sock, tenant_id, scheme, prefix_bytes, client_ip)
+      run_holder_codec(inbound_sock, tenant_id, entry_point, scheme, prefix_bytes, client_ip)
     else
       run_legacy_h2_codec(
         inbound_sock,
@@ -555,11 +555,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp run_holder_codec(inbound_sock, tenant_id, scheme, prefix_bytes, client_ip) do
+  defp run_holder_codec(inbound_sock, tenant_id, entry_point, scheme, prefix_bytes, client_ip) do
     case ReactiveProxy.Proxy.Streaming.H2HolderCodec.handle_connection(inbound_sock,
            tenant_id: tenant_id,
            client_ip: client_ip,
            upstream_scheme: scheme,
+           entry_point: entry_point,
+           inbound_connection_id: Uniq.UUID.uuid7(),
            prefix_bytes: prefix_bytes
          ) do
       {:ok, summary} when is_map(summary) -> {:ok, summary}

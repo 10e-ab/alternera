@@ -34,7 +34,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     H2ConnectionHolder,
     H2FlowControl,
     H2FrameRouter,
-    H2HpackCodecPair
+    H2HpackCodecPair,
+    Recording
   }
 
   alias ReactiveProxy.Proxy.StreamBudget
@@ -119,11 +120,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       tenant_id: Keyword.get(opts, :tenant_id),
       client_ip: Keyword.get(opts, :client_ip),
       upstream_scheme: normalize_scheme(Keyword.get(opts, :upstream_scheme, :https)),
+      # `:h2_alpn` (TLS) | `:h2c` (cleartext prior-knowledge) | nil. Used
+      # solely to populate the recorded exchange's
+      # `private.alpn_protocol`.
+      entry_point: Keyword.get(opts, :entry_point),
+      # Inbound connection id from the dispatcher (HTTP/1.1 CONNECT
+      # tunnel record id, or the inbound TCP-level id for h2c). Threaded
+      # into recorded exchanges so the UI can group streams by inbound
+      # connection.
+      inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
       idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, @idle_timeout_ms),
       router: H2FrameRouter.new(),
       hpack: H2HpackCodecPair.new(4096, 4096),
       flow: H2FlowControl.new(@rfc_default_window),
-      # %{inbound_stream_id => %{handle: stream_handle, ref: reference}}
+      # %{inbound_stream_id => %{handle: stream_handle, ref: reference,
+      #                          claimed?: boolean, rec: Recording.Accumulator.t}}
       streams: %{},
       # %{ref => inbound_stream_id} — reverse lookup for holder events
       stream_by_ref: %{},
@@ -245,9 +256,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         case H2HpackCodecPair.decode(state.hpack, header_block) do
           {:ok, decoded, hpack} ->
             state = %{state | hpack: hpack}
-            %{handle: handle} = Map.fetch!(state.streams, sid)
-            _ = H2ConnectionHolder.send_trailers(handle, decoded)
-            state
+            entry = Map.fetch!(state.streams, sid)
+            _ = H2ConnectionHolder.send_trailers(entry.handle, decoded)
+            new_rec = Recording.append_request_headers(entry.rec, decoded)
+            %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
 
           {:error, reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
@@ -282,9 +294,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       end
 
     case Map.fetch(state.streams, sid) do
-      {:ok, %{handle: handle}} ->
+      {:ok, %{handle: handle} = entry} ->
         _ = H2ConnectionHolder.send_data(handle, payload, end_stream?)
-        state
+        new_rec = Recording.capture_request_data(entry.rec, payload)
+        %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
 
       :error ->
         # DATA on an unknown stream — likely already RST'd. Drop.
@@ -377,11 +390,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       flow = %{state.flow | stream_send: stream_send_window}
 
+      rec = Recording.start_stream(request_headers: decoded_headers)
+
       streams =
         Map.put(state.streams, inbound_sid, %{
           handle: handle,
           ref: handle.ref,
-          claimed?: claimed?
+          claimed?: claimed?,
+          rec: rec
         })
 
       stream_by_ref = Map.put(state.stream_by_ref, handle.ref, inbound_sid)
@@ -489,6 +505,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         frame = encode_frame(0x1, flags, sid, header_block)
         state = %{state | hpack: hpack}
         state = send_inbound(state, frame)
+        state = capture_response_headers_in_rec(state, sid, decoded)
         if end_stream?, do: release_stream(state, sid), else: state
 
       {:error, reason} ->
@@ -502,6 +519,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     flags = if end_stream?, do: end_stream_flag(), else: 0
     frame = encode_frame(0x0, flags, sid, bytes)
     state = send_inbound(state, frame)
+    state = capture_response_data_in_rec(state, sid, bytes)
     if end_stream?, do: release_stream(state, sid), else: state
   end
 
@@ -573,6 +591,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           :ok = StreamBudget.release_stream(state.tenant_id)
         end
 
+        # Emit recorded exchange before dropping the stream entry.
+        # No-op when no rec was attached (e.g. a release path that
+        # never reached do_open_upstream_stream).
+        emit_recording(state, sid, stream)
+
         flow = %{
           state.flow
           | stream_send: Map.delete(state.flow.stream_send, sid),
@@ -588,6 +611,54 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         }
     end
   end
+
+  ## ── recording helpers ─────────────────────────────────────────────────
+
+  defp capture_response_headers_in_rec(state, sid, decoded) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{rec: rec} = entry} ->
+        new_rec = Recording.capture_response_headers(rec, decoded)
+        %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+
+      _ ->
+        state
+    end
+  end
+
+  defp capture_response_data_in_rec(state, _sid, <<>>), do: state
+
+  defp capture_response_data_in_rec(state, sid, bytes) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{rec: rec} = entry} ->
+        new_rec = Recording.capture_response_data(rec, bytes)
+        %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+
+      _ ->
+        state
+    end
+  end
+
+  defp emit_recording(_state, _sid, %{rec: nil}), do: :ok
+  defp emit_recording(_state, _sid, stream) when not is_map_key(stream, :rec), do: :ok
+
+  defp emit_recording(state, sid, %{rec: rec}) do
+    ctx = %{
+      tenant_id: state.tenant_id,
+      client_ip: state.client_ip,
+      inbound_connection_id: state.inbound_connection_id,
+      alpn_protocol: alpn_for_entry(state.entry_point),
+      stream_id: sid,
+      multiplexed?: state.streams_total > 1,
+      forwarding_mode_default: :byte_faithful,
+      client_protocol: "HTTP/2"
+    }
+
+    Recording.emit(rec, ctx)
+  end
+
+  defp alpn_for_entry(:h2_alpn), do: "h2"
+  defp alpn_for_entry(:h2c), do: nil
+  defp alpn_for_entry(_), do: nil
 
   defp maybe_send_window_update(state, sid) do
     case H2FlowControl.window_update_to_send(state.flow, sid) do

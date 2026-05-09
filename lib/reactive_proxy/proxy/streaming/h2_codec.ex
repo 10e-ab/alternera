@@ -1933,128 +1933,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Codec do
 
   ## ── recording ─────────────────────────────────────────────────────────
 
-  # Wrapped in try/rescue so recorder errors never affect forwarding.
-  defp emit_recording(%State{tenant_id: nil}, _inbound_id), do: :ok
-
+  # Delegates to `Streaming.Recording.emit/2`. The codec keeps its
+  # original `StreamRec` shape; we adapt it into a
+  # `Recording.Accumulator` here so both this codec and `H2HolderCodec`
+  # share a single emit path. `Recording.emit/2` is a no-op when
+  # `tenant_id` is nil (matching the pre-extraction guard) and is
+  # itself wrapped in try/rescue so recorder errors never affect
+  # forwarding.
   defp emit_recording(state, inbound_id) do
     case Map.fetch(state.streams, inbound_id) do
       :error ->
         :ok
 
       {:ok, rec} ->
-        try do
-          do_emit_recording(state, inbound_id, rec)
-        rescue
-          e ->
-            Logger.error(
-              "[ByteFaithfulH2Forward] failed to record exchange: #{inspect(e)}\n" <>
-                Exception.format_stacktrace(__STACKTRACE__)
-            )
-        end
-    end
-  end
-
-  defp do_emit_recording(state, inbound_id, rec) do
-    {pseudo, regular} =
-      Enum.split_with(rec.request_headers, fn {k, _} -> String.starts_with?(k, ":") end)
-
-    method = pseudo_value(pseudo, ":method") || "GET"
-    scheme = pseudo_value(pseudo, ":scheme") || "http"
-    authority = pseudo_value(pseudo, ":authority") || ""
-    path = pseudo_value(pseudo, ":path") || "/"
-    {clean_path, query_params} = split_path_and_query(path)
-
-    request_headers_map = headers_to_map(regular)
-
-    {_resp_pseudo, resp_regular} =
-      Enum.split_with(rec.response_headers, fn {k, _} -> String.starts_with?(k, ":") end)
-
-    response_headers_map = headers_to_map(resp_regular)
-    response_status = rec.response_status || 0
-
-    response_time_us = System.monotonic_time(:microsecond) - rec.started_mono
-
-    # Finalize both BodyTees. Each returns either an inline binary, a
-    # file-spilled path, or a discarded marker. The recording shape differs:
-    # inline goes via `body` + `original_body_size` (recorder runs redaction
-    # + BodyStorage.store_body); file-spilled goes via `body_storage`
-    # short-circuit so the file is registered as-is.
-    {request_body, request_original_size, request_body_storage, request_content_type_for_storage} =
-      BodyTee.to_recording_result(rec.request_body_tee, request_headers_map)
-
-    {response_body, _response_original_size, response_body_storage,
-     response_content_type_for_storage} =
-      BodyTee.to_recording_result(rec.response_body_tee, response_headers_map)
-
-    prepared_request =
-      %{
-        record_id: rec.record_id || Uniq.UUID.uuid7(),
-        method: method,
-        url: rec.request_url || build_url(scheme, authority, clean_path),
-        headers: request_headers_map,
-        query_params: query_params,
-        body: request_body,
-        client_ip: state.client_ip || "127.0.0.1",
-        user_agent: Map.get(request_headers_map, "user-agent"),
-        requested_at: rec.started_at,
-        user_id: nil,
-        proxy_user_id: nil,
-        tenant_id: state.tenant_id,
-        auth_method: nil,
-        auth_ip: state.client_ip || "127.0.0.1",
-        client_protocol: "HTTP/2",
-        forwarding_mode: rec.forwarding_mode_override || state.forwarding_mode_default,
-        record_execution: false,
-        original_body_size: request_original_size,
-        inbound_connection_id: state.inbound_connection_id,
-        request_trailing_headers: []
-      }
-      |> maybe_put(:body_storage, request_body_storage)
-      |> maybe_put(:content_type, request_content_type_for_storage)
-
-    response_struct =
-      %ReactiveProxy.Proxy.Response{
-        status: response_status,
-        headers: response_headers_map,
-        body: response_body,
-        trailers: [],
-        private: %{
-          protocol_version: "HTTP/2",
-          protocol_negotiated: true,
-          alpn_protocol: alpn_for_entry(state.entry_point),
-          http2_stream_id: inbound_id,
-          http2_multiplexed: state.streams_total > 1
+        acc = %ReactiveProxy.Proxy.Streaming.Recording.Accumulator{
+          request_headers: rec.request_headers,
+          request_body_tee: rec.request_body_tee,
+          request_url: rec.request_url,
+          record_id: rec.record_id,
+          started_at: rec.started_at,
+          started_mono: rec.started_mono,
+          response_status: rec.response_status,
+          response_headers: rec.response_headers,
+          response_body_tee: rec.response_body_tee,
+          forwarding_mode_override: rec.forwarding_mode_override
         }
-      }
-      |> maybe_put_response_storage(response_body_storage)
-      |> maybe_put_response_content_type(response_content_type_for_storage)
 
-    ReactiveProxy.Proxy.HttpExchangeRecorder.record_exchange_async(
-      prepared_request,
-      response_struct,
-      response_time_us
-    )
+        ctx = %{
+          tenant_id: state.tenant_id,
+          client_ip: state.client_ip,
+          inbound_connection_id: state.inbound_connection_id,
+          alpn_protocol: alpn_for_entry(state.entry_point),
+          stream_id: inbound_id,
+          multiplexed?: state.streams_total > 1,
+          forwarding_mode_default: state.forwarding_mode_default,
+          client_protocol: "HTTP/2"
+        }
 
-    _ = inbound_id
-    :ok
-  end
-
-  defp maybe_put(map, _key, nil), do: map
-  defp maybe_put(map, key, value), do: Map.put(map, key, value)
-
-  defp maybe_put_response_storage(response, nil), do: response
-
-  defp maybe_put_response_storage(response, {:ok, _} = storage) do
-    Map.put(response, :body_storage, storage)
-  end
-
-  defp maybe_put_response_content_type(response, nil), do: response
-
-  defp maybe_put_response_content_type(response, content_type) do
-    # Stash content-type in private so downstream code can pick it up if
-    # needed; harmless when ignored.
-    private = Map.get(response, :private, %{})
-    %{response | private: Map.put(private, :content_type, content_type)}
+        ReactiveProxy.Proxy.Streaming.Recording.emit(acc, ctx)
+    end
   end
 
   defp pseudo_value(headers, key) do
