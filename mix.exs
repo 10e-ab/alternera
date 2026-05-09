@@ -104,6 +104,7 @@ defmodule ReactiveProxy.MixProject do
       # Used for SSL/TLS certificate verification and CA certificate parsing
       {:mint_web_socket, "~> 1.0"},
       {:nimble_pool, "~> 1.0"},
+      {:poolboy, "~> 1.5"},
       {:castore, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},

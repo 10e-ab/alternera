@@ -108,6 +108,13 @@ config :reactive_proxy,
     ReactiveProxy.Telemetry,
     ReactiveProxy.Observatory
   ],
+  # Streaming H2 path: route HTTP/2 traffic through the new
+  # `H2HolderCodec` + `H2ConnectionHolder` (FR-017b — shared upstream
+  # connections per `(tenant, host, port)`). Closes the no-pool 1:1
+  # gap inherited from features 021/022 that produced port/FD/TLS
+  # ticket churn under sustained browsing. Per-tenant override via
+  # the tenant settings cache key of the same name takes precedence.
+  streaming_h2_via_holder: true,
   # Show LiveView process memory in the navbar (useful for debugging)
   show_navbar_memory: true,
   # Delay before allowing LiveView hibernation when tab becomes hidden (milliseconds)

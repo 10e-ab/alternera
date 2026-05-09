@@ -108,7 +108,11 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.Proxy.AuthRateLimiter,
           # Accept worker supervisor - manages the pool of accept workers
           # Must start before HttpProxyServer so it's ready to receive workers
-          ReactiveProxy.Proxy.AcceptWorkerSupervisor
+          ReactiveProxy.Proxy.AcceptWorkerSupervisor,
+          # Streaming-path upstream connection registries/supervisors (FR-017a/b).
+          # Must come before HttpProxyServer so codecs can acquire holders.
+          ReactiveProxy.Proxy.Streaming.H2HolderRegistry,
+          ReactiveProxy.Proxy.Streaming.H2HolderSupervisor
         ] ++ proxy_server_child()
 
     # Use :rest_for_one strategy:

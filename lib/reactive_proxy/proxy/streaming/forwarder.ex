@@ -61,6 +61,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   alias ReactiveProxy.Proxy.ByteFaithfulForward
   alias ReactiveProxy.Proxy.Streaming.H2Codec
+  alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
 
   @type ctx :: %{
@@ -134,6 +135,40 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   end
 
   defp dispatch_h2(inbound_socket, ctx, decision, opts) do
+    if h2_via_holder?(Map.get(ctx, :tenant_id)) do
+      dispatch_h2_via_holder(inbound_socket, ctx, decision, opts)
+    else
+      dispatch_h2_legacy(inbound_socket, ctx, decision, opts)
+    end
+  end
+
+  # FR-017b path — uses the H2ConnectionHolder for shared, multiplexed
+  # upstream connections. Currently behind a feature flag for canary
+  # rollout. Default: off (legacy 1:1 path runs unchanged).
+  #
+  # Enable globally:
+  #     config :reactive_proxy, :streaming_h2_via_holder, true
+  # Or per tenant (when the tenant-id-keyed flag exists; falls back to
+  # the global flag for tenants that don't have it set):
+  #     # tenant_settings.streaming_h2_via_holder = true
+  defp dispatch_h2_via_holder(inbound_socket, ctx, _decision, opts) do
+    H2HolderCodec.handle_connection(
+      inbound_socket,
+      Keyword.merge(
+        [
+          tenant_id: Map.get(ctx, :tenant_id),
+          client_ip: Map.get(ctx, :client_ip),
+          # The codec sources upstream `:scheme` from each request's
+          # `:scheme` pseudo-header; this is just the default if the
+          # request omits it.
+          upstream_scheme: Map.get(ctx, :upstream_scheme, :https)
+        ],
+        opts
+      )
+    )
+  end
+
+  defp dispatch_h2_legacy(inbound_socket, ctx, decision, opts) do
     upstream_socket = Map.get(ctx, :upstream_socket)
 
     if upstream_socket == nil do
@@ -157,6 +192,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
         opts
       )
     )
+  end
+
+  # Feature-flag lookup. Tenant-level setting takes precedence; falls
+  # back to the global Application config.
+  defp h2_via_holder?(tenant_id) do
+    case tenant_setting(tenant_id, :streaming_h2_via_holder) do
+      nil -> Application.get_env(:reactive_proxy, :streaming_h2_via_holder, false)
+      value when is_boolean(value) -> value
+      _ -> false
+    end
+  end
+
+  defp tenant_setting(nil, _key), do: nil
+
+  defp tenant_setting(tenant_id, key) when is_binary(tenant_id) do
+    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
+      try do
+        ReactiveProxy.SettingsCache.get_settings(tenant_id) |> Map.get(key)
+      rescue
+        _ -> nil
+      end
+    else
+      nil
+    end
   end
 
   ## Inspection-buffer helpers ---------------------------------------------

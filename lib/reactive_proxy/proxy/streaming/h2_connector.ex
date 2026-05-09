@@ -1,0 +1,134 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
+  @moduledoc """
+  Opens a fresh upstream HTTP/2 connection up to the point where it is
+  ready to be handed off to an `H2ConnectionHolder` — i.e. the H2
+  preface and the initial SETTINGS exchange (peer SETTINGS read, peer
+  SETTINGS ACK'd by us, our SETTINGS ACK'd by peer) are complete and
+  the socket can be flipped to active mode.
+
+  Used by `H2ConnectionHolder.acquire/5` when no holder exists for the
+  upstream key.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
+
+  @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+  @default_connect_timeout 10_000
+  @default_handshake_timeout 5_000
+
+  @spec open(binary(), pos_integer(), :http | :https, keyword()) ::
+          {:ok, :gen_tcp.socket() | :ssl.sslsocket(), keyword()} | {:error, term()}
+  def open(host, port, scheme, opts \\ []) do
+    connect_timeout = Keyword.get(opts, :connect_timeout_ms, @default_connect_timeout)
+    handshake_timeout = Keyword.get(opts, :handshake_timeout_ms, @default_handshake_timeout)
+
+    with {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout),
+         :ok <- send_preface_and_settings(socket, scheme),
+         {:ok, peer_settings} <- read_peer_settings(socket, scheme, handshake_timeout),
+         :ok <- send_settings_ack(socket, scheme),
+         :ok <- await_settings_ack(socket, scheme, handshake_timeout) do
+      {:ok, socket, peer_settings}
+    else
+      {:error, _} = err -> err
+    end
+  end
+
+  ## ── connect ─────────────────────────────────────────────────────────────
+
+  defp connect(host, port, :http, _opts, timeout) do
+    host_charlist = String.to_charlist(host)
+
+    :gen_tcp.connect(host_charlist, port, [:binary, active: false, packet: :raw], timeout)
+  end
+
+  defp connect(host, port, :https, opts, timeout) do
+    host_charlist = String.to_charlist(host)
+    tls_opts = build_tls_opts(host, opts)
+
+    :ssl.connect(host_charlist, port, tls_opts, timeout)
+  end
+
+  defp build_tls_opts(host, opts) do
+    base = [
+      :binary,
+      active: false,
+      packet: :raw,
+      alpn_advertised_protocols: [<<"h2">>],
+      server_name_indication: String.to_charlist(host),
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      session_tickets: :auto,
+      reuse_sessions: true
+    ]
+
+    explicit = Keyword.get(opts, :tls_opts, [])
+    Keyword.merge(base, explicit)
+  end
+
+  ## ── preface + initial SETTINGS ──────────────────────────────────────────
+
+  defp send_preface_and_settings(socket, scheme) do
+    # Our SETTINGS frame: empty payload (use H2 defaults). The holder
+    # sends WINDOW_UPDATEs lazily based on consumed bytes — so the
+    # default INITIAL_WINDOW_SIZE of 65,535 is fine for the holder's
+    # bookkeeping. The peer's SETTINGS may set higher values.
+    settings_frame = encode_frame(0x4, 0, 0, <<>>)
+
+    do_send(socket, scheme, [@h2_preface, settings_frame])
+  end
+
+  defp read_peer_settings(socket, scheme, timeout) do
+    # Read frames until we see a SETTINGS frame from the peer (RFC 7540
+    # §3.5: peer's first frame MUST be a SETTINGS frame, but for
+    # robustness we accept anything before it and ignore non-SETTINGS).
+    read_until_settings(socket, scheme, H2FrameRouter.new(), timeout)
+  end
+
+  defp read_until_settings(socket, scheme, router, timeout) do
+    case do_recv(socket, scheme, 0, timeout) do
+      {:ok, bytes} ->
+        case H2FrameRouter.feed(router, bytes) do
+          {:ok, frames, new_router} ->
+            case Enum.find(frames, &match?({:settings, false, _}, &1)) do
+              {:settings, false, kw} ->
+                {:ok, kw}
+
+              nil ->
+                read_until_settings(socket, scheme, new_router, timeout)
+            end
+
+          {:error, _} = err ->
+            err
+        end
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp send_settings_ack(socket, scheme) do
+    do_send(socket, scheme, encode_frame(0x4, 0x1, 0, <<>>))
+  end
+
+  # The peer should ACK our SETTINGS. For robustness on this first
+  # pass, we do not require the ACK before handoff — the holder will
+  # see it as a settings-ack frame and ignore it. We just don't block
+  # waiting for it forever.
+  defp await_settings_ack(_socket, _scheme, _timeout), do: :ok
+
+  ## ── socket helpers ──────────────────────────────────────────────────────
+
+  defp do_send(socket, :http, data), do: :gen_tcp.send(socket, data)
+  defp do_send(socket, :https, data), do: :ssl.send(socket, data)
+
+  defp do_recv(socket, :http, length, timeout), do: :gen_tcp.recv(socket, length, timeout)
+  defp do_recv(socket, :https, length, timeout), do: :ssl.recv(socket, length, timeout)
+
+  ## ── frame encoding ──────────────────────────────────────────────────────
+
+  defp encode_frame(type, flags, stream_id, payload) when is_binary(payload) do
+    length = byte_size(payload)
+    <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+end

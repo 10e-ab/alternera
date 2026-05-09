@@ -40,6 +40,14 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
 
   @moduletag :system_test
 
+  # Three describe blocks here use H2-only upstreams to exercise
+  # HTTP/1 inbound → HTTP/2 outbound bridging. The streaming path
+  # explicitly does not bridge protocols (FR-016: ALPN pinned to
+  # http/1.1 on H1 codec; H2 codec is H2→H2). One body assertion
+  # also asserts the recorded body is the decoded chunked plaintext,
+  # which doesn't hold on byte-faithful capture (FR-007/FR-009).
+  # Tests stay tagged until either bridging lands or they're rewritten
+  # for streaming semantics.
   @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}

@@ -24,7 +24,6 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
   require Logger
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
@@ -1027,9 +1026,14 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
     end
   end
 
+  # RFC 7230 §6.3: HTTP/1.1 connections are persistent by default. A response
+  # is considered keep-alive unless `Connection: close` is explicitly present.
+  # The streaming proxy relays the upstream response verbatim and does not
+  # inject a `Connection: keep-alive` header (FR-002), so the assertion has
+  # to match what the protocol actually promises.
   defp has_keepalive_header?(headers) do
-    connection = Map.get(headers, "connection", "")
-    String.downcase(connection) == "keep-alive"
+    connection = headers |> Map.get("connection", "") |> String.downcase()
+    not String.contains?(connection, "close")
   end
 end
 

@@ -1,0 +1,1189 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
+  @moduledoc """
+  Long-lived GenServer wrapping one upstream HTTP/2 connection. Multiple
+  inbound H2 codecs share a holder by allocating streams on it via
+  `open_stream/3`. Closes the FR-017b gap from feature 023.
+
+  Contract: `specs/023-streaming-proxy/contracts/h2-connection-holder.md`.
+
+  This first pass takes a **pre-connected, post-preface, post-SETTINGS-
+  exchange** upstream socket (passed via `start_link/1` opts). The
+  TCP/TLS connect + H2 handshake live in a follow-up wrapper (T045g);
+  hoisting them here is cleanly possible but expands the surface of
+  this module past what the first integration test needs.
+
+  Owns:
+
+    * the upstream socket (active mode)
+    * upstream-side `H2HpackCodecPair`
+    * upstream-side `H2FlowControl`
+    * upstream-side `H2FrameRouter`
+    * upstream stream-id allocator (odd ids, 1, 3, 5, ...)
+    * a per-stream caller registry (`upstream_stream_id => caller`)
+    * GOAWAY drain state and idle-close timer
+  """
+
+  use GenServer
+  import Bitwise, only: [|||: 2]
+  require Logger
+
+  alias ReactiveProxy.Proxy.Streaming.{H2FlowControl, H2FrameRouter, H2HpackCodecPair}
+
+  @rfc_default_window 65_535
+  @default_max_frame_size 16_384
+  @default_max_concurrent_streams 100
+  @default_idle_close_ms 30_000
+  # NO_ERROR, REFUSED_STREAM, CANCEL — RFC 7540 §7
+  @h2_no_error 0x0
+  @h2_refused_stream 0x7
+  @h2_cancel 0x8
+
+  # ── public types ─────────────────────────────────────────────────────────
+
+  @type stream_handle :: %{
+          holder: pid(),
+          upstream_stream_id: pos_integer(),
+          ref: reference(),
+          monitor_ref: reference()
+        }
+
+  @type capacity_info :: %{
+          open_streams: non_neg_integer(),
+          max_streams: pos_integer() | :infinity,
+          draining?: boolean()
+        }
+
+  ## ── public API ──────────────────────────────────────────────────────────
+
+  @doc """
+  Look up (or spawn) a holder for the given upstream key. Returns the
+  least-loaded non-draining holder; spawns a new one when all holders
+  for the key are at >= 80% of `MAX_CONCURRENT_STREAMS`.
+
+  Connect cost (TCP/TLS handshake + H2 preface + initial SETTINGS) is
+  paid by the first acquisition for each key — `acquire/5` blocks
+  until the upstream connection is established. Subsequent calls for
+  the same key return the existing holder without further blocking.
+
+  Opts:
+
+    * `:connect_timeout_ms` — defaults to 10_000
+    * `:tls_opts` — overrides for TLS connect (used by tests). When
+      omitted, the production `acquire/5` will source TLS options
+      from tenant settings via `tenant_id`. (Tenant-settings sourcing
+      is deferred to T045h's wiring.)
+    * `:idle_close_ms` — passed through to the holder.
+  """
+  @spec acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
+          {:ok, pid()} | {:error, term()}
+  def acquire(tenant_id, host, port, scheme, opts \\ [])
+      when scheme in [:http, :https] and is_integer(port) do
+    key = {tenant_id, host, port, scheme}
+
+    case pick_holder(key) do
+      {:ok, pid} ->
+        {:ok, pid}
+
+      :spawn_new ->
+        spawn_new_holder(tenant_id, host, port, scheme, opts)
+    end
+  end
+
+  defp pick_holder(key) do
+    Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key)
+    |> Enum.map(fn {pid, _} -> pid end)
+    |> Enum.reduce_while(nil, fn pid, best ->
+      case capacity(pid) do
+        {:ok, %{draining?: true}} ->
+          {:cont, best}
+
+        {:ok, %{open_streams: open, max_streams: :infinity}} ->
+          {:cont, choose_best(best, pid, open, :infinity)}
+
+        {:ok, %{open_streams: open, max_streams: max}} ->
+          ratio = open / max
+
+          if ratio >= 0.80 do
+            {:cont, best}
+          else
+            {:cont, choose_best(best, pid, open, max)}
+          end
+      end
+    end)
+    |> case do
+      nil -> :spawn_new
+      {pid, _ratio} -> {:ok, pid}
+    end
+  rescue
+    _ -> :spawn_new
+  catch
+    :exit, _ -> :spawn_new
+  end
+
+  defp choose_best(nil, pid, open, :infinity), do: {pid, 0.0}
+  defp choose_best(nil, pid, open, max), do: {pid, open / max}
+
+  defp choose_best({_, current_ratio} = current, pid, open, :infinity) do
+    if 0.0 < current_ratio, do: {pid, 0.0}, else: current
+  end
+
+  defp choose_best({_, current_ratio} = current, pid, open, max) do
+    new_ratio = open / max
+    if new_ratio < current_ratio, do: {pid, new_ratio}, else: current
+  end
+
+  defp spawn_new_holder(tenant_id, host, port, scheme, opts) do
+    case ReactiveProxy.Proxy.Streaming.H2Connector.open(host, port, scheme, opts) do
+      {:ok, socket, peer_settings} ->
+        holder_opts =
+          [
+            upstream_socket: socket,
+            tenant_id: tenant_id,
+            host: host,
+            port: port,
+            scheme: scheme,
+            peer_settings: peer_settings,
+            defer_activate: true,
+            idle_close_ms: Keyword.get(opts, :idle_close_ms, @default_idle_close_ms)
+          ]
+
+        # Holder will register itself in the registry as part of init/1
+        # via the :registry_key opt. This way the registered pid is the
+        # holder's, not the caller's.
+        holder_opts =
+          Keyword.put(holder_opts, :registry_key, {tenant_id, host, port, scheme})
+
+        case ReactiveProxy.Proxy.Streaming.H2HolderSupervisor.start_holder(holder_opts) do
+          {:ok, holder} ->
+            case transfer_socket_and_activate(socket, scheme, holder) do
+              :ok ->
+                {:ok, holder}
+
+              {:error, reason} ->
+                # Hand-off failed — kill the holder, fall back to error.
+                _ = GenServer.stop(holder, :normal)
+                {:error, {:socket_handoff_failed, reason}}
+            end
+
+          {:error, reason} ->
+            close_raw_socket(socket, scheme)
+            {:error, {:supervisor_start_failed, reason}}
+        end
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp transfer_socket_and_activate(socket, :https, holder) do
+    case :ssl.controlling_process(socket, holder) do
+      :ok -> activate(holder)
+      err -> err
+    end
+  end
+
+  defp transfer_socket_and_activate(socket, :http, holder) do
+    case :gen_tcp.controlling_process(socket, holder) do
+      :ok -> activate(holder)
+      err -> err
+    end
+  end
+
+  defp close_raw_socket(socket, :https), do: :ssl.close(socket)
+  defp close_raw_socket(socket, :http), do: :gen_tcp.close(socket)
+
+  @doc """
+  Start a holder for an already-established upstream H2 connection.
+
+  Required opts:
+
+    * `:upstream_socket` — the open `:gen_tcp.socket()` or
+      `:ssl.sslsocket()` past preface + initial SETTINGS exchange.
+    * `:tenant_id`, `:host`, `:port`, `:scheme` — registry key (also
+      surfaced in telemetry).
+
+  Optional opts:
+
+    * `:peer_settings` — keyword list of peer's most recent SETTINGS
+      frame contents. Defaults to RFC defaults.
+    * `:idle_close_ms` — defaults to 30_000.
+  """
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts)
+  end
+
+  @doc """
+  Open a new H2 stream on this holder. The calling process becomes the
+  stream's owner — it receives all upstream events tagged with the
+  returned `ref`. If the caller dies before the stream completes, the
+  holder sends `RST_STREAM(CANCEL)` to upstream and releases the slot.
+  """
+  @spec open_stream(pid(), [{binary(), binary()}], boolean()) ::
+          {:ok, stream_handle()} | {:error, :no_capacity | :goaway | term()}
+  def open_stream(holder, decoded_headers, end_stream?) when is_list(decoded_headers) do
+    GenServer.call(holder, {:open_stream, self(), decoded_headers, end_stream?}, 30_000)
+  end
+
+  @doc "Send DATA on a stream."
+  @spec send_data(stream_handle(), iodata(), boolean()) :: :ok | {:error, term()}
+  def send_data(%{holder: holder, upstream_stream_id: sid}, bytes, end_stream? \\ false) do
+    GenServer.call(holder, {:send_data, sid, IO.iodata_to_binary(bytes), end_stream?}, 30_000)
+  end
+
+  @doc """
+  Send trailers on a stream as a HEADERS frame with END_STREAM. The
+  request side closes; no further `send_data` permitted.
+  """
+  @spec send_trailers(stream_handle(), [{binary(), binary()}]) :: :ok | {:error, term()}
+  def send_trailers(%{holder: holder, upstream_stream_id: sid}, trailers)
+      when is_list(trailers) do
+    GenServer.call(holder, {:send_trailers, sid, trailers}, 30_000)
+  end
+
+  @doc "Send RST_STREAM with the given error code. Releases the stream slot."
+  @spec reset_stream(stream_handle(), non_neg_integer()) :: :ok
+  def reset_stream(%{holder: holder, upstream_stream_id: sid}, error_code) do
+    GenServer.cast(holder, {:reset_stream, sid, error_code})
+  end
+
+  @doc "Holder load — used by the registry's least-loaded selection."
+  @spec capacity(pid()) :: {:ok, capacity_info()}
+  def capacity(holder), do: GenServer.call(holder, :capacity, 5_000)
+
+  @doc """
+  Activate the upstream socket. Used by callers that pass
+  `defer_activate: true` to `start_link/1` so they can transfer
+  controlling-process ownership of the socket to the holder before any
+  `{:tcp, _, _}`/`{:ssl, _, _}` messages start flowing.
+  """
+  @spec activate(pid()) :: :ok | {:error, term()}
+  def activate(holder), do: GenServer.call(holder, :activate, 5_000)
+
+  ## ── GenServer callbacks ─────────────────────────────────────────────────
+
+  @impl true
+  def init(opts) do
+    upstream_socket = Keyword.fetch!(opts, :upstream_socket)
+    tenant_id = Keyword.get(opts, :tenant_id)
+    host = Keyword.get(opts, :host)
+    port = Keyword.get(opts, :port)
+    scheme = Keyword.get(opts, :scheme, :https)
+    idle_close_ms = Keyword.get(opts, :idle_close_ms, @default_idle_close_ms)
+    peer_settings = Keyword.get(opts, :peer_settings, [])
+
+    defer_activate = Keyword.get(opts, :defer_activate, false)
+    transport = socket_transport(upstream_socket)
+
+    activate_result =
+      if defer_activate, do: :ok, else: set_active(upstream_socket, transport, :once)
+
+    case activate_result do
+      :ok ->
+        # Register in the holder registry if a key was supplied (set
+        # by acquire/5 — tests that call start_link directly omit it).
+        case Keyword.get(opts, :registry_key) do
+          nil ->
+            :ok
+
+          key ->
+            {:ok, _} = Registry.register(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key, nil)
+        end
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2_holder, :init],
+          %{system_time: System.system_time()},
+          %{tenant_id: tenant_id, host: host, port: port, scheme: scheme, holder_pid: self()}
+        )
+
+        state = %{
+          upstream_socket: upstream_socket,
+          upstream_transport: transport,
+          tenant_id: tenant_id,
+          host: host,
+          port: port,
+          scheme: scheme,
+          codec: H2HpackCodecPair.new(4096, 4096),
+          flow: H2FlowControl.new(@rfc_default_window),
+          router: H2FrameRouter.new(),
+          # upstream id allocator: odd ids per RFC 7540 §5.1.1
+          next_upstream_id: 1,
+          # %{upstream_stream_id => stream_record()}
+          streams: %{},
+          # %{caller_monitor_ref => upstream_stream_id} — for caller-death cleanup
+          caller_monitors: %{},
+          peer_max_concurrent_streams:
+            peer_setting(peer_settings, :max_concurrent_streams) ||
+              @default_max_concurrent_streams,
+          peer_max_frame_size:
+            peer_setting(peer_settings, :max_frame_size) || @default_max_frame_size,
+          peer_initial_window_size:
+            peer_setting(peer_settings, :initial_window_size) || @rfc_default_window,
+          # GOAWAY drain state
+          draining?: false,
+          peer_last_stream_id: nil,
+          # idle-close
+          idle_close_ms: idle_close_ms,
+          idle_timer_ref: nil
+        }
+
+        # Apply initial-window-size from peer's SETTINGS to flow control
+        flow =
+          H2FlowControl.apply_settings(state.flow, %{
+            initial_window_size: state.peer_initial_window_size
+          })
+
+        state = %{state | flow: flow} |> arm_idle_timer()
+        {:ok, state}
+
+      {:error, reason} ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2_holder, :init_failed],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: tenant_id,
+            host: host,
+            port: port,
+            scheme: scheme,
+            reason: reason
+          }
+        )
+
+        {:stop, {:activate_failed, reason}}
+    end
+  end
+
+  @impl true
+  def handle_call({:open_stream, caller, headers, end_stream?}, _from, state) do
+    cond do
+      state.draining? ->
+        {:reply, {:error, :goaway}, state}
+
+      map_size(state.streams) >= state.peer_max_concurrent_streams ->
+        {:reply, {:error, :no_capacity}, state}
+
+      true ->
+        case do_open_stream(state, caller, headers, end_stream?) do
+          {:ok, handle, new_state} -> {:reply, {:ok, handle}, new_state |> cancel_idle_timer()}
+          {:error, reason, new_state} -> {:reply, {:error, reason}, new_state}
+        end
+    end
+  end
+
+  def handle_call({:send_data, sid, bytes, end_stream?}, _from, state) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, _stream} ->
+        case do_send_data(state, sid, bytes, end_stream?) do
+          {:ok, new_state} -> {:reply, :ok, new_state}
+          {:error, reason, new_state} -> {:reply, {:error, reason}, new_state}
+        end
+
+      :error ->
+        {:reply, {:error, :no_such_stream}, state}
+    end
+  end
+
+  def handle_call({:send_trailers, sid, trailers}, _from, state) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, _stream} ->
+        case do_send_trailers(state, sid, trailers) do
+          {:ok, new_state} -> {:reply, :ok, new_state}
+          {:error, reason, new_state} -> {:reply, {:error, reason}, new_state}
+        end
+
+      :error ->
+        {:reply, {:error, :no_such_stream}, state}
+    end
+  end
+
+  def handle_call(:capacity, _from, state) do
+    info = %{
+      open_streams: map_size(state.streams),
+      max_streams: state.peer_max_concurrent_streams,
+      draining?: state.draining?
+    }
+
+    {:reply, {:ok, info}, state}
+  end
+
+  def handle_call(:activate, _from, state) do
+    case set_active(state.upstream_socket, state.upstream_transport, :once) do
+      :ok -> {:reply, :ok, state}
+      {:error, _} = err -> {:reply, err, state}
+    end
+  end
+
+  @impl true
+  def handle_cast({:reset_stream, sid, error_code}, state) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, _stream} ->
+        send_frame(state, encode_rst_stream(sid, error_code))
+        new_state = release_stream(state, sid, {:rst, error_code})
+        {:noreply, new_state}
+
+      :error ->
+        {:noreply, state}
+    end
+  end
+
+  ## ── socket data ─────────────────────────────────────────────────────────
+
+  @impl true
+  def handle_info({tag, sock, data}, %{upstream_socket: sock} = state)
+      when tag in [:tcp, :ssl] do
+    case H2FrameRouter.feed(state.router, data) do
+      {:ok, frames, new_router} ->
+        state = %{state | router: new_router}
+        state = Enum.reduce(frames, state, &handle_frame/2)
+        :ok = set_active(sock, state.upstream_transport, :once)
+        {:noreply, state}
+
+      {:error, reason} ->
+        Logger.warning("[H2ConnectionHolder] frame parse error: #{inspect(reason)}")
+        send_frame(state, encode_goaway(0, protocol_error_code()))
+        broadcast_close(state, {:protocol_error, reason})
+        {:stop, :normal, state}
+    end
+  end
+
+  def handle_info({tag, sock}, %{upstream_socket: sock} = state)
+      when tag in [:tcp_closed, :ssl_closed] do
+    Logger.debug("[H2ConnectionHolder] upstream closed")
+    broadcast_close(state, :upstream_closed)
+    {:stop, :normal, state}
+  end
+
+  def handle_info({tag, sock, reason}, %{upstream_socket: sock} = state)
+      when tag in [:tcp_error, :ssl_error] do
+    Logger.warning("[H2ConnectionHolder] upstream transport error: #{inspect(reason)}")
+    broadcast_close(state, {:transport_error, reason})
+    {:stop, :normal, state}
+  end
+
+  def handle_info({:DOWN, mref, :process, _pid, _reason}, state) do
+    case Map.fetch(state.caller_monitors, mref) do
+      {:ok, sid} ->
+        # Caller died mid-stream — RST upstream and release.
+        if Map.has_key?(state.streams, sid) do
+          send_frame(state, encode_rst_stream(sid, @h2_cancel))
+        end
+
+        new_state = release_stream(state, sid, :caller_down)
+        {:noreply, new_state}
+
+      :error ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info(:idle_close, state) do
+    if map_size(state.streams) == 0 do
+      Logger.debug("[H2ConnectionHolder] idle close, sending GOAWAY")
+      send_frame(state, encode_goaway(0, @h2_no_error))
+
+      :telemetry.execute(
+        [:reactive_proxy, :streaming, :h2_holder, :goaway, :send],
+        %{system_time: System.system_time()},
+        %{
+          tenant_id: state.tenant_id,
+          host: state.host,
+          port: state.port,
+          scheme: state.scheme,
+          holder_pid: self(),
+          reason: :idle_close
+        }
+      )
+
+      close_socket(state)
+      {:stop, :normal, state}
+    else
+      {:noreply, arm_idle_timer(state)}
+    end
+  end
+
+  def handle_info(_msg, state), do: {:noreply, state}
+
+  @impl true
+  def terminate(_reason, state) do
+    close_socket(state)
+
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h2_holder, :terminate],
+      %{system_time: System.system_time()},
+      %{
+        tenant_id: state.tenant_id,
+        host: state.host,
+        port: state.port,
+        scheme: state.scheme,
+        holder_pid: self(),
+        open_streams: map_size(state.streams)
+      }
+    )
+
+    :ok
+  end
+
+  ## ── frame handling ──────────────────────────────────────────────────────
+
+  defp handle_frame({:headers, sid, end_stream?, end_headers?, header_block}, state) do
+    if end_headers? do
+      case H2HpackCodecPair.decode(state.codec, header_block) do
+        {:ok, decoded, new_codec} ->
+          state = %{state | codec: new_codec}
+          dispatch_to_caller(state, sid, {:headers, decoded, end_stream?})
+
+          if end_stream? do
+            release_stream_after_end(state, sid)
+          else
+            state
+          end
+
+        {:error, reason} ->
+          Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
+          send_frame(state, encode_goaway(0, protocol_error_code()))
+          broadcast_close(state, {:hpack_decode_error, reason})
+          state
+      end
+    else
+      # CONTINUATION expected — first-pass: accumulate is not yet handled.
+      # In practice large responses split with CONTINUATION are rare for
+      # proxy upstreams within a single connection. Refuse for now so we
+      # surface this case if it arises in production.
+      Logger.warning(
+        "[H2ConnectionHolder] HEADERS without END_HEADERS (CONTINUATION not yet supported)"
+      )
+
+      send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+      release_stream(state, sid, {:protocol_error, :continuation_unsupported})
+    end
+  end
+
+  defp handle_frame({:continuation, sid, _end_headers?, _block}, state) do
+    Logger.warning("[H2ConnectionHolder] CONTINUATION frame received (not yet supported)")
+    send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+    release_stream(state, sid, {:protocol_error, :continuation_unsupported})
+  end
+
+  defp handle_frame({:data, sid, end_stream?, payload}, state) do
+    bytes = byte_size(payload)
+
+    state =
+      if bytes > 0 do
+        flow = H2FlowControl.record_recv(state.flow, sid, bytes)
+        state = %{state | flow: flow}
+        state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)
+      else
+        state
+      end
+
+    state = dispatch_to_caller(state, sid, {:data, payload, end_stream?})
+
+    if end_stream? do
+      release_stream_after_end(state, sid)
+    else
+      state
+    end
+  end
+
+  defp handle_frame({:rst_stream, sid, error_code}, state) do
+    state = dispatch_to_caller(state, sid, {:rst_stream, error_code})
+    release_stream(state, sid, {:peer_rst, error_code})
+  end
+
+  defp handle_frame({:settings, false, settings_kw}, state) do
+    settings = Map.new(settings_kw)
+    # Apply settings to our flow-control bookkeeping and HPACK tables.
+    flow = H2FlowControl.apply_settings(state.flow, settings)
+    codec = H2HpackCodecPair.apply_settings(state.codec, settings)
+
+    new_max_concurrent =
+      Map.get(settings, :max_concurrent_streams, state.peer_max_concurrent_streams)
+
+    new_max_frame =
+      Map.get(settings, :max_frame_size, state.peer_max_frame_size)
+
+    new_init_window =
+      Map.get(settings, :initial_window_size, state.peer_initial_window_size)
+
+    state = %{
+      state
+      | flow: flow,
+        codec: codec,
+        peer_max_concurrent_streams: new_max_concurrent,
+        peer_max_frame_size: new_max_frame,
+        peer_initial_window_size: new_init_window
+    }
+
+    # ACK the SETTINGS.
+    send_frame(state, encode_settings_ack())
+
+    # Broadcast settings change to all callers (per contract).
+    broadcast_settings_changed(state, %{
+      max_concurrent_streams: new_max_concurrent,
+      initial_window_size: new_init_window,
+      max_frame_size: new_max_frame
+    })
+
+    state
+  end
+
+  defp handle_frame({:settings, true, _}, state), do: state
+
+  defp handle_frame({:window_update, sid, increment}, state) do
+    case H2FlowControl.apply_window_update(state.flow, sid, increment) do
+      {:ok, new_flow} ->
+        # Apply update first, then drain any pending buffered bytes
+        # for the stream(s) that just got more window. sid == 0 means
+        # connection-level — every stream may have new headroom.
+        state = %{state | flow: new_flow}
+        drain_pending_for_window_update(state, sid)
+
+      {:error, :overflow} ->
+        Logger.warning("[H2ConnectionHolder] WINDOW_UPDATE overflow on stream #{sid}")
+        state
+    end
+  end
+
+  defp handle_frame({:goaway, last_stream_id, error_code, _debug}, state) do
+    Logger.info(
+      "[H2ConnectionHolder] received GOAWAY last_id=#{last_stream_id} code=#{error_code}"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h2_holder, :goaway, :recv],
+      %{system_time: System.system_time()},
+      %{
+        tenant_id: state.tenant_id,
+        host: state.host,
+        port: state.port,
+        scheme: state.scheme,
+        holder_pid: self(),
+        last_stream_id: last_stream_id,
+        error_code: error_code
+      }
+    )
+
+    # Mark draining; reject new streams; deliver synthetic RST to streams
+    # whose id > last_stream_id; broadcast goaway event to live callers.
+    state = %{state | draining?: true, peer_last_stream_id: last_stream_id}
+    broadcast_goaway(state, last_stream_id, error_code)
+
+    over_limit_sids =
+      state.streams
+      |> Map.keys()
+      |> Enum.filter(&(&1 > last_stream_id))
+
+    Enum.reduce(over_limit_sids, state, fn sid, acc ->
+      acc = dispatch_to_caller(acc, sid, {:rst_stream, @h2_refused_stream})
+      release_stream(acc, sid, {:goaway_refused, last_stream_id})
+    end)
+  end
+
+  defp handle_frame({:ping, false, payload}, state) do
+    # Echo ACK.
+    send_frame(state, encode_ping_ack(payload))
+    state
+  end
+
+  defp handle_frame({:ping, true, _}, state), do: state
+
+  defp handle_frame({:push_promise, sid, _promised_id, _block}, state) do
+    # PUSH refused per FR-H-022.
+    send_frame(state, encode_rst_stream(sid, @h2_refused_stream))
+    state
+  end
+
+  defp handle_frame({:altsvc, _sid, _payload}, state), do: state
+  defp handle_frame({:origin, _payload}, state), do: state
+  defp handle_frame({:priority_update, _sid, _payload}, state), do: state
+
+  ## ── stream open/send helpers ───────────────────────────────────────────
+
+  defp do_open_stream(state, caller, headers, end_stream?) do
+    sid = state.next_upstream_id
+
+    case H2HpackCodecPair.encode(state.codec, headers) do
+      {:ok, header_block, new_codec} ->
+        if byte_size(header_block) > state.peer_max_frame_size do
+          # First-pass: split via CONTINUATION not yet supported on send side.
+          {:error, :header_block_too_large, state}
+        else
+          ref = make_ref()
+          monitor_ref = Process.monitor(caller)
+
+          stream_record = %{
+            caller: caller,
+            ref: ref,
+            monitor_ref: monitor_ref,
+            request_done?: end_stream?,
+            # Backpressure: bytes the caller queued via send_data that
+            # we couldn't send because flow-control windows were
+            # insufficient. Drained on WINDOW_UPDATE.
+            pending: <<>>,
+            pending_end_stream?: false,
+            paused?: false
+          }
+
+          # Allocate a stream send window so consume_send/3 can decrement it.
+          flow = put_stream_send_window(new_codec_to_flow(state, new_codec), sid)
+
+          new_state = %{
+            state
+            | codec: new_codec,
+              flow: flow,
+              streams: Map.put(state.streams, sid, stream_record),
+              caller_monitors: Map.put(state.caller_monitors, monitor_ref, sid),
+              next_upstream_id: sid + 2
+          }
+
+          frame = encode_headers(sid, header_block, end_stream?)
+          send_frame(new_state, frame)
+
+          handle = %{
+            holder: self(),
+            upstream_stream_id: sid,
+            ref: ref,
+            monitor_ref: monitor_ref
+          }
+
+          :telemetry.execute(
+            [:reactive_proxy, :streaming, :h2_holder, :stream, :open],
+            %{system_time: System.system_time()},
+            %{
+              tenant_id: state.tenant_id,
+              host: state.host,
+              port: state.port,
+              scheme: state.scheme,
+              holder_pid: self(),
+              upstream_stream_id: sid,
+              caller_pid: caller,
+              ref: ref
+            }
+          )
+
+          {:ok, handle, new_state}
+        end
+
+      {:error, reason} ->
+        {:error, {:hpack_encode_failed, reason}, state}
+    end
+  end
+
+  # We need to establish a per-stream send window when the stream opens.
+  # `H2FlowControl.consume_send/3` returns :insufficient_window when the
+  # stream isn't in `stream_send` — so we pre-populate it with the peer's
+  # advertised initial window size.
+  defp put_stream_send_window(flow, sid) do
+    %{flow | stream_send: Map.put(flow.stream_send, sid, flow.initial_window_size)}
+  end
+
+  defp new_codec_to_flow(state, _new_codec), do: state.flow
+
+  defp do_send_data(state, sid, bytes, end_stream?) when byte_size(bytes) == 0 do
+    # Zero-byte DATA — flow control doesn't apply; just send the frame.
+    # If there's pending buffered bytes, append the end_stream marker
+    # to those instead so framing order is preserved.
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending: pending}} when byte_size(pending) > 0 ->
+        state =
+          update_in(state, [:streams, sid], fn s ->
+            %{s | pending_end_stream?: end_stream?}
+          end)
+
+        {:ok, state}
+
+      _ ->
+        frame = encode_data(sid, <<>>, end_stream?)
+        send_frame(state, frame)
+        {:ok, state}
+    end
+  end
+
+  defp do_send_data(state, sid, bytes, end_stream?) do
+    # If the stream already has pending buffered bytes, append. Don't
+    # re-attempt to send — wait for WINDOW_UPDATE.
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending: pending}} when byte_size(pending) > 0 ->
+        state =
+          update_in(state, [:streams, sid], fn s ->
+            %{s | pending: s.pending <> bytes, pending_end_stream?: end_stream?}
+          end)
+
+        {:ok, state}
+
+      _ ->
+        # No backlog — try to send as much as possible right now,
+        # buffering anything that doesn't fit.
+        send_or_buffer(state, sid, bytes, end_stream?)
+    end
+  end
+
+  # Try sending `bytes` on `sid`, buffering anything we can't fit in
+  # the current windows. Emits :flow_paused exactly once when we
+  # transition from "not paused" to "paused".
+  defp send_or_buffer(state, sid, bytes, end_stream?) do
+    chunks = split_bytes(bytes, state.peer_max_frame_size)
+    {state, leftover, leftover_end_stream?} = drain_chunks(state, sid, chunks, end_stream?)
+
+    cond do
+      byte_size(leftover) == 0 ->
+        # Fully sent — nothing to buffer.
+        {:ok, state}
+
+      true ->
+        # Some bytes are stuck on flow control. Buffer them and emit
+        # :flow_paused if we weren't already paused.
+        {was_paused?, state} =
+          get_and_update_in(state, [:streams, sid], fn s ->
+            new = %{
+              s
+              | pending: leftover,
+                pending_end_stream?: leftover_end_stream?,
+                paused?: true
+            }
+
+            {s.paused?, new}
+          end)
+
+        unless was_paused?, do: notify_flow_paused(state, sid)
+        {:ok, state}
+    end
+  end
+
+  # Send chunks until flow control runs out; return the unsent
+  # remainder as a single binary plus the end_stream? flag.
+  defp drain_chunks(state, _sid, [], _end_stream?), do: {state, <<>>, false}
+
+  defp drain_chunks(state, sid, [last_chunk], end_stream?) do
+    case H2FlowControl.consume_send(state.flow, sid, byte_size(last_chunk)) do
+      {:ok, new_flow} ->
+        frame = encode_data(sid, last_chunk, end_stream?)
+        send_frame(%{state | flow: new_flow}, frame)
+        {%{state | flow: new_flow}, <<>>, false}
+
+      {:error, :insufficient_window} ->
+        {state, last_chunk, end_stream?}
+    end
+  end
+
+  defp drain_chunks(state, sid, [chunk | rest], end_stream?) do
+    case H2FlowControl.consume_send(state.flow, sid, byte_size(chunk)) do
+      {:ok, new_flow} ->
+        frame = encode_data(sid, chunk, false)
+        send_frame(%{state | flow: new_flow}, frame)
+        drain_chunks(%{state | flow: new_flow}, sid, rest, end_stream?)
+
+      {:error, :insufficient_window} ->
+        leftover = IO.iodata_to_binary([chunk | rest])
+        {state, leftover, end_stream?}
+    end
+  end
+
+  defp notify_flow_paused(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{caller: caller, ref: ref}} ->
+        send(caller, {:h2_stream, ref, :flow_paused})
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2_holder, :flow, :paused],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            holder_pid: self(),
+            upstream_stream_id: sid,
+            caller_pid: caller,
+            ref: ref
+          }
+        )
+
+        :ok
+
+      :error ->
+        :ok
+    end
+  end
+
+  defp notify_flow_resumed(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{caller: caller, ref: ref}} ->
+        send(caller, {:h2_stream, ref, :flow_resumed})
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2_holder, :flow, :resumed],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            holder_pid: self(),
+            upstream_stream_id: sid,
+            caller_pid: caller,
+            ref: ref
+          }
+        )
+
+        :ok
+
+      :error ->
+        :ok
+    end
+  end
+
+  # Called after applying a WINDOW_UPDATE — try to drain any pending
+  # buffered bytes on streams that might now have window. If the
+  # update was connection-level (sid 0), every stream may benefit; if
+  # stream-level, only that stream.
+  defp drain_pending_for_window_update(state, 0) do
+    state.streams
+    |> Map.keys()
+    |> Enum.reduce(state, fn sid, acc -> drain_pending(acc, sid) end)
+  end
+
+  defp drain_pending_for_window_update(state, sid) do
+    drain_pending(state, sid)
+  end
+
+  defp drain_pending(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending: pending} = stream} when byte_size(pending) > 0 ->
+        chunks = split_bytes(pending, state.peer_max_frame_size)
+        end_stream? = stream.pending_end_stream?
+        {state, leftover, leftover_end_stream?} = drain_chunks(state, sid, chunks, end_stream?)
+
+        state =
+          update_in(state, [:streams, sid], fn s ->
+            %{s | pending: leftover, pending_end_stream?: leftover_end_stream?}
+          end)
+
+        cond do
+          byte_size(leftover) > 0 ->
+            # Still blocked — stay paused.
+            state
+
+          stream.paused? ->
+            # Drained completely — emit resume.
+            state =
+              update_in(state, [:streams, sid], fn s ->
+                %{s | paused?: false}
+              end)
+
+            notify_flow_resumed(state, sid)
+            state
+
+          true ->
+            state
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  defp do_send_trailers(state, sid, trailers) do
+    case H2HpackCodecPair.encode(state.codec, trailers) do
+      {:ok, header_block, new_codec} ->
+        if byte_size(header_block) > state.peer_max_frame_size do
+          {:error, :header_block_too_large, state}
+        else
+          frame = encode_headers(sid, header_block, true)
+          send_frame(%{state | codec: new_codec}, frame)
+          {:ok, %{state | codec: new_codec}}
+        end
+
+      {:error, reason} ->
+        {:error, {:hpack_encode_failed, reason}, state}
+    end
+  end
+
+  defp split_bytes(bin, chunk_size) when byte_size(bin) <= chunk_size, do: [bin]
+
+  defp split_bytes(bin, chunk_size) do
+    <<head::binary-size(chunk_size), tail::binary>> = bin
+    [head | split_bytes(tail, chunk_size)]
+  end
+
+  ## ── caller dispatch / lifecycle ─────────────────────────────────────────
+
+  defp dispatch_to_caller(state, sid, event) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{caller: caller, ref: ref}} ->
+        send(caller, {:h2_stream, ref, event})
+        state
+
+      :error ->
+        # Stream already released; drop the event.
+        state
+    end
+  end
+
+  defp release_stream_after_end(state, sid) do
+    # END_STREAM observed from upstream — stream is fully complete on the
+    # receive side. The caller may still be sending bytes (request body)
+    # but for proxy semantics, both sides see end-of-stream together. We
+    # release the slot.
+    release_stream(state, sid, :end_stream)
+  end
+
+  defp release_stream(state, sid, reason) do
+    case Map.pop(state.streams, sid) do
+      {nil, _} ->
+        state
+
+      {%{monitor_ref: mref, caller: caller, ref: ref}, streams} ->
+        Process.demonitor(mref, [:flush])
+
+        # Remove flow-control bookkeeping for this stream.
+        flow = %{
+          state.flow
+          | stream_send: Map.delete(state.flow.stream_send, sid),
+            stream_recv: Map.delete(state.flow.stream_recv, sid),
+            stream_drained: Map.delete(state.flow.stream_drained, sid)
+        }
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2_holder, :stream, :close],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            host: state.host,
+            port: state.port,
+            scheme: state.scheme,
+            holder_pid: self(),
+            upstream_stream_id: sid,
+            caller_pid: caller,
+            ref: ref,
+            reason: reason
+          }
+        )
+
+        new_state = %{
+          state
+          | streams: streams,
+            caller_monitors: Map.delete(state.caller_monitors, mref),
+            flow: flow
+        }
+
+        if map_size(new_state.streams) == 0, do: arm_idle_timer(new_state), else: new_state
+    end
+  end
+
+  defp broadcast_close(state, reason) do
+    Enum.each(state.streams, fn {_sid, %{caller: caller}} ->
+      send(caller, {:h2_holder, self(), {:closed, reason}})
+    end)
+  end
+
+  defp broadcast_goaway(state, last_id, code) do
+    Enum.each(state.streams, fn {_sid, %{caller: caller}} ->
+      send(caller, {:h2_holder, self(), {:goaway, last_id, code}})
+    end)
+  end
+
+  defp broadcast_settings_changed(state, settings_diff) do
+    Enum.each(state.streams, fn {_sid, %{caller: caller}} ->
+      send(caller, {:h2_holder, self(), {:settings_changed, settings_diff}})
+    end)
+  end
+
+  ## ── window updates ──────────────────────────────────────────────────────
+
+  defp maybe_send_window_update(state, sid) do
+    case H2FlowControl.window_update_to_send(state.flow, sid) do
+      {:ok, increment} ->
+        send_frame(state, encode_window_update(sid, increment))
+
+        # Reset the drained counter for this scope.
+        flow =
+          if sid == 0 do
+            %{state.flow | connection_drained: 0}
+          else
+            %{state.flow | stream_drained: Map.put(state.flow.stream_drained, sid, 0)}
+          end
+
+        %{state | flow: flow}
+
+      :no_update_needed ->
+        state
+    end
+  end
+
+  ## ── frame encoders ──────────────────────────────────────────────────────
+
+  defp encode_headers(sid, header_block, end_stream?) do
+    flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
+    encode_frame(0x1, flags, sid, header_block)
+  end
+
+  defp encode_data(sid, payload, end_stream?) do
+    flags = if end_stream?, do: end_stream_flag(), else: 0
+    encode_frame(0x0, flags, sid, payload)
+  end
+
+  defp encode_rst_stream(sid, error_code) do
+    encode_frame(0x3, 0, sid, <<error_code::32>>)
+  end
+
+  defp encode_settings_ack do
+    encode_frame(0x4, 0x1, 0, <<>>)
+  end
+
+  defp encode_window_update(sid, increment) do
+    encode_frame(0x8, 0, sid, <<0::1, increment::31>>)
+  end
+
+  defp encode_ping_ack(payload) do
+    encode_frame(0x6, 0x1, 0, payload)
+  end
+
+  defp encode_goaway(last_id, error_code) do
+    encode_frame(0x7, 0, 0, <<0::1, last_id::31, error_code::32>>)
+  end
+
+  defp encode_frame(type, flags, stream_id, payload) do
+    length = byte_size(payload)
+    <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  defp end_stream_flag, do: 0x1
+  defp end_headers_flag, do: 0x4
+
+  defp protocol_error_code, do: 0x1
+
+  ## ── socket helpers ──────────────────────────────────────────────────────
+
+  defp socket_transport(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket, do: :tls
+  defp socket_transport(_), do: :tcp
+
+  defp set_active(socket, :tls, mode), do: :ssl.setopts(socket, active: mode)
+  defp set_active(socket, :tcp, mode), do: :inet.setopts(socket, active: mode)
+
+  defp send_frame(%{upstream_socket: socket, upstream_transport: :tls}, frame) do
+    :ssl.send(socket, frame)
+  end
+
+  defp send_frame(%{upstream_socket: socket, upstream_transport: :tcp}, frame) do
+    :gen_tcp.send(socket, frame)
+  end
+
+  defp close_socket(%{upstream_socket: nil}), do: :ok
+  defp close_socket(%{upstream_socket: socket, upstream_transport: :tls}), do: :ssl.close(socket)
+
+  defp close_socket(%{upstream_socket: socket, upstream_transport: :tcp}),
+    do: :gen_tcp.close(socket)
+
+  ## ── idle timer ──────────────────────────────────────────────────────────
+
+  defp arm_idle_timer(state) do
+    if state.idle_timer_ref, do: Process.cancel_timer(state.idle_timer_ref)
+    ref = Process.send_after(self(), :idle_close, state.idle_close_ms)
+    %{state | idle_timer_ref: ref}
+  end
+
+  defp cancel_idle_timer(state) do
+    if state.idle_timer_ref, do: Process.cancel_timer(state.idle_timer_ref)
+    %{state | idle_timer_ref: nil}
+  end
+
+  ## ── settings helper ────────────────────────────────────────────────────
+
+  defp peer_setting(settings, key) when is_list(settings), do: Keyword.get(settings, key)
+  defp peer_setting(settings, key) when is_map(settings), do: Map.get(settings, key)
+  defp peer_setting(_, _), do: nil
+end
