@@ -302,7 +302,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
               if map_size(updated) >= n do
                 Map.values(updated)
               else
-                do_capture(sock, n - 1, updated, decoder1, rest)
+                do_capture(sock, n, updated, decoder1, rest)
               end
             else
               do_capture(sock, n, updated, decoder1, rest)
@@ -323,7 +323,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
               if map_size(updated) >= n do
                 Map.values(updated)
               else
-                do_capture(sock, n - 1, updated, decoder, rest)
+                do_capture(sock, n, updated, decoder, rest)
               end
             else
               do_capture(sock, n, updated, decoder, rest)

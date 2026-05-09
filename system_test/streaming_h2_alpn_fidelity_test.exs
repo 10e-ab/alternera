@@ -434,7 +434,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
               if map_size(stream) >= n do
                 Map.values(stream)
               else
-                do_capture(sock, n - 1, capture_order, stream, decoder1, rest)
+                do_capture(sock, n, capture_order, stream, decoder1, rest)
               end
             else
               do_capture(sock, n, capture_order, stream, decoder1, rest)
@@ -453,7 +453,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
               if map_size(updated) >= n do
                 Map.values(updated)
               else
-                do_capture(sock, n - 1, capture_order, updated, decoder, rest)
+                do_capture(sock, n, capture_order, updated, decoder, rest)
               end
             else
               do_capture(sock, n, capture_order, updated, decoder, rest)
