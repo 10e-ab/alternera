@@ -127,7 +127,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
 
   def window_update_to_send(%__MODULE__{} = fc, stream_id)
       when is_integer(stream_id) and stream_id > 0 do
-    threshold = div(fc.initial_window_size, 2)
+    # Use the RFC default as the threshold base, NOT `fc.initial_window_size`.
+    # `fc.initial_window_size` tracks the PEER's advertised initial window
+    # (what they accept on streams we send to) — irrelevant to when WE
+    # should send WINDOW_UPDATE for our recv side. The peer's send window
+    # was sized from OUR advertised initial window in SETTINGS; if we
+    # haven't advertised an override they assume RFC default 65,535.
+    # Triggering at half the RFC default keeps the peer's send window
+    # replenished frequently regardless of what they advertised on their
+    # side. (Real upstreams — e.g. Cloudflare-fronted hosts — advertise
+    # 1 MiB, which made the old threshold 512 KiB and stalled streams
+    # at exactly 65,535 bytes since we never drained enough to trigger
+    # an update under the peer's value.)
+    threshold = div(@rfc_default_window, 2)
 
     case Map.get(fc.stream_drained, stream_id, 0) do
       drained when drained > threshold -> {:ok, drained}
