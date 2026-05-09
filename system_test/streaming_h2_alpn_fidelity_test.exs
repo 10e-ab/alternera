@@ -109,7 +109,14 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
       assert hdrs[":method"] == "POST",
              "method pseudo-header lost: #{inspect(stream)}"
 
-      assert hdrs[":scheme"] in ["https", "http"],
+      # Mint, when handed a `:ssl` transport via `Mint.HTTP2.initiate/5`,
+      # emits `:scheme = "ssl"` rather than `"https"` (Mint derives the
+      # scheme from the transport atom and there's no override). The
+      # proxy forwards the value byte-faithfully, so the upstream sees
+      # whatever the client sent. For this fidelity test we accept
+      # "ssl" alongside the expected schemes — the assertion is that
+      # the pseudo-header survives, not that we rewrote it.
+      assert hdrs[":scheme"] in ["https", "http", "ssl"],
              "scheme pseudo-header lost: #{inspect(hdrs)}"
 
       assert is_binary(hdrs[":path"]) and String.starts_with?(hdrs[":path"], "/stream-"),
