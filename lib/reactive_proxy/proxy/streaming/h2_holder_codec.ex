@@ -209,7 +209,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp cleanup_streams(state, _reason) do
-    Enum.each(state.streams, fn {_sid, stream} ->
+    Enum.each(state.streams, fn {sid, stream} ->
+      # Emit a recording for any stream still open at teardown so
+      # abnormal terminations (inbound socket closed mid-stream, holder
+      # crash, idle timeout, codec catch) still produce an exchange
+      # row with whatever bytes were captured. Matches legacy H2Codec
+      # behavior (which emits via `mark_completed_as` on fallback /
+      # crash paths) — without this hook the holder path silently
+      # dropped any in-flight stream's recording on abnormal close.
+      emit_recording(state, sid, stream)
+
       try do
         H2ConnectionHolder.reset_stream(stream.handle, h2_cancel())
       catch
