@@ -165,8 +165,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   defp spawn_new_holder(tenant_id, host, port, scheme, opts) do
+    started_us = System.monotonic_time(:microsecond)
+
     case ReactiveProxy.Proxy.Streaming.H2Connector.open(host, port, scheme, opts) do
       {:ok, socket, peer_settings} ->
+        handshake_us = System.monotonic_time(:microsecond) - started_us
+
+        record_id =
+          record_outbound_open(socket, scheme, tenant_id, host, port, peer_settings, handshake_us)
+
         holder_opts =
           [
             upstream_socket: socket,
@@ -176,7 +183,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             scheme: scheme,
             peer_settings: peer_settings,
             defer_activate: true,
-            idle_close_ms: Keyword.get(opts, :idle_close_ms, @default_idle_close_ms)
+            idle_close_ms: Keyword.get(opts, :idle_close_ms, @default_idle_close_ms),
+            outbound_record_id: record_id
           ]
 
         # Holder will register itself in the registry as part of init/1
@@ -192,18 +200,90 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
                 {:ok, holder}
 
               {:error, reason} ->
-                # Hand-off failed — kill the holder, fall back to error.
+                # Hand-off failed — kill the holder AND mark the just-recorded
+                # outbound row closed so the monitor doesn't show it dangling.
                 _ = GenServer.stop(holder, :normal)
+                _ = record_outbound_close(record_id, tenant_id, :handoff_failed, 0)
                 {:error, {:socket_handoff_failed, reason}}
             end
 
           {:error, reason} ->
             close_raw_socket(socket, scheme)
+            _ = record_outbound_close(record_id, tenant_id, :supervisor_start_failed, 0)
             {:error, {:supervisor_start_failed, reason}}
         end
 
       {:error, _} = err ->
         err
+    end
+  end
+
+  defp record_outbound_open(socket, scheme, tenant_id, host, port, peer_settings, handshake_us) do
+    {tls_version, cipher_suite, alpn} = tls_info(socket, scheme)
+
+    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
+      pool_type: :streaming_h2_holder,
+      host: host,
+      port: port,
+      connection_type: scheme,
+      tenant_id: tenant_id,
+      handshake_duration_us: handshake_us,
+      tls_version: tls_version,
+      cipher_suite: cipher_suite,
+      alpn_protocol: alpn,
+      max_concurrent_streams: peer_setting_value(peer_settings, :max_concurrent_streams),
+      initial_window_size: peer_setting_value(peer_settings, :initial_window_size)
+    })
+  end
+
+  defp record_outbound_close(nil, _tenant_id, _reason, _stream_count), do: :ok
+
+  defp record_outbound_close(id, tenant_id, reason, stream_count) do
+    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, reason, %{
+      tenant_id: tenant_id,
+      request_count: stream_count
+    })
+  end
+
+  defp peer_setting_value(settings, key) when is_list(settings), do: Keyword.get(settings, key)
+  defp peer_setting_value(settings, key) when is_map(settings), do: Map.get(settings, key)
+  defp peer_setting_value(_, _), do: nil
+
+  defp tls_info(_socket, :http), do: {nil, nil, nil}
+
+  defp tls_info(socket, :https) do
+    case :ssl.connection_information(socket, [
+           :protocol,
+           :selected_cipher_suite,
+           :alpn_negotiated_protocol
+         ]) do
+      {:ok, info} ->
+        proto =
+          case info[:protocol] do
+            nil -> nil
+            :"tlsv1.3" -> "TLSv1.3"
+            :"tlsv1.2" -> "TLSv1.2"
+            other -> to_string(other)
+          end
+
+        cipher =
+          case info[:selected_cipher_suite] do
+            %{cipher: c} -> to_string(c)
+            c when is_atom(c) -> to_string(c)
+            _ -> nil
+          end
+
+        alpn =
+          case info[:alpn_negotiated_protocol] do
+            b when is_binary(b) -> b
+            :undefined -> nil
+            _ -> nil
+          end
+
+        {proto, cipher, alpn}
+
+      _ ->
+        {nil, nil, nil}
     end
   end
 
@@ -355,7 +435,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           peer_last_stream_id: nil,
           # idle-close
           idle_close_ms: idle_close_ms,
-          idle_timer_ref: nil
+          idle_timer_ref: nil,
+          # ConnectionRecorder outbound row id; set by spawn_new_holder
+          # before we start. Used by terminate/2 to mark the row closed.
+          # Holders started directly via start_link (tests) leave this nil.
+          outbound_record_id: Keyword.get(opts, :outbound_record_id),
+          # Stream count tally for the close record's request_count stat.
+          streams_total: 0
         }
 
         # Apply initial-window-size from peer's SETTINGS to flow control
@@ -535,8 +621,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def handle_info(_msg, state), do: {:noreply, state}
 
   @impl true
-  def terminate(_reason, state) do
+  def terminate(reason, state) do
     close_socket(state)
+
+    record_outbound_close(
+      state.outbound_record_id,
+      state.tenant_id,
+      close_reason_atom(reason),
+      state.streams_total
+    )
 
     :telemetry.execute(
       [:reactive_proxy, :streaming, :h2_holder, :terminate],
@@ -553,6 +646,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
     :ok
   end
+
+  defp close_reason_atom(:normal), do: :normal
+  defp close_reason_atom(:shutdown), do: :normal
+  defp close_reason_atom({:shutdown, _}), do: :normal
+  defp close_reason_atom(_), do: :error
 
   ## ── frame handling ──────────────────────────────────────────────────────
 
@@ -764,7 +862,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
               flow: flow,
               streams: Map.put(state.streams, sid, stream_record),
               caller_monitors: Map.put(state.caller_monitors, monitor_ref, sid),
-              next_upstream_id: sid + 2
+              next_upstream_id: sid + 2,
+              streams_total: state.streams_total + 1
           }
 
           frame = encode_headers(sid, header_block, end_stream?)
