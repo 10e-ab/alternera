@@ -46,6 +46,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     :scheme,
     :connect_opts,
     :response_status,
+    # ConnectionRecorder id for the outbound row (UUIDv7 binary). Set
+    # on first successful connect; used by `close/1` to mark the row
+    # as disconnected.
+    :outbound_record_id,
+    request_count: 0,
     phase: :idle,
     request_body_mode: :none,
     response_body_mode: :none,
@@ -125,7 +130,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                  drained?: false,
                  response_body_mode: :none,
                  response_body_remaining: 0,
-                 response_status: nil
+                 response_status: nil,
+                 request_count: conn.request_count + 1
              }}
 
           {:error, reason} ->
@@ -225,8 +231,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   @spec close(t()) :: :ok
   def close(%__MODULE__{socket: nil}), do: :ok
-  def close(%__MODULE__{socket: s, transport: :tcp}), do: close_socket(s, :tcp)
-  def close(%__MODULE__{socket: s, transport: :tls}), do: close_socket(s, :tls)
+
+  def close(%__MODULE__{socket: s, transport: t} = conn) do
+    record_outbound_close(conn)
+    close_socket(s, t)
+  end
+
+  defp record_outbound_close(%__MODULE__{outbound_record_id: nil}), do: :ok
+
+  defp record_outbound_close(%__MODULE__{outbound_record_id: id} = conn) do
+    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, :normal, %{
+      tenant_id: conn.tenant_id,
+      request_count: conn.request_count
+    })
+
+    :ok
+  end
 
   @doc """
   Transfer the upstream socket's controlling process to `pid`. Used by
@@ -282,9 +302,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     do: {:ok, conn}
 
   defp ensure_connected(%__MODULE__{socket: nil} = conn) do
+    started_us = System.monotonic_time(:microsecond)
+
     case connect_upstream(conn.connect_opts) do
       {:ok, sock, transport} ->
-        {:ok, %{conn | socket: sock, transport: transport}}
+        handshake_us = System.monotonic_time(:microsecond) - started_us
+        record_id = record_outbound_open(conn, sock, transport, handshake_us)
+        {:ok, %{conn | socket: sock, transport: transport, outbound_record_id: record_id}}
 
       {:error, reason} ->
         Logger.warning(
@@ -294,6 +318,61 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         {:error, reason, %{conn | discard?: true, init_error: reason}}
     end
   end
+
+  ## ── outbound connection recording ─────────────────────────────────────
+
+  defp record_outbound_open(conn, socket, transport, handshake_us) do
+    {tls_version, cipher_suite, alpn} = tls_info(socket, transport)
+
+    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
+      pool_type: :streaming_h1_pool,
+      host: conn.host,
+      port: conn.port,
+      connection_type: connection_type_for(conn.scheme),
+      tenant_id: conn.tenant_id,
+      handshake_duration_us: handshake_us,
+      tls_version: tls_version,
+      cipher_suite: cipher_suite,
+      alpn_protocol: alpn
+    })
+  end
+
+  defp connection_type_for(:http), do: :http
+  defp connection_type_for(:https), do: :https1
+
+  defp tls_info(_socket, :tcp), do: {nil, nil, nil}
+
+  defp tls_info(socket, :tls) do
+    case :ssl.connection_information(socket, [
+           :protocol,
+           :selected_cipher_suite,
+           :alpn_negotiated_protocol
+         ]) do
+      {:ok, info} ->
+        proto = info[:protocol] |> protocol_string()
+        cipher = info[:selected_cipher_suite] |> cipher_string()
+        alpn = info[:alpn_negotiated_protocol] |> alpn_string()
+        {proto, cipher, alpn}
+
+      _ ->
+        {nil, nil, nil}
+    end
+  end
+
+  defp protocol_string(nil), do: nil
+  defp protocol_string(:"tlsv1.3"), do: "TLSv1.3"
+  defp protocol_string(:"tlsv1.2"), do: "TLSv1.2"
+  defp protocol_string(other), do: to_string(other)
+
+  defp cipher_string(nil), do: nil
+  defp cipher_string(%{cipher: cipher}), do: to_string(cipher)
+  defp cipher_string(other) when is_atom(other), do: to_string(other)
+  defp cipher_string(_), do: nil
+
+  defp alpn_string(nil), do: nil
+  defp alpn_string(:undefined), do: nil
+  defp alpn_string(b) when is_binary(b), do: b
+  defp alpn_string(other), do: to_string(other)
 
   defp connect_upstream(opts) do
     host = Keyword.fetch!(opts, :host)
