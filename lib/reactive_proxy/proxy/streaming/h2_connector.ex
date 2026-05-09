@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     handshake_timeout = Keyword.get(opts, :handshake_timeout_ms, @default_handshake_timeout)
 
     with {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout),
+         :ok <- verify_alpn_h2(socket, scheme),
          :ok <- send_preface_and_settings(socket, scheme),
          {:ok, peer_settings} <- read_peer_settings(socket, scheme, handshake_timeout),
          :ok <- send_settings_ack(socket, scheme),
@@ -32,6 +33,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       {:ok, socket, peer_settings}
     else
       {:error, _} = err -> err
+    end
+  end
+
+  ## ── ALPN check ──────────────────────────────────────────────────────────
+
+  # For TLS upstreams we advertised `h2` in ALPN. If the peer didn't
+  # negotiate it (cipher mismatch, server only supports HTTP/1.1, weird
+  # CDN configs that fall back), the next bytes after handshake will
+  # be HTTP/1.1 — which our H2 frame parser then reads as a giant
+  # frame and rejects with `:frame_size_error`. Detecting it here
+  # surfaces the real cause to the codec and avoids a misleading
+  # parse error. h2c (plaintext prior-knowledge) has no ALPN.
+  defp verify_alpn_h2(_socket, :http), do: :ok
+
+  defp verify_alpn_h2(socket, :https) do
+    case :ssl.negotiated_protocol(socket) do
+      {:ok, "h2"} ->
+        :ok
+
+      {:ok, other} ->
+        _ = :ssl.close(socket)
+        {:error, {:alpn_negotiated_other, other}}
+
+      {:error, :protocol_not_negotiated} ->
+        _ = :ssl.close(socket)
+        {:error, :alpn_no_h2}
+
+      {:error, reason} ->
+        _ = :ssl.close(socket)
+        {:error, {:alpn_check_failed, reason}}
     end
   end
 
