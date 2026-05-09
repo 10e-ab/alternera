@@ -1,0 +1,665 @@
+defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
+  @moduledoc """
+  Passive socket-holder for one upstream HTTP/1.1 connection. The hot
+  path runs as a struct + pure functions — no GenServer — so socket
+  I/O happens inside the calling process (codec) without crossing
+  process boundaries. Used as the worker payload behind `H1ConnectionPool`
+  via `NimblePool` checkout.
+
+  Contract: `specs/023-streaming-proxy/contracts/h1-connection-pool.md`.
+
+  Design history: cut #1 wrapped this in a poolboy-managed GenServer.
+  Each request paid 5-7 GenServer.call roundtrips on top of cross-process
+  socket I/O — measured ~17% throughput regression vs the legacy
+  ByteFaithfulForward path. Cut #2 (this version) drops the GenServer:
+  the struct is handed to the caller via `NimblePool.checkout!/4` and
+  every operation is a normal function call. Same external contract for
+  the codec.
+
+  ## Body framing
+
+  Per response, derived from the headers in `recv_response_head/2`:
+
+    * `:none` — 1xx / 204 / 304 / `Content-Length: 0` → no body to recv
+    * `:content_length` — exactly N bytes
+    * `:chunked` — read until terminator
+    * `:close_delimited` — read until peer close. The conn is marked
+      `discard?` so `confirm_drain/1` returns `:discard`, instructing
+      the codec to drop it from the pool.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
+
+  @recv_timeout_default 60_000
+  @max_headers_size 64 * 1024
+  @cl_chunk_size 64 * 1024
+  @connect_timeout_default 10_000
+
+  defstruct [
+    :socket,
+    :transport,
+    :tenant_id,
+    :host,
+    :port,
+    :scheme,
+    :connect_opts,
+    :response_status,
+    phase: :idle,
+    request_body_mode: :none,
+    response_body_mode: :none,
+    response_body_remaining: 0,
+    recv_buffer: <<>>,
+    drained?: true,
+    discard?: false,
+    init_error: nil
+  ]
+
+  @type t :: %__MODULE__{}
+  @type result(t) :: {:ok, t} | {:error, term()}
+
+  ## ── construction ──────────────────────────────────────────────────────
+
+  @doc """
+  Build a new connection struct. Two modes:
+
+    * **Inject** — pass `:upstream_socket` (and `:upstream_transport`).
+      Used by tests with loopback peers. Socket is already open; caller
+      is responsible for `controlling_process` if relevant.
+    * **Connect** — pass `:host`, `:port`, `:scheme`, optionally
+      `:tls_opts` and `:connect_timeout_ms`. The actual connect is
+      DEFERRED to the first I/O operation (lazy). This lets a pool spawn
+      multiple workers eagerly without all of them racing to connect.
+
+  Returns the struct or `{:error, :missing_connect_args}` if neither
+  mode is satisfied.
+  """
+  @spec new(keyword()) :: t() | {:error, :missing_connect_args}
+  def new(opts) do
+    cond do
+      Keyword.has_key?(opts, :upstream_socket) ->
+        %__MODULE__{
+          socket: Keyword.fetch!(opts, :upstream_socket),
+          transport: Keyword.get(opts, :upstream_transport, :tcp),
+          tenant_id: Keyword.get(opts, :tenant_id),
+          host: Keyword.get(opts, :host),
+          port: Keyword.get(opts, :port),
+          scheme: Keyword.get(opts, :scheme, :http),
+          connect_opts: opts
+        }
+
+      is_binary(Keyword.get(opts, :host)) and is_integer(Keyword.get(opts, :port)) and
+          Keyword.get(opts, :scheme) in [:http, :https] ->
+        %__MODULE__{
+          socket: nil,
+          transport: :tcp,
+          tenant_id: Keyword.get(opts, :tenant_id),
+          host: Keyword.fetch!(opts, :host),
+          port: Keyword.fetch!(opts, :port),
+          scheme: Keyword.get(opts, :scheme, :http),
+          connect_opts: opts
+        }
+
+      true ->
+        {:error, :missing_connect_args}
+    end
+  end
+
+  ## ── send: request head + body ────────────────────────────────────────
+
+  @spec send_request_head(t(), iodata(), iodata()) :: {:ok, t()} | {:error, term(), t()}
+  def send_request_head(%__MODULE__{} = conn, request_line, headers) do
+    case ensure_connected(conn) do
+      {:ok, conn} ->
+        req_mode = scan_request_body_mode(headers)
+        payload = IO.iodata_to_binary([request_line, headers])
+
+        case do_send(conn, payload) do
+          :ok ->
+            {:ok,
+             %{
+               conn
+               | phase: :request_head_sent,
+                 request_body_mode: req_mode,
+                 drained?: false,
+                 response_body_mode: :none,
+                 response_body_remaining: 0,
+                 response_status: nil
+             }}
+
+          {:error, reason} ->
+            {:error, reason, %{conn | discard?: true}}
+        end
+
+      {:error, reason, conn} ->
+        {:error, reason, conn}
+    end
+  end
+
+  @spec send_body_chunk(t(), iodata()) :: {:ok, t()} | {:error, term(), t()}
+  def send_body_chunk(%__MODULE__{} = conn, bytes) do
+    case do_send(conn, bytes) do
+      :ok -> {:ok, %{conn | phase: :request_body}}
+      {:error, reason} -> {:error, reason, %{conn | discard?: true}}
+    end
+  end
+
+  @spec send_body_eof(t(), nil | iodata()) :: {:ok, t()} | {:error, term(), t()}
+  def send_body_eof(%__MODULE__{request_body_mode: :chunked} = conn, trailers) do
+    terminator = if trailers, do: ["0\r\n", trailers, "\r\n"], else: "0\r\n\r\n"
+
+    case do_send(conn, IO.iodata_to_binary(terminator)) do
+      :ok -> {:ok, %{conn | phase: :request_done}}
+      {:error, reason} -> {:error, reason, %{conn | discard?: true}}
+    end
+  end
+
+  def send_body_eof(%__MODULE__{} = conn, _trailers), do: {:ok, %{conn | phase: :request_done}}
+
+  ## ── recv: response head ──────────────────────────────────────────────
+
+  @spec recv_response_head(t(), pos_integer()) ::
+          {:ok, status :: pos_integer(), headers :: [{binary(), binary()}], raw :: binary(), t()}
+          | {:error, term(), t()}
+  def recv_response_head(%__MODULE__{} = conn, timeout_ms \\ 30_000) do
+    case read_headers_section(conn, timeout_ms) do
+      {:ok, raw_headers, leftover, conn} ->
+        case parse_response_head(raw_headers) do
+          {:ok, status, headers} ->
+            {body_mode, remaining} = determine_response_body(status, headers)
+
+            {:ok, status, headers, raw_headers,
+             %{
+               conn
+               | phase: :response_head_recv,
+                 recv_buffer: leftover,
+                 response_status: status,
+                 response_body_mode: body_mode,
+                 response_body_remaining: remaining
+             }}
+
+          {:error, reason} ->
+            {:error, reason, %{conn | discard?: true}}
+        end
+
+      {:error, reason, conn} ->
+        {:error, reason, %{conn | discard?: true}}
+    end
+  end
+
+  ## ── recv: response body → inbound socket ─────────────────────────────
+
+  @spec recv_body_to(t(), term(), keyword()) ::
+          {:ok, non_neg_integer(), t()} | {:error, term(), t()}
+  def recv_body_to(%__MODULE__{response_body_mode: :none} = conn, _inbound, _opts) do
+    {:ok, 0, %{conn | phase: :response_done, drained?: true}}
+  end
+
+  def recv_body_to(%__MODULE__{response_body_mode: :content_length} = conn, inbound, opts) do
+    timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
+    tee = Keyword.get(opts, :tee)
+    do_recv_content_length(conn, inbound, tee, timeout)
+  end
+
+  def recv_body_to(%__MODULE__{response_body_mode: :chunked} = conn, inbound, opts) do
+    timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
+    tee = Keyword.get(opts, :tee)
+    do_recv_chunked(conn, inbound, tee, timeout)
+  end
+
+  def recv_body_to(%__MODULE__{response_body_mode: :close_delimited} = conn, inbound, opts) do
+    timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
+    tee = Keyword.get(opts, :tee)
+    do_recv_close_delimited(conn, inbound, tee, timeout)
+  end
+
+  ## ── drain semantics ──────────────────────────────────────────────────
+
+  @spec confirm_drain(t()) :: :ok | :discard | {:error, :not_drained}
+  def confirm_drain(%__MODULE__{drained?: false}), do: {:error, :not_drained}
+  def confirm_drain(%__MODULE__{discard?: true}), do: :discard
+  def confirm_drain(%__MODULE__{}), do: :ok
+
+  ## ── lifecycle ────────────────────────────────────────────────────────
+
+  @spec close(t()) :: :ok
+  def close(%__MODULE__{socket: nil}), do: :ok
+  def close(%__MODULE__{socket: s, transport: :tcp}), do: close_socket(s, :tcp)
+  def close(%__MODULE__{socket: s, transport: :tls}), do: close_socket(s, :tls)
+
+  @doc """
+  Transfer the upstream socket's controlling process to `pid`. Used by
+  `NimblePool` callbacks to flip ownership between the pool process
+  (idle) and the codec process (during checkout).
+  """
+  @spec transfer_to(t(), pid()) :: :ok | {:error, term()}
+  def transfer_to(%__MODULE__{socket: nil}, _pid), do: :ok
+
+  def transfer_to(%__MODULE__{socket: s, transport: :tcp}, pid),
+    do: :gen_tcp.controlling_process(s, pid)
+
+  def transfer_to(%__MODULE__{socket: s, transport: :tls}, pid),
+    do: :ssl.controlling_process(s, pid)
+
+  @doc """
+  Switch the underlying socket between passive (`false` — for caller's
+  send/recv) and `{:active, :once}` (for the pool to receive
+  `{:tcp_closed, _}` / `{:ssl_closed, _}` / `{:tcp_error, _, _}` /
+  `{:ssl_error, _, _}` messages while the worker is idle in the pool).
+
+  No-op for nil sockets.
+  """
+  @spec set_active(t(), false | :once | true) :: :ok | {:error, term()}
+  def set_active(%__MODULE__{socket: nil}, _mode), do: :ok
+
+  def set_active(%__MODULE__{socket: s, transport: :tcp}, mode),
+    do: :inet.setopts(s, [{:active, mode}])
+
+  def set_active(%__MODULE__{socket: s, transport: :tls}, mode),
+    do: :ssl.setopts(s, [{:active, mode}])
+
+  @doc """
+  Returns true if the message is a transport-close event for THIS
+  conn's socket. Used by the NimblePool worker's `handle_info/2`
+  callback to proactively drop workers whose upstream closed.
+  """
+  @spec close_message?(t(), term()) :: boolean()
+  def close_message?(%__MODULE__{socket: sock}, {:tcp_closed, sock}), do: true
+  def close_message?(%__MODULE__{socket: sock}, {:ssl_closed, sock}), do: true
+  def close_message?(%__MODULE__{socket: sock}, {:tcp_error, sock, _}), do: true
+  def close_message?(%__MODULE__{socket: sock}, {:ssl_error, sock, _}), do: true
+  # Unsolicited data on an idle keep-alive connection is also a reason
+  # to drop the worker — peer is misbehaving and we don't want to mix
+  # those bytes into the next request's response read.
+  def close_message?(%__MODULE__{socket: sock}, {:tcp, sock, _}), do: true
+  def close_message?(%__MODULE__{socket: sock}, {:ssl, sock, _}), do: true
+  def close_message?(_, _), do: false
+
+  ## ── lazy connect ─────────────────────────────────────────────────────
+
+  defp ensure_connected(%__MODULE__{socket: socket} = conn) when not is_nil(socket),
+    do: {:ok, conn}
+
+  defp ensure_connected(%__MODULE__{socket: nil} = conn) do
+    case connect_upstream(conn.connect_opts) do
+      {:ok, sock, transport} ->
+        {:ok, %{conn | socket: sock, transport: transport}}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H1Connection] connect failed for #{conn.host}:#{conn.port} (#{inspect(reason)})"
+        )
+
+        {:error, reason, %{conn | discard?: true, init_error: reason}}
+    end
+  end
+
+  defp connect_upstream(opts) do
+    host = Keyword.fetch!(opts, :host)
+    port = Keyword.fetch!(opts, :port)
+    scheme = Keyword.get(opts, :scheme, :http)
+    timeout = Keyword.get(opts, :connect_timeout_ms, @connect_timeout_default)
+
+    case scheme do
+      :http ->
+        connect_tcp(host, port, timeout)
+
+      :https ->
+        tenant_id = Keyword.get(opts, :tenant_id)
+        explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
+        connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+    end
+  end
+
+  defp connect_tcp(host, port, timeout) do
+    opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
+
+    case :gen_tcp.connect(String.to_charlist(host), port, opts, timeout) do
+      {:ok, socket} -> {:ok, socket, :tcp}
+      {:error, reason} -> {:error, {:connect_failed, reason}}
+    end
+  end
+
+  defp connect_tls(host, port, timeout, tenant_id, explicit_tls_opts) do
+    base_opts = [
+      :binary,
+      {:active, false},
+      {:packet, :raw},
+      {:linger, {true, 0}},
+      {:alpn_advertised_protocols, ["http/1.1"]},
+      {:server_name_indication, String.to_charlist(host)},
+      {:versions, [:"tlsv1.3", :"tlsv1.2"]},
+      {:session_tickets, :auto},
+      {:reuse_sessions, true},
+      {:sndbuf, 256 * 1024},
+      {:recbuf, 256 * 1024},
+      {:nodelay, true}
+    ]
+
+    tenant_opts = tenant_tls_opts(tenant_id, host)
+    opts = base_opts ++ tenant_opts ++ explicit_tls_opts
+
+    case :ssl.connect(String.to_charlist(host), port, opts, timeout) do
+      {:ok, socket} -> {:ok, socket, :tls}
+      {:error, reason} -> {:error, {:tls_connect_failed, reason}}
+    end
+  end
+
+  defp tenant_tls_opts(nil, _host), do: []
+
+  defp tenant_tls_opts(tenant_id, host) do
+    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+      {:ok, opts} ->
+        opts
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H1Connection] tenant TLS options unavailable for #{tenant_id}/#{host}: " <>
+            "#{inspect(reason)} — falling back to verify_none"
+        )
+
+        [{:verify, :verify_none}]
+    end
+  end
+
+  ## ── transport helpers ────────────────────────────────────────────────
+
+  defp do_send(%__MODULE__{socket: s, transport: :tcp}, data), do: :gen_tcp.send(s, data)
+  defp do_send(%__MODULE__{socket: s, transport: :tls}, data), do: :ssl.send(s, data)
+
+  defp do_recv_raw(%__MODULE__{socket: s, transport: :tcp}, n, t), do: :gen_tcp.recv(s, n, t)
+  defp do_recv_raw(%__MODULE__{socket: s, transport: :tls}, n, t), do: :ssl.recv(s, n, t)
+
+  defp close_socket(s, :tcp), do: :gen_tcp.close(s)
+  defp close_socket(s, :tls), do: :ssl.close(s)
+
+  ## ── request body framing detection ───────────────────────────────────
+
+  defp scan_request_body_mode(headers) do
+    bin = IO.iodata_to_binary(headers)
+    lower = String.downcase(bin)
+
+    cond do
+      String.contains?(lower, "transfer-encoding:") and String.contains?(lower, "chunked") ->
+        :chunked
+
+      String.contains?(lower, "content-length:") ->
+        :content_length
+
+      true ->
+        :none
+    end
+  end
+
+  ## ── response head reading ────────────────────────────────────────────
+
+  defp read_headers_section(conn, timeout_ms) do
+    do_read_headers(conn, conn.recv_buffer, timeout_ms)
+  end
+
+  defp do_read_headers(conn, buffer, timeout_ms) do
+    case :binary.match(buffer, "\r\n\r\n") do
+      {pos, 4} ->
+        headers = binary_part(buffer, 0, pos + 4)
+        rest = binary_part(buffer, pos + 4, byte_size(buffer) - pos - 4)
+        {:ok, headers, rest, %{conn | recv_buffer: <<>>}}
+
+      :nomatch ->
+        cond do
+          byte_size(buffer) > @max_headers_size ->
+            {:error, :headers_too_large, conn}
+
+          true ->
+            case do_recv_raw(conn, 0, timeout_ms) do
+              {:ok, bytes} -> do_read_headers(conn, buffer <> bytes, timeout_ms)
+              {:error, reason} -> {:error, reason, conn}
+            end
+        end
+    end
+  end
+
+  defp parse_response_head(raw) do
+    case :binary.split(raw, "\r\n") do
+      [status_line, rest] ->
+        case parse_status_line(status_line) do
+          {:ok, status} ->
+            headers_bin =
+              if String.ends_with?(rest, "\r\n\r\n") do
+                binary_part(rest, 0, byte_size(rest) - 2)
+              else
+                rest
+              end
+
+            {:ok, status, parse_headers(headers_bin)}
+
+          err ->
+            err
+        end
+
+      _ ->
+        {:error, :invalid_status_line}
+    end
+  end
+
+  defp parse_status_line(line) do
+    case String.split(line, " ", parts: 3) do
+      ["HTTP/" <> _, code | _] ->
+        case Integer.parse(code) do
+          {n, _} -> {:ok, n}
+          _ -> {:error, :invalid_status_line}
+        end
+
+      _ ->
+        {:error, :invalid_status_line}
+    end
+  end
+
+  defp parse_headers(bin) do
+    bin
+    |> String.split("\r\n", trim: true)
+    |> Enum.flat_map(fn line ->
+      case String.split(line, ":", parts: 2) do
+        [k, v] -> [{String.downcase(String.trim(k)), String.trim(v)}]
+        _ -> []
+      end
+    end)
+  end
+
+  defp determine_response_body(status, _headers)
+       when status in 100..199
+       when status == 204
+       when status == 304,
+       do: {:none, 0}
+
+  defp determine_response_body(_status, headers) do
+    cond do
+      Enum.any?(headers, fn {k, v} ->
+        k == "transfer-encoding" and String.contains?(String.downcase(v), "chunked")
+      end) ->
+        {:chunked, 0}
+
+      cl = find_header(headers, "content-length") ->
+        case Integer.parse(cl) do
+          {0, _} -> {:none, 0}
+          {n, _} when n > 0 -> {:content_length, n}
+          _ -> {:close_delimited, 0}
+        end
+
+      true ->
+        {:close_delimited, 0}
+    end
+  end
+
+  defp find_header(headers, name) do
+    Enum.find_value(headers, fn {k, v} -> if k == name, do: v end)
+  end
+
+  ## ── content-length recv loop ─────────────────────────────────────────
+
+  defp do_recv_content_length(conn, inbound, tee, timeout) do
+    {forwarded_from_buf, conn} =
+      forward_buffer_capped(conn, inbound, tee, conn.response_body_remaining)
+
+    remaining = conn.response_body_remaining - forwarded_from_buf
+
+    case do_recv_cl_loop(conn, inbound, tee, remaining, forwarded_from_buf, timeout) do
+      {:ok, total, conn} ->
+        {:ok, total, %{conn | phase: :response_done, drained?: true, response_body_remaining: 0}}
+
+      {:error, reason, conn} ->
+        {:error, reason, %{conn | discard?: true, drained?: false}}
+    end
+  end
+
+  defp do_recv_cl_loop(conn, _inbound, _tee, 0, total, _timeout), do: {:ok, total, conn}
+
+  defp do_recv_cl_loop(conn, inbound, tee, remaining, total, timeout) do
+    chunk_size = min(remaining, @cl_chunk_size)
+
+    case do_recv_raw(conn, chunk_size, timeout) do
+      {:ok, bytes} ->
+        case forward(inbound, bytes, tee) do
+          :ok ->
+            n = byte_size(bytes)
+            do_recv_cl_loop(conn, inbound, tee, remaining - n, total + n, timeout)
+
+          {:error, reason} ->
+            {:error, {:inbound_send_failed, reason}, conn}
+        end
+
+      {:error, reason} ->
+        {:error, reason, conn}
+    end
+  end
+
+  ## ── chunked recv loop ────────────────────────────────────────────────
+
+  defp do_recv_chunked(conn, inbound, tee, timeout) do
+    decoder = H1ChunkedDecoder.new()
+    initial = conn.recv_buffer
+    conn = %{conn | recv_buffer: <<>>}
+
+    case feed_chunked(conn, inbound, tee, decoder, initial, 0, timeout) do
+      {:done, total, leftover, conn} ->
+        {:ok, total, %{conn | phase: :response_done, drained?: true, recv_buffer: leftover}}
+
+      {:error, reason, conn} ->
+        {:error, reason, %{conn | discard?: true, drained?: false}}
+    end
+  end
+
+  defp feed_chunked(conn, inbound, tee, decoder, bytes, total, timeout) do
+    case H1ChunkedDecoder.feed(decoder, bytes) do
+      {:done, consumed, leftover} ->
+        case forward(inbound, consumed, tee) do
+          :ok -> {:done, total + byte_size(consumed), leftover, conn}
+          {:error, reason} -> {:error, {:inbound_send_failed, reason}, conn}
+        end
+
+      {:more, consumed, new_decoder} ->
+        case forward(inbound, consumed, tee) do
+          :ok ->
+            case do_recv_raw(conn, 0, timeout) do
+              {:ok, more_bytes} ->
+                feed_chunked(
+                  conn,
+                  inbound,
+                  tee,
+                  new_decoder,
+                  more_bytes,
+                  total + byte_size(consumed),
+                  timeout
+                )
+
+              {:error, reason} ->
+                {:error, reason, conn}
+            end
+
+          {:error, reason} ->
+            {:error, {:inbound_send_failed, reason}, conn}
+        end
+
+      {:error, reason} ->
+        {:error, reason, conn}
+    end
+  end
+
+  ## ── close-delimited recv loop ────────────────────────────────────────
+
+  defp do_recv_close_delimited(conn, inbound, tee, timeout) do
+    {bytes_from_buf, conn} =
+      case conn.recv_buffer do
+        <<>> ->
+          {0, conn}
+
+        buf ->
+          case forward(inbound, buf, tee) do
+            :ok -> {byte_size(buf), %{conn | recv_buffer: <<>>}}
+            {:error, _} -> {0, conn}
+          end
+      end
+
+    case do_recv_close_loop(conn, inbound, tee, bytes_from_buf, timeout) do
+      {:ok, total, conn} ->
+        {:ok, total, %{conn | phase: :response_done, drained?: true, discard?: true}}
+
+      {:error, reason, conn} ->
+        {:error, reason, %{conn | discard?: true, drained?: false}}
+    end
+  end
+
+  defp do_recv_close_loop(conn, inbound, tee, total, timeout) do
+    case do_recv_raw(conn, 0, timeout) do
+      {:ok, bytes} ->
+        case forward(inbound, bytes, tee) do
+          :ok -> do_recv_close_loop(conn, inbound, tee, total + byte_size(bytes), timeout)
+          {:error, reason} -> {:error, {:inbound_send_failed, reason}, conn}
+        end
+
+      {:error, :closed} ->
+        {:ok, total, conn}
+
+      {:error, reason} ->
+        {:error, reason, conn}
+    end
+  end
+
+  ## ── shared inbound forwarding ────────────────────────────────────────
+
+  defp forward_buffer_capped(%__MODULE__{recv_buffer: <<>>} = conn, _inbound, _tee, _cap),
+    do: {0, conn}
+
+  defp forward_buffer_capped(conn, inbound, tee, cap) do
+    take = min(byte_size(conn.recv_buffer), cap)
+    to_forward = binary_part(conn.recv_buffer, 0, take)
+    rest = binary_part(conn.recv_buffer, take, byte_size(conn.recv_buffer) - take)
+
+    case forward(inbound, to_forward, tee) do
+      :ok -> {take, %{conn | recv_buffer: rest}}
+      {:error, _} -> {0, conn}
+    end
+  end
+
+  defp forward(_inbound, <<>>, _tee), do: :ok
+
+  defp forward(inbound, bytes, tee) do
+    case do_inbound_send(inbound, bytes) do
+      :ok ->
+        if tee, do: tee.(bytes)
+        :ok
+
+      err ->
+        err
+    end
+  end
+
+  # Inbound socket may be `:gen_tcp` (plaintext) OR `:ssl` (CONNECT-MITM
+  # tunnel). Dispatch on the tag.
+  defp do_inbound_send(socket, bytes)
+       when is_tuple(socket) and elem(socket, 0) == :sslsocket do
+    :ssl.send(socket, bytes)
+  end
+
+  defp do_inbound_send(socket, bytes), do: :gen_tcp.send(socket, bytes)
+end

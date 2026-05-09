@@ -60,6 +60,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   require Logger
 
   alias ReactiveProxy.Proxy.ByteFaithfulForward
+  alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.H2Codec
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
@@ -116,15 +117,87 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   ## Dispatch ---------------------------------------------------------------
 
   defp dispatch_h1(inbound_socket, ctx, decision, opts) do
-    # The existing byte-faithful H1 forward path is the streaming H1 path
-    # for feature 023 — it parses headers, tees body bytes, opens an
-    # upstream connection (or checks one out of the pool when wired by
-    # T045), and forwards verbatim. The label "byte_faithful" survives
-    # the rename in T060.
-    #
-    # `streaming_decision` is threaded through so BFF can allocate an
-    # `InspectionBuffer` per-request when the path-selector says
-    # `inspection_buffer: :allocate`. T044.
+    tenant_id = Map.get(ctx, :tenant_id)
+
+    cond do
+      not h1_via_pool?(tenant_id) ->
+        dispatch_h1_legacy(inbound_socket, ctx, decision, opts)
+
+      # Cut #1 of FR-017a doesn't run rules / mocks / spies in the pool
+      # path. Per-tenant flag is computed by `TenantFlags`; when set,
+      # dispatch to the legacy `ByteFaithfulForward` which has the
+      # runtime per-request rule/mock/spy detection.
+      tenant_has_interception?(tenant_id) ->
+        dispatch_h1_legacy(inbound_socket, ctx, decision, opts)
+
+      true ->
+        dispatch_h1_via_pool(inbound_socket, ctx, decision, opts)
+    end
+  end
+
+  defp tenant_has_interception?(nil), do: false
+
+  defp tenant_has_interception?(tenant_id) do
+    # `has_active_interception` lives in the in-memory `TenantFlags` ETS
+    # cache (it's derived from rules / mocks / tests, not stored on the
+    # tenant row). Cache miss → compute lazily so the very first request
+    # for a tenant after server start still falls back correctly.
+    case ReactiveProxy.Settings.TenantFlags.lookup(tenant_id) do
+      {:ok, %{has_active_interception: true}} ->
+        true
+
+      {:ok, _} ->
+        false
+
+      :error ->
+        try do
+          flags = ReactiveProxy.Settings.TenantFlags.compute(tenant_id)
+          ReactiveProxy.Settings.TenantFlags.put(tenant_id, flags)
+          Map.get(flags, :has_active_interception, false)
+        rescue
+          _ -> true
+        end
+    end
+  end
+
+  # FR-017a path — uses H1ConnectionPool for shared upstream connections
+  # across inbound conns. Behind a feature flag for canary rollout.
+  # Default: off (legacy 1:1 path runs unchanged).
+  #
+  # Enable globally:
+  #     config :reactive_proxy, :streaming_h1_via_pool, true
+  # Or per tenant:
+  #     # tenant_settings.streaming_h1_via_pool = true
+  defp dispatch_h1_via_pool(inbound_socket, ctx, _decision, opts) do
+    # Scheme parity: TLS inbound (CONNECT-MITM) → TLS upstream; plaintext
+    # → plaintext (FR-019b). The dispatcher above us doesn't always set
+    # :upstream_scheme in ctx, so derive from the inbound socket type.
+    derived_scheme = if tls_inbound?(inbound_socket), do: :https, else: :http
+
+    H1PoolForwarder.handle_connection(
+      inbound_socket,
+      Keyword.merge(
+        [
+          tenant_id: Map.get(ctx, :tenant_id),
+          client_ip: Map.get(ctx, :client_ip),
+          upstream_scheme: Map.get(ctx, :upstream_scheme, derived_scheme)
+        ],
+        opts
+      )
+    )
+  end
+
+  defp tls_inbound?(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket, do: true
+  defp tls_inbound?(_), do: false
+
+  # The existing byte-faithful H1 forward path is the streaming H1 path
+  # for feature 023 — it parses headers, tees body bytes, opens an
+  # upstream connection, and forwards verbatim.
+  #
+  # `streaming_decision` is threaded through so BFF can allocate an
+  # `InspectionBuffer` per-request when the path-selector says
+  # `inspection_buffer: :allocate`. T044.
+  defp dispatch_h1_legacy(inbound_socket, ctx, decision, opts) do
     ByteFaithfulForward.handle_connection(
       inbound_socket,
       Map.get(ctx, :client_ip, "0.0.0.0"),
@@ -199,6 +272,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   defp h2_via_holder?(tenant_id) do
     case tenant_setting(tenant_id, :streaming_h2_via_holder) do
       nil -> Application.get_env(:reactive_proxy, :streaming_h2_via_holder, false)
+      value when is_boolean(value) -> value
+      _ -> false
+    end
+  end
+
+  # Same shape as h2_via_holder?/1 for the H1 pool path (FR-017a).
+  defp h1_via_pool?(tenant_id) do
+    case tenant_setting(tenant_id, :streaming_h1_via_pool) do
+      nil -> Application.get_env(:reactive_proxy, :streaming_h1_via_pool, false)
       value when is_boolean(value) -> value
       _ -> false
     end

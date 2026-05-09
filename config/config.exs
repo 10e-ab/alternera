@@ -115,6 +115,17 @@ config :reactive_proxy,
   # ticket churn under sustained browsing. Per-tenant override via
   # the tenant settings cache key of the same name takes precedence.
   streaming_h2_via_holder: true,
+  # Streaming H1 path: route HTTP/1.1 traffic through `H1PoolForwarder`
+  # + `H1ConnectionPool` (FR-017a — shared upstream connections per
+  # `(tenant, host, port, scheme)`). Closes the inbound:outbound 1:1
+  # churn that the byte-faithful path inherited from features 021/022.
+  # Per-tenant override via the tenant settings cache key of the same
+  # name takes precedence.
+  #
+  # First-cut limitations: WebSocket upgrades are refused (close
+  # inbound); spy/mock interception is not detected. Tenants that need
+  # those routes must keep this flag off.
+  streaming_h1_via_pool: true,
   # Show LiveView process memory in the navbar (useful for debugging)
   show_navbar_memory: true,
   # Delay before allowing LiveView hibernation when tab becomes hidden (milliseconds)

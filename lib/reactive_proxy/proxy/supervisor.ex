@@ -117,7 +117,15 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # the race that previously let concurrent `acquire/5` calls
           # spawn duplicate upstream holders for the same key.
           ReactiveProxy.Proxy.Streaming.H2AcquireRegistry,
-          ReactiveProxy.Proxy.Streaming.H2AcquireSupervisor
+          ReactiveProxy.Proxy.Streaming.H2AcquireSupervisor,
+          # H1 streaming-path connection pools (FR-017a). One poolboy
+          # pool per (tenant_id, host, port, scheme), spawned lazily by
+          # H1ConnectionPool.acquire/5 and named via H1PoolRegistry.
+          ReactiveProxy.Proxy.Streaming.H1PoolRegistry,
+          ReactiveProxy.Proxy.Streaming.H1PoolSupervisor,
+          # Idle-pool sweeper. Owns the activity-tracking ETS table that
+          # H1ConnectionPool.transaction/3 writes to on every checkout.
+          ReactiveProxy.Proxy.Streaming.H1PoolSweeper
         ] ++ proxy_server_child()
 
     # Use :rest_for_one strategy:

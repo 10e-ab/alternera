@@ -103,7 +103,8 @@ defmodule ReactiveProxy.Settings.TenantFlags do
 
   @type flags :: %{
           body_inspection_required: boolean(),
-          body_mutation_required: boolean()
+          body_mutation_required: boolean(),
+          has_active_interception: boolean()
         }
 
   @doc """
@@ -136,7 +137,13 @@ defmodule ReactiveProxy.Settings.TenantFlags do
 
     %{
       body_inspection_required: Enum.any?(inspection_inputs, &reads_body?/1),
-      body_mutation_required: Enum.any?(active_rules, &mutates_body?/1)
+      body_mutation_required: Enum.any?(active_rules, &mutates_body?/1),
+      # Cut #1 of the H1 streaming pool (FR-017a) doesn't apply rules,
+      # mocks, or spies — those still need the legacy parse-reserialize
+      # path. The H1 dispatch consults this flag to decide whether to
+      # use the pool or fall back. Any active rule (header OR body),
+      # mock, or test counts.
+      has_active_interception: active_rules != [] or active_mocks != [] or active_tests != []
     }
   end
 

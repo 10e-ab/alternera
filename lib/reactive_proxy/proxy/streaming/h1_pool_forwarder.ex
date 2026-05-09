@@ -1,0 +1,848 @@
+defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
+  @moduledoc """
+  Pool-backed HTTP/1.1 forwarder. Closes FR-017a end-to-end by routing
+  inbound HTTP/1.1 requests through `H1ConnectionPool` for upstream
+  connection reuse across inbound connections.
+
+  ## First-pass scope (intentionally narrow)
+
+    * Plain forwarding only — no rule, mock, or spy interception.
+      Tenants that need those routes stay on the legacy
+      `ByteFaithfulForward` path.
+    * No WebSocket handoff — `Connection: upgrade` requests are refused
+      (inbound closed; client can retry on a tenant without the flag).
+    * No recording — wired in a follow-up; legacy path's recording is
+      unaffected.
+    * Activated behind a feature flag in `Streaming.Forwarder`; the
+      legacy path remains the default until canary validation finishes.
+
+  ## Lifecycle (per inbound connection)
+
+      handle_connection
+        loop:
+          read_request_head        # blocks on inbound recv
+          if WS upgrade → close, exit
+          acquire pool for (tenant, host, port, scheme)
+          transaction(pool, fn worker ->
+            send_request_head(worker, raw_line + raw_headers)
+            stream_request_body(worker)   # CL or chunked or none
+            recv_response_head(worker)
+            forward response head bytes verbatim to inbound
+            recv_body_to(worker, inbound)
+            confirm_drain(worker)
+          end)
+          if response or request signals close → exit loop
+          else → loop again
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, Recording}
+
+  # Process-dictionary key used by the response-body tee to accumulate
+  # captured bytes for Recording. The tee runs in THIS process (the
+  # codec), not a worker process — so process dict is safe.
+  @rec_chunks_key :h1_pool_forwarder_rec_chunks
+
+  @recv_timeout_default 30_000
+  @max_request_head_size 64 * 1024
+
+  ## ── public API ─────────────────────────────────────────────────────────
+
+  @spec handle_connection(:gen_tcp.socket() | :ssl.sslsocket(), keyword()) ::
+          :ok | {:error, term()}
+  def handle_connection(inbound_socket, opts) do
+    state = init_state(inbound_socket, opts)
+
+    try do
+      loop(state)
+    rescue
+      e ->
+        Logger.error("[H1PoolForwarder] crash: " <> Exception.format(:error, e, __STACKTRACE__))
+
+        {:error, e}
+    after
+      close_inbound(state)
+    end
+  end
+
+  ## ── state ──────────────────────────────────────────────────────────────
+
+  defp init_state(inbound_socket, opts) do
+    transport = socket_transport(inbound_socket)
+    # The HttpProxyServer dispatcher reads a first batch of bytes from
+    # the inbound socket (to detect protocol / size the request) and
+    # passes them through as `:initial_data`. We MUST seed our recv
+    # buffer with these — otherwise the first request silently
+    # disappears and our recv waits for bytes that never arrive.
+    initial = Keyword.get(opts, :initial_data, <<>>)
+    # CONNECT-MITM inbound is TLS — when the dispatcher hands us an SSL
+    # socket, the upstream must also be TLS (FR-019b: scheme parity).
+    default_upstream =
+      if transport == :tls,
+        do: :https,
+        else: Keyword.get(opts, :upstream_scheme, :http)
+
+    %{
+      inbound_socket: inbound_socket,
+      inbound_transport: transport,
+      tenant_id: Keyword.get(opts, :tenant_id),
+      client_ip: Keyword.get(opts, :client_ip),
+      upstream_scheme: Keyword.get(opts, :upstream_scheme, default_upstream),
+      recv_buffer: initial
+    }
+  end
+
+  ## ── main loop ──────────────────────────────────────────────────────────
+
+  defp loop(state) do
+    case read_request_head(state) do
+      {:ok, parsed, state} ->
+        cond do
+          parsed.ws_upgrade? ->
+            :ok
+
+          true ->
+            case forward(state, parsed) do
+              {:ok, :keep_alive, state} -> loop(state)
+              {:ok, :close, _state} -> :ok
+              {:error, _} = err -> err
+            end
+        end
+
+      {:error, :closed} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] request head read failed: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  ## ── request head reading ──────────────────────────────────────────────
+
+  defp read_request_head(state) do
+    do_read_request_head(state, state.recv_buffer)
+  end
+
+  defp do_read_request_head(state, buffer) do
+    case :binary.match(buffer, "\r\n\r\n") do
+      {pos, 4} ->
+        head = binary_part(buffer, 0, pos + 4)
+        rest = binary_part(buffer, pos + 4, byte_size(buffer) - pos - 4)
+
+        case parse_request_head(head) do
+          {:ok, parsed} ->
+            {:ok, parsed, %{state | recv_buffer: rest}}
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+
+      :nomatch ->
+        if byte_size(buffer) > @max_request_head_size do
+          {:error, :request_head_too_large}
+        else
+          case do_recv_inbound(state, 0, @recv_timeout_default) do
+            {:ok, bytes} ->
+              do_read_request_head(state, buffer <> bytes)
+
+            {:error, _} = err ->
+              err
+          end
+        end
+    end
+  end
+
+  defp parse_request_head(raw) do
+    case :binary.split(raw, "\r\n") do
+      [request_line, rest] ->
+        with {:ok, method, target, version} <- parse_request_line(request_line),
+             headers when is_list(headers) <- parse_headers(rest) do
+          # Single-pass extraction: walk the headers list once and pluck
+          # everything we need for routing (host, body framing, keep-alive,
+          # upgrade detection). Avoids 5+ Enum.find passes per request.
+          extracted = extract_routing_headers(headers)
+
+          {host, port} = upstream_target(target, extracted.host)
+          body_mode = body_mode_from(extracted)
+          content_length = parse_content_length(extracted.content_length)
+          keep_alive? = keep_alive_from(version, extracted.connection)
+          ws_upgrade? = upgrade_from(extracted.upgrade, extracted.connection)
+
+          parsed = %{
+            raw: raw,
+            request_line: request_line <> "\r\n",
+            headers_block: rest,
+            method: method,
+            target: target,
+            version: version,
+            headers: headers,
+            host: host,
+            port: port,
+            body_mode: body_mode,
+            content_length: content_length,
+            keep_alive?: keep_alive?,
+            ws_upgrade?: ws_upgrade?
+          }
+
+          {:ok, parsed}
+        end
+
+      _ ->
+        {:error, :invalid_request_head}
+    end
+  end
+
+  # Single pass over the headers list yielding the five values we care
+  # about for routing. `nil` for absent headers.
+  defp extract_routing_headers(headers) do
+    Enum.reduce(
+      headers,
+      %{host: nil, content_length: nil, transfer_encoding: nil, connection: nil, upgrade: nil},
+      fn
+        {"host", v}, acc -> %{acc | host: v}
+        {"content-length", v}, acc -> %{acc | content_length: v}
+        {"transfer-encoding", v}, acc -> %{acc | transfer_encoding: v}
+        {"connection", v}, acc -> %{acc | connection: v}
+        {"upgrade", v}, acc -> %{acc | upgrade: v}
+        _, acc -> acc
+      end
+    )
+  end
+
+  defp body_mode_from(%{transfer_encoding: te}) when is_binary(te) do
+    if String.contains?(String.downcase(te), "chunked"), do: :chunked, else: :none
+  end
+
+  defp body_mode_from(%{content_length: cl}) when is_binary(cl) do
+    case Integer.parse(cl) do
+      {n, _} when n > 0 -> :content_length
+      _ -> :none
+    end
+  end
+
+  defp body_mode_from(_), do: :none
+
+  defp parse_content_length(nil), do: 0
+
+  defp parse_content_length(v) when is_binary(v) do
+    case Integer.parse(v) do
+      {n, _} -> n
+      _ -> 0
+    end
+  end
+
+  defp keep_alive_from("HTTP/1.0", "keep-alive"), do: true
+
+  defp keep_alive_from("HTTP/1.0", v) when is_binary(v) do
+    String.downcase(v) == "keep-alive"
+  end
+
+  defp keep_alive_from("HTTP/1.0", _), do: false
+
+  defp keep_alive_from(_version, nil), do: true
+
+  defp keep_alive_from(_version, v) when is_binary(v) do
+    String.downcase(v) != "close"
+  end
+
+  # An actual upgrade request requires BOTH `Upgrade:` and a connection
+  # token containing "upgrade" (RFC 9110 §7.8). `Connection: Upgrade,
+  # KeepAlive` without an Upgrade header is a byte-faithful test fixture
+  # — proxy must NOT treat as upgrade.
+  defp upgrade_from(nil, _), do: false
+  defp upgrade_from(_upgrade, nil), do: false
+
+  defp upgrade_from(_upgrade, conn) when is_binary(conn) do
+    String.contains?(String.downcase(conn), "upgrade")
+  end
+
+  defp parse_request_line(line) do
+    case String.split(line, " ", parts: 3) do
+      [method, target, "HTTP/" <> v] -> {:ok, method, target, "HTTP/" <> v}
+      _ -> {:error, :invalid_request_line}
+    end
+  end
+
+  defp parse_headers(bin) do
+    bin
+    |> String.split("\r\n", trim: true)
+    |> Enum.flat_map(fn line ->
+      case String.split(line, ":", parts: 2) do
+        [k, v] -> [{String.downcase(String.trim(k)), String.trim(v)}]
+        _ -> []
+      end
+    end)
+  end
+
+  ## ── upstream target derivation ────────────────────────────────────────
+
+  defp upstream_target(target, host_header) do
+    cond do
+      String.starts_with?(target, "http://") or String.starts_with?(target, "https://") ->
+        # Absolute-form (proxy-style request line).
+        case URI.parse(target) do
+          %URI{host: host, port: port} when is_binary(host) ->
+            {host, port || default_port_for_uri(target)}
+
+          _ ->
+            host_from_value(host_header)
+        end
+
+      true ->
+        host_from_value(host_header)
+    end
+  end
+
+  defp host_from_value(nil), do: {"", 0}
+
+  defp host_from_value(host_value) do
+    case :binary.split(host_value, ":") do
+      [h, p] ->
+        case Integer.parse(p) do
+          {n, _} -> {h, n}
+          _ -> {h, 80}
+        end
+
+      [h] ->
+        {h, 80}
+    end
+  end
+
+  defp default_port_for_uri("https://" <> _), do: 443
+  defp default_port_for_uri(_), do: 80
+
+  ## ── forward one request/response ──────────────────────────────────────
+
+  defp forward(state, parsed) do
+    if parsed.host == "" do
+      send_error(state.inbound_socket, state.inbound_transport, 400)
+      {:ok, :close, state}
+    else
+      do_forward(state, parsed)
+    end
+  end
+
+  defp do_forward(state, parsed) do
+    pool_key_scheme = state.upstream_scheme
+    pool_opts = pool_acquire_opts()
+
+    started_us = System.monotonic_time(:microsecond)
+    emit_request_start(state, parsed)
+
+    case H1ConnectionPool.acquire(
+           state.tenant_id,
+           parsed.host,
+           parsed.port,
+           pool_key_scheme,
+           pool_opts
+         ) do
+      {:ok, pool} ->
+        run_transaction(state, pool, parsed, started_us)
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H1PoolForwarder] pool acquire failed for #{parsed.host}:#{parsed.port} (#{inspect(reason)})"
+        )
+
+        send_error(state.inbound_socket, state.inbound_transport, 502)
+        emit_request_stop(state, parsed, started_us, nil, {:error, {:pool_acquire, reason}})
+        {:ok, :close, state}
+    end
+  end
+
+  defp run_transaction(state, pool, parsed, started_us) do
+    result =
+      H1ConnectionPool.transaction(pool, fn %H1Connection{} = conn ->
+        do_proxy_exchange(state, conn, parsed)
+      end)
+
+    case result do
+      {:ok, {decision, state, status}} ->
+        emit_request_stop(state, parsed, started_us, status, :ok)
+        {:ok, decision, state}
+
+      {:error, :pool_full} ->
+        emit_checkout_full(state, parsed)
+        send_error(state.inbound_socket, state.inbound_transport, 503)
+        emit_request_stop(state, parsed, started_us, nil, {:error, :pool_full})
+        {:ok, :close, state}
+
+      {:error, reason} ->
+        # Keep at warning. If upstream goes from "1% transient closes"
+        # to "30% closes", operators need to see that — the rate is the
+        # signal, not the absence of warnings. Aggregation belongs in
+        # telemetry, not in log filtering.
+        Logger.warning("[H1PoolForwarder] transaction failed: #{inspect(reason)}")
+        send_error_safe(state.inbound_socket, state.inbound_transport, 502)
+        emit_request_stop(state, parsed, started_us, nil, {:error, reason})
+        {:error, reason}
+    end
+  end
+
+  # Runs inside the NimblePool checkout fn — this IS the codec process.
+  # Threads the H1Connection struct through every operation; socket I/O
+  # is direct (no GenServer.call). Returns one of the contracted shapes
+  # for `H1ConnectionPool.transaction/3`:
+  #
+  #   {:ok, {decision, state, status}, conn}  — keep conn in pool
+  #   {:close, {decision, state, status}}     — drop conn (close-delim, drain failed)
+  #   {:error, reason}                         — drop conn, codec sends 502
+  defp do_proxy_exchange(state, conn, parsed) do
+    acc = start_recording(state, parsed)
+    Process.put(@rec_chunks_key, [])
+
+    try do
+      # The first `send_request_head` is the canonical "is this socket
+      # still alive?" probe. If it fails with a transient transport
+      # error (mostly :closed / :tls_closed from a stale keep-alive
+      # connection that the upstream silently dropped), we haven't
+      # consumed any inbound bytes yet — safe to ask the pool to retry
+      # with a fresh worker. Mirrors legacy `:retry_with_fresh_upstream`.
+      case H1Connection.send_request_head(conn, parsed.request_line, parsed.headers_block) do
+        {:ok, conn} ->
+          continue_exchange(state, conn, parsed, acc)
+
+        {:error, reason, _conn} when reason in [:closed, :tls_closed, :enotconn, :ehostunreach] ->
+          {:retry, reason}
+
+        {:error, {:tls_alert, _} = reason, _conn} ->
+          {:retry, reason}
+
+        {:error, reason, _conn} ->
+          {:error, reason}
+      end
+    after
+      Process.delete(@rec_chunks_key)
+    end
+  end
+
+  defp continue_exchange(state, conn, parsed, acc) do
+    case stream_request_body(state, conn, parsed, acc) do
+      {:ok, state, conn, acc} ->
+        recv_phase(state, conn, parsed, acc)
+
+      {:error, reason, _conn} ->
+        # Body streaming failed — if it was a transient transport error
+        # AND we hadn't started consuming inbound (body_mode :none),
+        # safe to retry. For body requests, partial inbound may have
+        # been read so retry isn't safe.
+        if parsed.body_mode == :none and transient_transport_error?(reason) do
+          {:retry, reason}
+        else
+          {:error, reason}
+        end
+    end
+  end
+
+  defp recv_phase(state, conn, parsed, acc) do
+    case H1Connection.recv_response_head(conn, @recv_timeout_default) do
+      {:ok, status, resp_headers, raw_resp_head, conn} ->
+        acc = Recording.capture_response_headers(acc, status_pseudo(status) ++ resp_headers)
+
+        case send_inbound(state, raw_resp_head) do
+          :ok -> recv_body_phase(state, conn, parsed, acc, status, resp_headers)
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:error, reason, _conn} ->
+        # Upstream RST after we sent the request but before responding.
+        # For idempotent methods (RFC 9110 §9.2.2), HTTP semantics
+        # guarantee retry is safe. We still require body_mode :none —
+        # if we forwarded a body, the inbound pipe is partially consumed
+        # and we can't repeat without buffering.
+        if idempotent?(parsed.method) and parsed.body_mode == :none and
+             transient_transport_error?(reason) do
+          {:retry, reason}
+        else
+          {:error, reason}
+        end
+    end
+  end
+
+  defp recv_body_phase(state, conn, parsed, acc, status, resp_headers) do
+    case recv_response_body_with_capture(conn, state, status, parsed.method) do
+      {:ok, _bytes, conn} ->
+        acc = drain_captured_body(acc)
+        finalize_exchange(state, conn, parsed, resp_headers, acc, status)
+
+      {:error, reason, _conn} ->
+        {:error, reason}
+    end
+  end
+
+  # RFC 9110 §9.2.2 — methods that are guaranteed safe to repeat.
+  defp idempotent?("GET"), do: true
+  defp idempotent?("HEAD"), do: true
+  defp idempotent?("OPTIONS"), do: true
+  defp idempotent?("DELETE"), do: true
+  defp idempotent?("PUT"), do: true
+  defp idempotent?("TRACE"), do: true
+  defp idempotent?(_), do: false
+
+  # Errors where retrying with a fresh upstream connection is genuinely
+  # likely to succeed because the failure is about THIS connection
+  # (peer closed it from under us), not about the upstream itself.
+  #
+  # Conservatively excluded:
+  #   * `:ehostunreach` — host is down; retry won't help
+  #   * `{:tls_alert, _}` — cert mismatch / TLS misconfig; retry won't help
+  #   * `{:connect_failed, _}` / `{:tls_connect_failed, _}` — upstream is
+  #     unreachable; retry just amplifies the failure rate
+  #
+  # If you find yourself adding more entries, ask whether you're
+  # recovering or hiding. If the user gets a 200 after retry, recovery.
+  # If the user keeps getting 502s but logs go quieter, hiding.
+  defp transient_transport_error?(:closed), do: true
+  defp transient_transport_error?(:tls_closed), do: true
+  defp transient_transport_error?(:enotconn), do: true
+  defp transient_transport_error?(_), do: false
+
+  defp finalize_exchange(state, conn, parsed, resp_headers, acc, status) do
+    emit_recording(acc, state, parsed)
+
+    case H1Connection.confirm_drain(conn) do
+      :ok ->
+        decision =
+          if parsed.keep_alive? and response_keep_alive?(resp_headers) do
+            :keep_alive
+          else
+            :close
+          end
+
+        {:ok, {decision, state, status}, conn}
+
+      :discard ->
+        # Close-delimited body or worker is poisoned — pool drops it.
+        {:close, {:close, state, status}}
+
+      {:error, :not_drained} ->
+        emit_drain_failed(state, parsed)
+        {:error, :not_drained}
+    end
+  end
+
+  ## ── recording helpers ─────────────────────────────────────────────────
+
+  defp start_recording(state, parsed) do
+    # Recording's `build_url/3` joins `:scheme`, `:authority`, `:path` —
+    # if `:path` is an absolute-URI (proxy-form request line, e.g.
+    # `GET http://h:p/abs HTTP/1.1`), passing it raw would produce
+    # "http://h:p" + "http://h:p/abs". Extract the path-and-query.
+    path =
+      case parsed.target do
+        "http://" <> _ -> uri_path_and_query(parsed.target)
+        "https://" <> _ -> uri_path_and_query(parsed.target)
+        other -> other
+      end
+
+    pseudo = [
+      {":method", parsed.method},
+      {":scheme", to_string(state.upstream_scheme)},
+      {":authority", "#{parsed.host}:#{parsed.port}"},
+      {":path", path}
+    ]
+
+    Recording.start_stream(request_headers: pseudo ++ parsed.headers)
+  end
+
+  defp uri_path_and_query(uri) do
+    case URI.parse(uri) do
+      %URI{path: nil, query: nil} -> "/"
+      %URI{path: nil, query: q} -> "/?" <> q
+      %URI{path: p, query: nil} -> p
+      %URI{path: p, query: q} -> p <> "?" <> q
+    end
+  end
+
+  defp status_pseudo(status), do: [{":status", Integer.to_string(status)}]
+
+  # Tee callback for response body bytes. Cut #2: runs IN THIS PROCESS
+  # (we own the H1Connection now, no GenServer hop), so we accumulate
+  # into a process-dictionary list. Cheap — no allocation per byte
+  # beyond the cons cell.
+  defp response_body_tee do
+    fn bytes ->
+      Process.put(@rec_chunks_key, [bytes | Process.get(@rec_chunks_key, [])])
+    end
+  end
+
+  # Take the accumulated chunks, fold them into the Recording acc as one
+  # capture call, and reset the process dict slot.
+  defp drain_captured_body(acc) do
+    case Process.get(@rec_chunks_key, []) do
+      [] ->
+        acc
+
+      chunks ->
+        body = chunks |> Enum.reverse() |> IO.iodata_to_binary()
+        Process.put(@rec_chunks_key, [])
+        Recording.capture_response_data(acc, body)
+    end
+  end
+
+  defp emit_recording(acc, state, parsed) do
+    ctx = %{
+      tenant_id: state.tenant_id,
+      client_ip: state.client_ip,
+      # `:h1_pool` distinguishes recordings produced by this codec from
+      # the legacy ByteFaithfulForward (`:byte_faithful`) and the H2
+      # streaming codec — operators can filter on this at a glance.
+      forwarding_mode_default: :h1_pool,
+      client_protocol: parsed.version,
+      # The H1 pool path always speaks HTTP/1.1 to upstream — the
+      # worker advertises ALPN "http/1.1" on TLS connects. Override
+      # Recording's H2-defaulted `protocol_version` so the UI shows
+      # the correct upstream side.
+      upstream_protocol: "HTTP/1.1",
+      alpn_protocol: if(state.upstream_scheme == :https, do: "http/1.1", else: nil)
+    }
+
+    Recording.emit(acc, ctx)
+  end
+
+  defp response_keep_alive?(headers) do
+    case Enum.find_value(headers, fn {k, v} -> if k == "connection", do: String.downcase(v) end) do
+      "close" -> false
+      _ -> true
+    end
+  end
+
+  ## ── request body streaming ────────────────────────────────────────────
+
+  defp stream_request_body(state, conn, %{body_mode: :none}, acc) do
+    case H1Connection.send_body_eof(conn, nil) do
+      {:ok, conn} -> {:ok, state, conn, acc}
+      err -> err
+    end
+  end
+
+  defp stream_request_body(state, conn, %{body_mode: :content_length, content_length: n}, acc) do
+    pump_request_body_cl(state, conn, n, acc)
+  end
+
+  defp stream_request_body(state, conn, %{body_mode: :chunked}, acc) do
+    pump_request_body_chunked(state, conn, acc)
+  end
+
+  defp pump_request_body_cl(state, conn, 0, acc) do
+    case H1Connection.send_body_eof(conn, nil) do
+      {:ok, conn} -> {:ok, state, conn, acc}
+      err -> err
+    end
+  end
+
+  defp pump_request_body_cl(state, conn, remaining, acc)
+       when byte_size(state.recv_buffer) > 0 do
+    take = min(remaining, byte_size(state.recv_buffer))
+    chunk = binary_part(state.recv_buffer, 0, take)
+    rest = binary_part(state.recv_buffer, take, byte_size(state.recv_buffer) - take)
+
+    case H1Connection.send_body_chunk(conn, chunk) do
+      {:ok, conn} ->
+        pump_request_body_cl(
+          %{state | recv_buffer: rest},
+          conn,
+          remaining - take,
+          Recording.capture_request_data(acc, chunk)
+        )
+
+      err ->
+        err
+    end
+  end
+
+  defp pump_request_body_cl(state, conn, remaining, acc) do
+    case do_recv_inbound(state, min(remaining, 64 * 1024), @recv_timeout_default) do
+      {:ok, bytes} ->
+        case H1Connection.send_body_chunk(conn, bytes) do
+          {:ok, conn} ->
+            pump_request_body_cl(
+              state,
+              conn,
+              remaining - byte_size(bytes),
+              Recording.capture_request_data(acc, bytes)
+            )
+
+          err ->
+            err
+        end
+
+      {:error, reason} ->
+        {:error, reason, conn}
+    end
+  end
+
+  defp pump_request_body_chunked(state, conn, acc) do
+    decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new()
+    do_pump_chunked(state, conn, decoder, state.recv_buffer, acc)
+  end
+
+  defp do_pump_chunked(state, conn, decoder, buffer, acc) do
+    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
+      {:done, consumed, leftover} ->
+        with {:ok, conn} <- H1Connection.send_body_chunk(conn, consumed),
+             {:ok, conn} <- H1Connection.send_body_eof(conn, nil) do
+          {:ok, %{state | recv_buffer: leftover}, conn,
+           Recording.capture_request_data(acc, consumed)}
+        end
+
+      {:more, consumed, new_decoder} ->
+        case H1Connection.send_body_chunk(conn, consumed) do
+          {:ok, conn} ->
+            case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, @recv_timeout_default) do
+              {:ok, more_bytes} ->
+                do_pump_chunked(
+                  state,
+                  conn,
+                  new_decoder,
+                  more_bytes,
+                  Recording.capture_request_data(acc, consumed)
+                )
+
+              {:error, reason} ->
+                {:error, reason, conn}
+            end
+
+          err ->
+            err
+        end
+
+      {:error, reason} ->
+        {:error, reason, conn}
+    end
+  end
+
+  ## ── response receive ──────────────────────────────────────────────────
+
+  defp recv_response_body_with_capture(conn, state, status, method) do
+    cond do
+      method == "HEAD" ->
+        # HEAD responses MUST NOT have a body even if Content-Length says
+        # otherwise. The conn doesn't know the request method, so we
+        # short-circuit here.
+        {:ok, 0, conn}
+
+      status in [204, 304] ->
+        {:ok, 0, conn}
+
+      true ->
+        H1Connection.recv_body_to(conn, state.inbound_socket, tee: response_body_tee())
+    end
+  end
+
+  ## ── inbound transport helpers ─────────────────────────────────────────
+
+  defp send_inbound(%{inbound_socket: s, inbound_transport: :tcp}, data) do
+    :gen_tcp.send(s, data)
+  end
+
+  defp send_inbound(%{inbound_socket: s, inbound_transport: :tls}, data) do
+    :ssl.send(s, data)
+  end
+
+  defp do_recv_inbound(%{inbound_socket: s, inbound_transport: :tcp}, n, t) do
+    :gen_tcp.recv(s, n, t)
+  end
+
+  defp do_recv_inbound(%{inbound_socket: s, inbound_transport: :tls}, n, t) do
+    :ssl.recv(s, n, t)
+  end
+
+  # `:ssl` sockets are an 8-tuple `{:sslsocket, _, _, _, _, _, _, _}` — the
+  # 3-tuple pattern below would never match. Use a guard on the tag.
+  defp socket_transport(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket, do: :tls
+  defp socket_transport(_), do: :tcp
+
+  defp close_inbound(%{inbound_socket: s, inbound_transport: :tcp}), do: :gen_tcp.close(s)
+  defp close_inbound(%{inbound_socket: s, inbound_transport: :tls}), do: :ssl.close(s)
+
+  defp send_error(socket, transport, code) do
+    body = http_status_body(code)
+
+    response =
+      "HTTP/1.1 #{code} #{http_status_reason(code)}\r\n" <>
+        "Content-Length: #{byte_size(body)}\r\n" <>
+        "Connection: close\r\n\r\n" <> body
+
+    case transport do
+      :tcp -> :gen_tcp.send(socket, response)
+      :tls -> :ssl.send(socket, response)
+    end
+  end
+
+  defp send_error_safe(socket, transport, code) do
+    send_error(socket, transport, code)
+  rescue
+    _ -> :ok
+  catch
+    :exit, _ -> :ok
+  end
+
+  defp http_status_reason(400), do: "Bad Request"
+  defp http_status_reason(502), do: "Bad Gateway"
+  defp http_status_reason(503), do: "Service Unavailable"
+  defp http_status_reason(_), do: "Error"
+
+  defp http_status_body(400), do: "Bad Request"
+  defp http_status_body(502), do: "Bad Gateway"
+  defp http_status_body(503), do: "Service Unavailable"
+  defp http_status_body(_), do: "Error"
+
+  ## ── pool acquire opts ─────────────────────────────────────────────────
+
+  # First-cut: app-config defaults via H1ConnectionPool's own defaults.
+  # Tenant-settings sourcing for size / max_overflow is a follow-up.
+  defp pool_acquire_opts, do: []
+
+  ## ── telemetry ─────────────────────────────────────────────────────────
+
+  defp emit_request_start(state, parsed) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h1_pool, :request, :start],
+      %{system_time: System.system_time()},
+      base_meta(state, parsed)
+    )
+  end
+
+  defp emit_request_stop(state, parsed, started_us, status, result) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h1_pool, :request, :stop],
+      %{duration_us: System.monotonic_time(:microsecond) - started_us},
+      base_meta(state, parsed)
+      |> Map.put(:status, status)
+      |> Map.put(:result, classify_result(result))
+    )
+  end
+
+  defp emit_checkout_full(state, parsed) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h1_pool, :checkout_full],
+      %{system_time: System.system_time()},
+      base_meta(state, parsed)
+    )
+  end
+
+  defp emit_drain_failed(state, parsed) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h1_pool, :drain_failed],
+      %{system_time: System.system_time()},
+      base_meta(state, parsed)
+    )
+  end
+
+  defp base_meta(state, parsed) do
+    %{
+      tenant_id: state.tenant_id,
+      host: parsed.host,
+      port: parsed.port,
+      scheme: state.upstream_scheme,
+      method: parsed.method
+    }
+  end
+
+  defp classify_result(:ok), do: :ok
+  defp classify_result({:error, reason}), do: {:error, reason}
+  defp classify_result(_), do: :ok
+end

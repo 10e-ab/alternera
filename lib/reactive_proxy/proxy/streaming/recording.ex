@@ -214,6 +214,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       |> maybe_put(:body_storage, request_body_storage)
       |> maybe_put(:content_type, request_content_type_for_storage)
 
+    # `protocol_version` defaults to "HTTP/2" for back-compat with the
+    # original H2 callers; H1 callers (FR-017a) MUST pass
+    # `:upstream_protocol` to override so recordings don't mis-stamp the
+    # upstream side.
+    upstream_protocol = Map.get(ctx, :upstream_protocol, "HTTP/2")
+
     response_struct =
       %Response{
         status: response_status,
@@ -221,7 +227,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         body: response_body,
         trailers: [],
         private: %{
-          protocol_version: "HTTP/2",
+          protocol_version: upstream_protocol,
           protocol_negotiated: true,
           alpn_protocol: Map.get(ctx, :alpn_protocol),
           http2_stream_id: Map.get(ctx, :stream_id),

@@ -1,0 +1,423 @@
+defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Proxy.Streaming.H1Connection
+
+  # ── helpers ────────────────────────────────────────────────────────────
+
+  # Loopback TCP pair: returns a connected H1Connection (struct, with the
+  # upstream socket already attached) plus the peer-side socket the test
+  # acts on as the upstream HTTP/1.1 server.
+  defp loopback_pair_with_conn(opts \\ []) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, peer_sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    conn_sock =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "loopback accept timeout"
+      end
+
+    conn_opts =
+      [
+        upstream_socket: conn_sock,
+        upstream_transport: :tcp,
+        tenant_id: "test-tenant",
+        host: "upstream.example",
+        port: 80,
+        scheme: :http
+      ] ++ opts
+
+    {H1Connection.new(conn_opts), peer_sock}
+  end
+
+  defp inbound_pair do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, client_sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    server_sock =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "inbound accept timeout"
+      end
+
+    {server_sock, client_sock}
+  end
+
+  defp read_n(sock, n, timeout_ms \\ 1_000) do
+    do_read_n(sock, n, <<>>, timeout_ms)
+  end
+
+  defp do_read_n(_sock, 0, acc, _t), do: {:ok, acc}
+
+  defp do_read_n(sock, n, acc, t) do
+    case :gen_tcp.recv(sock, 0, t) do
+      {:ok, bytes} ->
+        new_acc = acc <> bytes
+        remaining = n - byte_size(bytes)
+        if remaining <= 0, do: {:ok, new_acc}, else: do_read_n(sock, remaining, new_acc, t)
+
+      {:error, :closed} ->
+        {:ok, acc}
+
+      err ->
+        err
+    end
+  end
+
+  # ── tests ──────────────────────────────────────────────────────────────
+
+  describe "new/1" do
+    test "with :upstream_socket builds a struct ready for I/O" do
+      {conn, _peer} = loopback_pair_with_conn()
+      assert %H1Connection{socket: sock, transport: :tcp} = conn
+      assert is_port(sock)
+    end
+
+    test "with no socket and no host returns {:error, :missing_connect_args}" do
+      assert {:error, :missing_connect_args} = H1Connection.new(tenant_id: "t")
+    end
+
+    test "with host/port/scheme but no socket returns a struct (lazy-connect)" do
+      conn = H1Connection.new(host: "127.0.0.1", port: 1, scheme: :http)
+      assert %H1Connection{socket: nil} = conn
+    end
+  end
+
+  describe "send_request_head/3" do
+    test "writes request line + headers verbatim to upstream" do
+      {conn, peer} = loopback_pair_with_conn()
+      request_line = "GET /hello HTTP/1.1\r\n"
+      headers = "Host: upstream.example\r\nUser-Agent: test\r\n\r\n"
+
+      assert {:ok, %H1Connection{phase: :request_head_sent} = _conn} =
+               H1Connection.send_request_head(conn, request_line, headers)
+
+      expected = request_line <> headers
+      {:ok, got} = read_n(peer, byte_size(expected))
+      assert got == expected
+    end
+
+    test "subsequent send fails after upstream closes" do
+      {conn, peer} = loopback_pair_with_conn()
+      req = "GET /a HTTP/1.1\r\nHost: x\r\n\r\n"
+      {:ok, conn} = H1Connection.send_request_head(conn, "GET /a HTTP/1.1\r\n", "Host: x\r\n\r\n")
+      {:ok, _} = read_n(peer, byte_size(req))
+      :ok = :gen_tcp.close(peer)
+      :timer.sleep(50)
+
+      _ = H1Connection.send_body_chunk(conn, "x")
+      :timer.sleep(50)
+
+      assert {:error, _, _conn} = H1Connection.send_body_chunk(conn, "y")
+    end
+  end
+
+  describe "request body — content-length" do
+    test "send_body_chunk + send_body_eof for CL is no-op terminator" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      head =
+        "POST /upload HTTP/1.1\r\nHost: upstream.example\r\nContent-Length: 11\r\n\r\n"
+
+      {:ok, conn} =
+        H1Connection.send_request_head(
+          conn,
+          "POST /upload HTTP/1.1\r\n",
+          "Host: upstream.example\r\nContent-Length: 11\r\n\r\n"
+        )
+
+      {:ok, conn} = H1Connection.send_body_chunk(conn, "hello ")
+      {:ok, conn} = H1Connection.send_body_chunk(conn, "world")
+      {:ok, _conn} = H1Connection.send_body_eof(conn, nil)
+
+      expected = head <> "hello world"
+      {:ok, got} = read_n(peer, byte_size(expected))
+      assert got == expected
+    end
+  end
+
+  describe "request body — chunked" do
+    test "send_body_eof writes 0\\r\\n\\r\\n terminator" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      head =
+        "POST /up HTTP/1.1\r\nHost: upstream.example\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+      {:ok, conn} =
+        H1Connection.send_request_head(
+          conn,
+          "POST /up HTTP/1.1\r\n",
+          "Host: upstream.example\r\nTransfer-Encoding: chunked\r\n\r\n"
+        )
+
+      {:ok, conn} = H1Connection.send_body_chunk(conn, "5\r\nhello\r\n")
+      {:ok, _conn} = H1Connection.send_body_eof(conn, nil)
+
+      expected = head <> "5\r\nhello\r\n0\r\n\r\n"
+      {:ok, got} = read_n(peer, byte_size(expected))
+      assert got == expected
+    end
+
+    test "send_body_eof with trailers" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      head_str =
+        "POST /t HTTP/1.1\r\nHost: upstream.example\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+      {:ok, conn} =
+        H1Connection.send_request_head(
+          conn,
+          "POST /t HTTP/1.1\r\n",
+          "Host: upstream.example\r\nTransfer-Encoding: chunked\r\n\r\n"
+        )
+
+      {:ok, conn} = H1Connection.send_body_chunk(conn, "3\r\nabc\r\n")
+      {:ok, _conn} = H1Connection.send_body_eof(conn, "X-Trailer: yes\r\n")
+
+      expected = head_str <> "3\r\nabc\r\n0\r\nX-Trailer: yes\r\n\r\n"
+      {:ok, got} = read_n(peer, byte_size(expected))
+      assert got == expected
+    end
+  end
+
+  describe "recv_response_head/2" do
+    test "parses status line + headers + raw bytes" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nServer: nginx\r\n\r\n")
+
+      assert {:ok, 200, headers, raw, %H1Connection{}} =
+               H1Connection.recv_response_head(conn, 1_000)
+
+      assert {_k1, "5"} =
+               Enum.find(headers, fn {k, _v} -> String.downcase(k) == "content-length" end)
+
+      assert raw == "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nServer: nginx\r\n\r\n"
+    end
+
+    test "returns {:error, :timeout, _} when no bytes" do
+      {conn, _peer} = loopback_pair_with_conn()
+      assert {:error, :timeout, _conn} = H1Connection.recv_response_head(conn, 100)
+    end
+
+    test "returns {:error, _, _} when peer closes pre-headers" do
+      {conn, peer} = loopback_pair_with_conn()
+      :ok = :gen_tcp.close(peer)
+      assert {:error, _, _conn} = H1Connection.recv_response_head(conn, 500)
+    end
+  end
+
+  describe "recv_body_to + confirm_drain — content-length" do
+    test "forwards exactly N bytes to inbound and drains :ok" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello world")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      assert {:ok, 11, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+      assert {:ok, "hello world"} = read_n(inbound_client, 11)
+
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+
+    test "tee callback receives body bytes" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      parent = self()
+      tee = fn bytes -> send(parent, {:tee, bytes}) end
+
+      assert {:ok, 5, _conn} = H1Connection.recv_body_to(conn, inbound_server, tee: tee)
+      assert_received {:tee, "hello"}
+    end
+
+    test "partial body — peer close mid-body — drain {:error, :not_drained}" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      :ok = :gen_tcp.close(peer)
+
+      assert {:error, _, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+      assert {:error, :not_drained} = H1Connection.confirm_drain(conn)
+    end
+  end
+
+  describe "recv_body_to + confirm_drain — chunked" do
+    test "forwards chunks verbatim and drains :ok at terminator" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      response =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" <>
+          "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+
+      :ok = :gen_tcp.send(peer, response)
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      assert {:ok, _bytes, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      expected_body = "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+      {:ok, got} = read_n(inbound_client, byte_size(expected_body))
+      assert got == expected_body
+
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+
+    test "trailers between 0 and final CRLF" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      response =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-Hash\r\n\r\n" <>
+          "3\r\nabc\r\n0\r\nX-Hash: deadbeef\r\n\r\n"
+
+      :ok = :gen_tcp.send(peer, response)
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      assert {:ok, _bytes, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      expected_body = "3\r\nabc\r\n0\r\nX-Hash: deadbeef\r\n\r\n"
+      {:ok, got} = read_n(inbound_client, byte_size(expected_body))
+      assert got == expected_body
+
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+
+    test "missing terminator → drain {:error, :not_drained}" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      :ok = :gen_tcp.close(peer)
+
+      assert {:error, _, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+      assert {:error, :not_drained} = H1Connection.confirm_drain(conn)
+    end
+  end
+
+  describe "recv_body_to + confirm_drain — close-delimited" do
+    test "reads until peer close; drain returns :discard" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.0 200 OK\r\nConnection: close\r\n\r\nhello world")
+      :ok = :gen_tcp.close(peer)
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      assert {:ok, 11, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      {:ok, got} = read_n(inbound_client, 11)
+      assert got == "hello world"
+
+      assert :discard = H1Connection.confirm_drain(conn)
+    end
+  end
+
+  describe "no-body responses" do
+    test "204 No Content" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 204 No Content\r\nServer: x\r\n\r\n")
+      {:ok, 204, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      assert {:ok, 0, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+
+    test "Content-Length: 0" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      assert {:ok, 0, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+  end
+
+  describe "keep-alive — back-to-back requests on one conn" do
+    test "after a clean drain, a second exchange succeeds on the same conn" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server_1, inbound_client_1} = inbound_pair()
+      {inbound_server_2, inbound_client_2} = inbound_pair()
+
+      # Request 1
+      {:ok, conn} =
+        H1Connection.send_request_head(
+          conn,
+          "GET /one HTTP/1.1\r\n",
+          "Host: upstream.example\r\n\r\n"
+        )
+
+      {:ok, conn} = H1Connection.send_body_eof(conn, nil)
+      {:ok, _} = read_n(peer, byte_size("GET /one HTTP/1.1\r\nHost: upstream.example\r\n\r\n"))
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nABC")
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      {:ok, 3, conn} = H1Connection.recv_body_to(conn, inbound_server_1, [])
+      {:ok, "ABC"} = read_n(inbound_client_1, 3)
+      :ok = H1Connection.confirm_drain(conn)
+
+      # Request 2 on the same conn
+      {:ok, conn} =
+        H1Connection.send_request_head(
+          conn,
+          "GET /two HTTP/1.1\r\n",
+          "Host: upstream.example\r\n\r\n"
+        )
+
+      {:ok, conn} = H1Connection.send_body_eof(conn, nil)
+      {:ok, _} = read_n(peer, byte_size("GET /two HTTP/1.1\r\nHost: upstream.example\r\n\r\n"))
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nXYZ")
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      {:ok, 3, conn} = H1Connection.recv_body_to(conn, inbound_server_2, [])
+      {:ok, "XYZ"} = read_n(inbound_client_2, 3)
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+  end
+
+  describe "lazy connect" do
+    test "conn with unreachable upstream errors on first send and reports :discard" do
+      conn = H1Connection.new(host: "127.0.0.1", port: 1, scheme: :http, connect_timeout_ms: 100)
+
+      assert {:error, _, conn} =
+               H1Connection.send_request_head(conn, "GET / HTTP/1.1\r\n", "Host: x\r\n\r\n")
+
+      assert :discard = H1Connection.confirm_drain(conn)
+    end
+  end
+end
