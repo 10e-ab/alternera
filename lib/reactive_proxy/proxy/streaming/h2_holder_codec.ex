@@ -62,6 +62,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   Optional:
 
     * `:idle_timeout_ms` — defaults to 30_000.
+    * `:prefix_bytes` — bytes already consumed from the inbound socket
+      before this codec was invoked (e.g. the dispatcher already read
+      the H2 preface and possibly some frames after it). Replayed
+      through the parser before activating the socket.
   """
   @spec handle_connection(
           inbound_socket :: :gen_tcp.socket() | :ssl.sslsocket(),
@@ -69,9 +73,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         ) :: {:ok, summary :: map()} | {:error, term()}
   def handle_connection(inbound_socket, opts) do
     state = init_state(inbound_socket, opts)
+    prefix_bytes = Keyword.get(opts, :prefix_bytes, <<>>)
 
     try do
       state = send_initial_server_settings(state)
+
+      # Replay any prefix bytes the caller already consumed (typically
+      # the H2 preface + any frames the dispatcher peeked at to decide
+      # routing).
+      state =
+        if byte_size(prefix_bytes) > 0,
+          do: feed_inbound(state, prefix_bytes),
+          else: state
 
       :ok =
         case set_active(state.inbound_socket, state.inbound_transport, :once) do
@@ -105,7 +118,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       inbound_transport: socket_transport(inbound_socket),
       tenant_id: Keyword.get(opts, :tenant_id),
       client_ip: Keyword.get(opts, :client_ip),
-      upstream_scheme: Keyword.get(opts, :upstream_scheme, :https),
+      upstream_scheme: normalize_scheme(Keyword.get(opts, :upstream_scheme, :https)),
       idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, @idle_timeout_ms),
       router: H2FrameRouter.new(),
       hpack: H2HpackCodecPair.new(4096, 4096),
@@ -123,12 +136,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     }
   end
 
+  # Inbound H2 server initial SETTINGS. Raises the per-stream
+  # initial_window_size from the RFC default (65,535) to 4 MiB so
+  # clients (Mint, browsers) can send larger request bodies on a
+  # single stream without immediately blocking on flow-control.
+  # The corresponding connection-level expansion is done via a
+  # one-shot WINDOW_UPDATE on stream 0 right after SETTINGS so the
+  # connection-send window matches the per-stream lift.
+  @initial_window_size 4 * 1024 * 1024
+  @initial_window_delta @initial_window_size - 65_535
+
   defp send_initial_server_settings(state) do
-    # Empty SETTINGS — defaults are fine for the proxy server side.
-    frame = encode_frame(0x4, 0, 0, <<>>)
-    # send_inbound returns the updated state; threading it through so
-    # bytes_out is correct from frame zero.
-    send_inbound(state, frame)
+    # SETTINGS frame: one entry, INITIAL_WINDOW_SIZE = 4 MiB.
+    settings_payload = <<0x4::16, @initial_window_size::32>>
+    settings_frame = encode_frame(0x4, 0, 0, settings_payload)
+    # Connection-level WINDOW_UPDATE: lift connection recv window to
+    # 4 MiB (delta from RFC default). RFC 7540 §5.2.1 — connection
+    # window is independent from per-stream initial_window_size.
+    window_update_frame = encode_frame(0x8, 0, 0, <<0::1, @initial_window_delta::31>>)
+
+    state
+    |> send_inbound(settings_frame)
+    |> send_inbound(window_update_frame)
   end
 
   ## ── main loop ──────────────────────────────────────────────────────────
@@ -399,21 +428,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       end)
 
     scheme =
-      case Enum.find_value(headers, fn
-             {":scheme", v} -> v
-             _ -> false
-           end) do
-        "https" -> :https
-        "http" -> :http
-        nil -> state.upstream_scheme
-        _ -> state.upstream_scheme
-      end
+      headers
+      |> Enum.find_value(fn
+        {":scheme", v} -> v
+        _ -> false
+      end)
+      |> normalize_scheme(state.upstream_scheme)
 
     case authority && parse_authority(authority, scheme) do
       {host, port} -> {:ok, host, port, scheme}
       _ -> {:error, :missing_authority}
     end
   end
+
+  # Normalize scheme to one of `:http | :https`. Accepts atoms or
+  # binaries (the `:scheme` pseudo-header arrives as a string from the
+  # HPACK decoder; the `upstream_scheme` opt may also be a string when
+  # threaded through from older callers like `Http2Handler`).
+  defp normalize_scheme(value, default \\ :https)
+  defp normalize_scheme(:http, _default), do: :http
+  defp normalize_scheme(:https, _default), do: :https
+  defp normalize_scheme("http", _default), do: :http
+  defp normalize_scheme("https", _default), do: :https
+  defp normalize_scheme(_value, :http), do: :http
+  defp normalize_scheme(_value, :https), do: :https
+  defp normalize_scheme(_value, "http"), do: :http
+  defp normalize_scheme(_value, "https"), do: :https
+  defp normalize_scheme(_value, _default), do: :https
 
   defp parse_authority(authority, scheme) do
     case String.split(authority, ":", parts: 2) do

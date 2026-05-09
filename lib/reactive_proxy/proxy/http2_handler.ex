@@ -534,6 +534,72 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          prefix_bytes,
          client_ip
        ) do
+    # FR-017b: when streaming_h2_via_holder is enabled, hand off to
+    # the holder-aware H2 codec which manages its own pooled upstream
+    # connections via H2ConnectionHolder.acquire/5. The codec extracts
+    # the upstream target from each request's :authority pseudo-header
+    # — no need for the dispatcher to pre-resolve+connect upstream.
+    if h2_via_holder?(tenant_id) do
+      run_holder_codec(inbound_sock, tenant_id, scheme, prefix_bytes, client_ip)
+    else
+      run_legacy_h2_codec(
+        inbound_sock,
+        transport,
+        tenant_id,
+        entry_point,
+        authority,
+        scheme,
+        prefix_bytes,
+        client_ip
+      )
+    end
+  end
+
+  defp run_holder_codec(inbound_sock, tenant_id, scheme, prefix_bytes, client_ip) do
+    case ReactiveProxy.Proxy.Streaming.H2HolderCodec.handle_connection(inbound_sock,
+           tenant_id: tenant_id,
+           client_ip: client_ip,
+           upstream_scheme: scheme,
+           prefix_bytes: prefix_bytes
+         ) do
+      {:ok, summary} when is_map(summary) -> {:ok, summary}
+      other -> {:ok, %{summary: other}}
+    end
+  end
+
+  # Feature flag: tenant-level setting takes precedence over Application config.
+  defp h2_via_holder?(tenant_id) do
+    case tenant_setting(tenant_id, :streaming_h2_via_holder) do
+      nil -> Application.get_env(:reactive_proxy, :streaming_h2_via_holder, false)
+      value when is_boolean(value) -> value
+      _ -> false
+    end
+  end
+
+  defp tenant_setting(nil, _key), do: nil
+
+  defp tenant_setting(tenant_id, key) when is_binary(tenant_id) do
+    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
+      try do
+        ReactiveProxy.SettingsCache.get_settings(tenant_id) |> Map.get(key)
+      rescue
+        _ -> nil
+      end
+    else
+      nil
+    end
+  end
+
+  defp run_legacy_h2_codec(
+         inbound_sock,
+         transport,
+         tenant_id,
+         entry_point,
+         authority,
+         scheme,
+         prefix_bytes,
+         client_ip
+       ) do
     with {:ok, host, port} <- resolve_authority(authority, scheme, entry_point),
          _ =
            Logger.debug(fn -> "[ByteFaithfulH2Forward] resolved to #{inspect(host)}:#{port}" end),

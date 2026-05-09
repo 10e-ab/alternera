@@ -423,7 +423,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
 
             if end_stream? do
               # Send END_STREAM 200 on this stream.
-              {:ok, resp_block, _enc} = HPAX.encode([{":status", "200"}], HPAX.new(4096))
+              {resp_block, _enc} = HPAX.encode(:store, [{":status", "200"}], HPAX.new(4096))
               hdr_frame_len = byte_size(resp_block)
 
               hdr_frame =

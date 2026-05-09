@@ -175,29 +175,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     {server_settings, ps} = recv_one_frame(test_sock, ps)
     assert {:settings, false, _kw} = server_settings
 
+    # The codec also sends a connection-level WINDOW_UPDATE right after
+    # SETTINGS to lift the recv window. Drain it.
+    {server_window_update, ps} = recv_one_frame(test_sock, ps)
+    assert {:window_update, 0, _increment} = server_window_update
+
     # Send our (client) SETTINGS frame (empty payload — defaults).
     :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, <<>>))
     # Send SETTINGS ACK for the server's SETTINGS.
     :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x1, 0, <<>>))
 
     # Read the codec's SETTINGS ACK for our SETTINGS.
-    {settings_ack, ps} =
-      try do
-        recv_one_frame(test_sock, ps)
-      rescue
-        e ->
-          # Drain any codec_done message to see why the codec died.
-          flush =
-            receive do
-              {:codec_done, r} -> {:codec_done, r}
-            after
-              200 -> :no_codec_done
-            end
-
-          IO.puts("recv failed: #{inspect(e)}; codec status: #{inspect(flush)}")
-          reraise e, __STACKTRACE__
-      end
-
+    {settings_ack, ps} = recv_one_frame(test_sock, ps)
     assert {:settings, true, []} = settings_ack
 
     # Encode a request HEADERS block.
@@ -286,6 +275,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
     ps = peer_state()
     {{:settings, false, _}, ps} = recv_one_frame(test_sock, ps)
+    {{:window_update, 0, _}, ps} = recv_one_frame(test_sock, ps)
     :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, <<>>))
     :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x1, 0, <<>>))
     {{:settings, true, _}, ps} = recv_one_frame(test_sock, ps)
@@ -407,6 +397,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     # Standard handshake.
     ps = peer_state()
     {{:settings, false, _}, ps} = recv_one_frame(test_sock, ps)
+    {{:window_update, 0, _}, ps} = recv_one_frame(test_sock, ps)
     :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, <<>>))
     :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x1, 0, <<>>))
     {{:settings, true, _}, ps} = recv_one_frame(test_sock, ps)

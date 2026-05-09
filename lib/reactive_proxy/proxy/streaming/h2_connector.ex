@@ -59,7 +59,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       server_name_indication: String.to_charlist(host),
       versions: [:"tlsv1.3", :"tlsv1.2"],
       session_tickets: :auto,
-      reuse_sessions: true
+      reuse_sessions: true,
+      # Match the legacy `Http2Handler.open_upstream/3` :h2_alpn defaults.
+      # Production should source per-tenant TLS settings (CA bundle,
+      # hostname verification mode, SNI overrides) via tenant settings;
+      # this is the development/testing default until that wiring lands.
+      verify: :verify_none
     ]
 
     explicit = Keyword.get(opts, :tls_opts, [])

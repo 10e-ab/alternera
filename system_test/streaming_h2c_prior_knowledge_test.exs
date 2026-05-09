@@ -100,8 +100,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
         mode: :passive
       )
 
-    refs =
-      for i <- 1..3 do
+    {conn, refs} =
+      Enum.reduce(1..3, {conn, []}, fn i, {c, acc} ->
         path = "http://127.0.0.1:#{upstream_port}/mux-#{i}"
 
         headers = [
@@ -109,9 +109,11 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
           {"x-stream-index", to_string(i)}
         ]
 
-        {:ok, _conn2, ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
-        ref
-      end
+        {:ok, c, ref} = Mint.HTTP2.request(c, "GET", path, headers, nil)
+        {c, [ref | acc]}
+      end)
+
+    refs = Enum.reverse(refs)
 
     # Drain all responses (best-effort)
     Enum.each(refs, fn ref ->
@@ -370,8 +372,12 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
 
   defp send_h2c_200(sock, sid) do
     body = "ok"
-    {:ok, hb, _enc} = HPAX.encode([{":status", "200"}, {"content-length", "2"}], HPAX.new(4096))
 
+    {hb_iodata, _enc} =
+      HPAX.encode(:store, [{":status", "200"}, {"content-length", "2"}], HPAX.new(4096))
+
+    # HPAX.encode returns iodata (a list); flatten to binary for framing.
+    hb = IO.iodata_to_binary(hb_iodata)
     hdr_frame_len = byte_size(hb)
     # HEADERS with END_HEADERS (0x4)
     hdr_frame = <<hdr_frame_len::24, 1, 0x4, 0::1, sid::31, hb::binary>>
