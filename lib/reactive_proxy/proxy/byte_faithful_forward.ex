@@ -113,9 +113,99 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   end
 
   defp close_tracked_upstream do
+    # Outbound recording is closed FIRST (still has access to the
+    # record id in process dict), then the socket itself.
+    maybe_record_outbound_close(:normal)
+
     case Process.get(:byte_faithful_upstream) do
       nil -> :ok
       socket -> do_close(socket)
+    end
+  end
+
+  ## ── outbound connection recording ─────────────────────────────────────
+  #
+  # The byte-faithful path uses raw `:gen_tcp.connect` / `:ssl.connect`
+  # rather than a Mint pool, so it bypasses MintHttp1Pool's outbound
+  # recording. We hook ConnectionRecorder directly here so the live
+  # monitor's outbound view shows BFF connections too.
+
+  defp record_outbound_open_for_bff(socket, transport, host, port, tenant_id) do
+    {tls_version, cipher_suite, alpn} = bff_tls_info(socket, transport)
+
+    id =
+      ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
+        pool_type: :byte_faithful,
+        host: host,
+        port: port,
+        connection_type: bff_connection_type(transport),
+        tenant_id: tenant_id,
+        tls_version: tls_version,
+        cipher_suite: cipher_suite,
+        alpn_protocol: alpn
+      })
+
+    Process.put(:byte_faithful_outbound_record_id, id)
+    Process.put(:byte_faithful_outbound_request_count, 0)
+    :ok
+  end
+
+  defp maybe_record_outbound_close(reason) do
+    case Process.get(:byte_faithful_outbound_record_id) do
+      nil ->
+        :ok
+
+      id ->
+        ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, reason, %{
+          tenant_id: Process.get(:byte_faithful_outbound_tenant_id),
+          request_count: Process.get(:byte_faithful_outbound_request_count, 0)
+        })
+
+        Process.delete(:byte_faithful_outbound_record_id)
+        Process.delete(:byte_faithful_outbound_request_count)
+        Process.delete(:byte_faithful_outbound_tenant_id)
+        :ok
+    end
+  end
+
+  defp bff_connection_type(:tls), do: :https1
+  defp bff_connection_type(_), do: :http
+
+  defp bff_tls_info(_socket, :tcp), do: {nil, nil, nil}
+
+  defp bff_tls_info(socket, :tls) do
+    case :ssl.connection_information(socket, [
+           :protocol,
+           :selected_cipher_suite,
+           :alpn_negotiated_protocol
+         ]) do
+      {:ok, info} ->
+        proto =
+          case info[:protocol] do
+            nil -> nil
+            :"tlsv1.3" -> "TLSv1.3"
+            :"tlsv1.2" -> "TLSv1.2"
+            other -> to_string(other)
+          end
+
+        cipher =
+          case info[:selected_cipher_suite] do
+            %{cipher: c} -> to_string(c)
+            c when is_atom(c) -> to_string(c)
+            _ -> nil
+          end
+
+        alpn =
+          case info[:alpn_negotiated_protocol] do
+            b when is_binary(b) -> b
+            :undefined -> nil
+            _ -> nil
+          end
+
+        {proto, cipher, alpn}
+
+      _ ->
+        {nil, nil, nil}
     end
   end
 
@@ -1003,6 +1093,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   end
 
   defp drop_upstream(state) do
+    maybe_record_outbound_close(:dropped)
     do_close(state.upstream)
     Process.put(:byte_faithful_upstream, nil)
     %{state | upstream: nil, upstream_addr: nil}
@@ -1430,6 +1521,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       {:ok, socket} ->
         emit_upstream_event(:fresh_open, host, port)
         Process.put(:byte_faithful_upstream, socket)
+        Process.put(:byte_faithful_outbound_tenant_id, state.tenant_id)
+        record_outbound_open_for_bff(socket, :tcp, host, port, state.tenant_id)
         {:ok, %{state | upstream: socket, upstream_addr: {host, port}}}
 
       {:error, reason} = err ->
@@ -1496,6 +1589,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       {:ok, socket} ->
         emit_upstream_event(:fresh_open_tls, host, port)
         Process.put(:byte_faithful_upstream, socket)
+        Process.put(:byte_faithful_outbound_tenant_id, state.tenant_id)
+        record_outbound_open_for_bff(socket, :tls, host, port, state.tenant_id)
         {:ok, %{state | upstream: socket, upstream_addr: {host, port}}}
 
       {:error, reason} = err ->
