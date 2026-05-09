@@ -11,29 +11,63 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.ByteFaithfulH2LargeDownloadTest do
   @moduledoc """
-  Regression for HTTP/2 large-response stalling on the byte-faithful path.
+  Regression for HTTP/2 large-response stalling on the byte-faithful path,
+  exercised across both inbound HTTP/2 flavours.
 
-  Symptom (caught in production 2026-04-29 against `https://api-monitor.acme.com/assets/js/app.js`):
-  large JS bundles delivered over byte-faithful H2 hung in the browser
-  after the first ~64 KB. Root cause: the proxy received DATA from upstream,
-  forwarded it to the inbound peer, but never emitted WINDOW_UPDATE back to
+  Symptom (caught in production 2026-04-29 against
+  `https://api-monitor.acme.com/assets/js/app.js`): large JS bundles
+  delivered over byte-faithful H2 hung in the browser after the first
+  ~64 KB. Root cause: the proxy received DATA from upstream, forwarded
+  it to the inbound peer, but never emitted WINDOW_UPDATE back to
   upstream — so upstream's send window stayed depleted and the response
   stalled at one stream window's worth of data. Fix: per-hop eager
   WINDOW_UPDATE on DATA receipt (see `byte_faithful_h2_forward.ex`
-  `replenish_recv_window/4`).
+  `replenish_recv_window/4` and the equivalent in
+  `Streaming.H2ConnectionHolder.handle_frame/2` for the holder path).
 
-  This test downloads payloads spanning multiple H2 stream windows
-  (initial default 65 535 B) over a real h2c → proxy → h2c path and asserts
-  byte-equality. It MUST be run with the system test tenant configured for
-  byte-faithful forwarding (`force_parse_reserialize = false`); otherwise
-  the test exercises the legacy parse-reserialize path which has its own
-  flow control via Mint and would not catch the regression.
+  Both flavours are exercised:
 
-  Run with: ./system_test/run_system_test.sh system_test/byte_faithful_h2_large_download_test.exs
-  Requires: Proxy server running on port 8888
+    * `:h2c` — cleartext HTTP/2 prior-knowledge to the proxy. Mint
+      sends absolute-URI in `:path`, which trips
+      `Http2Handler.absolute_uri_path?/1` and routes the request
+      through the **legacy parse-and-reserialize** H2 codec.
+    * `:http2` — TLS h2 inside a CONNECT-MITM tunnel. Mint sends
+      relative path (post-CONNECT). When `streaming_h2_via_holder` is
+      enabled, this routes through the **streaming holder codec**
+      (`H2HolderCodec` + `H2ConnectionHolder`); otherwise it falls
+      back to the legacy codec just like the `:h2c` case. Either way
+      the test must observe correct end-to-end byte forwarding.
+
+  Sizes are chosen to stress flow-control regimes:
+    * 100 KB — first stream window (65 535 B) exhausted, one
+      WINDOW_UPDATE round trip
+    * 256 KB — ~4 windows; multiple round trips
+    * 1 MB   — ~16 windows; sustained throughput
+
+  This test MUST be run with the system test tenant configured for
+  byte-faithful forwarding (`force_parse_reserialize = false`).
+
+  Run with: `./system_test/run_system_test.sh system_test/byte_faithful_h2_large_download_test.exs`
+  Requires: Proxy server running on port 8888.
   """
 
-  use ExUnit.Case, async: false
+  use ExUnit.Case,
+    async: false,
+    parameterize: [
+      %{
+        protocol: :h2c,
+        protocol_label: "h2c (cleartext, prior-knowledge)",
+        upstream_scheme: :http,
+        ssl_skip_required?: false
+      },
+      %{
+        protocol: :http2,
+        protocol_label: "h2 (TLS ALPN via CONNECT-MITM)",
+        upstream_scheme: :https,
+        ssl_skip_required?: true
+      }
+    ]
+
   require Logger
 
   @moduletag :system_test
@@ -44,7 +78,7 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulH2LargeDownloadTest do
 
   @test_timeout 60_000
 
-  setup_all do
+  setup_all context do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok
@@ -62,20 +96,28 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulH2LargeDownloadTest do
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
+    if context.ssl_skip_required? do
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+    end
+
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+      SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
     end)
 
     :ok
   end
 
-  setup do
-    TestServer.start(
-      scheme: :http,
-      http_server: {TestServer.HTTPServer.Bandit, []}
-    )
+  setup context do
+    server_opts =
+      case context.upstream_scheme do
+        :https -> [scheme: :https, http_server: {TestServer.HTTPServer.Bandit, []}]
+        :http -> [scheme: :http, http_server: {TestServer.HTTPServer.Bandit, []}]
+      end
+
+    TestServer.start(server_opts)
 
     Process.sleep(100)
 
@@ -83,14 +125,13 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulH2LargeDownloadTest do
   end
 
   describe "large H2 downloads cross flow-control window boundaries" do
-    # Each size is chosen to stress a specific flow-control regime:
-    #   - 100 KB: first window (65 535) exhausted, one WINDOW_UPDATE round trip
-    #   - 256 KB: ~4 windows; multiple round trips
-    #   - 1 MB:   ~16 windows; sustained throughput
     for size <- [100_000, 256_000, 1_000_000] do
       @size size
 
-      test "downloads #{@size} bytes over h2c byte-faithful end-to-end", %{tenant: tenant} do
+      test "downloads #{@size} bytes end-to-end", %{
+        tenant: tenant,
+        protocol: protocol
+      } do
         body = :crypto.strong_rand_bytes(@size)
         path = "/large-h2-#{@size}-#{System.unique_integer([:positive])}"
 
@@ -107,7 +148,7 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulH2LargeDownloadTest do
 
         {:ok, response, ^test_id} =
           ProtocolRequestHelper.make_request(
-            protocol: :h2c,
+            protocol: protocol,
             method: :get,
             url: TestServer.url(path),
             test_id: test_id,
@@ -131,3 +172,5 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulH2LargeDownloadTest do
     end
   end
 end
+
+ExUnit.run()
