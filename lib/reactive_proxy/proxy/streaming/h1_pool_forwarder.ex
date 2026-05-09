@@ -37,6 +37,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.ByteFaithfulForward
   alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, Recording}
 
   # Process-dictionary key used by the response-body tee to accumulate
@@ -55,14 +56,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     state = init_state(inbound_socket, opts)
 
     try do
-      loop(state)
+      result = loop(state)
+
+      # WS handoff hijacks the inbound socket — closing it from here
+      # would kill the relay session. Skip close in that case; legacy
+      # BFF (or the WebSocketRelay it spawned) owns it now.
+      unless result == :hijacked do
+        close_inbound(state)
+      end
+
+      result
     rescue
       e ->
         Logger.error("[H1PoolForwarder] crash: " <> Exception.format(:error, e, __STACKTRACE__))
-
+        close_inbound(state)
         {:error, e}
-    after
-      close_inbound(state)
     end
   end
 
@@ -89,6 +97,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       tenant_id: Keyword.get(opts, :tenant_id),
       client_ip: Keyword.get(opts, :client_ip),
       upstream_scheme: Keyword.get(opts, :upstream_scheme, default_upstream),
+      # WebSocket-upgrade fallback to legacy ByteFaithfulForward needs
+      # the original auth_info + streaming decision. Threaded through
+      # by Forwarder.dispatch_h1_via_pool.
+      auth_info: Keyword.get(opts, :auth_info),
+      streaming_decision: Keyword.get(opts, :streaming_decision),
       recv_buffer: initial
     }
   end
@@ -100,7 +113,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, parsed, state} ->
         cond do
           parsed.ws_upgrade? ->
-            :ok
+            handoff_to_legacy_for_ws(state, parsed)
 
           true ->
             case forward(state, parsed) do
@@ -117,6 +130,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         Logger.warning("[H1PoolForwarder] request head read failed: #{inspect(reason)}")
         {:error, reason}
     end
+  end
+
+  # WebSocket upgrades aren't yet handled by the pool path — the worker
+  # would need to release its socket and the relay would need to take
+  # over both ends. Instead we hand off the inbound socket to the legacy
+  # `ByteFaithfulForward`, which already implements WS upgrade + relay
+  # correctly. We pass the bytes we've already read (request head +
+  # leftover) as `:initial_data` so the legacy parser sees the full
+  # request from byte zero.
+  #
+  # Note: this only fires once per inbound connection. After the
+  # legacy handler returns, this codec instance exits — the inbound
+  # socket has been hijacked by the relay (or closed cleanly).
+  defp handoff_to_legacy_for_ws(state, parsed) do
+    Logger.debug(
+      "[H1PoolForwarder] WS upgrade detected; handing off inbound to ByteFaithfulForward"
+    )
+
+    initial_data = parsed.raw <> state.recv_buffer
+
+    legacy_opts = [
+      initial_data: initial_data,
+      forwarding_mode: :streaming,
+      streaming_decision: state.streaming_decision
+    ]
+
+    ByteFaithfulForward.handle_connection(
+      state.inbound_socket,
+      state.client_ip || "0.0.0.0",
+      state.tenant_id,
+      state.auth_info,
+      legacy_opts
+    )
+
+    # The legacy handler now owns the inbound socket — it has either
+    # closed it (non-WS request that BFF processed) or handed it to
+    # WebSocketRelay (101 upgrade succeeded). Either way, we must NOT
+    # close it from our `after` block.
+    :hijacked
   end
 
   ## ── request head reading ──────────────────────────────────────────────

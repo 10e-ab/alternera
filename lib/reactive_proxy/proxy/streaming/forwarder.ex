@@ -168,7 +168,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   #     config :reactive_proxy, :streaming_h1_via_pool, true
   # Or per tenant:
   #     # tenant_settings.streaming_h1_via_pool = true
-  defp dispatch_h1_via_pool(inbound_socket, ctx, _decision, opts) do
+  defp dispatch_h1_via_pool(inbound_socket, ctx, decision, opts) do
     # Scheme parity: TLS inbound (CONNECT-MITM) → TLS upstream; plaintext
     # → plaintext (FR-019b). The dispatcher above us doesn't always set
     # :upstream_scheme in ctx, so derive from the inbound socket type.
@@ -180,7 +180,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
         [
           tenant_id: Map.get(ctx, :tenant_id),
           client_ip: Map.get(ctx, :client_ip),
-          upstream_scheme: Map.get(ctx, :upstream_scheme, derived_scheme)
+          upstream_scheme: Map.get(ctx, :upstream_scheme, derived_scheme),
+          # Threaded for WebSocket-upgrade fallback: when the pool path
+          # detects a WS upgrade it can't service, it hands off to the
+          # legacy ByteFaithfulForward which needs auth_info + the
+          # original streaming decision to do its job.
+          auth_info: Map.get(ctx, :auth_info),
+          streaming_decision: decision
         ],
         opts
       )

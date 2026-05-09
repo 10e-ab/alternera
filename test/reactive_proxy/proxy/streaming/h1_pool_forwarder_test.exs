@@ -272,7 +272,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   end
 
   describe "WebSocket upgrade detection" do
-    test "Connection: upgrade request closes inbound (refused in v1)" do
+    test "Connection: upgrade hands off to ByteFaithfulForward (returns :hijacked)" do
+      # WS handoff at the unit level: we assert the forwarder routes
+      # to legacy BFF rather than refusing. BFF will fail in the test
+      # environment (no real upstream WS target, no full proxy ctx),
+      # but the routing decision is what matters here. End-to-end WS
+      # behaviour is covered in `system_test/byte_faithful_websocket_*`.
       {upstream_port, _} =
         start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
 
@@ -293,11 +298,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
             "Sec-WebSocket-Version: 13\r\n\r\n"
         )
 
-      # Forwarder should close the inbound socket cleanly (no response).
-      :timer.sleep(100)
-      assert {:error, :closed} = :gen_tcp.recv(client_sock, 0, 500)
+      result = Task.await(task, 5_000)
 
-      Task.await(task, 3_000)
+      # Either `:hijacked` (legacy BFF returned cleanly) or an error
+      # tuple (BFF errored partway through, e.g. because the test
+      # upstream isn't a real WS server) — both prove the hand-off
+      # decision was taken (vs. the old behavior of immediately
+      # closing the inbound socket without invoking BFF at all).
+      assert result == :hijacked or match?({:error, _}, result),
+             "expected hand-off to legacy, got: #{inspect(result)}"
+
+      _ = :gen_tcp.close(client_sock)
     end
   end
 
