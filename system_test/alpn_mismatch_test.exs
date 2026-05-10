@@ -65,6 +65,18 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
         Logger.warning("ALPN tests may fail without certificates")
     end
 
+    # H2-client + H1-upstream is protocol mediation handled by the legacy
+    # parse-reserialize path. The streaming H2 holder is H2-end-to-end and
+    # has no in-codec H2-to-H1 translation, so route this whole file
+    # through the legacy path. Restored to default in on_exit.
+    tenant = SystemTestHelper.get_system_test_tenant()
+    SystemTestHelper.update_tenant_via_api(tenant.id, %{force_parse_reserialize: true})
+
+    on_exit(fn ->
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_via_api(tenant.id, %{force_parse_reserialize: false})
+    end)
+
     :ok
   end
 
