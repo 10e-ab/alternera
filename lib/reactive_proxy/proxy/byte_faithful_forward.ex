@@ -473,26 +473,38 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       {:unchanged, _} ->
         forward_unchanged(parsed, state)
 
-      {:transformed, _transformed} ->
-        # FR-014: any rule mutation invalidates byte fidelity. Hand the inbound
-        # socket back to the parse-reserialize handler with the raw request
-        # bytes (head + already-buffered body bytes) re-prepended, so the
-        # existing handler re-parses and forwards normally. The recorded
-        # exchange picks up `forwarding_mode: :parse_reserialize` from
-        # `HttpExchangeRecorder` defaults.
-        #
-        # When pre-buffered (Phase B), the body bytes have been drained
-        # from inbound — re-prepend them too so the legacy chunked /
-        # length parser sees an intact body. For over-cap chunked, the
-        # remaining body is still on the socket and the legacy parser
-        # reads it after consuming the prefix from raw_bytes.
-        Logger.debug(
-          "ByteFaithfulForward: rule transformed request, falling back to parse-reserialize"
-        )
+      {:transformed, transformed} ->
+        case classify_transformation(rule_request, transformed) do
+          :no_wire_change ->
+            # Engine reported `:transformed` but the only differences are
+            # bookkeeping fields the engine annotates (e.g.
+            # `:record_execution`, `:rule_evaluation_mode`,
+            # `:rule_evaluation_time_us`) — no method / path / URL / body
+            # / header bytes changed. The wire form is identical to the
+            # original; stay on the streaming path.
+            forward_unchanged(parsed, state)
 
-        _ = release_inspection_buffer(Map.get(state, :preloaded_inspection))
-        raw_bytes = build_fallback_raw_bytes(parsed, state)
-        {:fallback, raw_bytes}
+          {:header_only_add, added_headers} ->
+            # FR-014 narrow exception: pure header-add rules can stay on
+            # the streaming path. The original request bytes are
+            # preserved verbatim (case + order) and the added header
+            # lines are appended before the head terminator. Body bytes
+            # still flow untouched. Anything beyond `add` (remove,
+            # replace, body mutation, method/path/URL change) still
+            # falls back so byte fidelity is preserved for the unchanged
+            # tail of the request.
+            new_raw_headers = append_headers_to_raw(parsed.raw_headers, added_headers)
+            forward_unchanged(%{parsed | raw_headers: new_raw_headers}, state)
+
+          :other ->
+            # FR-014: non-add mutations invalidate byte fidelity. Hand
+            # the inbound socket back to the parse-reserialize handler
+            # with the raw request bytes (head + already-buffered body
+            # bytes) re-prepended.
+            _ = release_inspection_buffer(Map.get(state, :preloaded_inspection))
+            raw_bytes = build_fallback_raw_bytes(parsed, state)
+            {:fallback, raw_bytes}
+        end
 
       {:mock, mock} ->
         write_mock_response(state.inbound, mock)
@@ -502,6 +514,63 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         else
           :ok
         end
+    end
+  end
+
+  # Classify a rule-engine transformation. Returns `{:header_only_add,
+  # added}` when the only mutation is one or more new request headers
+  # appearing on `transformed.headers` that weren't on the original
+  # `rule_request.headers`. Anything else — value rewrites, deletions,
+  # method/path/URL/body changes — returns `:other` so the caller falls
+  # back to parse-reserialize.
+  #
+  # `added` is a list of `{name, value}` tuples in the order they appear
+  # in the transformed map (sort order is not strictly defined for maps,
+  # but consumers don't care — the wire receives one line per added pair
+  # before the head terminator).
+  defp classify_transformation(original, transformed) do
+    cond do
+      Map.get(original, :method) != Map.get(transformed, :method) -> :other
+      Map.get(original, :path) != Map.get(transformed, :path) -> :other
+      Map.get(original, :url) != Map.get(transformed, :url) -> :other
+      Map.get(original, :body) != Map.get(transformed, :body) -> :other
+      true -> classify_header_change(original, transformed)
+    end
+  end
+
+  defp classify_header_change(original, transformed) do
+    orig_headers = Map.get(original, :headers, %{})
+    new_headers = Map.get(transformed, :headers, %{})
+
+    same_existing? =
+      Enum.all?(orig_headers, fn {k, v} -> Map.get(new_headers, k) == v end)
+
+    added =
+      for {k, v} <- new_headers,
+          not Map.has_key?(orig_headers, k),
+          do: {k, v}
+
+    cond do
+      not same_existing? -> :other
+      added == [] -> :no_wire_change
+      true -> {:header_only_add, added}
+    end
+  end
+
+  # Append `added` header lines to `raw_headers`, preserving the original
+  # bytes (case + order) and inserting the new lines just before the
+  # head's terminating `\r\n\r\n`. RFC 7230 §3.2 makes header order
+  # immaterial for semantics, so the new lines land at the end of the
+  # block — natural for `add`-style rules.
+  defp append_headers_to_raw(raw_headers, added) do
+    added_block =
+      added
+      |> Enum.map(fn {name, value} -> [name, ": ", value, "\r\n"] end)
+      |> IO.iodata_to_binary()
+
+    case String.split(raw_headers, "\r\n\r\n", parts: 2) do
+      [head, _trailing] -> head <> "\r\n" <> added_block <> "\r\n"
+      _ -> raw_headers <> added_block
     end
   end
 

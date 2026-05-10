@@ -70,12 +70,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
         enabled: true,
         priority: 1,
         request_transformations: [
-          %{
-            type: "header",
-            field: "X-Tenant-Id",
-            action: "add",
-            value: "tenant-42"
-          }
+          %{type: "headers", add: %{"X-Tenant-Id" => "tenant-42"}}
         ]
       }, api_key)
 
@@ -139,7 +134,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
         enabled: true,
         priority: 1,
         request_transformations: [
-          %{type: "header", field: "X-Mode-Check", action: "add", value: "1"}
+          %{type: "headers", add: %{"X-Mode-Check" => "1"}}
         ]
       }, api_key)
 
