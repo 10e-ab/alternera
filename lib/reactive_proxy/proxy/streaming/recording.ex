@@ -40,6 +40,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.Response
@@ -55,7 +56,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               response_status: nil,
               response_headers: [],
               response_body_tee: nil,
-              forwarding_mode_override: nil
+              forwarding_mode_override: nil,
+              # Lazy body-tee config used by `capture_request_data/2` and
+              # `capture_response_data/2` when the caller hasn't pre-
+              # allocated tees. `nil` → legacy `BodyTee :discard` default
+              # (size only, no inline content). When set, the tees are
+              # initialized on first capture with the configured overflow
+              # strategy + threshold so streaming-path recordings carry
+              # `request_text_body` / `response_text_body` for inline
+              # bodies and a proper `body_storage` truncation marker for
+              # bodies past the threshold. Shape:
+              #   %{on_overflow: :spill_to_file | :truncate | :discard,
+              #     threshold: pos_integer(),
+              #     tenant_id: binary() | nil,
+              #     url: binary() | nil,
+              #     request_content_type: binary() | nil,
+              #     response_content_type: binary() | nil}
+              body_storage_config: nil
   end
 
   @typedoc "Connection-level context the codec passes at emit time."
@@ -82,6 +99,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     * `:record_id` — pre-allocated UUIDv7; otherwise generated at emit.
     * `:forwarding_mode_override` — overrides `ctx.forwarding_mode_default`
        for this stream (e.g. fallback path).
+
+  Body-storage opts (all optional; pass them when the codec wants
+  inline body bytes recorded for small bodies and a truncation marker
+  for larger ones — i.e. `request_text_body` / `response_text_body`
+  parity with the legacy parse-reserialize path):
+
+    * `:on_overflow` — `:spill_to_file | :truncate | :discard`. When
+      omitted the accumulator falls back to the legacy default
+      (`:discard`: size tracked, no inline content). Pass
+      `BodyStorage.overflow_strategy_for(url, tenant_id)` to honor the
+      tenant's `save_large_payload_to_file_domains` allowlist.
+    * `:threshold` — inline-vs-overflow boundary in bytes. Defaults to
+      `BodyStorage.inline_threshold/0`.
+    * `:tenant_id` — required for the `:spill_to_file` overflow path.
+    * `:url` — used both as the `request_url` fallback and as input to
+      the on-disk path scheme when overflow spills to file.
+    * `:request_content_type` / `:response_content_type` — used to
+      pick the on-disk file extension when overflow spills.
   """
   @spec start_stream(keyword()) :: Accumulator.t()
   def start_stream(opts \\ []) do
@@ -89,10 +124,28 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       started_at: DateTime.utc_now(),
       started_mono: System.monotonic_time(:microsecond),
       request_headers: Keyword.get(opts, :request_headers, []),
-      request_url: Keyword.get(opts, :request_url),
+      request_url: Keyword.get(opts, :request_url) || Keyword.get(opts, :url),
       record_id: Keyword.get(opts, :record_id),
-      forwarding_mode_override: Keyword.get(opts, :forwarding_mode_override)
+      forwarding_mode_override: Keyword.get(opts, :forwarding_mode_override),
+      body_storage_config: build_body_storage_config(opts)
     }
+  end
+
+  defp build_body_storage_config(opts) do
+    case Keyword.get(opts, :on_overflow) do
+      nil ->
+        nil
+
+      overflow when overflow in [:spill_to_file, :truncate, :discard] ->
+        %{
+          on_overflow: overflow,
+          threshold: Keyword.get(opts, :threshold, BodyStorage.inline_threshold()),
+          tenant_id: Keyword.get(opts, :tenant_id),
+          url: Keyword.get(opts, :url) || Keyword.get(opts, :request_url),
+          request_content_type: Keyword.get(opts, :request_content_type),
+          response_content_type: Keyword.get(opts, :response_content_type)
+        }
+    end
   end
 
   @doc "Append more decoded request headers (e.g. trailing-headers block)."
@@ -106,7 +159,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def capture_request_data(%Accumulator{} = acc, <<>>), do: acc
 
   def capture_request_data(%Accumulator{} = acc, payload) when is_binary(payload) do
-    tee = acc.request_body_tee || BodyTee.init(on_overflow: :discard)
+    tee = acc.request_body_tee || init_body_tee(acc, :request)
     %{acc | request_body_tee: BodyTee.capture(tee, payload)}
   end
 
@@ -120,7 +173,35 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   @spec capture_response_headers(Accumulator.t(), [{binary(), binary()}]) :: Accumulator.t()
   def capture_response_headers(%Accumulator{} = acc, decoded) when is_list(decoded) do
     status = acc.response_status || extract_status(decoded)
-    %{acc | response_headers: acc.response_headers ++ decoded, response_status: status}
+
+    # Refresh `response_content_type` on the lazy body-storage config so
+    # the response tee gets a useful on-disk extension if it spills to
+    # file. The request tee's content-type was set at `start_stream/1`
+    # time; the response one isn't known until the upstream replies.
+    body_storage_config =
+      case acc.body_storage_config do
+        nil ->
+          nil
+
+        %{response_content_type: nil} = config ->
+          %{config | response_content_type: extract_content_type(decoded)}
+
+        config ->
+          config
+      end
+
+    %{
+      acc
+      | response_headers: acc.response_headers ++ decoded,
+        response_status: status,
+        body_storage_config: body_storage_config
+    }
+  end
+
+  defp extract_content_type(decoded) do
+    Enum.find_value(decoded, fn {k, v} ->
+      if String.downcase(k) == "content-type", do: v
+    end)
   end
 
   @doc "Capture a chunk of response body bytes via `BodyTee`. No-op for empty input."
@@ -128,8 +209,36 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def capture_response_data(%Accumulator{} = acc, <<>>), do: acc
 
   def capture_response_data(%Accumulator{} = acc, payload) when is_binary(payload) do
-    tee = acc.response_body_tee || BodyTee.init(on_overflow: :discard)
+    tee = acc.response_body_tee || init_body_tee(acc, :response)
     %{acc | response_body_tee: BodyTee.capture(tee, payload)}
+  end
+
+  # Lazily allocate a tee on first capture. With `body_storage_config`
+  # the tee honors the tenant's overflow strategy + threshold, so inline
+  # bytes are kept up to `threshold` and the recorder gets either inline
+  # body content (small bodies) or a truncated/file storage record
+  # (large bodies). Without config — the legacy default — the tee is
+  # `:discard`, which only tracks size; useful for tests and any caller
+  # that pre-allocates its own tee.
+  defp init_body_tee(%Accumulator{body_storage_config: nil}, _direction) do
+    BodyTee.init(on_overflow: :discard)
+  end
+
+  defp init_body_tee(%Accumulator{body_storage_config: config} = acc, direction) do
+    content_type =
+      case direction do
+        :request -> config.request_content_type
+        :response -> config.response_content_type
+      end
+
+    BodyTee.init(
+      on_overflow: config.on_overflow,
+      threshold: config.threshold,
+      tenant_id: config.tenant_id,
+      record_id: acc.record_id,
+      url: config.url || acc.request_url,
+      content_type: content_type
+    )
   end
 
   @doc """

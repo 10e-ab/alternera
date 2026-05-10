@@ -30,6 +30,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   require Logger
   import Bitwise, only: [|||: 2]
 
+  alias ReactiveProxy.BodyStorage
+
   alias ReactiveProxy.Proxy.Streaming.{
     H2ConnectionHolder,
     H2FlowControl,
@@ -406,7 +408,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       flow = %{state.flow | stream_send: stream_send_window}
 
-      rec = Recording.start_stream(request_headers: decoded_headers)
+      url = build_request_url(scheme, host, port, decoded_headers)
+      request_content_type = h2_header_value(decoded_headers, "content-type")
+
+      rec =
+        Recording.start_stream(
+          request_headers: decoded_headers,
+          record_id: Uniq.UUID.uuid7(),
+          url: url,
+          on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+          threshold: BodyStorage.inline_threshold(),
+          tenant_id: state.tenant_id,
+          request_content_type: request_content_type
+        )
 
       streams =
         Map.put(state.streams, inbound_sid, %{
@@ -491,6 +505,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp normalize_scheme(_value, "http"), do: :http
   defp normalize_scheme(_value, "https"), do: :https
   defp normalize_scheme(_value, _default), do: :https
+
+  defp build_request_url(scheme, host, port, headers) do
+    path =
+      Enum.find_value(headers, "/", fn
+        {":path", v} -> v
+        _ -> false
+      end)
+
+    "#{scheme}://#{host}:#{port}#{path}"
+  end
+
+  defp h2_header_value(headers, name) do
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == name, do: v
+    end)
+  end
+
+  defp holder_overflow_strategy_for(nil, _url), do: :truncate
+
+  defp holder_overflow_strategy_for(tenant_id, url) when is_binary(tenant_id) do
+    BodyStorage.overflow_strategy_for(url, tenant_id)
+  end
 
   defp parse_authority(authority, scheme) do
     case String.split(authority, ":", parts: 2) do

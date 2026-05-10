@@ -37,6 +37,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.ByteFaithfulForward
   alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, Recording}
 
@@ -51,18 +52,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   ## ── public API ─────────────────────────────────────────────────────────
 
   @spec handle_connection(:gen_tcp.socket() | :ssl.sslsocket(), keyword()) ::
-          :ok | {:error, term()}
+          :ok | :hijacked | {:fallback, binary()} | {:error, term()}
   def handle_connection(inbound_socket, opts) do
     state = init_state(inbound_socket, opts)
 
     try do
       result = loop(state)
 
-      # WS handoff hijacks the inbound socket — closing it from here
-      # would kill the relay session. Skip close in that case; legacy
-      # BFF (or the WebSocketRelay it spawned) owns it now.
-      unless result == :hijacked do
-        close_inbound(state)
+      # `:hijacked` (WS upgrade) and `{:fallback, _}` (auto-mock /
+      # parse-reserialize handoff) both transfer inbound ownership to a
+      # downstream handler — closing here would kill that handler.
+      case result do
+        :hijacked -> :ok
+        {:fallback, _} -> :ok
+        _ -> close_inbound(state)
       end
 
       result
@@ -121,6 +124,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           parsed.ws_upgrade? ->
             handoff_to_legacy_for_ws(state, parsed)
 
+          auto_mock_request?(parsed.headers) ->
+            # Mirror `ByteFaithfulForward.handle_request/2` — the auto-
+            # mock CREATE / UPDATE / DELETE flow needs a hook in the
+            # parse-reserialize handler that the streaming codec doesn't
+            # have. Return `{:fallback, raw_bytes}` and the dispatcher
+            # in `HttpProxyServer` re-feeds those bytes through the
+            # parse-reserialize entry point.
+            Logger.debug(
+              "[H1PoolForwarder] auto-mock header present, falling back to parse-reserialize"
+            )
+
+            {:fallback, parsed.raw <> state.recv_buffer}
+
           true ->
             case forward(state, parsed) do
               {:ok, :keep_alive, state} -> loop(state)
@@ -155,6 +171,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Note: this only fires once per inbound connection. After the
   # legacy handler returns, this codec instance exits — the inbound
   # socket has been hijacked by the relay (or closed cleanly).
+  defp auto_mock_request?(headers_list) do
+    headers_map = Map.new(headers_list, fn {k, v} -> {k, v} end)
+    ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) != :no_header
+  end
+
   defp handoff_to_legacy_for_ws(state, parsed) do
     Logger.debug(
       "[H1PoolForwarder] WS upgrade detected; handing off inbound to ByteFaithfulForward"
@@ -608,7 +629,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {":path", path}
     ]
 
-    Recording.start_stream(request_headers: pseudo ++ parsed.headers)
+    url = "#{state.upstream_scheme}://#{parsed.host}:#{parsed.port}#{path}"
+    request_content_type = header_value(parsed.headers, "content-type")
+
+    Recording.start_stream(
+      request_headers: pseudo ++ parsed.headers,
+      record_id: Uniq.UUID.uuid7(),
+      url: url,
+      on_overflow: overflow_strategy_for(state.tenant_id, url),
+      threshold: BodyStorage.inline_threshold(),
+      tenant_id: state.tenant_id,
+      request_content_type: request_content_type
+    )
+  end
+
+  defp overflow_strategy_for(nil, _url), do: :truncate
+
+  defp overflow_strategy_for(tenant_id, url) when is_binary(tenant_id) do
+    BodyStorage.overflow_strategy_for(url, tenant_id)
+  end
+
+  defp header_value(headers, name) do
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == name, do: v
+    end)
   end
 
   defp uri_path_and_query(uri) do
