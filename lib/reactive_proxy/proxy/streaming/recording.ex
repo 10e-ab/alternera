@@ -182,7 +182,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     {request_body, request_original_size, request_body_storage, request_content_type_for_storage} =
       BodyTee.to_recording_result(acc.request_body_tee, request_headers_map)
 
-    {response_body, _response_original_size, response_body_storage,
+    {response_body, response_original_size, response_body_storage,
      response_content_type_for_storage} =
       BodyTee.to_recording_result(acc.response_body_tee, response_headers_map)
 
@@ -200,9 +200,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         user_agent: Map.get(request_headers_map, "user-agent"),
         requested_at: acc.started_at,
         user_id: nil,
-        proxy_user_id: nil,
+        proxy_user_id: Map.get(ctx, :proxy_user_id),
         tenant_id: ctx.tenant_id,
-        auth_method: nil,
+        # `auth_method` is recorded as a string ("ip", "proxy_user")
+        # for parity with the parse-reserialize path. Streaming
+        # callers thread it via ctx — h1_pool_forwarder pulls it from
+        # `state.auth_info`.
+        auth_method: stringify_auth_method(Map.get(ctx, :auth_method)),
         auth_ip: client_ip,
         client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
         forwarding_mode: acc.forwarding_mode_override || Map.get(ctx, :forwarding_mode_default),
@@ -232,7 +236,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
           alpn_protocol: Map.get(ctx, :alpn_protocol),
           http2_stream_id: Map.get(ctx, :stream_id),
           http2_multiplexed: Map.get(ctx, :multiplexed?, false),
-          outbound_connection_id: Map.get(ctx, :outbound_connection_id)
+          outbound_connection_id: Map.get(ctx, :outbound_connection_id),
+          # The streaming path uses `BodyTee :discard` for response
+          # bytes (forwarded verbatim, never buffered). `body` ends up
+          # as `<<>>`, but the actual byte count is on the tee. Thread
+          # it through so the recorder can populate
+          # `response_body_size` instead of recording 0 for every
+          # streaming-path exchange.
+          original_body_size: response_original_size
         }
       }
       |> maybe_put_response_storage(response_body_storage)
@@ -246,6 +257,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
     :ok
   end
+
+  # Match the existing `HttpProxyServer.auth_method_to_string/1`
+  # vocabulary so streaming-path recordings join cleanly to legacy-path
+  # rows in queries that filter on `auth_method`.
+  defp stringify_auth_method(nil), do: nil
+  defp stringify_auth_method("unknown"), do: nil
+  defp stringify_auth_method(value) when is_atom(value), do: Atom.to_string(value)
+  defp stringify_auth_method(value) when is_binary(value), do: value
+  defp stringify_auth_method(_), do: nil
 
   defp pseudo_value(headers, key) do
     case List.keyfind(headers, key, 0) do

@@ -54,7 +54,12 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulRecordingSchemaTest do
     exchange = wait_for_recording(test_id, 5_000)
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
-    assert exchange.forwarding_mode == :byte_faithful
+
+    # Streaming-family forwarding modes: `:byte_faithful` (legacy BFF
+    # invoked directly), `:h1_pool` (streaming H1 NimblePool path,
+    # FR-017a), or `:streaming` (legacy invoked via streaming
+    # dispatch). All three preserve byte fidelity for the recording.
+    assert exchange.forwarding_mode in [:byte_faithful, :h1_pool, :streaming]
 
     # Schema fields populated as for any HTTP/1 request.
     assert exchange.method == "GET"

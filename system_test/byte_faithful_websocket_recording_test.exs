@@ -96,8 +96,9 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulWebsocketRecordingTest do
     assert exchange.status_code == 101,
            "Expected status_code 101 for upgrade exchange, got #{inspect(exchange.status_code)}"
 
-    assert exchange.forwarding_mode == :byte_faithful,
-           "Expected forwarding_mode :byte_faithful, got #{inspect(exchange.forwarding_mode)}"
+    # Streaming-family forwarding modes; all preserve byte fidelity.
+    assert exchange.forwarding_mode in [:byte_faithful, :h1_pool, :streaming],
+           "Expected streaming-family forwarding_mode, got #{inspect(exchange.forwarding_mode)}"
 
     ws_session = wait_for_ws_session(port, 5_000)
 

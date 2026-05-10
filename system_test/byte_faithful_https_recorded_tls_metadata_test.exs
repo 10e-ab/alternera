@@ -75,8 +75,9 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHttpsRecordedTlsMetadataTest do
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode == :byte_faithful,
-           "Expected byte_faithful forwarding for plain HTTPS request, got #{inspect(exchange.forwarding_mode)}"
+    # Streaming-family forwarding modes; all preserve byte fidelity.
+    assert exchange.forwarding_mode in [:byte_faithful, :h1_pool, :streaming],
+           "Expected streaming-family forwarding for plain HTTPS request, got #{inspect(exchange.forwarding_mode)}"
 
     assert exchange.alpn_protocol == "http/1.1",
            "Expected alpn_protocol \"http/1.1\" on byte-faithful HTTPS exchange, got #{inspect(exchange.alpn_protocol)}"

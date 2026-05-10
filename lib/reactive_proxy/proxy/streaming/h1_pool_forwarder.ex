@@ -134,6 +134,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] request head read failed: #{inspect(reason)}")
+
+        # Malformed request line / oversize head / parse failure. Send
+        # a 400 so well-behaved clients can distinguish a parse error
+        # from a half-open TCP socket. `send_error_safe` is best-effort
+        # — if the socket is already gone we still close cleanly.
+        send_error_safe(state.inbound_socket, state.inbound_transport, 400)
         {:error, reason}
     end
   end
@@ -662,7 +668,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # `H1Connection.connect_if_needed/1` on the first use of the
       # worker.
       inbound_connection_id: state.inbound_connection_id,
-      outbound_connection_id: conn.outbound_record_id
+      outbound_connection_id: conn.outbound_record_id,
+      # auth_info shape:
+      #   %{method: :ip | "proxy_user", ip: ..., tenant_id: ...,
+      #     display_name: ..., proxy_user_id: ...,
+      #     inbound_connection_id: ...}
+      # Threaded so the recorder records `auth_method`/`proxy_user_id`
+      # for streaming exchanges with parity to the legacy path.
+      auth_method: get_in(state.auth_info || %{}, [:method]),
+      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id])
     }
 
     Recording.emit(acc, ctx)

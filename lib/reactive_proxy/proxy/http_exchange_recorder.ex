@@ -762,7 +762,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       url: url,
       tenant: tenant,
       headers: redacted_headers,
-      normalized_headers: normalized_headers
+      normalized_headers: normalized_headers,
+      # Streaming path stashes the original (wire) body size on
+      # `response.private.original_body_size` so we can recover it
+      # when `body: <<>>` (the discard-tee shape) — see
+      # `empty_response_storage_with_original_size/1`.
+      response_original_body_size: get_in(response.private, [:original_body_size])
     }
 
     case Map.get(response, :body_storage) do
@@ -806,8 +811,26 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_regular_response_body(nil, _storage_context), do: create_empty_storage_result()
-  defp store_regular_response_body("", _storage_context), do: create_empty_storage_result()
+  defp store_regular_response_body(nil, storage_context),
+    do: empty_response_storage_with_original_size(storage_context)
+
+  defp store_regular_response_body("", storage_context),
+    do: empty_response_storage_with_original_size(storage_context)
+
+  # Mirror of `empty_storage_with_original_size/1` for the request side.
+  # Streaming paths discard response bytes via `BodyTee :discard`; the
+  # `Streaming.Recording` codec stashes the real size on
+  # `response.private.original_body_size` so we can recover it here
+  # rather than recording 0.
+  defp empty_response_storage_with_original_size(storage_context) do
+    case Map.get(storage_context, :response_original_body_size) do
+      size when is_integer(size) and size > 0 ->
+        Map.put(create_empty_storage_result(), :size, size)
+
+      _ ->
+        create_empty_storage_result()
+    end
+  end
 
   defp store_regular_response_body(body, storage_context) when is_binary(body) do
     # CRITICAL: Capture original (wire) size BEFORE decompression
