@@ -881,9 +881,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       allow_nil? false
       default :parse_reserialize
       public? true
-      constraints one_of: [:byte_faithful, :parse_reserialize, :mock, :streaming]
+      constraints one_of: [:byte_faithful, :parse_reserialize, :mock, :streaming, :h1_pool]
 
-      description "Which forwarding path was used: streaming (feature 023, unified path), byte_faithful (021/022, superseded), parse_reserialize (legacy), or mock"
+      description "Which forwarding path was used: h1_pool (FR-017a streaming H1 pool path), streaming (feature 023, unified path), byte_faithful (021/022, superseded), parse_reserialize (legacy), or mock"
     end
 
     create_timestamp :created_at, public?: true

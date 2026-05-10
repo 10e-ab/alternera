@@ -37,8 +37,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
   @impl true
   def init_worker(connect_opts) do
     case H1Connection.new(connect_opts) do
-      %H1Connection{} = conn -> {:ok, conn, connect_opts}
-      {:error, reason} -> {:error, reason}
+      %H1Connection{} = conn ->
+        emit_worker_event(:init, connect_opts, %{})
+        {:ok, conn, connect_opts}
+
+      {:error, reason} ->
+        emit_worker_event(:init_failed, connect_opts, %{reason: reason})
+        {:error, reason}
     end
   end
 
@@ -104,12 +109,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
   end
 
   @impl true
-  def terminate_worker(_reason, %H1Connection{} = conn, pool_state) do
+  def terminate_worker(reason, %H1Connection{} = conn, pool_state) do
+    emit_worker_event(:terminate, pool_state, %{
+      reason: reason,
+      connection_id: conn.outbound_record_id
+    })
+
     H1Connection.close(conn)
     {:ok, pool_state}
   end
 
-  def terminate_worker(_reason, _other, pool_state) do
+  def terminate_worker(reason, _other, pool_state) do
+    emit_worker_event(:terminate, pool_state, %{reason: reason})
     {:ok, pool_state}
+  end
+
+  ## ── telemetry ─────────────────────────────────────────────────────────
+
+  # Per the cut-#2 NimblePool architecture, "workers" are H1Connection
+  # struct payloads held in the NimblePool process state — there is no
+  # separate worker process. We expose `pool_pid` (the NimblePool
+  # GenServer's pid, returned by `self()` during init_worker /
+  # terminate_worker — both of which run inside the pool process) NOT
+  # the contract's `worker_pid`, because every worker in the same pool
+  # would report the SAME pid, which would mislead consumers expecting
+  # per-worker isolation. `connection_id` is the ConnectionRecorder
+  # UUID; nil until the lazy connect happens, populated by the time
+  # `:terminate` fires for any worker that handled traffic.
+  defp emit_worker_event(name, connect_opts, extra_meta) do
+    meta =
+      %{
+        tenant_id: Keyword.get(connect_opts, :tenant_id),
+        host: Keyword.get(connect_opts, :host),
+        port: Keyword.get(connect_opts, :port),
+        scheme: Keyword.get(connect_opts, :scheme),
+        pool_pid: self()
+      }
+      |> Map.merge(extra_meta)
+
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h1_pool, :worker, name],
+      %{system_time: System.system_time()},
+      meta
+    )
   end
 end

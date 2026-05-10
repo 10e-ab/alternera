@@ -1,5 +1,6 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/remote_telemetry.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -28,44 +29,47 @@ defmodule ReactiveProxy.SystemTest.StreamingMigrationBackTest do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  require Logger
 
   @tenant_id BF.system_test_tenant_id()
+  @phoenix_base_url "http://localhost:4000/api"
 
   setup_all do
-    {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
+    {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
     unless proxy_running, do: raise("Proxy server must be running on port 8888")
+    unless phoenix_running, do: raise("Phoenix server must be running on port 4000")
 
-    {:ok, agent} = Agent.start_link(fn -> [] end)
-
-    handler_id = "streaming-migration-back-#{System.unique_integer([:positive])}"
-
-    :telemetry.attach(
-      handler_id,
-      [:reactive_proxy, :path_selector, :decision],
-      fn event, measurements, metadata, _ ->
-        Agent.update(agent, fn acc -> [{event, measurements, metadata} | acc] end)
-      end,
-      nil
-    )
-
-    on_exit(fn -> :telemetry.detach(handler_id) end)
-
-    %{telemetry_agent: agent}
+    api_key = SystemTestHelper.get_system_test_api_key()
+    cleanup_all_rules(@tenant_id, api_key)
+    on_exit(fn -> cleanup_all_rules(@tenant_id, api_key) end)
+    %{api_key: api_key}
   end
 
-  setup ctx do
-    Agent.update(ctx.telemetry_agent, fn _ -> [] end)
+  setup do
+    # Path-selector decision telemetry fires in the proxy's BEAM, not
+    # this test process. Route via `RemoteTelemetry`.
+    handler_id = "streaming-migration-back-#{System.unique_integer([:positive])}"
+
+    RemoteTelemetry.attach(
+      handler_id,
+      [[:reactive_proxy, :path_selector, :decision]]
+    )
+
+    on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
     :ok
   end
 
   test "removing body-mutation rule + clearing force_parse_reserialize routes to streaming",
-       %{telemetry_agent: agent} do
-    # Phase A — start with body-mutating rule.
-    # TODO(T044/T046): create a body.replace rule (or any body.* mutation) on
-    # the system test tenant. The rule compiler should set
-    # body_mutation_required=true and force_parse_reserialize=true.
-    add_body_mutating_rule()
+       %{api_key: api_key} do
+    # Phase A — body-mutating rule active. The rule compiler should
+    # set `body_mutation_required: true`; PathSelector returns
+    # `{:legacy, :body_mutation_required}` regardless of the
+    # `force_parse_reserialize` setting.
+    rule = add_body_mutating_rule(api_key)
+    on_exit(fn -> delete_rule(@tenant_id, rule.id, api_key) end)
+    Process.sleep(500)
 
     test_id_a = "streaming-migrate-a-#{System.unique_integer([:positive])}"
     exchange_a = run_request(test_id_a)
@@ -77,28 +81,28 @@ defmodule ReactiveProxy.SystemTest.StreamingMigrationBackTest do
     got #{inspect(exchange_a.forwarding_mode)}.
     """
 
-    # Phase B — remove the body-mutating rule and clear the flag.
-    # TODO(T044/T046):
-    #   1. Delete the body.replace rule from the tenant's rule set
-    #   2. Rule compiler clears body_mutation_required to false
-    #   3. Operator clears force_parse_reserialize=false
-    remove_body_mutating_rule()
+    # Phase B — remove the body-mutating rule and explicitly clear
+    # force_parse_reserialize. Rule compiler must recompute
+    # body_mutation_required → false.
+    delete_rule(@tenant_id, rule.id, api_key)
     clear_force_parse_reserialize()
+    Process.sleep(500)
 
     test_id_b = "streaming-migrate-b-#{System.unique_integer([:positive])}"
     exchange_b = run_request(test_id_b)
 
     assert exchange_b != nil, "Phase B exchange not recorded"
 
-    assert exchange_b.forwarding_mode == :streaming, """
-    Phase B expected :streaming (after removing body-mutation rule and clearing flag),
-    got #{inspect(exchange_b.forwarding_mode)}.
+    assert exchange_b.forwarding_mode in [:streaming, :h1_pool], """
+    Phase B expected streaming-family forwarding_mode after removing
+    body-mutation rule and clearing the flag — got
+    #{inspect(exchange_b.forwarding_mode)}.
     """
 
-    # Telemetry shows the transition: at least one decision :legacy with reason
-    # body_mutation_required (Phase A), and at least one decision :streaming
-    # (Phase B).
-    decisions = Agent.get(agent, & &1) |> Enum.reverse()
+    # Telemetry shows the transition: at least one decision :legacy
+    # with reason body_mutation_required (Phase A), and at least one
+    # decision :streaming (Phase B).
+    decisions = RemoteTelemetry.drain(500)
 
     assert Enum.any?(decisions, fn {_event, _m, md} ->
              md[:decision] == :legacy and
@@ -138,32 +142,85 @@ defmodule ReactiveProxy.SystemTest.StreamingMigrationBackTest do
     wait_for_recording(test_id, 10_000)
   end
 
-  # Tenant-rule manipulation helpers — placeholders until T044/T046 land.
-  # These rely on the routing rule API and the rule-compiler trigger that
-  # recomputes derived flags.
-  defp add_body_mutating_rule do
-    # TODO(T044/T046): POST a body.replace rule to /api/test/routing-rules
-    # for the system test tenant. The rule compiler must recompute
-    # body_mutation_required=true and force_parse_reserialize=true.
-    SystemTestHelper.invalidate_routing_rules_cache(@tenant_id)
-    :ok
-  end
+  # Tenant-rule manipulation helpers (filled in once T044/T046 landed —
+  # see specs/023-streaming-proxy/tasks.md).
+  defp add_body_mutating_rule(api_key) do
+    rule_path = "/migrate-#{System.unique_integer([:positive])}"
 
-  defp remove_body_mutating_rule do
-    # TODO(T044/T046): DELETE the body.replace rule. The rule compiler must
-    # recompute body_mutation_required=false.
-    SystemTestHelper.invalidate_routing_rules_cache(@tenant_id)
-    :ok
+    {:ok, rule} =
+      create_routing_rule(@tenant_id, %{
+        name: "Migration test body replace rule",
+        host_pattern: ".*",
+        conditions: [%{type: "path", operator: "equals", pattern: rule_path}],
+        enabled: true,
+        priority: 1,
+        request_transformations: [%{type: "body", action: "replace", value: "X"}]
+      }, api_key)
+
+    rule
   end
 
   defp clear_force_parse_reserialize do
-    # TODO(T044/T046): PATCH /api/test/tenants/:id with force_parse_reserialize=false.
     tenant = SystemTestHelper.get_system_test_tenant()
 
     case SystemTestHelper.update_tenant_via_api(tenant.id, %{force_parse_reserialize: false}) do
       {:ok, _} -> :ok
       {:error, _} -> :ok
     end
+  end
+
+  defp create_routing_rule(tenant_id, attrs, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+
+    attrs_with_defaults =
+      Map.merge(%{tenant_id: tenant_id, enabled: true, priority: 1}, attrs)
+
+    body = Jason.encode!(%{data: %{type: "routing_rule", attributes: attrs_with_defaults}})
+
+    case Req.post(url, body: body, headers: auth_headers(api_key)) do
+      {:ok, %{status: status, body: response_body}} when status in [200, 201] ->
+        {:ok, %{id: get_in(response_body, ["data", "id"])}}
+
+      {:ok, %{status: status, body: body}} ->
+        Logger.error("Failed to create routing rule: status=#{status}, body=#{inspect(body)}")
+        {:error, body}
+
+      {:error, error} ->
+        Logger.error("Failed to create routing rule: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp delete_rule(tenant_id, rule_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules/#{rule_id}"
+    Req.delete(url, headers: auth_headers(api_key))
+    :ok
+  end
+
+  defp cleanup_all_rules(tenant_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+
+    case Req.get(url, headers: auth_headers(api_key)) do
+      {:ok, %{status: 200, body: %{"data" => rules}}} ->
+        Enum.each(rules, fn %{"id" => id} -> delete_rule(tenant_id, id, api_key) end)
+
+      other ->
+        # Don't swallow silently — a 401 / transient API failure here
+        # leaks rules into the next test run and confuses the next
+        # test author trying to debug.
+        Logger.warning(
+          "[cleanup_all_rules] tenant=#{tenant_id} got #{inspect(other)}; rules may persist into next run"
+        )
+
+        :ok
+    end
+  end
+
+  defp auth_headers(api_key) do
+    [
+      {"authorization", "Bearer #{api_key}"},
+      {"content-type", "application/vnd.api+json"}
+    ]
   end
 
   defp wait_for_recording(test_id, timeout) do

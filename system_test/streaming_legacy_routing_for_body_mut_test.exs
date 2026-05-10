@@ -1,5 +1,6 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/remote_telemetry.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -35,6 +36,7 @@ defmodule ReactiveProxy.SystemTest.StreamingLegacyRoutingForBodyMutTest do
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:4000/api"
@@ -52,31 +54,25 @@ defmodule ReactiveProxy.SystemTest.StreamingLegacyRoutingForBodyMutTest do
   end
 
   setup do
-    # Telemetry capture for path-selector decisions.
-    {:ok, agent} = Agent.start_link(fn -> [] end)
-
+    # Path-selector decision telemetry fires in the proxy's BEAM, NOT
+    # in this test process. Local `:telemetry.attach/4` cannot observe
+    # cross-node events; route via `RemoteTelemetry` which RPCs the
+    # proxy's `TelemetryTestRelay` and forwards events back as
+    # `{:telemetry_event, event, meas, md}` messages to the calling pid.
     handler_id = "streaming-legacy-routing-#{:erlang.unique_integer([:positive])}"
 
-    :telemetry.attach(
+    RemoteTelemetry.attach(
       handler_id,
-      [:reactive_proxy, :path_selector, :decision],
-      fn _event, measurements, metadata, _ ->
-        Agent.update(agent, fn list -> [{measurements, metadata} | list] end)
-      end,
-      nil
+      [[:reactive_proxy, :path_selector, :decision]]
     )
 
-    on_exit(fn ->
-      :telemetry.detach(handler_id)
-      Agent.stop(agent)
-    end)
+    on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
 
-    {:ok, telemetry_agent: agent}
+    {:ok, handler_id: handler_id}
   end
 
   test "tenant with body-mutating rule routes to legacy; recording shows :parse_reserialize", %{
-    api_key: api_key,
-    telemetry_agent: agent
+    api_key: api_key
   } do
     test_id = "legacy-routing-#{System.unique_integer([:positive])}"
     rule_path = "/legacy-mut-#{System.unique_integer([:positive])}"
@@ -146,11 +142,10 @@ defmodule ReactiveProxy.SystemTest.StreamingLegacyRoutingForBodyMutTest do
 
     # Telemetry: path selector emitted :legacy decision with
     # reason: :body_mutation_required.
-    Process.sleep(200)
-    decisions = Agent.get(agent, & &1)
+    decisions = RemoteTelemetry.drain(500)
 
     matching =
-      Enum.filter(decisions, fn {_meas, meta} ->
+      Enum.filter(decisions, fn {_event, _meas, meta} ->
         Map.get(meta, :decision) == :legacy and
           Map.get(meta, :reason) == :body_mutation_required
       end)
@@ -194,24 +189,18 @@ defmodule ReactiveProxy.SystemTest.StreamingLegacyRoutingForBodyMutTest do
     on_exit(fn -> delete_rule(@tenant_id, rule.id, api_key) end)
     Process.sleep(500)
 
-    # Capture streaming-exchange-complete events.
-    {:ok, agent} = Agent.start_link(fn -> [] end)
-
+    # Capture streaming-exchange-complete events on the proxy node.
     handler_id = "no-stream-attempt-#{:erlang.unique_integer([:positive])}"
 
-    :telemetry.attach_many(
+    RemoteTelemetry.attach(
       handler_id,
       [
         [:reactive_proxy, :streaming, :exchange, :complete],
         [:reactive_proxy, :streaming, :connection, :start]
-      ],
-      fn event, measurements, metadata, _ ->
-        Agent.update(agent, fn list -> [{event, measurements, metadata} | list] end)
-      end,
-      nil
+      ]
     )
 
-    on_exit(fn -> :telemetry.detach(handler_id); Agent.stop(agent) end)
+    on_exit(fn -> RemoteTelemetry.detach(handler_id) end)
 
     {upstream_port, server_task} = BF.start_capture_upstream()
 
@@ -232,9 +221,7 @@ defmodule ReactiveProxy.SystemTest.StreamingLegacyRoutingForBodyMutTest do
     :gen_tcp.close(sock)
     _ = Task.await(server_task, 10_000)
 
-    Process.sleep(200)
-
-    streaming_events = Agent.get(agent, & &1)
+    streaming_events = RemoteTelemetry.drain(500)
 
     # Filter to events for THIS request only by X-Test-Request-Id when
     # present in metadata; otherwise this is best-effort.

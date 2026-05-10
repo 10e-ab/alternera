@@ -60,8 +60,10 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
     {:ok, rule} =
       create_routing_rule(@tenant_id, %{
         name: "Add X-Tenant-Id on streaming path #{test_id}",
-        # Match the path so the rule fires.
-        host_pattern: ".*",
+        # `host_pattern` is a glob (NOT a regex) — `.*` would match
+        # only strings literally starting with a dot. Use `*` for
+        # match-anything.
+        host_pattern: "*",
         conditions: [
           %{type: "path", operator: "equals", pattern: rule_path}
         ],
@@ -130,7 +132,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
     {:ok, rule} =
       create_routing_rule(@tenant_id, %{
         name: "Mode check rule #{test_id}",
-        host_pattern: ".*",
+        host_pattern: "*",
         conditions: [
           %{type: "path", operator: "equals", pattern: rule_path}
         ],

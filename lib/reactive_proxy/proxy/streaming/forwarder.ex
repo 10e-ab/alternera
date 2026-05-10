@@ -135,9 +135,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
     end
   end
 
-  defp tenant_has_interception?(nil), do: false
+  @doc """
+  Whether the given tenant has active interception (rules / mocks /
+  spies). Public so non-streaming dispatchers (e.g. `Http2Handler` for
+  the H2 holder path) can apply the same interception → legacy fallback
+  policy that the streaming Forwarder uses.
+  """
+  @spec tenant_has_interception?(binary() | nil) :: boolean()
+  def tenant_has_interception?(nil), do: false
 
-  defp tenant_has_interception?(tenant_id) do
+  def tenant_has_interception?(tenant_id) do
     # `has_active_interception` lives in the in-memory `TenantFlags` ETS
     # cache (it's derived from rules / mocks / tests, not stored on the
     # tenant row). Cache miss → compute lazily so the very first request
@@ -181,6 +188,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           tenant_id: Map.get(ctx, :tenant_id),
           client_ip: Map.get(ctx, :client_ip),
           upstream_scheme: Map.get(ctx, :upstream_scheme, derived_scheme),
+          # `inbound_connection_id` is the ConnectionRecorder UUID for
+          # the inbound TCP connection, captured by the dispatcher so
+          # it survives the dispatcher → forwarder → recording chain.
+          # Without this the http_exchange row's
+          # `inbound_connection_id` is nil and the operator can't join
+          # exchanges to inbound TLS metadata / lifetime.
+          inbound_connection_id: Map.get(ctx, :inbound_connection_id),
           # Threaded for WebSocket-upgrade fallback: when the pool path
           # detects a WS upgrade it can't service, it hands off to the
           # legacy ByteFaithfulForward which needs auth_info + the
@@ -214,10 +228,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   end
 
   defp dispatch_h2(inbound_socket, ctx, decision, opts) do
-    if h2_via_holder?(Map.get(ctx, :tenant_id)) do
-      dispatch_h2_via_holder(inbound_socket, ctx, decision, opts)
-    else
-      dispatch_h2_legacy(inbound_socket, ctx, decision, opts)
+    tenant_id = Map.get(ctx, :tenant_id)
+
+    cond do
+      not h2_via_holder?(tenant_id) ->
+        dispatch_h2_legacy(inbound_socket, ctx, decision, opts)
+
+      # H2HolderCodec doesn't implement rule/mock/spy dispatch — those
+      # require body buffering + matcher evaluation that lives in
+      # `H2Codec.dispatch_after_inbound_headers/5`. Tenants with active
+      # interception fall back to the legacy streaming H2 codec, mirroring
+      # the H1 pool's `tenant_has_interception?` gate above.
+      tenant_has_interception?(tenant_id) ->
+        dispatch_h2_legacy(inbound_socket, ctx, decision, opts)
+
+      true ->
+        dispatch_h2_via_holder(inbound_socket, ctx, decision, opts)
     end
   end
 

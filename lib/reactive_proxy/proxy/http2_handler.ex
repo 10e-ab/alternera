@@ -581,27 +581,45 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # per-request :authority), it stays nil and the holder codec uses
     # each request's own :authority — important for H2 connections that
     # serve multiple hosts on one TCP connection.
-    if h2_via_holder?(tenant_id) do
-      run_holder_codec(
-        inbound_sock,
-        tenant_id,
-        entry_point,
-        scheme,
-        prefix_bytes,
-        client_ip,
-        upstream_authority_override
-      )
-    else
-      run_legacy_h2_codec(
-        inbound_sock,
-        transport,
-        tenant_id,
-        entry_point,
-        authority,
-        scheme,
-        prefix_bytes,
-        client_ip
-      )
+    cond do
+      not h2_via_holder?(tenant_id) ->
+        run_legacy_h2_codec(
+          inbound_sock,
+          transport,
+          tenant_id,
+          entry_point,
+          authority,
+          scheme,
+          prefix_bytes,
+          client_ip
+        )
+
+      # H2HolderCodec doesn't run rule / mock / spy dispatch (those live
+      # in `H2Codec.dispatch_after_inbound_headers/5`). Tenants with
+      # active interception fall back to the legacy streaming H2 codec,
+      # mirroring the H1 pool's `tenant_has_interception?` gate.
+      ReactiveProxy.Proxy.Streaming.Forwarder.tenant_has_interception?(tenant_id) ->
+        run_legacy_h2_codec(
+          inbound_sock,
+          transport,
+          tenant_id,
+          entry_point,
+          authority,
+          scheme,
+          prefix_bytes,
+          client_ip
+        )
+
+      true ->
+        run_holder_codec(
+          inbound_sock,
+          tenant_id,
+          entry_point,
+          scheme,
+          prefix_bytes,
+          client_ip,
+          upstream_authority_override
+        )
     end
   end
 

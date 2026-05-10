@@ -86,6 +86,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Keyword.get(proxy_config, key, Keyword.get(proxy_defaults, key, default))
   end
 
+  # Process-dict key used to hand off the inbound_connection_id from the
+  # streaming dispatch path to the parse-reserialize handler when the
+  # streaming forwarder returns `{:fallback, raw_bytes}`. Without this
+  # the parse handler's `maybe_record_plain_http_connection/3` would
+  # record a SECOND inbound row for the same TCP connection.
+  @streaming_inbound_id_key :__streaming_inbound_connection_id__
+
   # Client API
 
   def start_link(opts \\ []) do
@@ -653,17 +660,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               "[streaming] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
             )
 
+            # Record the inbound TCP connection here if it hasn't been
+            # recorded already. Auth happens at dispatch time and the
+            # parse-reserialize handler records inbound from
+            # `handle_http_request`, but the byte-faithful / streaming
+            # path bypasses that handler entirely. Without this call,
+            # http_exchange.inbound_connection_id stays nil for every
+            # streaming-path exchange (FR-033a).
+            inbound_connection_id =
+              Map.get(auth_info, :inbound_connection_id) ||
+                record_inbound_for_streaming(socket, real_client_ip, tenant_id, auth_info)
+
             byte_faithful_auth_info =
               auth_info
               |> Map.take([:method, :ip, :tenant_id, :display_name])
               |> Map.put(:proxy_user_id, user_id)
+              |> Map.put(:inbound_connection_id, inbound_connection_id)
 
             ctx = %{
               decision: {:streaming, decision},
               tenant_id: tenant_id,
               client_ip: real_client_ip,
               auth_info: byte_faithful_auth_info,
-              inbound_connection_id: Map.get(byte_faithful_auth_info, :inbound_connection_id)
+              inbound_connection_id: inbound_connection_id
             }
 
             result =
@@ -7197,12 +7216,59 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     inbound_id
   end
 
+  # Record an inbound TCP connection from the byte-faithful / streaming
+  # dispatch path. The parse-reserialize handler records inbound from
+  # `handle_http_request`, but the streaming codec path bypasses that
+  # handler entirely — so without this call the http_exchange row's
+  # `inbound_connection_id` stays nil for every streaming-path exchange
+  # (FR-033a).
+  #
+  # Also stashes the recorded id on the process dict under
+  # `@streaming_inbound_id_key` so that if the streaming forwarder
+  # later returns `{:fallback, raw_bytes}` and control passes back into
+  # `do_handle_http1_connection_parse`, the parse-reserialize handler's
+  # `maybe_record_plain_http_connection/3` can read it instead of
+  # recording a duplicate row for the same TCP connection.
+  defp record_inbound_for_streaming(socket, client_ip, tenant_id, auth_info) do
+    connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
+    {client_port, _} = get_socket_peername_port(socket)
+    auth_method = Map.get(auth_info, :method)
+
+    id =
+      ConnectionRecorder.record_inbound_open(%{
+        connection_id: connection_id,
+        connection_type: :http,
+        client_ip: client_ip,
+        client_port: client_port,
+        target_host: nil,
+        target_port: nil,
+        tenant_id: tenant_id,
+        auth_method: auth_method_to_string(auth_method)
+      })
+
+    Process.put(@streaming_inbound_id_key, id)
+    id
+  rescue
+    e ->
+      Logger.error("[streaming] failed to record inbound connection: #{inspect(e)}")
+      nil
+  end
+
   # Record a plain HTTP inbound connection (no TLS info).
   # Only records once per connection (skips if already recorded via previous call).
   # Uses auth_info to check for existing inbound_connection_id (set on first auth).
   # Returns the inbound_connection_id (newly recorded or existing).
+  #
+  # Also consumes any id stashed on the process dict by the streaming
+  # dispatch path (`record_inbound_for_streaming/4`). This handles the
+  # `{:fallback, raw_bytes}` flow where the streaming codec recorded
+  # the inbound, then handed back to the parse-reserialize handler —
+  # without this lookup, this function would create a duplicate row
+  # for the same TCP connection.
   defp maybe_record_plain_http_connection(socket, request_data, tenant_id) do
-    case get_in(request_data, [:auth_info, :inbound_connection_id]) do
+    stashed_id = Process.delete(@streaming_inbound_id_key)
+
+    case stashed_id || get_in(request_data, [:auth_info, :inbound_connection_id]) do
       nil ->
         connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
         {client_port, _} = get_socket_peername_port(socket)

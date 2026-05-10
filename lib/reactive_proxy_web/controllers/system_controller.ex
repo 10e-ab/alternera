@@ -425,7 +425,13 @@ defmodule ReactiveProxyWeb.SystemController do
       "http2_fallback_to_http1",
       "auto_mock_create_enabled",
       "auto_mock_update_enabled",
-      "auto_mock_delete_enabled"
+      "auto_mock_delete_enabled",
+      # Streaming proxy (feature 023) tenant flags. Tests need to flip
+      # these via API; allowlist them so the param-drop allowlist
+      # doesn't silently swallow them.
+      "force_parse_reserialize",
+      "body_inspection_required",
+      "body_mutation_required"
     ]
 
     # Integer/numeric fields that should be passed through as-is (already numbers from JSON)
@@ -456,7 +462,10 @@ defmodule ReactiveProxyWeb.SystemController do
       "http1_idle_timeout_ms",
       "http2_max_connections_per_host",
       "http2_busy_threshold",
-      "inbound_http2_max_concurrent_streams"
+      "inbound_http2_max_concurrent_streams",
+      # Streaming proxy tunables.
+      "body_inspect_max_bytes",
+      "streaming_h1_pool_size"
     ]
 
     # List fields that should be passed through as-is (already arrays)

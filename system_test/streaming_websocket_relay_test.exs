@@ -283,14 +283,13 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
           "Sec-WebSocket-Accept: #{accept}\r\n" <>
           "\r\n"
 
-      # Plain TCP capture upstream (no TLS) — we go through forward-mode here.
-      {port, server_task} =
-        BF.start_capture_upstream(
-          response: response_101,
-          # Sentinel: tell the upstream to keep reading until close so it
-          # captures the post-101 frame too.
-          expect_close: true
-        )
+      # Plain TCP capture upstream that completes the WS upgrade
+      # handshake mid-stream so the proxy can switch to relay mode and
+      # forward the post-101 frame. `BF.start_capture_upstream` with
+      # `expect_close: true` sends the response only AFTER close, which
+      # would mean the proxy never receives 101 → never enters relay
+      # mode → never forwards the frame.
+      {port, server_task} = start_ws_handshake_capture_upstream(response_101)
 
       {:ok, sock} = BF.connect_proxy()
 
@@ -334,6 +333,65 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
              Upstream received tail bytes:
              #{inspect(binary_part(upstream_bytes, max(byte_size(upstream_bytes) - 64, 0), min(64, byte_size(upstream_bytes))))}
              """
+    end
+  end
+
+  # Capture upstream that completes the WS handshake inline: reads the
+  # request headers until `\r\n\r\n`, immediately sends back the 101
+  # response, then keeps reading until the client closes. Returns all
+  # captured bytes (headers + post-101 frames) so the test can assert
+  # mask-byte preservation in the post-handshake stream.
+  defp start_ws_handshake_capture_upstream(response_101) do
+    {:ok, listen} =
+      :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+    {:ok, port} = :inet.port(listen)
+    parent = self()
+    ref = make_ref()
+
+    task =
+      Task.async(fn ->
+        send(parent, {ref, :listening})
+
+        case :gen_tcp.accept(listen, 10_000) do
+          {:ok, sock} ->
+            headers_end = recv_until_marker(sock, <<>>, "\r\n\r\n", 5_000)
+            :ok = :gen_tcp.send(sock, response_101)
+            tail = recv_until_close(sock, <<>>, 5_000)
+            :gen_tcp.close(sock)
+            :gen_tcp.close(listen)
+            headers_end <> tail
+
+          {:error, reason} ->
+            :gen_tcp.close(listen)
+            {:error, reason}
+        end
+      end)
+
+    receive do
+      {^ref, :listening} -> :ok
+    after
+      1_000 -> :ok
+    end
+
+    {port, task}
+  end
+
+  defp recv_until_marker(sock, acc, marker, timeout) do
+    if :binary.match(acc, marker) != :nomatch do
+      acc
+    else
+      case :gen_tcp.recv(sock, 0, timeout) do
+        {:ok, data} -> recv_until_marker(sock, acc <> data, marker, timeout)
+        {:error, _} -> acc
+      end
+    end
+  end
+
+  defp recv_until_close(sock, acc, timeout) do
+    case :gen_tcp.recv(sock, 0, timeout) do
+      {:ok, data} -> recv_until_close(sock, acc <> data, timeout)
+      {:error, _} -> acc
     end
   end
 

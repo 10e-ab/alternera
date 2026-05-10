@@ -113,7 +113,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # Http2Handler reads from global :inbound config, not per-tenant settings.
     # Http2Handler caches max_concurrent_streams in GenServer state at init,
     # so per-tenant enforcement will need per-connection config injection or live lookup.
-    :inbound_http2_max_concurrent_streams
+    :inbound_http2_max_concurrent_streams,
+    :streaming_h1_pool_size
   ]
 
   @storage_tuning_fields [
@@ -933,6 +934,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 1, max: 1_000
+    end
+
+    attribute :streaming_h1_pool_size, :integer do
+      description "Per-tenant override for the streaming H1 NimblePool worker count per (host, port, scheme). nil = global default of 4. Read at first pool acquisition for the key; existing pools keep their original size until the idle sweeper tears them down."
+      allow_nil? true
+      public? true
+      constraints min: 1, max: 32
     end
 
     # Body storage limits

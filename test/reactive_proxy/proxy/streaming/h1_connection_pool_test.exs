@@ -196,6 +196,73 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest do
     end
   end
 
+  describe "worker telemetry" do
+    setup do
+      handler_id = {:h1_worker_test, self()}
+      parent = self()
+
+      :telemetry.attach_many(
+        handler_id,
+        [
+          [:reactive_proxy, :streaming, :h1_pool, :worker, :init],
+          [:reactive_proxy, :streaming, :h1_pool, :worker, :init_failed],
+          [:reactive_proxy, :streaming, :h1_pool, :worker, :terminate]
+        ],
+        fn name, measurements, meta, _ ->
+          send(parent, {:tel, name, measurements, meta})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      :ok
+    end
+
+    test "emits :worker, :init when a worker is created (lazy mode, no connect required)" do
+      {port, _, _} = accept_only_upstream()
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-tel", "127.0.0.1", port, :http, size: 1)
+
+      # NimblePool with lazy: true defers init_worker until first checkout —
+      # so a transaction is needed to trigger it.
+      _ =
+        H1ConnectionPool.transaction(pool, fn %H1Connection{} = conn ->
+          {:ok, :ok, conn}
+        end)
+
+      assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :init], _, meta},
+                     500
+
+      assert meta.tenant_id == "tenant-tel"
+      assert meta.host == "127.0.0.1"
+      assert meta.port == port
+      assert meta.scheme == :http
+      assert is_pid(meta.pool_pid)
+    end
+
+    test "emits :worker, :terminate with :reason when a worker is dropped via transaction :close" do
+      {port, _, _} = accept_only_upstream()
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-tel-term", "127.0.0.1", port, :http, size: 1)
+
+      # Returning :close from transaction tells NimblePool to drop the
+      # worker — that calls terminate_worker(:close, payload, _) on the
+      # pool process, which emits our telemetry. This is a deterministic
+      # terminate path; killing the pool with Process.exit/2 doesn't
+      # always run the worker callback before the GenServer is gone.
+      _ = H1ConnectionPool.transaction(pool, fn _conn -> {:close, :ok} end)
+
+      assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :terminate], _,
+                      meta},
+                     500
+
+      assert meta.tenant_id == "tenant-tel-term"
+      assert meta.reason == :caller_closed
+    end
+  end
+
   describe "registry" do
     test "the pool's registry entry is auto-removed when the pool exits" do
       {port, _, _} = accept_only_upstream()

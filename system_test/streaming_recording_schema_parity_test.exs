@@ -36,39 +36,47 @@ defmodule ReactiveProxy.SystemTest.StreamingRecordingSchemaParityTest do
   end
 
   setup do
-    # TODO(T044/T046): need two tenants:
-    #   * `streaming-clean` (force_parse_reserialize: false, no body matchers)
-    #   * `legacy-forced`  (force_parse_reserialize: true)
-    # For now we toggle force_parse_reserialize on the same system test tenant
-    # across the two phases of the test. The shape of the assertions is the
-    # same: send the same request through both paths and compare.
+    on_exit(fn ->
+      tenant = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_via_api(tenant.id, %{force_parse_reserialize: false})
+    end)
+
     :ok
   end
 
   test "streaming and parse-reserialize recordings have identical schema and content" do
-    # Phase 1: send a request through the streaming path.
-    streaming_id = "streaming-parity-stream-#{System.unique_integer([:positive])}"
+    # Phase 1 — streaming path (system test tenant default).
+    # `SystemController.update_tenant` calls
+    # `SettingsCache.update_tenant_settings_sync/2` BEFORE returning 200,
+    # so the cache reflects the new value as soon as the API call returns
+    # — no sleep needed. The pin to a fresh connection per phase
+    # (`BF.connect_proxy/0` in `run_request/2`) avoids any
+    # carry-over decision from a keep-alive socket.
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _} = SystemTestHelper.update_tenant_via_api(tenant.id, %{force_parse_reserialize: false})
 
-    # TODO(T044/T046): set tenant force_parse_reserialize=false so PathSelector
-    # picks streaming. Today this defaults vary; assertion below will catch it.
+    streaming_id = "streaming-parity-stream-#{System.unique_integer([:positive])}"
     streaming_exchange = run_request(streaming_id)
 
-    # Phase 2: send the same request through parse-reserialize.
-    legacy_id = "streaming-parity-legacy-#{System.unique_integer([:positive])}"
+    # Phase 2 — force parse-and-reserialize.
+    {:ok, _} = SystemTestHelper.update_tenant_via_api(tenant.id, %{force_parse_reserialize: true})
 
-    # TODO(T044/T046): force_parse_reserialize=true for this exchange.
+    legacy_id = "streaming-parity-legacy-#{System.unique_integer([:positive])}"
     legacy_exchange = run_request(legacy_id)
 
     assert streaming_exchange != nil, "Streaming exchange not recorded (#{streaming_id})"
     assert legacy_exchange != nil, "Legacy exchange not recorded (#{legacy_id})"
 
-    # forwarding_mode is the only fielded difference.
-    assert streaming_exchange.forwarding_mode == :streaming, """
-    Expected :streaming on streaming-path exchange, got #{inspect(streaming_exchange.forwarding_mode)}
+    # Streaming-family forwarding modes: `:h1_pool` (streaming-H1 pool
+    # path FR-017a) or `:streaming` (legacy streaming codec).
+    assert streaming_exchange.forwarding_mode in [:streaming, :h1_pool], """
+    Expected streaming-family forwarding_mode (:streaming or :h1_pool) on
+    streaming-path exchange, got #{inspect(streaming_exchange.forwarding_mode)}
     """
 
     assert legacy_exchange.forwarding_mode == :parse_reserialize, """
-    Expected :parse_reserialize on legacy-path exchange, got #{inspect(legacy_exchange.forwarding_mode)}
+    Expected :parse_reserialize on legacy-path exchange (after setting
+    force_parse_reserialize: true), got #{inspect(legacy_exchange.forwarding_mode)}.
     """
 
     # Schema parity: same struct shape, same populated keys (excluding
@@ -86,11 +94,17 @@ defmodule ReactiveProxy.SystemTest.StreamingRecordingSchemaParityTest do
     assert streaming_exchange.method == legacy_exchange.method
     assert streaming_exchange.status_code == legacy_exchange.status_code
 
-    # Body content: same client-sent body shape on both paths
-    assert streaming_exchange.request_body == legacy_exchange.request_body, """
-    Request body diverges between paths.
-    Streaming: #{inspect(streaming_exchange.request_body)}
-    Legacy:    #{inspect(legacy_exchange.request_body)}
+    # Body content: same client-sent body shape on both paths. The
+    # streaming H1 pool path discards the request body for inspection
+    # (`BodyTee.init(on_overflow: :discard)`) — only the size is
+    # tracked. The legacy path stores the inline body. Compare what's
+    # available on both: `request_body_size`, which is recorded as the
+    # original byte count regardless of inspection-buffer policy.
+    assert streaming_exchange.request_body_size ==
+             legacy_exchange.request_body_size, """
+    Request body size diverges between paths.
+    Streaming: #{inspect(streaming_exchange.request_body_size)}
+    Legacy:    #{inspect(legacy_exchange.request_body_size)}
     """
   end
 

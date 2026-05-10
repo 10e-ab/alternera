@@ -599,11 +599,27 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp do_store_request_body(nil, _prepared_request, _record_id, _tenant_id, _tenant),
-    do: create_empty_storage_result()
+  defp do_store_request_body(nil, prepared_request, _record_id, _tenant_id, _tenant),
+    do: empty_storage_with_original_size(prepared_request)
 
-  defp do_store_request_body("", _prepared_request, _record_id, _tenant_id, _tenant),
-    do: create_empty_storage_result()
+  defp do_store_request_body("", prepared_request, _record_id, _tenant_id, _tenant),
+    do: empty_storage_with_original_size(prepared_request)
+
+  # Streaming paths discard request bytes for inspection (`BodyTee.init(
+  # on_overflow: :discard)`) and pass `body: <<>>` plus
+  # `original_body_size: <real-byte-count>` on prepared_request. We have
+  # no body to store, but we MUST preserve the original size on the
+  # recording — otherwise `request_body_size` reads 0 even when the
+  # client uploaded data.
+  defp empty_storage_with_original_size(prepared_request) do
+    case Map.get(prepared_request, :original_body_size) do
+      size when is_integer(size) and size > 0 ->
+        Map.put(create_empty_storage_result(), :size, size)
+
+      _ ->
+        create_empty_storage_result()
+    end
+  end
 
   # Handle new 8-element streaming tuple format
   # {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms, initial_bytes_read, buffer}

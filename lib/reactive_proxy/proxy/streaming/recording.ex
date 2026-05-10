@@ -231,7 +231,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
           protocol_negotiated: true,
           alpn_protocol: Map.get(ctx, :alpn_protocol),
           http2_stream_id: Map.get(ctx, :stream_id),
-          http2_multiplexed: Map.get(ctx, :multiplexed?, false)
+          http2_multiplexed: Map.get(ctx, :multiplexed?, false),
+          outbound_connection_id: Map.get(ctx, :outbound_connection_id)
         }
       }
       |> maybe_put_response_storage(response_body_storage)

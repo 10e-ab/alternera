@@ -28,7 +28,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   }
 
   @default_size 4
-  @default_max_overflow 4
   @default_checkout_timeout_ms 5_000
 
   @type key ::

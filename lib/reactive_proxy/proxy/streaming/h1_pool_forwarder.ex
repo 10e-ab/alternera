@@ -97,6 +97,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       tenant_id: Keyword.get(opts, :tenant_id),
       client_ip: Keyword.get(opts, :client_ip),
       upstream_scheme: Keyword.get(opts, :upstream_scheme, default_upstream),
+      # The inbound connection's `ConnectionRecorder` UUID. Threaded
+      # from the dispatcher's ctx → Forwarder.dispatch_h1_via_pool →
+      # this opts. Emitted on the http_exchange row's
+      # `inbound_connection_id` so operators can join exchanges to the
+      # inbound connection's TLS metadata, lifetime, etc.
+      inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
       # WebSocket-upgrade fallback to legacy ByteFaithfulForward needs
       # the original auth_info + streaming decision. Threaded through
       # by Forwarder.dispatch_h1_via_pool.
@@ -378,7 +384,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp do_forward(state, parsed) do
     pool_key_scheme = state.upstream_scheme
-    pool_opts = pool_acquire_opts()
+    pool_opts = pool_acquire_opts(state)
 
     started_us = System.monotonic_time(:microsecond)
     emit_request_start(state, parsed)
@@ -552,7 +558,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp transient_transport_error?(_), do: false
 
   defp finalize_exchange(state, conn, parsed, resp_headers, acc, status) do
-    emit_recording(acc, state, parsed)
+    emit_recording(acc, state, parsed, conn)
 
     case H1Connection.confirm_drain(conn) do
       :ok ->
@@ -634,7 +640,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp emit_recording(acc, state, parsed) do
+  defp emit_recording(acc, state, parsed, conn) do
     ctx = %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
@@ -648,7 +654,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Recording's H2-defaulted `protocol_version` so the UI shows
       # the correct upstream side.
       upstream_protocol: "HTTP/1.1",
-      alpn_protocol: if(state.upstream_scheme == :https, do: "http/1.1", else: nil)
+      alpn_protocol: if(state.upstream_scheme == :https, do: "http/1.1", else: nil),
+      # Connection IDs from `ConnectionRecorder`. Without these the
+      # http_exchange row can't be joined to its inbound/outbound
+      # connection lifetime metadata (FR-033a). The inbound id is
+      # threaded from the dispatcher; the outbound id is captured by
+      # `H1Connection.connect_if_needed/1` on the first use of the
+      # worker.
+      inbound_connection_id: state.inbound_connection_id,
+      outbound_connection_id: conn.outbound_record_id
     }
 
     Recording.emit(acc, ctx)
@@ -844,9 +858,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   ## ── pool acquire opts ─────────────────────────────────────────────────
 
-  # First-cut: app-config defaults via H1ConnectionPool's own defaults.
-  # Tenant-settings sourcing for size / max_overflow is a follow-up.
-  defp pool_acquire_opts, do: []
+  # Pool size is read at first acquisition for a `(tenant_id, host, port,
+  # scheme)` key. Subsequent acquires for the same key see the existing
+  # pool and ignore size opts (NimblePool's pool_size is fixed at start).
+  # Tenants who change `streaming_h1_pool_size` get the new size after the
+  # idle sweeper tears down the existing pool (default 60s idle).
+  #
+  # `streaming_h1_pool_max_overflow` is intentionally NOT supported — the
+  # cut-#2 NimblePool architecture has no overflow concept. The original
+  # poolboy-era contract called for it but switching to NimblePool was a
+  # ~17% throughput win that we did not give back for that ergonomic.
+  defp pool_acquire_opts(state) do
+    case ReactiveProxy.SettingsCache.get_settings(state.tenant_id) do
+      %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 ->
+        [size: size]
+
+      _ ->
+        []
+    end
+  end
 
   ## ── telemetry ─────────────────────────────────────────────────────────
 

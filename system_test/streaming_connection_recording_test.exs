@@ -67,8 +67,9 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
     exchange = wait_for_recording(test_id, 10_000)
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode == :streaming, """
-    Expected :streaming forwarding_mode for plain HTTP/1.1, got #{inspect(exchange.forwarding_mode)}
+    assert exchange.forwarding_mode in [:streaming, :h1_pool], """
+    Expected streaming-family forwarding_mode (:streaming or :h1_pool)
+    for plain HTTP/1.1, got #{inspect(exchange.forwarding_mode)}
     """
 
     refute is_nil(exchange.inbound_connection_id),
@@ -86,8 +87,8 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
     assert inbound_transport(inbound) in [:tcp, "tcp"],
            "Expected inbound transport :tcp, got #{inspect(inbound_transport(inbound))}"
 
-    refute is_nil(get(inbound, :source_ip)) and is_nil(get(inbound, "source_ip")),
-           "inbound_connections.source_ip must be populated"
+    refute is_nil(get(inbound, :client_ip)) and is_nil(get(inbound, "client_ip")),
+           "inbound_connections.client_ip must be populated"
 
     assert get(inbound, :tenant_id) == @tenant_id or get(inbound, "tenant_id") == @tenant_id
   end
@@ -229,7 +230,17 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
   end
 
   defp inbound_transport(record) do
-    get(record, :transport) || get(record, "transport")
+    # The InboundConnection schema field is `:connection_type`
+    # (`:http` for plaintext TCP, `:https` for TLS) — there is no
+    # `:transport` field. Map back to the `:tcp`/`:tls` vocabulary the
+    # acceptance scenario uses.
+    case get(record, :connection_type) || get(record, "connection_type") do
+      :http -> :tcp
+      :https -> :tls
+      "http" -> :tcp
+      "https" -> :tls
+      other -> other
+    end
   end
 
   defp get(record, key) when is_struct(record) do
