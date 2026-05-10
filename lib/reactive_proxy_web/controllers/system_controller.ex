@@ -287,6 +287,11 @@ defmodule ReactiveProxyWeb.SystemController do
 
     if reset_mode do
       RateLimitManager.reset_tenant_all(tenant_id)
+      # `AuthRateLimiter` is keyed on client IP, not tenant — clearing
+      # it here makes the system-test bootstrap's per-tenant reset loop
+      # also clear per-IP failed-auth blocks. Idempotent: subsequent
+      # calls in the same loop are no-ops on an empty table.
+      ReactiveProxy.Proxy.AuthRateLimiter.clear_all()
       Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
     else
       RateLimitManager.reset_tenant_counters(tenant_id)
