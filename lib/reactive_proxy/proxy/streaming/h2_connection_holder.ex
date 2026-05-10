@@ -167,7 +167,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp spawn_new_holder(tenant_id, host, port, scheme, opts) do
     started_us = System.monotonic_time(:microsecond)
 
-    case ReactiveProxy.Proxy.Streaming.H2Connector.open(host, port, scheme, opts) do
+    # Thread `tenant_id` through to the connector so its TLS opts honor
+    # the tenant's ssl_verification_mode + skip list (CertificateVerifier).
+    # Without this the connector defaults to verify_none — which would let
+    # a self-signed upstream sneak past a `verify_peer` tenant.
+    connector_opts = Keyword.put_new(opts, :tenant_id, tenant_id)
+
+    case ReactiveProxy.Proxy.Streaming.H2Connector.open(host, port, scheme, connector_opts) do
       {:ok, socket, peer_settings} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
 

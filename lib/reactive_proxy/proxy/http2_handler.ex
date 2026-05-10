@@ -690,7 +690,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     with {:ok, host, port} <- resolve_authority(authority, scheme, entry_point),
          _ =
            Logger.debug(fn -> "[ByteFaithfulH2Forward] resolved to #{inspect(host)}:#{port}" end),
-         {:ok, upstream_sock} <- open_upstream(host, port, entry_point) do
+         {:ok, upstream_sock} <- open_upstream(host, port, entry_point, tenant_id) do
       Logger.debug(fn ->
         "[ByteFaithfulH2Forward] upstream connected (entry_point=#{inspect(entry_point)})"
       end)
@@ -887,18 +887,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp open_upstream(host, port, :h2_alpn) do
+  defp open_upstream(host, port, :h2_alpn, tenant_id) do
     # ALPN-h2 inbound: the client expects HTTPS to upstream too. Negotiate
     # h2 on the upstream side; if the upstream accepts only http/1.1 we
     # signal fallback so the dispatcher returns to parse-reserialize
     # (FR-H-016a).
-    ssl_opts = [
+    base_opts = [
       :binary,
       active: false,
-      verify: :verify_none,
       alpn_advertised_protocols: ["h2"],
       versions: [:"tlsv1.2", :"tlsv1.3"]
     ]
+
+    ssl_opts = base_opts ++ tenant_tls_opts(tenant_id, to_string(host))
 
     case :ssl.connect(host, port, ssl_opts, 5_000) do
       {:ok, sock} ->
@@ -916,10 +917,31 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     end
   end
 
-  defp open_upstream(host, port, _other_entry_point) do
+  defp open_upstream(host, port, _other_entry_point, _tenant_id) do
     case :gen_tcp.connect(host, port, [:binary, active: false], 5_000) do
       {:ok, sock} -> {:ok, sock}
       {:error, reason} -> {:error, {:upstream_connect, host, port, reason}}
+    end
+  end
+
+  # Look up tenant-configured outbound TLS options (verify mode, CA
+  # bundle, hostname check, skip list). Falls back to `verify_none` only
+  # when there's no tenant context (e.g. direct callers in tests) or the
+  # verifier itself errors — never silently when settings are present.
+  defp tenant_tls_opts(nil, _host), do: [verify: :verify_none]
+
+  defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
+    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+      {:ok, opts} ->
+        opts
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Http2Handler] tenant TLS options unavailable for #{tenant_id}/#{host}: " <>
+            "#{inspect(reason)} — falling back to verify_none"
+        )
+
+        [verify: :verify_none]
     end
   end
 

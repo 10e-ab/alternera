@@ -82,24 +82,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   end
 
   defp build_tls_opts(host, opts) do
+    # `:binary` is :ssl.connect's shorthand for `mode: :binary`; mixed
+    # atom-and-keyword lists are accepted by `:ssl.connect/4` but rejected
+    # by `Keyword.merge/2`. Keep `:binary` out of the keyword merge and
+    # prepend it once we're done.
     base = [
-      :binary,
       active: false,
       packet: :raw,
       alpn_advertised_protocols: [<<"h2">>],
       server_name_indication: String.to_charlist(host),
       versions: [:"tlsv1.3", :"tlsv1.2"],
       session_tickets: :auto,
-      reuse_sessions: true,
-      # Match the legacy `Http2Handler.open_upstream/3` :h2_alpn defaults.
-      # Production should source per-tenant TLS settings (CA bundle,
-      # hostname verification mode, SNI overrides) via tenant settings;
-      # this is the development/testing default until that wiring lands.
-      verify: :verify_none
+      reuse_sessions: true
     ]
 
+    tenant_opts = tenant_tls_opts(Keyword.get(opts, :tenant_id), host)
     explicit = Keyword.get(opts, :tls_opts, [])
-    Keyword.merge(base, explicit)
+
+    merged =
+      base
+      |> Keyword.merge(tenant_opts)
+      |> Keyword.merge(explicit)
+
+    [:binary | merged]
+  end
+
+  defp tenant_tls_opts(nil, _host), do: [verify: :verify_none]
+
+  defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
+    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+      {:ok, opts} ->
+        opts
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H2Connector] tenant TLS options unavailable for #{tenant_id}/#{host}: " <>
+            "#{inspect(reason)} — falling back to verify_none"
+        )
+
+        [verify: :verify_none]
+    end
   end
 
   ## ── preface + initial SETTINGS ──────────────────────────────────────────
