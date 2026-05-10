@@ -157,7 +157,13 @@ defmodule ReactiveProxy.SystemTest.StreamingRecordingSchemaParityTest do
     extra_lines =
       Enum.map_join(extra_headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
-    body = "parity-body-#{test_id}"
+    # Fixed-length body so the two phases (streaming + legacy) compare
+    # equal byte counts regardless of `test_id` length. `System.unique_integer`
+    # is monotonically increasing, so the integer can grow a digit between
+    # the two `run_request/1` calls, which previously made the streaming
+    # and legacy bodies differ by one byte and the size-parity assertion
+    # fail intermittently.
+    body = "parity-body-fixed-payload"
 
     request =
       [
