@@ -492,6 +492,7 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHelper do
     ip = Keyword.get(opts, :from_ip, @system_test_ip)
     proxy_port = Keyword.get(opts, :proxy_port, 8888)
     timeout = Keyword.get(opts, :timeout, 5_000)
+    alpn = Keyword.get(opts, :alpn, ["http/1.1"])
 
     with {:ok, sock} <-
            :gen_tcp.connect(~c"127.0.0.1", proxy_port, [:binary, active: false, ip: ip], timeout),
@@ -506,7 +507,7 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHelper do
              {:active, false},
              {:verify, :verify_none},
              {:server_name_indication, String.to_charlist(target_host)},
-             {:alpn_advertised_protocols, ["http/1.1"]}
+             {:alpn_advertised_protocols, alpn}
            ]) do
       {:ok, ssl_sock}
     end
