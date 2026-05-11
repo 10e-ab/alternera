@@ -659,18 +659,21 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
               emit_request_error(parsed, :upstream_unavailable, reason, started_us)
               Logger.warning("ByteFaithfulForward: upstream connection error: #{inspect(reason)}")
               send_error(state.inbound, 502)
+              safe_record_failure(parsed, state, requested_at, started_us, reason, 502)
               {:error, reason}
             end
 
           {:error, reason} ->
             emit_request_error(parsed, :request_failed, reason, started_us)
             Logger.warning("ByteFaithfulForward: request error: #{inspect(reason)}")
+            safe_record_failure(parsed, state, requested_at, started_us, reason, 502)
             handle_upstream_error(parsed, state, 502, reason)
         end
 
       {:error, reason} ->
         emit_request_error(parsed, :upstream_connect_failed, reason, started_us)
         Logger.warning("ByteFaithfulForward: upstream connect failed: #{inspect(reason)}")
+        safe_record_failure(parsed, state, requested_at, started_us, reason, 502)
         handle_upstream_error(parsed, state, 502, reason)
     end
   end
@@ -1755,6 +1758,46 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
       e ->
         Logger.error(
           "ByteFaithfulForward: failed to record exchange: #{inspect(e)}\n" <>
+            Exception.format_stacktrace(__STACKTRACE__)
+        )
+    end
+  end
+
+  # Recording parity for upstream-side failures (connect failed, stream-body
+  # failed, relay-response timeout, etc.) on the streaming/byte-faithful
+  # path. Without this the proxy sends a 502 to the client but no
+  # `http_exchanges` row is written — the monitor shows nothing while the
+  # client gets an opaque "Bad Gateway". The request tees have already been
+  # discarded by the error producers (e.g. `relay_response` at the call site
+  # discards both `request_tee_after` and `response_tee`), so the body
+  # columns will be empty; URL, method, headers, status, timestamp, and
+  # tenant linkage are preserved.
+  defp safe_record_failure(parsed, state, requested_at, started_us, reason, status) do
+    try do
+      response_time_us = System.monotonic_time(:microsecond) - started_us
+
+      # Headers must be a map — `downcase_keys/1` in `do_record` expects a
+      # map, and ExchangeBuffer's Postgres insert serializes via Jason which
+      # cannot encode bare tuples.
+      response = %{
+        status: status,
+        headers: %{"content-type" => "text/plain", "content-length" => "11"},
+        body: "Bad Gateway",
+        request_body_tee: nil,
+        body_tee: nil,
+        upstream_keep_alive?: false,
+        upstream_failure_reason: reason
+      }
+
+      do_record(parsed, response, %{
+        state: state,
+        requested_at: requested_at,
+        response_time_us: response_time_us
+      })
+    rescue
+      e ->
+        Logger.error(
+          "ByteFaithfulForward: failed to record failure exchange: #{inspect(e)}\n" <>
             Exception.format_stacktrace(__STACKTRACE__)
         )
     end
