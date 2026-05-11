@@ -1245,10 +1245,30 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
           result =
             case framing do
-              :no_body -> {:ok, captured0}
-              {:length, n} -> copy_bytes(upstream, inbound, n, captured0)
-              :chunked -> copy_chunked(upstream, inbound, <<>>, captured0)
-              :until_close -> copy_until_close(upstream, inbound, captured0)
+              :no_body ->
+                {:ok, captured0}
+
+              {:length, n} ->
+                copy_bytes(upstream, inbound, n, captured0)
+
+              :chunked ->
+                # Seed copy_chunked's tail-window with the bytes that came
+                # in the same recv as the response head. For small responses
+                # the entire chunked body + terminator can arrive in `rest`,
+                # in which case we MUST recognize the `0\r\n\r\n` terminator
+                # already in hand — otherwise copy_chunked recvs forever and
+                # we wait for the upstream's idle timeout (15s+) before
+                # surfacing a spurious 502.
+                initial_tail = binary_tail(body_carryover, 5)
+
+                if initial_tail == "0\r\n\r\n" do
+                  {:ok, captured0}
+                else
+                  copy_chunked(upstream, inbound, initial_tail, captured0)
+                end
+
+              :until_close ->
+                copy_until_close(upstream, inbound, captured0)
             end
 
           case result do
