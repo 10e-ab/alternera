@@ -103,6 +103,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
              :http,
              :https,
              :http2,
+             :http2c,
              :http1_http2,
              :http2_http1,
              :https1_https2,
@@ -126,7 +127,14 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         # - HTTP/1.1 outbound protocols (:http2_http1, :https2_https1): fallback is irrelevant
         #   since outbound is already HTTP/1.1, but disable to prevent stale cache edge cases
         disable_fallback =
-          protocol in [:http2, :http1_http2, :http2_http1, :https1_https2, :https2_https1]
+          protocol in [
+            :http2,
+            :http2c,
+            :http1_http2,
+            :http2_http1,
+            :https1_https2,
+            :https2_https1
+          ]
 
         result =
           Tenant.update(
@@ -357,6 +365,10 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # HTTP/2: all protocols both directions
   defp protocol_settings(:http2), do: {@all_inbound_protocols, @all_outbound_protocols}
 
+  # HTTP/2 cleartext (h2c): only h2c on both sides — no TLS in the picture.
+  # Used to isolate HTTP/2 protocol cost from TLS handshake/state-machine cost.
+  defp protocol_settings(:http2c), do: {[:h2c], [:h2c]}
+
   # HTTP1_HTTP2: HTTP/1.1 inbound, all outbound (tests proxy's HTTP/2 upstream capability with H1 client)
   defp protocol_settings(:http1_http2), do: {[:http1, :https1], @all_outbound_protocols}
 
@@ -390,6 +402,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   defp byte_faithful_eligible?(:http), do: true
   defp byte_faithful_eligible?(:https), do: true
   defp byte_faithful_eligible?(:http2), do: true
+  defp byte_faithful_eligible?(:http2c), do: true
   defp byte_faithful_eligible?(:websocket), do: true
   defp byte_faithful_eligible?(:websocket_tls), do: true
   defp byte_faithful_eligible?(:http1_http2), do: false
@@ -655,7 +668,14 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
         # Disable HTTP/1.1 fallback for load testing (see configure_for_protocol/1 for details)
         disable_fallback =
-          protocol in [:http2, :http1_http2, :http2_http1, :https1_https2, :https2_https1]
+          protocol in [
+            :http2,
+            :http2c,
+            :http1_http2,
+            :http2_http1,
+            :https1_https2,
+            :https2_https1
+          ]
 
         result =
           Tenant.update(

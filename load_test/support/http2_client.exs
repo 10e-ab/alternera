@@ -700,22 +700,32 @@ defmodule LoadTest.Http2Client do
         [ip: local_ip]
       end
 
-    case Mint.HTTP.connect(scheme, "localhost", port,
-           mode: :active,
-           transport_opts: transport_opts,
-           timeout: 5_000
-         ) do
-      {:ok, conn} ->
-        # For plain HTTP, we get HTTP/1.1 (HTTP/2 cleartext h2c is not commonly supported)
-        # For HTTPS, we should get HTTP/2 via ALPN
-        if scheme == :https do
+    if scheme == :http do
+      # Force h2c (HTTP/2 cleartext over plain TCP) with prior knowledge.
+      # Mint.HTTP.connect/4 would default to HTTP/1.1 for plain HTTP, which
+      # would mismatch h2c mock servers. Mint.HTTP2.connect bypasses ALPN
+      # and speaks the HTTP/2 preface directly.
+      case Mint.HTTP2.connect(:http, "localhost", port,
+             mode: :active,
+             transport_opts: transport_opts,
+             timeout: 5_000
+           ) do
+        {:ok, conn} -> process_initial_settings(conn)
+        error -> error
+      end
+    else
+      case Mint.HTTP.connect(scheme, "localhost", port,
+             mode: :active,
+             transport_opts: transport_opts,
+             timeout: 5_000
+           ) do
+        {:ok, conn} ->
+          # HTTPS: HTTP/2 via ALPN.
           process_initial_settings(conn)
-        else
-          {:ok, conn}
-        end
 
-      error ->
-        error
+        error ->
+          error
+      end
     end
   end
 

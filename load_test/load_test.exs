@@ -227,6 +227,9 @@ protocol =
     "http2" ->
       :http2
 
+    "http2c" ->
+      :http2c
+
     "https1_https2" ->
       :https1_https2
 
@@ -268,7 +271,7 @@ protocol =
 
     other ->
       IO.puts(
-        "Error: Invalid protocol '#{other}'. Must be http, https, http2, http1_http2, http2_http1, https1_https2, https2_https1, websocket, websocket_tls (alias: wss), http_passthrough, or https_passthrough."
+        "Error: Invalid protocol '#{other}'. Must be http, https, http2, http2c, http1_http2, http2_http1, https1_https2, https2_https1, websocket, websocket_tls (alias: wss), http_passthrough, or https_passthrough."
       )
 
       System.halt(1)
@@ -466,6 +469,12 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
+  # HTTP/2 cleartext (h2c): same scenario shape as :http2 — same concurrency,
+  # request count, and port count. Only difference is no TLS in either
+  # direction, which isolates HTTP/2 protocol cost from TLS state-machine
+  # cost.
+  def for_protocol(:http2c), do: for_protocol(:http2)
+
   def for_protocol(:websocket) do
     # WebSocket scenarios: {name, concurrency, messages_per_conn, num_ports}
     # Each worker establishes one WebSocket connection and sends multiple messages
@@ -542,6 +551,8 @@ defmodule LoadTest.Scenarios do
       {"10MB concurrent", 10, 10, 20, 10}
     ]
   end
+
+  def for_protocol_large(:http2c), do: for_protocol_large(:http2)
 
   def for_protocol_large(:https1_https2) do
     [
@@ -919,6 +930,10 @@ defmodule LoadTest.Runner do
     if cfg.protocol == :http2 do
       IO.puts("Testing HTTP/2 client → proxy connections using Mint")
     end
+
+    if cfg.protocol == :http2c do
+      IO.puts("Testing HTTP/2 cleartext (h2c) client → proxy connections using Mint")
+    end
   end
 
   defp start_mock_servers_for(protocol) do
@@ -1225,6 +1240,7 @@ defmodule LoadTest.Runner do
   defp protocol_title(:http), do: "HTTP"
   defp protocol_title(:https), do: "HTTPS"
   defp protocol_title(:http2), do: "HTTP/2 Inbound"
+  defp protocol_title(:http2c), do: "HTTP/2 Cleartext (h2c)"
   defp protocol_title(:http1_http2), do: "HTTP/1 → HTTP/2 Outbound"
   defp protocol_title(:http2_http1), do: "HTTP/2 → HTTP/1 Outbound"
   defp protocol_title(:https1_https2), do: "HTTPS/1 → HTTP/2 Outbound"
@@ -1246,6 +1262,8 @@ defmodule LoadTest.Runner do
   defp mock_server_protocol(:http2_http1), do: :http
   # HTTPS/1.1 outbound
   defp mock_server_protocol(:https2_https1), do: :https
+  # HTTP/2 cleartext: h2c mock servers (no TLS)
+  defp mock_server_protocol(:http2c), do: :h2c
   defp mock_server_protocol(protocol), do: protocol
 
   defp start_tracker(:http) do
@@ -1289,6 +1307,11 @@ defmodule LoadTest.Runner do
     Http2Tracker.attach_telemetry()
   end
 
+  defp start_tracker(:http2c) do
+    Http2Tracker.start_link()
+    Http2Tracker.attach_telemetry()
+  end
+
   defp start_tracker(:websocket) do
     WebSocketTracker.start_link()
     WebSocketTracker.attach_telemetry()
@@ -1321,6 +1344,7 @@ defmodule LoadTest.Runner do
 
   defp reset_tracker(:https2_https1), do: Http2Tracker.reset()
   defp reset_tracker(:http2), do: Http2Tracker.reset()
+  defp reset_tracker(:http2c), do: Http2Tracker.reset()
   defp reset_tracker(:websocket), do: WebSocketTracker.reset()
   defp reset_tracker(:websocket_tls), do: WebSocketTracker.reset()
   defp reset_tracker(:http_passthrough), do: Http1Tracker.reset()
@@ -1477,6 +1501,7 @@ defmodule LoadTest.Runner do
   end
 
   defp direct_label(:http2, _title), do: "Direct HTTP/2"
+  defp direct_label(:http2c, _title), do: "Direct HTTP/2 cleartext"
   defp direct_label(:http2_http1, _title), do: "Direct HTTP/1.1"
   defp direct_label(:https2_https1, _title), do: "Direct HTTPS/1.1"
   defp direct_label(:websocket, _title), do: "Direct WebSocket"
@@ -1490,6 +1515,7 @@ defmodule LoadTest.Runner do
   defp proxy_label(:http2_http1), do: "HTTP/2 through proxy (→ HTTP/1 outbound)..."
   defp proxy_label(:https2_https1), do: "HTTP/2 through proxy (HTTPS → HTTP/1 outbound)..."
   defp proxy_label(:http2), do: "HTTP/2 through proxy to mock servers..."
+  defp proxy_label(:http2c), do: "HTTP/2 cleartext (h2c) through proxy to h2c mock servers..."
   defp proxy_label(:websocket), do: "WebSocket through proxy (CONNECT tunnel)..."
 
   defp proxy_label(:websocket_tls),
@@ -1783,6 +1809,37 @@ defmodule LoadTest.Runner do
     )
   end
 
+  # HTTP/2 cleartext (h2c). No TLS in either direction. Direct path connects
+  # to the h2c mock servers via Mint.HTTP2 over plain TCP; proxy path connects
+  # to the proxy via h2c-with-prior-knowledge (already supported in
+  # Http2Client.connect/3 — see :proxy + :http branch).
+  defp run_scenario(
+         :http2c,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         mode,
+         ports,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
+    active_ports = Enum.take(ports, num_ports)
+
+    Http2Client.run_scenario(
+      concurrency,
+      total,
+      iterations,
+      mode,
+      active_ports,
+      delay_ms,
+      http_methods,
+      payload_mode,
+      :http
+    )
+  end
+
   defp run_scenario(
          :websocket,
          concurrency,
@@ -1902,6 +1959,7 @@ defmodule LoadTest.Runner do
               :http,
               :https,
               :http2,
+              :http2c,
               :https1_https2,
               :http1_http2,
               :http2_http1,
@@ -1916,6 +1974,7 @@ defmodule LoadTest.Runner do
         :http1_http2 -> :http
         :http2_http1 -> :http
         :https2_https1 -> :https
+        :http2c -> :http
         :http_passthrough -> :http
         :https_passthrough -> :https
         other -> other
@@ -2143,6 +2202,7 @@ defmodule LoadTest.Runner do
   defp direct_results_label(:http2_http1), do: "Direct HTTP/2"
   defp direct_results_label(:https2_https1), do: "Direct HTTP/2"
   defp direct_results_label(:http2), do: "Direct HTTP/2"
+  defp direct_results_label(:http2c), do: "Direct HTTP/2 cleartext"
   defp direct_results_label(:websocket), do: "Direct WebSocket"
   defp direct_results_label(:websocket_tls), do: "Direct WebSocket (TLS)"
   defp direct_results_label(:http_passthrough), do: "Direct HTTP"
@@ -2229,6 +2289,10 @@ defmodule LoadTest.Runner do
     Http2Client.display_h2_stats(direct, proxy)
   end
 
+  defp display_protocol_specific_stats(:http2c, direct, proxy) do
+    Http2Client.display_h2_stats(direct, proxy)
+  end
+
   defp display_protocol_specific_stats(:websocket, direct, proxy) do
     WebSocketClient.display_websocket_stats(direct, proxy)
   end
@@ -2273,6 +2337,10 @@ defmodule LoadTest.Runner do
     Http2Client.display_no_proxy_h2_stats(direct)
   end
 
+  defp display_no_proxy_protocol_stats(:http2c, direct) do
+    Http2Client.display_no_proxy_h2_stats(direct)
+  end
+
   defp display_no_proxy_protocol_stats(:websocket, direct) do
     WebSocketClient.display_no_proxy_websocket_stats(direct)
   end
@@ -2314,6 +2382,10 @@ defmodule LoadTest.Runner do
   end
 
   defp display_summary(:http2, base_port, num_ports) do
+    Http2Client.display_summary(base_port, num_ports)
+  end
+
+  defp display_summary(:http2c, base_port, num_ports) do
     Http2Client.display_summary(base_port, num_ports)
   end
 

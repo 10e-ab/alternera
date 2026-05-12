@@ -37,7 +37,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   @health_timeout_ms 60_000
   @pubsub_topic "observatory:runs"
 
-  @default_protocols ~w(http https http2 http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
+  @default_protocols ~w(http https http2 http2c http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
   @default_payloads ["small"]
   @valid_payloads ~w(small medium large)
   @default_scenarios "1,2,3,4"

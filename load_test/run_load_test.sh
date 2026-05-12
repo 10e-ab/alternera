@@ -105,7 +105,8 @@ show_usage() {
     echo "Protocols:"
     echo "  http      - Test HTTP/1.1 plain text"
     echo "  https     - Test HTTPS with SSL termination"
-    echo "  http2     - Test HTTP/2 with multiplexing (both directions)"
+    echo "  http2     - Test HTTP/2 with multiplexing (both directions, TLS)"
+    echo "  http2c    - Test HTTP/2 cleartext (h2c, no TLS) — isolates HTTP/2 cost from TLS"
     echo "  http1_http2       - Test HTTP/1 inbound → HTTP/2 outbound"
     echo "  http2_http1       - Test HTTP/2 inbound → HTTP/1 outbound"
     echo "  https1_https2     - Test HTTPS/1 inbound → HTTP/2 outbound"
@@ -160,7 +161,7 @@ show_usage() {
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
-        http|https|http2|http1_http2|http2_http1|https1_https2|https2_https1|websocket|ws|websocket_tls|wss|http_passthrough|https_passthrough)
+        http|https|http2|http2c|http1_http2|http2_http1|https1_https2|https2_https1|websocket|ws|websocket_tls|wss|http_passthrough|https_passthrough)
             PROTOCOL="$1"
             # Normalize aliases
             if [[ "$PROTOCOL" == "ws" ]]; then
@@ -286,6 +287,9 @@ case "$PROTOCOL" in
         ;;
     http2)
         DISPLAY_NAME="HTTP/2"
+        ;;
+    http2c)
+        DISPLAY_NAME="HTTP/2 Cleartext (h2c)"
         ;;
     https1_https2)
         DISPLAY_NAME="HTTPS/1 → HTTP/2 Outbound"
