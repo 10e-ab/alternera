@@ -159,8 +159,13 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
             Node.set_cookie(cookie)
             Logger.info("[SystemTest] Started distributed node as #{Node.self()}")
 
-            # Connect to the proxy node
-            proxy_node = :"reactive_proxy@127.0.0.1"
+            # Connect to the proxy node — env-overridable so the
+            # 024 worktree (rp024@127.0.0.1) is reachable.
+            proxy_node =
+              case System.get_env("PROXY_NODE") do
+                nil -> :"reactive_proxy@127.0.0.1"
+                val -> String.to_atom(val)
+              end
 
             case Node.connect(proxy_node) do
               true ->

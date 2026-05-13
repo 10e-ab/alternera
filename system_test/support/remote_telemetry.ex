@@ -11,8 +11,16 @@ defmodule ReactiveProxy.SystemTest.RemoteTelemetry do
 
   alias ReactiveProxy.SystemTest.Bootstrap
 
-  @proxy_node :"reactive_proxy@127.0.0.1"
   @relay ReactiveProxy.Proxy.Streaming.TelemetryTestRelay
+
+  # Proxy OTP node — env-overridable so the 024 worktree (rp024@127.0.0.1)
+  # can be targeted alongside the main checkout (reactive_proxy@127.0.0.1).
+  defp proxy_node do
+    case System.get_env("PROXY_NODE") do
+      nil -> :"reactive_proxy@127.0.0.1"
+      val -> String.to_atom(val)
+    end
+  end
 
   @doc """
   Attach a relay handler on the proxy node for the given event names.
@@ -24,12 +32,12 @@ defmodule ReactiveProxy.SystemTest.RemoteTelemetry do
     ensure_distributed!()
     target = self()
     events = List.wrap(events)
-    :rpc.call(@proxy_node, @relay, :attach, [handler_id, events, target])
+    :rpc.call(proxy_node(), @relay, :attach, [handler_id, events, target])
   end
 
   @doc "Detach the relay handler on the proxy node."
   def detach(handler_id) do
-    case :rpc.call(@proxy_node, @relay, :detach, [handler_id]) do
+    case :rpc.call(proxy_node(), @relay, :detach, [handler_id]) do
       :ok -> :ok
       # Detach on a missing id is benign in test teardown.
       {:error, :not_found} -> :ok
@@ -59,13 +67,13 @@ defmodule ReactiveProxy.SystemTest.RemoteTelemetry do
   defp ensure_distributed! do
     Bootstrap.start_distributed()
 
-    case Node.ping(@proxy_node) do
+    case Node.ping(proxy_node()) do
       :pong ->
         :ok
 
       :pang ->
         raise """
-        Cannot reach proxy node #{inspect(@proxy_node)}. Start the proxy with:
+        Cannot reach proxy node #{inspect(proxy_node())}. Start the proxy with:
 
             iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
         """
