@@ -479,7 +479,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
   end
 
   describe "passthrough with routing rules" do
-    @phoenix_base_url "http://localhost:4000/api"
+    @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
     setup %{tenant: tenant} do
       api_key = SystemTestHelper.get_system_test_api_key()
@@ -696,7 +696,7 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
 
   defp cleanup_all_rules(tenant_id, api_key) do
     # Use API to delete rules (ensures cache invalidation)
-    url = "http://localhost:4000/api/tenants/#{tenant_id}/routing-rules"
+    url = "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api/tenants/#{tenant_id}/routing-rules"
     headers = [{"authorization", "Bearer #{api_key}"}]
 
     case Req.get(url, headers: headers) do

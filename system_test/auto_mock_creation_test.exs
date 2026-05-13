@@ -34,7 +34,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Testing.Test
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -898,7 +898,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationTest do
 
   defp update_tenant_auto_mock_settings(tenant_id, settings) do
     api_key = SystemTestHelper.get_system_test_api_key()
-    url = "http://localhost:4000/api/system/tenants/#{tenant_id}"
+    url = "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api/system/tenants/#{tenant_id}"
 
     body = Map.new(settings, fn {k, v} -> {to_string(k), v} end)
 

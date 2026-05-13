@@ -39,7 +39,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   # view but aborts when buffer hits the cap.
   @over_cap_size 5 * 1_048_576
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()

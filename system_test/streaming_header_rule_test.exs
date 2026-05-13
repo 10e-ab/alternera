@@ -37,7 +37,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
   alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
 
   setup_all do

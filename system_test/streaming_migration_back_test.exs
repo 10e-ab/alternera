@@ -34,7 +34,7 @@ defmodule ReactiveProxy.SystemTest.StreamingMigrationBackTest do
   require Logger
 
   @tenant_id BF.system_test_tenant_id()
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
   setup_all do
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()

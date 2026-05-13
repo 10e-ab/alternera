@@ -32,7 +32,7 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @tenant_id BF.system_test_tenant_id()
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @cap_bytes 1_048_576
 
   setup_all do

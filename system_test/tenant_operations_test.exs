@@ -26,7 +26,7 @@ defmodule ReactiveProxy.SystemTest.TenantOperationsTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}"
 
   setup_all do
     # Start the resource tracker

@@ -38,7 +38,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
   # Default inspection cap is 1 MiB; pick a body comfortably above it.
   @over_cap_size 1_500_000
