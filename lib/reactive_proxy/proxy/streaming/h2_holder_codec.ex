@@ -417,7 +417,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         v -> v |> String.downcase() |> String.to_atom()
       end
 
-    inspection_buffer = InspectionBuffer.allocate(cap, encoding)
+    inspection_buffer = InspectionBuffer.allocate(cap, encoding, tenant_id: state.tenant_id)
 
     entry = %{
       handle: nil,
@@ -924,34 +924,73 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # Mid-stream over-cap dispatch: stop deferring, open upstream now with
-  # the deferred headers + buffered data, and continue forwarding any
-  # subsequent inbound DATA via the normal handle path.
+  # Mid-stream over-cap dispatch (analog of H2Codec's
+  # `dispatch_phase_b_over_cap/2`). The decoded request body has
+  # exceeded the inspection cap — body matchers can't fire — but URL/
+  # header-only mocks still get a chance via TestExecutor with an empty
+  # body. On match, serve the mock now (mid-stream), finalize the
+  # InspectionBuffer for `:skipped` telemetry, and emit
+  # `:phase_b :over_cap_dispatched` with outcome `:mock`. On no match,
+  # fall through to opening upstream + flushing buffered DATA, finalize
+  # the buffer for `:skipped`, and emit `:over_cap_dispatched` with
+  # outcome `:flush`.
   defp flush_deferred_overcap(state, sid) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
         headers = entry.deferred_headers
-        buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
-        state = %{state | streams: Map.delete(state.streams, sid)}
-        state = %{state | streams_total: state.streams_total - 1}
-        state = open_upstream_stream(state, sid, headers, false)
 
-        case Map.fetch(state.streams, sid) do
-          {:ok, %{handle: handle}} when not is_nil(handle) ->
-            if byte_size(buffered) > 0,
-              do: _ = H2ConnectionHolder.send_data(handle, buffered, false)
+        case run_test_executor(state, headers, <<>>) do
+          {:mock, mock_response} ->
+            test_response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+            payload = response_to_mock_payload(test_response)
 
-            update_stream_rec(state, sid, fn rec ->
-              Recording.capture_request_data(rec, buffered)
-            end)
+            emit_phase_b_over_cap_dispatched(state, sid, :mock)
+            # Finalize the InspectionBuffer once for `:skipped` telemetry,
+            # then drop the deferred entry — serve_mock_stream re-creates
+            # the stream record for the synthetic exchange.
+            _ = InspectionBuffer.complete(entry.inspection_buffer)
+            state = %{state | streams: Map.delete(state.streams, sid)}
+            state = %{state | streams_total: state.streams_total - 1}
+            serve_mock_stream(state, sid, headers, payload, true)
 
-          _ ->
-            state
+          :no_mock ->
+            emit_phase_b_over_cap_dispatched(state, sid, :flush)
+            _ = InspectionBuffer.complete(entry.inspection_buffer)
+
+            buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
+            state = %{state | streams: Map.delete(state.streams, sid)}
+            state = %{state | streams_total: state.streams_total - 1}
+            state = open_upstream_stream(state, sid, headers, false)
+
+            case Map.fetch(state.streams, sid) do
+              {:ok, %{handle: handle}} when not is_nil(handle) ->
+                if byte_size(buffered) > 0,
+                  do: _ = H2ConnectionHolder.send_data(handle, buffered, false)
+
+                update_stream_rec(state, sid, fn rec ->
+                  Recording.capture_request_data(rec, buffered)
+                end)
+
+              _ ->
+                state
+            end
         end
 
       _ ->
         state
     end
+  end
+
+  defp emit_phase_b_over_cap_dispatched(state, sid, outcome) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched],
+      %{system_time: System.system_time()},
+      %{
+        tenant_id: state.tenant_id,
+        inbound_stream_id: sid,
+        outcome: outcome
+      }
+    )
   end
 
   defp handle_inbound_frame({:rst_stream, sid, code}, state) do
