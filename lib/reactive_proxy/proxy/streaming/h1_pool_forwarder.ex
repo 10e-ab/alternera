@@ -124,6 +124,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           parsed.ws_upgrade? ->
             handoff_to_legacy_for_ws(state, parsed)
 
+          ReactiveProxy.Proxy.Streaming.H2cUpgrade.detect_upgrade?(parsed.headers) ->
+            # Feature 024 Phase D (T058): h2c upgrade dispatch. The
+            # upgrade module owns the socket from here — sends 101,
+            # reads preface, injects stream 1, hands off to
+            # H2HolderCodec which runs the connection to its natural
+            # close.
+            handoff_to_h2c_upgrade(state, parsed)
+
           auto_mock_request?(parsed.headers) ->
             # Mirror `ByteFaithfulForward.handle_request/2` — the auto-
             # mock CREATE / UPDATE / DELETE flow needs a hook in the
@@ -399,6 +407,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp default_port_for_uri(_), do: 80
 
   ## ── forward one request/response ──────────────────────────────────────
+
+  ## ── T058: h2c upgrade dispatch ────────────────────────────────────────
+  #
+  # `H2cUpgrade.execute_upgrade/5` sends 101, reads the preface, injects
+  # the originating request as stream 1, and hands the socket to
+  # `H2HolderCodec.handle_connection` — that codec then runs the
+  # connection until close. We return `:hijacked` so the outer
+  # `handle_connection` doesn't double-close the socket.
+
+  defp handoff_to_h2c_upgrade(state, parsed) do
+    pending_body =
+      case parsed.body_mode do
+        :none -> <<>>
+        # Any pre-upgrade body bytes already in our recv_buffer get
+        # replayed as stream 1 DATA. Chunked-source pre-upgrade bodies
+        # are unusual; if encountered they'd need decoding before
+        # framing — left as a follow-up like the H1->H2 bridge chunked
+        # source.
+        _ -> state.recv_buffer
+      end
+
+    parsed_for_upgrade = %{
+      method: parsed.method,
+      path: parsed.target,
+      headers: parsed.headers
+    }
+
+    _ =
+      ReactiveProxy.Proxy.Streaming.H2cUpgrade.execute_upgrade(
+        state.inbound_socket,
+        parsed_for_upgrade,
+        pending_body,
+        state.tenant_id,
+        upstream_scheme: state.upstream_scheme,
+        client_ip: state.client_ip,
+        inbound_connection_id: state.inbound_connection_id
+      )
+
+    # Either branch: socket ownership has transferred to the holder
+    # codec (success) or was closed (failure). Either way the H1
+    # forwarder is done with this inbound connection.
+    :hijacked
+  end
 
   defp forward(state, parsed) do
     if parsed.host == "" do

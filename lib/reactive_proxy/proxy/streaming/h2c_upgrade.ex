@@ -1,0 +1,246 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
+  @moduledoc """
+  RFC 7540 §3.2 HTTP/2 cleartext upgrade — streaming-native.
+
+  Accepts an inbound HTTP/1.1 request with `Upgrade: h2c` headers,
+  responds `101 Switching Protocols`, reads the client preface, builds
+  the originating request as stream 1 of the new HTTP/2 connection,
+  and hands the socket off to `H2HolderCodec`.
+
+  This is the streaming-path counterpart to the legacy
+  `http_proxy_server.ex:perform_h2c_upgrade/2` which hands off to the
+  legacy `Http2Handler`. The streaming variant hands off to
+  `H2HolderCodec` so the upgraded connection benefits from the bridge
+  translator dispatch and the holder substrate.
+
+  Contract: `specs/024-streaming-bridging/contracts/h2c-upgrade.md`.
+  """
+
+  require Logger
+  import Bitwise
+
+  alias ReactiveProxy.Proxy.Streaming.{H2HolderCodec, H2HpackCodecPair}
+  alias ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator
+
+  @http2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+  ## ── detection ─────────────────────────────────────────────────────────
+
+  @doc """
+  Return true iff the request headers carry the full RFC 7540 §3.2
+  upgrade triplet: `Connection: Upgrade`, `Upgrade: h2c`, and a
+  `HTTP2-Settings` header with a base64url-encoded payload.
+
+  Missing `HTTP2-Settings` means the request is NOT a valid h2c upgrade
+  — the caller should refuse with 400 per the contract; this function
+  returns false to signal "not an upgrade I can handle."
+  """
+  @spec detect_upgrade?([{String.t(), String.t()}]) :: boolean()
+  def detect_upgrade?(headers) when is_list(headers) do
+    has_h2c_upgrade?(headers) and has_http2_settings?(headers)
+  end
+
+  defp has_h2c_upgrade?(headers) do
+    upgrade_value = header_value(headers, "upgrade")
+    connection_value = header_value(headers, "connection")
+
+    not is_nil(upgrade_value) and
+      String.downcase(upgrade_value) == "h2c" and
+      not is_nil(connection_value) and
+      String.contains?(String.downcase(connection_value), "upgrade")
+  end
+
+  defp has_http2_settings?(headers) do
+    not is_nil(header_value(headers, "http2-settings"))
+  end
+
+  defp header_value(headers, name) do
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == name, do: v
+    end)
+  end
+
+  ## ── decode HTTP2-Settings ─────────────────────────────────────────────
+
+  @doc """
+  Decode the `HTTP2-Settings` header value into a list of `{id, value}`
+  settings entries. base64url-decoded payload is a sequence of 6-byte
+  SETTINGS entries (2-byte id + 4-byte value) per RFC 7540 §6.5.
+
+  Returns `{:ok, settings}` or `{:error, reason}`.
+  """
+  @spec decode_http2_settings(String.t()) :: {:ok, list()} | {:error, atom()}
+  def decode_http2_settings(header_value) when is_binary(header_value) do
+    case Base.url_decode64(header_value, padding: false) do
+      {:ok, payload} -> parse_settings_payload(payload, [])
+      :error -> {:error, :base64_decode_failed}
+    end
+  end
+
+  defp parse_settings_payload(<<>>, acc), do: {:ok, Enum.reverse(acc)}
+
+  defp parse_settings_payload(<<id::16, value::32, rest::binary>>, acc) do
+    parse_settings_payload(rest, [{id, value} | acc])
+  end
+
+  defp parse_settings_payload(_partial, _acc), do: {:error, :malformed_settings_payload}
+
+  ## ── execute upgrade ───────────────────────────────────────────────────
+
+  @doc """
+  Execute the h2c upgrade. The caller has already parsed the H1 request
+  and confirmed `detect_upgrade?/1`.
+
+  Required `parsed_request` keys:
+    * `:method`, `:path`, `:headers` — from the H1 request
+    * `:host`, `:port` — resolved authority
+    * `:scheme` — listener scheme (`"http"` or `"https"`)
+
+  Required opts:
+    * `:tenant_id`
+    * `:upstream_scheme` — `:http` or `:https`
+    * Optional `:client_ip`, `:inbound_connection_id`, `:bridge_opts`
+  """
+  @spec execute_upgrade(
+          inbound_socket :: term(),
+          parsed_request :: map(),
+          pending_body_bytes :: binary(),
+          tenant_id :: String.t(),
+          opts :: keyword()
+        ) :: {:ok, term()} | {:error, term()}
+  def execute_upgrade(inbound_socket, parsed_request, pending_body_bytes, tenant_id, opts) do
+    started_us = System.monotonic_time(:microsecond)
+
+    with :ok <- send_101(inbound_socket),
+         :ok <- read_client_preface(inbound_socket),
+         {:ok, stream1_bytes} <- build_stream1_frames(parsed_request, pending_body_bytes) do
+      duration_us = System.monotonic_time(:microsecond) - started_us
+
+      :telemetry.execute(
+        [:reactive_proxy, :streaming, :h2c_upgrade, :completed],
+        %{system_time: System.system_time(), duration_us: duration_us},
+        %{
+          tenant_id: tenant_id,
+          inbound_connection_id: Keyword.get(opts, :inbound_connection_id)
+        }
+      )
+
+      # Hand off to H2HolderCodec — the stream 1 HEADERS (+ DATA) is
+      # injected as `prefix_bytes` so the codec parses it as a normal
+      # inbound H2 stream.
+      holder_opts =
+        [
+          tenant_id: tenant_id,
+          client_ip: Keyword.get(opts, :client_ip),
+          upstream_scheme: Keyword.get(opts, :upstream_scheme, :http),
+          entry_point: :h2c,
+          inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
+          prefix_bytes: stream1_bytes,
+          bridge_opts: Keyword.get(opts, :bridge_opts, [])
+        ]
+        |> Enum.reject(fn {_, v} -> is_nil(v) end)
+
+      H2HolderCodec.handle_connection(inbound_socket, holder_opts)
+    else
+      {:error, reason} = err ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2c_upgrade, :failed],
+          %{system_time: System.system_time()},
+          %{tenant_id: tenant_id, reason: reason}
+        )
+
+        Logger.warning("[H2cUpgrade] upgrade failed: #{inspect(reason)}")
+        err
+    end
+  end
+
+  ## ── steps ─────────────────────────────────────────────────────────────
+
+  @doc false
+  def send_101(socket) do
+    response =
+      "HTTP/1.1 101 Switching Protocols\r\n" <>
+        "Connection: Upgrade\r\n" <>
+        "Upgrade: h2c\r\n" <>
+        "\r\n"
+
+    case do_send(socket, response) do
+      :ok -> :ok
+      err -> {:error, {:send_101_failed, err}}
+    end
+  end
+
+  defp read_client_preface(socket) do
+    case do_recv(socket, 24, 5_000) do
+      {:ok, @http2_preface} ->
+        :ok
+
+      {:ok, other} ->
+        Logger.warning("[H2cUpgrade] preface mismatch: #{inspect(other)}")
+        {:error, :preface_mismatch}
+
+      {:error, reason} ->
+        {:error, {:preface_recv_failed, reason}}
+    end
+  end
+
+  @doc """
+  Build the H2 frame bytes for stream 1 (HEADERS [+ DATA]) from the
+  parsed H1 request and any body bytes already received before the
+  upgrade fired. Public for testability.
+  """
+  @spec build_stream1_frames(map(), binary()) :: {:ok, binary()} | {:error, term()}
+  def build_stream1_frames(parsed_request, pending_body_bytes) do
+    request_line = {parsed_request.method, parsed_request.path, "HTTP/1.1"}
+
+    # Strip upgrade-specific headers before translation (per contract).
+    filtered_headers =
+      Enum.reject(parsed_request.headers, fn {k, _} ->
+        String.downcase(k) in ["upgrade", "http2-settings", "connection"]
+      end)
+
+    decoded_h2 = HeaderTranslator.h1_to_h2(request_line, filtered_headers, :http)
+
+    hpack = H2HpackCodecPair.new(4096, 4096)
+
+    case H2HpackCodecPair.encode(hpack, decoded_h2) do
+      {:ok, header_block, _new_hpack} ->
+        has_body? = byte_size(pending_body_bytes) > 0
+        end_stream? = not has_body?
+        headers_flags = 0x4 ||| if(end_stream?, do: 0x1, else: 0)
+        headers_frame = encode_frame(0x1, headers_flags, 1, header_block)
+
+        bytes =
+          if has_body? do
+            data_frame = encode_frame(0x0, 0x1, 1, pending_body_bytes)
+            headers_frame <> data_frame
+          else
+            headers_frame
+          end
+
+        {:ok, bytes}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  ## ── frame encoding ────────────────────────────────────────────────────
+
+  defp encode_frame(type, flags, stream_id, payload) when is_binary(payload) do
+    length = byte_size(payload)
+    <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  ## ── socket helpers ────────────────────────────────────────────────────
+
+  defp do_send(socket, data) when is_tuple(socket) and elem(socket, 0) == :sslsocket,
+    do: :ssl.send(socket, data)
+
+  defp do_send(socket, data), do: :gen_tcp.send(socket, data)
+
+  defp do_recv(socket, len, timeout) when is_tuple(socket) and elem(socket, 0) == :sslsocket,
+    do: :ssl.recv(socket, len, timeout)
+
+  defp do_recv(socket, len, timeout), do: :gen_tcp.recv(socket, len, timeout)
+end
