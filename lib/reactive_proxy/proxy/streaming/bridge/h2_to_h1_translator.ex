@@ -1,0 +1,356 @@
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
+  @moduledoc """
+  Translate one bridged exchange from an inbound HTTP/2 stream to an
+  outbound HTTP/1.1 request and back. Preserves parsed-view fidelity,
+  body bytes verbatim, trailers, and (subject to follow-up) end-to-end
+  backpressure.
+
+  ## Process model
+
+  Each translator runs in its own process. The process checks out an
+  `H1Connection` worker via `H1ConnectionPool.transaction/3` and holds
+  the checkout open until the exchange completes. The owner (the
+  H2HolderCodec) drives the translator by sending messages:
+
+    * `{:feed_body, bytes, end_stream?}` — forward an inbound H2 DATA
+      chunk to the outbound H1 request body. When `end_stream?` is
+      true, the request body finishes (with or without trailers per
+      Step 2).
+    * `{:feed_trailers, h2_trailers}` — forward H2 trailing HEADERS as
+      H1 chunked trailers (only when `length_signaling == :chunked`).
+    * `:abort` — caller-side abort (e.g. inbound RST_STREAM).
+
+  The translator answers the owner with response events:
+
+    * `{:translator, ref, {:response_headers, decoded_h2_headers, end_stream?}}`
+    * `{:translator, ref, {:response_data, bytes, end_stream?}}`
+    * `{:translator, ref, {:response_trailers, decoded_h2_trailers}}`
+    * `{:translator, ref, {:exchange_done, status, summary}}`
+    * `{:translator, ref, {:exchange_failed, reason}}`
+
+  The `ref` correlates response events back to the inbound stream the
+  owner is multiplexing.
+
+  See `specs/024-streaming-bridging/contracts/h2-to-h1-translator.md`.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
+
+  ## ── public API ─────────────────────────────────────────────────────────
+
+  @typedoc "Handle returned by `start/4` — identifies the translator process."
+  @type handle :: %{pid: pid(), ref: reference()}
+
+  @doc """
+  Start a translator for one H2→H1 bridged exchange.
+
+  Arguments:
+
+    * `owner_pid` — the H2HolderCodec process. Receives response events
+      tagged with the returned `ref`.
+    * `decoded_request_headers` — the inbound H2 decoded header list
+      (pseudo-headers + regular headers).
+    * `target` — `{host, port, scheme}` for the outbound H1 connection.
+    * `opts` — keyword:
+        * `:tenant_id`
+        * `:request_end_stream?` (default false) — whether the inbound
+          HEADERS frame carried END_STREAM (i.e. zero-body request)
+        * `:recv_timeout_ms` (default 30_000) — H1 response head/body
+          timeout
+  """
+  @spec start(
+          pid(),
+          [{String.t(), String.t()}],
+          {binary(), pos_integer(), :http | :https},
+          keyword()
+        ) :: {:ok, handle()} | {:error, term()}
+  def start(owner_pid, decoded_request_headers, {host, port, scheme}, opts) do
+    ref = make_ref()
+
+    case H1ConnectionPool.acquire(Keyword.get(opts, :tenant_id), host, port, scheme) do
+      {:ok, pool_pid} ->
+        parent = self()
+
+        pid =
+          spawn_link(fn ->
+            send(parent, {ref, :ready})
+            run(owner_pid, ref, pool_pid, decoded_request_headers, scheme, opts)
+          end)
+
+        receive do
+          {^ref, :ready} -> {:ok, %{pid: pid, ref: ref}}
+        after
+          1_000 ->
+            Process.exit(pid, :kill)
+            {:error, :translator_start_timeout}
+        end
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  @doc "Forward an inbound H2 DATA chunk to the outbound H1 body."
+  @spec feed_body(handle(), binary(), boolean()) :: :ok
+  def feed_body(%{pid: pid}, bytes, end_stream?) do
+    send(pid, {:feed_body, bytes, end_stream?})
+    :ok
+  end
+
+  @doc "Forward H2 trailing HEADERS as H1 chunked trailers."
+  @spec feed_trailers(handle(), [{String.t(), String.t()}]) :: :ok
+  def feed_trailers(%{pid: pid}, h2_trailers) do
+    send(pid, {:feed_trailers, h2_trailers})
+    :ok
+  end
+
+  @doc "Abort the exchange (e.g. inbound RST_STREAM)."
+  @spec abort(handle()) :: :ok
+  def abort(%{pid: pid}) do
+    send(pid, :abort)
+    :ok
+  end
+
+  ## ── translator loop ────────────────────────────────────────────────────
+
+  defp run(owner_pid, ref, pool_pid, decoded_request_headers, scheme, opts) do
+    end_stream? = Keyword.get(opts, :request_end_stream?, false)
+    recv_timeout = Keyword.get(opts, :recv_timeout_ms, 30_000)
+
+    result =
+      H1ConnectionPool.transaction(pool_pid, fn conn ->
+        exchange(owner_pid, ref, conn, decoded_request_headers, scheme, end_stream?, recv_timeout)
+      end)
+
+    case result do
+      {:ok, summary} ->
+        send(owner_pid, {:translator, ref, {:exchange_done, summary.status, summary}})
+
+      {:error, reason} ->
+        send(owner_pid, {:translator, ref, {:exchange_failed, reason}})
+    end
+  end
+
+  # The exchange function runs inside the H1ConnectionPool transaction with
+  # an H1Connection struct. Returns one of the fun_result shapes:
+  #   {:ok, summary, updated_conn} → worker returns to pool
+  #   {:close, summary}            → worker dropped from pool (drain failed
+  #                                   or close-delimited response)
+  #   {:error, reason}             → worker dropped, error surfaced
+  defp exchange(owner_pid, ref, conn, decoded_request_headers, scheme, end_stream?, recv_timeout) do
+    {{method, path, _ver}, h1_headers} = HeaderTranslator.h2_to_h1(decoded_request_headers)
+    {framing, h1_headers} = decide_request_framing(h1_headers, end_stream?)
+    request_line = "#{method} #{path} HTTP/1.1\r\n"
+    raw_headers = serialize_headers([{"connection", "keep-alive"} | h1_headers]) <> "\r\n"
+
+    with {:ok, conn} <- step_send_head(conn, request_line, raw_headers),
+         {:ok, conn} <- step_send_request_body(owner_pid, ref, conn, end_stream?, framing),
+         {:ok, status, h1_response_headers, conn} <- step_recv_response_head(conn, recv_timeout),
+         :ok <- send_response_headers(owner_pid, ref, status, h1_response_headers, conn),
+         {:ok, total_resp_bytes, conn} <-
+           step_recv_response_body(owner_pid, ref, conn, recv_timeout),
+         {:ok, summary, conn_result} <-
+           step_finalize(owner_pid, ref, conn, status, total_resp_bytes) do
+      {conn_result, summary, conn}
+    else
+      {:error, reason, _conn} ->
+        send(owner_pid, {:translator, ref, {:exchange_failed, reason}})
+        {:error, reason}
+
+      {:error, reason} ->
+        send(owner_pid, {:translator, ref, {:exchange_failed, reason}})
+        {:error, reason}
+
+      :aborted ->
+        {:close, %{status: 0, aborted?: true}}
+    end
+    |> normalize_exchange_result()
+  end
+
+  defp normalize_exchange_result({:close, summary, _conn}), do: {:close, summary}
+  defp normalize_exchange_result({:ok, summary, conn}), do: {:ok, summary, conn}
+  defp normalize_exchange_result(other), do: other
+
+  defp step_send_head(conn, request_line, raw_headers) do
+    case H1Connection.send_request_head(conn, request_line, raw_headers) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, reason, conn} -> {:error, reason, conn}
+    end
+  end
+
+  # Drain inbound H2 DATA frames forwarded by the codec via `:feed_body`
+  # messages. Each chunk is sent to the H1 worker via `send_body_chunk/2`
+  # (or eof when end_stream? is set). Returns when the request body is
+  # done (or aborted).
+  defp step_send_request_body(_owner_pid, _ref, conn, true, _framing) do
+    # Inbound HEADERS already carried END_STREAM → zero-body request.
+    case H1Connection.send_body_eof(conn, nil) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, reason, conn} -> {:error, reason, conn}
+    end
+  end
+
+  defp step_send_request_body(owner_pid, ref, conn, false, framing) do
+    loop_request_body(owner_pid, ref, conn, framing)
+  end
+
+  defp loop_request_body(owner_pid, ref, conn, framing) do
+    receive do
+      {:feed_body, <<>>, true} ->
+        finish_request_body(conn, framing, nil)
+
+      {:feed_body, bytes, end_stream?} ->
+        chunk = encode_request_chunk(bytes, framing)
+
+        case H1Connection.send_body_chunk(conn, chunk) do
+          {:ok, conn} ->
+            if end_stream? do
+              finish_request_body(conn, framing, nil)
+            else
+              loop_request_body(owner_pid, ref, conn, framing)
+            end
+
+          {:error, reason, conn} ->
+            {:error, reason, conn}
+        end
+
+      {:feed_trailers, h2_trailers} ->
+        trailers = TrailerTranslator.h2_trailers_to_chunked(h2_trailers)
+        finish_request_body(conn, framing, serialize_trailers(trailers))
+
+      :abort ->
+        :aborted
+    after
+      60_000 ->
+        {:error, :inbound_body_timeout, conn}
+    end
+  end
+
+  defp encode_request_chunk(bytes, :chunked) do
+    size_hex = Integer.to_string(byte_size(bytes), 16)
+    [size_hex, "\r\n", bytes, "\r\n"]
+  end
+
+  defp encode_request_chunk(bytes, :content_length), do: bytes
+
+  defp finish_request_body(conn, :chunked, trailers_iodata) do
+    terminator = if trailers_iodata, do: ["0\r\n", trailers_iodata, "\r\n"], else: "0\r\n\r\n"
+
+    case H1Connection.send_body_chunk(conn, terminator) do
+      {:ok, conn} -> {:ok, %{conn | phase: :request_done}}
+      {:error, reason, conn} -> {:error, reason, conn}
+    end
+  end
+
+  defp finish_request_body(conn, :content_length, _trailers) do
+    {:ok, %{conn | phase: :request_done}}
+  end
+
+  defp serialize_trailers(trailers) do
+    Enum.map(trailers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
+  end
+
+  defp step_recv_response_head(conn, recv_timeout) do
+    case H1Connection.recv_response_head(conn, recv_timeout) do
+      {:ok, status, headers, _raw, conn} -> {:ok, status, headers, conn}
+      {:error, reason, conn} -> {:error, reason, conn}
+    end
+  end
+
+  defp send_response_headers(owner_pid, ref, status, h1_headers, conn) do
+    end_stream? = response_has_no_body?(status, conn)
+    decoded_h2 = HeaderTranslator.response_h1_to_h2(status, h1_headers)
+    send(owner_pid, {:translator, ref, {:response_headers, decoded_h2, end_stream?}})
+    :ok
+  end
+
+  defp response_has_no_body?(status, _conn) when status in [204, 304], do: true
+  defp response_has_no_body?(status, _conn) when status in 100..199, do: true
+  defp response_has_no_body?(_status, %H1Connection{response_body_mode: :none}), do: true
+  defp response_has_no_body?(_, _), do: false
+
+  defp step_recv_response_body(owner_pid, ref, conn, recv_timeout) do
+    forward_fn = fn bytes ->
+      send(owner_pid, {:translator, ref, {:response_data, bytes, false}})
+      :ok
+    end
+
+    case H1Connection.recv_body_to(conn, forward_fn, timeout_ms: recv_timeout) do
+      {:ok, total, conn} ->
+        # Final end_stream marker on the response: a zero-length DATA
+        # with end_stream:true.
+        send(owner_pid, {:translator, ref, {:response_data, <<>>, true}})
+        {:ok, total, conn}
+
+      {:error, reason, conn} ->
+        {:error, reason, conn}
+    end
+  end
+
+  defp step_finalize(_owner_pid, _ref, conn, status, total_resp_bytes) do
+    summary = %{status: status, response_bytes: total_resp_bytes}
+
+    case H1Connection.confirm_drain(conn) do
+      :ok -> {:ok, summary, :ok}
+      :discard -> {:ok, summary, :close}
+      {:error, :not_drained} -> {:ok, summary, :close}
+    end
+  end
+
+  ## ── backpressure (T027) ──────────────────────────────────────────────
+  #
+  # Phase B initial-cut model: natural blocking-send backpressure.
+  #
+  # * Request side: `H1Connection.send_body_chunk/2` calls
+  #   `:gen_tcp.send` (or `:ssl.send`) synchronously. If the outbound
+  #   H1 socket's send buffer is full (slow upstream), the call blocks.
+  #   The translator process blocks. New `{:feed_body, ...}` messages
+  #   from the codec queue in the translator's mailbox. The codec
+  #   continues to ack inbound H2 DATA via WINDOW_UPDATE for now —
+  #   under sustained mismatch this is a memory risk for very large
+  #   bodies. An explicit ack protocol (translator → codec confirming
+  #   each chunk, codec withholds WINDOW_UPDATE until confirmation)
+  #   is documented as the next refinement; gated on Phase B's
+  #   `bridging_h2_to_h1_slow_upstream` load test surfacing pathology.
+  #
+  # * Response side: `:gen_tcp.send` on the inbound H2 socket inside
+  #   `send_inbound/2` blocks when the client's TCP buffer fills. The
+  #   codec blocks; its mailbox of `{:translator, ref, ...}` messages
+  #   grows. The translator's `H1Connection.recv_body_to/3` is driven
+  #   by a callback that does `send(owner_pid, ...)` (async); the
+  #   sending side does not block on a slow consumer. Under
+  #   slow-client conditions this is also a memory risk.
+  #
+  # Phase B gate (T038) measures both conditions under the
+  # `bridging_h2_to_h1_slow_*` load test variants. If either condition
+  # exhibits unbounded memory growth, swap to the explicit-ack protocol
+  # described above.
+
+  ## ── helpers ────────────────────────────────────────────────────────────
+
+  # Decide whether to use Content-Length or chunked for the outbound H1
+  # request body. Per the contract § Step 1: if the inbound H2 client
+  # provided Content-Length, preserve it; otherwise chunked.
+  defp decide_request_framing(h1_headers, end_stream_on_headers?) do
+    cond do
+      end_stream_on_headers? ->
+        # Zero-body request: keep CL=0 if provided, else add it.
+        cleaned = Enum.reject(h1_headers, fn {k, _} -> k == "content-length" end)
+        {:content_length, [{"content-length", "0"} | cleaned]}
+
+      Enum.any?(h1_headers, fn {k, _} -> k == "content-length" end) ->
+        {:content_length, h1_headers}
+
+      true ->
+        {:chunked, [{"transfer-encoding", "chunked"} | h1_headers]}
+    end
+  end
+
+  defp serialize_headers(headers) do
+    Enum.map(headers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
+    |> IO.iodata_to_binary()
+  end
+end

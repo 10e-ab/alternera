@@ -37,8 +37,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     H2FlowControl,
     H2FrameRouter,
     H2HpackCodecPair,
+    InspectionBuffer,
     Recording
   }
+
+  alias ReactiveProxy.Proxy.BridgePolicy
+  alias ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator
 
   alias ReactiveProxy.Proxy.StreamBudget
 
@@ -139,6 +143,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # (Mint h2c forward-proxy pattern); the override is the host
       # request header value. Forwarded `:authority` bytes are unchanged.
       upstream_authority_override: Keyword.get(opts, :upstream_authority_override),
+      # Streaming decision threaded from PathSelector — controls per-stream
+      # InspectionBuffer allocation for Phase B body-matcher dispatch (T011).
+      # `nil` ⇒ no body inspection (plain forwarding for every stream).
+      streaming_decision: Keyword.get(opts, :streaming_decision),
+      # Bridge policy opts threaded through from settings (T026):
+      # `:allowed_outbound_protocols_set`, `:protocol_bridging`,
+      # `:allowed_protocol_bridges`. Used per bridge dispatch.
+      bridge_opts: Keyword.get(opts, :bridge_opts, []),
       router: H2FrameRouter.new(),
       hpack: H2HpackCodecPair.new(4096, 4096),
       flow: H2FlowControl.new(@rfc_default_window),
@@ -205,6 +217,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:h2_holder, _holder_pid, holder_event} ->
         loop(handle_holder_event(state, holder_event))
+
+      {:translator, ref, event} ->
+        loop(handle_translator_event(state, ref, event))
     after
       state.idle_timeout_ms ->
         Logger.warning("[H2HolderCodec] idle timeout — no traffic for #{state.idle_timeout_ms}ms")
@@ -228,10 +243,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # dropped any in-flight stream's recording on abnormal close.
       emit_recording(state, sid, stream)
 
-      try do
-        H2ConnectionHolder.reset_stream(stream.handle, h2_cancel())
-      catch
-        :exit, _ -> :ok
+      unless is_nil(Map.get(stream, :handle)) do
+        try do
+          H2ConnectionHolder.reset_stream(stream.handle, h2_cancel())
+        catch
+          :exit, _ -> :ok
+        end
       end
 
       # FR-016a: release any outstanding StreamBudget claims so the
@@ -275,7 +292,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           {:ok, decoded, hpack} ->
             state = %{state | hpack: hpack}
             entry = Map.fetch!(state.streams, sid)
-            _ = H2ConnectionHolder.send_trailers(entry.handle, decoded)
+            # Mock-served streams have no upstream handle — record trailers
+            # for the synthetic exchange but skip the upstream send.
+            unless Map.get(entry, :mock_served?, false) do
+              _ = H2ConnectionHolder.send_trailers(entry.handle, decoded)
+            end
+
             new_rec = Recording.append_request_headers(entry.rec, decoded)
             %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
 
@@ -289,7 +311,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         case H2HpackCodecPair.decode(state.hpack, header_block) do
           {:ok, decoded, hpack} ->
             state = %{state | hpack: hpack}
-            open_upstream_stream(state, sid, decoded, end_stream?)
+            dispatch_new_stream(state, sid, decoded, end_stream?)
 
           {:error, reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
@@ -297,6 +319,539 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             close(state, {:hpack_error, reason})
         end
     end
+  end
+
+  ## ── new-stream dispatch (T009) ─────────────────────────────────────────
+  #
+  # Per FR-020/FR-021: rule and mock dispatch run at HEADERS-received time,
+  # BEFORE the upstream stream is opened. On mock match the synthetic
+  # response is served directly on the inbound stream and no upstream
+  # connection is contacted.
+  #
+  # T009 scope: URL/header-only mocks (TestExecutor invoked with empty body).
+  # T010 scope: routing-rule engine (mutations + rule-defined mocks).
+  # T011 scope: body-matcher mocks via the inspection buffer (deferred to
+  #             end_stream when the buffer fills).
+
+  defp dispatch_new_stream(state, sid, decoded, end_stream?) do
+    # T010: routing-rule engine first. The engine may mutate headers,
+    # synthesize a mock, or pass through. On mutation we continue with
+    # the rewritten headers (used both for TestExecutor matching and
+    # for upstream forwarding). On mock we serve directly.
+    case run_rule_engine(state, decoded) do
+      {:mock, mock} ->
+        serve_mock_stream(state, sid, decoded, response_to_mock_payload(mock), end_stream?)
+
+      {:transformed, new_decoded} ->
+        dispatch_after_rules(state, sid, new_decoded, end_stream?)
+
+      :unchanged ->
+        dispatch_after_rules(state, sid, decoded, end_stream?)
+    end
+  end
+
+  defp dispatch_after_rules(state, sid, decoded, end_stream?) do
+    case run_test_executor(state, decoded, <<>>) do
+      {:mock, mock_response} ->
+        test_response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+        payload = response_to_mock_payload(test_response)
+        serve_mock_stream(state, sid, decoded, payload, end_stream?)
+
+      :no_mock ->
+        # T011: defer HEADERS forwarding if the tenant has body-matcher
+        # dispatch configured AND this stream is Phase-B eligible (length-
+        # framed body under inspection cap). Otherwise open upstream now.
+        if phase_b_eligible?(state, decoded, end_stream?) do
+          defer_phase_b(state, sid, decoded)
+        else
+          open_upstream_stream(state, sid, decoded, end_stream?)
+        end
+    end
+  end
+
+  ## ── Phase B body-matcher dispatch (T011) ──────────────────────────────
+
+  defp phase_b_eligible?(state, decoded, end_stream?) do
+    cond do
+      end_stream? ->
+        # No request body — body matchers cannot fire; URL/header check
+        # already ran via T009. Just forward.
+        false
+
+      not body_inspection_required?(state.streaming_decision) ->
+        false
+
+      true ->
+        case content_length_for(decoded) do
+          {:ok, n} -> n >= 0 and n <= inspection_cap_bytes(state.streaming_decision)
+          _ -> false
+        end
+    end
+  end
+
+  defp body_inspection_required?(%{inspection_buffer: :allocate}), do: true
+  defp body_inspection_required?(_), do: false
+
+  defp inspection_cap_bytes(%{inspection_cap_bytes: n}) when is_integer(n) and n > 0, do: n
+  defp inspection_cap_bytes(_), do: 1_048_576
+
+  defp content_length_for(decoded) do
+    case h2_header_value(decoded, "content-length") do
+      nil ->
+        :no_content_length
+
+      v when is_binary(v) ->
+        case Integer.parse(String.trim(v)) do
+          {n, ""} -> {:ok, n}
+          _ -> :invalid
+        end
+    end
+  end
+
+  defp defer_phase_b(state, sid, decoded) do
+    cap = inspection_cap_bytes(state.streaming_decision)
+    # encoding from Content-Encoding (if present); :identity by default.
+    encoding =
+      case h2_header_value(decoded, "content-encoding") do
+        nil -> :identity
+        v -> v |> String.downcase() |> String.to_atom()
+      end
+
+    inspection_buffer = InspectionBuffer.allocate(cap, encoding)
+
+    entry = %{
+      handle: nil,
+      ref: nil,
+      claimed?: false,
+      mock_served?: false,
+      deferred?: true,
+      deferred_headers: decoded,
+      deferred_data: [],
+      inspection_buffer: inspection_buffer,
+      rec: nil
+    }
+
+    %{
+      state
+      | streams: Map.put(state.streams, sid, entry),
+        streams_total: state.streams_total + 1
+    }
+  end
+
+  # Called from the DATA handler when an end_stream arrives on a deferred
+  # stream. Completes the inspection buffer, runs TestExecutor with the
+  # decoded body, and either serves a mock or flushes HEADERS+DATA to
+  # upstream.
+  defp dispatch_deferred_end_stream(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{deferred?: true} = entry} ->
+        body =
+          case InspectionBuffer.complete(entry.inspection_buffer) do
+            {:ok, decoded} -> decoded
+            {:skip, _} -> <<>>
+          end
+
+        headers = entry.deferred_headers
+
+        case run_test_executor(state, headers, body) do
+          {:mock, mock_response} ->
+            test_response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+            payload = response_to_mock_payload(test_response)
+            # Drop the deferred entry; serve_mock_stream rebuilds it.
+            state = %{state | streams: Map.delete(state.streams, sid)}
+            state = %{state | streams_total: state.streams_total - 1}
+            serve_mock_stream(state, sid, headers, payload, true)
+
+          :no_mock ->
+            flush_deferred_to_upstream(state, sid, entry)
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  defp flush_deferred_to_upstream(state, sid, entry) do
+    headers = entry.deferred_headers
+    buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
+    state = %{state | streams: Map.delete(state.streams, sid)}
+    state = %{state | streams_total: state.streams_total - 1}
+
+    # open_upstream_stream with end_stream:false (HEADERS only), then push
+    # the buffered DATA with end_stream:true.
+    state = open_upstream_stream(state, sid, headers, false)
+
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{handle: handle}} when not is_nil(handle) ->
+        if byte_size(buffered) > 0 do
+          _ = H2ConnectionHolder.send_data(handle, buffered, true)
+        else
+          _ = H2ConnectionHolder.send_data(handle, <<>>, true)
+        end
+
+        # Record the request body bytes we'd have captured incrementally.
+        update_stream_rec(state, sid, fn rec ->
+          Recording.capture_request_data(rec, buffered)
+        end)
+
+      _ ->
+        # open_upstream_stream already RST'd on failure; nothing to flush.
+        state
+    end
+  end
+
+  defp update_stream_rec(state, sid, fun) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} ->
+        %{state | streams: Map.put(state.streams, sid, %{entry | rec: fun.(entry.rec)})}
+
+      :error ->
+        state
+    end
+  end
+
+  ## ── RoutingRuleEngine integration (T010) ──────────────────────────────
+
+  defp run_rule_engine(%{tenant_id: nil}, _headers), do: :unchanged
+
+  defp run_rule_engine(state, decoded_headers) do
+    try do
+      rule_request = build_rule_request(state, decoded_headers)
+
+      case ReactiveProxy.Proxy.RoutingRuleEngine.apply_with_decision(
+             rule_request,
+             state.tenant_id
+           ) do
+        {:unchanged, _} ->
+          :unchanged
+
+        {:mock, mock} ->
+          {:mock, mock}
+
+        {:transformed, mutated_req} ->
+          {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers)}
+
+        _other ->
+          :unchanged
+      end
+    rescue
+      e ->
+        Logger.warning(
+          "[H2HolderCodec] RoutingRuleEngine error: " <>
+            Exception.format(:error, e, __STACKTRACE__)
+        )
+
+        :unchanged
+    end
+  end
+
+  # Rebuild the H2 decoded-headers list from a (possibly mutated) rule_request.
+  # Pseudo-headers come from the mutated method/scheme/authority/path; regular
+  # headers from the mutated headers map. The `original_decoded` list is used
+  # to preserve the order of any header that survived the mutation unchanged
+  # (best-effort — rule mutations are not byte-faithful by design).
+  defp rule_request_to_h2_headers(req, original_decoded) do
+    raw_path =
+      case Map.get(req, :query_string) do
+        nil -> req.path
+        "" -> req.path
+        q -> req.path <> "?" <> q
+      end
+
+    authority =
+      case Map.get(req, :host) do
+        nil -> pseudo_value_from(original_decoded, ":authority") || ""
+        h -> with_port(h, req.port, req.scheme)
+      end
+
+    pseudo = [
+      {":method", req.method},
+      {":scheme", to_string(req.scheme)},
+      {":authority", authority},
+      {":path", raw_path}
+    ]
+
+    original_regular_order =
+      original_decoded
+      |> Enum.reject(fn {k, _} -> String.starts_with?(k, ":") end)
+      |> Enum.map(fn {k, _} -> String.downcase(k) end)
+
+    mutated_headers = req.headers || %{}
+
+    # Emit headers in original order where possible; append new keys at end.
+    {ordered_known, seen} =
+      Enum.reduce(original_regular_order, {[], MapSet.new()}, fn key, {acc, seen} ->
+        if MapSet.member?(seen, key) do
+          {acc, seen}
+        else
+          case Map.fetch(mutated_headers, key) do
+            {:ok, v} -> {[{key, to_string(v)} | acc], MapSet.put(seen, key)}
+            :error -> {acc, MapSet.put(seen, key)}
+          end
+        end
+      end)
+
+    new_keys = Enum.reject(Map.keys(mutated_headers), &MapSet.member?(seen, &1))
+
+    appended =
+      Enum.map(new_keys, fn k -> {k, to_string(Map.fetch!(mutated_headers, k))} end)
+
+    pseudo ++ Enum.reverse(ordered_known) ++ appended
+  end
+
+  defp pseudo_value_from(decoded, name) do
+    Enum.find_value(decoded, fn
+      {^name, v} -> v
+      _ -> nil
+    end)
+  end
+
+  defp with_port(host, port, scheme) do
+    default = if to_string(scheme) == "https", do: 443, else: 80
+    if port == default, do: host, else: "#{host}:#{port}"
+  end
+
+  ## ── TestExecutor integration ──────────────────────────────────────────
+
+  @doc """
+  Build a rule-engine request map from decoded H2 headers. Public for testing.
+  """
+  @spec build_rule_request(map(), [{String.t(), String.t()}]) :: map()
+  def build_rule_request(state, decoded_headers) do
+    {pseudo, regular} =
+      Enum.split_with(decoded_headers, fn {k, _} -> String.starts_with?(k, ":") end)
+
+    method = pseudo_value(pseudo, ":method") || "GET"
+    scheme = pseudo_value(pseudo, ":scheme") || "http"
+    authority = pseudo_value(pseudo, ":authority") || ""
+    raw_path = pseudo_value(pseudo, ":path") || "/"
+    {clean_path, query_params} = split_path_and_query(raw_path)
+    headers_map = headers_list_to_map(regular)
+    {host, port} = parse_host_port(authority, scheme)
+
+    %{
+      method: method,
+      url: "#{scheme}://#{authority}#{raw_path}",
+      headers: headers_map,
+      host: host,
+      path: clean_path,
+      query_string: query_string_of(raw_path),
+      query_params: query_params,
+      scheme: scheme,
+      port: port,
+      client_ip: Map.get(state, :client_ip) || "127.0.0.1",
+      tenant_id: Map.get(state, :tenant_id),
+      body: <<>>
+    }
+  end
+
+  @doc """
+  Run TestExecutor against a rule_request built from `(state, headers, body)`.
+  Returns `{:mock, mock_response}` or `:no_mock`. Public for testing.
+
+  Nil-tenant short-circuit: no DB lookup, returns `:no_mock` immediately.
+  """
+  @spec run_test_executor(map(), [{String.t(), String.t()}], binary()) ::
+          {:mock, map()} | :no_mock
+  def run_test_executor(%{tenant_id: nil}, _headers, _body), do: :no_mock
+
+  def run_test_executor(state, headers, body) do
+    rule_request =
+      state
+      |> build_rule_request(headers)
+      |> Map.put(:body, body)
+
+    try do
+      case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+        {:ok, mock_response} -> {:mock, mock_response}
+        _ -> :no_mock
+      end
+    rescue
+      e ->
+        Logger.warning(
+          "[H2HolderCodec] TestExecutor error: " <>
+            Exception.format(:error, e, __STACKTRACE__)
+        )
+
+        :no_mock
+    end
+  end
+
+  # `TestExecutor.create_response/1` returns a `%Response{}`; serve_mock_stream
+  # expects the rule-mock payload shape (`%{status:, headers:, body:}`). Bridge.
+  defp response_to_mock_payload(%ReactiveProxy.Proxy.Response{
+         status: status,
+         headers: headers,
+         body: body
+       }) do
+    %{status: status, headers: headers, body: body || <<>>}
+  end
+
+  defp response_to_mock_payload(other), do: other
+
+  defp pseudo_value(pseudo, name) do
+    Enum.find_value(pseudo, fn
+      {^name, v} -> v
+      _ -> nil
+    end)
+  end
+
+  defp headers_list_to_map(regular) do
+    Enum.reduce(regular, %{}, fn {k, v}, acc ->
+      key = String.downcase(k)
+
+      case Map.get(acc, key) do
+        nil -> Map.put(acc, key, v)
+        existing -> Map.put(acc, key, existing <> ", " <> v)
+      end
+    end)
+  end
+
+  defp split_path_and_query(path) do
+    case String.split(path, "?", parts: 2) do
+      [p] ->
+        {p, %{}}
+
+      [p, q] ->
+        params =
+          q
+          |> String.split("&", trim: true)
+          |> Enum.reduce(%{}, fn pair, acc ->
+            case String.split(pair, "=", parts: 2) do
+              [k, v] -> Map.put(acc, k, v)
+              [k] -> Map.put(acc, k, "")
+            end
+          end)
+
+        {p, params}
+    end
+  end
+
+  defp query_string_of(path) do
+    case String.split(path, "?", parts: 2) do
+      [_] -> ""
+      [_, q] -> q
+    end
+  end
+
+  defp parse_host_port(authority, scheme) do
+    default = if scheme == "https", do: 443, else: 80
+
+    case String.split(authority, ":", parts: 2) do
+      [h] ->
+        {h, default}
+
+      [h, p] ->
+        case Integer.parse(p) do
+          {n, _} -> {h, n}
+          :error -> {h, default}
+        end
+    end
+  end
+
+  ## ── serve mock on inbound (T009) ──────────────────────────────────────
+  #
+  # Encode the mock response as H2 HEADERS + DATA frames on the inbound
+  # stream. No upstream is contacted; the stream entry is marked
+  # `mock_served?: true` so subsequent inbound DATA frames discard
+  # payload while continuing to ack flow control. Releases (emitting the
+  # synthetic exchange recording) when the inbound side reaches end_stream.
+
+  defp serve_mock_stream(state, sid, request_headers, mock_payload, inbound_end_stream?) do
+    %{status: status, headers: mock_headers, body: body} =
+      Map.merge(%{headers: %{}, body: <<>>}, mock_payload)
+
+    body_bin = body || <<>>
+
+    h2_response_headers =
+      [{":status", Integer.to_string(status)} | normalize_mock_headers(mock_headers)]
+
+    case H2HpackCodecPair.encode(state.hpack, h2_response_headers) do
+      {:ok, header_block, hpack} ->
+        state = %{state | hpack: hpack}
+
+        end_stream_on_headers? = body_bin == <<>>
+        flags = end_headers_flag() ||| if(end_stream_on_headers?, do: end_stream_flag(), else: 0)
+        state = send_inbound(state, encode_frame(0x1, flags, sid, header_block))
+
+        state =
+          if end_stream_on_headers? do
+            state
+          else
+            state = send_inbound(state, encode_frame(0x0, end_stream_flag(), sid, body_bin))
+            state
+          end
+
+        url = build_request_url_from_headers(request_headers, state.upstream_scheme)
+        request_content_type = h2_header_value(request_headers, "content-type")
+
+        rec =
+          Recording.start_stream(
+            request_headers: request_headers,
+            record_id: Uniq.UUID.uuid7(),
+            url: url,
+            on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+            threshold: BodyStorage.inline_threshold(),
+            tenant_id: state.tenant_id,
+            request_content_type: request_content_type
+          )
+
+        rec =
+          rec
+          |> Recording.capture_response_headers(h2_response_headers)
+          |> Recording.capture_response_data(body_bin)
+
+        entry = %{
+          handle: nil,
+          ref: nil,
+          claimed?: false,
+          mock_served?: true,
+          rec: rec
+        }
+
+        state = %{
+          state
+          | streams: Map.put(state.streams, sid, entry),
+            streams_total: state.streams_total + 1
+        }
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2_holder_codec, :mock, :served],
+          %{system_time: System.system_time()},
+          %{tenant_id: state.tenant_id, inbound_stream_id: sid, status: status}
+        )
+
+        # If the inbound HEADERS already carried end_stream the request is
+        # complete; release now. Otherwise wait for inbound end_stream
+        # (handled in the DATA clause) to discard the request body cleanly.
+        if inbound_end_stream?, do: release_stream(state, sid), else: state
+
+      {:error, reason} ->
+        Logger.warning("[H2HolderCodec] mock HPACK encode failed: #{inspect(reason)}")
+        send_inbound_rst(state, sid, @h2_internal_error)
+    end
+  end
+
+  defp normalize_mock_headers(headers) when is_map(headers) do
+    Enum.map(headers, fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
+  end
+
+  defp normalize_mock_headers(headers) when is_list(headers) do
+    Enum.map(headers, fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
+  end
+
+  defp normalize_mock_headers(_), do: []
+
+  defp build_request_url_from_headers(headers, default_scheme) do
+    scheme =
+      case h2_header_value(headers, ":scheme") do
+        nil -> to_string(default_scheme)
+        s -> s
+      end
+
+    authority = h2_header_value(headers, ":authority") || ""
+    path = h2_header_value(headers, ":path") || "/"
+    "#{scheme}://#{authority}#{path}"
   end
 
   defp handle_inbound_frame({:data, sid, end_stream?, payload}, state) do
@@ -312,19 +867,99 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       end
 
     case Map.fetch(state.streams, sid) do
-      {:ok, %{handle: handle} = entry} ->
+      {:ok, %{mock_served?: true}} ->
+        # Mock already served on this stream — discard the request body
+        # but keep acking flow control (above) so the client can finish.
+        # Release on end_stream so the synthetic exchange is recorded.
+        if end_stream?, do: release_stream(state, sid), else: state
+
+      {:ok, %{bridge_translator: translator, rec: rec} = entry} ->
+        # T026: H2→H1 bridge — forward DATA chunks to the translator,
+        # which writes them to the outbound H1 socket. Recording captures
+        # the request body bytes.
+        H2ToH1Translator.feed_body(translator, payload, end_stream?)
+        new_rec = Recording.capture_request_data(rec, payload)
+        %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+
+      {:ok, %{deferred?: true} = entry} ->
+        # Phase B (T011): accumulate raw bytes + feed inspection buffer.
+        new_buffer =
+          case InspectionBuffer.feed(entry.inspection_buffer, payload) do
+            {:ok, b} -> b
+            {:over_cap, b} -> b
+            {:over_time, b} -> b
+            {:encoding_unsupported, b} -> b
+            _ -> entry.inspection_buffer
+          end
+
+        new_entry = %{
+          entry
+          | deferred_data: [payload | entry.deferred_data],
+            inspection_buffer: new_buffer
+        }
+
+        state = %{state | streams: Map.put(state.streams, sid, new_entry)}
+
+        cond do
+          end_stream? ->
+            dispatch_deferred_end_stream(state, sid)
+
+          new_buffer.state == :over_cap ->
+            # Over-cap mid-stream — abandon Phase B, flush deferred state
+            # to upstream and continue as plain forwarding.
+            flush_deferred_overcap(state, sid)
+
+          true ->
+            state
+        end
+
+      {:ok, %{handle: handle} = entry} when not is_nil(handle) ->
         _ = H2ConnectionHolder.send_data(handle, payload, end_stream?)
         new_rec = Recording.capture_request_data(entry.rec, payload)
         %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
 
-      :error ->
+      _ ->
         # DATA on an unknown stream — likely already RST'd. Drop.
+        state
+    end
+  end
+
+  # Mid-stream over-cap dispatch: stop deferring, open upstream now with
+  # the deferred headers + buffered data, and continue forwarding any
+  # subsequent inbound DATA via the normal handle path.
+  defp flush_deferred_overcap(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{deferred?: true} = entry} ->
+        headers = entry.deferred_headers
+        buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
+        state = %{state | streams: Map.delete(state.streams, sid)}
+        state = %{state | streams_total: state.streams_total - 1}
+        state = open_upstream_stream(state, sid, headers, false)
+
+        case Map.fetch(state.streams, sid) do
+          {:ok, %{handle: handle}} when not is_nil(handle) ->
+            if byte_size(buffered) > 0,
+              do: _ = H2ConnectionHolder.send_data(handle, buffered, false)
+
+            update_stream_rec(state, sid, fn rec ->
+              Recording.capture_request_data(rec, buffered)
+            end)
+
+          _ ->
+            state
+        end
+
+      _ ->
         state
     end
   end
 
   defp handle_inbound_frame({:rst_stream, sid, code}, state) do
     case Map.fetch(state.streams, sid) do
+      {:ok, %{handle: nil}} ->
+        # Mock-served stream — no upstream to reset.
+        release_stream(state, sid)
+
       {:ok, %{handle: handle}} ->
         H2ConnectionHolder.reset_stream(handle, code)
         release_stream(state, sid)
@@ -399,8 +1034,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp do_open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?, claimed?) do
-    with {:ok, host, port, scheme} <- extract_upstream_target(decoded_headers, state),
-         {:ok, holder} <-
+    with {:ok, host, port, scheme} <- extract_upstream_target(decoded_headers, state) do
+      if bridge_h2_to_h1_enabled?(state.tenant_id) do
+        # T026: feature 024 H2→H1 bridge dispatch. The translator owns the
+        # outbound H1 worker; the codec receives `{:translator, ref, _}`
+        # response events and forwards them to the inbound H2 stream.
+        open_bridged_h2_to_h1_stream(
+          state,
+          inbound_sid,
+          decoded_headers,
+          end_stream?,
+          claimed?,
+          host,
+          port,
+          scheme
+        )
+      else
+        do_open_holder_stream(
+          state,
+          inbound_sid,
+          decoded_headers,
+          end_stream?,
+          claimed?,
+          host,
+          port,
+          scheme
+        )
+      end
+    else
+      {:error, reason} ->
+        Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
+        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+        send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
+        state
+    end
+  end
+
+  defp do_open_holder_stream(
+         state,
+         inbound_sid,
+         decoded_headers,
+         end_stream?,
+         claimed?,
+         host,
+         port,
+         scheme
+       ) do
+    with {:ok, holder} <-
            H2ConnectionHolder.acquire(state.tenant_id, host, port, scheme, []),
          {:ok, handle} <- H2ConnectionHolder.open_stream(holder, decoded_headers, end_stream?) do
       stream_send_window =
@@ -465,6 +1145,191 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp h2_internal_error_for(:no_capacity), do: 0x7
   defp h2_internal_error_for(:goaway), do: 0x7
   defp h2_internal_error_for(_), do: @h2_internal_error
+
+  ## ── T025/T026: H2→H1 bridge dispatch ──────────────────────────────────
+
+  defp bridge_h2_to_h1_enabled?(nil), do: false
+
+  defp bridge_h2_to_h1_enabled?(tenant_id) when is_binary(tenant_id) do
+    case tenant_setting(tenant_id, :streaming_bridge_h2_to_h1) do
+      true -> true
+      false -> false
+      _ -> Application.get_env(:reactive_proxy, :streaming_bridge_h2_to_h1, false)
+    end
+  end
+
+  defp tenant_setting(nil, _key), do: nil
+
+  defp tenant_setting(tenant_id, key) when is_binary(tenant_id) do
+    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
+      try do
+        ReactiveProxy.SettingsCache.get_settings(tenant_id) |> Map.get(key)
+      rescue
+        _ -> nil
+      end
+    end
+  end
+
+  defp open_bridged_h2_to_h1_stream(
+         state,
+         inbound_sid,
+         decoded_headers,
+         end_stream?,
+         claimed?,
+         host,
+         port,
+         scheme
+       ) do
+    # Map scheme → outbound H1 protocol atom.
+    outbound_protocol = if scheme == :https, do: :https1, else: :http1
+
+    bridge_opts = [
+      allowed_outbound_protocols_set:
+        Keyword.get(
+          state.bridge_opts,
+          :allowed_outbound_protocols_set,
+          MapSet.new([:http1, :https1, :h2c, :h2])
+        ),
+      inbound_protocol: "HTTP/2",
+      protocol_bridging: Keyword.get(state.bridge_opts, :protocol_bridging, :any),
+      allowed_protocol_bridges: Keyword.get(state.bridge_opts, :allowed_protocol_bridges, [])
+    ]
+
+    case BridgePolicy.check_bridge_policy(outbound_protocol, bridge_opts, state.tenant_id) do
+      :ok ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :bridge, :decided],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            inbound_stream_id: inbound_sid,
+            bridge_key: BridgePolicy.bridge_key("HTTP/2", outbound_protocol),
+            decision: :allowed
+          }
+        )
+
+        start_bridge_translator(
+          state,
+          inbound_sid,
+          decoded_headers,
+          end_stream?,
+          claimed?,
+          host,
+          port,
+          scheme
+        )
+
+      {:error, reason} ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :bridge, :refused],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            inbound_stream_id: inbound_sid,
+            bridge_key: BridgePolicy.bridge_key("HTTP/2", outbound_protocol),
+            reason: reason
+          }
+        )
+
+        # FR-012: refused bridge → 502 to inbound; no upstream contact.
+        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+        send_bridge_refused_502(state, inbound_sid)
+    end
+  end
+
+  defp start_bridge_translator(
+         state,
+         inbound_sid,
+         decoded_headers,
+         end_stream?,
+         claimed?,
+         host,
+         port,
+         scheme
+       ) do
+    case H2ToH1Translator.start(
+           self(),
+           decoded_headers,
+           {host, port, scheme},
+           tenant_id: state.tenant_id,
+           request_end_stream?: end_stream?
+         ) do
+      {:ok, translator_handle} ->
+        url = build_request_url(scheme, host, port, decoded_headers)
+        request_content_type = h2_header_value(decoded_headers, "content-type")
+
+        rec =
+          Recording.start_stream(
+            request_headers: decoded_headers,
+            record_id: Uniq.UUID.uuid7(),
+            url: url,
+            on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+            threshold: BodyStorage.inline_threshold(),
+            tenant_id: state.tenant_id,
+            request_content_type: request_content_type
+          )
+
+        entry = %{
+          handle: nil,
+          ref: translator_handle.ref,
+          claimed?: claimed?,
+          mock_served?: false,
+          bridge_translator: translator_handle,
+          rec: rec
+        }
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :bridge_translator, :exchange, :start],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            inbound_stream_id: inbound_sid,
+            host: host,
+            port: port,
+            scheme: scheme
+          }
+        )
+
+        %{
+          state
+          | streams: Map.put(state.streams, inbound_sid, entry),
+            stream_by_ref: Map.put(state.stream_by_ref, translator_handle.ref, inbound_sid),
+            streams_total: state.streams_total + 1
+        }
+
+      {:error, reason} ->
+        Logger.warning("[H2HolderCodec] bridge translator start failed: #{inspect(reason)}")
+        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+        send_inbound_rst(state, inbound_sid, @h2_internal_error)
+    end
+  end
+
+  defp send_bridge_refused_502(state, inbound_sid) do
+    h2_headers = [
+      {":status", "502"},
+      {"content-type", "text/plain"},
+      {"content-length", "20"}
+    ]
+
+    case H2HpackCodecPair.encode(state.hpack, h2_headers) do
+      {:ok, header_block, hpack} ->
+        state = %{state | hpack: hpack}
+
+        state =
+          send_inbound(state, encode_frame(0x1, end_headers_flag(), inbound_sid, header_block))
+
+        state =
+          send_inbound(
+            state,
+            encode_frame(0x0, end_stream_flag(), inbound_sid, "bridge_not_allowed\r\n")
+          )
+
+        state
+
+      {:error, _} ->
+        send_inbound_rst(state, inbound_sid, @h2_refused_stream)
+    end
+  end
 
   defp extract_upstream_target(headers, state) do
     # Override (set by Http2Handler when :authority points at the proxy)
@@ -630,6 +1495,73 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp handle_holder_event(state, {:settings_changed, _diff}), do: state
+
+  ## ── T026: bridge translator response events ──────────────────────────
+
+  defp handle_translator_event(state, ref, event) do
+    case Map.fetch(state.stream_by_ref, ref) do
+      {:ok, sid} -> dispatch_translator_event_to_inbound(state, sid, event)
+      :error -> state
+    end
+  end
+
+  defp dispatch_translator_event_to_inbound(state, sid, {:response_headers, decoded, end_stream?}) do
+    case H2HpackCodecPair.encode(state.hpack, decoded) do
+      {:ok, header_block, hpack} ->
+        flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
+        frame = encode_frame(0x1, flags, sid, header_block)
+        state = %{state | hpack: hpack}
+        state = send_inbound(state, frame)
+        state = capture_response_headers_in_rec(state, sid, decoded)
+        if end_stream?, do: release_stream(state, sid), else: state
+
+      {:error, reason} ->
+        Logger.warning("[H2HolderCodec] bridge response HPACK encode failed: #{inspect(reason)}")
+
+        state = send_inbound_rst(state, sid, @h2_internal_error)
+        release_stream(state, sid)
+    end
+  end
+
+  defp dispatch_translator_event_to_inbound(state, sid, {:response_data, bytes, end_stream?}) do
+    flags = if end_stream?, do: end_stream_flag(), else: 0
+    state = send_inbound(state, encode_frame(0x0, flags, sid, bytes))
+    state = capture_response_data_in_rec(state, sid, bytes)
+    if end_stream?, do: release_stream(state, sid), else: state
+  end
+
+  defp dispatch_translator_event_to_inbound(state, sid, {:response_trailers, decoded}) do
+    case H2HpackCodecPair.encode(state.hpack, decoded) do
+      {:ok, header_block, hpack} ->
+        flags = end_headers_flag() ||| end_stream_flag()
+        frame = encode_frame(0x1, flags, sid, header_block)
+        state = %{state | hpack: hpack}
+        state = send_inbound(state, frame)
+        release_stream(state, sid)
+
+      {:error, _reason} ->
+        state = send_inbound_rst(state, sid, @h2_internal_error)
+        release_stream(state, sid)
+    end
+  end
+
+  defp dispatch_translator_event_to_inbound(state, _sid, {:exchange_done, _status, _summary}) do
+    # Recording already emitted via release_stream when end_stream:true
+    # was set on the final DATA frame.
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :bridge_translator, :exchange, :stop],
+      %{system_time: System.system_time()},
+      %{tenant_id: state.tenant_id}
+    )
+
+    state
+  end
+
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
+    Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
+    state = send_inbound_rst(state, sid, @h2_internal_error)
+    release_stream(state, sid)
+  end
 
   ## ── release ────────────────────────────────────────────────────────────
 

@@ -1,0 +1,171 @@
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
+  @moduledoc """
+  Bidirectional H2 ↔ H1 header translation primitives for the streaming bridge.
+
+  Pure functions, no I/O. Used by `H2ToH1Translator` and `H1ToH2Translator`.
+
+  See `specs/024-streaming-bridging/contracts/h2-to-h1-translator.md` §
+  "Header translation rules (detail)".
+  """
+
+  @type h2_header_pair :: {String.t(), String.t()}
+  @type h1_header_pair :: {String.t(), String.t()}
+  @type request_line :: {method :: String.t(), path :: String.t(), version :: String.t()}
+
+  # RFC 7230 §6.1 hop-by-hop headers. Additionally, anything listed in the
+  # `Connection` header's value list is also hop-by-hop and dropped at the
+  # boundary.
+  @standard_hop_by_hop ~w(connection keep-alive transfer-encoding te trailer
+                          upgrade proxy-connection proxy-authenticate
+                          proxy-authorization)
+
+  ## ── H2 → H1 ───────────────────────────────────────────────────────────
+
+  @doc """
+  Translate decoded H2 request headers into `{request_line, h1_headers}`.
+
+  - Pseudo-headers (`:method`, `:path`, `:scheme`, `:authority`) drive the
+    request line + Host header
+  - Hop-by-hop headers (standard + Connection value-list) are dropped
+  - Non-hop-by-hop headers preserved in arrival order, names lowercased
+  - Host header synthesized from `:authority` (overrides any inbound Host)
+  """
+  @spec h2_to_h1([h2_header_pair()]) :: {request_line(), [h1_header_pair()]}
+  def h2_to_h1(decoded) do
+    {pseudo, regular} = split_pseudo(decoded)
+    method = pseudo_value(pseudo, ":method") || "GET"
+    path = pseudo_value(pseudo, ":path") || "/"
+    authority = pseudo_value(pseudo, ":authority") || ""
+
+    hop_set = compute_hop_set(regular)
+
+    # Drop hop-by-hop AND existing host (we re-synthesize from :authority).
+    filtered =
+      Enum.reject(regular, fn {k, _} ->
+        lower = String.downcase(k)
+        lower in hop_set or lower == "host"
+      end)
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+
+    h1_headers = [{"host", authority} | filtered]
+
+    {{method, path, "HTTP/1.1"}, h1_headers}
+  end
+
+  ## ── H1 → H2 ───────────────────────────────────────────────────────────
+
+  @doc """
+  Translate `{request_line, h1_headers, scheme}` into a decoded H2 header
+  list with pseudo-headers first.
+
+  - `:method` ← request line method
+  - `:path` ← request line path
+  - `:scheme` ← `scheme` parameter (`:http` or `:https`)
+  - `:authority` ← Host header value
+  - Hop-by-hop headers (standard + Connection value-list) dropped
+  - Host header consumed for `:authority`; not duplicated as a regular header
+  - Remaining header names lowercased (HPACK requires lowercase)
+  """
+  @spec h1_to_h2(request_line(), [h1_header_pair()], :http | :https) :: [h2_header_pair()]
+  def h1_to_h2({method, path, _version}, h1_headers, scheme) do
+    host_value =
+      Enum.find_value(h1_headers, "", fn {k, v} ->
+        if String.downcase(k) == "host", do: v
+      end)
+
+    hop_set = compute_hop_set(h1_headers)
+
+    regular =
+      h1_headers
+      |> Enum.reject(fn {k, _} ->
+        lower = String.downcase(k)
+        lower in hop_set or lower == "host"
+      end)
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+
+    pseudo = [
+      {":method", method},
+      {":path", path},
+      {":scheme", Atom.to_string(scheme)},
+      {":authority", host_value}
+    ]
+
+    pseudo ++ regular
+  end
+
+  ## ── H1 response → H2 response ────────────────────────────────────────
+
+  @doc """
+  Translate `(status_code, h1_response_headers)` into a decoded H2 response
+  header list with `:status` pseudo-header first and hop-by-hop dropped.
+  """
+  @spec response_h1_to_h2(non_neg_integer(), [h1_header_pair()]) :: [h2_header_pair()]
+  def response_h1_to_h2(status_code, h1_headers) when is_integer(status_code) do
+    hop_set = compute_hop_set(h1_headers)
+
+    regular =
+      h1_headers
+      |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+
+    [{":status", Integer.to_string(status_code)} | regular]
+  end
+
+  ## ── H2 response → H1 response ────────────────────────────────────────
+
+  @doc """
+  Translate a decoded H2 response header list back into `{status_code,
+  h1_response_headers}`. Hop-by-hop headers dropped; pseudo-headers consumed.
+  """
+  @spec response_h2_to_h1([h2_header_pair()]) ::
+          {non_neg_integer(), [h1_header_pair()]}
+  def response_h2_to_h1(decoded) do
+    status =
+      decoded
+      |> Enum.find_value("200", fn
+        {":status", v} -> v
+        _ -> nil
+      end)
+      |> String.to_integer()
+
+    regular = Enum.reject(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
+    hop_set = compute_hop_set(regular)
+
+    h1 =
+      regular
+      |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+
+    {status, h1}
+  end
+
+  ## ── Helpers ───────────────────────────────────────────────────────────
+
+  defp split_pseudo(headers) do
+    Enum.split_with(headers, fn {k, _} -> String.starts_with?(k, ":") end)
+  end
+
+  defp pseudo_value(pseudo, name) do
+    Enum.find_value(pseudo, fn
+      {^name, v} -> v
+      _ -> nil
+    end)
+  end
+
+  @doc false
+  # The hop-by-hop set is the standard list plus any header named in the
+  # inbound `Connection` value list. RFC 7230 §6.1.
+  def compute_hop_set(headers) do
+    connection_values =
+      headers
+      |> Enum.filter(fn {k, _} -> String.downcase(k) == "connection" end)
+      |> Enum.flat_map(fn {_, v} ->
+        v
+        |> String.split(",", trim: true)
+        |> Enum.map(&String.trim/1)
+        |> Enum.map(&String.downcase/1)
+      end)
+
+    MapSet.new(@standard_hop_by_hop ++ connection_values)
+  end
+end

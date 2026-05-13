@@ -1,0 +1,202 @@
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
+  @moduledoc """
+  Contract test for `ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator`
+  (feature 024 T019).
+
+  Translator does not exist yet (T022 lands the implementation). Test fails
+  to compile until then — intended TDD failure.
+
+  Coverage per `specs/024-streaming-bridging/contracts/h2-to-h1-translator.md`
+  § "Header translation rules" + the inverse rules for `h1_to_h2`.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator
+
+  describe "h2_to_h1/1 — pseudo-headers → request line + Host" do
+    test "extracts method/path and synthesizes Host from :authority" do
+      decoded = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "api.example.com:8443"},
+        {":path", "/v1/items?id=42"},
+        {"accept", "application/json"}
+      ]
+
+      {{method, path, _version}, h1_headers} = HeaderTranslator.h2_to_h1(decoded)
+      assert method == "GET"
+      assert path == "/v1/items?id=42"
+      assert {"host", "api.example.com:8443"} in h1_headers
+      assert {"accept", "application/json"} in h1_headers
+    end
+
+    test "drops :scheme pseudo-header from outbound H1 headers" do
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "https"},
+        {":authority", "h.test"},
+        {":path", "/"}
+      ]
+
+      {_request_line, h1_headers} = HeaderTranslator.h2_to_h1(decoded)
+      refute Enum.any?(h1_headers, fn {k, _} -> k == ":scheme" end)
+    end
+
+    test "drops hop-by-hop headers per RFC 7230 §6.1" do
+      decoded = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "h.test"},
+        {":path", "/"},
+        {"connection", "keep-alive, x-custom-hop"},
+        {"keep-alive", "timeout=5"},
+        {"transfer-encoding", "chunked"},
+        {"te", "trailers"},
+        {"trailer", "x-foo"},
+        {"upgrade", "websocket"},
+        {"proxy-connection", "keep-alive"},
+        {"x-custom-hop", "should-be-dropped-via-connection-list"},
+        {"x-keep", "preserved"}
+      ]
+
+      {_request_line, h1_headers} = HeaderTranslator.h2_to_h1(decoded)
+      header_names = Enum.map(h1_headers, fn {k, _} -> k end)
+
+      for hop <- [
+            "connection",
+            "keep-alive",
+            "transfer-encoding",
+            "te",
+            "trailer",
+            "upgrade",
+            "proxy-connection",
+            "x-custom-hop"
+          ] do
+        refute hop in header_names,
+               "expected #{hop} to be dropped, header_names=#{inspect(header_names)}"
+      end
+
+      assert {"x-keep", "preserved"} in h1_headers
+    end
+
+    test "preserves header order for non-pseudo, non-hop-by-hop headers" do
+      decoded = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "h.test"},
+        {":path", "/"},
+        {"a-1", "first"},
+        {"a-2", "second"},
+        {"a-3", "third"}
+      ]
+
+      {_, h1_headers} = HeaderTranslator.h2_to_h1(decoded)
+      # host comes first or last per impl choice; we only care about relative order of preserved.
+      kept = Enum.filter(h1_headers, fn {k, _} -> k in ["a-1", "a-2", "a-3"] end)
+      assert kept == [{"a-1", "first"}, {"a-2", "second"}, {"a-3", "third"}]
+    end
+  end
+
+  describe "h1_to_h2/2 — request line + headers → pseudo-headers + regular" do
+    test "builds pseudo-headers from request line + Host" do
+      request_line = {"POST", "/login", "HTTP/1.1"}
+
+      h1_headers = [
+        {"host", "api.example.com:8443"},
+        {"content-type", "application/json"},
+        {"x-custom", "abc"}
+      ]
+
+      decoded = HeaderTranslator.h1_to_h2(request_line, h1_headers, :https)
+
+      assert {":method", "POST"} in decoded
+      assert {":path", "/login"} in decoded
+      assert {":scheme", "https"} in decoded
+      assert {":authority", "api.example.com:8443"} in decoded
+      # Host header is consumed for :authority — must not also appear as regular.
+      refute Enum.any?(decoded, fn {k, _} -> k == "host" end)
+      assert {"content-type", "application/json"} in decoded
+      assert {"x-custom", "abc"} in decoded
+    end
+
+    test "drops hop-by-hop headers per RFC 7230 §6.1" do
+      request_line = {"GET", "/", "HTTP/1.1"}
+
+      h1_headers = [
+        {"host", "h.test"},
+        {"connection", "keep-alive, x-hop"},
+        {"transfer-encoding", "chunked"},
+        {"te", "trailers"},
+        {"upgrade", "websocket"},
+        {"keep-alive", "timeout=5"},
+        {"trailer", "x"},
+        {"proxy-connection", "keep-alive"},
+        {"x-hop", "dropped-via-conn-list"},
+        {"x-keep", "preserved"}
+      ]
+
+      decoded = HeaderTranslator.h1_to_h2(request_line, h1_headers, :http)
+
+      for hop <- [
+            "connection",
+            "transfer-encoding",
+            "te",
+            "upgrade",
+            "keep-alive",
+            "trailer",
+            "proxy-connection",
+            "x-hop"
+          ] do
+        refute Enum.any?(decoded, fn {k, _} -> k == hop end),
+               "expected #{hop} to be dropped"
+      end
+
+      assert {"x-keep", "preserved"} in decoded
+    end
+
+    test "pseudo-headers appear before regular headers (RFC 7540 §8.1.2.1)" do
+      request_line = {"GET", "/", "HTTP/1.1"}
+      h1_headers = [{"host", "h.test"}, {"x-a", "1"}]
+
+      decoded = HeaderTranslator.h1_to_h2(request_line, h1_headers, :https)
+
+      {pseudo, regular} = Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
+      # Both groups non-empty AND pseudo precedes regular in the original list:
+      assert pseudo != []
+      assert regular != []
+
+      first_regular_idx =
+        Enum.find_index(decoded, fn {k, _} -> not String.starts_with?(k, ":") end)
+
+      last_pseudo_idx =
+        Enum.find_index(Enum.reverse(decoded), fn {k, _} -> String.starts_with?(k, ":") end)
+
+      last_pseudo_idx = length(decoded) - 1 - last_pseudo_idx
+
+      assert last_pseudo_idx < first_regular_idx,
+             "pseudo-headers must precede regular headers; got #{inspect(decoded)}"
+    end
+  end
+
+  describe "response_h1_to_h2/2 — H1 status + headers → H2 response headers" do
+    test "encodes :status pseudo-header from H1 status code" do
+      decoded = HeaderTranslator.response_h1_to_h2(200, [{"content-type", "text/plain"}])
+      assert {":status", "200"} in decoded
+      assert {"content-type", "text/plain"} in decoded
+    end
+
+    test "drops hop-by-hop response headers" do
+      decoded =
+        HeaderTranslator.response_h1_to_h2(200, [
+          {"connection", "close"},
+          {"transfer-encoding", "chunked"},
+          {"content-type", "text/plain"}
+        ])
+
+      refute Enum.any?(decoded, fn {k, _} -> k == "connection" end)
+      refute Enum.any?(decoded, fn {k, _} -> k == "transfer-encoding" end)
+      assert {"content-type", "text/plain"} in decoded
+    end
+  end
+end

@@ -594,22 +594,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           client_ip
         )
 
-      # H2HolderCodec doesn't run rule / mock / spy dispatch (those live
-      # in `H2Codec.dispatch_after_inbound_headers/5`). Tenants with
-      # active interception fall back to the legacy streaming H2 codec,
-      # mirroring the H1 pool's `tenant_has_interception?` gate.
-      ReactiveProxy.Proxy.Streaming.Forwarder.tenant_has_interception?(tenant_id) ->
-        run_legacy_h2_codec(
-          inbound_sock,
-          transport,
-          tenant_id,
-          entry_point,
-          authority,
-          scheme,
-          prefix_bytes,
-          client_ip
-        )
-
+      # Feature 024 T009–T011 ported TestExecutor + RoutingRuleEngine +
+      # InspectionBuffer dispatch into `H2HolderCodec`, so the holder path
+      # now handles interception tenants directly. The
+      # `tenant_has_interception?` fallback that previously routed those
+      # tenants to legacy is no longer needed.
       true ->
         run_holder_codec(
           inbound_sock,
@@ -632,13 +621,27 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          client_ip,
          upstream_authority_override \\ nil
        ) do
+    # T011: thread the PathSelector streaming decision so H2HolderCodec can
+    # allocate per-stream InspectionBuffers for tenants with body-matcher
+    # mocks/tests and run Phase B body-matcher dispatch.
+    streaming_decision =
+      case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(
+             legacy_protocol_for_entry_point(entry_point),
+             tenant_id,
+             []
+           ) do
+        {:streaming, decision} -> decision
+        :legacy -> nil
+      end
+
     base_opts = [
       tenant_id: tenant_id,
       client_ip: client_ip,
       upstream_scheme: scheme,
       entry_point: entry_point,
       inbound_connection_id: Uniq.UUID.uuid7(),
-      prefix_bytes: prefix_bytes
+      prefix_bytes: prefix_bytes,
+      streaming_decision: streaming_decision
     ]
 
     opts =

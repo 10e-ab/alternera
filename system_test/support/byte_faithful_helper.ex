@@ -224,7 +224,7 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHelper do
   """
   def connect_proxy(opts \\ []) do
     ip = Keyword.get(opts, :from_ip, @system_test_ip)
-    port = Keyword.get(opts, :proxy_port, 8888)
+    port = Keyword.get(opts, :proxy_port, String.to_integer(System.get_env("PROXY_PORT", "8888")))
     timeout = Keyword.get(opts, :timeout, 5_000)
 
     :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false, ip: ip], timeout)
@@ -490,7 +490,7 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHelper do
   """
   def connect_https_proxy(target_host, target_port, opts \\ []) do
     ip = Keyword.get(opts, :from_ip, @system_test_ip)
-    proxy_port = Keyword.get(opts, :proxy_port, 8888)
+    proxy_port = Keyword.get(opts, :proxy_port, String.to_integer(System.get_env("PROXY_PORT", "8888")))
     timeout = Keyword.get(opts, :timeout, 5_000)
     alpn = Keyword.get(opts, :alpn, ["http/1.1"])
 

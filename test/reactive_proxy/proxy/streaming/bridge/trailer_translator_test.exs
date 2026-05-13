@@ -1,0 +1,64 @@
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslatorTest do
+  @moduledoc """
+  Contract test for `ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator`
+  (feature 024 T020).
+
+  Translator does not exist yet (T023 lands the implementation). Test fails
+  to compile until then.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator
+
+  describe "h2_trailers_to_chunked/1" do
+    test "passes through verbatim trailer fields" do
+      h2_trailers = [{"grpc-status", "0"}, {"grpc-message", "OK"}]
+      assert TrailerTranslator.h2_trailers_to_chunked(h2_trailers) == h2_trailers
+    end
+
+    test "drops hop-by-hop trailer fields per RFC 7230 §6.1" do
+      h2_trailers = [
+        {"grpc-status", "0"},
+        {"transfer-encoding", "should-not-survive"},
+        {"connection", "should-not-survive"},
+        {"te", "trailers"},
+        {"x-keep", "yes"}
+      ]
+
+      out = TrailerTranslator.h2_trailers_to_chunked(h2_trailers)
+      header_names = Enum.map(out, fn {k, _} -> k end)
+
+      refute "transfer-encoding" in header_names
+      refute "connection" in header_names
+      refute "te" in header_names
+      assert {"grpc-status", "0"} in out
+      assert {"x-keep", "yes"} in out
+    end
+  end
+
+  describe "chunked_trailers_to_h2/1" do
+    test "passes through verbatim trailer fields" do
+      h1_trailers = [{"x-foo", "1"}, {"x-bar", "2"}]
+      assert TrailerTranslator.chunked_trailers_to_h2(h1_trailers) == h1_trailers
+    end
+
+    test "drops hop-by-hop trailer fields" do
+      h1_trailers = [
+        {"transfer-encoding", "should-not-survive"},
+        {"connection", "should-not-survive"},
+        {"x-keep", "yes"}
+      ]
+
+      out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
+      assert out == [{"x-keep", "yes"}]
+    end
+
+    test "lowercases trailer field names for HPACK encoding (H2 requires lowercase)" do
+      h1_trailers = [{"X-Mixed-Case", "value"}, {"Grpc-Status", "0"}]
+      out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
+      assert {"x-mixed-case", "value"} in out
+      assert {"grpc-status", "0"} in out
+    end
+  end
+end

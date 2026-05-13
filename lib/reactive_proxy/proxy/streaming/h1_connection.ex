@@ -733,8 +733,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
-  # Inbound socket may be `:gen_tcp` (plaintext) OR `:ssl` (CONNECT-MITM
-  # tunnel). Dispatch on the tag.
+  # Inbound socket may be `:gen_tcp` (plaintext), `:ssl` (CONNECT-MITM
+  # tunnel), or — for cross-protocol bridging — a 1-arity function that
+  # consumes each body chunk and returns `:ok | {:error, term()}`. The
+  # function shape lets the H2-to-H1 bridge translator intercept response
+  # chunks and frame them as H2 DATA without H1Connection knowing about H2.
+  defp do_inbound_send(fun, bytes) when is_function(fun, 1) do
+    fun.(bytes)
+  end
+
   defp do_inbound_send(socket, bytes)
        when is_tuple(socket) and elem(socket, 0) == :sslsocket do
     :ssl.send(socket, bytes)

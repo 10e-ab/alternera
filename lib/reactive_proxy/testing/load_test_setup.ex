@@ -150,10 +150,27 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               # Streaming/byte-faithful eligibility: enable for single-protocol
               # tests, disable for protocol-conversion tests (which require
               # parse-and-reserialize per FR-022 / FR-032).
-              force_parse_reserialize: not byte_faithful_eligible?(protocol)
+              force_parse_reserialize:
+                cond do
+                  System.get_env("LOAD_TEST_FORCE_LEGACY") == "true" -> true
+                  # Phase B (feature 024): when bridge mode is enabled, route
+                  # cross-protocol exchanges through the streaming bridge
+                  # translator instead of legacy parse-and-reserialize.
+                  System.get_env("LOAD_TEST_BRIDGE_H2_TO_H1") == "true" -> false
+                  true -> not byte_faithful_eligible?(protocol)
+                end
             },
             authorize?: false
           )
+
+        # Phase B (feature 024): set the application-level streaming bridge
+        # flag based on the env var. H2HolderCodec falls back to this when
+        # there's no tenant-level override.
+        if System.get_env("LOAD_TEST_BRIDGE_H2_TO_H1") == "true" do
+          Application.put_env(:reactive_proxy, :streaming_bridge_h2_to_h1, true)
+        else
+          Application.delete_env(:reactive_proxy, :streaming_bridge_h2_to_h1)
+        end
 
         # Refresh the settings cache so proxy uses new settings immediately
         case result do
@@ -691,7 +708,15 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               # Streaming/byte-faithful eligibility: enable for single-protocol
               # tests, disable for protocol-conversion tests (which require
               # parse-and-reserialize per FR-022 / FR-032).
-              force_parse_reserialize: not byte_faithful_eligible?(protocol)
+              force_parse_reserialize:
+                cond do
+                  System.get_env("LOAD_TEST_FORCE_LEGACY") == "true" -> true
+                  # Phase B (feature 024): when bridge mode is enabled, route
+                  # cross-protocol exchanges through the streaming bridge
+                  # translator instead of legacy parse-and-reserialize.
+                  System.get_env("LOAD_TEST_BRIDGE_H2_TO_H1") == "true" -> false
+                  true -> not byte_faithful_eligible?(protocol)
+                end
             },
             authorize?: false
           )

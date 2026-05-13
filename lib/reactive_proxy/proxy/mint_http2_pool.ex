@@ -2122,11 +2122,11 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         {:error, reason}
 
       {:ok, opts} ->
-        do_establish_https_connection(host, port, opts, start_time)
+        do_establish_https_connection(host, port, tenant_id, opts, start_time)
     end
   end
 
-  defp do_establish_https_connection(host, port, t_opts, start_time) do
+  defp do_establish_https_connection(host, port, tenant_id, t_opts, start_time) do
     conn_opts = [
       mode: :active,
       # Try HTTP/2 with fallback to HTTP/1.1
@@ -2157,7 +2157,7 @@ defmodule ReactiveProxy.Proxy.MintHttp2Pool do
         # Write the negotiated protocol back to the cache so future requests skip
         # the optimistic :http2 guess and go directly to the right protocol pool.
         protocol_atom = if protocol == "HTTP/2", do: :http2, else: :http1
-        ProtocolCache.store_protocol(host, port, protocol_atom, :detected)
+        ProtocolCache.store_protocol(tenant_id, :https, host, port, protocol_atom, :detected)
 
         # For HTTP/2 in active mode, drain any pending messages (SETTINGS, etc.)
         # that arrived during connection setup. This ensures Mint's state is

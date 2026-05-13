@@ -1178,7 +1178,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp do_update_tenant_via_api(tenant_id, body, api_key, retries) do
-    case Req.patch("http://127.0.0.1:4000/api/system/tenants/#{tenant_id}",
+    case Req.patch("http://127.0.0.1:#{@phoenix_port}/api/system/tenants/#{tenant_id}",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -1225,7 +1225,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def refresh_remote_settings_cache do
     api_key = get_system_test_api_key()
 
-    case Req.post("http://127.0.0.1:4000/api/system/refresh-settings",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/refresh-settings",
            headers: [
              {"authorization", "Bearer #{api_key}"},
              {"content-type", "application/json"}
@@ -1261,7 +1261,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     api_key = get_system_test_api_key()
     body = Jason.encode!(%{tenant_id: tenant_id})
 
-    case Req.post("http://127.0.0.1:4000/api/system/invalidate-routing-rules-cache",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/invalidate-routing-rules-cache",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -1301,7 +1301,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     api_key = get_system_test_api_key()
     body = Jason.encode!(%{tenant_id: tenant_id})
 
-    case Req.post("http://127.0.0.1:4000/api/system/invalidate-tests-cache",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/invalidate-tests-cache",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -1338,7 +1338,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     api_key = get_system_test_api_key()
     body = Jason.encode!(%{tenant_id: tenant_id})
 
-    case Req.post("http://127.0.0.1:4000/api/system/invalidate-all-caches",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/invalidate-all-caches",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -2244,9 +2244,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Verify that required services are running.
   """
   def verify_services_running do
-    # Check proxy on port 8888
+    proxy_port = String.to_integer(System.get_env("PROXY_PORT", "8888"))
+    phoenix_port = String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
+
     proxy_running =
-      case :gen_tcp.connect(~c"127.0.0.1", 8888, [:binary, active: false], 1000) do
+      case :gen_tcp.connect(~c"127.0.0.1", proxy_port, [:binary, active: false], 1000) do
         {:ok, socket} ->
           :gen_tcp.close(socket)
           true
@@ -2255,9 +2257,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           false
       end
 
-    # Check Phoenix on port 4000
     phoenix_running =
-      case :gen_tcp.connect(~c"127.0.0.1", 4000, [:binary, active: false], 1000) do
+      case :gen_tcp.connect(~c"127.0.0.1", phoenix_port, [:binary, active: false], 1000) do
         {:ok, socket} ->
           :gen_tcp.close(socket)
           true
@@ -2267,12 +2268,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       end
 
     if not proxy_running do
-      Logger.error("Proxy server not running on port 8888!")
+      Logger.error("Proxy server not running on port #{proxy_port}!")
       Logger.error("Please start it with: mix phx.server")
     end
 
     if not phoenix_running do
-      Logger.error("Phoenix server not running on port 4000!")
+      Logger.error("Phoenix server not running on port #{phoenix_port}!")
       Logger.error("Please start it with: mix phx.server")
     end
 
@@ -2354,7 +2355,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
     body = Jason.encode!(%{"tenant_id" => tenant_id, "reset_mode" => true})
 
-    case Req.post("http://127.0.0.1:4000/api/system/reset-rate-limits",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/reset-rate-limits",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},

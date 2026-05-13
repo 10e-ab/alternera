@@ -3,11 +3,16 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   Protocol caching for HTTP/1.1 vs HTTP/2 support.
 
   On HTTPS cache miss, returns `:http2` optimistically — the real connection
-  in MintHttp2Pool already negotiates ALPN and writes the result back via
-  `store_protocol/4`. The existing HTTP/1.1 fallback machinery in
-  `make_http2_request_with_fallback` handles servers that don't support HTTP/2.
+  in MintHttp2Pool (and, after 024, the streaming H2 connector) already
+  negotiates ALPN and writes the result back via `store_protocol/6`. The
+  existing HTTP/1.1 fallback machinery handles servers that don't support
+  HTTP/2.
 
   Includes blacklisting mechanism for servers that fail with HTTP/2.
+
+  Feature 024 (FR-009) tenant-keyed the cache: ETS keys are now
+  `{tenant_id, host, port, scheme}` instead of `{host, port}`. Pre-024
+  entries with the old shape are silently ignored on lookup.
   """
 
   use GenServer
@@ -17,8 +22,11 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
 
   @protocol_cache_table :http_protocol_cache
 
+  @type scheme :: :http | :https
+  @type protocol :: :http1 | :http2
+
   # TTLs are cached in persistent_term at init for zero-cost reads on the hot path.
-  # store_protocol/4 and blacklist_http2/2 are called directly from caller processes
+  # store_protocol/6 and blacklist_http2/4 are called directly from caller processes
   # (not via GenServer), so GenServer state caching is not an option.
   defp cache_ttl_ms,
     do: :persistent_term.get({__MODULE__, :cache_ttl_ms}, Defaults.protocol_cache_ttl_ms())
@@ -34,84 +42,113 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   end
 
   @doc """
-  Get the protocol for a host, using cache if available.
-  Returns :http1 or :http2
+  Get the protocol for a `(tenant, host, port, scheme)` target, using cache if available.
+  Returns `:http1` or `:http2`.
 
-  On HTTPS cache miss, returns :http2 optimistically. The real connection
-  negotiates ALPN and stores the result back via store_protocol/4.
+  On HTTPS cache miss, returns `:http2` optimistically. The real connection
+  negotiates ALPN and stores the result back via `store_protocol/6`.
 
   Options:
-    - :force_http2 - When true and scheme is :http, returns :http2 for h2c (HTTP/2 cleartext)
+    - `:force_http2` — when true and scheme is `:http`, returns `:http2` for h2c
   """
-  def get_protocol(scheme, host, port, _tenant_id \\ "default", opts \\ []) do
+  @spec get_protocol(scheme(), String.t(), non_neg_integer(), String.t(), keyword()) :: protocol()
+  def get_protocol(scheme, host, port, tenant_id \\ "default", opts \\ []) do
     force_http2 = Keyword.get(opts, :force_http2, false)
 
-    # HTTP uses HTTP/1.1 by default, unless force_http2 is set (h2c mode)
-    if scheme == :http do
-      if force_http2 do
+    # HTTP uses HTTP/1.1 by default, unless force_http2 is set (h2c mode) or
+    # the cache holds an explicit observation for this tenant.
+    cond do
+      scheme == :http and not force_http2 ->
+        case lookup_cache(tenant_id, host, port, scheme) do
+          {:ok, protocol, _source} ->
+            protocol
+
+          _ ->
+            :http1
+        end
+
+      scheme == :http and force_http2 ->
         Logger.debug("Using h2c (HTTP/2 cleartext) for #{host}:#{port} due to force_http2 option")
         :http2
-      else
-        :http1
-      end
-    else
-      case lookup_cache(host, port) do
-        {:ok, protocol, _source} ->
-          protocol
 
-        :not_found ->
-          Logger.debug("No cached protocol for #{host}:#{port}, optimistically trying HTTP/2")
-          :http2
+      true ->
+        case lookup_cache(tenant_id, host, port, scheme) do
+          {:ok, protocol, _source} ->
+            protocol
 
-        :expired ->
-          Logger.debug(
-            "Cached protocol expired for #{host}:#{port}, optimistically trying HTTP/2"
-          )
+          :not_found ->
+            Logger.debug(
+              "No cached protocol for #{tenant_id}@#{host}:#{port} (#{scheme}), optimistically trying HTTP/2"
+            )
 
-          :http2
-      end
+            :http2
+
+          :expired ->
+            Logger.debug(
+              "Cached protocol expired for #{tenant_id}@#{host}:#{port} (#{scheme}), optimistically trying HTTP/2"
+            )
+
+            :http2
+        end
     end
   end
 
   @doc """
-  Store the negotiated protocol for a host in the cache.
-  Called by MintHttp2Pool after ALPN negotiation on the real connection.
+  Store the negotiated protocol for a `(tenant, host, port, scheme)` target.
+
+  Called by upstream connectors after ALPN negotiation (or h2c preface
+  exchange) on the real connection.
   """
-  def store_protocol(host, port, protocol, source) do
+  @spec store_protocol(String.t(), scheme(), String.t(), non_neg_integer(), protocol(), atom()) ::
+          :ok
+  def store_protocol(tenant_id, scheme, host, port, protocol, source) do
     now = System.monotonic_time(:millisecond)
     expires_at = now + cache_ttl_ms()
 
     entry = {protocol, now, expires_at, source}
-    :ets.insert(@protocol_cache_table, {{host, port}, entry})
+    :ets.insert(@protocol_cache_table, {{tenant_id, host, port, scheme}, entry})
 
-    Logger.debug("Cached protocol #{protocol} for #{host}:#{port} (source: #{source})")
+    Logger.debug(
+      "Cached protocol #{protocol} for #{tenant_id}@#{host}:#{port} (#{scheme}, source: #{source})"
+    )
+
+    :ok
   end
 
   @doc """
-  Blacklist HTTP/2 for a host after repeated failures.
+  Blacklist HTTP/2 for a `(tenant, host, port, scheme)` target after repeated failures.
   Forces HTTP/1.1 for the blacklist duration.
   """
-  def blacklist_http2(host, port) do
-    Logger.warning("Blacklisting HTTP/2 for #{host}:#{port} for #{blacklist_ttl_ms()}ms")
+  @spec blacklist_http2(String.t(), scheme(), String.t(), non_neg_integer()) :: :ok
+  def blacklist_http2(tenant_id, scheme, host, port) do
+    Logger.warning(
+      "Blacklisting HTTP/2 for #{tenant_id}@#{host}:#{port} (#{scheme}) for #{blacklist_ttl_ms()}ms"
+    )
 
     now = System.monotonic_time(:millisecond)
     entry = {:http1, now, now + blacklist_ttl_ms(), :blacklisted}
-    :ets.insert(@protocol_cache_table, {{host, port}, entry})
+    :ets.insert(@protocol_cache_table, {{tenant_id, host, port, scheme}, entry})
 
     # Update stats asynchronously
     GenServer.cast(__MODULE__, :record_blacklist)
+    :ok
   end
 
   @doc """
-  Clear the cache for a specific host or all hosts.
+  Clear the cache.
+
+  - `clear_cache()` — clear every entry
+  - `clear_cache(tenant_id, scheme, host, port)` — clear one entry
   """
-  def clear_cache(host \\ nil, port \\ nil) do
-    GenServer.call(__MODULE__, {:clear_cache, host, port})
+  def clear_cache do
+    GenServer.call(__MODULE__, :clear_cache_all)
   end
 
-  @doc """
-  Get cache statistics.
-  """
+  def clear_cache(tenant_id, scheme, host, port) do
+    GenServer.call(__MODULE__, {:clear_cache_one, tenant_id, scheme, host, port})
+  end
+
+  @doc "Get cache statistics."
   def get_stats do
     GenServer.call(__MODULE__, :get_stats)
   end
@@ -137,13 +174,13 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
   end
 
   @impl true
-  def handle_call({:clear_cache, nil, nil}, _from, state) do
+  def handle_call(:clear_cache_all, _from, state) do
     :ets.delete_all_objects(@protocol_cache_table)
     {:reply, :ok, state}
   end
 
-  def handle_call({:clear_cache, host, port}, _from, state) do
-    :ets.delete(@protocol_cache_table, {host, port})
+  def handle_call({:clear_cache_one, tenant_id, scheme, host, port}, _from, state) do
+    :ets.delete(@protocol_cache_table, {tenant_id, host, port, scheme})
     {:reply, :ok, state}
   end
 
@@ -164,16 +201,15 @@ defmodule ReactiveProxy.Proxy.ProtocolCache do
 
   # Private functions
 
-  defp lookup_cache(host, port) do
+  defp lookup_cache(tenant_id, host, port, scheme) do
     now = System.monotonic_time(:millisecond)
+    key = {tenant_id, host, port, scheme}
 
-    case :ets.lookup(@protocol_cache_table, {host, port}) do
-      [{{^host, ^port}, {protocol, _detected_at, expires_at, source}}] ->
-        # Check if entry has expired
+    case :ets.lookup(@protocol_cache_table, key) do
+      [{^key, {protocol, _detected_at, expires_at, source}}] ->
         if expires_at && now >= expires_at do
           :expired
         else
-          # Entry is still valid
           GenServer.cast(__MODULE__, {:record_hit})
           {:ok, protocol, source}
         end
