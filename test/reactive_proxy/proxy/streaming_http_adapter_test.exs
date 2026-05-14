@@ -77,7 +77,9 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
       assert resp.body == "hello world"
       assert resp.headers["content-type"] == ["text/plain"]
       assert resp.headers["content-length"] == ["11"]
-      assert is_map(resp.private)
+      assert resp.private[:protocol_version] == "HTTP/1.1"
+      assert resp.private[:protocol_negotiated] == true
+      assert resp.private[:alpn_protocol] == nil
     end
 
     test "request line + Host header sent to upstream" do
@@ -356,6 +358,8 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
       assert {:ok, %Response{status: 200, body: "h2-hello"} = resp} = Task.await(task, 3_000)
       assert resp.headers["content-type"] == ["text/plain"]
       assert resp.trailers == nil
+      assert resp.private[:protocol_version] == "HTTP/2"
+      assert resp.private[:alpn_protocol] == "h2"
 
       _ = ps
     end
@@ -631,6 +635,26 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
       send_peer_rst_stream(ctx.peer, sid, 0x2)
 
       assert_receive {:http2_completion, ^caller_ref, {:error, {:upstream_rst, 0x2}}}, 2_000
+    end
+
+    test "h2_alpn_failure?/1 — TLS no_application_protocol matches; other shapes don't" do
+      # The shape produced by H2ConnectionHolder.acquire/5 when the
+      # peer's ServerHello doesn't advertise h2 in ALPN.
+      assert StreamingHttpAdapter.h2_alpn_failure?(
+               {:tls_connect_failed,
+                {:tls_alert,
+                 {:no_application_protocol,
+                  ~c"TLS client: In state hello received SERVER ALERT: Fatal - No application protocol\n"}}}
+             )
+
+      # Other tls_connect_failed shapes (econnrefused, timeout) MUST NOT
+      # trigger fallback — those are unrelated transport problems.
+      refute StreamingHttpAdapter.h2_alpn_failure?({:tls_connect_failed, :econnrefused})
+      refute StreamingHttpAdapter.h2_alpn_failure?({:tls_connect_failed, :timeout})
+
+      # Random other errors don't fall back either.
+      refute StreamingHttpAdapter.h2_alpn_failure?({:error, :something_else})
+      refute StreamingHttpAdapter.h2_alpn_failure?(:noproc)
     end
 
     test "callback that raises does not crash the drainer; completion still arrives" do

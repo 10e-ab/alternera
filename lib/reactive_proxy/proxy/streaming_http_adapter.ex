@@ -171,9 +171,6 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
          opts,
          timeout
        ) do
-    caller_pid = self()
-    caller_ref = make_ref()
-
     decoded_headers = build_h2_request_headers(method, scheme, host, port, path, headers)
     has_body? = body_present?(body)
 
@@ -181,11 +178,46 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
       opts
       |> Keyword.take([:connect_timeout_ms, :tls_opts, :idle_close_ms])
 
+    # Acquire happens synchronously here (not in the spawned drainer)
+    # so an ALPN-mismatch upstream surfaces as `{:fallback_to_sync,
+    # :alpn_no_match}` BEFORE we hand a caller_ref back. The caller
+    # (http_proxy_server.ex:7908) routes that to the sync path,
+    # which then performs the H1 fallback via h2_request/10 →
+    # h1_request/10.
+    case H2ConnectionHolder.acquire(tenant_id, host, port, scheme, acquire_opts) do
+      {:ok, holder} ->
+        spawn_h2_async_drainer_on_holder(
+          holder,
+          decoded_headers,
+          has_body?,
+          body,
+          response_callback,
+          timeout
+        )
+
+      {:error, reason} ->
+        if h2_alpn_failure?(reason) do
+          {:fallback_to_sync, :alpn_no_match}
+        else
+          {:error, reason}
+        end
+    end
+  end
+
+  defp spawn_h2_async_drainer_on_holder(
+         holder,
+         decoded_headers,
+         has_body?,
+         body,
+         response_callback,
+         timeout
+       ) do
+    caller_pid = self()
+    caller_ref = make_ref()
+
     spawn(fn ->
       result =
-        with {:ok, holder} <-
-               H2ConnectionHolder.acquire(tenant_id, host, port, scheme, acquire_opts),
-             {:ok, stream_handle} <-
+        with {:ok, stream_handle} <-
                H2ConnectionHolder.open_stream(holder, decoded_headers, not has_body?),
              :ok <- maybe_send_h2_body(stream_handle, body) do
           drain_h2_response_async(stream_handle, response_callback, timeout)
@@ -557,7 +589,11 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
       headers: combine_response_headers(headers_list),
       body: body_bin,
       trailers: nil,
-      private: %{}
+      private: %{
+        protocol_version: "HTTP/1.1",
+        protocol_negotiated: true,
+        alpn_protocol: nil
+      }
     }
   end
 
@@ -577,26 +613,56 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
       opts
       |> Keyword.take([:connect_timeout_ms, :tls_opts, :idle_close_ms])
 
-    with {:ok, holder} <- H2ConnectionHolder.acquire(tenant_id, host, port, scheme, acquire_opts) do
-      decoded_headers = build_h2_request_headers(method, scheme, host, port, path, headers)
-      has_body? = body_present?(body)
+    case H2ConnectionHolder.acquire(tenant_id, host, port, scheme, acquire_opts) do
+      {:ok, holder} ->
+        do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, timeout)
 
-      case H2ConnectionHolder.open_stream(holder, decoded_headers, not has_body?) do
-        {:ok, stream_handle} ->
-          case maybe_send_h2_body(stream_handle, body) do
-            :ok ->
-              drain_h2_response(stream_handle, timeout)
+      {:error, reason} ->
+        if h2_alpn_failure?(reason) do
+          # Upstream doesn't speak h2 over ALPN — transparently downgrade
+          # to HTTP/1.1 outbound, matching MintPoolHttpClient's
+          # `{:http1_fallback_final, _}` contract that the legacy sync
+          # call sites (http_proxy_server.ex:7929+) already handle.
+          h1_result =
+            h1_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
 
-            {:error, reason} ->
-              H2ConnectionHolder.reset_stream(stream_handle, 0x8)
-              {:error, reason}
-          end
-
-        {:error, _} = error ->
-          error
-      end
+          {:http1_fallback_final, h1_result}
+        else
+          {:error, reason}
+        end
     end
   end
+
+  defp do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, timeout) do
+    decoded_headers = build_h2_request_headers(method, scheme, host, port, path, headers)
+    has_body? = body_present?(body)
+
+    case H2ConnectionHolder.open_stream(holder, decoded_headers, not has_body?) do
+      {:ok, stream_handle} ->
+        case maybe_send_h2_body(stream_handle, body) do
+          :ok ->
+            drain_h2_response(stream_handle, timeout)
+
+          {:error, reason} ->
+            H2ConnectionHolder.reset_stream(stream_handle, 0x8)
+            {:error, reason}
+        end
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  @doc false
+  # Matches the TLS-ALPN failure shape that H2ConnectionHolder.acquire/5
+  # surfaces when the upstream doesn't advertise h2 in its ServerHello.
+  # `:tls_alert` is the wrapped shape OTP `:ssl` returns; the
+  # `:no_application_protocol` atom is the alert name. Public so the
+  # test suite can verify the predicate without a real TLS upstream.
+  def h2_alpn_failure?({:tls_connect_failed, {:tls_alert, {:no_application_protocol, _}}}),
+    do: true
+
+  def h2_alpn_failure?(_), do: false
 
   defp body_present?(nil), do: false
   defp body_present?(""), do: false
@@ -732,7 +798,11 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
       headers: combine_response_headers(headers_list),
       body: IO.iodata_to_binary(body_iolist),
       trailers: trailers,
-      private: %{}
+      private: %{
+        protocol_version: "HTTP/2",
+        protocol_negotiated: true,
+        alpn_protocol: "h2"
+      }
     }
   end
 
