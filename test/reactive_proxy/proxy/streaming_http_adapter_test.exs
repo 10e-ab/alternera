@@ -1,7 +1,9 @@
 defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
   use ExUnit.Case, async: false
+  import Bitwise, only: [|||: 2]
 
   alias ReactiveProxy.Proxy.{Response, StreamingHttpAdapter}
+  alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, H2FrameRouter, H2HpackCodecPair}
 
   # A loopback HTTP/1.1 "server": a process that accepts one TCP
   # connection, reads the request, and emits a canned response. Returns
@@ -199,17 +201,6 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
   end
 
   describe "request/5 — protocol preference" do
-    test ":http2 preference returns {:error, :not_implemented_h2} (A.1 scope)" do
-      assert {:error, :not_implemented_h2} =
-               StreamingHttpAdapter.request(
-                 :get,
-                 "https://example.test/",
-                 [],
-                 nil,
-                 protocol_preference: :http2
-               )
-    end
-
     test "unknown protocol preference is rejected explicitly" do
       assert {:error, {:unknown_protocol_preference, :http3}} =
                StreamingHttpAdapter.request(
@@ -219,6 +210,259 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
                  nil,
                  protocol_preference: :http3
                )
+    end
+  end
+
+  ## ── HTTP/2 outbound — loopback peer scaffold ─────────────────────────
+
+  # Spawns a pre-registered H2ConnectionHolder backed by a loopback TCP
+  # socket. The test process owns the OTHER end of the socket and acts
+  # as the upstream H2 server peer — it reads frames the holder writes
+  # and writes frames the holder consumes. The adapter, when called
+  # with the matching tenant_id + host + port + scheme, finds the
+  # holder via `H2HolderRegistry` and skips connect/handshake entirely.
+  defp h2_holder_via_registry(tenant_id, opts \\ []) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, peer_sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    holder_sock =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "loopback accept timeout"
+      end
+
+    holder_opts =
+      [
+        upstream_socket: holder_sock,
+        tenant_id: tenant_id,
+        host: "127.0.0.1",
+        port: port,
+        scheme: :http,
+        defer_activate: true,
+        idle_close_ms: 60_000,
+        registry_key: {tenant_id, "127.0.0.1", port, :http}
+      ] ++ opts
+
+    {:ok, holder} = H2ConnectionHolder.start_link(holder_opts)
+    :ok = :gen_tcp.controlling_process(holder_sock, holder)
+    :ok = H2ConnectionHolder.activate(holder)
+
+    %{holder: holder, peer: peer_sock, port: port, tenant_id: tenant_id}
+  end
+
+  defp peer_state,
+    do: %{router: H2FrameRouter.new(), pending: [], hpack_dec: H2HpackCodecPair.new(4096, 4096)}
+
+  defp recv_one_frame(_peer, %{pending: [frame | rest]} = state),
+    do: {frame, %{state | pending: rest}}
+
+  defp recv_one_frame(peer_sock, %{pending: []} = state) do
+    case :gen_tcp.recv(peer_sock, 0, 1_000) do
+      {:ok, bytes} ->
+        {:ok, frames, new_router} = H2FrameRouter.feed(state.router, bytes)
+
+        case frames do
+          [frame | rest] -> {frame, %{state | router: new_router, pending: rest}}
+          [] -> recv_one_frame(peer_sock, %{state | router: new_router})
+        end
+
+      other ->
+        raise "frame recv failed: #{inspect(other)}"
+    end
+  end
+
+  defp send_peer_headers(peer_sock, hpack, sid, decoded, end_stream?) do
+    {:ok, header_block, new_hpack} = H2HpackCodecPair.encode(hpack, decoded)
+    flags = 0x4 ||| if end_stream?, do: 0x1, else: 0
+    frame = encode_frame(0x1, flags, sid, header_block)
+    :ok = :gen_tcp.send(peer_sock, frame)
+    new_hpack
+  end
+
+  defp send_peer_data(peer_sock, sid, payload, end_stream?) do
+    flags = if end_stream?, do: 0x1, else: 0
+    frame = encode_frame(0x0, flags, sid, payload)
+    :ok = :gen_tcp.send(peer_sock, frame)
+  end
+
+  defp send_peer_rst_stream(peer_sock, sid, error_code) do
+    frame = encode_frame(0x3, 0, sid, <<error_code::32>>)
+    :ok = :gen_tcp.send(peer_sock, frame)
+  end
+
+  defp encode_frame(type, flags, stream_id, payload) do
+    length = byte_size(payload)
+    <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  describe "request/5 — HTTP/2 outbound" do
+    test "GET with no body — response head + data + end_stream" do
+      ctx = h2_holder_via_registry("test-h2-get")
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      task =
+        Task.async(fn ->
+          StreamingHttpAdapter.request(
+            :get,
+            "http://127.0.0.1:#{ctx.port}/foo",
+            [{"accept", "text/plain"}],
+            nil,
+            tenant_id: ctx.tenant_id,
+            protocol_preference: :http2,
+            timeout: 2_000
+          )
+        end)
+
+      ps = peer_state()
+      {frame, ps} = recv_one_frame(ctx.peer, ps)
+      assert {:headers, sid, true, true, header_block} = frame
+
+      {:ok, decoded, _} =
+        H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), header_block)
+
+      assert {":method", "GET"} in decoded
+      assert {":scheme", "http"} in decoded
+      assert {":authority", "127.0.0.1:#{ctx.port}"} in decoded
+      assert {":path", "/foo"} in decoded
+      assert {"accept", "text/plain"} in decoded
+
+      _peer_hpack =
+        send_peer_headers(
+          ctx.peer,
+          peer_hpack,
+          sid,
+          [
+            {":status", "200"},
+            {"content-type", "text/plain"}
+          ],
+          false
+        )
+
+      send_peer_data(ctx.peer, sid, "h2-hello", true)
+
+      assert {:ok, %Response{status: 200, body: "h2-hello"} = resp} = Task.await(task, 3_000)
+      assert resp.headers["content-type"] == ["text/plain"]
+      assert resp.trailers == nil
+
+      _ = ps
+    end
+
+    test "POST with body — request body framed + response with trailers" do
+      ctx = h2_holder_via_registry("test-h2-post-trailers")
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      task =
+        Task.async(fn ->
+          StreamingHttpAdapter.request(
+            :post,
+            "http://127.0.0.1:#{ctx.port}/submit",
+            [{"content-type", "application/json"}],
+            ~s({"a":1}),
+            tenant_id: ctx.tenant_id,
+            protocol_preference: :http2,
+            timeout: 2_000
+          )
+        end)
+
+      ps = peer_state()
+      {headers_frame, ps} = recv_one_frame(ctx.peer, ps)
+      # tuple is {:headers, sid, end_stream, end_headers, block}
+      assert {:headers, sid, false, true, _hb} = headers_frame
+
+      {data_frame, _ps} = recv_one_frame(ctx.peer, ps)
+      assert {:data, ^sid, true, ~s({"a":1})} = data_frame
+
+      _peer_hpack =
+        send_peer_headers(
+          ctx.peer,
+          peer_hpack,
+          sid,
+          [{":status", "200"}, {"x-h2-body", "yes"}],
+          false
+        )
+
+      send_peer_data(ctx.peer, sid, "abc", false)
+      send_peer_data(ctx.peer, sid, "def", false)
+
+      _ =
+        send_peer_headers(
+          ctx.peer,
+          peer_hpack,
+          sid,
+          [{"x-trailer-1", "tval"}],
+          true
+        )
+
+      assert {:ok, %Response{} = resp} = Task.await(task, 3_000)
+      assert resp.status == 200
+      assert resp.body == "abcdef"
+      assert resp.headers["x-h2-body"] == ["yes"]
+      assert resp.trailers == [{"x-trailer-1", "tval"}]
+    end
+
+    test "upstream RST_STREAM surfaces as {:error, {:upstream_rst, code}}" do
+      ctx = h2_holder_via_registry("test-h2-rst")
+
+      task =
+        Task.async(fn ->
+          StreamingHttpAdapter.request(
+            :get,
+            "http://127.0.0.1:#{ctx.port}/abort",
+            [],
+            nil,
+            tenant_id: ctx.tenant_id,
+            protocol_preference: :http2,
+            timeout: 2_000
+          )
+        end)
+
+      ps = peer_state()
+      {frame, _ps} = recv_one_frame(ctx.peer, ps)
+      assert {:headers, sid, true, true, _hb} = frame
+
+      # 0xa = HTTP_1_1_REQUIRED — arbitrary nonzero code for the test.
+      send_peer_rst_stream(ctx.peer, sid, 0xa)
+
+      assert {:error, {:upstream_rst, 0xa}} = Task.await(task, 3_000)
+    end
+
+    test "head-only response (status 204, end_stream on HEADERS) → empty body" do
+      ctx = h2_holder_via_registry("test-h2-204")
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      task =
+        Task.async(fn ->
+          StreamingHttpAdapter.request(
+            :delete,
+            "http://127.0.0.1:#{ctx.port}/r/1",
+            [],
+            nil,
+            tenant_id: ctx.tenant_id,
+            protocol_preference: :http2,
+            timeout: 2_000
+          )
+        end)
+
+      ps = peer_state()
+      {frame, _ps} = recv_one_frame(ctx.peer, ps)
+      assert {:headers, sid, true, true, _hb} = frame
+
+      _ = send_peer_headers(ctx.peer, peer_hpack, sid, [{":status", "204"}], true)
+
+      assert {:ok, %Response{status: 204, body: ""}} = Task.await(task, 3_000)
     end
   end
 end

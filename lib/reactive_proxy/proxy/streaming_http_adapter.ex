@@ -16,10 +16,9 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
   This file ships in three commits:
 
-    * **A.1 (this commit)** — sync `request/5` for HTTP/1.1 outbound
-      only. HTTP/2 outbound returns `{:error, :not_implemented}`.
-    * **A.2** — sync `request/5` for HTTP/2 outbound via
-      `H2ConnectionHolder`.
+    * **A.1** — sync `request/5` for HTTP/1.1 outbound only.
+    * **A.2 (this commit)** — sync `request/5` for HTTP/2 outbound
+      via `H2ConnectionHolder` per-stream drain loop.
     * **A.3** — `request_async/5`, matching the
       `{:streaming_response, ref, ...}` message contract of the
       legacy `MintPoolHttpClient.request_async/5`.
@@ -38,7 +37,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
   require Logger
 
   alias ReactiveProxy.Proxy.Response
-  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, H2ConnectionHolder}
 
   @default_timeout_ms 60_000
 
@@ -56,8 +55,8 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     * `:tenant_id` — defaults to `"default"`. Threaded through to the
       `H1ConnectionPool.acquire/5` registry key.
     * `:timeout` — overall response timeout in ms; defaults to 60_000.
-    * `:protocol_preference` — `:http1` honored. `:http2` not yet
-      implemented in A.1 — returns `{:error, :not_implemented_h2}`.
+    * `:protocol_preference` — `:http1` (default, also `:auto`) and
+      `:http2` honored.
     * `:connect_timeout_ms`, `:tls_opts`, `:size` — passed through to
       `H1ConnectionPool.acquire/5` on first connection.
   """
@@ -80,7 +79,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         h1_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
 
       proto_pref == :http2 ->
-        {:error, :not_implemented_h2}
+        h2_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
 
       true ->
         {:error, {:unknown_protocol_preference, proto_pref}}
@@ -321,6 +320,172 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     Enum.reduce(headers_list, %{}, fn {name, value}, acc ->
       Map.update(acc, name, [value], fn existing -> existing ++ [value] end)
     end)
+  end
+
+  ## ── HTTP/2 outbound ──────────────────────────────────────────────────
+
+  defp h2_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout) do
+    acquire_opts =
+      opts
+      |> Keyword.take([:connect_timeout_ms, :tls_opts, :idle_close_ms])
+
+    with {:ok, holder} <- H2ConnectionHolder.acquire(tenant_id, host, port, scheme, acquire_opts) do
+      decoded_headers = build_h2_request_headers(method, scheme, host, port, path, headers)
+      has_body? = body_present?(body)
+
+      case H2ConnectionHolder.open_stream(holder, decoded_headers, not has_body?) do
+        {:ok, stream_handle} ->
+          case maybe_send_h2_body(stream_handle, body) do
+            :ok ->
+              drain_h2_response(stream_handle, timeout)
+
+            {:error, reason} ->
+              H2ConnectionHolder.reset_stream(stream_handle, 0x8)
+              {:error, reason}
+          end
+
+        {:error, _} = error ->
+          error
+      end
+    end
+  end
+
+  defp body_present?(nil), do: false
+  defp body_present?(""), do: false
+  defp body_present?(body) when is_binary(body), do: byte_size(body) > 0
+  defp body_present?(body) when is_list(body), do: IO.iodata_length(body) > 0
+
+  defp maybe_send_h2_body(_handle, nil), do: :ok
+  defp maybe_send_h2_body(_handle, ""), do: :ok
+
+  defp maybe_send_h2_body(handle, body) do
+    H2ConnectionHolder.send_data(handle, body, true)
+  end
+
+  defp build_h2_request_headers(method, scheme, host, port, path, headers_in) do
+    method_str = method |> to_string() |> String.upcase()
+    authority = h2_authority(host, port, scheme)
+
+    pseudo = [
+      {":method", method_str},
+      {":scheme", to_string(scheme)},
+      {":authority", authority},
+      {":path", path}
+    ]
+
+    regular =
+      headers_in
+      |> normalize_headers()
+      |> Enum.reject(fn {name, _value} ->
+        String.downcase(name) in [
+          "host",
+          "connection",
+          "keep-alive",
+          "proxy-connection",
+          "transfer-encoding",
+          "upgrade"
+        ]
+      end)
+      |> Enum.map(fn {name, value} -> {String.downcase(name), to_string(value)} end)
+
+    pseudo ++ regular
+  end
+
+  defp h2_authority(host, port, :https) when port == 443, do: host
+  defp h2_authority(host, port, :http) when port == 80, do: host
+  defp h2_authority(host, port, _), do: "#{host}:#{port}"
+
+  # Drain loop: collects `{:h2_stream, ref, _}` events for `stream_handle.ref`
+  # into a `%Response{}`. Treats the first HEADERS event as the response
+  # head; if a second HEADERS event arrives after data, it's treated as
+  # trailers per RFC 7540 §8.1.
+  defp drain_h2_response(%{ref: ref} = handle, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    drain_h2_loop(ref, handle, _phase = :head, _status = nil, _hdrs = [], _body = [], _trailers = nil, deadline)
+  end
+
+  defp drain_h2_loop(ref, handle, phase, status, hdrs, body_acc, trailers, deadline) do
+    remaining = max(0, deadline - System.monotonic_time(:millisecond))
+
+    receive do
+      {:h2_stream, ^ref, {:headers, decoded, end_stream?}} ->
+        case phase do
+          :head ->
+            {new_status, regular} = split_pseudo_headers(decoded)
+
+            if end_stream? do
+              {:ok, build_h2_response_struct(new_status, regular, body_acc, trailers)}
+            else
+              drain_h2_loop(ref, handle, :body, new_status, regular, body_acc, trailers, deadline)
+            end
+
+          :body ->
+            new_trailers =
+              decoded
+              |> Enum.reject(fn {k, _} -> String.starts_with?(k, ":") end)
+              |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+
+            {:ok, build_h2_response_struct(status, hdrs, body_acc, new_trailers)}
+        end
+
+      {:h2_stream, ^ref, {:data, bytes, end_stream?}} ->
+        new_body = [body_acc, bytes]
+
+        if end_stream? do
+          {:ok, build_h2_response_struct(status, hdrs, new_body, trailers)}
+        else
+          drain_h2_loop(ref, handle, phase, status, hdrs, new_body, trailers, deadline)
+        end
+
+      {:h2_stream, ^ref, {:rst_stream, code}} ->
+        {:error, {:upstream_rst, code}}
+
+      {:h2_stream, ^ref, evt} when evt in [:flow_paused, :flow_resumed] ->
+        drain_h2_loop(ref, handle, phase, status, hdrs, body_acc, trailers, deadline)
+
+      {:h2_holder, _pid, {:closed, reason}} ->
+        {:error, {:upstream_closed, reason}}
+
+      {:h2_holder, _pid, {:goaway, _last_id, code}} ->
+        {:error, {:upstream_goaway, code}}
+
+      {:h2_holder, _pid, {:settings_changed, _}} ->
+        drain_h2_loop(ref, handle, phase, status, hdrs, body_acc, trailers, deadline)
+    after
+      remaining ->
+        H2ConnectionHolder.reset_stream(handle, 0x8)
+        {:error, :timeout}
+    end
+  end
+
+  defp split_pseudo_headers(decoded) do
+    {pseudo, regular} = Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
+
+    status =
+      case Enum.find(pseudo, fn {k, _} -> k == ":status" end) do
+        {":status", v} when is_binary(v) -> parse_status(v)
+        _ -> nil
+      end
+
+    regular_lc = Enum.map(regular, fn {k, v} -> {String.downcase(k), v} end)
+    {status, regular_lc}
+  end
+
+  defp parse_status(s) do
+    case Integer.parse(s) do
+      {n, _} -> n
+      _ -> nil
+    end
+  end
+
+  defp build_h2_response_struct(status, headers_list, body_iolist, trailers) do
+    %Response{
+      status: status,
+      headers: combine_response_headers(headers_list),
+      body: IO.iodata_to_binary(body_iolist),
+      trailers: trailers,
+      private: %{}
+    }
   end
 
   ## ── url helpers ──────────────────────────────────────────────────────
