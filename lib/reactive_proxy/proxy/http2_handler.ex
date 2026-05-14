@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.H2StreamWriter
   alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Proxy.HttpClientAdapter
+  alias ReactiveProxy.Proxy.StreamingHttpAdapter
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.HttpUtils
@@ -5056,11 +5057,25 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     result =
       normalize_upstream_result(
-        HttpClientAdapter.request(method_atom, url, headers, request_data.body, opts)
+        outbound_adapter().request(method_atom, url, headers, request_data.body, opts)
       )
 
     emit_upstream_telemetry(result, upstream_start, method, tenant_id)
     result
+  end
+
+  # Feature 024 / T067: pick the upstream HTTP adapter at runtime.
+  # When `:streaming_outbound_adapter` is true, requests dispatch
+  # through `StreamingHttpAdapter` (H1ConnectionPool / H2ConnectionHolder);
+  # when false (default), through the legacy `HttpClientAdapter`
+  # (MintPoolHttpClient). The flag is per-application-env so it can be
+  # toggled via RPC during canary validation without a restart.
+  defp outbound_adapter do
+    if Application.get_env(:reactive_proxy, :streaming_outbound_adapter, false) do
+      StreamingHttpAdapter
+    else
+      HttpClientAdapter
+    end
   end
 
   defp build_upstream_request_params(request_data, tenant_id, response_callback) do

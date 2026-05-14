@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Proxy.HttpClientAdapter
+  alias ReactiveProxy.Proxy.StreamingHttpAdapter
   alias ReactiveProxy.Proxy.HTTPError
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
@@ -7869,7 +7870,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # IMPORTANT: Pass response_callback so the pool sends data chunks via
     # {:streaming_response, id, {:data, chunk}} messages to the streaming loop.
     # Without response_callback, data is buffered in response.body which is truncated at 65536 bytes.
-    async_result = HttpClientAdapter.request_async(method_atom, url, headers, body, opts)
+    async_result = outbound_adapter().request_async(method_atom, url, headers, body, opts)
     Logger.debug("[execute_upstream_request] request_async returned: #{inspect(async_result)}")
 
     case async_result do
@@ -7920,7 +7921,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Sync request path - blocks until response is complete, then drains messages
   defp execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state) do
-    case HttpClientAdapter.request(method_atom, url, headers, body, opts) do
+    case outbound_adapter().request(method_atom, url, headers, body, opts) do
       {:ok, %Response{} = response} ->
         final_response = finalize_streaming_response(response, streaming_state)
         retry_count = get_in(final_response.private, [:retry_count]) || 0
@@ -11883,4 +11884,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp normalize_headers_for_snapshot(_), do: %{}
+
+  # Feature 024 / T068: pick the upstream HTTP adapter at runtime.
+  # When `:streaming_outbound_adapter` is true, the request_async and
+  # request paths dispatch through `StreamingHttpAdapter`
+  # (H1ConnectionPool / H2ConnectionHolder); when false (default),
+  # through the legacy `HttpClientAdapter` (MintPoolHttpClient). The
+  # flag is per-application-env so it can be toggled via RPC during
+  # canary validation without a restart.
+  defp outbound_adapter do
+    if Application.get_env(:reactive_proxy, :streaming_outbound_adapter, false) do
+      StreamingHttpAdapter
+    else
+      HttpClientAdapter
+    end
+  end
 end
