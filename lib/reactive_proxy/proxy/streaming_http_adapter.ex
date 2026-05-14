@@ -38,6 +38,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, H2ConnectionHolder}
+  alias ReactiveProxy.Settings
 
   @default_timeout_ms 60_000
 
@@ -69,20 +70,38 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     path = build_path(uri)
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
-    proto_pref = Keyword.get(opts, :protocol_preference, :http1)
+    proto_pref = resolve_protocol_preference(opts, tenant_id)
 
     cond do
       is_nil(host) ->
         {:error, :invalid_url}
 
-      proto_pref in [:http1, :auto] ->
+      proto_pref == :http1 ->
         h1_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
 
-      proto_pref == :http2 ->
+      proto_pref in [:http2, :auto] ->
+        # `:auto` resolves to h2 first; the h2_request fallback handles
+        # ALPN no_application_protocol by falling back to H1, matching
+        # MintPoolHttpClient's `:auto` semantics.
         h2_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
 
       true ->
         {:error, {:unknown_protocol_preference, proto_pref}}
+    end
+  end
+
+  # When `:protocol_preference` is not in opts (the common case at the
+  # legacy call sites that build opts via build_upstream_request_opts/2),
+  # source it from tenant settings — same precedence rule as
+  # HttpClientAdapter.request/5 lines 30-41.
+  defp resolve_protocol_preference(opts, tenant_id) do
+    case Keyword.fetch(opts, :protocol_preference) do
+      {:ok, pref} ->
+        pref
+
+      :error ->
+        settings = Settings.get_settings(tenant_id)
+        Map.get(settings, :outbound_protocol_preference, :http1)
     end
   end
 
@@ -128,14 +147,14 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     path = build_path(uri)
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
-    proto_pref = Keyword.get(opts, :protocol_preference, :http1)
+    proto_pref = resolve_protocol_preference(opts, tenant_id)
     response_callback = Keyword.get(opts, :response_callback)
 
     cond do
       is_nil(host) ->
         {:error, :invalid_url}
 
-      proto_pref != :http2 ->
+      proto_pref not in [:http2, :auto] ->
         {:fallback_to_sync, :not_http2}
 
       not is_function(response_callback, 1) ->

@@ -43,13 +43,43 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
         new_acc = acc <> bytes
 
         if String.contains?(new_acc, "\r\n\r\n") do
-          new_acc
+          # Headers complete. If the request declares a Content-Length,
+          # keep reading until we've captured that many post-head bytes
+          # (body may arrive in a separate packet from the head).
+          read_request_body(sock, new_acc)
         else
           read_request(sock, new_acc)
         end
 
       _ ->
         acc
+    end
+  end
+
+  defp read_request_body(sock, acc) do
+    case extract_content_length(acc) do
+      nil ->
+        acc
+
+      cl ->
+        [_head, body_seen] = :binary.split(acc, "\r\n\r\n")
+        remaining = cl - byte_size(body_seen)
+
+        if remaining <= 0 do
+          acc
+        else
+          case :gen_tcp.recv(sock, remaining, 500) do
+            {:ok, body_bytes} -> acc <> body_bytes
+            _ -> acc
+          end
+        end
+    end
+  end
+
+  defp extract_content_length(request_bytes) do
+    case Regex.run(~r/(?i)content-length:\s*(\d+)/, request_bytes) do
+      [_, n] -> String.to_integer(n)
+      _ -> nil
     end
   end
 
