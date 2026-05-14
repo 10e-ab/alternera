@@ -394,14 +394,14 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
     case H1ConnectionPool.acquire(tenant_id, host, port, scheme, pool_opts) do
       {:ok, pool_pid} ->
-        run_h1_transaction(pool_pid, host, port, path, method, headers, body, timeout)
+        run_h1_transaction(pool_pid, host, port, path, method, headers, body, opts, timeout)
 
       {:error, _} = error ->
         error
     end
   end
 
-  defp run_h1_transaction(pool_pid, host, port, path, method, headers_in, body, timeout) do
+  defp run_h1_transaction(pool_pid, host, port, path, method, headers_in, body, opts, timeout) do
     method_str = method |> to_string() |> String.upcase()
     request_line = [method_str, " ", path, " HTTP/1.1\r\n"]
     header_block = build_h1_header_block(headers_in, host, port, body)
@@ -427,6 +427,15 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
             end
 
           response = build_response(status, resp_headers, decoded)
+
+          # Feed the response back through `opts[:response_callback]`
+          # so http_proxy_server's `finalize_streaming_response` →
+          # `process_streaming_messages` populates its
+          # StreamingBodyCollector. Without this the recorder writes
+          # `response_text_body: nil` for adapter-served requests
+          # because the legacy plumbing reads bytes from the mailbox,
+          # not response.body.
+          emit_sync_callback(opts, status, resp_headers, decoded)
 
           case H1Connection.confirm_drain(conn) do
             :ok -> {:ok, response, conn}
@@ -634,7 +643,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
     case H2ConnectionHolder.acquire(tenant_id, host, port, scheme, acquire_opts) do
       {:ok, holder} ->
-        do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, timeout)
+        do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, opts, timeout)
 
       {:error, reason} ->
         if h2_alpn_failure?(reason) do
@@ -652,7 +661,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     end
   end
 
-  defp do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, timeout) do
+  defp do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, opts, timeout) do
     decoded_headers = build_h2_request_headers(method, scheme, host, port, path, headers)
     has_body? = body_present?(body)
 
@@ -660,7 +669,14 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
       {:ok, stream_handle} ->
         case maybe_send_h2_body(stream_handle, body) do
           :ok ->
-            drain_h2_response(stream_handle, timeout)
+            case drain_h2_response(stream_handle, timeout) do
+              {:ok, %Response{} = response} = result ->
+                emit_sync_callback_from_response(opts, response)
+                result
+
+              other ->
+                other
+            end
 
           {:error, reason} ->
             H2ConnectionHolder.reset_stream(stream_handle, 0x8)
@@ -669,6 +685,46 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
       {:error, _} = error ->
         error
+    end
+  end
+
+  # Feeds a buffered response back through `opts[:response_callback]`
+  # so legacy http_proxy_server plumbing (which reads bytes from the
+  # mailbox, not response.body) can record the body. No-op when no
+  # callback was supplied (adapter is being used outside the proxy's
+  # streaming-state setup, e.g. in unit tests).
+  defp emit_sync_callback(opts, status, headers_list, body_bin) do
+    case Keyword.get(opts, :response_callback) do
+      callback when is_function(callback, 1) ->
+        safe_callback(callback, {:status, status})
+        safe_callback(callback, {:headers, headers_list})
+
+        if is_binary(body_bin) and byte_size(body_bin) > 0 do
+          safe_callback(callback, {:data, body_bin})
+        end
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp emit_sync_callback_from_response(opts, %Response{} = response) do
+    headers_list =
+      response.headers
+      |> Enum.flat_map(fn {k, values} when is_list(values) ->
+        Enum.map(values, fn v -> {k, v} end)
+      end)
+
+    emit_sync_callback(opts, response.status, headers_list, response.body || "")
+
+    if response.trailers != nil and response.trailers != [] do
+      case Keyword.get(opts, :response_callback) do
+        callback when is_function(callback, 1) ->
+          safe_callback(callback, {:trailers, response.trailers})
+
+        _ ->
+          :ok
+      end
     end
   end
 
