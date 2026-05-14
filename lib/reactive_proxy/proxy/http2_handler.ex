@@ -3586,11 +3586,17 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # For direct-write errors, we may need to send an error response
         # if headers weren't written yet
         if task_metadata.headers_written do
-          # Headers already sent - just log and cleanup
+          # Headers already sent (either because we streamed real upstream
+          # data and the upstream errored mid-stream, or because the writer
+          # synthesized a 5xx response via write_error_response). Either way
+          # we should NOT send another error response — but we still need to
+          # record the exchange so the client's request is observable.
           Logger.warning(
             "[HTTP/2] Stream #{stream_id} failed after headers sent: #{status_code} - #{message}"
           )
 
+          maybe_record_failed_exchange(stream_data, status_code, message, stream_id)
+          emit_request_complete_telemetry(stream_data, status_code)
           state_with_deleted_stream
         else
           # Headers not sent - can still send error response via GenServer

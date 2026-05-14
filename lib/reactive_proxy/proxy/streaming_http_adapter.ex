@@ -410,6 +410,13 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     H1ConnectionPool.transaction(
       pool_pid,
       fn %H1Connection{} = conn ->
+        # A pooled keep-alive conn may have been silently closed by the
+        # peer between transactions (common when the upstream sends a
+        # response and immediately closes). Detect that here and signal
+        # the pool to retry with a fresh worker. This is only safe
+        # BEFORE any response data has been emitted to the inbound
+        # callback — once that happens we have to commit to the response
+        # the caller is already seeing.
         with {:ok, conn} <- H1Connection.send_request_head(conn, request_line, header_block),
              {:ok, conn} <- maybe_send_h1_body(conn, body),
              {:ok, conn} <- H1Connection.send_body_eof(conn, nil),
@@ -441,7 +448,14 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
                   raw_body
                 end
 
-              response = build_response(status, resp_headers, decoded)
+              # When a streaming callback delivered the body to the
+              # inbound writer, zero out the response.body so the
+              # writer treats this as "streaming completed" (flush +
+              # END_STREAM) and not "HTTP/1.1 fallback after partial
+              # data" (RST_STREAM). Matches the legacy
+              # mint_http1_pool.ex contract.
+              response_body = if is_function(callback, 1), do: "", else: decoded
+              response = build_response(status, resp_headers, response_body)
 
               case H1Connection.confirm_drain(conn) do
                 :ok -> {:ok, response, conn}
@@ -453,8 +467,17 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
               {:error, reason}
           end
         else
-          {:error, reason, _conn} -> {:error, reason}
-          {:error, reason} -> {:error, reason}
+          {:error, reason, _conn} when reason in [:closed, :tls_closed, :enotconn, :econnreset] ->
+            {:retry, reason}
+
+          {:error, reason} when reason in [:closed, :tls_closed, :enotconn, :econnreset] ->
+            {:retry, reason}
+
+          {:error, reason, _conn} ->
+            {:error, reason}
+
+          {:error, reason} ->
+            {:error, reason}
         end
       end,
       timeout
@@ -802,7 +825,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
             emit_headers(callback, regular)
 
             if end_stream? do
-              {:ok, build_h2_response_struct(new_status, regular, body_acc, trailers)}
+              {:ok, build_h2_response_struct(new_status, regular, response_body_acc(body_acc, callback), trailers)}
             else
               drain_h2_loop(ref, handle, callback, :body, new_status, regular, body_acc, trailers, deadline)
             end
@@ -814,7 +837,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
               |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
             emit_trailers(callback, new_trailers)
-            {:ok, build_h2_response_struct(status, hdrs, body_acc, new_trailers)}
+            {:ok, build_h2_response_struct(status, hdrs, response_body_acc(body_acc, callback), new_trailers)}
         end
 
       {:h2_stream, ^ref, {:data, bytes, end_stream?}} ->
@@ -822,7 +845,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         new_body = [body_acc, bytes]
 
         if end_stream? do
-          {:ok, build_h2_response_struct(status, hdrs, new_body, trailers)}
+          {:ok, build_h2_response_struct(status, hdrs, response_body_acc(new_body, callback), trailers)}
         else
           drain_h2_loop(ref, handle, callback, phase, status, hdrs, new_body, trailers, deadline)
         end
@@ -846,6 +869,15 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         H2ConnectionHolder.reset_stream(handle, 0x8)
         {:error, :timeout}
     end
+  end
+
+  # When a streaming callback handled the body, zero the response.body
+  # so downstream writers (h2_stream_writer) treat the response as
+  # "streaming completed" and emit END_STREAM, not as an
+  # "HTTP/1.1 fallback after partial data" (which sends RST_STREAM).
+  # Matches the legacy mint_http1_pool.ex contract.
+  defp response_body_acc(body_acc, callback) do
+    if is_function(callback, 1), do: [], else: body_acc
   end
 
   defp emit_status(callback, status) when is_function(callback, 1),
