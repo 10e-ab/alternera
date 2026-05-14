@@ -667,15 +667,24 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
       assert_receive {:http2_completion, ^caller_ref, {:error, {:upstream_rst, 0x2}}}, 2_000
     end
 
-    test "h2_alpn_failure?/1 — TLS no_application_protocol matches; other shapes don't" do
-      # The shape produced by H2ConnectionHolder.acquire/5 when the
-      # peer's ServerHello doesn't advertise h2 in ALPN.
+    test "h2_alpn_failure?/1 — ALPN no-match shapes trigger fallback; transport errors don't" do
+      # Raw :ssl.connect shape (H2Connector.open doesn't wrap).
+      assert StreamingHttpAdapter.h2_alpn_failure?(
+               {:tls_alert,
+                {:no_application_protocol,
+                 ~c"TLS client: In state hello received SERVER ALERT: Fatal - No application protocol\n"}}
+             )
+
+      # Wrapped shape (H1Connection.connect_tls wraps).
       assert StreamingHttpAdapter.h2_alpn_failure?(
                {:tls_connect_failed,
                 {:tls_alert,
-                 {:no_application_protocol,
-                  ~c"TLS client: In state hello received SERVER ALERT: Fatal - No application protocol\n"}}}
+                 {:no_application_protocol, ~c"server alert"}}}
              )
+
+      # Explicit post-handshake H2Connector checks.
+      assert StreamingHttpAdapter.h2_alpn_failure?(:alpn_no_h2)
+      assert StreamingHttpAdapter.h2_alpn_failure?({:alpn_negotiated_other, "http/1.1"})
 
       # Other tls_connect_failed shapes (econnrefused, timeout) MUST NOT
       # trigger fallback — those are unrelated transport problems.

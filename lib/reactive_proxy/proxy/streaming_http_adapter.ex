@@ -675,11 +675,25 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
   @doc false
   # Matches the TLS-ALPN failure shape that H2ConnectionHolder.acquire/5
   # surfaces when the upstream doesn't advertise h2 in its ServerHello.
-  # `:tls_alert` is the wrapped shape OTP `:ssl` returns; the
-  # `:no_application_protocol` atom is the alert name. Public so the
-  # test suite can verify the predicate without a real TLS upstream.
+  # Two wire shapes exist:
+  #   * `{:tls_alert, {:no_application_protocol, _}}` — raw `:ssl.connect`
+  #     error, surfaced by `H2Connector.open/4`.
+  #   * `{:tls_connect_failed, {:tls_alert, {:no_application_protocol, _}}}`
+  #     — wrapped shape used by `H1Connection.connect_tls/5`. Included
+  #     here for symmetry / future-proofing if the wrapping ever
+  #     migrates to H2Connector too.
+  #   * `{:alpn_no_h2, _}` and `{:alpn_negotiated_other, _}` — explicit
+  #     post-handshake checks the H2Connector does when an ALPN
+  #     extension WAS negotiated but didn't pick `h2`.
+  # Public so the test suite can verify the predicate without a real
+  # TLS upstream.
+  def h2_alpn_failure?({:tls_alert, {:no_application_protocol, _}}), do: true
+
   def h2_alpn_failure?({:tls_connect_failed, {:tls_alert, {:no_application_protocol, _}}}),
     do: true
+
+  def h2_alpn_failure?(:alpn_no_h2), do: true
+  def h2_alpn_failure?({:alpn_negotiated_other, _}), do: true
 
   def h2_alpn_failure?(_), do: false
 
