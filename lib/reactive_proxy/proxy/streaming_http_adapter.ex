@@ -405,6 +405,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     method_str = method |> to_string() |> String.upcase()
     request_line = [method_str, " ", path, " HTTP/1.1\r\n"]
     header_block = build_h1_header_block(headers_in, host, port, body)
+    callback = Keyword.get(opts, :response_callback)
 
     H1ConnectionPool.transaction(
       pool_pid,
@@ -413,34 +414,43 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
              {:ok, conn} <- maybe_send_h1_body(conn, body),
              {:ok, conn} <- H1Connection.send_body_eof(conn, nil),
              {:ok, status, resp_headers, _raw, conn} <-
-               H1Connection.recv_response_head(conn, timeout),
-             {:ok, raw_body, conn} <- recv_h1_body_to_buffer(conn, timeout) do
-          # `recv_body_to` returns verbatim bytes — for chunked
-          # responses that includes the chunk framing. Decode it
-          # here so `%Response{}.body` matches the legacy
-          # `MintPoolHttpClient.request/5` shape (just the payload).
-          decoded =
-            if chunked_response?(resp_headers) do
-              decode_chunked_payload(raw_body)
-            else
-              raw_body
-            end
+               H1Connection.recv_response_head(conn, timeout) do
+          chunked? = chunked_response?(resp_headers)
 
-          response = build_response(status, resp_headers, decoded)
+          # Emit status + headers BEFORE body bytes arrive so the
+          # legacy proxy plumbing can write response headers to the
+          # client immediately (low TTFB). For content-length
+          # responses, body chunks then stream live via the tee
+          # closure inside recv_h1_body_to_buffer; for chunked
+          # responses framing has to be stripped, so we still
+          # buffer + emit-once at end.
+          emit_status(callback, status)
+          emit_headers(callback, resp_headers)
 
-          # Feed the response back through `opts[:response_callback]`
-          # so http_proxy_server's `finalize_streaming_response` →
-          # `process_streaming_messages` populates its
-          # StreamingBodyCollector. Without this the recorder writes
-          # `response_text_body: nil` for adapter-served requests
-          # because the legacy plumbing reads bytes from the mailbox,
-          # not response.body.
-          emit_sync_callback(opts, status, resp_headers, decoded)
+          stream_callback = if chunked?, do: nil, else: callback
 
-          case H1Connection.confirm_drain(conn) do
-            :ok -> {:ok, response, conn}
-            :discard -> {:close, response}
-            {:error, _} -> {:close, response}
+          case recv_h1_body_to_buffer(conn, timeout, stream_callback) do
+            {:ok, raw_body, conn} ->
+              decoded =
+                if chunked? do
+                  payload = decode_chunked_payload(raw_body)
+                  emit_data(callback, payload)
+                  payload
+                else
+                  # callback already saw each chunk via the tee
+                  raw_body
+                end
+
+              response = build_response(status, resp_headers, decoded)
+
+              case H1Connection.confirm_drain(conn) do
+                :ok -> {:ok, response, conn}
+                :discard -> {:close, response}
+                {:error, _} -> {:close, response}
+              end
+
+            {:error, reason, _conn} ->
+              {:error, reason}
           end
         else
           {:error, reason, _conn} -> {:error, reason}
@@ -510,18 +520,28 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
   # H1Connection.recv_body_to/3 writes body bytes to an "inbound" sink
   # (socket OR 1-arity function). For the adapter we want the bytes in
-  # memory as a binary — we pass a closure that appends to a buffer
-  # held in the calling process's dictionary. The closure runs in the
-  # SAME process as the adapter (H1Connection does not spawn), so this
-  # is safe and avoids an extra Agent.
-  defp recv_h1_body_to_buffer(conn, timeout) do
+  # memory as a binary AND, when streaming, emit each chunk through
+  # `response_callback` as it arrives so the client sees bytes flowing
+  # instead of waiting for the full body. The sink closure runs in
+  # the SAME process as the adapter (H1Connection does not spawn), so
+  # appending to a process-dict buffer is safe.
+  defp recv_h1_body_to_buffer(conn, timeout, stream_callback) do
     buffer_key = make_ref()
     Process.put(buffer_key, [])
 
-    sink = fn bytes ->
-      Process.put(buffer_key, [Process.get(buffer_key), bytes])
-      :ok
-    end
+    sink =
+      if is_function(stream_callback, 1) do
+        fn bytes ->
+          Process.put(buffer_key, [Process.get(buffer_key), bytes])
+          safe_callback(stream_callback, {:data, bytes})
+          :ok
+        end
+      else
+        fn bytes ->
+          Process.put(buffer_key, [Process.get(buffer_key), bytes])
+          :ok
+        end
+      end
 
     result =
       try do
@@ -679,26 +699,6 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
       {:error, _} = error ->
         error
-    end
-  end
-
-  # Feeds a buffered response back through `opts[:response_callback]`
-  # so legacy http_proxy_server plumbing (which reads bytes from the
-  # mailbox, not response.body) can record the body. No-op when no
-  # callback was supplied (adapter is being used outside the proxy's
-  # streaming-state setup, e.g. in unit tests).
-  defp emit_sync_callback(opts, status, headers_list, body_bin) do
-    case Keyword.get(opts, :response_callback) do
-      callback when is_function(callback, 1) ->
-        safe_callback(callback, {:status, status})
-        safe_callback(callback, {:headers, headers_list})
-
-        if is_binary(body_bin) and byte_size(body_bin) > 0 do
-          safe_callback(callback, {:data, body_bin})
-        end
-
-      _ ->
-        :ok
     end
   end
 
