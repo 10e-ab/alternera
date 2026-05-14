@@ -86,6 +86,254 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     end
   end
 
+  @doc """
+  Issue an async upstream HTTP/2 request. Mirrors
+  `HttpClientAdapter.request_async/5`.
+
+  Returns:
+    * `{:ok, caller_ref, :http2}` — request started, drainer process
+      will forward response events through `opts[:response_callback]`
+      and send `{:http2_completion, caller_ref, result}` to the
+      calling process on completion (success or failure).
+    * `{:fallback_to_sync, reason}` — async path not available for
+      this request shape (HTTP/1.1 outbound, missing callback, etc.).
+      Caller should retry via `request/5`.
+    * `{:error, term}` — request couldn't be started at all.
+
+  The response_callback is invoked with `{:status, code}`,
+  `{:headers, list}`, `{:data, chunk}`, `{:trailers, list}` messages
+  in that order; the callback closes over the caller's
+  `streaming_request_id` so the messages it emits arrive correctly
+  tagged on the calling process.
+
+  ## Options
+
+    * `:tenant_id` — registry key for holder selection (default
+      `"default"`).
+    * `:timeout` — per-request deadline in ms (default 60_000). On
+      timeout the drainer resets the stream and emits an error
+      completion.
+    * `:protocol_preference` — must be `:http2`. Any other value
+      returns `{:fallback_to_sync, :not_http2}`.
+    * `:response_callback` — required for the async path; without it
+      `{:fallback_to_sync, :no_callback}` is returned.
+  """
+  @spec request_async(method(), String.t(), headers_in(), iodata() | nil, keyword()) ::
+          {:ok, reference(), :http2} | {:fallback_to_sync, atom()} | {:error, term()}
+  def request_async(method, url, headers, body, opts \\ []) do
+    uri = URI.parse(url)
+    scheme = parse_scheme(uri.scheme)
+    host = uri.host
+    port = uri.port || default_port(scheme)
+    path = build_path(uri)
+    tenant_id = Keyword.get(opts, :tenant_id, "default")
+    timeout = Keyword.get(opts, :timeout, @default_timeout_ms)
+    proto_pref = Keyword.get(opts, :protocol_preference, :http1)
+    response_callback = Keyword.get(opts, :response_callback)
+
+    cond do
+      is_nil(host) ->
+        {:error, :invalid_url}
+
+      proto_pref != :http2 ->
+        {:fallback_to_sync, :not_http2}
+
+      not is_function(response_callback, 1) ->
+        {:fallback_to_sync, :no_callback}
+
+      true ->
+        spawn_h2_async_drainer(
+          tenant_id,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          response_callback,
+          opts,
+          timeout
+        )
+    end
+  end
+
+  defp spawn_h2_async_drainer(
+         tenant_id,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         response_callback,
+         opts,
+         timeout
+       ) do
+    caller_pid = self()
+    caller_ref = make_ref()
+
+    decoded_headers = build_h2_request_headers(method, scheme, host, port, path, headers)
+    has_body? = body_present?(body)
+
+    acquire_opts =
+      opts
+      |> Keyword.take([:connect_timeout_ms, :tls_opts, :idle_close_ms])
+
+    spawn(fn ->
+      result =
+        with {:ok, holder} <-
+               H2ConnectionHolder.acquire(tenant_id, host, port, scheme, acquire_opts),
+             {:ok, stream_handle} <-
+               H2ConnectionHolder.open_stream(holder, decoded_headers, not has_body?),
+             :ok <- maybe_send_h2_body(stream_handle, body) do
+          drain_h2_response_async(stream_handle, response_callback, timeout)
+        else
+          {:error, _} = error -> error
+        end
+
+      send(caller_pid, {:http2_completion, caller_ref, result})
+    end)
+
+    {:ok, caller_ref, :http2}
+  end
+
+  # Same lifecycle as `drain_h2_response/2`, but emits events through
+  # the response_callback (so the real-time forwarder sees them as
+  # they arrive) AND assembles a final `%Response{}` to return via
+  # `{:http2_completion, caller_ref, _}` for recording / fallback.
+  defp drain_h2_response_async(%{ref: ref} = handle, callback, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+
+    drain_h2_async_loop(
+      ref,
+      handle,
+      callback,
+      _phase = :head,
+      _status = nil,
+      _hdrs = [],
+      _body = [],
+      _trailers = nil,
+      deadline
+    )
+  end
+
+  defp drain_h2_async_loop(ref, handle, callback, phase, status, hdrs, body_acc, trailers, deadline) do
+    remaining = max(0, deadline - System.monotonic_time(:millisecond))
+
+    receive do
+      {:h2_stream, ^ref, {:headers, decoded, end_stream?}} ->
+        case phase do
+          :head ->
+            {new_status, regular} = split_pseudo_headers(decoded)
+            safe_callback(callback, {:status, new_status})
+            safe_callback(callback, {:headers, regular})
+
+            if end_stream? do
+              {:ok, build_h2_response_struct(new_status, regular, body_acc, trailers)}
+            else
+              drain_h2_async_loop(
+                ref,
+                handle,
+                callback,
+                :body,
+                new_status,
+                regular,
+                body_acc,
+                trailers,
+                deadline
+              )
+            end
+
+          :body ->
+            new_trailers =
+              decoded
+              |> Enum.reject(fn {k, _} -> String.starts_with?(k, ":") end)
+              |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+
+            safe_callback(callback, {:trailers, new_trailers})
+
+            {:ok, build_h2_response_struct(status, hdrs, body_acc, new_trailers)}
+        end
+
+      {:h2_stream, ^ref, {:data, bytes, end_stream?}} ->
+        safe_callback(callback, {:data, bytes})
+        new_body = [body_acc, bytes]
+
+        if end_stream? do
+          {:ok, build_h2_response_struct(status, hdrs, new_body, trailers)}
+        else
+          drain_h2_async_loop(
+            ref,
+            handle,
+            callback,
+            phase,
+            status,
+            hdrs,
+            new_body,
+            trailers,
+            deadline
+          )
+        end
+
+      {:h2_stream, ^ref, {:rst_stream, code}} ->
+        {:error, {:upstream_rst, code}}
+
+      {:h2_stream, ^ref, evt} when evt in [:flow_paused, :flow_resumed] ->
+        drain_h2_async_loop(
+          ref,
+          handle,
+          callback,
+          phase,
+          status,
+          hdrs,
+          body_acc,
+          trailers,
+          deadline
+        )
+
+      {:h2_holder, _pid, {:closed, reason}} ->
+        {:error, {:upstream_closed, reason}}
+
+      {:h2_holder, _pid, {:goaway, _last_id, code}} ->
+        {:error, {:upstream_goaway, code}}
+
+      {:h2_holder, _pid, {:settings_changed, _}} ->
+        drain_h2_async_loop(
+          ref,
+          handle,
+          callback,
+          phase,
+          status,
+          hdrs,
+          body_acc,
+          trailers,
+          deadline
+        )
+    after
+      remaining ->
+        H2ConnectionHolder.reset_stream(handle, 0x8)
+        {:error, :timeout}
+    end
+  end
+
+  # Callbacks are caller-supplied; isolate the drainer from raises so
+  # one bad callback doesn't tear down the stream / leak the holder slot.
+  defp safe_callback(callback, message) do
+    try do
+      callback.(message)
+    rescue
+      e ->
+        Logger.warning(
+          "[StreamingHttpAdapter] response_callback raised on #{inspect(elem(message, 0))}: " <>
+            Exception.format(:error, e, __STACKTRACE__)
+        )
+
+        :error
+    end
+  end
+
   ## ── HTTP/1.1 outbound ────────────────────────────────────────────────
 
   defp h1_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout) do

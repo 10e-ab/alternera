@@ -465,4 +465,209 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
       assert {:ok, %Response{status: 204, body: ""}} = Task.await(task, 3_000)
     end
   end
+
+  describe "request_async/5 — fallback paths" do
+    test "no response_callback → {:fallback_to_sync, :no_callback}" do
+      assert {:fallback_to_sync, :no_callback} =
+               StreamingHttpAdapter.request_async(
+                 :get,
+                 "http://example.test/",
+                 [],
+                 nil,
+                 protocol_preference: :http2
+               )
+    end
+
+    test "non-:http2 preference → {:fallback_to_sync, :not_http2}" do
+      cb = fn _ -> :ok end
+
+      assert {:fallback_to_sync, :not_http2} =
+               StreamingHttpAdapter.request_async(
+                 :get,
+                 "http://example.test/",
+                 [],
+                 nil,
+                 protocol_preference: :http1,
+                 response_callback: cb
+               )
+    end
+
+    test "invalid url → {:error, :invalid_url}" do
+      cb = fn _ -> :ok end
+
+      assert {:error, :invalid_url} =
+               StreamingHttpAdapter.request_async(
+                 :get,
+                 "/no-host",
+                 [],
+                 nil,
+                 protocol_preference: :http2,
+                 response_callback: cb
+               )
+    end
+  end
+
+  describe "request_async/5 — HTTP/2 happy path" do
+    test "callback receives status, headers, data chunks; completion has %Response{}" do
+      ctx = h2_holder_via_registry("test-h2-async-happy")
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+      parent = self()
+
+      callback = fn message -> send(parent, {:cb, message}) end
+
+      assert {:ok, caller_ref, :http2} =
+               StreamingHttpAdapter.request_async(
+                 :get,
+                 "http://127.0.0.1:#{ctx.port}/async",
+                 [{"accept", "text/plain"}],
+                 nil,
+                 tenant_id: ctx.tenant_id,
+                 protocol_preference: :http2,
+                 response_callback: callback,
+                 timeout: 2_000
+               )
+
+      assert is_reference(caller_ref)
+
+      ps = peer_state()
+      {frame, _ps} = recv_one_frame(ctx.peer, ps)
+      assert {:headers, sid, true, true, _hb} = frame
+
+      _ =
+        send_peer_headers(
+          ctx.peer,
+          peer_hpack,
+          sid,
+          [{":status", "200"}, {"content-type", "text/plain"}],
+          false
+        )
+
+      send_peer_data(ctx.peer, sid, "alpha", false)
+      send_peer_data(ctx.peer, sid, "beta", true)
+
+      assert_receive {:cb, {:status, 200}}, 2_000
+      assert_receive {:cb, {:headers, [{"content-type", "text/plain"}]}}, 1_000
+      assert_receive {:cb, {:data, "alpha"}}, 1_000
+      assert_receive {:cb, {:data, "beta"}}, 1_000
+
+      assert_receive {:http2_completion, ^caller_ref, {:ok, %Response{} = resp}}, 2_000
+      assert resp.status == 200
+      assert resp.body == "alphabeta"
+      assert resp.headers["content-type"] == ["text/plain"]
+    end
+
+    test "response trailers fire {:trailers, _} callback before completion" do
+      ctx = h2_holder_via_registry("test-h2-async-trailers")
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+      parent = self()
+
+      assert {:ok, caller_ref, :http2} =
+               StreamingHttpAdapter.request_async(
+                 :get,
+                 "http://127.0.0.1:#{ctx.port}/t",
+                 [],
+                 nil,
+                 tenant_id: ctx.tenant_id,
+                 protocol_preference: :http2,
+                 response_callback: fn m -> send(parent, {:cb, m}) end,
+                 timeout: 2_000
+               )
+
+      ps = peer_state()
+      {frame, _ps} = recv_one_frame(ctx.peer, ps)
+      assert {:headers, sid, true, true, _hb} = frame
+
+      _ =
+        send_peer_headers(
+          ctx.peer,
+          peer_hpack,
+          sid,
+          [{":status", "200"}],
+          false
+        )
+
+      send_peer_data(ctx.peer, sid, "abc", false)
+
+      _ =
+        send_peer_headers(
+          ctx.peer,
+          peer_hpack,
+          sid,
+          [{"x-final", "yes"}],
+          true
+        )
+
+      assert_receive {:cb, {:status, 200}}, 2_000
+      assert_receive {:cb, {:headers, _}}, 1_000
+      assert_receive {:cb, {:data, "abc"}}, 1_000
+      assert_receive {:cb, {:trailers, [{"x-final", "yes"}]}}, 1_000
+
+      assert_receive {:http2_completion, ^caller_ref, {:ok, %Response{trailers: trailers}}},
+                     2_000
+
+      assert trailers == [{"x-final", "yes"}]
+    end
+
+    test "upstream RST_STREAM → {:http2_completion, ref, {:error, _}}" do
+      ctx = h2_holder_via_registry("test-h2-async-rst")
+      parent = self()
+
+      assert {:ok, caller_ref, :http2} =
+               StreamingHttpAdapter.request_async(
+                 :get,
+                 "http://127.0.0.1:#{ctx.port}/r",
+                 [],
+                 nil,
+                 tenant_id: ctx.tenant_id,
+                 protocol_preference: :http2,
+                 response_callback: fn m -> send(parent, {:cb, m}) end,
+                 timeout: 2_000
+               )
+
+      ps = peer_state()
+      {frame, _ps} = recv_one_frame(ctx.peer, ps)
+      assert {:headers, sid, true, true, _hb} = frame
+
+      send_peer_rst_stream(ctx.peer, sid, 0x2)
+
+      assert_receive {:http2_completion, ^caller_ref, {:error, {:upstream_rst, 0x2}}}, 2_000
+    end
+
+    test "callback that raises does not crash the drainer; completion still arrives" do
+      ctx = h2_holder_via_registry("test-h2-async-cb-raise")
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+      parent = self()
+
+      callback = fn
+        {:data, _} ->
+          send(parent, :cb_raised)
+          raise "boom"
+
+        m ->
+          send(parent, {:cb, m})
+      end
+
+      assert {:ok, caller_ref, :http2} =
+               StreamingHttpAdapter.request_async(
+                 :get,
+                 "http://127.0.0.1:#{ctx.port}/c",
+                 [],
+                 nil,
+                 tenant_id: ctx.tenant_id,
+                 protocol_preference: :http2,
+                 response_callback: callback,
+                 timeout: 2_000
+               )
+
+      ps = peer_state()
+      {frame, _ps} = recv_one_frame(ctx.peer, ps)
+      assert {:headers, sid, true, true, _hb} = frame
+
+      _ = send_peer_headers(ctx.peer, peer_hpack, sid, [{":status", "200"}], false)
+      send_peer_data(ctx.peer, sid, "boom-body", true)
+
+      assert_receive :cb_raised, 1_000
+      assert_receive {:http2_completion, ^caller_ref, {:ok, %Response{status: 200}}}, 2_000
+    end
+  end
 end
