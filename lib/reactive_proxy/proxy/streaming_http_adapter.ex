@@ -664,19 +664,13 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
   defp do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, opts, timeout) do
     decoded_headers = build_h2_request_headers(method, scheme, host, port, path, headers)
     has_body? = body_present?(body)
+    callback = Keyword.get(opts, :response_callback)
 
     case H2ConnectionHolder.open_stream(holder, decoded_headers, not has_body?) do
       {:ok, stream_handle} ->
         case maybe_send_h2_body(stream_handle, body) do
           :ok ->
-            case drain_h2_response(stream_handle, timeout) do
-              {:ok, %Response{} = response} = result ->
-                emit_sync_callback_from_response(opts, response)
-                result
-
-              other ->
-                other
-            end
+            drain_h2_response(stream_handle, timeout, callback)
 
           {:error, reason} ->
             H2ConnectionHolder.reset_stream(stream_handle, 0x8)
@@ -705,26 +699,6 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
       _ ->
         :ok
-    end
-  end
-
-  defp emit_sync_callback_from_response(opts, %Response{} = response) do
-    headers_list =
-      response.headers
-      |> Enum.flat_map(fn {k, values} when is_list(values) ->
-        Enum.map(values, fn v -> {k, v} end)
-      end)
-
-    emit_sync_callback(opts, response.status, headers_list, response.body || "")
-
-    if response.trailers != nil and response.trailers != [] do
-      case Keyword.get(opts, :response_callback) do
-        callback when is_function(callback, 1) ->
-          safe_callback(callback, {:trailers, response.trailers})
-
-        _ ->
-          :ok
-      end
     end
   end
 
@@ -799,15 +773,24 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
   defp h2_authority(host, port, _), do: "#{host}:#{port}"
 
   # Drain loop: collects `{:h2_stream, ref, _}` events for `stream_handle.ref`
-  # into a `%Response{}`. Treats the first HEADERS event as the response
-  # head; if a second HEADERS event arrives after data, it's treated as
-  # trailers per RFC 7540 §8.1.
-  defp drain_h2_response(%{ref: ref} = handle, timeout) do
+  # into a `%Response{}` AND emits each event live through `callback`
+  # (if any). Live emission matters: legacy proxy plumbing (e.g.
+  # http_proxy_server's realtime streaming loop, H2StreamWriter) relies
+  # on chunks flowing to the client as they arrive — buffering the
+  # whole body before emitting one giant `{:data, body}` blocks the
+  # downstream until the upstream finishes, which causes large-response
+  # timeouts on the H2→H2 passthrough path.
+  #
+  # First HEADERS event → emits {:status, _} and {:headers, _} via
+  # callback. Each DATA event → emits {:data, chunk}. Second HEADERS
+  # after data is treated as trailers per RFC 7540 §8.1 and emits
+  # {:trailers, _}.
+  defp drain_h2_response(%{ref: ref} = handle, timeout, callback) do
     deadline = System.monotonic_time(:millisecond) + timeout
-    drain_h2_loop(ref, handle, _phase = :head, _status = nil, _hdrs = [], _body = [], _trailers = nil, deadline)
+    drain_h2_loop(ref, handle, callback, _phase = :head, _status = nil, _hdrs = [], _body = [], _trailers = nil, deadline)
   end
 
-  defp drain_h2_loop(ref, handle, phase, status, hdrs, body_acc, trailers, deadline) do
+  defp drain_h2_loop(ref, handle, callback, phase, status, hdrs, body_acc, trailers, deadline) do
     remaining = max(0, deadline - System.monotonic_time(:millisecond))
 
     receive do
@@ -815,11 +798,13 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         case phase do
           :head ->
             {new_status, regular} = split_pseudo_headers(decoded)
+            emit_status(callback, new_status)
+            emit_headers(callback, regular)
 
             if end_stream? do
               {:ok, build_h2_response_struct(new_status, regular, body_acc, trailers)}
             else
-              drain_h2_loop(ref, handle, :body, new_status, regular, body_acc, trailers, deadline)
+              drain_h2_loop(ref, handle, callback, :body, new_status, regular, body_acc, trailers, deadline)
             end
 
           :body ->
@@ -828,23 +813,25 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
               |> Enum.reject(fn {k, _} -> String.starts_with?(k, ":") end)
               |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
+            emit_trailers(callback, new_trailers)
             {:ok, build_h2_response_struct(status, hdrs, body_acc, new_trailers)}
         end
 
       {:h2_stream, ^ref, {:data, bytes, end_stream?}} ->
+        emit_data(callback, bytes)
         new_body = [body_acc, bytes]
 
         if end_stream? do
           {:ok, build_h2_response_struct(status, hdrs, new_body, trailers)}
         else
-          drain_h2_loop(ref, handle, phase, status, hdrs, new_body, trailers, deadline)
+          drain_h2_loop(ref, handle, callback, phase, status, hdrs, new_body, trailers, deadline)
         end
 
       {:h2_stream, ^ref, {:rst_stream, code}} ->
         {:error, {:upstream_rst, code}}
 
       {:h2_stream, ^ref, evt} when evt in [:flow_paused, :flow_resumed] ->
-        drain_h2_loop(ref, handle, phase, status, hdrs, body_acc, trailers, deadline)
+        drain_h2_loop(ref, handle, callback, phase, status, hdrs, body_acc, trailers, deadline)
 
       {:h2_holder, _pid, {:closed, reason}} ->
         {:error, {:upstream_closed, reason}}
@@ -853,13 +840,33 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         {:error, {:upstream_goaway, code}}
 
       {:h2_holder, _pid, {:settings_changed, _}} ->
-        drain_h2_loop(ref, handle, phase, status, hdrs, body_acc, trailers, deadline)
+        drain_h2_loop(ref, handle, callback, phase, status, hdrs, body_acc, trailers, deadline)
     after
       remaining ->
         H2ConnectionHolder.reset_stream(handle, 0x8)
         {:error, :timeout}
     end
   end
+
+  defp emit_status(callback, status) when is_function(callback, 1),
+    do: safe_callback(callback, {:status, status})
+
+  defp emit_status(_, _), do: :ok
+
+  defp emit_headers(callback, headers_list) when is_function(callback, 1),
+    do: safe_callback(callback, {:headers, headers_list})
+
+  defp emit_headers(_, _), do: :ok
+
+  defp emit_data(callback, bytes) when is_function(callback, 1) and byte_size(bytes) > 0,
+    do: safe_callback(callback, {:data, bytes})
+
+  defp emit_data(_, _), do: :ok
+
+  defp emit_trailers(callback, trailers) when is_function(callback, 1) and trailers != [] and trailers != nil,
+    do: safe_callback(callback, {:trailers, trailers})
+
+  defp emit_trailers(_, _), do: :ok
 
   defp split_pseudo_headers(decoded) do
     {pseudo, regular} = Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
