@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Proxy.MemoryPressure
   alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
@@ -293,6 +294,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     # Get detailed HTTP/2 connection stats (includes live/dead status)
     http2_stats = MintPoolHttpClient.get_http2_connection_stats()
 
+    # Streaming-substrate (Feature 024) pools/holders for the same
+    # tenant, indexed by {host, port}. Merged into the per-host counts
+    # alongside the legacy entries so the operator sees ONE row per
+    # upstream even when both substrates hold connections for it.
+    streaming_h1_by_hostport =
+      H1ConnectionPool.list_pools()
+      |> Enum.filter(fn p -> p.tenant_id == tenant_id end)
+      |> Enum.group_by(fn p -> {p.host, p.port} end)
+
+    streaming_h2_by_hostport =
+      H2ConnectionHolder.list_holders()
+      |> Enum.filter(fn h -> h.tenant_id == tenant_id end)
+      |> Enum.group_by(fn h -> {h.host, h.port} end)
+
     # Get tenant pool configuration
     pool_config =
       if tenant_id do
@@ -301,14 +316,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         Settings.Defaults.pool_defaults()
       end
 
-    # Filter pools for current tenant with live connection counts
-    tenant_pools =
+    legacy_hostports =
       pool_stats.pools
       |> Enum.filter(fn pool -> pool.tenant_id == tenant_id end)
       |> Enum.group_by(&{&1.host, &1.port})
-      |> Enum.map(fn {{host, port}, pools} ->
+
+    all_hostports =
+      MapSet.union(
+        MapSet.new(Map.keys(legacy_hostports)),
+        MapSet.union(
+          MapSet.new(Map.keys(streaming_h1_by_hostport)),
+          MapSet.new(Map.keys(streaming_h2_by_hostport))
+        )
+      )
+
+    # Filter pools for current tenant with live connection counts
+    tenant_pools =
+      all_hostports
+      |> Enum.map(fn {host, port} ->
+        pools = Map.get(legacy_hostports, {host, port}, [])
         http1_pools = Enum.filter(pools, &(&1.protocol == :http1))
-        _http2_pools = Enum.filter(pools, &(&1.protocol == :http2))
 
         # Count live HTTP/1.1 pools (check if process exists)
         http1_live =
@@ -335,14 +362,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
             {0, 0}
           end
 
+        # Streaming-substrate contributions for this (host, port).
+        streaming_h1 = Map.get(streaming_h1_by_hostport, {host, port}, [])
+        streaming_h2 = Map.get(streaming_h2_by_hostport, {host, port}, [])
+        streaming_h2_live = Enum.count(streaming_h2, &(&1.capacity != nil))
+
         %{
           host: host,
           port: port,
-          http1_count: http1_live,
-          http1_registered: length(http1_pools),
-          http2_count: http2_live,
-          http2_registered: http2_total,
-          total_pools: http1_live + http2_live
+          http1_count: http1_live + length(streaming_h1),
+          http1_registered: length(http1_pools) + length(streaming_h1),
+          http2_count: http2_live + streaming_h2_live,
+          http2_registered: http2_total + length(streaming_h2),
+          total_pools:
+            http1_live + streaming_h2_live + http2_live + length(streaming_h1)
         }
       end)
       |> Enum.sort_by(& &1.total_pools, :desc)

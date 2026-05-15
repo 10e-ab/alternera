@@ -51,6 +51,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   end
 
   @doc """
+  Enumerate every H1 pool currently registered. Returns one map per
+  pool — used by the UI/API observability surfaces to render the
+  streaming substrate's pool inventory.
+  """
+  @spec list_pools() :: [
+          %{tenant_id: binary() | nil, host: binary(), port: pos_integer(),
+            scheme: :http | :https, pid: pid()}
+        ]
+  def list_pools do
+    Registry.select(H1PoolRegistry, [
+      {{{:"$1", :"$2", :"$3", :"$4"}, :"$5", :_}, [],
+       [
+         %{
+           tenant_id: :"$1",
+           host: :"$2",
+           port: :"$3",
+           scheme: :"$4",
+           pid: :"$5"
+         }
+       ]}
+    ])
+  end
+
+  @doc """
   Forcibly terminate every H1 pool for `tenant_id`. Used by the
   pool-recreation flow (`PoolManager`) when settings change in a way
   that requires fresh pools — matches the legacy

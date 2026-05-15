@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.SystemController do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.SettingsCache
 
@@ -52,16 +53,26 @@ defmodule ReactiveProxyWeb.SystemController do
   including per-tenant pool counts and HTTP/2 connection statistics.
   """
   def pool_stats(conn, _params) do
-    # Get basic pool stats
+    # Legacy (Mint) pool stats — removed in T072+ once the legacy
+    # client is deleted; until then it's the source of truth for the
+    # in-flight HTTP/2 stream capacity surfaced in `:http2`.
     pool_stats = MintPoolHttpClient.get_stats()
-
-    # Get detailed HTTP/2 connection stats
     http2_stats = MintPoolHttpClient.get_http2_connection_stats()
+
+    # Streaming substrate inventory (Feature 024). These run alongside
+    # the legacy stats during the transition; the UI just merges them
+    # into a single `streaming:` block so observers can see both
+    # substrates' pools/holders for the same tenant.
+    streaming = %{
+      h1_pools: Enum.map(H1ConnectionPool.list_pools(), &Map.delete(&1, :pid)),
+      h2_holders: Enum.map(H2ConnectionHolder.list_holders(), &Map.delete(&1, :pid))
+    }
 
     json(conn, %{
       pool_count: pool_stats.pool_count,
       pools: pool_stats.pools,
-      http2: http2_stats
+      http2: http2_stats,
+      streaming: streaming
     })
   end
 

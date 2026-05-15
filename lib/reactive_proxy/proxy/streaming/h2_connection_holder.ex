@@ -103,6 +103,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   @doc """
+  Enumerate every H2 holder currently registered. Returns one map per
+  holder — used by the UI/API observability surfaces to render the
+  streaming substrate's holder inventory. `capacity` is best-effort
+  (a holder that's mid-restart may surface `nil`).
+  """
+  @spec list_holders() :: [
+          %{tenant_id: binary() | nil, host: binary(), port: pos_integer(),
+            scheme: :http | :https, pid: pid(), capacity: map() | nil}
+        ]
+  def list_holders do
+    Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
+      {{{:"$1", :"$2", :"$3", :"$4"}, :"$5", :_}, [],
+       [
+         {{:"$1", :"$2", :"$3", :"$4", :"$5"}}
+       ]}
+    ])
+    |> Enum.map(fn {tenant_id, host, port, scheme, pid} ->
+      cap =
+        case capacity(pid) do
+          {:ok, c} -> c
+          _ -> nil
+        end
+
+      %{tenant_id: tenant_id, host: host, port: port, scheme: scheme, pid: pid, capacity: cap}
+    end)
+  end
+
+  @doc """
   Forcibly terminate every H2 holder for `tenant_id`. Used by the
   pool-recreation flow (`PoolManager`) when settings change in a way
   that requires fresh upstream connections — matches the legacy
