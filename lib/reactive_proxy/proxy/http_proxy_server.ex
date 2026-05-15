@@ -4966,30 +4966,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp handle_h2c_upgrade_request(socket, request_data, tenant_id, conn_stats) do
-    # Check if h2c is allowed for this tenant via allowed_inbound_protocols
-    allowed_inbound = Settings.get_allowed_inbound_protocols_set(tenant_id)
+    # The legacy parse-and-reserialize H2 handler that previously serviced
+    # h2c upgrades has been retired (feature 024 T074). When this h1 path
+    # sees an h2c upgrade we strip the upgrade headers and process the
+    # request as plain HTTP/1.1; tenants that want an honoured h2c upgrade
+    # go through the streaming H1 forwarder, which performs the upgrade
+    # via `Streaming.H2cUpgrade` and hands off to `H2HolderCodec`.
+    Logger.debug(fn ->
+      "[HTTP/2] Stripping h2c upgrade headers (tenant=#{inspect(tenant_id)}); " <>
+        "legacy upgrade path retired (T074)"
+    end)
 
-    if MapSet.member?(allowed_inbound, :h2c) do
-      # Perform h2c upgrade (RFC 7540 Section 3.2)
-      Logger.info("[h2c] Performing h2c upgrade for tenant #{tenant_id}")
-      perform_h2c_upgrade(socket, request_data)
-    else
-      # Reject HTTP/2 upgrade, strip headers and process as HTTP/1.1
-      Logger.debug("[HTTP/2] Rejecting h2c upgrade for tenant #{tenant_id} (h2c not allowed)")
+    filtered_headers =
+      Enum.reject(request_data.headers, fn {key, _value} ->
+        String.downcase(key) in ["upgrade", "http2-settings", "connection"]
+      end)
 
-      # Remove HTTP/2 upgrade headers
-      filtered_headers =
-        Enum.reject(request_data.headers, fn {key, _value} ->
-          String.downcase(key) in ["upgrade", "http2-settings", "connection"]
-        end)
-
-      # Add back Connection: keep-alive for HTTP/1.1
-      updated_headers = [{"connection", "keep-alive"} | filtered_headers]
-
-      # Continue processing as regular HTTP/1.1 request
-      updated_request_data = %{request_data | headers: updated_headers}
-      handle_regular_http_request(socket, updated_request_data, conn_stats)
-    end
+    updated_headers = [{"connection", "keep-alive"} | filtered_headers]
+    updated_request_data = %{request_data | headers: updated_headers}
+    handle_regular_http_request(socket, updated_request_data, conn_stats)
   end
 
   defp handle_regular_http_request(socket, request_data, conn_stats) do
@@ -6456,92 +6451,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     full_response = response <> header_lines <> "\r\n\r\n"
 
     send_to_socket(socket, full_response)
-  end
-
-  # HTTP/2 connection preface (RFC 7540 Section 3.5)
-  @http2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-
-  # Perform h2c upgrade handshake and hand off to Http2Handler
-  defp perform_h2c_upgrade(socket, request_data) do
-    auth_info = Map.get(request_data, :auth_info, %{})
-    user_id = Map.get(request_data, :user_id)
-
-    # Step 1: Send 101 Switching Protocols response
-    send_h2c_upgrade_response(socket)
-
-    # Step 2: Send SETTINGS frame (server connection preface)
-    settings_frame = Http2Handler.build_settings_frame()
-    send_to_socket(socket, settings_frame)
-
-    # Step 3: Set socket to raw binary mode for HTTP/2 framing
-    :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
-
-    # Step 4: Read client connection preface (24-byte magic string)
-    case read_h2c_client_preface(socket) do
-      :ok ->
-        # Step 5: Hand off to Http2Handler with initial request as stream 1
-        connection_id = :erlang.unique_integer([:positive])
-
-        Logger.info("[h2c] Upgrade successful, handing off to Http2Handler")
-
-        inbound_id = Map.get(auth_info, :inbound_connection_id)
-
-        h2_stats =
-          Http2Handler.handle_connection(
-            socket,
-            # remaining_data - client SETTINGS will be read by handler
-            <<>>,
-            connection_id,
-            request_data.client_ip,
-            user_id,
-            auth_info,
-            :gen_tcp,
-            # settings already sent
-            true,
-            # initial request for stream 1
-            request_data
-          )
-
-        h2_stats = h2_stats || %{}
-
-        stats = %{
-          request_count: h2_stats[:request_count] || 0,
-          bytes_sent: h2_stats[:bytes_sent] || 0,
-          bytes_received: h2_stats[:bytes_received] || 0
-        }
-
-        close_connection(socket, inbound_id, :normal, stats)
-
-      {:error, reason} ->
-        Logger.error("[h2c] Upgrade failed: #{inspect(reason)}")
-        close_connection(socket, Map.get(auth_info, :inbound_connection_id), :normal)
-    end
-  end
-
-  defp send_h2c_upgrade_response(socket) do
-    response = """
-    HTTP/1.1 101 Switching Protocols\r
-    Connection: Upgrade\r
-    Upgrade: h2c\r
-    \r
-    """
-
-    send_to_socket(socket, response)
-  end
-
-  defp read_h2c_client_preface(socket) do
-    case :gen_tcp.recv(socket, 24, 5000) do
-      {:ok, @http2_preface} ->
-        :ok
-
-      {:ok, other} ->
-        Logger.error("[h2c] Invalid HTTP/2 preface: #{inspect(other)}")
-        {:error, :invalid_preface}
-
-      {:error, reason} ->
-        Logger.error("[h2c] Failed to read client preface: #{inspect(reason)}")
-        {:error, reason}
-    end
   end
 
   defp handle_websocket_connection(client_socket, ws_session, session, tenant_id, inbound_id) do
