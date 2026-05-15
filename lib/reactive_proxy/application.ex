@@ -16,8 +16,6 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.H2DirectWriter
-  alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Telemetry.PassthroughMetrics
@@ -58,15 +56,9 @@ defmodule ReactiveProxy.Application do
     # instead of being created lazily by short-lived proxy workers.
     ReactiveProxy.Settings.TenantFlags.init_cache()
 
-    # Initialize HTTP/2 direct writer ETS table for bypassing GenServer mailbox
-    H2DirectWriter.init()
-
     # Initialize per-stream writer ETS table for async socket writes
     alias ReactiveProxy.Proxy.StreamWriter
     StreamWriter.init()
-
-    # Initialize HPAX writer registry for per-connection HPACK encoding agents
-    HPAXWriterAgent.start_registry()
 
     # Initialize Observatory live output ETS table for streaming test output
     LiveOutput.init()
