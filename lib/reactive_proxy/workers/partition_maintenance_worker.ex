@@ -283,19 +283,20 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     parent_table = Naming.parent_table(table_type)
 
     {range_start, range_end} = Period.date_range(period)
-    uuid_start = UUIDv7.from_date(range_start)
-    uuid_end = UUIDv7.from_date(range_end)
 
-    # Convert string UUID to binary for Postgrex parameterized queries
+    # Convert string UUIDs to 16-byte binaries — Postgrex strictly typechecks
+    # `uuid` parameters and will reject the string form even with an `::uuid` cast.
     {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
+    {:ok, uuid_start} = Ecto.UUID.dump(UUIDv7.from_date(range_start))
+    {:ok, uuid_end} = Ecto.UUID.dump(UUIDv7.from_date(range_end))
 
     # Check if rows exist in the default partition for this tenant/period
     count_sql = """
     SELECT COUNT(*)
     FROM #{default_table}
     WHERE tenant_id = $1
-      AND id >= $2::uuid
-      AND id < $3::uuid
+      AND id >= $2
+      AND id < $3
     """
 
     case Repo.query(count_sql, [tenant_uuid_binary, uuid_start, uuid_end]) do
@@ -416,15 +417,16 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
       Logger.info("Reached max rows per run limit (#{@max_rows_per_run}), stopping batch")
       total_moved
     else
-      # Use CTE to atomically delete and insert in one query
+      # Use CTE to atomically delete and insert in one query.
+      # All three params are pre-dumped to 16-byte UUID binaries in move_partition_rows/3.
       move_sql = """
       WITH moved AS (
         DELETE FROM #{default_table}
         WHERE id IN (
           SELECT id FROM #{default_table}
           WHERE tenant_id = $1
-            AND id >= $2::uuid
-            AND id < $3::uuid
+            AND id >= $2
+            AND id < $3
           LIMIT #{@batch_size}
         )
         RETURNING *
