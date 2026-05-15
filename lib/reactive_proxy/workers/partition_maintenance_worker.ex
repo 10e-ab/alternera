@@ -22,7 +22,13 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: 3600, fields: [:queue]]
+    # Use Oban's default unique fields ([:worker, :args]) so the dedup check is
+    # scoped to *this* worker. Specifying `fields: [:queue]` (without :worker)
+    # caused cross-worker conflicts: when Oban.Plugins.Cron enqueued multiple
+    # workers in the same :maintenance queue inside one transaction, the
+    # second/third insert's unique check matched the first insert's row and
+    # silently dropped them — sibling cron jobs never ran for weeks.
+    unique: [period: 3600]
 
   require Logger
 

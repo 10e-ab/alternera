@@ -17,6 +17,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Repo
   alias ReactiveProxy.UUIDv7TestHelper
+  alias ReactiveProxy.Workers.DataCleanupWorker
+  alias ReactiveProxy.Workers.PartitionCleanupWorker
   alias ReactiveProxy.Workers.PartitionMaintenanceWorker
 
   describe "move_misrouted_rows_for_table/1" do
@@ -52,6 +54,56 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
       # the count query runs even when no rows match.
       assert {:ok, 0} =
                PartitionMaintenanceWorker.move_misrouted_rows_for_table(:http_exchanges)
+    end
+  end
+
+  describe "Oban unique scope (cron-tick regression)" do
+    # Production disaster #2: when Oban.Plugins.Cron enqueued sibling workers
+    # in the same :maintenance queue within one transaction, the previous
+    # unique config (`fields: [:queue]` and `fields: [:args, :queue]` without
+    # :worker) caused the second/third insert's uniqueness check to find the
+    # first worker's row and silently mark it as a conflict. As a result,
+    # PartitionCleanupWorker never enqueued via cron — for months — and
+    # retention cleanup never ran.
+
+    test "PartitionMaintenanceWorker insert is not blocked by an existing DataCleanupWorker job" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        {:ok, dc} = DataCleanupWorker.new(%{}) |> Oban.insert()
+        refute dc.conflict?, "data cleanup baseline insert should not conflict"
+
+        {:ok, mw} = PartitionMaintenanceWorker.new(%{}) |> Oban.insert()
+
+        refute mw.conflict?,
+               "maintenance worker should be enqueued as a new job — its unique config must scope by :worker"
+
+        assert mw.worker == "ReactiveProxy.Workers.PartitionMaintenanceWorker"
+      end)
+    end
+
+    test "PartitionCleanupWorker insert is not blocked by PartitionMaintenanceWorker in same queue" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        {:ok, mw} = PartitionMaintenanceWorker.new(%{}) |> Oban.insert()
+        refute mw.conflict?
+
+        {:ok, cw} = PartitionCleanupWorker.new(%{}) |> Oban.insert()
+
+        refute cw.conflict?,
+               "cleanup worker should be enqueued as a new job — its unique config must scope by :worker"
+
+        assert cw.worker == "ReactiveProxy.Workers.PartitionCleanupWorker"
+      end)
+    end
+
+    test "PartitionMaintenanceWorker still dedupes against its own duplicate insert" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        {:ok, first} = PartitionMaintenanceWorker.new(%{}) |> Oban.insert()
+        refute first.conflict?
+
+        {:ok, second} = PartitionMaintenanceWorker.new(%{}) |> Oban.insert()
+
+        assert second.conflict?,
+               "intra-worker uniqueness must still hold — only one maintenance job per period"
+      end)
     end
   end
 
