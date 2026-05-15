@@ -44,8 +44,8 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulH2LargeDownloadTest do
     * 256 KB — ~4 windows; multiple round trips
     * 1 MB   — ~16 windows; sustained throughput
 
-  This test MUST be run with the system test tenant configured for
-  byte-faithful forwarding (`force_parse_reserialize = false`).
+  This test runs against the streaming H2 holder path, which is the
+  only HTTPS-inbound HTTP/2 path post-T074.
 
   Run with: `./system_test/run_system_test.sh system_test/byte_faithful_h2_large_download_test.exs`
   Requires: Proxy server running on port 8888.

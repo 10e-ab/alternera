@@ -15,12 +15,10 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
 
   Evaluated top-to-bottom; the first match wins:
 
-    1. `force_parse_reserialize: true` → `{:legacy, :force_parse_reserialize_set}`
-    2. `body_mutation_required: true` → `{:legacy, :body_mutation_required}`
-    3. `inbound_protocol == :h2c_upgrade` → `{:legacy, :h2c_upgrade_deferred}`
-    4. inbound protocol not compatible with `allowed_outbound_protocols`
+    1. `inbound_protocol == :h2c_upgrade` → `{:legacy, :h2c_upgrade_deferred}`
+    2. inbound protocol not compatible with `allowed_outbound_protocols`
        → `{:legacy, :protocol_mismatch}`
-    5. otherwise → `{:streaming, decision}`
+    3. otherwise → `{:streaming, decision}`
 
   ## Streaming decision shape
 
@@ -42,8 +40,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   require Logger
 
   @type tenant_flags :: %{
-          force_parse_reserialize: boolean(),
-          body_mutation_required: boolean(),
           body_inspection_required: boolean(),
           body_inspect_max_bytes: pos_integer()
         }
@@ -93,12 +89,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
 
     result =
       cond do
-        Map.get(flags, :force_parse_reserialize, false) ->
-          {:legacy, :force_parse_reserialize_set}
-
-        Map.get(flags, :body_mutation_required, false) ->
-          {:legacy, :body_mutation_required}
-
         inbound_protocol == :h2c_upgrade ->
           {:legacy, :h2c_upgrade_deferred}
 
@@ -240,30 +230,17 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   defp legacy_protocol_to_args(_), do: {:http1, :tcp, :h1}
 
   defp legacy_load_flags(nil, _opts) do
-    # No tenant context — be conservative and route to legacy.
+    # No tenant context — only the streaming-derived inspection flags apply.
     %{
-      force_parse_reserialize: true,
-      body_mutation_required: false,
       body_inspection_required: false,
       body_inspect_max_bytes: 1_048_576
     }
   end
 
-  defp legacy_load_flags(tenant_id, opts) do
-    # Single source of truth: SettingsCache. The cache row carries
-    # `force_parse_reserialize` plus the streaming-derived booleans, all
-    # refreshed together when a tenant is updated.
+  defp legacy_load_flags(tenant_id, _opts) do
     settings = safe_get_settings(tenant_id)
 
-    fpr =
-      case Keyword.fetch(opts, :force_parse_reserialize) do
-        {:ok, value} -> value
-        :error -> Map.get(settings, :force_parse_reserialize, true)
-      end
-
     %{
-      force_parse_reserialize: fpr,
-      body_mutation_required: Map.get(settings, :body_mutation_required, false),
       body_inspection_required: Map.get(settings, :body_inspection_required, false),
       body_inspect_max_bytes: Map.get(settings, :body_inspect_max_bytes, 1_048_576)
     }

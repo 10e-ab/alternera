@@ -555,11 +555,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
-    # Spec 021-implement-a-byte: dispatch IP-authenticated HTTP/1.1 traffic to
-    # the byte-faithful path when the tenant has opted in via
-    # `force_parse_reserialize: false`. Tenants that authenticate per-request
-    # via Proxy-Authorization headers fall through to the parse-reserialize
-    # path (no tenant context yet) regardless of their setting.
+    # IP-authenticated HTTP/1.1 traffic is dispatched to PathSelector, which
+    # routes the request either through the streaming substrate or to the
+    # parse-reserialize fall-back (h2c_upgrade / protocol_mismatch). Tenants
+    # that authenticate per-request via Proxy-Authorization headers fall
+    # through to the parse-reserialize path (no tenant context yet).
     case maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip) do
       :handled ->
         :ok

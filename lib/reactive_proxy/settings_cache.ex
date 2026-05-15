@@ -446,16 +446,9 @@ defmodule ReactiveProxy.SettingsCache do
       allowed_protocol_bridges: tenant.allowed_protocol_bridges || [],
       allowed_inbound_protocols_set: MapSet.new(allowed_inbound),
       allowed_outbound_protocols_set: MapSet.new(allowed_outbound),
-      # Spec 021-implement-a-byte: defaults to true (safe / parse-reserialize)
-      force_parse_reserialize:
-        if(is_boolean(tenant.force_parse_reserialize),
-          do: tenant.force_parse_reserialize,
-          else: true
-        ),
       # Spec 023-streaming-proxy: derived streaming flags + inspection cap
       body_inspect_max_bytes: tenant.body_inspect_max_bytes || 1_048_576,
-      body_inspection_required: tenant.body_inspection_required || false,
-      body_mutation_required: tenant.body_mutation_required || false
+      body_inspection_required: tenant.body_inspection_required || false
     }
   end
 

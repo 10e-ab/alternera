@@ -619,11 +619,10 @@ defmodule ReactiveProxy.Testing.Test do
 
   defp filter_illegal_headers(_), do: %{}
 
-  # Recompute body_inspection_required / body_mutation_required for the
-  # tenant after a Test resource change, so PathSelector routes the next
-  # request correctly. Without this, adding/removing a body matcher
-  # wouldn't flip the streaming inspection decision until the next
-  # explicit test compile.
+  # Recompute body_inspection_required for the tenant after a Test
+  # resource change, so PathSelector routes the next request correctly.
+  # Without this, adding/removing a body matcher wouldn't flip the
+  # streaming inspection decision until the next explicit test compile.
   defp refresh_tenant_flags(nil), do: :ok
 
   defp refresh_tenant_flags(tenant_id) do

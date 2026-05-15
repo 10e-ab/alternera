@@ -32,41 +32,6 @@ defmodule ReactiveProxy.Accounts.TenantTest do
       {:ok, tenant} = create_tenant()
       assert tenant.allowed_protocol_bridges == []
     end
-
-    test "new tenant has force_parse_reserialize defaulted to true (spec 021-implement-a-byte)" do
-      {:ok, tenant} = create_tenant()
-      assert tenant.force_parse_reserialize == true
-    end
-  end
-
-  describe "force_parse_reserialize toggle" do
-    setup do
-      {:ok, tenant} = create_tenant()
-      {:ok, tenant: tenant}
-    end
-
-    test "can be flipped to false via update_protocol", %{tenant: tenant} do
-      {:ok, updated} =
-        tenant
-        |> Ash.Changeset.for_update(:update_protocol, %{force_parse_reserialize: false})
-        |> Ash.update(authorize?: false)
-
-      assert updated.force_parse_reserialize == false
-    end
-
-    test "can be flipped back to true", %{tenant: tenant} do
-      {:ok, off} =
-        tenant
-        |> Ash.Changeset.for_update(:update_protocol, %{force_parse_reserialize: false})
-        |> Ash.update(authorize?: false)
-
-      {:ok, on} =
-        off
-        |> Ash.Changeset.for_update(:update_protocol, %{force_parse_reserialize: true})
-        |> Ash.update(authorize?: false)
-
-      assert on.force_parse_reserialize == true
-    end
   end
 
   describe "allowed_inbound_protocols validations" do

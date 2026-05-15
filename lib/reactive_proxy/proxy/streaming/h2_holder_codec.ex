@@ -12,8 +12,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   **First-pass scope** (intentionally narrow):
 
     * Plain forwarding only — no mock or rule fallback. Tenants that
-      need those routes go to the legacy parse-and-reserialize path
-      via `force_parse_reserialize: true`.
+      need those routes are handled by the legacy parse-and-reserialize
+      H1 path (the H1-side dispatcher applies rules/mocks before falling
+      back to the streaming codec).
     * Single-frame HEADERS only on both sides; CONTINUATION not
       handled.
     * No StreamBudget integration yet (the existing H2Codec covers it

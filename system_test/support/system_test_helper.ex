@@ -1056,10 +1056,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           recorded_hosts: tenant.recorded_hosts,
           ignored_hosts: tenant.ignored_hosts,
           # Feature 023 streaming flags
-          force_parse_reserialize: tenant.force_parse_reserialize,
           body_inspect_max_bytes: tenant.body_inspect_max_bytes,
-          body_inspection_required: tenant.body_inspection_required,
-          body_mutation_required: tenant.body_mutation_required
+          body_inspection_required: tenant.body_inspection_required
         }
 
       {:error, _} ->

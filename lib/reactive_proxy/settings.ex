@@ -175,21 +175,6 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
-  Get the `force_parse_reserialize` flag for a tenant.
-
-  When true, all HTTP/1.1 connections for this tenant go through the
-  parse-and-reserialize path. When false, eligible connections take the
-  byte-faithful path (spec 021-implement-a-byte, FR-014).
-
-  Defaults to true (safe / current behavior) for tenants without the field
-  set or when the cache lookup fails.
-  """
-  def get_force_parse_reserialize(tenant_id) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :force_parse_reserialize, true)
-  end
-
-  @doc """
   Get the `body_inspect_max_bytes` cap for a tenant.
 
   Per-tenant limit on how many decoded body bytes the streaming path will

@@ -434,12 +434,10 @@ defmodule ReactiveProxyWeb.SystemController do
       "auto_mock_create_enabled",
       "auto_mock_update_enabled",
       "auto_mock_delete_enabled",
-      # Streaming proxy (feature 023) tenant flags. Tests need to flip
-      # these via API; allowlist them so the param-drop allowlist
-      # doesn't silently swallow them.
-      "force_parse_reserialize",
-      "body_inspection_required",
-      "body_mutation_required"
+      # Streaming proxy (feature 023) tenant flag. Tests need to flip
+      # it via API; allowlist it so the param-drop allowlist doesn't
+      # silently swallow it.
+      "body_inspection_required"
     ]
 
     # Integer/numeric fields that should be passed through as-is (already numbers from JSON)

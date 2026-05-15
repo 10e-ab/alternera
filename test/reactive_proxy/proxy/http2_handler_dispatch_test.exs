@@ -70,11 +70,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
       # Even without driving Http2Handler, this confirms the telemetry surface
       # is intact and can be observed once T042+T044 land.
       ReactiveProxy.Proxy.Streaming.PathSelector.select(:tls_alpn_h2, nil,
-        force_parse_reserialize: false,
-        allowed_outbound_protocols: [:h2],
-        # Bypass per-tenant opt-in gate; production paths require either
-        # an allowlisted tenant or :byte_faithful_h2_enabled_for_all.
-        enable_byte_faithful_h2: true
+        allowed_outbound_protocols: [:h2]
       )
 
       assert_receive {:telemetry_event, [:reactive_proxy, :path_selector, :decision],

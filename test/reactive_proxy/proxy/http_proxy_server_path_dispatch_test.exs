@@ -29,8 +29,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
   end
 
   describe "PathSelector dispatch decisions" do
-    test "HTTP/1.1 plain selects :byte_faithful" do
-      assert PathSelector.select(:http1, nil, []) == :byte_faithful
+    test "HTTP/1.1 plain selects byte-faithful" do
+      assert {:byte_faithful, :h1} = PathSelector.select(:http1, nil, [])
     end
 
     test "HTTP/1 with h2c upgrade selects :parse_reserialize" do
@@ -39,11 +39,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
 
     test "HTTP/2 prior knowledge selects :parse_reserialize" do
       assert PathSelector.select(:http2_prior_knowledge, nil, []) == :parse_reserialize
-    end
-
-    test "force_parse_reserialize: true short-circuits HTTP/1 to :parse_reserialize" do
-      assert PathSelector.select(:http1, nil, force_parse_reserialize: true) ==
-               :parse_reserialize
     end
   end
 

@@ -19,9 +19,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
   @basic_fields [
     :name,
     :disabled,
-    # Streaming derived flags — written by `ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1`.
-    :body_inspection_required,
-    :body_mutation_required
+    # Streaming derived flag — written by `ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1`.
+    :body_inspection_required
   ]
 
   @masking_fields [
@@ -54,7 +53,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :enable_response_decompression,
     :ssl_verification_mode,
     :ssl_skip_verification_hostnames,
-    :force_parse_reserialize,
     # Streaming inspection cap — operator-tunable.
     :body_inspect_max_bytes
   ]
@@ -579,14 +577,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
     end
 
-    attribute :force_parse_reserialize, :boolean do
-      allow_nil? false
-      default true
-      public? true
-
-      description "When true, forces parse-and-reserialize forwarding path for all exchanges (disables byte-faithful path). Defaults to true so byte-faithful path is opt-in."
-    end
-
     attribute :body_inspect_max_bytes, :integer do
       allow_nil? false
       default 1_048_576
@@ -602,14 +592,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
 
       description "Derived flag (written by TenantFlags). True when any rule/mock/test for this tenant inspects bodies; tells the streaming forwarder whether to allocate an inspection buffer."
-    end
-
-    attribute :body_mutation_required, :boolean do
-      allow_nil? false
-      default false
-      public? true
-
-      description "Derived flag (written by TenantFlags). True when any rule for this tenant mutates bodies; routes the tenant to the legacy parse-and-reserialize path (sets force_parse_reserialize: true)."
     end
 
     # Partition-based retention (weeks) for table partitioning
