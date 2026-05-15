@@ -181,8 +181,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
     # :upstream_scheme in ctx, so derive from the inbound socket type.
     derived_scheme = if tls_inbound?(inbound_socket), do: :https, else: :http
 
-    H1PoolForwarder.handle_connection(
-      inbound_socket,
+    pool_opts =
       Keyword.merge(
         [
           tenant_id: Map.get(ctx, :tenant_id),
@@ -195,16 +194,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           # `inbound_connection_id` is nil and the operator can't join
           # exchanges to inbound TLS metadata / lifetime.
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
-          # Threaded for WebSocket-upgrade fallback: when the pool path
-          # detects a WS upgrade it can't service, it hands off to the
-          # legacy ByteFaithfulForward which needs auth_info + the
-          # original streaming decision to do its job.
-          auth_info: Map.get(ctx, :auth_info),
-          streaming_decision: decision
+          # Threaded so the recording path (rule_executions etc.) can
+          # attribute exchanges to the authenticated proxy user.
+          auth_info: Map.get(ctx, :auth_info)
         ],
         opts
       )
-    )
+
+    case H1PoolForwarder.handle_connection(inbound_socket, pool_opts) do
+      {:ws_fallback, initial_data} ->
+        # WebSocket upgrades aren't serviced by the pool path; the
+        # pool forwarder returned the bytes it had already read so the
+        # legacy byte-faithful path can re-parse the request from byte
+        # zero and run the 101 → WebSocketRelay handoff.
+        dispatch_h1_legacy(
+          inbound_socket,
+          ctx,
+          decision,
+          Keyword.put(opts, :initial_data, initial_data)
+        )
+
+      other ->
+        other
+    end
   end
 
   defp tls_inbound?(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket, do: true
