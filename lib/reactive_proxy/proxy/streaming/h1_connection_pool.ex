@@ -51,6 +51,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   end
 
   @doc """
+  Forcibly terminate every H1 pool for `tenant_id`. Used by the
+  pool-recreation flow (`PoolManager`) when settings change in a way
+  that requires fresh pools — matches the legacy
+  `MintPoolHttpClient.remove_pools/1` contract. Returns the count of
+  pools terminated.
+  """
+  @spec stop_tenant(binary() | nil) :: non_neg_integer()
+  def stop_tenant(tenant_id) do
+    pids =
+      Registry.select(H1PoolRegistry, [
+        {{{:"$1", :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+      ])
+
+    Enum.each(pids, fn pid ->
+      _ = DynamicSupervisor.terminate_child(H1PoolSupervisor, pid)
+    end)
+
+    length(pids)
+  end
+
+  @doc """
   Run `fun` with a checked-out `H1Connection` struct. The fun MUST
   return one of:
 

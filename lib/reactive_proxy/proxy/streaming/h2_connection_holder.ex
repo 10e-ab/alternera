@@ -102,6 +102,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
+  @doc """
+  Forcibly terminate every H2 holder for `tenant_id`. Used by the
+  pool-recreation flow (`PoolManager`) when settings change in a way
+  that requires fresh upstream connections — matches the legacy
+  `MintPoolHttpClient.remove_pools/1` contract. Returns the count of
+  holders terminated.
+  """
+  @spec stop_tenant(binary() | nil) :: non_neg_integer()
+  def stop_tenant(tenant_id) do
+    pids =
+      Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
+        {{{:"$1", :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+      ])
+
+    Enum.each(pids, fn pid ->
+      _ = DynamicSupervisor.terminate_child(
+        ReactiveProxy.Proxy.Streaming.H2HolderSupervisor,
+        pid
+      )
+    end)
+
+    length(pids)
+  end
+
   @doc false
   # Internal: the actual pick-or-spawn logic, called by
   # `H2AcquireCoordinator.handle_call/3` after the per-key serializer

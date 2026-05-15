@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   require Logger
 
   alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Settings.Defaults
 
   @ets_table :pool_recreation_state
@@ -175,8 +176,14 @@ defmodule ReactiveProxy.Proxy.PoolManager do
         updated_state = %{recreation_state | status: :timeout}
         :ets.insert(@ets_table, {{:recreating, tenant_id}, updated_state})
 
-        # Force remove old pools
+        # Force remove old pools across both legacy (Mint) and streaming
+        # (H1ConnectionPool / H2ConnectionHolder) substrates. Until the
+        # legacy modules are deleted (T072+), both layers may hold pools
+        # for this tenant; either-branch hits zero when its substrate is
+        # idle, so calling all three is safe.
         MintPoolHttpClient.remove_pools(tenant_id)
+        H1ConnectionPool.stop_tenant(tenant_id)
+        H2ConnectionHolder.stop_tenant(tenant_id)
 
         # Clean up the state after a short delay
         Process.send_after(self(), {:cleanup_state, tenant_id}, 5_000)
