@@ -151,11 +151,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     )
 
     :persistent_term.put(
-      {ReactiveProxy.Proxy.MintHttp2Pool, :http2_call_timeout_ms},
-      Defaults.http2_call_timeout_ms()
-    )
-
-    :persistent_term.put(
       {ReactiveProxyWeb.Plugs.CachedApiKeyAuth, :ttl_ms},
       Defaults.api_key_cache_ttl_ms()
     )
