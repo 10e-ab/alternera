@@ -54,12 +54,13 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulH2LargeDownloadTest do
   use ExUnit.Case,
     async: false,
     parameterize: [
-      %{
-        protocol: :h2c,
-        protocol_label: "h2c (cleartext, prior-knowledge)",
-        upstream_scheme: :http,
-        ssl_skip_required?: false
-      },
+      # T074 dropped the `:h2c` parameterization: Mint h2c prior-knowledge sends
+      # absolute-URI in `:path`, which the legacy parse-and-reserialize H2 path
+      # used to service. With that path deleted, `Http2Handler.attempt_byte_faithful`
+      # refuses absolute-URI requests outright (`:fallback_with_replay` →
+      # `refuse_connection`), so this row could never reach the byte-faithful
+      # holder. The TLS-via-CONNECT-MITM flavour exercises the same flow-control
+      # regression coverage and remains the meaningful row.
       %{
         protocol: :http2,
         protocol_label: "h2 (TLS ALPN via CONNECT-MITM)",

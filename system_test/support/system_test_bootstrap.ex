@@ -75,42 +75,15 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
     reset_tenant_defaults()
 
-    # Spec 021-implement-a-byte (T037): when the system test tenants run on the
-    # byte-faithful forwarding path, the tests in the categories listed in
-    # `specs/021-implement-a-byte/T037-triage-notes.md` rely on parse-reserialize
-    # semantics (decompression for storage, header injection, rule transformations,
-    # protocol bridging, …) and are intentionally not exercised on this path.
-    # Mark them with `@moduletag :byte_faithful_incompatible` and exclude them at
-    # the ExUnit configuration level when force_parse_reserialize is false for
-    # the primary system test tenant.
-    configure_byte_faithful_excludes()
+    # Feature 024 T074: the legacy parse-and-reserialize path was deleted, so
+    # the streaming (byte-faithful) path is the only path. Tests tagged
+    # `:byte_faithful_incompatible` (originally gated by spec 021 T037 on
+    # `force_parse_reserialize`) are always excluded now — their assertions
+    # depend on parse-reserialize semantics that no longer exist.
+    ExUnit.configure(exclude: [:byte_faithful_incompatible])
 
     Logger.info("[SystemTest] Bootstrap complete - connected to database")
     :ok
-  end
-
-  defp configure_byte_faithful_excludes do
-    if byte_faithful_active?() do
-      Logger.info(
-        "[SystemTest] Byte-faithful path active for system test tenant — " <>
-          "excluding tests tagged :byte_faithful_incompatible"
-      )
-
-      ExUnit.configure(exclude: [:byte_faithful_incompatible])
-    else
-      :ok
-    end
-  end
-
-  defp byte_faithful_active? do
-    alias ReactiveProxy.Accounts.Tenant
-
-    case Tenant.get_by_id(%{id: @system_test_tenant_id}, authorize?: false) do
-      {:ok, %{force_parse_reserialize: false}} -> true
-      _ -> false
-    end
-  rescue
-    _ -> false
   end
 
   @doc """
