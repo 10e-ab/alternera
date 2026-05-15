@@ -37,8 +37,15 @@ defmodule ReactiveProxy.SystemTest.TlsAlpnAdvancedTest do
   # T074 — H2-client + H1-upstream protocol mediation was provided by the
   # legacy parse-and-reserialize H2 path; deleting that path removed the
   # capability. The streaming H2 holder is H2-end-to-end and does not
-  # transcode. Re-enable once the streaming substrate gains an
-  # H2-inbound → H1-upstream bridge (out of T074 scope).
+  # transcode.
+  #
+  # Like alpn_mismatch_test.exs, these advanced cases force outbound
+  # preference :http2 and then exercise upstream ALPN fallback / mismatch
+  # at runtime — needing h2 → h1 mediation to recover. The
+  # min(allowed_inbound, allowed_outbound) ALPN fix in the same change set
+  # does not unblock this file (outbound still allows h2, so MITM ALPN
+  # still advertises h2). Re-enable once the streaming substrate gains
+  # H2-inbound → H1-upstream mediation.
   @moduletag :skip
 
   alias ReactiveProxy.Proxy.Authenticator

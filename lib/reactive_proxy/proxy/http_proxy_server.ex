@@ -3167,16 +3167,36 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Get ALPN protocols based on tenant's allowed_inbound_protocols
+  # Get ALPN protocols for the MITM TLS leaf cert.
+  #
+  # Derived from `min(allowed_inbound, allowed_outbound)`: we only advertise a
+  # protocol on the inbound TLS if the outbound side is also capable of
+  # speaking it. Since the streaming substrate is end-to-end per HTTP version
+  # (no H2 ↔ H1 transcoding), advertising e.g. h2 inbound when the tenant has
+  # no h2/h2c outbound would have Mint negotiate h2 just for the holder to
+  # refuse the connection.
   defp get_alpn_protocols(tenant_id) do
     inbound_set = ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id)
+    outbound_set = ReactiveProxy.Settings.get_allowed_outbound_protocols_set(tenant_id)
+
+    h2_capable_outbound? =
+      MapSet.member?(outbound_set, :h2) or MapSet.member?(outbound_set, :h2c)
+
+    h1_capable_outbound? =
+      MapSet.member?(outbound_set, :https1) or MapSet.member?(outbound_set, :http1)
 
     alpn_protocols =
       []
       |> then(fn acc ->
-        if MapSet.member?(inbound_set, :https1), do: ["http/1.1" | acc], else: acc
+        if MapSet.member?(inbound_set, :https1) and h1_capable_outbound?,
+          do: ["http/1.1" | acc],
+          else: acc
       end)
-      |> then(fn acc -> if MapSet.member?(inbound_set, :h2), do: ["h2" | acc], else: acc end)
+      |> then(fn acc ->
+        if MapSet.member?(inbound_set, :h2) and h2_capable_outbound?,
+          do: ["h2" | acc],
+          else: acc
+      end)
 
     alpn_protocols =
       case alpn_protocols do
@@ -3184,7 +3204,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         list -> list
       end
 
-    Logger.debug("[ALPN] Tenant #{tenant_id} allowed_inbound ALPN: #{inspect(alpn_protocols)}")
+    Logger.debug(
+      "[ALPN] Tenant #{tenant_id} MITM ALPN (min of allowed_inbound/allowed_outbound): #{inspect(alpn_protocols)}"
+    )
 
     alpn_protocols
   end
