@@ -962,14 +962,18 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("switch_search_tab", %{"mode" => mode}, socket) do
-    socket = assign(socket, :search_mode, mode)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    # Don't pre-assign search_mode — handle_params compares the URL's search_tab
+    # against socket.assigns.search_mode to detect a mode change and trigger a
+    # data reload. Pre-assigning would hide the change and the stream would not
+    # be reset, leaving already-expanded rows rendered with the previous mode's
+    # show_filter_buttons value (e.g. magnifier +/- buttons stay hidden after
+    # switching to Advanced search).
+    {:noreply, push_patch(socket, to: build_search_url(socket, %{"search_tab" => mode}))}
   end
 
   def handle_event("toggle_search_mode", _, socket) do
     new_mode = if socket.assigns.search_mode == "simple", do: "advanced", else: "simple"
-    socket = assign(socket, :search_mode, new_mode)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, push_patch(socket, to: build_search_url(socket, %{"search_tab" => new_mode}))}
   end
 
   def handle_event("add_condition", %{"path" => path}, socket) do
@@ -3702,9 +3706,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp build_search_url(socket, overrides \\ %{}) do
     # Start with existing URL params to preserve them
     existing_params = socket.assigns[:url_params] || %{}
+    search_mode = Map.get(overrides, "search_tab", socket.assigns.search_mode)
 
     params = %{
-      "search_tab" => socket.assigns.search_mode,
+      "search_tab" => search_mode,
       "timeline_collapsed" => to_string(socket.assigns.timeline_collapsed),
       "timeline_graph" => Map.get(overrides, "timeline_graph", socket.assigns.timeline_graph),
       "search_filters_collapsed" => to_string(socket.assigns.search_filters_collapsed)
@@ -3712,7 +3717,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     # Add advanced query structure if in advanced mode
     params =
-      if socket.assigns.search_mode == "advanced" do
+      if search_mode == "advanced" do
         encoded = QueryEncoder.encode(socket.assigns.query_structure)
         Map.put(params, "advanced_query", encoded)
       else
