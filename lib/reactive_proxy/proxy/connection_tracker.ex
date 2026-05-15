@@ -15,8 +15,6 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   proxy shutdown. It is one of:
 
   - `nil` — no protocol-aware shutdown registered yet (pending connection)
-  - `{:http2, genserver_pid}` — HTTP/2 GenServer pid; receives a `:graceful_shutdown`
-    cast that triggers a GOAWAY frame and drains in-flight streams
   - `{:websocket, loop_pid}` — WebSocket relay loop pid; receives a `:graceful_shutdown`
     message that triggers a Close(1001) frame
   - `{:sync_socket, socket, :gen_tcp | :ssl}` — HTTP/1.1 or HTTPS socket owned by a
@@ -29,7 +27,6 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
 
   require Logger
 
-  alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Settings.Defaults
 
   @table :proxy_connections
@@ -39,7 +36,6 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @type conn_type :: :pending | :http | :https | :http2 | :websocket
   @type shutdown_target ::
           nil
-          | {:http2, pid()}
           | {:websocket, pid()}
           | {:sync_socket, term(), :gen_tcp | :ssl}
 
@@ -421,7 +417,6 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   # can look at the target without re-querying ETS.
   defp dispatch_initial_signals(entries) do
     counts = %{
-      http2: 0,
       websocket: 0,
       pending_killed: 0,
       sync_deferred: 0,
@@ -449,18 +444,6 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
 
   # Signal dispatch policy — returns updated counts.
 
-  defp dispatch_signal(_conn_type, {:http2, h2_pid}, _tracking_pid, counts) do
-    if Process.alive?(h2_pid) do
-      try do
-        Http2Handler.graceful_shutdown(h2_pid)
-      catch
-        :exit, _ -> :ok
-      end
-    end
-
-    Map.update!(counts, :http2, &(&1 + 1))
-  end
-
   defp dispatch_signal(_conn_type, {:websocket, ws_pid}, _tracking_pid, counts) do
     # send/2 to a dead pid silently drops the message (no error), so no
     # rescue needed here.
@@ -481,8 +464,8 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     # No protocol negotiated yet — nothing to drain, kill now.
     # The _target wildcard handles the nil case (normal) and the edge case
     # where set_shutdown_target was called before set_type transitioned away
-    # from :pending. Note: if a :pending connection somehow has a {:http2,...}
-    # or {:websocket,...} target, the target-specific clauses above match
+    # from :pending. Note: if a :pending connection somehow has a
+    # {:websocket,...} target, the target-specific clauses above match
     # first (Elixir dispatches on the most specific pattern), so this clause
     # only fires for nil or unrecognized target shapes.
     Process.exit(tracking_pid, :shutdown)
