@@ -36,7 +36,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   alias ReactiveProxy.SystemTest.{ByteFaithfulHelper, SystemTestHelper}
 
   @proxy_host "127.0.0.1"
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Bind from a loopback alias that maps to the system_test tenant via
   # `proxy_ip_addresses`. We use the standard system_test tenant binding
   # for predictable PathSelector decisions.

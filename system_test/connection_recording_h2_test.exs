@@ -24,6 +24,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
 
   @moduletag :system_test
 
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Repo
   alias ReactiveProxy.SystemTest.SystemTestHelper
@@ -211,7 +213,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
 
       # Connect using h2c prior knowledge (HTTP/2 cleartext directly to proxy)
       {:ok, conn} =
-        Mint.HTTP2.connect(:http, "127.0.0.1", 8888, transport_opts: [ip: {127, 0, 0, 3}])
+        Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port, transport_opts: [ip: {127, 0, 0, 3}])
 
       path = "http://#{uri.host}:#{uri.port}#{uri.path}"
 
@@ -263,7 +265,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
 
       # Connect using h2c prior knowledge
       {:ok, conn} =
-        Mint.HTTP2.connect(:http, "127.0.0.1", 8888, transport_opts: [ip: {127, 0, 0, 3}])
+        Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port, transport_opts: [ip: {127, 0, 0, 3}])
 
       path = "http://#{uri.host}:#{uri.port}#{uri.path}"
 
@@ -321,7 +323,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
 
       # Single h2c connection, two sequential requests
       {:ok, conn} =
-        Mint.HTTP2.connect(:http, "127.0.0.1", 8888, transport_opts: [ip: {127, 0, 0, 3}])
+        Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port, transport_opts: [ip: {127, 0, 0, 3}])
 
       # First request (may trigger :auth_established)
       path1 = "http://#{uri1.host}:#{uri1.port}#{uri1.path}"

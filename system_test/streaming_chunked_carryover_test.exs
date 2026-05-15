@@ -60,6 +60,8 @@ defmodule ReactiveProxy.SystemTest.StreamingChunkedCarryoverTest do
   alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+
   @tenant_id BF.system_test_tenant_id()
   @proxy_node :"reactive_proxy@127.0.0.1"
   @system_test_ip {127, 0, 0, 3}
@@ -126,7 +128,7 @@ defmodule ReactiveProxy.SystemTest.StreamingChunkedCarryoverTest do
     {:ok, sock} =
       :gen_tcp.connect(
         ~c"127.0.0.1",
-        8888,
+        @proxy_port,
         [:binary, active: false, packet: :raw, ip: @system_test_ip],
         5_000
       )

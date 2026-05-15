@@ -47,6 +47,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
   alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
     unless proxy_running, do: raise("Proxy server must be running on port 8888")
@@ -261,7 +263,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     {:ok, sock} =
       :gen_tcp.connect(
         ~c"127.0.0.1",
-        8888,
+        @proxy_port,
         [:binary, active: false, ip: {127, 0, 0, 3}],
         5_000
       )

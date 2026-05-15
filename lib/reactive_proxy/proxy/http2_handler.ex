@@ -539,7 +539,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # ever do run the proxy and a real upstream on the same port via different
   # interfaces, treat that as a misconfiguration.
   defp authority_points_to_self?(authority) when is_binary(authority) do
-    proxy_port = Application.get_env(:reactive_proxy, :proxy_port, 8888)
+    proxy_port = actual_proxy_port()
 
     case String.split(authority, ":", parts: 2) do
       [_host, port_str] ->
@@ -558,6 +558,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   defp authority_points_to_self?(_), do: false
+
+  # The proxy's actual listening port. Mirrors the lookup used at
+  # listener startup (http_proxy_server.ex `get_security_config/2`):
+  # `:proxy` (runtime env-var overrides) → `:proxy_defaults` (config.exs).
+  # The legacy lookup `Application.get_env(:reactive_proxy, :proxy_port, 8888)`
+  # read a key that's never set, so it always defaulted to 8888 and
+  # self-loop detection silently broke on any non-default port.
+  defp actual_proxy_port do
+    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_config, :port, Keyword.get(proxy_defaults, :port, 8888))
+  end
 
   defp run_byte_faithful_or_close(
          inbound_sock,
@@ -2675,7 +2687,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # Resolve forward proxy authority: if :authority points to the proxy itself,
   # use the Host header to determine the actual target
   defp resolve_forward_proxy_authority(authority, headers, _state) do
-    proxy_port = Application.get_env(:reactive_proxy, :proxy_port, 8888)
+    proxy_port = actual_proxy_port()
 
     proxy_authorities = [
       "127.0.0.1:#{proxy_port}",

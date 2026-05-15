@@ -41,7 +41,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
 
   @tenant_id BF.system_test_tenant_id()
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
