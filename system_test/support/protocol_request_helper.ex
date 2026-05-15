@@ -393,13 +393,18 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     end
   end
 
-  # HTTP/2 over cleartext (h2c) with prior knowledge
+  # HTTP/2 over cleartext (h2c) with prior knowledge.
+  #
+  # T074 retired the legacy parse-and-reserialize H2 path that used to
+  # service forward-proxy h2c clients (absolute-URI in `:path`). The
+  # streaming holder can still serve h2c by way of the self-loop +
+  # host-header override branch: send a relative `:path` and put the
+  # real upstream in the `host` header. `Http2Handler.attempt_byte_faithful`
+  # detects `:authority` pointing at the proxy itself and substitutes
+  # the host header as the upstream target.
   defp make_h2c_request(host, port, path, method, headers, body, timeout, client_ip) do
-    # Connect directly using HTTP/2 prior knowledge mode
-    # The path for h2c proxy requests is the full URL
-    full_path = "http://#{host}:#{port}#{path}"
-
-    # Add host header
+    # Add host header (the upstream — the holder uses this as override
+    # because `:authority` resolves to the proxy's own listening port).
     headers = [{"host", "#{host}:#{port}"} | headers]
 
     # Add content-length for bodies
@@ -415,7 +420,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
            mode: :passive
          ) do
       {:ok, conn} ->
-        result = do_mint_request(conn, method, full_path, headers, body, timeout)
+        result = do_mint_request(conn, method, path, headers, body, timeout)
         Mint.HTTP2.close(conn)
 
         case result do
