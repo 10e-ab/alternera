@@ -330,21 +330,17 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   @doc """
-  Dispatches an HTTP/2 connection between the byte-faithful path and the
-  existing parse-and-reserialize handler based on `PathSelector`'s decision
-  (feature 022 wiring, T044/T046).
+  Dispatches an HTTP/2 connection between the streaming holder path and
+  the existing parse-and-reserialize handler based on `PathSelector`'s
+  decision.
 
   When `PathSelector` returns `{:byte_faithful, entry_point}`:
 
-    * peeks the first inbound HEADERS frame to extract `:authority`,
-    * opens an upstream socket (TLS+ALPN-h2 for `:h2_alpn`, plain TCP for
-      `:h2_cleartext`/`:h2_upgrade`),
-    * hands both sockets to `Streaming.H2Codec.handle_upgrade_takeover/4`
-      with the consumed prefix bytes as replay input.
-
-  When upstream connect fails AFTER inbound bytes were peeked, returns
-  `{:fallback_with_replay, ...}` so the legacy handler can resume from the
-  exact byte stream (no HPACK corruption).
+    * peeks the first inbound HEADERS frame to extract `:authority` and
+      detect self-loop / absolute-URI traps,
+    * hands the inbound socket and the consumed prefix bytes to
+      `H2HolderCodec`, which checks out a pooled upstream stream from
+      `H2ConnectionHolder` and runs the connection to its natural close.
 
   Returns the forwarder's stats summary map (or whatever `handle_connection/9`
   returns when path-selector picked parse-reserialize).
@@ -401,9 +397,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # ── byte-faithful H2 dispatch (T044) ────────────────────────────────────
 
   # Read inbound bytes until we see the first HEADERS frame, decode just
-  # enough HPACK to extract :authority + :scheme, open the upstream socket,
-  # then hand off to Streaming.H2Codec.handle_upgrade_takeover/4 with
-  # all the buffered raw bytes as prefix.
+  # enough HPACK to extract :authority + :scheme, then hand off to
+  # `H2HolderCodec.handle_connection/2` with all the buffered raw bytes
+  # as `:prefix_bytes`.
   defp attempt_byte_faithful(inbound_sock, tenant_id, entry_point, opts) do
     transport = Keyword.get(opts, :socket_type, :gen_tcp)
     remaining = Keyword.get(opts, :remaining_data, <<>>)
@@ -571,56 +567,36 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp run_byte_faithful_or_close(
          inbound_sock,
-         transport,
+         _transport,
          tenant_id,
          entry_point,
-         authority,
+         _authority,
          scheme,
          prefix_bytes,
          client_ip,
          upstream_authority_override \\ nil
        ) do
-    # FR-017b: when streaming_h2_via_holder is enabled, hand off to
-    # the holder-aware H2 codec which manages its own pooled upstream
-    # connections via H2ConnectionHolder.acquire/5. The codec extracts
-    # the upstream target from each request's :authority pseudo-header
-    # — no need for the dispatcher to pre-resolve+connect upstream.
+    # Feature 024 T076: H2 inbound always goes through the holder. The
+    # holder codec manages its own pooled upstream connections via
+    # `H2ConnectionHolder.acquire/5` and extracts the upstream target
+    # from each request's `:authority` pseudo-header — no need for the
+    # dispatcher to pre-resolve + connect upstream.
     #
     # `upstream_authority_override` is set ONLY when the caller detected
     # a self-loop on `:authority` and substituted a host-header value
     # (Mint h2c forward-proxy pattern). For the normal case (real
-    # per-request :authority), it stays nil and the holder codec uses
-    # each request's own :authority — important for H2 connections that
+    # per-request :authority), it stays nil and the holder uses each
+    # request's own :authority — important for H2 connections that
     # serve multiple hosts on one TCP connection.
-    cond do
-      not h2_via_holder?(tenant_id) ->
-        run_legacy_h2_codec(
-          inbound_sock,
-          transport,
-          tenant_id,
-          entry_point,
-          authority,
-          scheme,
-          prefix_bytes,
-          client_ip
-        )
-
-      # Feature 024 T009–T011 ported TestExecutor + RoutingRuleEngine +
-      # InspectionBuffer dispatch into `H2HolderCodec`, so the holder path
-      # now handles interception tenants directly. The
-      # `tenant_has_interception?` fallback that previously routed those
-      # tenants to legacy is no longer needed.
-      true ->
-        run_holder_codec(
-          inbound_sock,
-          tenant_id,
-          entry_point,
-          scheme,
-          prefix_bytes,
-          client_ip,
-          upstream_authority_override
-        )
-    end
+    run_holder_codec(
+      inbound_sock,
+      tenant_id,
+      entry_point,
+      scheme,
+      prefix_bytes,
+      client_ip,
+      upstream_authority_override
+    )
   end
 
   defp run_holder_codec(
@@ -665,103 +641,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     case ReactiveProxy.Proxy.Streaming.H2HolderCodec.handle_connection(inbound_sock, opts) do
       {:ok, summary} when is_map(summary) -> {:ok, summary}
       other -> {:ok, %{summary: other}}
-    end
-  end
-
-  # Feature flag: tenant-level setting takes precedence over Application config.
-  defp h2_via_holder?(tenant_id) do
-    case tenant_setting(tenant_id, :streaming_h2_via_holder) do
-      nil -> Application.get_env(:reactive_proxy, :streaming_h2_via_holder, false)
-      value when is_boolean(value) -> value
-      _ -> false
-    end
-  end
-
-  defp tenant_setting(nil, _key), do: nil
-
-  defp tenant_setting(tenant_id, key) when is_binary(tenant_id) do
-    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
-      try do
-        ReactiveProxy.SettingsCache.get_settings(tenant_id) |> Map.get(key)
-      rescue
-        _ -> nil
-      end
-    else
-      nil
-    end
-  end
-
-  defp run_legacy_h2_codec(
-         inbound_sock,
-         transport,
-         tenant_id,
-         entry_point,
-         authority,
-         scheme,
-         prefix_bytes,
-         client_ip
-       ) do
-    with {:ok, host, port} <- resolve_authority(authority, scheme, entry_point),
-         _ =
-           Logger.debug(fn -> "[ByteFaithfulH2Forward] resolved to #{inspect(host)}:#{port}" end),
-         {:ok, upstream_sock} <- open_upstream(host, port, entry_point, tenant_id) do
-      Logger.debug(fn ->
-        "[ByteFaithfulH2Forward] upstream connected (entry_point=#{inspect(entry_point)})"
-      end)
-
-      :ok = send_h2_preface_and_settings(upstream_sock)
-
-      # T044: surface the PathSelector streaming decision so H2Codec can
-      # allocate per-stream `InspectionBuffer`s for tenants with
-      # body-matcher rules/mocks. `:legacy` shouldn't reach here (the
-      # caller already routed legacy decisions away from the byte-faithful
-      # path) but we tolerate it by leaving `streaming_decision: nil`.
-      streaming_decision =
-        case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(
-               legacy_protocol_for_entry_point(entry_point),
-               tenant_id,
-               []
-             ) do
-          {:streaming, decision} -> decision
-          :legacy -> nil
-        end
-
-      forwarder_opts = [
-        tenant_id: tenant_id,
-        entry_point: entry_point,
-        inbound_connection_id: Uniq.UUID.uuid7(),
-        recording_context: %{},
-        client_ip: client_ip,
-        forwarding_mode: :streaming,
-        streaming_decision: streaming_decision
-      ]
-
-      # Run the forwarder in this process (the accept_worker / connection
-      # handler context). The accept_worker already owns the inbound socket,
-      # and we own the upstream socket from `:gen_tcp.connect/4`. No
-      # `controlling_process/2` dance needed.
-      case ReactiveProxy.Proxy.Streaming.H2Codec.handle_upgrade_takeover(
-             inbound_sock,
-             upstream_sock,
-             prefix_bytes,
-             forwarder_opts
-           ) do
-        {:ok, summary} when is_map(summary) -> {:ok, summary}
-        other -> {:ok, %{summary: other}}
-      end
-    else
-      {:error, reason} ->
-        Logger.debug(fn ->
-          "[ByteFaithfulH2Forward] post-peek failure (#{inspect(reason)}) — " <>
-            "falling back with #{byte_size(prefix_bytes)} bytes of consumed prefix replayed"
-        end)
-
-        # Hand back via fallback-with-replay so the dispatcher can pass
-        # `prefix_bytes` to Http2Handler.handle_connection's `remaining_data`
-        # parameter; the legacy GenServer treats it as bytes already read
-        # from the socket and resumes parsing without HPACK corruption.
-        _unused = transport
-        {:fallback_with_replay, reason, prefix_bytes}
     end
   end
 
@@ -880,96 +759,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp legacy_protocol_for_entry_point(:h2c_prior_knowledge), do: :http2_prior_knowledge
   defp legacy_protocol_for_entry_point(:h2c_upgrade), do: :http1_h2c_upgrade
   defp legacy_protocol_for_entry_point(_), do: :http2_prior_knowledge
-
-  defp resolve_authority(authority, scheme, entry_point) do
-    default_port =
-      cond do
-        scheme == "https" -> 443
-        entry_point == :h2_alpn -> 443
-        true -> 80
-      end
-
-    case String.split(authority, ":", parts: 2) do
-      [host] ->
-        {:ok, String.to_charlist(host), default_port}
-
-      [host, port_str] ->
-        case Integer.parse(port_str) do
-          {port, ""} -> {:ok, String.to_charlist(host), port}
-          _ -> {:error, {:bad_authority_port, authority}}
-        end
-    end
-  end
-
-  defp open_upstream(host, port, :h2_alpn, tenant_id) do
-    # ALPN-h2 inbound: the client expects HTTPS to upstream too. Negotiate
-    # h2 on the upstream side; if the upstream accepts only http/1.1 we
-    # signal fallback so the dispatcher returns to parse-reserialize
-    # (FR-H-016a).
-    base_opts = [
-      :binary,
-      active: false,
-      alpn_advertised_protocols: ["h2"],
-      versions: [:"tlsv1.2", :"tlsv1.3"]
-    ]
-
-    ssl_opts = base_opts ++ tenant_tls_opts(tenant_id, to_string(host))
-
-    case :ssl.connect(host, port, ssl_opts, 5_000) do
-      {:ok, sock} ->
-        case :ssl.negotiated_protocol(sock) do
-          {:ok, "h2"} ->
-            {:ok, sock}
-
-          other ->
-            :ssl.close(sock)
-            {:error, {:upstream_alpn_mismatch, other}}
-        end
-
-      {:error, reason} ->
-        {:error, {:upstream_tls_connect, host, port, reason}}
-    end
-  end
-
-  defp open_upstream(host, port, _other_entry_point, _tenant_id) do
-    case :gen_tcp.connect(host, port, [:binary, active: false], 5_000) do
-      {:ok, sock} -> {:ok, sock}
-      {:error, reason} -> {:error, {:upstream_connect, host, port, reason}}
-    end
-  end
-
-  # Look up tenant-configured outbound TLS options (verify mode, CA
-  # bundle, hostname check, skip list). Falls back to `verify_none` only
-  # when there's no tenant context (e.g. direct callers in tests) or the
-  # verifier itself errors — never silently when settings are present.
-  defp tenant_tls_opts(nil, _host), do: [verify: :verify_none]
-
-  defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
-    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
-      {:ok, opts} ->
-        opts
-
-      {:error, reason} ->
-        Logger.warning(
-          "[Http2Handler] tenant TLS options unavailable for #{tenant_id}/#{host}: " <>
-            "#{inspect(reason)} — falling back to verify_none"
-        )
-
-        [verify: :verify_none]
-    end
-  end
-
-  defp send_h2_preface_and_settings(sock) when is_port(sock) do
-    preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-    empty_settings = <<0::24, 0x4::8, 0::8, 0::1, 0::31>>
-    :gen_tcp.send(sock, preface <> empty_settings)
-  end
-
-  defp send_h2_preface_and_settings(sock) when is_tuple(sock) and elem(sock, 0) == :sslsocket do
-    preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-    empty_settings = <<0::24, 0x4::8, 0::8, 0::1, 0::31>>
-    :ssl.send(sock, preface <> empty_settings)
-  end
 
   defp do_recv(sock, :gen_tcp, timeout), do: :gen_tcp.recv(sock, 0, timeout)
   defp do_recv(sock, :ssl, timeout), do: :ssl.recv(sock, 0, timeout)
