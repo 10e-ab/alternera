@@ -468,9 +468,9 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
       assert {:headers, sid, true, true, _hb} = frame
 
       # 0xa = HTTP_1_1_REQUIRED — arbitrary nonzero code for the test.
-      send_peer_rst_stream(ctx.peer, sid, 0xa)
+      send_peer_rst_stream(ctx.peer, sid, 0xA)
 
-      assert {:error, {:upstream_rst, 0xa}} = Task.await(task, 3_000)
+      assert {:error, {:upstream_rst, 0xA}} = Task.await(task, 3_000)
     end
 
     test "head-only response (status 204, end_stream on HEADERS) → empty body" do
@@ -677,9 +677,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
 
       # Wrapped shape (H1Connection.connect_tls wraps).
       assert StreamingHttpAdapter.h2_alpn_failure?(
-               {:tls_connect_failed,
-                {:tls_alert,
-                 {:no_application_protocol, ~c"server alert"}}}
+               {:tls_connect_failed, {:tls_alert, {:no_application_protocol, ~c"server alert"}}}
              )
 
       # Explicit post-handshake H2Connector checks.

@@ -109,8 +109,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   (a holder that's mid-restart may surface `nil`).
   """
   @spec list_holders() :: [
-          %{tenant_id: binary() | nil, host: binary(), port: pos_integer(),
-            scheme: :http | :https, pid: pid(), capacity: map() | nil}
+          %{
+            tenant_id: binary() | nil,
+            host: binary(),
+            port: pos_integer(),
+            scheme: :http | :https,
+            pid: pid(),
+            capacity: map() | nil
+          }
         ]
   def list_holders do
     Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
@@ -154,10 +160,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       ])
 
     Enum.each(pids, fn pid ->
-      _ = DynamicSupervisor.terminate_child(
-        ReactiveProxy.Proxy.Streaming.H2HolderSupervisor,
-        pid
-      )
+      _ =
+        DynamicSupervisor.terminate_child(
+          ReactiveProxy.Proxy.Streaming.H2HolderSupervisor,
+          pid
+        )
     end)
 
     length(pids)

@@ -151,8 +151,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PoolStats do
       http1_pool_size: fetch.(:http1_pool_size, 20),
       http1_idle_timeout_ms: fetch.(:http1_idle_timeout_ms, 10_000),
       http1_pool_timeout_ms: fetch.(:http1_pool_timeout_ms, 5_000),
-      http2_max_concurrent_streams_fallback:
-        fetch.(:http2_max_concurrent_streams_fallback, 100),
+      http2_max_concurrent_streams_fallback: fetch.(:http2_max_concurrent_streams_fallback, 100),
       http2_max_connections_per_host: fetch.(:http2_max_connections_per_host, 20),
       http2_busy_threshold: fetch.(:http2_busy_threshold, 0.8),
       http2_queue_timeout_ms: fetch.(:http2_queue_timeout_ms, 2_000),

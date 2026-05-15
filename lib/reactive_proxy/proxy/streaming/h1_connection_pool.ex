@@ -56,8 +56,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   streaming substrate's pool inventory.
   """
   @spec list_pools() :: [
-          %{tenant_id: binary() | nil, host: binary(), port: pos_integer(),
-            scheme: :http | :https, pid: pid()}
+          %{
+            tenant_id: binary() | nil,
+            host: binary(),
+            port: pos_integer(),
+            scheme: :http | :https,
+            pid: pid()
+          }
         ]
   def list_pools do
     Registry.select(H1PoolRegistry, [

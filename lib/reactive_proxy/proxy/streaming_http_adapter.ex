@@ -270,7 +270,17 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     )
   end
 
-  defp drain_h2_async_loop(ref, handle, callback, phase, status, hdrs, body_acc, trailers, deadline) do
+  defp drain_h2_async_loop(
+         ref,
+         handle,
+         callback,
+         phase,
+         status,
+         hdrs,
+         body_acc,
+         trailers,
+         deadline
+       ) do
     remaining = max(0, deadline - System.monotonic_time(:millisecond))
 
     receive do
@@ -599,8 +609,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     {has_host?, has_cl?, has_te?} =
       Enum.reduce(list, {false, false, false}, fn {name, _v}, {h, c, t} ->
         down = String.downcase(name)
-        {h or down == "host", c or down == "content-length",
-         t or down == "transfer-encoding"}
+        {h or down == "host", c or down == "content-length", t or down == "transfer-encoding"}
       end)
 
     lines =
@@ -616,9 +625,12 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
     cl_line =
       cond do
-        has_cl? or has_te? -> []
+        has_cl? or has_te? ->
+          []
+
         is_binary(body) and byte_size(body) > 0 ->
           [["Content-Length: ", Integer.to_string(byte_size(body)), "\r\n"]]
+
         true ->
           []
       end
@@ -686,7 +698,18 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
     case H2ConnectionHolder.acquire(tenant_id, host, port, scheme, acquire_opts) do
       {:ok, holder} ->
-        do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, opts, timeout)
+        do_h2_request_on_holder(
+          holder,
+          scheme,
+          host,
+          port,
+          path,
+          method,
+          headers,
+          body,
+          opts,
+          timeout
+        )
 
       {:error, reason} ->
         if h2_alpn_failure?(reason) do
@@ -704,7 +727,18 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     end
   end
 
-  defp do_h2_request_on_holder(holder, scheme, host, port, path, method, headers, body, opts, timeout) do
+  defp do_h2_request_on_holder(
+         holder,
+         scheme,
+         host,
+         port,
+         path,
+         method,
+         headers,
+         body,
+         opts,
+         timeout
+       ) do
     decoded_headers = build_h2_request_headers(method, scheme, host, port, path, headers)
     has_body? = body_present?(body)
     callback = Keyword.get(opts, :response_callback)
@@ -810,7 +844,18 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
   # {:trailers, _}.
   defp drain_h2_response(%{ref: ref} = handle, timeout, callback) do
     deadline = System.monotonic_time(:millisecond) + timeout
-    drain_h2_loop(ref, handle, callback, _phase = :head, _status = nil, _hdrs = [], _body = [], _trailers = nil, deadline)
+
+    drain_h2_loop(
+      ref,
+      handle,
+      callback,
+      _phase = :head,
+      _status = nil,
+      _hdrs = [],
+      _body = [],
+      _trailers = nil,
+      deadline
+    )
   end
 
   defp drain_h2_loop(ref, handle, callback, phase, status, hdrs, body_acc, trailers, deadline) do
@@ -825,9 +870,25 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
             emit_headers(callback, regular)
 
             if end_stream? do
-              {:ok, build_h2_response_struct(new_status, regular, response_body_acc(body_acc, callback), trailers)}
+              {:ok,
+               build_h2_response_struct(
+                 new_status,
+                 regular,
+                 response_body_acc(body_acc, callback),
+                 trailers
+               )}
             else
-              drain_h2_loop(ref, handle, callback, :body, new_status, regular, body_acc, trailers, deadline)
+              drain_h2_loop(
+                ref,
+                handle,
+                callback,
+                :body,
+                new_status,
+                regular,
+                body_acc,
+                trailers,
+                deadline
+              )
             end
 
           :body ->
@@ -837,7 +898,14 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
               |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
             emit_trailers(callback, new_trailers)
-            {:ok, build_h2_response_struct(status, hdrs, response_body_acc(body_acc, callback), new_trailers)}
+
+            {:ok,
+             build_h2_response_struct(
+               status,
+               hdrs,
+               response_body_acc(body_acc, callback),
+               new_trailers
+             )}
         end
 
       {:h2_stream, ^ref, {:data, bytes, end_stream?}} ->
@@ -845,7 +913,8 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         new_body = [body_acc, bytes]
 
         if end_stream? do
-          {:ok, build_h2_response_struct(status, hdrs, response_body_acc(new_body, callback), trailers)}
+          {:ok,
+           build_h2_response_struct(status, hdrs, response_body_acc(new_body, callback), trailers)}
         else
           drain_h2_loop(ref, handle, callback, phase, status, hdrs, new_body, trailers, deadline)
         end
@@ -895,8 +964,9 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
   defp emit_data(_, _), do: :ok
 
-  defp emit_trailers(callback, trailers) when is_function(callback, 1) and trailers != [] and trailers != nil,
-    do: safe_callback(callback, {:trailers, trailers})
+  defp emit_trailers(callback, trailers)
+       when is_function(callback, 1) and trailers != [] and trailers != nil,
+       do: safe_callback(callback, {:trailers, trailers})
 
   defp emit_trailers(_, _), do: :ok
 

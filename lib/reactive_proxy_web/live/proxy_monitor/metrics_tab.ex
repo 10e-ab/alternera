@@ -373,8 +373,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           http1_registered: length(http1_pools) + length(streaming_h1),
           http2_count: http2_live + streaming_h2_live,
           http2_registered: http2_total + length(streaming_h2),
-          total_pools:
-            http1_live + streaming_h2_live + http2_live + length(streaming_h1)
+          total_pools: http1_live + streaming_h2_live + http2_live + length(streaming_h1)
         }
       end)
       |> Enum.sort_by(& &1.total_pools, :desc)
