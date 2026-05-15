@@ -16,14 +16,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.H2DirectWriter
   alias ReactiveProxy.Proxy.H2StreamWriter
   alias ReactiveProxy.Proxy.HPAXWriterAgent
-  alias ReactiveProxy.Proxy.HttpClientAdapter
-  alias ReactiveProxy.Proxy.StreamingHttpAdapter
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.HttpMethod
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.HttpUtils
-  alias ReactiveProxy.Proxy.MintHttp2Pool
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Proxy.StreamingHttpAdapter
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Settings
@@ -4315,18 +4313,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp notify_upstream_max_streams(_handler_pid, _tenant_id, _authority, _scheme), do: :ok
 
-  # Find the minimum max_streams across all HTTP/2 pool indices for a tenant/host/port.
-  # Scans registered pools from ETS to handle sparse indices (pools 0,2,5 etc).
-  # Returns {:ok, min_max_streams} or :not_found if no pools have capacity data.
-  @pool_registry :mint_tenant_pool_registry
-
+  # Find the minimum `max_concurrent_streams` across the upstream H2
+  # holders for a (tenant, host, port). Returns `{:ok, n}` or
+  # `:not_found` if no holders are registered (e.g. before the first
+  # outbound H2 acquire, or if the route is going H1-only).
   defp min_upstream_max_streams(tenant_id, host, port) do
-    pool_entries = :ets.match_object(@pool_registry, {{tenant_id, host, port, :http2, :_}, :_})
-
-    pool_entries
-    |> Enum.reduce(:not_found, fn {_key, pool_name}, acc ->
-      case MintHttp2Pool.get_capacity_cached(pool_name) do
-        {:ok, _open, max_streams} when is_integer(max_streams) and max_streams > 0 ->
+    ReactiveProxy.Proxy.Streaming.H2ConnectionHolder.list_holders()
+    |> Enum.filter(fn h ->
+      h.tenant_id == tenant_id and h.host == host and h.port == port
+    end)
+    |> Enum.reduce(:not_found, fn h, acc ->
+      case h.capacity do
+        %{max_streams: max_streams} when is_integer(max_streams) and max_streams > 0 ->
           case acc do
             :not_found -> {:ok, max_streams}
             {:ok, current_min} -> {:ok, min(current_min, max_streams)}
@@ -5070,7 +5068,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {headers, method, opts} =
       build_upstream_request_params(request_data, tenant_id, response_callback)
 
-    method_atom = MintPoolHttpClient.method_to_atom(method)
+    method_atom = HttpMethod.method_to_atom(method)
     upstream_start = System.monotonic_time(:microsecond)
 
     result =
@@ -5082,19 +5080,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     result
   end
 
-  # Feature 024 / T067: pick the upstream HTTP adapter at runtime.
-  # When `:streaming_outbound_adapter` is true, requests dispatch
-  # through `StreamingHttpAdapter` (H1ConnectionPool / H2ConnectionHolder);
-  # when false (default), through the legacy `HttpClientAdapter`
-  # (MintPoolHttpClient). The flag is per-application-env so it can be
-  # toggled via RPC during canary validation without a restart.
-  defp outbound_adapter do
-    if Application.get_env(:reactive_proxy, :streaming_outbound_adapter, false) do
-      StreamingHttpAdapter
-    else
-      HttpClientAdapter
-    end
-  end
+  defp outbound_adapter, do: StreamingHttpAdapter
 
   defp build_upstream_request_params(request_data, tenant_id, response_callback) do
     headers =

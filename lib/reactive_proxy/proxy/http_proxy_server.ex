@@ -15,13 +15,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
-  alias ReactiveProxy.Proxy.HttpClientAdapter
-  alias ReactiveProxy.Proxy.StreamingHttpAdapter
   alias ReactiveProxy.Proxy.HTTPError
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.HttpMethod
   alias ReactiveProxy.Proxy.HttpUtils
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
+  alias ReactiveProxy.Proxy.StreamingHttpAdapter
   alias ReactiveProxy.Proxy.ProtocolDetector
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
@@ -7863,7 +7862,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
     Logger.debug("[execute_upstream_request] Called for #{method} #{url}")
-    method_atom = MintPoolHttpClient.method_to_atom(method)
+    method_atom = HttpMethod.method_to_atom(method)
 
     # Try async path first for HTTP/2 (enables true streaming)
     # Falls back to sync for HTTP/1.1 or if async setup fails
@@ -11885,18 +11884,5 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp normalize_headers_for_snapshot(_), do: %{}
 
-  # Feature 024 / T068: pick the upstream HTTP adapter at runtime.
-  # When `:streaming_outbound_adapter` is true, the request_async and
-  # request paths dispatch through `StreamingHttpAdapter`
-  # (H1ConnectionPool / H2ConnectionHolder); when false (default),
-  # through the legacy `HttpClientAdapter` (MintPoolHttpClient). The
-  # flag is per-application-env so it can be toggled via RPC during
-  # canary validation without a restart.
-  defp outbound_adapter do
-    if Application.get_env(:reactive_proxy, :streaming_outbound_adapter, false) do
-      StreamingHttpAdapter
-    else
-      HttpClientAdapter
-    end
-  end
+  defp outbound_adapter, do: StreamingHttpAdapter
 end

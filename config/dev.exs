@@ -17,9 +17,6 @@ config :reactive_proxy,
   test_mode_enabled: System.get_env("TEST_MODE_ENABLED") == "true",
   # Allow CONNECT tunnels to localhost in dev (for system tests with TestServer)
   ssrf_connect_allowlist: ["localhost", "127.0.0.1"],
-  # 024 worktree: validate the streaming outbound adapter by default.
-  # Remove once the in-code default flips.
-  streaming_outbound_adapter: true,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,

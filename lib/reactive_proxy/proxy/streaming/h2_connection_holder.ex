@@ -120,10 +120,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
        ]}
     ])
     |> Enum.map(fn {tenant_id, host, port, scheme, pid} ->
+      # `capacity/1` is a GenServer.call — it raises `:exit` if the
+      # holder is mid-restart or otherwise unreachable. Treat any
+      # failure as "no capacity data right now" so observability
+      # callers don't crash and so `min_upstream_max_streams/3`
+      # cleanly falls back to `:not_found`.
       cap =
-        case capacity(pid) do
-          {:ok, c} -> c
-          _ -> nil
+        try do
+          case capacity(pid) do
+            {:ok, c} -> c
+            _ -> nil
+          end
+        catch
+          :exit, _ -> nil
         end
 
       %{tenant_id: tenant_id, host: host, port: port, scheme: scheme, pid: pid, capacity: cap}

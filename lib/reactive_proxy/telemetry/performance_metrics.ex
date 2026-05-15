@@ -58,7 +58,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.MemoryPressure
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
   alias ReactiveProxy.StreamBuffer
@@ -967,7 +967,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_outbound_pool_stats do
-    pool_stats = MintPoolHttpClient.get_stats()
+    pool_stats = PoolStats.get_stats()
 
     # Get NimblePool stats for each pool if possible
     pools_with_stats =
@@ -2706,7 +2706,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       get_all_cached_tenant_settings()
       |> Enum.filter(fn {tenant_id, _} -> tenant_id in active_tenant_ids end)
 
-    global_defaults = MintPoolHttpClient.get_outbound_config()
+    global_defaults = PoolStats.get_outbound_config()
 
     if tenant_settings != [] do
       Enum.each(tenant_settings, fn {tenant_id, settings} ->
@@ -2840,7 +2840,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp get_active_tenant_ids do
     # Get unique tenant IDs from active outbound pools
-    pool_stats = MintPoolHttpClient.get_stats()
+    pool_stats = PoolStats.get_stats()
 
     pool_stats.pools
     |> Enum.map(& &1.tenant_id)
@@ -3716,7 +3716,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_http2_per_host_stats do
-    stats = MintPoolHttpClient.get_http2_connection_stats()
+    stats = PoolStats.get_http2_connection_stats()
 
     if stats.hosts != [] do
       IO.puts(
@@ -4179,7 +4179,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_outbound_queues_by_protocol do
-    pool_stats = MintPoolHttpClient.get_stats()
+    pool_stats = PoolStats.get_stats()
 
     {http1_pools, http2_pools} = Enum.split_with(pool_stats.pools, &(&1.protocol == :http1))
 
@@ -5329,8 +5329,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       :ok
     else
       # Get pool stats once (shared across all tenants)
-      pool_stats = MintPoolHttpClient.get_stats()
-      http2_stats = MintPoolHttpClient.get_http2_connection_stats()
+      pool_stats = PoolStats.get_stats()
+      http2_stats = PoolStats.get_http2_connection_stats()
 
       # Broadcast for each tenant with active subscribers
       Enum.each(tenant_ids, fn tenant_id_str ->

@@ -8,7 +8,6 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Settings
@@ -163,18 +162,15 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   def handle_event("force_apply_pools", _params, socket) do
     tenant = socket.assigns.tenant
 
-    # Force remove all pools for this tenant across both substrates —
-    # the legacy Mint pools AND the streaming substrate's H1
-    # pools/H2 holders. New connections are spawned lazily under
-    # the current settings.
-    removed_count = MintPoolHttpClient.remove_pools(tenant.id)
+    # Force remove all pools for this tenant. New connections are
+    # spawned lazily under the current settings.
     streaming_h1 = H1ConnectionPool.stop_tenant(tenant.id)
     streaming_h2 = H2ConnectionHolder.stop_tenant(tenant.id)
-    total_removed = (removed_count || 0) + streaming_h1 + streaming_h2
+    total_removed = streaming_h1 + streaming_h2
 
     Logger.info(
       "Force applied pool settings for tenant #{tenant.id}: removed #{total_removed} " <>
-        "(legacy=#{inspect(removed_count)} streaming_h1=#{streaming_h1} streaming_h2=#{streaming_h2})"
+        "(streaming_h1=#{streaming_h1} streaming_h2=#{streaming_h2})"
     )
 
     notify_parent({:success, "Pool settings applied. #{total_removed} pools cleared."})
@@ -630,7 +626,6 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     bridging_changed = protocol_field_changed?(update_params, :protocol_bridging, tenant)
 
     if outbound_changed || inbound_changed || bridging_changed do
-      MintPoolHttpClient.remove_pools(tenant.id)
       H1ConnectionPool.stop_tenant(tenant.id)
       H2ConnectionHolder.stop_tenant(tenant.id)
 

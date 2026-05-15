@@ -15,7 +15,6 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   1d. WebSocketMessageBuffer - adaptive bulk insert buffering for WebSocket messages
   1e. TestExecutionBuffer - batch insert buffering for test executions
   2. ProtocolCache - caches HTTP/2 protocol detection results
-  3. MintPoolHttpClient - HTTP client with connection pooling
   4. SocketMonitor - monitors for socket leaks
   5. PassthroughStatsCollector - collects proxy statistics
   6. PassthroughStatsAggregator - aggregates stats for reporting
@@ -58,8 +57,6 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         [
           # Protocol detection and caching
           ReactiveProxy.Proxy.ProtocolCache,
-          # Mint-based HTTP client with direct protocol detection
-          ReactiveProxy.Proxy.MintPoolHttpClient,
           # Pool manager for graceful pool recreation when settings change
           ReactiveProxy.Proxy.PoolManager,
           # Socket monitor to detect leaks

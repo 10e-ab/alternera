@@ -15,9 +15,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.MemoryPressure
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.StreamBudget
-  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder, PoolStats}
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
@@ -288,11 +287,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   defp load_pool_data(socket) do
     tenant_id = socket.assigns.tenant_id
 
-    # Get pool statistics
-    pool_stats = MintPoolHttpClient.get_stats()
+    # Get pool statistics from the streaming substrate.
+    pool_stats = PoolStats.get_stats()
 
     # Get detailed HTTP/2 connection stats (includes live/dead status)
-    http2_stats = MintPoolHttpClient.get_http2_connection_stats()
+    http2_stats = PoolStats.get_http2_connection_stats()
 
     # Streaming-substrate (Feature 024) pools/holders for the same
     # tenant, indexed by {host, port}. Merged into the per-host counts
