@@ -330,20 +330,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   end
 
   @doc """
-  Dispatches an HTTP/2 connection between the streaming holder path and
-  the existing parse-and-reserialize handler based on `PathSelector`'s
-  decision.
+  Dispatches an HTTP/2 connection through the streaming holder path
+  (`H2HolderCodec` + `H2ConnectionHolder`).
 
-  When `PathSelector` returns `{:byte_faithful, entry_point}`:
+  Peeks the first inbound HEADERS frame to extract `:authority` and detect
+  self-loop / absolute-URI traps, then hands the inbound socket and the
+  consumed prefix bytes to the holder codec, which checks out a pooled
+  upstream stream and runs the connection to its natural close.
 
-    * peeks the first inbound HEADERS frame to extract `:authority` and
-      detect self-loop / absolute-URI traps,
-    * hands the inbound socket and the consumed prefix bytes to
-      `H2HolderCodec`, which checks out a pooled upstream stream from
-      `H2ConnectionHolder` and runs the connection to its natural close.
-
-  Returns the forwarder's stats summary map (or whatever `handle_connection/9`
-  returns when path-selector picked parse-reserialize).
+  Connections that cannot be served through the holder (path selector
+  pinned the tenant to the retired legacy path, an absolute-URI request
+  from an h2c forward-proxy client, or a `:authority` self-loop with no
+  usable host header) are refused: the inbound socket is closed and
+  `{:error, reason}` returned. The retired path no longer exists; there
+  is nothing to fall back to.
   """
   @spec dispatch_byte_faithful_or_handle(
           socket :: :gen_tcp.socket() | :ssl.sslsocket(),
@@ -361,37 +361,35 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             summary
 
           {:fallback, reason} ->
-            Logger.debug(fn ->
-              "[ByteFaithfulH2Forward] falling back to parse-reserialize: #{inspect(reason)}"
-            end)
+            refuse_connection(socket, opts, reason)
 
-            invoke_legacy_handler(socket, opts)
-
-          {:fallback_with_replay, reason, prefix_bytes} ->
-            Logger.debug(fn ->
-              "[ByteFaithfulH2Forward] falling back to parse-reserialize (replaying #{byte_size(prefix_bytes)} consumed bytes): #{inspect(reason)}"
-            end)
-
-            invoke_legacy_handler(socket, Keyword.put(opts, :remaining_data, prefix_bytes))
+          {:fallback_with_replay, reason, _prefix_bytes} ->
+            refuse_connection(socket, opts, reason)
         end
 
       :parse_reserialize ->
-        invoke_legacy_handler(socket, opts)
+        refuse_connection(socket, opts, :legacy_path_retired)
     end
   end
 
-  defp invoke_legacy_handler(socket, opts) do
-    handle_connection(
-      socket,
-      Keyword.get(opts, :remaining_data, <<>>),
-      Keyword.fetch!(opts, :connection_id),
-      Keyword.get(opts, :client_ip),
-      Keyword.get(opts, :user_id),
-      Keyword.get(opts, :auth_info, %{}),
-      Keyword.get(opts, :socket_type, :gen_tcp),
-      Keyword.get(opts, :settings_sent, false),
-      Keyword.get(opts, :initial_request)
-    )
+  # The legacy parse-and-reserialize H2 path was deleted in feature 024
+  # T074. When the holder cannot serve a connection (absolute-URI from an
+  # h2c forward-proxy client, `:authority` self-loop with no usable host
+  # override, an early read failure before any bytes were consumed, or a
+  # tenant still pinned to the retired path) the only correct outcome is
+  # to close the inbound socket.
+  defp refuse_connection(socket, opts, reason) do
+    Logger.info(fn ->
+      "[Http2Handler] refusing H2 connection: #{inspect(reason)} " <>
+        "(legacy parse-reserialize path retired, T074)"
+    end)
+
+    case Keyword.get(opts, :socket_type, :gen_tcp) do
+      :ssl -> :ssl.close(socket)
+      :gen_tcp -> :gen_tcp.close(socket)
+    end
+
+    {:error, reason}
   end
 
   # ── byte-faithful H2 dispatch (T044) ────────────────────────────────────
