@@ -1200,15 +1200,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # On a TLS upstream that refuses to negotiate `h2` (`:alpn_no_h2` or
-  # `{:alpn_negotiated_other, _}` from `H2Connector.verify_alpn_h2/2`),
-  # the streaming substrate can still serve the inbound H2 stream by
-  # bridging to an outbound H1 worker. Any other failure (TLS handshake,
-  # connect refused, SETTINGS exchange timeout) means the upstream is
-  # unreachable on H2 *and* would be unreachable on H1 for the same
-  # reason — those keep RST_STREAM(INTERNAL_ERROR) behaviour.
+  # On a TLS upstream that refuses to negotiate `h2`, the streaming
+  # substrate can still serve the inbound H2 stream by bridging to an
+  # outbound H1 worker. Three surface forms:
+  #
+  #   * `:alpn_no_h2` — post-handshake check: peer didn't ALPN at all
+  #     (`:protocol_not_negotiated`).
+  #   * `{:alpn_negotiated_other, _}` — post-handshake check: peer chose
+  #     a non-`h2` protocol (typically `"http/1.1"`).
+  #   * `{:tls_alert, {:no_application_protocol, _}}` — TLS 1.3 strict
+  #     mode: server has ALPN configured for a protocol set that
+  #     doesn't include our advertised `h2`, so the handshake itself
+  #     aborts before `verify_alpn_h2/2` runs.
+  #
+  # Any other failure (TCP connect refused, generic TLS handshake error,
+  # SETTINGS exchange timeout, bad certificate) means the upstream is
+  # unreachable for reasons H1 won't recover from — those keep the
+  # RST_STREAM(INTERNAL_ERROR) behaviour.
   defp alpn_fallback_eligible?(:alpn_no_h2), do: true
   defp alpn_fallback_eligible?({:alpn_negotiated_other, _}), do: true
+  defp alpn_fallback_eligible?({:tls_alert, {:no_application_protocol, _}}), do: true
   defp alpn_fallback_eligible?(_), do: false
 
   defp h2_internal_error_for(:no_capacity), do: 0x7
@@ -1698,8 +1709,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp emit_recording(_state, _sid, %{rec: nil}), do: :ok
   defp emit_recording(_state, _sid, stream) when not is_map_key(stream, :rec), do: :ok
 
-  defp emit_recording(state, sid, %{rec: rec}) do
-    ctx = %{
+  defp emit_recording(state, sid, %{rec: rec} = stream) do
+    base = %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
       inbound_connection_id: state.inbound_connection_id,
@@ -1709,6 +1720,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       forwarding_mode_default: :byte_faithful,
       client_protocol: "HTTP/2"
     }
+
+    ctx =
+      if Map.get(stream, :bridge_translator) do
+        Map.put(base, :upstream_protocol, "HTTP/1.1")
+      else
+        base
+      end
 
     Recording.emit(rec, ctx)
   end
