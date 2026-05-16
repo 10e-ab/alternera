@@ -1174,13 +1174,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       }
     else
       {:error, reason} ->
-        Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
-        # The claim was made but never tied to a stream record — release it now.
-        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-        send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
-        state
+        if alpn_fallback_eligible?(reason) do
+          Logger.info(
+            "[H2HolderCodec] upstream did not negotiate h2 (#{inspect(reason)}); " <>
+              "falling back to H2→H1 bridge for #{host}:#{port}"
+          )
+
+          open_bridged_h2_to_h1_stream(
+            state,
+            inbound_sid,
+            decoded_headers,
+            end_stream?,
+            claimed?,
+            host,
+            port,
+            scheme
+          )
+        else
+          Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
+          # The claim was made but never tied to a stream record — release it now.
+          if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+          send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
+          state
+        end
     end
   end
+
+  # On a TLS upstream that refuses to negotiate `h2` (`:alpn_no_h2` or
+  # `{:alpn_negotiated_other, _}` from `H2Connector.verify_alpn_h2/2`),
+  # the streaming substrate can still serve the inbound H2 stream by
+  # bridging to an outbound H1 worker. Any other failure (TLS handshake,
+  # connect refused, SETTINGS exchange timeout) means the upstream is
+  # unreachable on H2 *and* would be unreachable on H1 for the same
+  # reason — those keep RST_STREAM(INTERNAL_ERROR) behaviour.
+  defp alpn_fallback_eligible?(:alpn_no_h2), do: true
+  defp alpn_fallback_eligible?({:alpn_negotiated_other, _}), do: true
+  defp alpn_fallback_eligible?(_), do: false
 
   defp h2_internal_error_for(:no_capacity), do: 0x7
   defp h2_internal_error_for(:goaway), do: 0x7

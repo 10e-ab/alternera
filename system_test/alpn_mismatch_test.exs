@@ -38,26 +38,19 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
   require Logger
 
   @moduletag :system_test
-  # T074 — H2-client + H1-upstream protocol mediation was provided by the
-  # legacy parse-and-reserialize H2 path; deleting that path removed the
-  # capability. The streaming H2 holder is H2-end-to-end and does not
-  # transcode.
-  #
-  # These tests force outbound preference to :http2 (so allowed_outbound
-  # still includes h2/h2c) and then exercise upstreams that fail h2 ALPN
-  # at runtime. The proxy negotiates h2 inbound, fails to reach h2 with
-  # upstream, and would need to translate h2 → h1 to recover — which is
-  # exactly the missing capability. The min(allowed_inbound, allowed_outbound)
-  # ALPN fix from the same change set does not unblock this file: outbound
-  # still allows h2 here, so MITM ALPN still advertises h2.
-  #
-  # Re-enable once the streaming substrate gains H2-inbound → H1-upstream
-  # mediation. (Re-framing the test to constrain allowed_outbound to h1
-  # would erase the ALPN-mismatch scenario the file is meant to cover.)
-  @moduletag :skip
+  # T074 retired the legacy parse-and-reserialize H2 path. Feature 024
+  # re-introduced the H2-inbound → H1-upstream capability via the
+  # H2ToH1Translator + a conditional fallback in H2HolderCodec on
+  # `:alpn_no_h2` / `{:alpn_negotiated_other, _}`. The fallback covers
+  # scenarios where ALPN negotiation surfaces the mismatch (no ALPN /
+  # h1-only ALPN). The lying-server scenario — ALPN advertises h2 but
+  # the peer actually speaks HTTP/1.1 — is still gated below at the
+  # describe level, since detection only happens post-ALPN at the H2
+  # SETTINGS / frame layer, which the fallback doesn't see.
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{AlpnSimulator, ProtocolAssertion, SystemTestHelper}
+
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
@@ -81,12 +74,6 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
         Logger.warning("Could not generate test certificates: #{inspect(reason)}")
         Logger.warning("ALPN tests may fail without certificates")
     end
-
-    # T074: legacy parse-reserialize path retired; the FPR=true override
-    # that used to gate this file is a no-op now (and would poison the
-    # SettingsCache for whatever runs next in the same suite). All tests
-    # in this module are @moduletag :skip until the streaming substrate
-    # gains H2-inbound → H1-upstream mediation.
 
     :ok
   end
@@ -154,6 +141,12 @@ defmodule ReactiveProxy.SystemTest.AlpnMismatchTest do
   end
 
   describe "ALPN mismatch (advertises h2 but only supports HTTP/1.1)" do
+    # The H2HolderCodec ALPN-fallback path only triggers on
+    # `:alpn_no_h2` / `{:alpn_negotiated_other, _}`. Here ALPN itself
+    # negotiates "h2" — the lie surfaces later at SETTINGS / frame
+    # parse time, which currently still RSTs the inbound stream.
+    @describetag :skip
+
     setup do
       # Start a raw TLS server that advertises h2 in ALPN but responds with HTTP/1.1.
       # This can't be done with Bandit since it auto-configures ALPN from enabled protocols.
