@@ -469,41 +469,59 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   end
 
   defp apply_rules_and_dispatch(parsed, state, rule_request) do
-    case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id) do
-      {:unchanged, _} ->
-        forward_unchanged(parsed, state)
+    rule_opts = rule_engine_opts(state)
 
-      {:transformed, transformed} ->
-        case classify_transformation(rule_request, transformed) do
-          :no_wire_change ->
-            # Engine reported `:transformed` but the only differences are
-            # bookkeeping fields the engine annotates (e.g.
-            # `:record_execution`, `:rule_evaluation_mode`,
-            # `:rule_evaluation_time_us`) — no method / path / URL / body
-            # / header bytes changed. The wire form is identical to the
-            # original; stay on the streaming path.
-            forward_unchanged(parsed, state)
+    case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id, rule_opts) do
+      {:unchanged, tracked, applied_rules} ->
+        if any_has_response_transformations?(applied_rules) do
+          # The streaming-stay path forwards the response head verbatim;
+          # it has no hook to splice in response-side header add/remove.
+          # Hand off to parse-reserialize, which applies response
+          # transformations via `RoutingRuleEngine.apply_response_transformations/3`.
+          fallback_for_response_transforms(parsed, state)
+        else
+          forward_unchanged(parsed, stash_rule_meta(state, tracked, applied_rules))
+        end
 
-          {:header_only_add, added_headers} ->
-            # FR-014 narrow exception: pure header-add rules can stay on
-            # the streaming path. The original request bytes are
-            # preserved verbatim (case + order) and the added header
-            # lines are appended before the head terminator. Body bytes
-            # still flow untouched. Anything beyond `add` (remove,
-            # replace, body mutation, method/path/URL change) still
-            # falls back so byte fidelity is preserved for the unchanged
-            # tail of the request.
-            new_raw_headers = append_headers_to_raw(parsed.raw_headers, added_headers)
-            forward_unchanged(%{parsed | raw_headers: new_raw_headers}, state)
+      {:transformed, transformed, applied_rules} ->
+        state = stash_rule_meta(state, transformed, applied_rules)
 
-          :other ->
-            # FR-014: non-add mutations invalidate byte fidelity. Hand
-            # the inbound socket back to the parse-reserialize handler
-            # with the raw request bytes (head + already-buffered body
-            # bytes) re-prepended.
-            _ = release_inspection_buffer(Map.get(state, :preloaded_inspection))
-            raw_bytes = build_fallback_raw_bytes(parsed, state)
-            {:fallback, raw_bytes}
+        cond do
+          any_has_response_transformations?(applied_rules) ->
+            fallback_for_response_transforms(parsed, state)
+
+          true ->
+            case classify_transformation(rule_request, transformed) do
+              :no_wire_change ->
+                # Engine reported `:transformed` but the only differences are
+                # bookkeeping fields the engine annotates (e.g.
+                # `:record_execution`, `:rule_evaluation_mode`,
+                # `:rule_evaluation_time_us`) — no method / path / URL / body
+                # / header bytes changed. The wire form is identical to the
+                # original; stay on the streaming path.
+                forward_unchanged(parsed, state)
+
+              {:header_only_add, added_headers} ->
+                # FR-014 narrow exception: pure header-add rules can stay on
+                # the streaming path. The original request bytes are
+                # preserved verbatim (case + order) and the added header
+                # lines are appended before the head terminator. Body bytes
+                # still flow untouched. Anything beyond `add` (remove,
+                # replace, body mutation, method/path/URL change) still
+                # falls back so byte fidelity is preserved for the unchanged
+                # tail of the request.
+                new_raw_headers = append_headers_to_raw(parsed.raw_headers, added_headers)
+                forward_unchanged(%{parsed | raw_headers: new_raw_headers}, state)
+
+              :other ->
+                # FR-014: non-add mutations invalidate byte fidelity. Hand
+                # the inbound socket back to the parse-reserialize handler
+                # with the raw request bytes (head + already-buffered body
+                # bytes) re-prepended.
+                _ = release_inspection_buffer(Map.get(state, :preloaded_inspection))
+                raw_bytes = build_fallback_raw_bytes(parsed, state)
+                {:fallback, raw_bytes}
+            end
         end
 
       {:mock, mock} ->
@@ -515,6 +533,64 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
           :ok
         end
     end
+  end
+
+  # When a matched rule carries response-side transformations, the
+  # streaming-stay path can't satisfy them — `relay_response/5` forwards
+  # the upstream head verbatim to the inbound socket with no hook to add
+  # / remove / rewrite response headers. Hand off the raw request bytes
+  # to the parse-reserialize handler, which threads
+  # `RoutingRuleEngine.apply_response_transformations/3` into its
+  # response build path. Byte fidelity is already broken once the rule
+  # mutates the response wire form by the operator's choice.
+  defp fallback_for_response_transforms(parsed, state) do
+    _ = release_inspection_buffer(Map.get(state, :preloaded_inspection))
+    raw_bytes = build_fallback_raw_bytes(parsed, state)
+    {:fallback, raw_bytes}
+  end
+
+  defp any_has_response_transformations?(rules) when is_list(rules) do
+    Enum.any?(rules, &rule_has_response_transformations?/1)
+  end
+
+  defp any_has_response_transformations?(_), do: false
+
+  defp rule_has_response_transformations?(rule) do
+    case Map.get(rule, :response_transformations) do
+      nil -> false
+      [] -> false
+      %{} = m when map_size(m) == 0 -> false
+      _ -> true
+    end
+  end
+
+  # Per-proxy-user rule_version override is stored on auth_info by
+  # ProxyUserAuthenticator. Without forwarding it, all BFF traffic
+  # collapses onto whichever evaluator mode the tenant has active
+  # (typically `:compiled`) and ProxyUserRuleVersionTest fails because
+  # rule_version=0 (force interpreted) and rule_version=N (pin to vN)
+  # both have no effect.
+  defp rule_engine_opts(state) do
+    case get_in(state.auth_info || %{}, [:rule_version]) do
+      nil -> []
+      v -> [rule_version_override: v]
+    end
+  end
+
+  # Stash rule-engine bookkeeping on state so `do_record` can populate
+  # `rule_evaluation_mode`, `rules_applied`, etc. on the recorded
+  # exchange. Without this, the streaming-stay paths (no_wire_change /
+  # header_only_add / unchanged) record exchanges with nil mode and
+  # rules_applied=false even though the engine ran.
+  defp stash_rule_meta(state, tracked, applied_rules) do
+    Map.put(state, :rule_meta, %{
+      routing_rules_applied: applied_rules != [],
+      matching_rules: applied_rules,
+      compiled_rules_version: Map.get(tracked, :compiled_rules_version),
+      rule_evaluation_time_us: Map.get(tracked, :rule_evaluation_time_us),
+      rule_evaluation_mode: Map.get(tracked, :rule_evaluation_mode),
+      record_execution: Map.get(tracked, :record_execution, false)
+    })
   end
 
   # Classify a rule-engine transformation. Returns `{:header_only_add,
@@ -1839,6 +1915,8 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     {response_body, _response_original_size, response_body_storage, _} =
       BodyTee.to_recording_result(Map.get(response, :body_tee), response_headers_map)
 
+    rule_meta = Map.get(state, :rule_meta, %{})
+
     prepared_request =
       %{
         # MUST be UUIDv7 — `http_exchanges` is range-partitioned by `id` with
@@ -1861,7 +1939,17 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         auth_ip: state.client_ip,
         client_protocol: format_http_version(parsed.http_version),
         forwarding_mode: Keyword.get(state.opts, :forwarding_mode, :byte_faithful),
-        record_execution: false,
+        # Rule-engine bookkeeping threaded from `apply_rules_and_dispatch`.
+        # `stash_rule_meta/3` captures these from the engine's tracked
+        # request — without this, streaming-stay branches (no_wire_change,
+        # header_only_add, unchanged) record exchanges with nil mode and
+        # rules_applied=false even though the engine ran.
+        routing_rules_applied: Map.get(rule_meta, :routing_rules_applied, false),
+        matching_rules: Map.get(rule_meta, :matching_rules, []),
+        compiled_rules_version: Map.get(rule_meta, :compiled_rules_version),
+        rule_evaluation_time_us: Map.get(rule_meta, :rule_evaluation_time_us),
+        rule_evaluation_mode: Map.get(rule_meta, :rule_evaluation_mode),
+        record_execution: Map.get(rule_meta, :record_execution, false),
         original_body_size: request_original_size,
         # Plumbed through `maybe_dispatch_byte_faithful_ssl/7` (HTTPS) and the
         # plain-TCP dispatcher when present on the auth_info. The

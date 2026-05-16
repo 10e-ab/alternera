@@ -216,7 +216,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
 
       Logger.info("HTTP/2 POST connection established to proxy")
 
-      path = "http://#{uri.host}:#{uri.port}#{uri.path}"
+      # T074: relative `:path` + Host header (see http2_flow_control_test).
+      path = uri.path
 
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},

@@ -215,7 +215,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
       {:ok, conn} =
         Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port, transport_opts: [ip: {127, 0, 0, 3}])
 
-      path = "http://#{uri.host}:#{uri.port}#{uri.path}"
+      path = uri.path
 
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
@@ -267,7 +267,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
       {:ok, conn} =
         Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port, transport_opts: [ip: {127, 0, 0, 3}])
 
-      path = "http://#{uri.host}:#{uri.port}#{uri.path}"
+      path = uri.path
 
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},
@@ -325,8 +325,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
       {:ok, conn} =
         Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port, transport_opts: [ip: {127, 0, 0, 3}])
 
-      # First request (may trigger :auth_established)
-      path1 = "http://#{uri1.host}:#{uri1.port}#{uri1.path}"
+      # First request (may trigger :auth_established).
+      # T074: relative `:path` + Host header (see http2_flow_control_test).
+      path1 = uri1.path
 
       headers1 = [
         {"host", "#{uri1.host}:#{uri1.port}"},
@@ -342,7 +343,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
       {_exchange1, _} = get_exchange_connection_ids(tenant.id, test_id1)
 
       # Second request (should now have inbound_connection_id from auth_established)
-      path2 = "http://#{uri2.host}:#{uri2.port}#{uri2.path}"
+      path2 = uri2.path
 
       headers2 = [
         {"host", "#{uri2.host}:#{uri2.port}"},

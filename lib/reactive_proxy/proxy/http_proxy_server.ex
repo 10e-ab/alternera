@@ -668,7 +668,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
             byte_faithful_auth_info =
               auth_info
-              |> Map.take([:method, :ip, :tenant_id, :display_name])
+              |> Map.take([
+                :method,
+                :ip,
+                :tenant_id,
+                :display_name,
+                # Per-proxy-user dispatch overrides. Without these the BFF
+                # rule engine never sees the user's pinned rule_version
+                # (ProxyUserRuleVersionTest), and the mock/spy version
+                # selection collapses to whatever the tenant has active.
+                :rule_version,
+                :mock_version,
+                :spy_version
+              ])
               |> Map.put(:proxy_user_id, user_id)
               |> Map.put(:inbound_connection_id, inbound_connection_id)
 
@@ -3463,7 +3475,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           {:ok, initial_data} ->
             byte_faithful_auth_info =
               auth_info
-              |> Map.take([:method, :ip, :tenant_id, :display_name, :inbound_connection_id])
+              |> Map.take([
+                :method,
+                :ip,
+                :tenant_id,
+                :display_name,
+                :inbound_connection_id,
+                # See plaintext path: BFF needs these for the rule engine.
+                :rule_version,
+                :mock_version,
+                :spy_version
+              ])
               |> Map.put(:proxy_user_id, user_id)
 
             ctx = %{
@@ -7802,24 +7824,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:ok, caller_ref, :http2} ->
         # Async HTTP/2 - process messages in real-time
         case execute_realtime_streaming_loop(streaming_state, caller_ref, opts) do
-          {:error, %Mint.HTTPError{reason: {:protocol_error, :http1_fallback}}} ->
-            # h2c connection failed after establishment - fallback to HTTP/1.1
-            Logger.info(
-              "[execute_upstream_request] h2c streaming failed, falling back to HTTP/1.1"
-            )
-
-            execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
-
-          {:error, %Mint.TransportError{reason: reason}} ->
-            # Transport error (connection dropped) before response headers were sent.
-            # Safe to retry via sync path which will reconnect the pool.
-            Logger.info(
-              "[execute_upstream_request] Transport error #{inspect(reason)} during streaming, " <>
-                "retrying via sync path"
-            )
-
-            execute_upstream_request_sync(method_atom, url, headers, body, opts, streaming_state)
-
           {:error, _reason, :headers_sent} = error ->
             # Error after headers were already sent to the client.
             # Cannot retry — would corrupt the HTTP response.
@@ -7995,16 +7999,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:http2_completion, ^caller_ref, {:error, reason}} ->
         # Request failed
         finalize_realtime_streaming(loop_state, {:error, reason})
-
-      {:DOWN, _ref, :process, pid, reason}
-      when pid == loop_state.pool_pid and pid != nil ->
-        # Pool process died — fail immediately instead of waiting for timeout
-        Logger.error(
-          "[Async Streaming] HTTP/2 pool #{inspect(pid)} died during request: #{inspect(reason)}, " <>
-            "caller_ref=#{inspect(caller_ref)}"
-        )
-
-        finalize_realtime_streaming(loop_state, {:error, %Mint.TransportError{reason: :closed}})
     after
       timeout ->
         Logger.error(

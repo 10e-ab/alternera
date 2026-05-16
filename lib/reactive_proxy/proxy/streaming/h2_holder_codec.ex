@@ -523,13 +523,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
              rule_request,
              state.tenant_id
            ) do
-        {:unchanged, _} ->
+        {:unchanged, _tracked, _applied} ->
           :unchanged
 
         {:mock, mock} ->
           {:mock, mock}
 
-        {:transformed, mutated_req} ->
+        {:transformed, mutated_req, _applied} ->
           {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers)}
 
         _other ->
