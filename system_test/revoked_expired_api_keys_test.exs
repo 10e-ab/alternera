@@ -26,7 +26,7 @@ defmodule ReactiveProxy.SystemTest.RevokedExpiredApiKeysTest do
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_port 4000
+  @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"
 
   @json_api_headers [
@@ -38,7 +38,7 @@ defmodule ReactiveProxy.SystemTest.RevokedExpiredApiKeysTest do
     {_proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless phoenix_running do
-      raise "Phoenix server must be running on port 4000 for revoked/expired key tests"
+      raise "Phoenix server must be running on port #{@phoenix_port} for revoked/expired key tests"
     end
 
     revoked_key = SystemTestHelper.get_revoked_api_key()

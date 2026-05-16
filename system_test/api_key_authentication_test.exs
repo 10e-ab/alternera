@@ -30,7 +30,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_port 4000
+  @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"
 
   setup_all do
@@ -38,7 +38,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
     {_proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless phoenix_running do
-      raise "Phoenix server must be running on port 4000 for API auth tests"
+      raise "Phoenix server must be running on port #{@phoenix_port} for API auth tests"
     end
 
     :ok
