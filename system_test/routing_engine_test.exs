@@ -285,48 +285,10 @@ defmodule ReactiveProxy.SystemTest.RoutingEngineTest do
       delete_rule(tenant.id, rule2.id, api_key)
     end
 
-    # FR-027 / feature 024 T064: body-mutating rule actions retired.
-    test "applies body transformations", %{tenant: tenant, api_key: api_key} do
-      # Create a rule with body transformation
-      {:ok, rule} =
-        create_rule(
-          tenant.id,
-          %{
-            name: "Test: Body transform interpreted",
-            enabled: true,
-            host_pattern: "^.*$",
-            priority: 1,
-            request_transformations: [
-              %{"type" => "body", "action" => "append", "value" => "-appended"}
-            ]
-          },
-          api_key
-        )
-
-      wait_for_rule_propagation()
-
-      # Set up test server to echo the body
-      TestServer.add("/body-interpreted",
-        via: :post,
-        to: fn conn ->
-          {:ok, body, conn} = Plug.Conn.read_body(conn)
-          Plug.Conn.send_resp(conn, 200, body)
-        end
-      )
-
-      # Make request with body
-      {response, _test_id} =
-        SystemTestHelper.make_proxy_request(
-          method: :post,
-          to: test_server_url("/body-interpreted"),
-          body: "original"
-        )
-
-      assert response.status == 200
-      assert response.body == "original-appended"
-
-      delete_rule(tenant.id, rule.id, api_key)
-    end
+    # Body-mutating rule actions (append / prepend / replace / regex_replace /
+    # JSON set / JSON remove) were retired in feature 024 T064 (FR-027). The
+    # rule-create API now rejects them with a 400. The corresponding test
+    # used to live here and was deleted alongside the retirement.
 
     test "applies query parameter transformations", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
