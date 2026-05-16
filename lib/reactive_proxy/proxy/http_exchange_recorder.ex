@@ -925,7 +925,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Protocol information
       client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
       # Spec 021-implement-a-byte: which forwarding path produced this exchange
-      forwarding_mode: Map.get(prepared_request, :forwarding_mode, :parse_reserialize),
+      forwarding_mode: Map.get(prepared_request, :forwarding_mode, :streaming),
       # Response fields
       status_code: response.status,
       response_headers: redacted_response_headers,
@@ -990,7 +990,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Protocol information
       client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
       # Spec 021-implement-a-byte: which forwarding path produced this exchange
-      forwarding_mode: Map.get(prepared_request, :forwarding_mode, :parse_reserialize),
+      forwarding_mode: Map.get(prepared_request, :forwarding_mode, :streaming),
       # Response fields (error)
       # Use provided status code (e.g., 502 for Bad Gateway)
       status_code: status_code,
@@ -1397,7 +1397,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.update(:rule_evaluation_mode, nil, &atom_to_string/1)
     |> Map.update(:request_storage_type, nil, &atom_to_string/1)
     |> Map.update(:response_storage_type, nil, &atom_to_string/1)
-    |> Map.update(:forwarding_mode, "parse_reserialize", &atom_to_string/1)
+    |> Map.update(:forwarding_mode, "streaming", &atom_to_string/1)
   end
 
   # Build an exchange map from attrs for downstream use (broadcasts, etc.)

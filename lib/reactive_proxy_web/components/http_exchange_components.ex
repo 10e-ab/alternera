@@ -927,7 +927,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   @doc """
   Renders a forwarding-mode badge. Mode is one of `:streaming`
   (feature 023 unified streaming path; was `:byte_faithful` pre-023),
-  `:parse_reserialize` (legacy), or `:mock` (or their string equivalents).
+  `:h1_pool`, or `:mock` (or their string equivalents). The legacy
+  `:parse_reserialize` value was retired in feature 024 T084; the
+  badge still renders historical rows that carry it.
   """
   attr :mode, :any, required: true
 
@@ -945,7 +947,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp forwarding_mode_color(mode) when mode in [:streaming, "streaming"], do: "green"
   defp forwarding_mode_color(mode) when mode in [:byte_faithful, "byte_faithful"], do: "green"
+  defp forwarding_mode_color(mode) when mode in [:h1_pool, "h1_pool"], do: "green"
   defp forwarding_mode_color(mode) when mode in [:mock, "mock"], do: "purple"
+
+  defp forwarding_mode_color(mode) when mode in [:parse_reserialize, "parse_reserialize"],
+    do: "gray"
+
   defp forwarding_mode_color(_), do: "gray"
 
   defp forwarding_mode_label(mode) when mode in [:streaming, "streaming"], do: "streaming"
@@ -953,8 +960,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp forwarding_mode_label(mode) when mode in [:byte_faithful, "byte_faithful"],
     do: "byte-faithful"
 
+  defp forwarding_mode_label(mode) when mode in [:h1_pool, "h1_pool"], do: "h1-pool"
   defp forwarding_mode_label(mode) when mode in [:mock, "mock"], do: "mock"
-  defp forwarding_mode_label(_), do: "parse-and-reserialize"
+
+  defp forwarding_mode_label(mode) when mode in [:parse_reserialize, "parse_reserialize"],
+    do: "parse-and-reserialize (legacy)"
+
+  defp forwarding_mode_label(_), do: "unknown"
 
   @doc """
   Renders a status code badge with appropriate coloring.

@@ -6,14 +6,13 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.ByteFaithfulHttpsRuleFallbackTest do
   @moduledoc """
-  T057a verification: when a routing rule mutates the request inside an
-  HTTPS-via-CONNECT-MITM tunnel, the proxy must fall back to the
-  parse-reserialize SSL handler and the upstream must observe the mutated
-  bytes (FR-004, FR-014 over TLS).
+  When a routing rule mutates the request inside an HTTPS-via-CONNECT-MITM
+  tunnel, the proxy must apply the mutation, deliver mutated bytes to the
+  upstream, and record the exchange. The legacy parse-reserialize SSL
+  fallback was retired in T074/T084; header-mutating rules now go through
+  the unified `:streaming` path.
 
   Mirrors `byte_faithful_rule_fallback_test.exs` for the HTTPS path.
-  Before T057a, the SSL byte-faithful dispatcher logged and closed on
-  fallback; this test pins the wired-up behaviour.
   """
   use ExUnit.Case, async: false
   require Ash.Query
@@ -54,22 +53,26 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHttpsRuleFallbackTest do
     %{tenant: tenant}
   end
 
-  test "header-mutating rule causes parse-reserialize fallback over HTTPS", %{api_key: api_key} do
+  test "header-mutating rule serves via streaming path over HTTPS", %{api_key: api_key} do
     test_id = "bf-https-rule-fallback-#{System.unique_integer([:positive])}"
 
     {:ok, %{id: rule_id}} =
-      create_rule(@tenant_id, %{
-        name: "BF HTTPS fallback test #{test_id}",
-        enabled: true,
-        host_pattern: "^.*$",
-        priority: 1,
-        conditions: [
-          %{"type" => "path", "operator" => "starts_with", "pattern" => "/bf-https-fallback"}
-        ],
-        request_transformations: [
-          %{"type" => "headers", "add" => %{"X-Mutated-By-Rule" => "yes"}}
-        ]
-      }, api_key)
+      create_rule(
+        @tenant_id,
+        %{
+          name: "BF HTTPS fallback test #{test_id}",
+          enabled: true,
+          host_pattern: "^.*$",
+          priority: 1,
+          conditions: [
+            %{"type" => "path", "operator" => "starts_with", "pattern" => "/bf-https-fallback"}
+          ],
+          request_transformations: [
+            %{"type" => "headers", "add" => %{"X-Mutated-By-Rule" => "yes"}}
+          ]
+        },
+        api_key
+      )
 
     Process.sleep(500)
 
@@ -100,17 +103,10 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHttpsRuleFallbackTest do
       end
 
     assert response =~ "200",
-           """
-           Expected 200 from parse-reserialize fallback over HTTPS, got:
-
-           #{response}
-
-           This usually means T057a (SSL fallback wiring) is not active or
-           parse-reserialize SSL handling failed for the replayed bytes.
-           """
+           "Expected 200 from streaming path with header-mutating rule over HTTPS, got:\n\n#{response}"
 
     assert upstream_bytes != :no_upstream_data,
-           "Upstream did not receive any bytes — HTTPS fallback may not be wired."
+           "Upstream did not receive any bytes — streaming HTTPS path may have refused the request."
 
     assert is_binary(upstream_bytes),
            "TLS upstream did not return captured bytes. Got: #{inspect(upstream_bytes)}"
@@ -122,9 +118,10 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHttpsRuleFallbackTest do
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode == :parse_reserialize,
-           "Expected forwarding_mode :parse_reserialize after rule transformation over HTTPS, " <>
-             "got #{inspect(exchange.forwarding_mode)}"
+    assert exchange.forwarding_mode == :streaming,
+           "Expected forwarding_mode :streaming after header-mutating rule over HTTPS (the " <>
+             "legacy :parse_reserialize SSL fallback was retired in T074/T084), got " <>
+             "#{inspect(exchange.forwarding_mode)}"
   end
 
   defp wait_for_recording(test_id, timeout) do

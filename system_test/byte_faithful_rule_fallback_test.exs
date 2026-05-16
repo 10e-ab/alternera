@@ -6,16 +6,13 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.ByteFaithfulRuleFallbackTest do
   @moduledoc """
-  Acceptance Scenario 4 (spec § 021-implement-a-byte): when a routing rule
-  mutates the request (e.g. rewrites a header), the proxy must fall back to
-  the existing parse-reserialize forwarding path. The recorded exchange
-  reflects this with `forwarding_mode: :parse_reserialize`, and the upstream
-  observes the mutated bytes (FR-004, FR-014).
-
-  Wired: byte_faithful_forward.ex returns `{:fallback, raw_bytes}` when the
-  rule engine reports a transformation; the dispatcher in
-  http_proxy_server.ex hands the inbound socket to
-  do_handle_http1_connection_parse with the original raw bytes re-prepended.
+  When a routing rule mutates the request (e.g. rewrites a header), the
+  proxy must apply the mutation, deliver mutated bytes to the upstream,
+  and record the exchange. With feature 023's streaming substrate +
+  feature 024 T081/T084 cleanup the unified `:streaming` path now
+  serves header-mutating rules end-to-end — the legacy
+  `:parse_reserialize` fallback is gone (T074 retired the path; T084
+  retired the enum value).
   """
   use ExUnit.Case, async: false
   require Ash.Query
@@ -45,22 +42,26 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulRuleFallbackTest do
   end
 
   @tag :rule_fallback
-  test "header-mutating rule causes parse-reserialize fallback", %{api_key: api_key} do
+  test "header-mutating rule serves via streaming path", %{api_key: api_key} do
     test_id = "bf-rule-fallback-#{System.unique_integer([:positive])}"
 
     {:ok, %{id: rule_id}} =
-      create_rule(@tenant_id, %{
-        name: "BF fallback test #{test_id}",
-        enabled: true,
-        host_pattern: "^.*$",
-        priority: 1,
-        conditions: [
-          %{"type" => "path", "operator" => "starts_with", "pattern" => "/bf-fallback"}
-        ],
-        request_transformations: [
-          %{"type" => "headers", "add" => %{"X-Mutated-By-Rule" => "yes"}}
-        ]
-      }, api_key)
+      create_rule(
+        @tenant_id,
+        %{
+          name: "BF fallback test #{test_id}",
+          enabled: true,
+          host_pattern: "^.*$",
+          priority: 1,
+          conditions: [
+            %{"type" => "path", "operator" => "starts_with", "pattern" => "/bf-fallback"}
+          ],
+          request_transformations: [
+            %{"type" => "headers", "add" => %{"X-Mutated-By-Rule" => "yes"}}
+          ]
+        },
+        api_key
+      )
 
     # Wait for rule cache propagation.
     Process.sleep(500)
@@ -91,23 +92,11 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulRuleFallbackTest do
         :exit, _ -> :no_upstream_data
       end
 
-    # When the fallback to parse-reserialize is correctly wired the upstream
-    # receives the mutated request and the exchange is recorded with
-    # forwarding_mode: :parse_reserialize. If fallback is *not* wired yet
-    # the proxy returns 502 (current behaviour, byte_faithful_forward.ex
-    # line ~142 TODO) — the test reports that explicitly.
     assert response =~ "200",
-           """
-           Expected 200 from parse-reserialize fallback, got:
-
-           #{response}
-
-           This usually means the byte-faithful → parse-reserialize fallback
-           is not yet wired (see TODO in byte_faithful_forward.ex line ~142).
-           """
+           "Expected 200 from streaming path with header-mutating rule, got:\n\n#{response}"
 
     assert upstream_bytes != :no_upstream_data,
-           "Upstream did not receive any bytes — fallback may not be wired."
+           "Upstream did not receive any bytes — streaming path may have refused the request."
 
     assert String.contains?(upstream_bytes, "X-Mutated-By-Rule: yes"),
            "Mutated header was not seen by upstream — rule may not have fired"
@@ -116,9 +105,9 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulRuleFallbackTest do
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode == :parse_reserialize,
-           "Expected forwarding_mode :parse_reserialize after rule transformation, " <>
-             "got #{inspect(exchange.forwarding_mode)}"
+    assert exchange.forwarding_mode == :streaming,
+           "Expected forwarding_mode :streaming after header-mutating rule (the legacy " <>
+             ":parse_reserialize path was retired in T074/T084), got #{inspect(exchange.forwarding_mode)}"
   end
 
   defp wait_for_recording(test_id, timeout) do

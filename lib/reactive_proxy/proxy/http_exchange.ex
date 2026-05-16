@@ -879,11 +879,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     # Forwarding mode tracking
     attribute :forwarding_mode, :atom do
       allow_nil? false
-      default :parse_reserialize
+      default :streaming
       public? true
-      constraints one_of: [:byte_faithful, :parse_reserialize, :mock, :streaming, :h1_pool]
+      constraints one_of: [:byte_faithful, :mock, :streaming, :h1_pool]
 
-      description "Which forwarding path was used: h1_pool (FR-017a streaming H1 pool path), streaming (feature 023, unified path), byte_faithful (021/022, superseded), parse_reserialize (legacy), or mock"
+      description "Which forwarding path was used: h1_pool (FR-017a streaming H1 pool path), streaming (feature 023, unified path), byte_faithful (021/022, superseded), or mock. The legacy :parse_reserialize value was retired in feature 024 T084; historical rows containing that value remain readable but no new exchanges record it."
     end
 
     create_timestamp :created_at, public?: true
