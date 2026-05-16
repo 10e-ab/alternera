@@ -38,6 +38,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, Recording}
 
   # Process-dictionary key used by the response-body tee to accumulate
@@ -54,6 +56,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           :ok | :hijacked | {:fallback, binary()} | {:ws_fallback, binary()} | {:error, term()}
   def handle_connection(inbound_socket, opts) do
     state = init_state(inbound_socket, opts)
+
+    # Defensive: the dispatcher / CONNECT-MITM tunnel can leave the
+    # inbound socket in `packet: :http_bin` mode (Erlang's HTTP packet
+    # parser). Our recv path expects raw binaries; with `:http_bin`,
+    # `:gen_tcp.recv/2` returns `{:http_request, method, path, version}`
+    # tuples and the recv-buffer concat (`state.recv_buffer <> data`)
+    # crashes with `ArgumentError: construction of binary failed`.
+    # Mirrors `ByteFaithfulForward.handle_connection/5` — necessary on
+    # any path that reads raw HTTP bytes from a socket whose prior owner
+    # may have been a parse-mode handler.
+    _ =
+      case state.inbound_transport do
+        :tcp -> :inet.setopts(inbound_socket, packet: :raw)
+        :tls -> :ssl.setopts(inbound_socket, packet: :raw)
+        _ -> :ok
+      end
 
     try do
       result = loop(state)
@@ -947,14 +965,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # but in that case `emit_failure_recording_with_status/3` is used
   # instead to preserve it.
   defp emit_failure_recording(state, parsed, acc, status) do
-    acc = Recording.capture_response_headers(acc, [{":status", Integer.to_string(status)}])
-    Recording.emit(acc, failure_ctx(state, parsed))
+    if passthrough_host?(state, parsed) do
+      emit_passthrough_stats(state, parsed, acc, status)
+    else
+      acc = Recording.capture_response_headers(acc, [{":status", Integer.to_string(status)}])
+      Recording.emit(acc, failure_ctx(state, parsed))
+    end
   end
 
   # Variant used when the acc already has a captured upstream response
   # status — we don't want to clobber it with the synthesized 502.
   defp emit_failure_recording_with_status(state, parsed, acc) do
-    Recording.emit(acc, failure_ctx(state, parsed))
+    if passthrough_host?(state, parsed) do
+      emit_passthrough_stats(state, parsed, acc, status_from_acc(acc))
+    else
+      Recording.emit(acc, failure_ctx(state, parsed))
+    end
   end
 
   defp failure_ctx(state, parsed) do
@@ -973,6 +999,57 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp emit_recording(acc, state, parsed, conn) do
+    if passthrough_host?(state, parsed) do
+      emit_passthrough_stats(state, parsed, acc, status_from_acc(acc))
+    else
+      do_emit_recording(acc, state, parsed, conn)
+    end
+  end
+
+  # Per `ignored_hosts` / `record_selected` gating: when the request's
+  # host is in the tenant's passthrough set, the streaming pool path
+  # MUST NOT write an `http_exchanges` row (that's the legacy parse-
+  # reserialize behavior we preserve here). We still emit aggregate
+  # `passthrough_stats` so operators get the usual host/byte/count
+  # rollups in the monitor.
+  defp passthrough_host?(state, parsed) do
+    HttpProxyServer.should_ignore_host?(parsed.host, state.tenant_id)
+  end
+
+  defp status_from_acc(%{response_status: nil}), do: 0
+  defp status_from_acc(%{response_status: s}) when is_integer(s), do: s
+  defp status_from_acc(_), do: 0
+
+  defp emit_passthrough_stats(state, parsed, acc, status) do
+    duration_us =
+      case acc do
+        %{started_mono: t0} when is_integer(t0) ->
+          System.monotonic_time(:microsecond) - t0
+
+        _ ->
+          0
+      end
+
+    PassthroughStatsCollector.record_passthrough_request(
+      state.tenant_id,
+      %{
+        type: :http_passthrough,
+        host: parsed.host,
+        status_code: status,
+        bytes_sent: 0,
+        bytes_received: 0,
+        response_time_us: duration_us,
+        request_count: 1,
+        reason: "h1_pool_passthrough"
+      }
+    )
+  rescue
+    error ->
+      Logger.warning("[H1PoolForwarder] passthrough stats record failed: #{inspect(error)}")
+      :ok
+  end
+
+  defp do_emit_recording(acc, state, parsed, conn) do
     ctx = %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
