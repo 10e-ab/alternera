@@ -593,7 +593,6 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
 
   describe "body transformations" do
     # FR-027 / feature 024 T064: body-mutating rule actions retired.
-    @describetag :byte_faithful_incompatible
     test "replaces request body", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
         create_rule(

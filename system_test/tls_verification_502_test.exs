@@ -20,7 +20,6 @@ defmodule ReactiveProxy.SystemTest.TLSVerification502Test do
   require Logger
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
 

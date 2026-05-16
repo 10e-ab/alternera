@@ -25,7 +25,6 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
   # byte-faithful path only opens TLS to the upstream when the inbound
   # is TLS-via-CONNECT-MITM (FR-019b). Forward-mode plaintext→TLS
   # bridging stays on parse-reserialize.
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host ~c"127.0.0.1"

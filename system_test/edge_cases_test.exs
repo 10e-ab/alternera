@@ -773,7 +773,6 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       end
     end
 
-    @tag :byte_faithful_incompatible
     test "handles HTTP/0.9 style request" do
       {:ok, socket} = connect_to_proxy()
 

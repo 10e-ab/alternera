@@ -451,7 +451,6 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsAdvancedTest do
 
   describe "interpreted vs compiled mode parity - body transformations" do
     # FR-027 / feature 024 T064: body-mutating rule actions retired.
-    @describetag :byte_faithful_incompatible
     test "body replace transformation works in both modes", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =
         create_rule(

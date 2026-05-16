@@ -54,7 +54,6 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
   # (parse-reserialize's WebSocketHandler does that check). Surfacing
   # this policy on byte-faithful is a separate follow-up; until then,
   # this whole file stays tagged so we don't regress the policy test.
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
 

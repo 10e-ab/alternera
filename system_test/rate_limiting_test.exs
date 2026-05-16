@@ -244,7 +244,6 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
   end
 
   describe "manual override" do
-    @tag :byte_faithful_incompatible
     test "manual pause stops recording", %{tenant: tenant} do
       # Enable rate limiting with high limits (won't be exceeded)
       {:ok, _} =
@@ -342,7 +341,6 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
   end
 
   describe "rate limit statistics" do
-    @tag :byte_faithful_incompatible
     test "counters increment with each request", %{tenant: tenant} do
       # Enable rate limiting
       {:ok, _} =

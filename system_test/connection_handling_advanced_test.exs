@@ -296,7 +296,6 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
       end
     end
 
-    @tag :byte_faithful_incompatible
     test "handles slow response reader", %{tenant: tenant} do
       TestServer.add("/slow-reader",
         via: :get,

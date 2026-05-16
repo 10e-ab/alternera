@@ -592,7 +592,6 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   end
 
   describe "Settings isolation" do
-    @tag :byte_faithful_incompatible
     test "redaction settings are isolated between tenants", %{
       tenant1: tenant1,
       tenant2: tenant2

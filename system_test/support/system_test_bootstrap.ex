@@ -75,13 +75,6 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
     reset_tenant_defaults()
 
-    # Feature 024 T074: the legacy parse-and-reserialize path was deleted, so
-    # the streaming (byte-faithful) path is the only path. Tests tagged
-    # `:byte_faithful_incompatible` (originally gated by spec 021 T037 on
-    # `force_parse_reserialize`) are always excluded now — their assertions
-    # depend on parse-reserialize semantics that no longer exist.
-    ExUnit.configure(exclude: [:byte_faithful_incompatible])
-
     Logger.info("[SystemTest] Bootstrap complete - connected to database")
     :ok
   end
