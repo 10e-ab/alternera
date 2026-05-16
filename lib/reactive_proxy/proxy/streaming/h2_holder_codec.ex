@@ -1604,10 +1604,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_data, bytes, end_stream?}) do
-    flags = if end_stream?, do: end_stream_flag(), else: 0
-    state = send_inbound(state, encode_frame(0x0, flags, sid, bytes))
+    state = send_bridge_data_chunks(state, sid, bytes, end_stream?)
     state = capture_response_data_in_rec(state, sid, bytes)
     if end_stream?, do: release_stream(state, sid), else: state
+  end
+
+  # The bridge translator forwards H1 body chunks straight through. H1
+  # has no frame-size constraint but H2 caps each DATA frame at the
+  # peer's SETTINGS_MAX_FRAME_SIZE (default 16384). Sending a larger
+  # frame is a FRAME_SIZE_ERROR connection-level abort. Split inbound
+  # bytes into ≤16 KiB DATA frames and reserve END_STREAM for the last.
+  @max_data_frame_size 16_384
+  defp send_bridge_data_chunks(state, sid, bytes, end_stream?) do
+    cond do
+      byte_size(bytes) == 0 ->
+        if end_stream?,
+          do: send_inbound(state, encode_frame(0x0, end_stream_flag(), sid, <<>>)),
+          else: state
+
+      byte_size(bytes) <= @max_data_frame_size ->
+        flags = if end_stream?, do: end_stream_flag(), else: 0
+        send_inbound(state, encode_frame(0x0, flags, sid, bytes))
+
+      true ->
+        chunk = binary_part(bytes, 0, @max_data_frame_size)
+        rest = binary_part(bytes, @max_data_frame_size, byte_size(bytes) - @max_data_frame_size)
+        state = send_inbound(state, encode_frame(0x0, 0, sid, chunk))
+        send_bridge_data_chunks(state, sid, rest, end_stream?)
+    end
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_trailers, decoded}) do

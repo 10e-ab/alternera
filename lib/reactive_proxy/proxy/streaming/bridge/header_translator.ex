@@ -46,10 +46,35 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         lower in hop_set or lower == "host"
       end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+      |> coalesce_cookies()
 
     h1_headers = [{"host", authority} | filtered]
 
     {{method, path, "HTTP/1.1"}, h1_headers}
+  end
+
+  # RFC 7540 §8.1.2.5: H2 allows the Cookie header to be split into
+  # multiple HPACK entries for compression. When converting to H1 it MUST
+  # be concatenated into a single Cookie header using `0x3B 0x20` (`; `).
+  # Without this, an H1 upstream that accepts only one Cookie header (per
+  # RFC 6265 §5.4) loses every cookie after the first — which broke OAuth
+  # callbacks against ERP Cloud's ingress in feature 024.
+  defp coalesce_cookies(headers) do
+    case Enum.split_with(headers, fn {k, _} -> k == "cookie" end) do
+      {[], _} ->
+        headers
+
+      {[_single], _} ->
+        headers
+
+      {cookies, others} ->
+        merged = cookies |> Enum.map(fn {_, v} -> v end) |> Enum.join("; ")
+        # Preserve the position of the first cookie header in the list.
+        first_cookie_index =
+          Enum.find_index(headers, fn {k, _} -> k == "cookie" end)
+
+        List.insert_at(others, first_cookie_index, {"cookie", merged})
+    end
   end
 
   ## ── H1 → H2 ───────────────────────────────────────────────────────────

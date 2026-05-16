@@ -278,7 +278,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       :ok
     end
 
-    case H1Connection.recv_body_to(conn, forward_fn, timeout_ms: recv_timeout) do
+    case H1Connection.recv_body_to(conn, forward_fn,
+           timeout_ms: recv_timeout,
+           unwrap_chunked: true
+         ) do
       {:ok, total, conn} ->
         # Final end_stream marker on the response: a zero-length DATA
         # with end_stream:true.

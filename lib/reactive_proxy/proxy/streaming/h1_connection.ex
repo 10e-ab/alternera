@@ -211,7 +211,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   def recv_body_to(%__MODULE__{response_body_mode: :chunked} = conn, inbound, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
-    do_recv_chunked(conn, inbound, tee, timeout)
+    unwrap? = Keyword.get(opts, :unwrap_chunked, false)
+    do_recv_chunked(conn, inbound, tee, timeout, unwrap?)
   end
 
   def recv_body_to(%__MODULE__{response_body_mode: :close_delimited} = conn, inbound, opts) do
@@ -614,8 +615,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── chunked recv loop ────────────────────────────────────────────────
 
-  defp do_recv_chunked(conn, inbound, tee, timeout) do
-    decoder = H1ChunkedDecoder.new()
+  defp do_recv_chunked(conn, inbound, tee, timeout, unwrap? \\ false) do
+    decoder = H1ChunkedDecoder.new(unwrap: unwrap?)
     initial = conn.recv_buffer
     conn = %{conn | recv_buffer: <<>>}
 

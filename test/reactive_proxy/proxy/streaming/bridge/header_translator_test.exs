@@ -96,6 +96,89 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       kept = Enum.filter(h1_headers, fn {k, _} -> k in ["a-1", "a-2", "a-3"] end)
       assert kept == [{"a-1", "first"}, {"a-2", "second"}, {"a-3", "third"}]
     end
+
+    # RFC 7540 §8.1.2.5: an H2 client may split its Cookie header into
+    # multiple HPACK entries for compression. On conversion to H1 the
+    # proxy MUST concatenate them into a single Cookie header using `0x3B
+    # 0x20` (`; `). Without this, a strict H1 server (e.g. ERP Cloud's
+    # `erp-sticky-ingress`) parses only the first Cookie line and drops
+    # every cookie after it — observed in production as 500s on OAuth
+    # callbacks where `session=...` and `XSRF-TOKEN=...` were missing.
+    test "concatenates multiple cookie headers with `; ` per RFC 7540 §8.1.2.5" do
+      decoded = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "h.test"},
+        {":path", "/"},
+        {"cookie", "erp-sticky=abc|def"},
+        {"cookie", "XSRF-TOKEN=token-uuid"},
+        {"cookie", "session=opaque-jwt-value"}
+      ]
+
+      {_, h1_headers} = HeaderTranslator.h2_to_h1(decoded)
+
+      cookies = Enum.filter(h1_headers, fn {k, _} -> k == "cookie" end)
+      assert length(cookies) == 1, "Expected exactly one cookie header, got #{inspect(cookies)}"
+
+      assert [{"cookie", value}] = cookies
+
+      assert value ==
+               "erp-sticky=abc|def; XSRF-TOKEN=token-uuid; session=opaque-jwt-value",
+             "Cookies must be `; `-joined in original order; got: #{inspect(value)}"
+    end
+
+    test "single cookie header passes through unchanged" do
+      decoded = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "h.test"},
+        {":path", "/"},
+        {"cookie", "only=one"}
+      ]
+
+      {_, h1_headers} = HeaderTranslator.h2_to_h1(decoded)
+      assert {"cookie", "only=one"} in h1_headers
+      assert Enum.count(h1_headers, fn {k, _} -> k == "cookie" end) == 1
+    end
+
+    test "merged cookie preserves position of first cookie in original order" do
+      decoded = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "h.test"},
+        {":path", "/"},
+        {"x-before", "1"},
+        {"cookie", "a=1"},
+        {"x-between", "2"},
+        {"cookie", "b=2"},
+        {"x-after", "3"}
+      ]
+
+      {_, h1_headers} = HeaderTranslator.h2_to_h1(decoded)
+
+      # Strip the synthesized Host header so we look at the body of the list.
+      payload = Enum.reject(h1_headers, fn {k, _} -> k == "host" end)
+
+      assert payload == [
+               {"x-before", "1"},
+               {"cookie", "a=1; b=2"},
+               {"x-between", "2"},
+               {"x-after", "3"}
+             ]
+    end
+
+    test "no cookie headers is a no-op" do
+      decoded = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "h.test"},
+        {":path", "/"},
+        {"accept", "*/*"}
+      ]
+
+      {_, h1_headers} = HeaderTranslator.h2_to_h1(decoded)
+      assert Enum.filter(h1_headers, fn {k, _} -> k == "cookie" end) == []
+    end
   end
 
   describe "h1_to_h2/2 — request line + headers → pseudo-headers + regular" do

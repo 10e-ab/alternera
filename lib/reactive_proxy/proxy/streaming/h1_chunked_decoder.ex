@@ -2,23 +2,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
   @moduledoc false
   # Streaming chunked-transfer-encoding parser used by `H1Connection.recv_body_to/3`.
   #
-  # The decoder does NOT decode chunks into a single body — its job is to
-  # find the chunked-encoding terminator so the worker can forward bytes
-  # verbatim to the inbound socket and know when to stop. `feed/2`
-  # consumes input bytes incrementally; consumed bytes are returned so
-  # the caller can forward them; on terminator, `:done` is returned with
-  # any bytes past the terminator surfaced as `leftover`.
+  # Two modes:
+  #
+  #   * Default (`new/0`): does NOT decode chunks into a single body — its
+  #     job is to find the chunked-encoding terminator so the worker can
+  #     forward bytes verbatim to the inbound socket. `consumed` includes
+  #     both framing (size lines, CRLFs, terminator) and data. Used by the
+  #     H1→H1 streaming path where the wire stays chunked end-to-end.
+  #
+  #   * Unwrap (`new(unwrap: true)`): strips framing so `consumed` is
+  #     ONLY the decoded chunk-body bytes. Used by the H2→H1 bridge,
+  #     which needs raw body bytes to relay as H2 DATA frames — H2 has
+  #     no chunked transfer encoding.
 
   defstruct phase: :size_line,
             size_buf: <<>>,
             remaining: 0,
             trailer_buf: <<>>,
-            crlf_seen: 0
+            crlf_seen: 0,
+            unwrap?: false
 
   @type t :: %__MODULE__{}
 
   @spec new() :: t()
   def new, do: %__MODULE__{}
+
+  @spec new(keyword()) :: t()
+  def new(opts) when is_list(opts) do
+    %__MODULE__{unwrap?: Keyword.get(opts, :unwrap, false)}
+  end
 
   @spec feed(t(), binary()) ::
           {:done, consumed :: binary(), leftover :: binary()}
@@ -29,27 +41,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
 
   # ── size line ──────────────────────────────────────────────────────────
 
+  # Match the CRLF against the buffer-plus-new-bytes so the state machine
+  # makes progress under byte-at-a-time input (e.g. a chunk-size boundary
+  # split across two socket reads). Otherwise the `\r` and `\n` arrive in
+  # separate calls, `:binary.match(<<\r>>, "\r\n")` and
+  # `:binary.match(<<\n>>, "\r\n")` both return `:nomatch`, and the
+  # decoder stalls in `:size_line` accumulating everything into `size_buf`
+  # forever. This was masked in the legacy framing-on mode because all
+  # bytes were forwarded verbatim; the unwrap mode (FR-024 H2→H1 bridge)
+  # surfaces it as silently-dropped chunk data → broken gzip downstream.
   defp do_feed(%__MODULE__{phase: :size_line} = d, bytes, consumed) do
-    case :binary.match(bytes, "\r\n") do
+    full = d.size_buf <> bytes
+
+    case :binary.match(full, "\r\n") do
       :nomatch ->
-        # The whole input is part of the (incomplete) size line.
-        {:more, consumed <> bytes, %{d | size_buf: d.size_buf <> bytes}}
+        new_consumed = if d.unwrap?, do: consumed, else: consumed <> bytes
+        {:more, new_consumed, %{d | size_buf: full}}
 
       {pos, 2} ->
-        line = binary_part(bytes, 0, pos)
-        rest = binary_part(bytes, pos + 2, byte_size(bytes) - pos - 2)
-        full_line = d.size_buf <> line
-        # The size line and its CRLF are part of the verbatim chunked body.
-        line_consumed = binary_part(bytes, 0, pos + 2)
+        # `pos` indexes into `full` (size_buf <> bytes). Bytes already in
+        # size_buf were forwarded in earlier feed calls, so the only
+        # framing bytes "consumed" *this call* are the input bytes up to
+        # the end of the CRLF.
+        full_line = binary_part(full, 0, pos)
+        section_end = pos + 2
+        rest = binary_part(full, section_end, byte_size(full) - section_end)
+
+        bytes_from_input = max(0, section_end - byte_size(d.size_buf))
+
+        line_consumed_from_input =
+          if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
+
+        next_consumed =
+          if d.unwrap?, do: consumed, else: consumed <> line_consumed_from_input
 
         case parse_chunk_size(full_line) do
           {:ok, 0} ->
             new_d = %{d | phase: :trailers, size_buf: <<>>, trailer_buf: <<>>}
-            do_feed(new_d, rest, consumed <> line_consumed)
+            do_feed(new_d, rest, next_consumed)
 
           {:ok, n} ->
             new_d = %{d | phase: :chunk_data, size_buf: <<>>, remaining: n}
-            do_feed(new_d, rest, consumed <> line_consumed)
+            do_feed(new_d, rest, next_consumed)
 
           :error ->
             {:error, :invalid_chunk_size}
@@ -82,11 +115,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
          <<"\r\n", rest::binary>>,
          consumed
        ) do
-    do_feed(%{d | phase: :size_line}, rest, consumed <> "\r\n")
+    next_consumed = if d.unwrap?, do: consumed, else: consumed <> "\r\n"
+    do_feed(%{d | phase: :size_line}, rest, next_consumed)
   end
 
   defp do_feed(%__MODULE__{phase: :chunk_data_crlf, crlf_seen: 0} = d, <<"\r">>, consumed) do
-    {:more, consumed <> "\r", %{d | crlf_seen: 1}}
+    next_consumed = if d.unwrap?, do: consumed, else: consumed <> "\r"
+    {:more, next_consumed, %{d | crlf_seen: 1}}
   end
 
   defp do_feed(
@@ -94,7 +129,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
          <<"\n", rest::binary>>,
          consumed
        ) do
-    do_feed(%{d | phase: :size_line, crlf_seen: 0}, rest, consumed <> "\n")
+    next_consumed = if d.unwrap?, do: consumed, else: consumed <> "\n"
+    do_feed(%{d | phase: :size_line, crlf_seen: 0}, rest, next_consumed)
   end
 
   defp do_feed(%__MODULE__{phase: :chunk_data_crlf}, _bytes, _consumed) do
@@ -115,11 +151,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         from_input =
           if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
 
-        {:done, consumed <> from_input, leftover}
+        next_consumed = if d.unwrap?, do: consumed, else: consumed <> from_input
+        {:done, next_consumed, leftover}
 
       # Need more bytes to decide / find \r\n\r\n.
       :binary.match(full, "\r\n\r\n") == :nomatch ->
-        {:more, consumed <> bytes, %{d | trailer_buf: full}}
+        next_consumed = if d.unwrap?, do: consumed, else: consumed <> bytes
+        {:more, next_consumed, %{d | trailer_buf: full}}
 
       true ->
         {pos, 4} = :binary.match(full, "\r\n\r\n")
@@ -130,7 +168,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         from_input =
           if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
 
-        {:done, consumed <> from_input, leftover}
+        next_consumed = if d.unwrap?, do: consumed, else: consumed <> from_input
+        {:done, next_consumed, leftover}
     end
   end
 

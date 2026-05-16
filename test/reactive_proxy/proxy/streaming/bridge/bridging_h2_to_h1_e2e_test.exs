@@ -378,4 +378,308 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       assert_receive {:codec_done, _}, 5_000
     end
   end
+
+  defmodule CookieEchoPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      {:ok, _body, conn} = Plug.Conn.read_body(conn, length: 1_000_000)
+      cookies = Plug.Conn.get_req_header(conn, "cookie")
+
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.put_resp_header("x-cookie-count", to_string(length(cookies)))
+      |> Plug.Conn.put_resp_header("x-cookie-value", List.first(cookies) || "")
+      |> Plug.Conn.send_resp(200, "ok")
+    end
+  end
+
+  defp start_bandit_with(plug) do
+    {:ok, pid} =
+      Bandit.start_link(
+        plug: plug,
+        scheme: :http,
+        port: 0,
+        ip: {127, 0, 0, 1},
+        thousand_island_options: [num_acceptors: 1]
+      )
+
+    listener_pid =
+      Supervisor.which_children(pid)
+      |> Enum.find_value(fn
+        {:listener, p, _, _} -> p
+        _ -> nil
+      end) || raise "listener not found"
+
+    {{_, port}, _} = {ThousandIsland.Listener.listener_info(listener_pid), nil}
+    {pid, port}
+  end
+
+  describe "RFC 7540 §8.1.2.5 — cookie coalescing on H2→H1" do
+    # Regression for the ERP Cloud OAuth-callback 500: the H2 inbound
+    # split `Cookie` into 3 HPACK entries for compression, the bridge
+    # forwarded them as 3 separate `cookie:` H1 header lines, and ERP's
+    # strict `erp-sticky-ingress` parsed only the first → missing
+    # `session=...` and `XSRF-TOKEN=...` → 500 on `/redirect?code=...`.
+    # The fix concatenates with `; ` so the upstream sees a single
+    # Cookie header with all values.
+    test "multiple H2 cookie headers arrive at H1 upstream as one `; `-joined header" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit_with(CookieEchoPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, _codec_pid, ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: "tenant-bridge-cookies",
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 10_000
+        )
+
+      client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      request_headers = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/oauth/callback"},
+        {"cookie", "erp-sticky=abc|def"},
+        {"cookie", "XSRF-TOKEN=token-uuid"},
+        {"cookie", "session=opaque-jwt"}
+      ]
+
+      {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
+
+      :ok =
+        :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
+
+      {{:headers, 1, _end?, true, response_block}, _ps} = recv_one_frame(test_sock, ps)
+
+      {:ok, decoded, _} =
+        H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
+
+      cookie_count =
+        Enum.find_value(decoded, fn
+          {"x-cookie-count", v} -> v
+          _ -> nil
+        end)
+
+      cookie_value =
+        Enum.find_value(decoded, fn
+          {"x-cookie-value", v} -> v
+          _ -> nil
+        end)
+
+      assert cookie_count == "1",
+             "Bridge must coalesce H2 cookie headers; upstream saw #{cookie_count} cookie headers"
+
+      assert cookie_value ==
+               "erp-sticky=abc|def; XSRF-TOKEN=token-uuid; session=opaque-jwt",
+             "Coalesced cookie value must use `; ` separator in original order; got: #{inspect(cookie_value)}"
+
+      :gen_tcp.close(test_sock)
+      assert_receive {:codec_done, _}, 5_000
+    end
+  end
+
+  defmodule LargeBodyPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      # 100 KiB — exceeds the default H2 SETTINGS_MAX_FRAME_SIZE (16384)
+      # by 6x. Without the codec's split, a single oversized DATA frame
+      # triggers Chrome's FRAME_SIZE_ERROR connection abort.
+      body = :binary.copy(<<"x">>, 100 * 1024)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/octet-stream")
+      |> Plug.Conn.send_resp(200, body)
+    end
+  end
+
+  defp collect_data_frames(sock, ps, sid, acc) do
+    {frame, ps} = recv_one_frame(sock, ps)
+
+    case frame do
+      {:data, ^sid, true, payload} ->
+        {Enum.reverse([byte_size(payload) | acc]), ps}
+
+      {:data, ^sid, false, payload} ->
+        collect_data_frames(sock, ps, sid, [byte_size(payload) | acc])
+
+      _other ->
+        collect_data_frames(sock, ps, sid, acc)
+    end
+  end
+
+  describe "H2 frame-size constraint — SETTINGS_MAX_FRAME_SIZE compliance" do
+    # Regression for the Chrome H2 connection abort: the bridge used to
+    # forward H1 body chunks (up to 64 KiB) as single DATA frames. The
+    # H2 default SETTINGS_MAX_FRAME_SIZE is 16384; anything larger is a
+    # FRAME_SIZE_ERROR connection-level abort. Chrome detected this on
+    # the first oversized asset (e.g. main.js) and tore down the
+    # connection, cascading every parallel in-flight request to
+    # `inbound send failed: :closed`.
+    test "100 KiB body is split into ≤16 KiB DATA frames" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit_with(LargeBodyPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, _codec_pid, ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: "tenant-bridge-large-body",
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 10_000
+        )
+
+      client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      request_headers = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/big-asset"}
+      ]
+
+      {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
+
+      :ok =
+        :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
+
+      # Response HEADERS
+      {{:headers, 1, _end?, true, _response_block}, ps} = recv_one_frame(test_sock, ps)
+
+      # Collect every DATA frame and assert each fits the default
+      # SETTINGS_MAX_FRAME_SIZE budget.
+      {frame_sizes, _ps} = collect_data_frames(test_sock, ps, 1, [])
+
+      assert Enum.sum(frame_sizes) == 100 * 1024,
+             "Total DATA bytes must equal upstream body size; got #{Enum.sum(frame_sizes)}"
+
+      oversized = Enum.filter(frame_sizes, fn n -> n > 16_384 end)
+
+      assert oversized == [],
+             "Every DATA frame must be ≤ SETTINGS_MAX_FRAME_SIZE default (16384). " <>
+               "Oversized frames: #{inspect(oversized)}"
+
+      # Sanity: we expect roughly 100KiB/16KiB ≈ 7 frames.
+      assert length(frame_sizes) >= 7,
+             "Expected at least 7 DATA frames for 100KiB body; got #{length(frame_sizes)}"
+
+      :gen_tcp.close(test_sock)
+      assert_receive {:codec_done, _}, 5_000
+    end
+  end
+
+  defmodule ChunkedResponsePlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      # Force chunked transfer encoding via send_chunked + send_chunk.
+      # Bandit will emit `Transfer-Encoding: chunked` over H1 with
+      # framed body bytes.
+      conn = Plug.Conn.send_chunked(conn, 200)
+      {:ok, conn} = Plug.Conn.chunk(conn, "alpha-")
+      {:ok, conn} = Plug.Conn.chunk(conn, "beta-")
+      {:ok, conn} = Plug.Conn.chunk(conn, "gamma")
+      conn
+    end
+  end
+
+  describe "H1 chunked transfer-encoding — bridge unwraps before H2 DATA" do
+    # Regression for the SPA-stalls-after-main-page bug: the bridge
+    # used to forward chunked-framed bytes (`<size>\r\n<data>\r\n...0
+    # \r\n\r\n`) verbatim as H2 DATA frames. H2 has no Transfer-Encoding
+    # — Chrome saw the framing prefix on top of the gzip body, gunzip
+    # failed, SPA crashed silently, no further fetches.
+    test "chunked H1 response delivers decoded body bytes to H2 client" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit_with(ChunkedResponsePlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, _codec_pid, ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: "tenant-bridge-chunked",
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 10_000
+        )
+
+      client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      request_headers = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/chunked"}
+      ]
+
+      {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
+
+      :ok =
+        :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
+
+      # Response HEADERS — transfer-encoding MUST be stripped on the H2
+      # side (RFC 7540 §8.1.2.2).
+      {{:headers, 1, _end?, true, response_block}, ps} = recv_one_frame(test_sock, ps)
+
+      {:ok, decoded, _} =
+        H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
+
+      header_names = Enum.map(decoded, fn {k, _} -> k end)
+
+      refute "transfer-encoding" in header_names,
+             "H2 response MUST NOT carry transfer-encoding (RFC 7540 §8.1.2.2). " <>
+               "Headers: #{inspect(decoded)}"
+
+      body = drain_body(test_sock, ps, 1, "")
+
+      assert body == "alpha-beta-gamma",
+             "H2 DATA body must be the unwrapped chunk content, not the chunked-framed " <>
+               "wire bytes; got: #{inspect(body)}"
+
+      :gen_tcp.close(test_sock)
+      assert_receive {:codec_done, _}, 5_000
+    end
+  end
 end
