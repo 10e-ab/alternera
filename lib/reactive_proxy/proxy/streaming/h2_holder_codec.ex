@@ -55,6 +55,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @h2_internal_error 0x2
   @idle_timeout_ms 30_000
 
+  # RFC 7540 §6.5.2: SETTINGS_MAX_FRAME_SIZE valid range is
+  # [16384, 16_777_215]. We start at the floor and adopt the peer's
+  # advertised value (if any) on SETTINGS receipt. A larger frame cap
+  # means fewer DATA frame headers on large bridge responses; Chrome
+  # typically advertises 2^24-1.
+  @rfc_min_max_frame_size 16_384
+  @rfc_max_max_frame_size 16_777_215
+
+  # Hard cap on per-stream pending bytes when the inbound peer's
+  # flow-control window is exhausted. The bridge translator's H1
+  # read loop has no flow-control of its own; if the inbound peer
+  # stops sending WINDOW_UPDATEs (slow client, congested network),
+  # we queue bytes here. Exceeding the cap aborts the stream with
+  # RST_STREAM(CANCEL) rather than buffering unbounded memory.
+  # True end-to-end backpressure (ack/credit protocol back to the
+  # H1 read loop) is documented as a follow-up in the translator
+  # moduledoc.
+  @max_pending_send_per_stream 16 * 1024 * 1024
+
   @doc """
   Run the codec for one inbound H2 connection. Blocks until the
   connection closes (inbound socket close, GOAWAY drain, or
@@ -155,11 +174,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       router: H2FrameRouter.new(),
       hpack: H2HpackCodecPair.new(4096, 4096),
       flow: H2FlowControl.new(@rfc_default_window),
+      # Peer-advertised SETTINGS_MAX_FRAME_SIZE. Initialized at the
+      # RFC 7540 §6.5.2 floor (16 KiB) and replaced by the peer's
+      # value on receipt of its SETTINGS frame. Used to size DATA
+      # frames in `send_data_with_flow_control/4`.
+      peer_max_frame_size: @rfc_min_max_frame_size,
       # %{inbound_stream_id => %{handle: stream_handle, ref: reference,
       #                          claimed?: boolean, rec: Recording.Accumulator.t}}
       streams: %{},
       # %{ref => inbound_stream_id} — reverse lookup for holder events
       stream_by_ref: %{},
+      # %{sid => [{bytes, end_stream?}, ...]} — DATA bytes queued when
+      # the peer's flow-control window is exhausted. Drained from the
+      # front on WINDOW_UPDATE.
+      pending_send: %{},
       bytes_in: 0,
       bytes_out: 0,
       streams_total: 0,
@@ -1013,15 +1041,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     settings = Map.new(settings_kw)
     flow = H2FlowControl.apply_settings(state.flow, settings)
     hpack = H2HpackCodecPair.apply_settings(state.hpack, settings)
+    peer_max_frame_size = clamp_max_frame_size(Map.get(settings, :max_frame_size, state.peer_max_frame_size))
     send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
-    %{state | flow: flow, hpack: hpack}
+    state = %{state | flow: flow, hpack: hpack, peer_max_frame_size: peer_max_frame_size}
+    # INITIAL_WINDOW_SIZE deltas applied above may have unblocked
+    # streams with queued pending bytes; try draining everything.
+    drain_all_pending(state)
   end
 
   defp handle_inbound_frame({:settings, true, _}, state), do: state
 
+  defp handle_inbound_frame({:window_update, 0, increment}, state) do
+    case H2FlowControl.apply_window_update(state.flow, 0, increment) do
+      {:ok, new_flow} -> drain_all_pending(%{state | flow: new_flow})
+      {:error, _} -> state
+    end
+  end
+
   defp handle_inbound_frame({:window_update, sid, increment}, state) do
     case H2FlowControl.apply_window_update(state.flow, sid, increment) do
-      {:ok, new_flow} -> %{state | flow: new_flow}
+      {:ok, new_flow} -> drain_pending_for_stream(%{state | flow: new_flow}, sid)
       {:error, _} -> state
     end
   end
@@ -1370,11 +1409,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           }
         )
 
+        # Allocate the inbound stream's flow-control send window so
+        # `H2FlowControl.consume_send/3` can gate response DATA frames
+        # bridged from H1. Mirrors `do_open_holder_stream/8`'s
+        # allocation for the holder path.
+        stream_send_window =
+          Map.put(state.flow.stream_send, inbound_sid, state.flow.initial_window_size)
+
+        flow = %{state.flow | stream_send: stream_send_window}
+
         %{
           state
           | streams: Map.put(state.streams, inbound_sid, entry),
             stream_by_ref: Map.put(state.stream_by_ref, translator_handle.ref, inbound_sid),
-            streams_total: state.streams_total + 1
+            streams_total: state.streams_total + 1,
+            flow: flow
         }
 
       {:error, reason} ->
@@ -1517,11 +1566,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_to_inbound(state, sid, {:data, bytes, end_stream?}) do
-    flags = if end_stream?, do: end_stream_flag(), else: 0
-    frame = encode_frame(0x0, flags, sid, bytes)
-    state = send_inbound(state, frame)
+    state = send_data_with_flow_control(state, sid, bytes, end_stream?)
     state = capture_response_data_in_rec(state, sid, bytes)
-    if end_stream?, do: release_stream(state, sid), else: state
+    if end_stream? and stream_fully_drained?(state, sid),
+      do: release_stream(state, sid),
+      else: state
   end
 
   defp dispatch_to_inbound(state, sid, {:trailers, decoded}) do
@@ -1604,34 +1653,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_data, bytes, end_stream?}) do
-    state = send_bridge_data_chunks(state, sid, bytes, end_stream?)
+    state = send_data_with_flow_control(state, sid, bytes, end_stream?)
     state = capture_response_data_in_rec(state, sid, bytes)
-    if end_stream?, do: release_stream(state, sid), else: state
-  end
-
-  # The bridge translator forwards H1 body chunks straight through. H1
-  # has no frame-size constraint but H2 caps each DATA frame at the
-  # peer's SETTINGS_MAX_FRAME_SIZE (default 16384). Sending a larger
-  # frame is a FRAME_SIZE_ERROR connection-level abort. Split inbound
-  # bytes into ≤16 KiB DATA frames and reserve END_STREAM for the last.
-  @max_data_frame_size 16_384
-  defp send_bridge_data_chunks(state, sid, bytes, end_stream?) do
-    cond do
-      byte_size(bytes) == 0 ->
-        if end_stream?,
-          do: send_inbound(state, encode_frame(0x0, end_stream_flag(), sid, <<>>)),
-          else: state
-
-      byte_size(bytes) <= @max_data_frame_size ->
-        flags = if end_stream?, do: end_stream_flag(), else: 0
-        send_inbound(state, encode_frame(0x0, flags, sid, bytes))
-
-      true ->
-        chunk = binary_part(bytes, 0, @max_data_frame_size)
-        rest = binary_part(bytes, @max_data_frame_size, byte_size(bytes) - @max_data_frame_size)
-        state = send_inbound(state, encode_frame(0x0, 0, sid, chunk))
-        send_bridge_data_chunks(state, sid, rest, end_stream?)
-    end
+    if end_stream? and stream_fully_drained?(state, sid),
+      do: release_stream(state, sid),
+      else: state
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_trailers, decoded}) do
@@ -1660,6 +1686,162 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     state
   end
+
+  ## ── send-side flow control + DATA framing ────────────────────────────
+  #
+  # `send_data_with_flow_control/4` is the single entry point for
+  # sending response DATA frames inbound. It splits bytes into chunks
+  # capped at the peer's advertised SETTINGS_MAX_FRAME_SIZE (RFC 7540
+  # §6.5.2 default 16384) and gates each chunk on
+  # `H2FlowControl.consume_send/3`. On `:insufficient_window`, the
+  # remaining bytes are queued in `state.pending_send[sid]` and
+  # drained on a subsequent WINDOW_UPDATE.
+  #
+  # The bridge path produces response bytes from H1, which has no
+  # flow control. Without this gate, multiple parallel bridge streams
+  # could overflow the peer's connection window and trigger a
+  # connection abort. The holder path is naturally throttled by its
+  # upstream H2 stream window — gating it here is belt-and-braces.
+  #
+  # End-of-stream handling: callers pass `end_stream?` for the
+  # logical end of the response. If all bytes flush synchronously,
+  # we send the END_STREAM bit on the final DATA frame. If bytes
+  # are queued, END_STREAM rides on the last queued chunk; the
+  # caller MUST NOT call `release_stream` until the queue drains
+  # (use `stream_fully_drained?/2`).
+
+  defp send_data_with_flow_control(state, sid, bytes, end_stream?) do
+    # If a queue already exists for this stream, we must preserve
+    # ordering — even an empty end-of-stream marker has to wait
+    # behind buffered bytes. Otherwise the END_STREAM frame would
+    # fly past queued DATA and the peer would see a truncated
+    # response.
+    case Map.get(state.pending_send, sid, []) do
+      [] ->
+        case try_send_data_chunks(state, sid, bytes, end_stream?) do
+          {:sent, state} ->
+            state
+
+          {:partial, state, leftover, leftover_es?} ->
+            enqueue_pending(state, sid, leftover, leftover_es?)
+        end
+
+      _existing_queue ->
+        enqueue_pending(state, sid, bytes, end_stream?)
+    end
+  end
+
+  # Attempt to send all bytes as DATA frames (max-frame-size capped).
+  # Returns `{:sent, state}` if the entire payload flushed, or
+  # `{:partial, state, leftover_bytes, end_stream?}` when a chunk
+  # couldn't be sent because the peer's send window was exhausted.
+  defp try_send_data_chunks(state, sid, <<>>, end_stream?) do
+    if end_stream? do
+      # Zero-length DATA with END_STREAM consumes no flow-control bytes.
+      {:sent, send_inbound(state, encode_frame(0x0, end_stream_flag(), sid, <<>>))}
+    else
+      {:sent, state}
+    end
+  end
+
+  defp try_send_data_chunks(state, sid, bytes, end_stream?) do
+    cap = max_data_frame_size(state)
+    chunk_size = min(byte_size(bytes), cap)
+    <<chunk::binary-size(chunk_size), rest::binary>> = bytes
+    last? = byte_size(rest) == 0
+    flags = if end_stream? and last?, do: end_stream_flag(), else: 0
+
+    case H2FlowControl.consume_send(state.flow, sid, chunk_size) do
+      {:ok, new_flow} ->
+        state = %{state | flow: new_flow}
+        state = send_inbound(state, encode_frame(0x0, flags, sid, chunk))
+
+        if last? do
+          {:sent, state}
+        else
+          try_send_data_chunks(state, sid, rest, end_stream?)
+        end
+
+      {:error, :insufficient_window} ->
+        {:partial, state, bytes, end_stream?}
+    end
+  end
+
+  defp max_data_frame_size(%{peer_max_frame_size: n}) when is_integer(n), do: clamp_max_frame_size(n)
+  defp max_data_frame_size(_), do: @rfc_min_max_frame_size
+
+  defp clamp_max_frame_size(n)
+       when is_integer(n) and n >= @rfc_min_max_frame_size and n <= @rfc_max_max_frame_size,
+       do: n
+
+  defp clamp_max_frame_size(_), do: @rfc_min_max_frame_size
+
+  defp enqueue_pending(state, sid, bytes, end_stream?) do
+    pending = Map.get(state.pending_send, sid, [])
+    bytes_queued = pending_bytes(pending) + byte_size(bytes)
+
+    if bytes_queued > @max_pending_send_per_stream do
+      Logger.warning(
+        "[H2HolderCodec] pending_send overflow sid=#{sid} queued=#{bytes_queued}; aborting stream"
+      )
+
+      :telemetry.execute(
+        [:reactive_proxy, :streaming, :send_queue, :overflow],
+        %{system_time: System.system_time(), bytes_queued: bytes_queued},
+        %{tenant_id: state.tenant_id, inbound_stream_id: sid}
+      )
+
+      state = send_inbound_rst(state, sid, h2_cancel())
+      release_stream(state, sid)
+    else
+      new_pending = pending ++ [{bytes, end_stream?}]
+      %{state | pending_send: Map.put(state.pending_send, sid, new_pending)}
+    end
+  end
+
+  defp pending_bytes(pending) when is_list(pending) do
+    Enum.reduce(pending, 0, fn {b, _}, acc -> acc + byte_size(b) end)
+  end
+
+  defp drain_all_pending(state) do
+    state.pending_send
+    |> Map.keys()
+    |> Enum.reduce(state, fn sid, st -> drain_pending_for_stream(st, sid) end)
+  end
+
+  defp drain_pending_for_stream(state, sid) do
+    case Map.get(state.pending_send, sid, []) do
+      [] ->
+        state
+
+      [{bytes, es?} | rest] ->
+        # Pop the head, attempt to send. If it partially sends, the
+        # leftover gets re-prepended (not enqueued at the tail — order
+        # would otherwise be wrong).
+        state = %{state | pending_send: Map.put(state.pending_send, sid, rest)}
+
+        case try_send_data_chunks(state, sid, bytes, es?) do
+          {:sent, state} ->
+            # Made progress; keep draining. If this entry was the
+            # logical end-of-stream and the queue is now empty,
+            # also release the stream.
+            state =
+              if es? and Map.get(state.pending_send, sid, []) == [],
+                do: release_stream(state, sid),
+                else: state
+
+            drain_pending_for_stream(state, sid)
+
+          {:partial, state, leftover, leftover_es?} ->
+            # Window exhausted mid-chunk; re-prepend the leftover.
+            new_pending = [{leftover, leftover_es?} | Map.get(state.pending_send, sid, [])]
+            %{state | pending_send: Map.put(state.pending_send, sid, new_pending)}
+        end
+    end
+  end
+
+  defp stream_fully_drained?(state, sid),
+    do: Map.get(state.pending_send, sid, []) == []
 
   defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
     Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
@@ -1699,7 +1881,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           state
           | streams: streams,
             stream_by_ref: Map.delete(state.stream_by_ref, stream.ref),
-            flow: flow
+            flow: flow,
+            pending_send: Map.delete(state.pending_send, sid)
         }
     end
   end

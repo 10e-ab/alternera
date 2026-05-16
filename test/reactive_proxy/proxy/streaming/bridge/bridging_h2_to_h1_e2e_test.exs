@@ -522,7 +522,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         {Enum.reverse([byte_size(payload) | acc]), ps}
 
       {:data, ^sid, false, payload} ->
-        collect_data_frames(sock, ps, sid, [byte_size(payload) | acc])
+        # Act like a real H2 client: replenish both connection and
+        # per-stream windows so the codec's send-side flow control
+        # keeps draining. Without these the codec correctly stalls
+        # after ~65 KiB (RFC 7540 default INITIAL_WINDOW_SIZE).
+        bytes = byte_size(payload)
+        :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, 0, <<0::1, bytes::31>>))
+        :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, sid, <<0::1, bytes::31>>))
+        collect_data_frames(sock, ps, sid, [bytes | acc])
 
       _other ->
         collect_data_frames(sock, ps, sid, acc)
@@ -595,6 +602,197 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       :gen_tcp.close(test_sock)
       assert_receive {:codec_done, _}, 5_000
+    end
+
+    test "peer-advertised SETTINGS_MAX_FRAME_SIZE > 16 KiB widens DATA frame split" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit_with(LargeBodyPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, codec_sock} = loopback_pair()
+      parent = self()
+
+      codec_pid =
+        spawn_link(fn ->
+          receive do
+            :start ->
+              result =
+                H2HolderCodec.handle_connection(codec_sock,
+                  tenant_id: "tenant-bridge-larger-frame",
+                  client_ip: "127.0.0.1",
+                  upstream_scheme: :http,
+                  idle_timeout_ms: 10_000
+                )
+
+              send(parent, {:codec_done, result})
+          end
+        end)
+
+      :ok = :gen_tcp.controlling_process(codec_sock, codec_pid)
+      send(codec_pid, :start)
+
+      # The codec will send DATA frames up to 32 KiB — bump our local
+      # parser's accept cap to match the value we're about to advertise.
+      ps = %{router: %H2FrameRouter{max_frame_size: 32_768}, pending: []}
+      {{:settings, false, _}, ps} = recv_one_frame(test_sock, ps)
+      {{:window_update, 0, _}, ps} = recv_one_frame(test_sock, ps)
+
+      # Advertise SETTINGS_MAX_FRAME_SIZE = 32 KiB in our SETTINGS.
+      # The codec should adopt this and split DATA at 32 KiB instead
+      # of the RFC 7540 floor of 16 KiB.
+      settings_payload = <<0x5::16, 32_768::32>>
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, settings_payload))
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x1, 0, <<>>))
+      {{:settings, true, []}, ps} = recv_one_frame(test_sock, ps)
+
+      client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      request_headers = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/big-asset"}
+      ]
+
+      {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
+
+      {{:headers, 1, _end?, true, _response_block}, ps} = recv_one_frame(test_sock, ps)
+
+      {frame_sizes, _ps} = collect_data_frames(test_sock, ps, 1, [])
+
+      assert Enum.sum(frame_sizes) == 100 * 1024,
+             "Total DATA bytes must equal upstream body size; got #{Enum.sum(frame_sizes)}"
+
+      # All frames must still respect the peer's advertised cap.
+      oversized = Enum.filter(frame_sizes, fn n -> n > 32_768 end)
+
+      assert oversized == [],
+             "Every DATA frame must be ≤ peer-advertised SETTINGS_MAX_FRAME_SIZE (32768). " <>
+               "Oversized frames: #{inspect(oversized)}"
+
+      # At least one frame should USE the wider cap (i.e. exceed the
+      # RFC floor of 16384), proving the codec actually adopted the
+      # peer's value instead of staying at the floor.
+      wide = Enum.filter(frame_sizes, fn n -> n > 16_384 end)
+
+      assert wide != [],
+             "Expected at least one DATA frame > 16 KiB after peer advertised " <>
+               "SETTINGS_MAX_FRAME_SIZE=32768; got sizes #{inspect(frame_sizes)}"
+
+      :gen_tcp.close(test_sock)
+      assert_receive {:codec_done, _}, 5_000
+    end
+  end
+
+  describe "H2 send-side flow control — codec gates DATA on peer windows" do
+    # Regression for unconditional DATA emission: bridge translator
+    # produces bytes from H1 which has no flow control, so without
+    # consume_send/3 gating the codec could overflow the peer's
+    # connection / stream send windows. Verifies that when the client
+    # withholds WINDOW_UPDATE, the codec stalls; when WINDOW_UPDATE
+    # arrives, queued bytes drain.
+    test "withholding WINDOW_UPDATE stalls stream at initial window; UPDATE resumes drain" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit_with(LargeBodyPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, _codec_pid, ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: "tenant-bridge-fc-stall",
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 30_000
+        )
+
+      client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      request_headers = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/big-asset"}
+      ]
+
+      {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
+
+      {{:headers, 1, _end?, true, _response_block}, ps} = recv_one_frame(test_sock, ps)
+
+      # Drain DATA frames without ever sending WINDOW_UPDATE. The
+      # codec's initial connection-send + stream-send windows are
+      # both 65,535 (RFC 7540 default); once they're exhausted the
+      # remaining body sits in the codec's pending_send queue.
+      {first_burst_sizes, ps} = drain_until_idle(test_sock, ps, 1, [], 500)
+
+      total_first = Enum.sum(first_burst_sizes)
+
+      assert total_first <= 65_535,
+             "Without WINDOW_UPDATE the codec must not exceed the default " <>
+               "INITIAL_WINDOW_SIZE (65535); got #{total_first} bytes"
+
+      assert total_first > 0, "Expected at least some bytes before the stall"
+
+      # Now replenish both connection + stream windows by the
+      # remaining body size and verify the queued bytes drain.
+      remaining = 100 * 1024 - total_first
+
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x8, 0, 0, <<0::1, remaining::31>>))
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x8, 0, 1, <<0::1, remaining::31>>))
+
+      {rest_sizes, _ps} = collect_data_frames(test_sock, ps, 1, [])
+
+      assert Enum.sum(rest_sizes) == remaining,
+             "After WINDOW_UPDATE the codec must drain the remaining queued bytes " <>
+               "(#{remaining}); got #{Enum.sum(rest_sizes)}"
+
+      :gen_tcp.close(test_sock)
+      assert_receive {:codec_done, _}, 5_000
+    end
+  end
+
+  defp drain_until_idle(sock, ps, sid, acc, idle_ms) do
+    case :gen_tcp.recv(sock, 0, idle_ms) do
+      {:ok, bytes} ->
+        case H2FrameRouter.feed(ps.router, bytes) do
+          {:ok, frames, router} ->
+            ps = %{ps | router: router}
+
+            acc =
+              Enum.reduce(frames, acc, fn
+                {:data, ^sid, _end?, payload}, acc -> [byte_size(payload) | acc]
+                _other, acc -> acc
+              end)
+
+            drain_until_idle(sock, ps, sid, acc, idle_ms)
+
+          err ->
+            raise "frame parse failed: #{inspect(err)}"
+        end
+
+      {:error, :timeout} ->
+        {Enum.reverse(acc), ps}
+
+      {:error, reason} ->
+        raise "drain_until_idle recv failed: #{inspect(reason)}"
     end
   end
 
