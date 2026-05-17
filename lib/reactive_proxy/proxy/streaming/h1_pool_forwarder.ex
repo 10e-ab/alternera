@@ -886,6 +886,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         emit_request_stop(state, parsed, started_us, nil, {:error, :pool_full})
         {:ok, :close, state}
 
+      {:error, {:retry_exhausted, _} = reason} ->
+        # Every attempt hit a transient transport error at send-request
+        # time (e.g. H1 forced against an H2-only upstream — socket
+        # closes immediately). Inner phases returned `:retry` without
+        # emitting a recording, expecting the next attempt to succeed.
+        # When retries run out, no row was ever written — fill that gap
+        # here so operators see the 502 in the monitor.
+        Logger.warning("[H1PoolForwarder] transaction failed: #{inspect(reason)}")
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 502)
+        send_error_safe(state.inbound_socket, state.inbound_transport, 502)
+        emit_request_stop(state, parsed, started_us, nil, {:error, reason})
+        {:error, reason}
+
       {:error, reason} ->
         # Keep at warning. If upstream goes from "1% transient closes"
         # to "30% closes", operators need to see that — the rate is the
