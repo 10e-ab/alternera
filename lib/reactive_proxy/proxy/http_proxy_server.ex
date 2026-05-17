@@ -3279,12 +3279,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Get ALPN protocols for the MITM TLS leaf cert.
   #
-  # Derived from `min(allowed_inbound, allowed_outbound)`: we only advertise a
-  # protocol on the inbound TLS if the outbound side is also capable of
-  # speaking it. Since the streaming substrate is end-to-end per HTTP version
-  # (no H2 ↔ H1 transcoding), advertising e.g. h2 inbound when the tenant has
-  # no h2/h2c outbound would have Mint negotiate h2 just for the holder to
-  # refuse the connection.
+  # Inbound ALPN is gated on what the proxy can plausibly serve end-to-end.
+  # Since the streaming substrate now includes the H2 holder's H2→H1 bridge
+  # (auto-engaged when `allowed_outbound_protocols` lacks h2/h2c), inbound
+  # `h2` is serviceable so long as the tenant has ANY HTTP outbound
+  # (h2/h2c via holder, or h1/https1 via bridge). The previous
+  # `min(allowed_inbound, allowed_outbound)` rule predated the bridge and
+  # stripped `h2` for h1-only-outbound tenants — that broke the
+  # `https2_https1` shape (T099).
   defp get_alpn_protocols(tenant_id) do
     inbound_set = ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id)
     outbound_set = ReactiveProxy.Settings.get_allowed_outbound_protocols_set(tenant_id)
@@ -3295,6 +3297,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     h1_capable_outbound? =
       MapSet.member?(outbound_set, :https1) or MapSet.member?(outbound_set, :http1)
 
+    any_http_outbound? = h2_capable_outbound? or h1_capable_outbound?
+
     alpn_protocols =
       []
       |> then(fn acc ->
@@ -3303,7 +3307,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           else: acc
       end)
       |> then(fn acc ->
-        if MapSet.member?(inbound_set, :h2) and h2_capable_outbound?,
+        if MapSet.member?(inbound_set, :h2) and any_http_outbound?,
           do: ["h2" | acc],
           else: acc
       end)
@@ -3315,7 +3319,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       end
 
     Logger.debug(
-      "[ALPN] Tenant #{tenant_id} MITM ALPN (min of allowed_inbound/allowed_outbound): #{inspect(alpn_protocols)}"
+      "[ALPN] Tenant #{tenant_id} MITM ALPN (inbound ∩ outbound-serviceable, holder bridge included): #{inspect(alpn_protocols)}"
     )
 
     alpn_protocols
