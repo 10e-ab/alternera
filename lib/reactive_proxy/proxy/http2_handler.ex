@@ -157,6 +157,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         "tenant=#{inspect(tenant_id)} initial_remaining_bytes=#{byte_size(remaining)}"
     end)
 
+    # Send server SETTINGS up-front so the peek loop can answer PINGs
+    # inline (RFC 7540 §3.5 forbids non-SETTINGS frames before the
+    # server's SETTINGS during the handshake — Mint enforces this on the
+    # client side). The holder codec is signalled via
+    # `initial_settings_sent: true` so it doesn't re-send.
+    _ = do_send(inbound_sock, transport,
+      ReactiveProxy.Proxy.Streaming.H2HolderCodec.initial_server_settings_iodata())
+
     # Phase 1: consume inbound bytes until the first HEADERS frame so we can
     # peek at :authority.
     case read_until_first_headers(inbound_sock, transport, remaining) do
@@ -357,7 +365,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       entry_point: entry_point,
       inbound_connection_id: Uniq.UUID.uuid7(),
       prefix_bytes: prefix_bytes,
-      streaming_decision: streaming_decision
+      streaming_decision: streaming_decision,
+      # SETTINGS was sent up-front in `attempt_byte_faithful` so the
+      # HEADERS-peek loop could answer inline PINGs (RFC 7540 §3.5).
+      initial_settings_sent: true
     ]
 
     opts =
@@ -391,6 +402,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp do_read_until_first_headers(sock, transport, cumulative, new_bytes, router, codec) do
     case ReactiveProxy.Proxy.Streaming.H2FrameRouter.feed(router, new_bytes) do
       {:ok, frames, router_after} ->
+        # RFC 7540 §6.7: receivers of a non-ACK PING MUST reply with PING+ACK.
+        # When a client (e.g. `Mint.HTTP2`) connects and pings without
+        # immediately opening a stream, the peek loop would otherwise block
+        # in `do_recv` until timeout, never answering the PING.
+        :ok = ack_pings_inline(sock, transport, frames)
+
         case find_authority(frames, codec) do
           {:ok, authority, scheme, path, host_header, _codec_after} ->
             {:ok, cumulative, authority, scheme, path, host_header}
@@ -419,6 +436,23 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         {:error, {:frame_parse, reason}}
     end
   end
+
+  defp ack_pings_inline(sock, transport, frames) do
+    Enum.each(frames, fn
+      {:ping, false, payload} ->
+        # PING frame: length=8, type=0x6, flags=0x1 (ACK), stream_id=0.
+        ack = <<8::24, 0x6::8, 0x1::8, 0::1, 0::31, payload::binary>>
+        _ = do_send(sock, transport, ack)
+
+      _ ->
+        :ok
+    end)
+
+    :ok
+  end
+
+  defp do_send(sock, :gen_tcp, data), do: :gen_tcp.send(sock, data)
+  defp do_send(sock, :ssl, data), do: :ssl.send(sock, data)
 
   defp find_authority(frames, codec) do
     Enum.reduce_while(frames, {:not_found, codec}, fn

@@ -104,7 +104,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     prefix_bytes = Keyword.get(opts, :prefix_bytes, <<>>)
 
     try do
-      state = send_initial_server_settings(state)
+      # Callers that needed to interact with the inbound socket BEFORE
+      # entering us (e.g. `Http2Handler.attempt_byte_faithful` ACK'ing
+      # PINGs during HEADERS-peek) must have sent SETTINGS first per
+      # RFC 7540 §3.5. They pass `initial_settings_sent: true` so we
+      # don't duplicate the SETTINGS frame on the wire.
+      state =
+        if Keyword.get(opts, :initial_settings_sent, false) do
+          state
+        else
+          send_initial_server_settings(state)
+        end
 
       # Replay any prefix bytes the caller already consumed (typically
       # the H2 preface + any frames the dispatcher peeked at to decide
@@ -214,18 +224,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @initial_window_size 4 * 1024 * 1024
   @initial_window_delta @initial_window_size - 65_535
 
-  defp send_initial_server_settings(state) do
-    # SETTINGS frame: one entry, INITIAL_WINDOW_SIZE = 4 MiB.
+  @doc """
+  Returns the iodata for the proxy's initial server SETTINGS + the
+  connection-level WINDOW_UPDATE that lifts the connection recv window
+  to match. Public so callers that need to send these bytes before
+  entering `handle_connection/2` (e.g. `Http2Handler.attempt_byte_faithful`
+  when it must answer PINGs during the HEADERS-peek) can use the same
+  values — they'd then pass `initial_settings_sent: true` to skip the
+  in-codec send.
+  """
+  @spec initial_server_settings_iodata() :: iodata()
+  def initial_server_settings_iodata do
     settings_payload = <<0x4::16, @initial_window_size::32>>
-    settings_frame = encode_frame(0x4, 0, 0, settings_payload)
-    # Connection-level WINDOW_UPDATE: lift connection recv window to
-    # 4 MiB (delta from RFC default). RFC 7540 §5.2.1 — connection
-    # window is independent from per-stream initial_window_size.
-    window_update_frame = encode_frame(0x8, 0, 0, <<0::1, @initial_window_delta::31>>)
+    settings_frame = [<<6::24, 0x4::8, 0::8, 0::1, 0::31>>, settings_payload]
+    window_update_frame = [<<4::24, 0x8::8, 0::8, 0::1, 0::31>>, <<0::1, @initial_window_delta::31>>]
+    [settings_frame, window_update_frame]
+  end
 
-    state
-    |> send_inbound(settings_frame)
-    |> send_inbound(window_update_frame)
+  defp send_initial_server_settings(state) do
+    send_inbound(state, initial_server_settings_iodata())
   end
 
   ## ── main loop ──────────────────────────────────────────────────────────
