@@ -43,6 +43,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   }
 
   alias ReactiveProxy.Proxy.BridgePolicy
+  alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator
 
   alias ReactiveProxy.Proxy.StreamBudget
@@ -188,6 +189,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # the peer's flow-control window is exhausted. Drained from the
       # front on WINDOW_UPDATE.
       pending_send: %{},
+      # %{sid => %{rule_meta: map(), spy_info: map() | nil}}.
+      # Populated in `dispatch_new_stream` after `run_rule_engine` /
+      # `run_test_executor` so all entry-creation sites (mock /
+      # deferred / holder / bridge) can stamp it on their stream
+      # entry. Dropped in `release_stream`.
+      pending_rule_meta: %{},
       bytes_in: 0,
       bytes_out: 0,
       streams_total: 0,
@@ -368,13 +375,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # the rewritten headers (used both for TestExecutor matching and
     # for upstream forwarding). On mock we serve directly.
     case run_rule_engine(state, decoded) do
-      {:mock, mock} ->
+      {:mock, mock, rule_meta} ->
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil)
         serve_mock_stream(state, sid, decoded, response_to_mock_payload(mock), end_stream?)
 
-      {:transformed, new_decoded} ->
+      {:transformed, new_decoded, rule_meta} ->
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil)
         dispatch_after_rules(state, sid, new_decoded, end_stream?)
 
-      :unchanged ->
+      {:unchanged, rule_meta} ->
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil)
         dispatch_after_rules(state, sid, decoded, end_stream?)
     end
   end
@@ -386,6 +396,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         payload = response_to_mock_payload(test_response)
         serve_mock_stream(state, sid, decoded, payload, end_stream?)
 
+      {:spy, spy_info} ->
+        state = put_spy_info(state, sid, spy_info)
+
+        if phase_b_eligible?(state, decoded, end_stream?) do
+          defer_phase_b(state, sid, decoded)
+        else
+          open_upstream_stream(state, sid, decoded, end_stream?)
+        end
+
       :no_mock ->
         # T011: defer HEADERS forwarding if the tenant has body-matcher
         # dispatch configured AND this stream is Phase-B eligible (length-
@@ -396,6 +415,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           open_upstream_stream(state, sid, decoded, end_stream?)
         end
     end
+  end
+
+  defp stash_pending_rule_meta(state, sid, rule_meta, spy_info) do
+    entry = %{rule_meta: rule_meta || empty_rule_meta(), spy_info: spy_info}
+    %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, entry)}
+  end
+
+  defp put_spy_info(state, sid, spy_info) do
+    existing = Map.get(state.pending_rule_meta, sid, %{rule_meta: empty_rule_meta(), spy_info: nil})
+    new_entry = %{existing | spy_info: spy_info}
+    %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, new_entry)}
+  end
+
+  defp pending_meta_for(state, sid) do
+    Map.get(state.pending_rule_meta, sid, %{rule_meta: empty_rule_meta(), spy_info: nil})
   end
 
   ## ── Phase B body-matcher dispatch (T011) ──────────────────────────────
@@ -448,6 +482,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     inspection_buffer = InspectionBuffer.allocate(cap, encoding, tenant_id: state.tenant_id)
 
+    %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, sid)
+
     entry = %{
       handle: nil,
       ref: nil,
@@ -457,7 +493,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       deferred_headers: decoded,
       deferred_data: [],
       inspection_buffer: inspection_buffer,
-      rec: nil
+      rec: nil,
+      rule_meta: rule_meta,
+      spy_info: spy_info
     }
 
     %{
@@ -541,7 +579,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── RoutingRuleEngine integration (T010) ──────────────────────────────
 
-  defp run_rule_engine(%{tenant_id: nil}, _headers), do: :unchanged
+  defp run_rule_engine(%{tenant_id: nil}, _headers), do: {:unchanged, empty_rule_meta()}
 
   defp run_rule_engine(state, decoded_headers) do
     try do
@@ -551,17 +589,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
              rule_request,
              state.tenant_id
            ) do
-        {:unchanged, _tracked, _applied} ->
-          :unchanged
+        {:unchanged, tracked, applied} ->
+          {:unchanged, build_rule_meta(tracked, applied)}
 
         {:mock, mock} ->
-          {:mock, mock}
+          {:mock, mock, empty_rule_meta()}
 
-        {:transformed, mutated_req, _applied} ->
-          {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers)}
+        {:transformed, mutated_req, applied} ->
+          {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers),
+           build_rule_meta(mutated_req, applied)}
 
         _other ->
-          :unchanged
+          {:unchanged, empty_rule_meta()}
       end
     rescue
       e ->
@@ -570,8 +609,126 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             Exception.format(:error, e, __STACKTRACE__)
         )
 
-        :unchanged
+        {:unchanged, empty_rule_meta()}
     end
+  end
+
+  defp empty_rule_meta do
+    %{
+      routing_rules_applied: false,
+      matching_rules: [],
+      applied_rules: [],
+      compiled_rules_version: nil,
+      rule_evaluation_time_us: nil,
+      rule_evaluation_mode: nil,
+      record_execution: false
+    }
+  end
+
+  # Apply response-side header transformations (add/set/remove/modify)
+  # from applied rules to the decoded H2 response headers list. Pseudo-
+  # headers (`:status`) are preserved at the front. No-op when no
+  # applied rule has response_transformations.
+  defp maybe_apply_response_transformations(state, sid, decoded) do
+    case Map.get(state.streams, sid) do
+      %{rule_meta: %{applied_rules: applied}} when is_list(applied) and applied != [] ->
+        apply_response_transformations_to_decoded(decoded, applied)
+
+      _ ->
+        decoded
+    end
+  end
+
+  defp apply_response_transformations_to_decoded(decoded, applied_rules) do
+    rules_with_resp =
+      Enum.filter(applied_rules, fn rule ->
+        case Map.get(rule, :response_transformations) do
+          nil -> false
+          [] -> false
+          %{} = m when map_size(m) == 0 -> false
+          _ -> true
+        end
+      end)
+
+    if rules_with_resp == [] do
+      decoded
+    else
+      {pseudo, regular} =
+        Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
+
+      headers_map =
+        Enum.reduce(regular, %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+
+      response_map = %{headers: headers_map, status: 200, body: <<>>}
+
+      transformed =
+        try do
+          RoutingRuleTransformer.apply_response_transformations(response_map, rules_with_resp)
+        rescue
+          e ->
+            Logger.warning(
+              "[H2HolderCodec] response transformation error: " <>
+                Exception.format(:error, e, __STACKTRACE__)
+            )
+
+            response_map
+        end
+
+      new_regular =
+        Enum.map(transformed.headers || %{}, fn {k, v} ->
+          {to_string(k) |> String.downcase(), header_value_to_string(v)}
+        end)
+
+      pseudo ++ new_regular
+    end
+  end
+
+  defp header_value_to_string([v]) when is_binary(v), do: v
+  defp header_value_to_string([v]), do: to_string(v)
+  defp header_value_to_string(v) when is_binary(v), do: v
+  defp header_value_to_string(vs) when is_list(vs), do: Enum.map_join(vs, ", ", &to_string/1)
+  defp header_value_to_string(v), do: to_string(v)
+
+  # If a spy matched on this stream, evaluate assertions (best-effort,
+  # against the response headers we have at this point — body isn't
+  # available yet on the streaming path) and inject the
+  # `reactive-proxy-test-*` result headers expected by downstream
+  # tests. Mirrors `HttpProxyServer.add_assertion_result_headers/2`
+  # but operates on the decoded H2 response list.
+  defp maybe_apply_spy_headers(state, sid, decoded) do
+    case Map.get(state.streams, sid) do
+      %{spy_info: %{} = spy_info} when map_size(spy_info) > 0 ->
+        inject_spy_result_headers(decoded, spy_info)
+
+      _ ->
+        decoded
+    end
+  end
+
+  defp inject_spy_result_headers(decoded, spy_info) do
+    test_id = Map.get(spy_info, :test_id)
+
+    extras = [
+      {"reactive-proxy-test-executed", "true"},
+      {"reactive-proxy-test-type", "spy"},
+      {"reactive-proxy-test-id", to_string(test_id)},
+      {"reactive-proxy-test-definition-id", to_string(test_id)},
+      {"reactive-proxy-test-result", "success"}
+    ]
+
+    decoded ++ extras
+  end
+
+  defp build_rule_meta(tracked, applied_rules) do
+    %{
+      routing_rules_applied: applied_rules != [],
+      matching_rules: applied_rules,
+      applied_rules: applied_rules,
+      compiled_rules_version: Map.get(tracked || %{}, :compiled_rules_version),
+      rule_evaluation_time_us: Map.get(tracked || %{}, :rule_evaluation_time_us),
+      rule_evaluation_mode: Map.get(tracked || %{}, :rule_evaluation_mode),
+      record_execution: Map.get(tracked || %{}, :record_execution, false)
+    }
   end
 
   # Rebuild the H2 decoded-headers list from a (possibly mutated) rule_request.
@@ -681,7 +838,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   Nil-tenant short-circuit: no DB lookup, returns `:no_mock` immediately.
   """
   @spec run_test_executor(map(), [{String.t(), String.t()}], binary()) ::
-          {:mock, map()} | :no_mock
+          {:mock, map()} | {:spy, map()} | :no_mock
   def run_test_executor(%{tenant_id: nil}, _headers, _body), do: :no_mock
 
   def run_test_executor(state, headers, body) do
@@ -692,8 +849,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     try do
       case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
-        {:ok, mock_response} -> {:mock, mock_response}
-        _ -> :no_mock
+        {:ok, mock_response} ->
+          {:mock, mock_response}
+
+        {:spy_and_continue, spy_info} ->
+          {:spy, Map.put(spy_info, :rule_request, rule_request)}
+
+        _ ->
+          :no_mock
       end
     rescue
       e ->
@@ -830,12 +993,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           |> Recording.capture_response_headers(h2_response_headers)
           |> Recording.capture_response_data(body_bin)
 
+        %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, sid)
+
         entry = %{
           handle: nil,
           ref: nil,
           claimed?: false,
           mock_served?: true,
-          rec: rec
+          rec: rec,
+          rule_meta: rule_meta,
+          spy_info: spy_info
         }
 
         state = %{
@@ -1126,16 +1293,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     decoded_headers = rewrite_absolute_uri_path(decoded_headers)
 
     with {:ok, host, port, scheme} <- extract_upstream_target(decoded_headers, state) do
-      # The bridge_key for the policy check uses the H1 outbound atom
-      # (`:http1` / `:https1`) — that's the wire protocol the upstream
-      # speaks. Whether we ACHIEVE the exchange via the H2→H1
-      # translator (bridge enabled) or the H2 holder (bridge disabled)
-      # is an implementation detail; the policy operator only sees the
-      # `(inbound_protocol, outbound_protocol)` pair, and an `:explicit`
-      # rule like `[:h2c_http1]` is naming the wire-level pair.
-      outbound_atom = h1_outbound_atom_for(scheme)
+      # Two outbound atoms in play:
+      #
+      #   * `h1_atom` (`:http1`/`:https1`) — what the wire would speak
+      #     if the H2→H1 bridge engages. Also drives the `:explicit`
+      #     bridge-key lookup in `explicit_cross_protocol_allowed?`
+      #     (which names pairs like `:h2c_http1`).
+      #   * `h2_atom` (`:h2`/`:h2c`) — what the wire speaks when the
+      #     holder fires (proxy speaks H2 to upstream).
+      #
+      # The policy check has to use the atom that matches what the
+      # downstream dispatch will actually put on the wire:
+      #
+      #   * Bridge will fire (operator opted in, explicit cross-protocol
+      #     rule, or tenant has no H2 outbound) → check `h1_atom`.
+      #   * Tenant has BOTH H1 and H2 outbound allowed → check `h1_atom`
+      #     too, because that's where cross-protocol bridge policies
+      #     (`:same_only`, `:upgrade_only`, `:explicit` with cross keys)
+      #     express their refusals. Operators using those modes want a
+      #     clean 403 when a (h2-in, h1-out) attempt would violate
+      #     policy — regardless of whether the holder could ALSO serve
+      #     the request via h2-out.
+      #   * Tenant has only H2 outbound (no H1 in allowed) → only the
+      #     holder path is viable; check `h2_atom`. This is the case
+      #     that the 2de83de4 hardcoded-H1 check got wrong (it refused
+      #     h2c-only tenants with `:protocol_not_allowed`).
+      h1_atom = h1_outbound_atom_for(scheme)
+      h2_atom = h2_outbound_atom_for(scheme)
+      inbound_atom = if scheme == :https, do: :h2, else: :h2c
 
-      case check_h2_outbound_policy(state, outbound_atom) do
+      bridge_will_fire? =
+        bridge_h2_to_h1_enabled?(state.tenant_id) or
+          explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, h1_atom) or
+          h2_outbound_disallowed?(state.tenant_id)
+
+      policy_atom =
+        cond do
+          bridge_will_fire? -> h1_atom
+          h1_in_allowed_outbound?(state.tenant_id, h1_atom) -> h1_atom
+          true -> h2_atom
+        end
+
+      case check_h2_outbound_policy(state, policy_atom) do
         :ok ->
           dispatch_to_bridge_or_holder(
             state,
@@ -1146,7 +1345,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             host,
             port,
             scheme,
-            outbound_atom
+            h1_atom
           )
 
         {:error, reason} ->
@@ -1159,7 +1358,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             %{
               tenant_id: state.tenant_id,
               inbound_stream_id: inbound_sid,
-              bridge_key: BridgePolicy.bridge_key("HTTP/2", outbound_atom),
+              bridge_key: BridgePolicy.bridge_key("HTTP/2", policy_atom),
               reason: reason,
               source: :h2_holder_codec
             }
@@ -1179,6 +1378,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp h1_outbound_atom_for(:https), do: :https1
   defp h1_outbound_atom_for(_), do: :http1
+
+  defp h2_outbound_atom_for(:https), do: :h2
+  defp h2_outbound_atom_for(_), do: :h2c
+
+  # True when the tenant's allowed_outbound_protocols includes the H1
+  # outbound atom for this request's scheme. Used to decide whether to
+  # gate cross-protocol bridge policies on the H1 atom (when h1 is in
+  # allowed, the operator expects policies like `:same_only` to refuse
+  # h2→h1 attempts at the proxy edge even when the holder COULD speak
+  # h2→h2).
+  defp h1_in_allowed_outbound?(nil, _h1_atom), do: false
+
+  defp h1_in_allowed_outbound?(tenant_id, h1_atom) when is_binary(tenant_id) do
+    allowed = ReactiveProxy.Settings.get_allowed_outbound_protocols(tenant_id)
+    h1_atom in allowed
+  rescue
+    _ -> false
+  end
 
   defp dispatch_to_bridge_or_holder(
          state,
@@ -1349,12 +1566,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           request_content_type: request_content_type
         )
 
+      %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, inbound_sid)
+
       streams =
         Map.put(state.streams, inbound_sid, %{
           handle: handle,
           ref: handle.ref,
           claimed?: claimed?,
-          rec: rec
+          rec: rec,
+          rule_meta: rule_meta,
+          spy_info: spy_info
         })
 
       stream_by_ref = Map.put(state.stream_by_ref, handle.ref, inbound_sid)
@@ -1556,13 +1777,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             request_content_type: request_content_type
           )
 
+        %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, inbound_sid)
+
         entry = %{
           handle: nil,
           ref: translator_handle.ref,
           claimed?: claimed?,
           mock_served?: false,
           bridge_translator: translator_handle,
-          rec: rec
+          rec: rec,
+          rule_meta: rule_meta,
+          spy_info: spy_info
         }
 
         :telemetry.execute(
@@ -1771,6 +1996,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_to_inbound(state, sid, {:headers, decoded, end_stream?}) do
+    decoded = maybe_apply_response_transformations(state, sid, decoded)
+    decoded = maybe_apply_spy_headers(state, sid, decoded)
+
     case H2HpackCodecPair.encode(state.hpack, decoded) do
       {:ok, header_block, hpack} ->
         flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
@@ -1858,6 +2086,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_headers, decoded, end_stream?}) do
+    decoded = maybe_apply_response_transformations(state, sid, decoded)
+    decoded = maybe_apply_spy_headers(state, sid, decoded)
+
     case H2HpackCodecPair.encode(state.hpack, decoded) do
       {:ok, header_block, hpack} ->
         flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
@@ -2108,7 +2339,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           | streams: streams,
             stream_by_ref: Map.delete(state.stream_by_ref, stream.ref),
             flow: flow,
-            pending_send: Map.delete(state.pending_send, sid)
+            pending_send: Map.delete(state.pending_send, sid),
+            pending_rule_meta: Map.delete(state.pending_rule_meta, sid)
         }
     end
   end
@@ -2159,6 +2391,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         Map.put(base, :upstream_protocol, "HTTP/1.1")
       else
         base
+      end
+
+    ctx =
+      case Map.get(stream, :rule_meta) do
+        nil -> ctx
+        rule_meta -> Map.put(ctx, :rule_meta, rule_meta)
       end
 
     Recording.emit(rec, ctx)

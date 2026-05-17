@@ -297,6 +297,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
     client_ip = Map.get(ctx, :client_ip) || "127.0.0.1"
 
+    rule_meta = Map.get(ctx, :rule_meta) || %{}
+
     prepared_request =
       %{
         record_id: acc.record_id || Uniq.UUID.uuid7(),
@@ -319,7 +321,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         auth_ip: client_ip,
         client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
         forwarding_mode: acc.forwarding_mode_override || Map.get(ctx, :forwarding_mode_default),
-        record_execution: false,
+        # Rule-engine bookkeeping threaded from the H2 holder via
+        # `ctx.rule_meta`. Without this, streaming-path exchanges
+        # record `rules_applied=false` and nil mode even when the
+        # engine ran. Mirrors `ByteFaithfulForward.stash_rule_meta/3`.
+        routing_rules_applied: Map.get(rule_meta, :routing_rules_applied, false),
+        matching_rules: Map.get(rule_meta, :matching_rules, []),
+        compiled_rules_version: Map.get(rule_meta, :compiled_rules_version),
+        rule_evaluation_time_us: Map.get(rule_meta, :rule_evaluation_time_us),
+        rule_evaluation_mode: Map.get(rule_meta, :rule_evaluation_mode),
+        record_execution: Map.get(rule_meta, :record_execution, false),
         original_body_size: request_original_size,
         inbound_connection_id: Map.get(ctx, :inbound_connection_id),
         request_trailing_headers: []
