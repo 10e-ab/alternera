@@ -610,6 +610,98 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
 
       cleanup_spy(spy)
     end
+
+    test "spy with passing response_body assertion sets result=success", ctx do
+      spy = create_spy(ctx.tenant.id, %{
+        name: "body-pass-spy-#{ctx.protocol}",
+        conditions: %{
+          "1" => %{"type" => "path", "operator" => "equals", "value" => "/spy-body-pass"}
+        },
+        assertions: %{
+          "enabled" => true,
+          "combinator" => "and",
+          "not" => false,
+          "groups" => [],
+          "assertions" => [
+            %{
+              "id" => "a-body-pass",
+              "type" => "response_body",
+              "operator" => "equals",
+              "value" => "exact-body",
+              "enabled" => true
+            }
+          ]
+        }
+      })
+
+      TestServer.add("/spy-body-pass",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "exact-body") end
+      )
+
+      {:ok, response, _} = make_request(ctx, :get, "/spy-body-pass")
+
+      assert response.status == 200
+      assert response.body == "exact-body",
+             "#{ctx.protocol_name}: upstream body should pass through after spy buffering"
+
+      assert find_header(response.headers, "reactive-proxy-test-executed") == "true",
+             "#{ctx.protocol_name}: spy should mark request as executed"
+
+      assert find_header(response.headers, "reactive-proxy-test-result") == "success",
+             "#{ctx.protocol_name}: passing body assertion should produce result=success"
+
+      assert find_header(response.headers, "reactive-proxy-test-failure-reason") == nil,
+             "#{ctx.protocol_name}: success path should not emit failure-reason"
+
+      cleanup_spy(spy)
+    end
+
+    test "spy with failing response_body assertion sets result=failure with reason", ctx do
+      spy = create_spy(ctx.tenant.id, %{
+        name: "body-fail-spy-#{ctx.protocol}",
+        conditions: %{
+          "1" => %{"type" => "path", "operator" => "equals", "value" => "/spy-body-fail"}
+        },
+        assertions: %{
+          "enabled" => true,
+          "combinator" => "and",
+          "not" => false,
+          "groups" => [],
+          "assertions" => [
+            %{
+              "id" => "a-body-fail",
+              "type" => "response_body",
+              "operator" => "equals",
+              "value" => "this will not match",
+              "enabled" => true
+            }
+          ]
+        }
+      })
+
+      TestServer.add("/spy-body-fail",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "actual upstream response") end
+      )
+
+      {:ok, response, _} = make_request(ctx, :get, "/spy-body-fail")
+
+      assert response.status == 200
+      assert response.body == "actual upstream response",
+             "#{ctx.protocol_name}: upstream body still passes through under failing spy"
+
+      assert find_header(response.headers, "reactive-proxy-test-executed") == "true",
+             "#{ctx.protocol_name}: spy should mark request as executed"
+
+      assert find_header(response.headers, "reactive-proxy-test-result") == "failure",
+             "#{ctx.protocol_name}: failing body assertion should produce result=failure"
+
+      assert find_header(response.headers, "reactive-proxy-test-failure-reason") != nil,
+             "#{ctx.protocol_name}: failing path must populate failure-reason"
+
+      cleanup_spy(spy)
+    end
   end
 
   # ==========================================================================

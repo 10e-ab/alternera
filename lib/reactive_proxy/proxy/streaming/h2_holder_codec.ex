@@ -690,20 +690,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp header_value_to_string(v), do: to_string(v)
 
   # If a spy matched on this stream, evaluate assertions against the
-  # response headers we have at this point and inject the
-  # `reactive-proxy-test-*` result headers expected by downstream
-  # tests. Mirrors `HttpProxyServer.add_assertion_result_headers/2`
-  # but operates on the decoded H2 response list.
+  # response headers and body we have. Mirrors
+  # `HttpProxyServer.add_assertion_result_headers/2` but operates on
+  # the decoded H2 response list.
   #
-  # Response-body assertions evaluate against `<<>>` here because the
-  # body isn't available at HEADERS-arrival time on the streaming
-  # path. T097 (selective body buffering for spies whose assertions
-  # touch the body) lifts that limitation.
-  defp maybe_apply_spy_headers(state, sid, decoded) do
+  # `body_bin` is the response body bytes available at evaluation
+  # time. For the non-buffered fast path this is `<<>>` (body isn't
+  # known at HEADERS-arrival time on the streaming path);
+  # body-assertion spies buffer via `handle_response_data/4` and pass
+  # the accumulated body here at end_stream.
+  defp maybe_apply_spy_headers(state, sid, decoded, body_bin \\ <<>>) do
     case Map.get(state.streams, sid) do
       %{spy_info: %{} = spy_info} = entry when map_size(spy_info) > 0 ->
         response_time_us = elapsed_us(entry)
-        inject_spy_result_headers(decoded, spy_info, response_time_us)
+        inject_spy_result_headers(decoded, spy_info, response_time_us, body_bin)
 
       _ ->
         decoded
@@ -716,10 +716,239 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp elapsed_us(_), do: 0
 
-  defp inject_spy_result_headers(decoded, spy_info, response_time_us) do
+  # Upper bound on bytes accumulated for a spy's body assertion. The
+  # cap mirrors the recorder's inline-vs-spill boundary so memory
+  # pressure during buffering matches what the recorder would store
+  # inline anyway. Past the cap we downgrade to partial eval and
+  # flush whatever was buffered.
+  defp spy_buffer_cap, do: BodyStorage.inline_threshold()
+
+  # Does the spy on this stream have any assertion that touches the
+  # response body? If yes, we must hold the response HEADERS frame
+  # and accumulate DATA until end_stream so `Evaluator.evaluate/4`
+  # sees the real body.
+  defp spy_needs_body_buffering?(state, sid) do
+    case Map.get(state.streams, sid) do
+      %{spy_info: %{assertions: assertions}} -> assertions_touch_body?(assertions)
+      _ -> false
+    end
+  end
+
+  defp assertions_touch_body?(%{} = node) do
+    inner = Map.get(node, "assertions") || Map.get(node, :assertions) || []
+    groups = Map.get(node, "groups") || Map.get(node, :groups) || []
+    Enum.any?(inner, &body_assertion?/1) or Enum.any?(groups, &assertions_touch_body?/1)
+  end
+
+  defp assertions_touch_body?(list) when is_list(list) do
+    Enum.any?(list, &body_assertion?/1)
+  end
+
+  defp assertions_touch_body?(_), do: false
+
+  defp body_assertion?(%{} = a) do
+    case Map.get(a, "type") || Map.get(a, :type) do
+      "response_body" -> true
+      "response_binary_body" -> true
+      :response_body -> true
+      :response_binary_body -> true
+      _ -> false
+    end
+  end
+
+  defp body_assertion?(_), do: false
+
+  ## ── unified response dispatch (holder + bridge) ───────────────────────
+  #
+  # Both the H2 holder upstream events and the bridge translator's
+  # response events land here. Spies with body-touching assertions
+  # buffer the response HEADERS + DATA until end_stream so the real
+  # body bytes flow into `Evaluator.evaluate/4`. All other streams
+  # take the original passthrough flow (HEADERS → DATA → END_STREAM
+  # forwarded as they arrive).
+
+  defp handle_response_headers(state, sid, decoded, end_stream?) do
+    cond do
+      end_stream? ->
+        # No body coming — partial eval is exact. Fast path.
+        do_emit_response_headers(state, sid, decoded, true)
+
+      spy_needs_body_buffering?(state, sid) ->
+        begin_spy_buffering(state, sid, decoded)
+
+      true ->
+        do_emit_response_headers(state, sid, decoded, false)
+    end
+  end
+
+  defp do_emit_response_headers(state, sid, decoded, end_stream?) do
+    decoded_with_spy = maybe_apply_spy_headers(state, sid, decoded, <<>>)
+
+    case H2HpackCodecPair.encode(state.hpack, decoded_with_spy) do
+      {:ok, header_block, hpack} ->
+        flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
+        frame = encode_frame(0x1, flags, sid, header_block)
+        state = %{state | hpack: hpack}
+        state = send_inbound(state, frame)
+        state = capture_response_headers_in_rec(state, sid, decoded)
+        if end_stream?, do: release_stream(state, sid), else: state
+
+      {:error, reason} ->
+        Logger.warning("[H2HolderCodec] inbound HPACK encode failed: #{inspect(reason)}")
+        state = send_inbound_rst(state, sid, @h2_internal_error)
+        release_stream(state, sid)
+    end
+  end
+
+  defp begin_spy_buffering(state, sid, decoded) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} ->
+        new_entry =
+          entry
+          |> Map.put(:spy_buffering?, true)
+          |> Map.put(:buffered_headers, decoded)
+          |> Map.put(:buffered_data, [])
+          |> Map.put(:buffered_size, 0)
+          |> Map.put(:buffered_overflowed?, false)
+
+        # The recorder's accumulator still wants to see response
+        # headers as soon as upstream sends them, independent of when
+        # we flush them to the inbound socket.
+        state = %{state | streams: Map.put(state.streams, sid, new_entry)}
+        capture_response_headers_in_rec(state, sid, decoded)
+
+      :error ->
+        state
+    end
+  end
+
+  defp handle_response_data(state, sid, bytes, end_stream?) do
+    case Map.get(state.streams, sid) do
+      %{spy_buffering?: true} = entry ->
+        accumulate_spy_buffer(state, sid, entry, bytes, end_stream?)
+
+      _ ->
+        state = send_data_with_flow_control(state, sid, bytes, end_stream?)
+        state = capture_response_data_in_rec(state, sid, bytes)
+
+        if end_stream? and stream_fully_drained?(state, sid),
+          do: release_stream(state, sid),
+          else: state
+    end
+  end
+
+  defp accumulate_spy_buffer(state, sid, entry, bytes, end_stream?) do
+    new_size = entry.buffered_size + byte_size(bytes)
+    new_data = [bytes | entry.buffered_data]
+
+    cond do
+      end_stream? ->
+        flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = false, true)
+
+      new_size > spy_buffer_cap() ->
+        emit_spy_body_truncated(state, sid, new_size)
+        flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = true, false)
+
+      true ->
+        updated =
+          entry
+          |> Map.put(:buffered_data, new_data)
+          |> Map.put(:buffered_size, new_size)
+
+        %{state | streams: Map.put(state.streams, sid, updated)}
+    end
+  end
+
+  # Flush the buffered HEADERS + DATA to the inbound socket.
+  #
+  # When `overflowed?` is true we crossed the spy buffer cap mid-
+  # stream: evaluate with `<<>>` (partial eval — matches the
+  # pre-T097 fast path) so we don't pay the cost of inspecting a
+  # body we couldn't have buffered anyway, then drain what we have
+  # and transition the stream out of buffering mode so the rest of
+  # the upstream DATA flows through normally.
+  #
+  # When `overflowed?` is false the buffer holds the complete
+  # response body: evaluate with the real bytes and send HEADERS +
+  # DATA + END_STREAM as one shot.
+  defp flush_spy_buffer(state, sid, entry, buffered_data_rev, buffered_size, overflowed?, end_stream?) do
+    body_bin =
+      if overflowed?,
+        do: <<>>,
+        else: IO.iodata_to_binary(Enum.reverse(buffered_data_rev))
+
+    decoded = maybe_apply_spy_headers(state, sid, entry.buffered_headers, body_bin)
+
+    case H2HpackCodecPair.encode(state.hpack, decoded) do
+      {:ok, header_block, hpack} ->
+        state = %{state | hpack: hpack}
+        # Always send HEADERS without end_stream; end_stream travels
+        # on the final DATA frame (or on the empty DATA frame when
+        # the buffer happened to be empty and end_stream is true).
+        state = send_inbound(state, encode_frame(0x1, end_headers_flag(), sid, header_block))
+
+        # Mark the stream as no longer buffering BEFORE sending DATA
+        # so downstream DATA arriving while we flush isn't redirected
+        # back into the buffer.
+        cleared_entry =
+          entry
+          |> Map.put(:spy_buffering?, false)
+          |> Map.delete(:buffered_headers)
+          |> Map.put(:buffered_data, [])
+          |> Map.put(:buffered_size, 0)
+          |> Map.put(:buffered_overflowed?, overflowed?)
+
+        state = %{state | streams: Map.put(state.streams, sid, cleared_entry)}
+
+        # Send the buffered body + capture into the recorder. When
+        # the buffer overflowed and the stream is still open, we
+        # send what we have without end_stream and let subsequent
+        # DATA flow through the normal path.
+        buffered_iodata = Enum.reverse(buffered_data_rev)
+
+        state =
+          if buffered_size > 0 do
+            buffered_bin = IO.iodata_to_binary(buffered_iodata)
+            state = send_data_with_flow_control(state, sid, buffered_bin, end_stream?)
+            capture_response_data_in_rec(state, sid, buffered_bin)
+          else
+            # Empty body — if end_stream, send an empty DATA frame
+            # carrying END_STREAM. The flow-control helper handles
+            # zero-length payloads fine.
+            if end_stream?, do: send_data_with_flow_control(state, sid, <<>>, true), else: state
+          end
+
+        if end_stream? and stream_fully_drained?(state, sid),
+          do: release_stream(state, sid),
+          else: state
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H2HolderCodec] inbound HPACK encode failed during spy flush: #{inspect(reason)}"
+        )
+
+        state = send_inbound_rst(state, sid, @h2_internal_error)
+        release_stream(state, sid)
+    end
+  end
+
+  defp emit_spy_body_truncated(state, sid, buffered_size) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :spy, :body_truncated],
+      %{system_time: System.system_time(), buffered_bytes: buffered_size},
+      %{
+        tenant_id: state.tenant_id,
+        inbound_stream_id: sid,
+        cap_bytes: spy_buffer_cap()
+      }
+    )
+  end
+
+  defp inject_spy_result_headers(decoded, spy_info, response_time_us, body_bin \\ <<>>) do
     test_id = Map.get(spy_info, :test_id)
 
-    {status, assertion_results} = evaluate_spy_assertions(spy_info, decoded, response_time_us)
+    {status, assertion_results} =
+      evaluate_spy_assertions(spy_info, decoded, response_time_us, body_bin)
 
     status_str = if status == :success, do: "success", else: "failure"
 
@@ -740,10 +969,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     decoded ++ extras
   end
 
-  defp evaluate_spy_assertions(spy_info, decoded, response_time_us) do
+  defp evaluate_spy_assertions(spy_info, decoded, response_time_us, body_bin) do
     request = Map.get(spy_info, :rule_request) || %{}
     assertions = Map.get(spy_info, :assertions)
-    response = build_response_for_assertions(decoded, response_time_us)
+    response = build_response_for_assertions(decoded, response_time_us, body_bin)
 
     ReactiveProxy.Testing.Assertions.Evaluator.evaluate(
       assertions,
@@ -761,7 +990,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:success, %{assertions: []}}
   end
 
-  defp build_response_for_assertions(decoded, response_time_us) do
+  defp build_response_for_assertions(decoded, response_time_us, body_bin) do
     {pseudo, regular} = Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
 
     status =
@@ -778,13 +1007,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     headers = Enum.reduce(regular, %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
 
+    {text_body, binary_body} =
+      cond do
+        byte_size(body_bin) == 0 -> {"", nil}
+        String.valid?(body_bin) -> {body_bin, nil}
+        true -> {nil, body_bin}
+      end
+
     %{
       status: status,
       status_code: status,
       headers: headers,
-      body: "",
-      response_text_body: "",
-      response_binary_body: nil,
+      body: body_bin,
+      response_text_body: text_body,
+      response_binary_body: binary_body,
       response_time_us: response_time_us
     }
   end
@@ -2078,31 +2314,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp dispatch_to_inbound(state, sid, {:headers, decoded, end_stream?}) do
     decoded = maybe_apply_response_transformations(state, sid, decoded)
-    decoded = maybe_apply_spy_headers(state, sid, decoded)
-
-    case H2HpackCodecPair.encode(state.hpack, decoded) do
-      {:ok, header_block, hpack} ->
-        flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
-        frame = encode_frame(0x1, flags, sid, header_block)
-        state = %{state | hpack: hpack}
-        state = send_inbound(state, frame)
-        state = capture_response_headers_in_rec(state, sid, decoded)
-        if end_stream?, do: release_stream(state, sid), else: state
-
-      {:error, reason} ->
-        Logger.warning("[H2HolderCodec] inbound HPACK encode failed: #{inspect(reason)}")
-        state = send_inbound_rst(state, sid, @h2_internal_error)
-        release_stream(state, sid)
-    end
+    handle_response_headers(state, sid, decoded, end_stream?)
   end
 
   defp dispatch_to_inbound(state, sid, {:data, bytes, end_stream?}) do
-    state = send_data_with_flow_control(state, sid, bytes, end_stream?)
-    state = capture_response_data_in_rec(state, sid, bytes)
-
-    if end_stream? and stream_fully_drained?(state, sid),
-      do: release_stream(state, sid),
-      else: state
+    handle_response_data(state, sid, bytes, end_stream?)
   end
 
   defp dispatch_to_inbound(state, sid, {:trailers, decoded}) do
@@ -2168,32 +2384,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_headers, decoded, end_stream?}) do
     decoded = maybe_apply_response_transformations(state, sid, decoded)
-    decoded = maybe_apply_spy_headers(state, sid, decoded)
-
-    case H2HpackCodecPair.encode(state.hpack, decoded) do
-      {:ok, header_block, hpack} ->
-        flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
-        frame = encode_frame(0x1, flags, sid, header_block)
-        state = %{state | hpack: hpack}
-        state = send_inbound(state, frame)
-        state = capture_response_headers_in_rec(state, sid, decoded)
-        if end_stream?, do: release_stream(state, sid), else: state
-
-      {:error, reason} ->
-        Logger.warning("[H2HolderCodec] bridge response HPACK encode failed: #{inspect(reason)}")
-
-        state = send_inbound_rst(state, sid, @h2_internal_error)
-        release_stream(state, sid)
-    end
+    handle_response_headers(state, sid, decoded, end_stream?)
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_data, bytes, end_stream?}) do
-    state = send_data_with_flow_control(state, sid, bytes, end_stream?)
-    state = capture_response_data_in_rec(state, sid, bytes)
-
-    if end_stream? and stream_fully_drained?(state, sid),
-      do: release_stream(state, sid),
-      else: state
+    handle_response_data(state, sid, bytes, end_stream?)
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_trailers, decoded}) do
