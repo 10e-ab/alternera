@@ -99,6 +99,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
                   h1_request_headers: h1_request_headers,
                   response_framing: :unset,
                   response_status: nil,
+                  # Captured upstream response info, signaled back to the
+                  # owner via `:exchange_done` so the forwarder can emit
+                  # an `http_exchanges` row with the correct
+                  # `protocol_version = HTTP/2` plus response headers and
+                  # body size. Without this the bridge produces a working
+                  # response on the wire but leaves no recorder row.
+                  response_h2_headers: [],
+                  response_h2_trailers: [],
+                  response_body_size: 0,
                   response_done?: false,
                   request_done?: end_stream_on_headers?
                 }
@@ -179,6 +188,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         finalize(state, {:aborted, reason})
     after
       60_000 ->
+        Logger.warning(
+          "[H1ToH2Translator] idle_timeout response_done?=#{state.response_done?} " <>
+            "request_done?=#{state.request_done?}"
+        )
+
         finalize(state, :idle_timeout)
     end
   end
@@ -208,6 +222,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {status, h1_headers} = HeaderTranslator.response_h2_to_h1(decoded_h2_headers)
     framing = decide_response_framing(status, h1_headers, end_stream?)
     response_line = "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n"
+    state = %{state | response_h2_headers: decoded_h2_headers}
 
     h1_headers_out =
       case framing do
@@ -252,6 +267,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         :ok
     end
 
+    state = %{state | response_body_size: state.response_body_size + byte_size(bytes)}
+
     if end_stream? do
       maybe_send_chunked_terminator(state, nil)
       %{state | response_done?: true}
@@ -274,7 +291,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         )
     end
 
-    %{state | response_done?: true}
+    %{state | response_done?: true, response_h2_trailers: decoded_trailers}
   end
 
   defp handle_outbound_event(state, {:rst_stream, _code}) do
@@ -321,9 +338,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp finalize(state, reason) do
+    summary = %{
+      status: state.response_status,
+      response_h2_headers: state.response_h2_headers,
+      response_h2_trailers: state.response_h2_trailers,
+      response_body_size: state.response_body_size,
+      reason: reason
+    }
+
     send(
       state.owner_pid,
-      {:h1_to_h2_translator, state.ref, {:exchange_done, state.response_status, reason}}
+      {:h1_to_h2_translator, state.ref, {:exchange_done, summary}}
     )
 
     :ok

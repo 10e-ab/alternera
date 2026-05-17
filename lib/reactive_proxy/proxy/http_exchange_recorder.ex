@@ -833,8 +833,17 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp store_regular_response_body(body, storage_context) when is_binary(body) do
-    # CRITICAL: Capture original (wire) size BEFORE decompression
-    original_body_size = byte_size(body)
+    # Prefer the wire size stashed by the streaming path on
+    # `response.private.original_body_size`. The streaming substrate may
+    # hand back a truncated inline body (the first 64 KB of a 1 MB
+    # response) for redaction reprocessing — falling back to
+    # `byte_size(body)` here would under-report `response_body_size` as
+    # 65 536 instead of the true 1 048 576.
+    original_body_size =
+      case Map.get(storage_context, :response_original_body_size) do
+        size when is_integer(size) and size > 0 -> size
+        _ -> byte_size(body)
+      end
 
     decompression_enabled = get_decompression_enabled(storage_context.tenant)
 

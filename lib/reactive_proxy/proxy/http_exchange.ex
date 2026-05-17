@@ -881,9 +881,16 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       allow_nil? false
       default :streaming
       public? true
-      constraints one_of: [:byte_faithful, :mock, :streaming, :h1_pool]
+      constraints one_of: [
+                    :byte_faithful,
+                    :mock,
+                    :streaming,
+                    :h1_pool,
+                    :h1_to_h2_bridge,
+                    :h2_to_h1_bridge
+                  ]
 
-      description "Which forwarding path was used: h1_pool (FR-017a streaming H1 pool path), streaming (feature 023, unified path), byte_faithful (021/022, superseded), or mock. The legacy :parse_reserialize value was retired in feature 024 T084; historical rows containing that value remain readable but no new exchanges record it."
+      description "Which forwarding path was used: h1_pool (FR-017a streaming H1 pool path), streaming (feature 023, unified path), byte_faithful (021/022, superseded), or mock. The legacy :parse_reserialize value was retired in feature 024 T084; historical rows containing that value remain readable but no new exchanges record it. :h1_to_h2_bridge and :h2_to_h1_bridge identify exchanges that went through the streaming cross-protocol translators (feature 024 Phase B/C)."
     end
 
     create_timestamp :created_at, public?: true
