@@ -1226,6 +1226,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           scheme
         )
 
+      # When the tenant's allowed_outbound_protocols has NO H2 variant,
+      # the holder would fail trying to speak H2 to an H1 upstream.
+      # PathSelector accepts the H2 inbound connection (so requests with
+      # mocks/rules can be served and so we can return clean 403s on
+      # policy refusal); the bridge is the only viable serving path here.
+      h2_outbound_disallowed?(state.tenant_id) ->
+        open_bridged_h2_to_h1_stream(
+          state,
+          inbound_sid,
+          decoded_headers,
+          end_stream?,
+          claimed?,
+          host,
+          port,
+          scheme
+        )
+
       true ->
         do_open_holder_stream(
           state,
@@ -1254,6 +1271,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     ]
 
     BridgePolicy.check_outbound_policy(outbound_atom, opts, state.tenant_id)
+  end
+
+  # True when the tenant's allowed_outbound_protocols contains neither
+  # `:h2` nor `:h2c` — i.e., the operator has constrained outbound to
+  # HTTP/1.1 only. In that case the H2 holder cannot serve any request
+  # (it speaks H2 to upstream), and the bridge is the only viable path.
+  defp h2_outbound_disallowed?(nil), do: false
+
+  defp h2_outbound_disallowed?(tenant_id) when is_binary(tenant_id) do
+    allowed = ReactiveProxy.Settings.get_allowed_outbound_protocols(tenant_id)
+    not Enum.any?([:h2, :h2c, :http2, :https2], &(&1 in allowed))
+  rescue
+    _ -> false
   end
 
   defp explicit_cross_protocol_allowed?(nil, _inbound, _outbound), do: false

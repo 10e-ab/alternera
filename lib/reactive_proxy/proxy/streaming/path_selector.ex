@@ -133,10 +133,17 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   # (Plus :http2 / :https2 in some older fixtures.) Accept both.
   defp protocol_compatible?(:http1, allowed), do: has_any?(allowed, [:http1, :https1])
   defp protocol_compatible?(:websocket_upgrade, allowed), do: has_any?(allowed, [:http1, :https1])
-  defp protocol_compatible?(:http2, allowed), do: has_any?(allowed, [:h2, :h2c, :http2, :https2])
+
+  # H2 inbound is compatible whenever ANY HTTP outbound is allowed — H1 cases
+  # are served by the H2→H1 bridge (auto-engaged in `H2HolderCodec.
+  # dispatch_to_bridge_or_holder/9` when no H2 outbound is allowed). The
+  # holder makes the per-request policy call; PathSelector only blocks
+  # when no outbound at all could serve the request.
+  defp protocol_compatible?(:http2, allowed),
+    do: has_any?(allowed, [:h2, :h2c, :http2, :https2, :http1, :https1])
 
   defp protocol_compatible?(:h2c_upgrade, allowed),
-    do: has_any?(allowed, [:h2, :h2c, :http2, :https2])
+    do: has_any?(allowed, [:h2, :h2c, :http2, :https2, :http1, :https1])
 
   defp protocol_compatible?(_other, _allowed), do: false
 
