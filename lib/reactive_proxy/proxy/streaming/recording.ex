@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.Response
@@ -278,7 +279,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     path = pseudo_value(pseudo, ":path") || "/"
     {clean_path, query_params} = split_path_and_query(path)
 
-    request_headers_map = headers_to_map(regular)
+    # Redact request headers + query params at the streaming-path's
+    # equivalent of `HttpExchangeRecorder.broadcast_request/4` (legacy
+    # path). The recorder's `record_exchange/4` expects
+    # `prepared_request.headers` and `prepared_request.query_params` to
+    # be already redacted — only response headers and trailers are
+    # re-redacted downstream. Without this step, `redact_headers` /
+    # `redact_query_params` tenant settings are silently ignored on
+    # the streaming path.
+    request_headers_map =
+      regular
+      |> headers_to_map()
+      |> DataRedactor.redact_headers(ctx.tenant_id)
+
+    query_params = DataRedactor.redact_query_params(query_params, ctx.tenant_id)
 
     {_resp_pseudo, resp_regular} =
       Enum.split_with(acc.response_headers, fn {k, _} -> String.starts_with?(k, ":") end)
