@@ -149,6 +149,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     with {:ok, conn} <- step_send_head(conn, request_line, raw_headers),
          {:ok, conn} <- step_send_request_body(owner_pid, ref, conn, end_stream?, framing),
          {:ok, status, h1_response_headers, conn} <- step_recv_response_head(conn, recv_timeout),
+         conn = force_no_body_for_method(conn, method),
          :ok <- send_response_headers(owner_pid, ref, status, h1_response_headers, conn),
          {:ok, total_resp_bytes, conn} <-
            step_recv_response_body(owner_pid, ref, conn, recv_timeout),
@@ -271,6 +272,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   defp response_has_no_body?(status, _conn) when status in 100..199, do: true
   defp response_has_no_body?(_status, %H1Connection{response_body_mode: :none}), do: true
   defp response_has_no_body?(_, _), do: false
+
+  # Per RFC 7230 §3.3.3: a response to a HEAD request never includes a
+  # message body even when Content-Length / Transfer-Encoding suggest one.
+  # `H1Connection.recv_response_head/2` infers body mode from the response
+  # headers alone (it doesn't know the request method), so we override it
+  # to `:none` here. Without this the translator blocks on
+  # `H1Connection.recv_body_to/3` waiting for bytes that never arrive,
+  # and the inbound H2 client times out instead of seeing the response.
+  defp force_no_body_for_method(%H1Connection{} = conn, "HEAD") do
+    %{conn | response_body_mode: :none}
+  end
+
+  defp force_no_body_for_method(conn, _method), do: conn
 
   defp step_recv_response_body(owner_pid, ref, conn, recv_timeout) do
     forward_fn = fn bytes ->
