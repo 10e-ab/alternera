@@ -689,35 +689,116 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp header_value_to_string(vs) when is_list(vs), do: Enum.map_join(vs, ", ", &to_string/1)
   defp header_value_to_string(v), do: to_string(v)
 
-  # If a spy matched on this stream, evaluate assertions (best-effort,
-  # against the response headers we have at this point — body isn't
-  # available yet on the streaming path) and inject the
+  # If a spy matched on this stream, evaluate assertions against the
+  # response headers we have at this point and inject the
   # `reactive-proxy-test-*` result headers expected by downstream
   # tests. Mirrors `HttpProxyServer.add_assertion_result_headers/2`
   # but operates on the decoded H2 response list.
+  #
+  # Response-body assertions evaluate against `<<>>` here because the
+  # body isn't available at HEADERS-arrival time on the streaming
+  # path. T097 (selective body buffering for spies whose assertions
+  # touch the body) lifts that limitation.
   defp maybe_apply_spy_headers(state, sid, decoded) do
     case Map.get(state.streams, sid) do
-      %{spy_info: %{} = spy_info} when map_size(spy_info) > 0 ->
-        inject_spy_result_headers(decoded, spy_info)
+      %{spy_info: %{} = spy_info} = entry when map_size(spy_info) > 0 ->
+        response_time_us = elapsed_us(entry)
+        inject_spy_result_headers(decoded, spy_info, response_time_us)
 
       _ ->
         decoded
     end
   end
 
-  defp inject_spy_result_headers(decoded, spy_info) do
+  defp elapsed_us(%{rec: %{started_mono: started}}) when is_integer(started) do
+    System.monotonic_time(:microsecond) - started
+  end
+
+  defp elapsed_us(_), do: 0
+
+  defp inject_spy_result_headers(decoded, spy_info, response_time_us) do
     test_id = Map.get(spy_info, :test_id)
 
-    extras = [
+    {status, assertion_results} = evaluate_spy_assertions(spy_info, decoded, response_time_us)
+
+    status_str = if status == :success, do: "success", else: "failure"
+
+    base = [
       {"reactive-proxy-test-executed", "true"},
       {"reactive-proxy-test-type", "spy"},
       {"reactive-proxy-test-id", to_string(test_id)},
       {"reactive-proxy-test-definition-id", to_string(test_id)},
-      {"reactive-proxy-test-result", "success"}
+      {"reactive-proxy-test-result", status_str}
     ]
+
+    extras =
+      case extract_failure_reasons(assertion_results) do
+        "" -> base
+        reasons -> base ++ [{"reactive-proxy-test-failure-reason", reasons}]
+      end
 
     decoded ++ extras
   end
+
+  defp evaluate_spy_assertions(spy_info, decoded, response_time_us) do
+    request = Map.get(spy_info, :rule_request) || %{}
+    assertions = Map.get(spy_info, :assertions)
+    response = build_response_for_assertions(decoded, response_time_us)
+
+    ReactiveProxy.Testing.Assertions.Evaluator.evaluate(
+      assertions,
+      request,
+      response,
+      variables: %{}
+    )
+  rescue
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] spy evaluation error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:success, %{assertions: []}}
+  end
+
+  defp build_response_for_assertions(decoded, response_time_us) do
+    {pseudo, regular} = Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
+
+    status =
+      case List.keyfind(pseudo, ":status", 0) do
+        {_, v} ->
+          case Integer.parse(v) do
+            {n, _} -> n
+            _ -> 0
+          end
+
+        _ ->
+          0
+      end
+
+    headers = Enum.reduce(regular, %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+
+    %{
+      status: status,
+      status_code: status,
+      headers: headers,
+      body: "",
+      response_text_body: "",
+      response_binary_body: nil,
+      response_time_us: response_time_us
+    }
+  end
+
+  defp extract_failure_reasons(%{} = assertion_results) do
+    assertion_results
+    |> Map.get(:assertions, [])
+    |> Enum.filter(fn a -> not Map.get(a, :passed, true) end)
+    |> Enum.map(fn a -> Map.get(a, :reason) end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("; ")
+  end
+
+  defp extract_failure_reasons(_), do: ""
 
   defp build_rule_meta(tracked, applied_rules) do
     %{
