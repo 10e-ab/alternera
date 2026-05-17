@@ -1116,6 +1116,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp do_open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?, claimed?) do
+    # Forward-proxy h2c clients send the upstream URL as an absolute URI in
+    # the `:path` pseudo-header while `:authority` points at the proxy
+    # itself. Rewrite `:path` to the URI's origin-form, replace
+    # `:authority` and `:scheme` with the URI's host:port and scheme, then
+    # let `extract_upstream_target/2` resolve the upstream from the
+    # rewritten `:authority`. Byte-faithfulness of the request target is
+    # lost; body and other headers are preserved.
+    decoded_headers = rewrite_absolute_uri_path(decoded_headers)
+
     with {:ok, host, port, scheme} <- extract_upstream_target(decoded_headers, state) do
       # The bridge_key for the policy check uses the H1 outbound atom
       # (`:http1` / `:https1`) — that's the wire protocol the upstream
@@ -1586,6 +1595,62 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         send_inbound_rst(state, inbound_sid, @h2_refused_stream)
     end
   end
+
+  # When `:path` is an absolute URI (forward-proxy h2c pattern), rewrite
+  # `:path` to origin-form and update `:authority` + `:scheme` to match the
+  # URI. Each H2 request can target a different upstream (the holder caches
+  # per host:port:scheme), so the rewrite runs per request — never via the
+  # connection-wide `upstream_authority_override`.
+  defp rewrite_absolute_uri_path(decoded_headers) do
+    case find_pseudo(decoded_headers, ":path") do
+      path when is_binary(path) ->
+        if absolute_uri_path?(path) do
+          case URI.parse(path) do
+            %URI{host: host, scheme: uri_scheme} = uri
+            when is_binary(host) and is_binary(uri_scheme) ->
+              port = uri.port || default_port_for_scheme(uri_scheme)
+              authority = "#{host}:#{port}"
+
+              relative_path =
+                case {uri.path || "/", uri.query} do
+                  {p, nil} -> p
+                  {p, q} -> p <> "?" <> q
+                end
+
+              Enum.map(decoded_headers, fn
+                {":path", _} -> {":path", relative_path}
+                {":authority", _} -> {":authority", authority}
+                {":scheme", _} -> {":scheme", uri_scheme}
+                other -> other
+              end)
+
+            _ ->
+              decoded_headers
+          end
+        else
+          decoded_headers
+        end
+
+      _ ->
+        decoded_headers
+    end
+  end
+
+  defp find_pseudo(headers, name) do
+    Enum.find_value(headers, fn
+      {^name, v} -> v
+      _ -> false
+    end)
+  end
+
+  defp absolute_uri_path?(path) when is_binary(path) do
+    String.starts_with?(path, "http://") or String.starts_with?(path, "https://")
+  end
+
+  defp absolute_uri_path?(_), do: false
+
+  defp default_port_for_scheme("https"), do: 443
+  defp default_port_for_scheme(_), do: 80
 
   defp extract_upstream_target(headers, state) do
     # Override (set by Http2Handler when :authority points at the proxy)

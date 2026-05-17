@@ -169,23 +169,38 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
         # Forward-proxy h2c clients (and absolute-URI HTTP/1.1→h2c upgrades)
         # send `:authority` = proxy's own listening address with the upstream
-        # encoded as an absolute URI in `:path`. The byte-faithful path resolves
-        # upstream from `:authority` and would connect to the proxy itself,
-        # looping. Rewriting the request to relative form would also break
-        # byte-faithfulness. The legacy parse-reserialize handler that used to
-        # service this case is gone (T074), so we refuse the connection.
+        # encoded as an absolute URI in `:path`. The byte-faithful path
+        # normally resolves upstream from `:authority`, which here points at
+        # the proxy itself; routing through that would loop. For these
+        # requests we hand off to the holder unchanged and let
+        # `H2HolderCodec.do_open_upstream_stream/5` rewrite `:path` /
+        # `:authority` / `:scheme` per-request from the absolute URI before
+        # HPACK re-encoding upstream. Byte-faithfulness of the request target
+        # is lost (same trade-off the retired parse-reserialize path made);
+        # body and other headers are preserved.
         #
-        # `:authority` self-loop with a usable host header is recoverable:
-        # we override the upstream target with the host header and the holder
-        # still forwards the request byte-faithfully.
+        # `:authority` self-loop WITHOUT an absolute-URI `:path` is also
+        # recoverable when a usable host header is present: we override the
+        # upstream target with the host header and the holder forwards the
+        # request byte-faithfully.
         cond do
           absolute_uri_path?(path) ->
             Logger.debug(fn ->
-              "[ByteFaithfulH2Forward] absolute-URI in :path — refusing " <>
+              "[ByteFaithfulH2Forward] absolute-URI in :path — deferring to " <>
+                "holder for per-request rewrite " <>
                 "(path=#{inspect(path)} authority=#{inspect(authority)})"
             end)
 
-            {:fallback_with_replay, :absolute_uri_path, prefix_bytes}
+            run_byte_faithful_or_close(
+              inbound_sock,
+              transport,
+              tenant_id,
+              entry_point,
+              authority,
+              scheme,
+              prefix_bytes,
+              client_ip
+            )
 
           authority_points_to_self?(authority) ->
             case usable_host_override(host_header) do
