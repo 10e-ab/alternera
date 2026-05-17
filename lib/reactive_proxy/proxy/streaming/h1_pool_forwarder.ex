@@ -792,7 +792,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp recv_phase(state, conn, parsed, acc) do
-    case H1Connection.recv_response_head(conn, @recv_timeout_default) do
+    case H1Connection.recv_response_head(conn, response_recv_timeout(state)) do
       {:ok, status, resp_headers, raw_resp_head, conn} ->
         acc = Recording.capture_response_headers(acc, status_pseudo(status) ++ resp_headers)
 
@@ -808,6 +808,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             {:error, reason}
         end
 
+      {:error, :timeout, _conn} ->
+        # Upstream took longer than the tenant's `read_timeout_ms` to
+        # produce a response head. Report as 504 Gateway Timeout (not
+        # 502) so monitors can distinguish "upstream slow" from
+        # "upstream broken". Return the `{:close, ...}` shape so the
+        # outer `run_transaction` records status 504 and drops the
+        # upstream worker without re-sending a generic 502 error
+        # (which would double-write on the inbound socket).
+        emit_failure_recording(state, parsed, acc, 504)
+        send_error(state.inbound_socket, state.inbound_transport, 504)
+        {:close, {:close, state, 504}}
+
       {:error, reason, _conn} ->
         # Upstream RST after we sent the request but before responding.
         # For idempotent methods (RFC 9110 §9.2.2), HTTP semantics
@@ -822,6 +834,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:error, reason}
         end
     end
+  end
+
+  # Use the tenant's `read_timeout_ms` for the upstream response-head
+  # recv. Without this the streaming forwarder ignored
+  # `update_tenant_response_timeout` and waited the full 30s default,
+  # so client-visible "504 Gateway Timeout" never fired before
+  # upstream finally responded (test 504 expected → got 200).
+  defp response_recv_timeout(state) do
+    case state.tenant_id do
+      nil ->
+        @recv_timeout_default
+
+      tenant_id ->
+        case ReactiveProxy.Settings.get_pool_config(tenant_id) do
+          %{read_timeout_ms: ms} when is_integer(ms) and ms > 0 -> ms
+          _ -> @recv_timeout_default
+        end
+    end
+  rescue
+    _ -> @recv_timeout_default
   end
 
   defp recv_body_phase(state, conn, parsed, acc, status, resp_headers) do
@@ -1035,7 +1067,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     if passthrough_host?(state, parsed) do
       emit_passthrough_stats(state, parsed, acc, status)
     else
-      acc = Recording.capture_response_headers(acc, [{":status", Integer.to_string(status)}])
+      # Mirror the bytes the client receives in `send_error/3` so the
+      # recorded exchange shows `response_text_body` (e.g. "Bad Gateway",
+      # "Gateway Timeout") and a `content-type` header — operators
+      # diagnosing 502/503/504s in the monitor previously saw an empty
+      # body and no content-type, which is indistinguishable from a
+      # successful empty response.
+      body = http_status_body(status)
+
+      synthesized_headers = [
+        {":status", Integer.to_string(status)},
+        {"content-type", "text/plain; charset=utf-8"},
+        {"content-length", Integer.to_string(byte_size(body))}
+      ]
+
+      acc =
+        acc
+        |> Recording.capture_response_headers(synthesized_headers)
+        |> Recording.capture_response_data(body)
+
       Recording.emit(acc, failure_ctx(state, parsed))
     end
   end
@@ -1314,6 +1364,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     response =
       "HTTP/1.1 #{code} #{http_status_reason(code)}\r\n" <>
         "Content-Length: #{byte_size(body)}\r\n" <>
+        "Content-Type: text/plain; charset=utf-8\r\n" <>
         "Connection: close\r\n\r\n" <> body
 
     case transport do
@@ -1334,12 +1385,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp http_status_reason(403), do: "Forbidden"
   defp http_status_reason(502), do: "Bad Gateway"
   defp http_status_reason(503), do: "Service Unavailable"
+  defp http_status_reason(504), do: "Gateway Timeout"
   defp http_status_reason(_), do: "Error"
 
   defp http_status_body(400), do: "Bad Request"
   defp http_status_body(403), do: "Forbidden"
   defp http_status_body(502), do: "Bad Gateway"
   defp http_status_body(503), do: "Service Unavailable"
+  defp http_status_body(504), do: "Gateway Timeout"
   defp http_status_body(_), do: "Error"
 
   ## ── pool acquire opts ─────────────────────────────────────────────────
