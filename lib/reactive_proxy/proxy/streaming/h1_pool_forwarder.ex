@@ -40,7 +40,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
-  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, Recording}
+  alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Connection, H1ConnectionPool, Recording}
 
   # Process-dictionary key used by the response-body tee to accumulate
   # captured bytes for Recording. The tee runs in THIS process (the
@@ -827,14 +827,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp recv_body_phase(state, conn, parsed, acc, status, resp_headers) do
     case recv_response_body_with_capture(conn, state, status, parsed.method) do
       {:ok, _bytes, conn} ->
-        acc = drain_captured_body(acc)
+        acc = drain_captured_body(acc, resp_headers)
         finalize_exchange(state, conn, parsed, resp_headers, acc, status)
 
       {:error, reason, _conn} ->
         # Response body streaming failed mid-flight. The upstream status
         # and headers were captured in `recv_phase`; record with the
         # original status so the monitor reflects what actually happened.
-        acc = drain_captured_body(acc)
+        acc = drain_captured_body(acc, resp_headers)
         emit_failure_recording_with_status(state, parsed, acc)
         {:error, reason}
     end
@@ -961,7 +961,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Take the accumulated chunks, fold them into the Recording acc as one
   # capture call, and reset the process dict slot.
-  defp drain_captured_body(acc) do
+  #
+  # When the response is `Transfer-Encoding: chunked` we strip the chunked
+  # framing before handing bytes to the Recording layer. The tee captured
+  # the raw wire bytes (framing intact) — that's what flowed to the inbound
+  # socket — but the recorder's `response_body` / `response_body_size` /
+  # downstream decompression all need the decoded body view. Without this
+  # strip:
+  #   * `response_body_size` includes hex size lines + CRLFs (e.g. 655455
+  #     bytes recorded for a 655360-byte chunked body).
+  #   * compressed chunked bodies (br / zstd / gzip / deflate split across
+  #     chunks) fail decompression in `HttpExchangeRecorder` because the
+  #     framing bytes corrupt the compressed stream → recorder falls back
+  #     to storing wire bytes verbatim.
+  #
+  # If de-chunking errors out for any reason we fall back to the raw bytes
+  # so the recording still lands; the recorder will store the wire form
+  # exactly as before this fix.
+  defp drain_captured_body(acc, resp_headers \\ []) do
     case Process.get(@rec_chunks_key, []) do
       [] ->
         acc
@@ -969,7 +986,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       chunks ->
         body = chunks |> Enum.reverse() |> IO.iodata_to_binary()
         Process.put(@rec_chunks_key, [])
-        Recording.capture_response_data(acc, body)
+        Recording.capture_response_data(acc, maybe_unwrap_chunked(body, resp_headers))
+    end
+  end
+
+  defp maybe_unwrap_chunked(body, resp_headers) do
+    if chunked_response?(resp_headers) do
+      case unwrap_chunked(body) do
+        {:ok, decoded} -> decoded
+        {:error, _} -> body
+      end
+    else
+      body
+    end
+  end
+
+  defp chunked_response?(resp_headers) do
+    Enum.any?(resp_headers, fn {k, v} ->
+      String.downcase(k) == "transfer-encoding" and
+        String.contains?(String.downcase(v), "chunked")
+    end)
+  end
+
+  defp unwrap_chunked(body) do
+    decoder = H1ChunkedDecoder.new(unwrap: true)
+
+    case H1ChunkedDecoder.feed(decoder, body) do
+      {:done, decoded, _leftover} -> {:ok, decoded}
+      {:more, _decoded, _state} -> {:error, :incomplete}
+      {:error, _} = err -> err
     end
   end
 
