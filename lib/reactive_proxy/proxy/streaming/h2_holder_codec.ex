@@ -699,14 +699,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # known at HEADERS-arrival time on the streaming path);
   # body-assertion spies buffer via `handle_response_data/4` and pass
   # the accumulated body here at end_stream.
+  # Evaluate the spy's assertions once with the body bytes available
+  # at this point, stash the result on the stream entry (so
+  # `emit_recording/3` can persist a `test_executions` row via the
+  # recorder), and return the decoded list with the
+  # `reactive-proxy-test-*` headers prepended in one go.
+  #
+  # The two-tuple return is so callers update both `state` (with the
+  # stashed spy result) and `decoded` (with the headers) atomically.
   defp maybe_apply_spy_headers(state, sid, decoded, body_bin \\ <<>>) do
     case Map.get(state.streams, sid) do
       %{spy_info: %{} = spy_info} = entry when map_size(spy_info) > 0 ->
         response_time_us = elapsed_us(entry)
-        inject_spy_result_headers(decoded, spy_info, response_time_us, body_bin)
+
+        {status, assertion_results} =
+          evaluate_spy_assertions(spy_info, decoded, response_time_us, body_bin)
+
+        state = stash_spy_result(state, sid, status, assertion_results, response_time_us)
+        decoded = inject_spy_result_headers(decoded, spy_info, status, assertion_results)
+        {state, decoded}
 
       _ ->
-        decoded
+        {state, decoded}
+    end
+  end
+
+  defp stash_spy_result(state, sid, status, assertion_results, response_time_us) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} ->
+        spy_result = %{
+          status: status,
+          assertion_results: assertion_results,
+          response_time_us: response_time_us,
+          evaluation_duration_us: Map.get(assertion_results, :evaluation_duration_us, 0)
+        }
+
+        %{state | streams: Map.put(state.streams, sid, Map.put(entry, :spy_result, spy_result))}
+
+      :error ->
+        state
     end
   end
 
@@ -782,7 +813,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp do_emit_response_headers(state, sid, decoded, end_stream?) do
-    decoded_with_spy = maybe_apply_spy_headers(state, sid, decoded, <<>>)
+    {state, decoded_with_spy} = maybe_apply_spy_headers(state, sid, decoded, <<>>)
 
     case H2HpackCodecPair.encode(state.hpack, decoded_with_spy) do
       {:ok, header_block, hpack} ->
@@ -877,7 +908,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         do: <<>>,
         else: IO.iodata_to_binary(Enum.reverse(buffered_data_rev))
 
-    decoded = maybe_apply_spy_headers(state, sid, entry.buffered_headers, body_bin)
+    {state, decoded} = maybe_apply_spy_headers(state, sid, entry.buffered_headers, body_bin)
 
     case H2HpackCodecPair.encode(state.hpack, decoded) do
       {:ok, header_block, hpack} ->
@@ -944,11 +975,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     )
   end
 
-  defp inject_spy_result_headers(decoded, spy_info, response_time_us, body_bin \\ <<>>) do
+  defp inject_spy_result_headers(decoded, spy_info, status, assertion_results) do
     test_id = Map.get(spy_info, :test_id)
-
-    {status, assertion_results} =
-      evaluate_spy_assertions(spy_info, decoded, response_time_us, body_bin)
 
     status_str = if status == :success, do: "success", else: "failure"
 
@@ -2675,8 +2703,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         rule_meta -> Map.put(ctx, :rule_meta, rule_meta)
       end
 
+    ctx =
+      case build_spy_test_info(stream) do
+        nil -> ctx
+        info -> Map.put(ctx, :spy_test_info, info)
+      end
+
     Recording.emit(rec, ctx)
   end
+
+  defp build_spy_test_info(%{spy_info: spy_info, spy_result: spy_result})
+       when is_map(spy_info) and is_map(spy_result) do
+    %{
+      test_id: Map.get(spy_info, :test_id),
+      assertion_status: Map.get(spy_result, :status),
+      assertion_results: Map.get(spy_result, :assertion_results),
+      evaluation_duration: Map.get(spy_result, :evaluation_duration_us, 0),
+      request_snapshot: Map.get(spy_info, :request_snapshot),
+      response_snapshot: %{}
+    }
+  end
+
+  defp build_spy_test_info(_), do: nil
 
   defp alpn_for_entry(:h2_alpn), do: "h2"
   defp alpn_for_entry(:h2c), do: nil

@@ -657,6 +657,56 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
       cleanup_spy(spy)
     end
 
+    test "spy persists test_executions row linked to http_exchange", ctx do
+      spy = create_spy(ctx.tenant.id, %{
+        name: "exec-persist-spy-#{ctx.protocol}",
+        conditions: %{
+          "1" => %{"type" => "path", "operator" => "equals", "value" => "/spy-exec-persist"}
+        },
+        assertions: %{
+          "enabled" => true,
+          "combinator" => "and",
+          "not" => false,
+          "groups" => [],
+          "assertions" => [
+            %{
+              "id" => "a-status",
+              "type" => "status_code",
+              "operator" => "equals",
+              "value" => "200",
+              "enabled" => true
+            }
+          ]
+        }
+      })
+
+      TestServer.add("/spy-exec-persist",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "ok") end
+      )
+
+      {:ok, _response, test_id} = make_request(ctx, :get, "/spy-exec-persist")
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id)
+      assert exchange != nil, "#{ctx.protocol_name}: exchange must be recorded"
+
+      execution =
+        wait_for_test_execution_by_exchange(exchange.id, ctx.tenant.id)
+
+      assert execution != nil,
+             "#{ctx.protocol_name}: test_executions row should be created and linked to the exchange"
+
+      assert execution.test_id == spy.id,
+             "#{ctx.protocol_name}: execution.test_id should match the spy"
+
+      assert execution.execution_type == :spy
+      assert execution.execution_result == :success
+      assert is_map(execution.assertion_results) and map_size(execution.assertion_results) > 0,
+             "#{ctx.protocol_name}: execution.assertion_results should be populated"
+
+      cleanup_spy(spy)
+    end
+
     test "spy with failing response_body assertion sets result=failure with reason", ctx do
       spy = create_spy(ctx.tenant.id, %{
         name: "body-fail-spy-#{ctx.protocol}",
@@ -721,6 +771,31 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
       headers: headers,
       timeout: 10_000
     )
+  end
+
+  defp wait_for_test_execution_by_exchange(exchange_id, tenant_id, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 3000)
+    interval = Keyword.get(opts, :interval, 100)
+    deadline = System.monotonic_time(:millisecond) + timeout
+
+    do_wait_for_test_execution(exchange_id, tenant_id, deadline, interval)
+  end
+
+  defp do_wait_for_test_execution(exchange_id, tenant_id, deadline, interval) do
+    case ReactiveProxy.Testing.TestExecution
+         |> Ash.Query.filter(http_exchange_id == ^exchange_id)
+         |> Ash.read(authorize?: false, tenant: tenant_id) do
+      {:ok, [execution | _]} ->
+        execution
+
+      _ ->
+        if System.monotonic_time(:millisecond) >= deadline do
+          nil
+        else
+          Process.sleep(interval)
+          do_wait_for_test_execution(exchange_id, tenant_id, deadline, interval)
+        end
+    end
   end
 
   defp find_header(headers, key) do
