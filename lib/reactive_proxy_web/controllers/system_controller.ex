@@ -169,6 +169,15 @@ defmodule ReactiveProxyWeb.SystemController do
       ArgumentError -> :ok
     end
 
+    # Recompute derived `TenantFlags` (has_active_interception,
+    # body_inspection_required) for this tenant. When system tests create
+    # rules locally via Ash, the `ClearCacheAfterChange` hook refreshes
+    # flags only in the test BEAM — the proxy's ETS stays stale, leaving
+    # the H1 streaming pool fast-path engaged (which skips rule dispatch).
+    # Without this refresh, newly-created rules wouldn't take effect on
+    # the H1 path until the next periodic recompute.
+    _ = ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id)
+
     Logger.info("[SystemController] Invalidated routing rules cache for tenant #{tenant_id}")
 
     json(conn, %{status: "ok", message: "Routing rules cache invalidated", tenant_id: tenant_id})
@@ -211,6 +220,11 @@ defmodule ReactiveProxyWeb.SystemController do
       "tests:changes",
       {:tests_changed, tenant_id}
     )
+
+    # Recompute derived `TenantFlags` so the H1 streaming pool fast-path
+    # falls back to the legacy interception-capable path when mocks/spies
+    # exist. See sibling comment in `invalidate_routing_rules_cache/2`.
+    _ = ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id)
 
     Logger.info("[SystemController] Invalidated tests cache for tenant #{tenant_id}")
 
