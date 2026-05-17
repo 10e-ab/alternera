@@ -125,6 +125,15 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
 
           Logger.info("h2c correctly rejected with 421 Misdirected Request")
 
+        {:ok, %{status: nil, error: error}} ->
+          # Mint.HTTP2.request succeeded but the response read failed
+          # because the proxy sent GOAWAY + closed the connection.
+          # `receive_h2_response/3` surfaces this as
+          # `%{status: nil, error: reason}` and `try_h2c_request/2`
+          # wraps it in `{:ok, _}`; treat it the same as a connection
+          # error (the legitimate GOAWAY case below).
+          Logger.info("h2c correctly rejected via GOAWAY: #{inspect(error)}")
+
         {:error, reason} ->
           # Connection error (GOAWAY) is also acceptable
           Logger.info("h2c correctly rejected with connection error: #{inspect(reason)}")

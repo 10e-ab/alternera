@@ -1041,7 +1041,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     settings = Map.new(settings_kw)
     flow = H2FlowControl.apply_settings(state.flow, settings)
     hpack = H2HpackCodecPair.apply_settings(state.hpack, settings)
-    peer_max_frame_size = clamp_max_frame_size(Map.get(settings, :max_frame_size, state.peer_max_frame_size))
+
+    peer_max_frame_size =
+      clamp_max_frame_size(Map.get(settings, :max_frame_size, state.peer_max_frame_size))
+
     send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
     state = %{state | flow: flow, hpack: hpack, peer_max_frame_size: peer_max_frame_size}
     # INITIAL_WINDOW_SIZE deltas applied above may have unblocked
@@ -1114,10 +1117,78 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp do_open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?, claimed?) do
     with {:ok, host, port, scheme} <- extract_upstream_target(decoded_headers, state) do
-      if bridge_h2_to_h1_enabled?(state.tenant_id) do
-        # T026: feature 024 H2→H1 bridge dispatch. The translator owns the
-        # outbound H1 worker; the codec receives `{:translator, ref, _}`
-        # response events and forwards them to the inbound H2 stream.
+      # The bridge_key for the policy check uses the H1 outbound atom
+      # (`:http1` / `:https1`) — that's the wire protocol the upstream
+      # speaks. Whether we ACHIEVE the exchange via the H2→H1
+      # translator (bridge enabled) or the H2 holder (bridge disabled)
+      # is an implementation detail; the policy operator only sees the
+      # `(inbound_protocol, outbound_protocol)` pair, and an `:explicit`
+      # rule like `[:h2c_http1]` is naming the wire-level pair.
+      outbound_atom = h1_outbound_atom_for(scheme)
+
+      case check_h2_outbound_policy(state, outbound_atom) do
+        :ok ->
+          dispatch_to_bridge_or_holder(
+            state,
+            inbound_sid,
+            decoded_headers,
+            end_stream?,
+            claimed?,
+            host,
+            port,
+            scheme,
+            outbound_atom
+          )
+
+        {:error, reason} ->
+          # BridgePolicy already logged. Mirror H1's 403-on-refusal so
+          # operators get a clean policy-refused signal instead of a
+          # 502 from a forced upstream connect.
+          :telemetry.execute(
+            [:reactive_proxy, :streaming, :bridge, :refused],
+            %{system_time: System.system_time()},
+            %{
+              tenant_id: state.tenant_id,
+              inbound_stream_id: inbound_sid,
+              bridge_key: BridgePolicy.bridge_key("HTTP/2", outbound_atom),
+              reason: reason,
+              source: :h2_holder_codec
+            }
+          )
+
+          if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+          send_bridge_refused(state, inbound_sid, 403, refused_body(reason))
+      end
+    else
+      {:error, reason} ->
+        Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
+        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+        send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
+        state
+    end
+  end
+
+  defp h1_outbound_atom_for(:https), do: :https1
+  defp h1_outbound_atom_for(_), do: :http1
+
+  defp dispatch_to_bridge_or_holder(
+         state,
+         inbound_sid,
+         decoded_headers,
+         end_stream?,
+         claimed?,
+         host,
+         port,
+         scheme,
+         outbound_atom
+       ) do
+    inbound_atom = if scheme == :https, do: :h2, else: :h2c
+
+    cond do
+      bridge_h2_to_h1_enabled?(state.tenant_id) ->
+        # T026: H2→H1 bridge dispatch. The translator owns the outbound
+        # H1 worker; the codec receives `{:translator, ref, _}` response
+        # events and forwards them to the inbound H2 stream.
         open_bridged_h2_to_h1_stream(
           state,
           inbound_sid,
@@ -1128,7 +1199,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           port,
           scheme
         )
-      else
+
+      # When `:explicit` bridge policy names an H2→H1 wire pair, the
+      # operator IS asking for the bridge — auto-engage the translator
+      # rather than letting the holder try (and fail) to speak H2 to an
+      # HTTP/1.1 upstream. Same-protocol pairs (h2_h2c/h2c_h2c) still
+      # take the holder path.
+      explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) ->
+        open_bridged_h2_to_h1_stream(
+          state,
+          inbound_sid,
+          decoded_headers,
+          end_stream?,
+          claimed?,
+          host,
+          port,
+          scheme
+        )
+
+      true ->
         do_open_holder_stream(
           state,
           inbound_sid,
@@ -1139,15 +1228,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           port,
           scheme
         )
-      end
-    else
-      {:error, reason} ->
-        Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
-        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-        send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
-        state
     end
   end
+
+  # Skip enforcement when we have no tenant context.
+  defp check_h2_outbound_policy(%{tenant_id: nil}, _outbound), do: :ok
+
+  defp check_h2_outbound_policy(state, outbound_atom) do
+    opts = [
+      allowed_outbound_protocols_set:
+        ReactiveProxy.Settings.get_allowed_outbound_protocols_set(state.tenant_id),
+      inbound_protocol: "HTTP/2",
+      protocol_bridging: ReactiveProxy.Settings.get_protocol_bridging(state.tenant_id),
+      allowed_protocol_bridges:
+        ReactiveProxy.Settings.get_allowed_protocol_bridges(state.tenant_id)
+    ]
+
+    BridgePolicy.check_outbound_policy(outbound_atom, opts, state.tenant_id)
+  end
+
+  defp explicit_cross_protocol_allowed?(nil, _inbound, _outbound), do: false
+
+  defp explicit_cross_protocol_allowed?(tenant_id, inbound, outbound) do
+    inbound_v = if inbound in [:h2, :h2c], do: 2, else: 1
+    outbound_v = if outbound in [:h2, :h2c], do: 2, else: 1
+
+    cond do
+      inbound_v == outbound_v ->
+        false
+
+      ReactiveProxy.Settings.get_protocol_bridging(tenant_id) != :explicit ->
+        false
+
+      true ->
+        key =
+          case {inbound, outbound} do
+            {:h2, :http1} -> :h2_http1
+            {:h2, :https1} -> :h2_https1
+            {:h2c, :http1} -> :h2c_http1
+            {:h2c, :https1} -> :h2c_https1
+            _ -> nil
+          end
+
+        key in ReactiveProxy.Settings.get_allowed_protocol_bridges(tenant_id)
+    end
+  end
+
+  defp refused_body(:protocol_not_allowed), do: "outbound protocol not allowed\r\n"
+  defp refused_body(:bridge_not_allowed), do: "bridge_not_allowed\r\n"
+  defp refused_body(_), do: "forbidden\r\n"
 
   defp do_open_holder_stream(
          state,
@@ -1434,10 +1563,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp send_bridge_refused_502(state, inbound_sid) do
+    send_bridge_refused(state, inbound_sid, 502, "bridge_not_allowed\r\n")
+  end
+
+  defp send_bridge_refused(state, inbound_sid, status, body) do
     h2_headers = [
-      {":status", "502"},
+      {":status", Integer.to_string(status)},
       {"content-type", "text/plain"},
-      {"content-length", "20"}
+      {"content-length", Integer.to_string(byte_size(body))}
     ]
 
     case H2HpackCodecPair.encode(state.hpack, h2_headers) do
@@ -1447,13 +1580,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state =
           send_inbound(state, encode_frame(0x1, end_headers_flag(), inbound_sid, header_block))
 
-        state =
-          send_inbound(
-            state,
-            encode_frame(0x0, end_stream_flag(), inbound_sid, "bridge_not_allowed\r\n")
-          )
-
-        state
+        send_inbound(state, encode_frame(0x0, end_stream_flag(), inbound_sid, body))
 
       {:error, _} ->
         send_inbound_rst(state, inbound_sid, @h2_refused_stream)
@@ -1568,6 +1695,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp dispatch_to_inbound(state, sid, {:data, bytes, end_stream?}) do
     state = send_data_with_flow_control(state, sid, bytes, end_stream?)
     state = capture_response_data_in_rec(state, sid, bytes)
+
     if end_stream? and stream_fully_drained?(state, sid),
       do: release_stream(state, sid),
       else: state
@@ -1655,6 +1783,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp dispatch_translator_event_to_inbound(state, sid, {:response_data, bytes, end_stream?}) do
     state = send_data_with_flow_control(state, sid, bytes, end_stream?)
     state = capture_response_data_in_rec(state, sid, bytes)
+
     if end_stream? and stream_fully_drained?(state, sid),
       do: release_stream(state, sid),
       else: state
@@ -1767,7 +1896,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp max_data_frame_size(%{peer_max_frame_size: n}) when is_integer(n), do: clamp_max_frame_size(n)
+  defp max_data_frame_size(%{peer_max_frame_size: n}) when is_integer(n),
+    do: clamp_max_frame_size(n)
+
   defp max_data_frame_size(_), do: @rfc_min_max_frame_size
 
   defp clamp_max_frame_size(n)

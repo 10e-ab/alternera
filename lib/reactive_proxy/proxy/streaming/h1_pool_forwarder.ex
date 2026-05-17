@@ -448,17 +448,59 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp forward(state, parsed) do
-    if parsed.host == "" do
-      send_error(state.inbound_socket, state.inbound_transport, 400)
-      {:ok, :close, state}
-    else
-      if bridge_h1_to_h2_enabled?(state.tenant_id) do
-        # Feature 024 Phase C (T044): H1-in/H2-out bridge dispatch.
-        forward_via_bridge(state, parsed)
-      else
-        do_forward(state, parsed)
-      end
+    cond do
+      parsed.host == "" ->
+        send_error(state.inbound_socket, state.inbound_transport, 400)
+        {:ok, :close, state}
+
+      true ->
+        bridging? = bridge_h1_to_h2_enabled?(state.tenant_id)
+        outbound_protocol = resolve_outbound_protocol(state, bridging?)
+
+        case check_outbound_policy(state, outbound_protocol) do
+          :ok ->
+            if bridging? do
+              # Feature 024 Phase C (T044): H1-in/H2-out bridge dispatch.
+              forward_via_bridge(state, parsed, outbound_protocol)
+            else
+              do_forward(state, parsed)
+            end
+
+          {:error, reason} ->
+            # `BridgePolicy` already logged the warning. Mirror legacy
+            # parse-reserialize behaviour (`HttpProxyServer.determine_error_status/1`):
+            # outbound / bridge refusal returns 403, not 502.
+            emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
+            send_error(state.inbound_socket, state.inbound_transport, 403)
+            {:ok, :close, state}
+        end
     end
+  end
+
+  defp resolve_outbound_protocol(%{upstream_scheme: :https}, true), do: :h2
+  defp resolve_outbound_protocol(_state, true), do: :h2c
+  defp resolve_outbound_protocol(%{upstream_scheme: :https}, false), do: :https1
+  defp resolve_outbound_protocol(_state, false), do: :http1
+
+  # Skip policy enforcement when we have no tenant context — IP auth missed
+  # and the legacy parse-reserialize path will run its own checks.
+  defp check_outbound_policy(%{tenant_id: nil}, _outbound), do: :ok
+
+  defp check_outbound_policy(state, outbound_protocol) do
+    opts = [
+      allowed_outbound_protocols_set:
+        ReactiveProxy.Settings.get_allowed_outbound_protocols_set(state.tenant_id),
+      inbound_protocol: "HTTP/1.1",
+      protocol_bridging: ReactiveProxy.Settings.get_protocol_bridging(state.tenant_id),
+      allowed_protocol_bridges:
+        ReactiveProxy.Settings.get_allowed_protocol_bridges(state.tenant_id)
+    ]
+
+    ReactiveProxy.Proxy.BridgePolicy.check_outbound_policy(
+      outbound_protocol,
+      opts,
+      state.tenant_id
+    )
   end
 
   ## ── T043/T044: H1-in/H2-out bridge dispatch ───────────────────────────
@@ -485,31 +527,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp forward_via_bridge(state, parsed) do
-    # BridgePolicy check first: H1 inbound → H2 outbound. The outbound
-    # atom depends on the upstream scheme.
-    outbound_protocol = if state.upstream_scheme == :https, do: :h2, else: :h2c
-
-    bridge_opts = [
-      allowed_outbound_protocols_set: MapSet.new([:http1, :https1, :h2c, :h2]),
-      inbound_protocol: "HTTP/1.1",
-      protocol_bridging: :any
-    ]
-
-    case ReactiveProxy.Proxy.BridgePolicy.check_bridge_policy(
-           outbound_protocol,
-           bridge_opts,
-           state.tenant_id
-         ) do
-      :ok ->
-        emit_bridge_decided(state, parsed, outbound_protocol, :allowed)
-        do_forward_via_bridge(state, parsed, outbound_protocol)
-
-      {:error, reason} ->
-        emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
-        send_error(state.inbound_socket, state.inbound_transport, 502)
-        {:ok, :close, state}
-    end
+  defp forward_via_bridge(state, parsed, outbound_protocol) do
+    # The outbound + bridge policy check already ran in `forward/2`; if
+    # we reach here, the policy allows this `(inbound, outbound)` pair.
+    emit_bridge_decided(state, parsed, outbound_protocol, :allowed)
+    do_forward_via_bridge(state, parsed, outbound_protocol)
   end
 
   defp emit_bridge_decided(state, parsed, outbound_protocol, outcome) do
@@ -1264,11 +1286,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp http_status_reason(400), do: "Bad Request"
+  defp http_status_reason(403), do: "Forbidden"
   defp http_status_reason(502), do: "Bad Gateway"
   defp http_status_reason(503), do: "Service Unavailable"
   defp http_status_reason(_), do: "Error"
 
   defp http_status_body(400), do: "Bad Request"
+  defp http_status_body(403), do: "Forbidden"
   defp http_status_body(502), do: "Bad Gateway"
   defp http_status_body(503), do: "Service Unavailable"
   defp http_status_body(_), do: "Error"

@@ -512,18 +512,36 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             _ -> nil
           end
 
-        Http2Handler.dispatch_byte_faithful_or_handle(
-          socket,
-          tenant_id,
-          protocol: :http2_prior_knowledge,
-          remaining_data: remaining_data,
-          connection_id: connection_id,
-          client_ip: client_ip,
-          user_id: nil,
-          auth_info: %{},
-          socket_type: :gen_tcp,
-          settings_sent: false
-        )
+        if tenant_id != nil and
+             not MapSet.member?(
+               Settings.get_allowed_inbound_protocols_set(tenant_id),
+               :h2c
+             ) do
+          # Tenant doesn't allow h2c inbound. Send GOAWAY with
+          # HTTP_1_1_REQUIRED (0xb) so well-behaved clients fall back
+          # to HTTP/1.1, then close. Mirrors the H1-side gate in
+          # `do_maybe_dispatch_byte_faithful/3` and the WS
+          # `reject_websocket_upgrade` semantics.
+          Logger.warning(
+            "Protocol not allowed: tenant=#{tenant_id} protocol=h2c " <>
+              "client_ip=#{client_ip}"
+          )
+
+          send_h2_goaway_close(socket)
+        else
+          Http2Handler.dispatch_byte_faithful_or_handle(
+            socket,
+            tenant_id,
+            protocol: :http2_prior_knowledge,
+            remaining_data: remaining_data,
+            connection_id: connection_id,
+            client_ip: client_ip,
+            user_id: nil,
+            auth_info: %{},
+            socket_type: :gen_tcp,
+            settings_sent: false
+          )
+        end
 
       {:error, reason} ->
         Logger.error("Invalid HTTP/2 preface: #{inspect(reason)}")
@@ -649,70 +667,150 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :continue
 
       {tenant_id, user_id, auth_info} ->
-        case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, tenant_id, []) do
-          {:streaming, decision} ->
-            Logger.debug(
-              "[streaming] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
+        cond do
+          not MapSet.member?(
+            Settings.get_allowed_inbound_protocols_set(tenant_id),
+            :http1
+          ) ->
+            Logger.warning(
+              "Protocol not allowed: tenant=#{tenant_id} protocol=http1 client_ip=#{real_client_ip}"
             )
 
-            # Record the inbound TCP connection here if it hasn't been
-            # recorded already. Auth happens at dispatch time and the
-            # parse-reserialize handler records inbound from
-            # `handle_http_request`, but the byte-faithful / streaming
-            # path bypasses that handler entirely. Without this call,
-            # http_exchange.inbound_connection_id stays nil for every
-            # streaming-path exchange (FR-033a).
-            inbound_connection_id =
-              Map.get(auth_info, :inbound_connection_id) ||
-                record_inbound_for_streaming(socket, real_client_ip, tenant_id, auth_info)
+            send_error_response(socket, 403, "Protocol not allowed for this tenant")
+            close_socket(socket)
+            :handled
 
-            byte_faithful_auth_info =
+          not h1_outbound_reachable?(tenant_id) ->
+            # Tenant's `allowed_outbound_protocols` doesn't permit any H1
+            # outbound (:http1 / :https1). HTTP/1.1 inbound can't bridge
+            # to H2-only outbound on the streaming or legacy paths today
+            # — reject 403 here so callers get a clear policy refusal
+            # instead of a 502 from a forced upstream connect attempt.
+            # Mirrors `BridgePolicy.check_outbound_policy/3`
+            # (`:protocol_not_allowed`) which
+            # `HttpProxyServer.determine_error_status/1` maps to 403.
+            outbound = Settings.get_allowed_outbound_protocols_set(tenant_id)
+
+            Logger.warning(
+              "Outbound protocol not allowed: tenant=#{tenant_id} protocol=http1 " <>
+                "allowed=#{inspect(MapSet.to_list(outbound))}"
+            )
+
+            send_error_response(
+              socket,
+              403,
+              "Outbound protocol not allowed for this tenant"
+            )
+
+            close_socket(socket)
+            :handled
+
+          true ->
+            dispatch_after_inbound_check(
+              socket,
+              initial_data,
+              real_client_ip,
+              tenant_id,
+              user_id,
               auth_info
-              |> Map.take([
-                :method,
-                :ip,
-                :tenant_id,
-                :display_name,
-                # Per-proxy-user dispatch overrides. Without these the BFF
-                # rule engine never sees the user's pinned rule_version
-                # (ProxyUserRuleVersionTest), and the mock/spy version
-                # selection collapses to whatever the tenant has active.
-                :rule_version,
-                :mock_version,
-                :spy_version
-              ])
-              |> Map.put(:proxy_user_id, user_id)
-              |> Map.put(:inbound_connection_id, inbound_connection_id)
-
-            ctx = %{
-              decision: {:streaming, decision},
-              tenant_id: tenant_id,
-              client_ip: real_client_ip,
-              auth_info: byte_faithful_auth_info,
-              inbound_connection_id: inbound_connection_id
-            }
-
-            result =
-              ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection(
-                socket,
-                ctx,
-                initial_data: initial_data
-              )
-
-            case result do
-              {:fallback, raw_bytes} ->
-                # Don't close the inbound — the parse-reserialize handler takes
-                # over ownership.
-                {:fallback, raw_bytes}
-
-              _ ->
-                close_socket(socket)
-                :handled
-            end
-
-          :legacy ->
-            :continue
+            )
         end
+    end
+  end
+
+  defp h1_outbound_reachable?(tenant_id) do
+    set = Settings.get_allowed_outbound_protocols_set(tenant_id)
+    MapSet.member?(set, :http1) or MapSet.member?(set, :https1)
+  end
+
+  # Send an empty SETTINGS frame, then GOAWAY with HTTP_1_1_REQUIRED
+  # (RFC 7540 §7), then close. Lets a well-behaved h2c client (e.g.
+  # `Mint.HTTP2`) cleanly distinguish "protocol refused" from
+  # "connection reset". The SETTINGS is the H2 handshake the client
+  # is waiting for after sending its preface; without it some clients
+  # block on the connect handshake before noticing the GOAWAY.
+  defp send_h2_goaway_close(socket) do
+    settings_frame = <<0::24, 0x4::8, 0x0::8, 0::1, 0::31>>
+    goaway_payload = <<0::1, 0::31, 0x0B::32>>
+
+    goaway_frame =
+      <<byte_size(goaway_payload)::24, 0x7::8, 0::8, 0::1, 0::31, goaway_payload::binary>>
+
+    _ = :gen_tcp.send(socket, settings_frame <> goaway_frame)
+    :gen_tcp.close(socket)
+  end
+
+  defp dispatch_after_inbound_check(
+         socket,
+         initial_data,
+         real_client_ip,
+         tenant_id,
+         user_id,
+         auth_info
+       ) do
+    case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, tenant_id, []) do
+      {:streaming, decision} ->
+        Logger.debug(
+          "[streaming] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
+        )
+
+        # Record the inbound TCP connection here if it hasn't been
+        # recorded already. Auth happens at dispatch time and the
+        # parse-reserialize handler records inbound from
+        # `handle_http_request`, but the byte-faithful / streaming
+        # path bypasses that handler entirely. Without this call,
+        # http_exchange.inbound_connection_id stays nil for every
+        # streaming-path exchange (FR-033a).
+        inbound_connection_id =
+          Map.get(auth_info, :inbound_connection_id) ||
+            record_inbound_for_streaming(socket, real_client_ip, tenant_id, auth_info)
+
+        byte_faithful_auth_info =
+          auth_info
+          |> Map.take([
+            :method,
+            :ip,
+            :tenant_id,
+            :display_name,
+            # Per-proxy-user dispatch overrides. Without these the BFF
+            # rule engine never sees the user's pinned rule_version
+            # (ProxyUserRuleVersionTest), and the mock/spy version
+            # selection collapses to whatever the tenant has active.
+            :rule_version,
+            :mock_version,
+            :spy_version
+          ])
+          |> Map.put(:proxy_user_id, user_id)
+          |> Map.put(:inbound_connection_id, inbound_connection_id)
+
+        ctx = %{
+          decision: {:streaming, decision},
+          tenant_id: tenant_id,
+          client_ip: real_client_ip,
+          auth_info: byte_faithful_auth_info,
+          inbound_connection_id: inbound_connection_id
+        }
+
+        result =
+          ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection(
+            socket,
+            ctx,
+            initial_data: initial_data
+          )
+
+        case result do
+          {:fallback, raw_bytes} ->
+            # Don't close the inbound — the parse-reserialize handler takes
+            # over ownership.
+            {:fallback, raw_bytes}
+
+          _ ->
+            close_socket(socket)
+            :handled
+        end
+
+      :legacy ->
+        :continue
     end
   end
 

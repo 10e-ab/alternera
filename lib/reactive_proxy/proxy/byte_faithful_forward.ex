@@ -263,6 +263,140 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
   # --- per-request dispatch ---
 
   defp handle_request(parsed, state) do
+    cond do
+      websocket_upgrade?(parsed) and not ws_inbound_allowed?(state) ->
+        emit_ws_refused(state)
+        send_protocol_refused(state.inbound, :protocol_not_allowed)
+        :ok
+
+      true ->
+        case check_protocol_policy(state) do
+          :ok ->
+            do_handle_request(parsed, state)
+
+          {:error, reason} ->
+            # `BridgePolicy` already logged the warning. Mirror legacy
+            # `HttpProxyServer.determine_error_status/1`: outbound or
+            # bridge refusal returns 403, not 502.
+            emit_policy_refused(state, reason)
+            send_protocol_refused(state.inbound, reason)
+            :ok
+        end
+    end
+  end
+
+  # Match `WebSocketHandler.websocket_upgrade?/1` — a request only
+  # counts as a WS upgrade when it carries Connection: upgrade +
+  # Upgrade: websocket + Sec-WebSocket-Version + Sec-WebSocket-Key.
+  # Without all four, the request is forwarded as plain HTTP (the
+  # upstream may then 200 the partial-upgrade request as a regular
+  # GET, which several `websocket_protocol_test.exs` cases exercise).
+  defp websocket_upgrade?(%{upgrade: upgrade, headers: headers}) when is_binary(upgrade) do
+    String.downcase(upgrade) |> String.contains?("websocket") and
+      header_contains?(headers, "connection", "upgrade") and
+      header_present?(headers, "sec-websocket-version") and
+      header_present?(headers, "sec-websocket-key")
+  end
+
+  defp websocket_upgrade?(_), do: false
+
+  defp header_contains?(headers, name, substring) do
+    Enum.any?(headers, fn {k, v} ->
+      String.downcase(to_string(k)) == name and
+        String.downcase(to_string(v)) |> String.contains?(substring)
+    end)
+  end
+
+  defp header_present?(headers, name) do
+    Enum.any?(headers, fn {k, _} -> String.downcase(to_string(k)) == name end)
+  end
+
+  defp ws_inbound_allowed?(%{tenant_id: nil}), do: true
+
+  defp ws_inbound_allowed?(state) do
+    ws_protocol =
+      case current_scheme() do
+        "https" -> :wss
+        _ -> :ws
+      end
+
+    state.tenant_id
+    |> ReactiveProxy.Settings.get_allowed_inbound_protocols_set()
+    |> MapSet.member?(ws_protocol)
+  end
+
+  defp emit_ws_refused(state) do
+    ws_protocol =
+      case current_scheme() do
+        "https" -> :wss
+        _ -> :ws
+      end
+
+    Logger.warning(
+      "Protocol not allowed: tenant=#{state.tenant_id} protocol=#{ws_protocol} " <>
+        "client_ip=#{state.client_ip}"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :websocket, :rejected],
+      %{count: 1},
+      %{tenant_id: state.tenant_id, reason: :disabled, source: :byte_faithful}
+    )
+  end
+
+  # Skip enforcement when we have no tenant context — defensively
+  # mirrors the H1PoolForwarder skip.
+  defp check_protocol_policy(%{tenant_id: nil}), do: :ok
+
+  defp check_protocol_policy(state) do
+    outbound_protocol =
+      case current_scheme() do
+        "https" -> :https1
+        _ -> :http1
+      end
+
+    opts = [
+      allowed_outbound_protocols_set:
+        ReactiveProxy.Settings.get_allowed_outbound_protocols_set(state.tenant_id),
+      inbound_protocol: "HTTP/1.1",
+      protocol_bridging: ReactiveProxy.Settings.get_protocol_bridging(state.tenant_id),
+      allowed_protocol_bridges:
+        ReactiveProxy.Settings.get_allowed_protocol_bridges(state.tenant_id)
+    ]
+
+    ReactiveProxy.Proxy.BridgePolicy.check_outbound_policy(
+      outbound_protocol,
+      opts,
+      state.tenant_id
+    )
+  end
+
+  defp emit_policy_refused(state, reason) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :bridge, :refused],
+      %{count: 1},
+      %{tenant_id: state.tenant_id, reason: reason, source: :byte_faithful}
+    )
+  end
+
+  defp send_protocol_refused(socket, reason) do
+    body =
+      case reason do
+        :protocol_not_allowed -> "Outbound protocol not allowed for this tenant"
+        :bridge_not_allowed -> "Protocol bridge not allowed for this tenant"
+        _ -> "Forbidden"
+      end
+
+    bytes =
+      "HTTP/1.1 403 Forbidden\r\n" <>
+        "Content-Length: #{byte_size(body)}\r\n" <>
+        "Connection: close\r\n\r\n" <> body
+
+    _ = do_send(socket, bytes)
+    :ok
+  end
+
+  defp do_handle_request(parsed, state) do
     rule_request = build_rule_request(parsed, state)
 
     cond do
