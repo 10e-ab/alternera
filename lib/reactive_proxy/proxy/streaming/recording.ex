@@ -304,10 +304,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
     {request_body, request_original_size, request_body_storage, request_content_type_for_storage} =
       BodyTee.to_recording_result(acc.request_body_tee, request_headers_map)
+      |> realize_body_if_needed(request_headers_map, ctx.tenant_id)
 
     {response_body, response_original_size, response_body_storage,
      response_content_type_for_storage} =
       BodyTee.to_recording_result(acc.response_body_tee, response_headers_map)
+      |> realize_body_if_needed(response_headers_map, ctx.tenant_id)
 
     client_ip = Map.get(ctx, :client_ip) || "127.0.0.1"
 
@@ -479,4 +481,67 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     private = Map.get(response, :private, %{})
     %{response | private: Map.put(private, :content_type, content_type)}
   end
+
+  # When `BodyTee` pre-bakes a `body_storage` map (file-spilled or
+  # truncated-inline), `HttpExchangeRecorder` short-circuits and stores
+  # the bytes verbatim — skipping its own decompression + redaction
+  # pipeline. For compressed responses or tenants with redaction enabled,
+  # that's wrong: a gzip body would land in storage compressed, and a
+  # sensitive value in a 64KB-truncated form-body would never be
+  # redacted. Detect those cases here, load the captured bytes back, drop
+  # the staging file (the recorder writes its own at the canonical path),
+  # and clear `body_storage` so the recorder runs the full pipeline.
+  defp realize_body_if_needed({body, original_size, nil, ct}, _headers, _tenant_id),
+    do: {body, original_size, nil, ct}
+
+  defp realize_body_if_needed({body, original_size, {:ok, storage} = bs, ct}, headers, tenant_id) do
+    if needs_recorder_pipeline?(storage, headers, tenant_id) do
+      content = read_body_storage(storage)
+      drop_staging_file(storage)
+      {content, original_size, nil, ct}
+    else
+      {body, original_size, bs, ct}
+    end
+  end
+
+  defp realize_body_if_needed(passthrough, _headers, _tenant_id), do: passthrough
+
+  defp needs_recorder_pipeline?(%{content_encoding: ce}, _headers, _tenant_id)
+       when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
+       do: true
+
+  defp needs_recorder_pipeline?(_storage, _headers, tenant_id) do
+    body_redaction_active?(tenant_id)
+  end
+
+  # A tenant with `redaction_enabled: true` but an empty
+  # `redact_body_patterns` list applies redaction to headers / query
+  # params only — body bytes pass through unchanged. Pulling a
+  # multi-MB body back from a staging file just to run a no-op
+  # `redact_body/2` would needlessly inflate storage churn and break
+  # the `original_body_size` accounting on truncated-inline shapes.
+  defp body_redaction_active?(tenant_id) do
+    DataRedactor.redaction_enabled?(tenant_id) and
+      case ReactiveProxy.Settings.get_redact_body_patterns(tenant_id) do
+        list when is_list(list) and list != [] -> true
+        _ -> false
+      end
+  end
+
+  defp read_body_storage(%{storage_type: :file, file_path: path}) when is_binary(path) do
+    case File.read(path) do
+      {:ok, content} -> content
+      {:error, _} -> <<>>
+    end
+  end
+
+  defp read_body_storage(%{content: content}) when is_binary(content), do: content
+  defp read_body_storage(_), do: <<>>
+
+  defp drop_staging_file(%{storage_type: :file, file_path: path}) when is_binary(path) do
+    _ = File.rm(path)
+    :ok
+  end
+
+  defp drop_staging_file(_), do: :ok
 end

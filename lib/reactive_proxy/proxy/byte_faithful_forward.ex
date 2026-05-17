@@ -2043,11 +2043,18 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     # results pass through `body` + `original_body_size`; truncated and
     # file-spilled results carry a complete `BodyStorage.storage_result()`
     # via `body_storage`, which the recorder treats as authoritative.
+    # Compressed bodies and tenants with redaction enabled need to round-
+    # trip through the recorder's decompress + redact pipeline, so we
+    # un-bake `body_storage` in those cases (see
+    # `Streaming.Recording.realize_body_if_needed/3` for the matching
+    # logic on the streaming substrate).
     {request_body, request_original_size, request_body_storage, _} =
       BodyTee.to_recording_result(Map.get(response, :request_body_tee), request_headers_map)
+      |> realize_body_if_needed(request_headers_map, state.tenant_id)
 
     {response_body, _response_original_size, response_body_storage, _} =
       BodyTee.to_recording_result(Map.get(response, :body_tee), response_headers_map)
+      |> realize_body_if_needed(response_headers_map, state.tenant_id)
 
     rule_meta = Map.get(state, :rule_meta, %{})
 
@@ -2117,6 +2124,62 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
 
   defp maybe_put_response_body_storage(response, {:ok, _} = storage),
     do: Map.put(response, :body_storage, storage)
+
+  # Mirror of `Streaming.Recording.realize_body_if_needed/3`. See that
+  # function for the rationale — short version: a pre-baked `body_storage`
+  # short-circuits the recorder's decompress + redact pipeline, which is
+  # only safe when the body has neither.
+  defp realize_body_if_needed({body, original_size, nil, ct}, _headers, _tenant_id),
+    do: {body, original_size, nil, ct}
+
+  defp realize_body_if_needed({body, original_size, {:ok, storage} = bs, ct}, headers, tenant_id) do
+    if needs_recorder_pipeline?(storage, headers, tenant_id) do
+      content = read_body_storage(storage)
+      drop_staging_file(storage)
+      {content, original_size, nil, ct}
+    else
+      {body, original_size, bs, ct}
+    end
+  end
+
+  defp realize_body_if_needed(passthrough, _headers, _tenant_id), do: passthrough
+
+  defp needs_recorder_pipeline?(%{content_encoding: ce}, _headers, _tenant_id)
+       when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
+       do: true
+
+  defp needs_recorder_pipeline?(_storage, _headers, tenant_id) do
+    body_redaction_active?(tenant_id)
+  end
+
+  # A tenant with redaction enabled but no body patterns applies
+  # redaction only to headers / query params; pulling bodies back from
+  # staging just to run a no-op `redact_body/2` would lose the
+  # original-size accounting on truncated-inline shapes.
+  defp body_redaction_active?(tenant_id) do
+    ReactiveProxy.DataRedactor.redaction_enabled?(tenant_id) and
+      case ReactiveProxy.Settings.get_redact_body_patterns(tenant_id) do
+        list when is_list(list) and list != [] -> true
+        _ -> false
+      end
+  end
+
+  defp read_body_storage(%{storage_type: :file, file_path: path}) when is_binary(path) do
+    case File.read(path) do
+      {:ok, content} -> content
+      {:error, _} -> <<>>
+    end
+  end
+
+  defp read_body_storage(%{content: content}) when is_binary(content), do: content
+  defp read_body_storage(_), do: <<>>
+
+  defp drop_staging_file(%{storage_type: :file, file_path: path}) when is_binary(path) do
+    _ = File.rm(path)
+    :ok
+  end
+
+  defp drop_staging_file(_), do: :ok
 
   defp downcase_keys(headers) when is_map(headers) do
     Map.new(headers, fn {k, v} -> {String.downcase(to_string(k)), v} end)
