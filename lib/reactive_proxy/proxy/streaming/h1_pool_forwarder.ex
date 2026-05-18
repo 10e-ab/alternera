@@ -628,131 +628,278 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp do_forward_via_bridge(state, parsed, _outbound_protocol) do
-    # Read the request body from the inbound socket into memory. For the
-    # initial Phase C cut this buffers the full body; streaming-feed of
-    # large bodies into the translator is a refinement (mirrors T011's
-    # InspectionBuffer cap pattern).
-    case read_full_request_body(state, parsed) do
-      {:ok, body, state} ->
+    # H2's `:path` pseudo-header MUST be the origin-form path-and-query
+    # (RFC 7540 §8.1.2.3). Proxy-form request lines (`GET
+    # http://h:p/abs HTTP/1.1`) arrive on the inbound socket as
+    # `parsed.target == "http://h:p/abs"` — forwarding that verbatim
+    # would put the absolute URI into `:path` and break every H2
+    # upstream.
+    h2_path =
+      case parsed.target do
+        "http://" <> _ -> uri_path_and_query(parsed.target)
+        "https://" <> _ -> uri_path_and_query(parsed.target)
+        other -> other
+      end
 
-        # H2's `:path` pseudo-header MUST be the origin-form path-and-query
-        # (RFC 7540 §8.1.2.3). Proxy-form request lines (`GET
-        # http://h:p/abs HTTP/1.1`) arrive on the inbound socket as
-        # `parsed.target == "http://h:p/abs"` — forwarding that verbatim
-        # would put the absolute URI into `:path` and break every H2
-        # upstream.
-        h2_path =
-          case parsed.target do
-            "http://" <> _ -> uri_path_and_query(parsed.target)
-            "https://" <> _ -> uri_path_and_query(parsed.target)
-            other -> other
-          end
+    request_line = {parsed.method, h2_path, "HTTP/1.1"}
+    owner = self()
+    has_body? = parsed.body_mode != :none
 
-        request_line = {parsed.method, h2_path, "HTTP/1.1"}
-        owner = self()
+    # Build the recording accumulator with the request side captured;
+    # the translator captures the response side and signals it back
+    # on `:exchange_done` so we can emit a complete `http_exchanges`
+    # row with `protocol_version = HTTP/2`.
+    rec_acc = start_recording(state, parsed)
 
-        # Build the recording accumulator with the request side captured;
-        # the translator captures the response side and signals it back
-        # on `:exchange_done` so we can emit a complete `http_exchanges`
-        # row with `protocol_version = HTTP/2`.
-        rec_acc =
-          state
-          |> start_recording(parsed)
-          |> Recording.capture_request_data(body)
-
-        case ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.start(
-               state.inbound_socket,
-               request_line,
-               parsed.headers,
-               {parsed.host, parsed.port, state.upstream_scheme},
-               tenant_id: state.tenant_id,
-               owner_pid: owner,
-               request_body: body,
-               request_end_stream?: true,
-               transport: state.inbound_transport
-             ) do
-          {:ok, handle} ->
-            wait_for_bridge_completion(state, parsed, handle, rec_acc)
-
-          {:error, reason} ->
-            # Bridge couldn't reach upstream over HTTP/2 — e.g. h2c
-            # cleartext upstream is actually H1-only, so the H2 preface
-            # bounces. When the tenant allows H1 outbound AND the request
-            # has no body (the only case where we can cleanly re-pump
-            # without buffering machinery), fall back to the regular H1
-            # pool path so the request still completes — matches the
-            # `http2_fallback_to_http1` semantics the legacy parse-
-            # reserialize path provided.
-            if parsed.body_mode == :none and h1_outbound_allowed?(state.tenant_id) do
-              Logger.info(
-                "[H1PoolForwarder] H1→H2 bridge start failed (#{inspect(reason)}); " <>
-                  "falling back to H1 pool"
-              )
-
-              do_forward(state, parsed)
-            else
-              Logger.warning("[H1PoolForwarder] H1→H2 bridge start failed: #{inspect(reason)}")
-              emit_bridge_failure_recording(state, parsed, rec_acc, 502)
-              send_error(state.inbound_socket, state.inbound_transport, 502)
-              {:ok, :close, state}
-            end
+    case ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.start(
+           state.inbound_socket,
+           request_line,
+           parsed.headers,
+           {parsed.host, parsed.port, state.upstream_scheme},
+           tenant_id: state.tenant_id,
+           owner_pid: owner,
+           request_body: <<>>,
+           request_end_stream?: not has_body?,
+           transport: state.inbound_transport
+         ) do
+      {:ok, handle} ->
+        if has_body? do
+          stream_request_body_via_bridge(state, parsed, handle, rec_acc)
+        else
+          wait_for_bridge_completion(state, parsed, handle, rec_acc)
         end
 
-      {:error, _reason} ->
-        send_error(state.inbound_socket, state.inbound_transport, 400)
+      {:error, reason} ->
+        # Bridge couldn't reach upstream over HTTP/2 — e.g. h2c
+        # cleartext upstream is actually H1-only, so the H2 preface
+        # bounces. When the tenant allows H1 outbound, fall back to the
+        # regular H1 pool path so the request still completes — matches
+        # the `http2_fallback_to_http1` semantics the legacy parse-
+        # reserialize path provided. Bodied requests can fall back too:
+        # the body bytes are still on the inbound socket (nothing was
+        # consumed beyond the head, since the translator hadn't asked
+        # for chunks yet), and `do_forward` will drain them via the
+        # regular H1 path.
+        if h1_outbound_allowed?(state.tenant_id) do
+          Logger.info(
+            "[H1PoolForwarder] H1→H2 bridge start failed (#{inspect(reason)}); " <>
+              "falling back to H1 pool"
+          )
+
+          do_forward(state, parsed)
+        else
+          Logger.warning("[H1PoolForwarder] H1→H2 bridge start failed: #{inspect(reason)}")
+          emit_bridge_failure_recording(state, parsed, rec_acc, 502)
+          send_error(state.inbound_socket, state.inbound_transport, 502)
+          {:ok, :close, state}
+        end
+    end
+  end
+
+  # Drives the request body forwarding loop. The translator already
+  # opened the outbound H2 stream and is waiting for `{:feed_body, …}`
+  # messages; we drain inbound H1 body bytes (length-framed or chunked-
+  # decoded), call `feed_body/3` per chunk, then `feed_body(<<>>, true)`
+  # to signal EOF. The translator's own loop receives `feed_body`
+  # interleaved with H2 holder events, so reading bytes here doesn't
+  # block its response-side handling.
+  defp stream_request_body_via_bridge(state, parsed, handle, rec_acc) do
+    feed_init =
+      case parsed.body_mode do
+        :content_length ->
+          {:content_length, parsed.content_length}
+
+        :chunked ->
+          {:chunked, ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)}
+      end
+
+    case drain_inbound_body_to_translator(state, handle, rec_acc, feed_init, %{paused?: false}) do
+      {:ok, state, rec_acc} ->
+        wait_for_bridge_completion(state, parsed, handle, rec_acc)
+
+      {:done_early, state, rec_acc, summary} ->
+        # Translator finalized while we were still draining the inbound
+        # body (e.g. upstream RST_STREAM closed the H2 stream). Emit
+        # the recording with whatever the translator captured. We MUST
+        # close the inbound connection — leftover request body bytes
+        # are still in the socket and would corrupt the next request's
+        # parse on a keep-alive reuse.
+        emit_bridge_recording(state, parsed, rec_acc, summary)
+        {:ok, :close, state}
+
+      {:error, reason, state, rec_acc} ->
+        Logger.warning(
+          "[H1PoolForwarder] H1→H2 bridge body forwarding failed: #{inspect(reason)}"
+        )
+
+        ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.abort(handle, reason)
+        emit_bridge_failure_recording(state, parsed, rec_acc, 400)
+        send_error_safe(state.inbound_socket, state.inbound_transport, 400)
         {:ok, :close, state}
     end
   end
 
-  defp read_full_request_body(state, %{body_mode: :none}), do: {:ok, <<>>, state}
-
-  defp read_full_request_body(state, %{body_mode: :content_length, content_length: n}) do
-    drain_cl(state, n, [])
+  # Length-framed: drain `remaining` body bytes from the recv buffer
+  # (and additional reads), forwarding each to the translator. EOF is
+  # signaled with an empty `feed_body(<<>>, true)` after the last byte.
+  # `bp` carries the backpressure state — on `:flow_paused` from the
+  # translator we suspend inbound reads until `:flow_resumed` (T045).
+  defp drain_inbound_body_to_translator(
+         state,
+         handle,
+         rec_acc,
+         {:content_length, 0},
+         _bp
+       ) do
+    :ok = feed_body(handle, <<>>, true)
+    {:ok, state, rec_acc}
   end
 
-  defp read_full_request_body(state, %{body_mode: :chunked}) do
-    # `:unwrap` mode strips chunked framing from `consumed`, so we can
-    # accumulate decoded body bytes directly — exactly what we need to
-    # feed the outbound H2 stream as DATA frames. Without this the bridge
-    # used to fall back to an empty body for every chunked request.
-    decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)
-    drain_chunked(state, decoder, [])
+  defp drain_inbound_body_to_translator(state, handle, rec_acc, feed_state, bp) do
+    case check_translator_backpressure(handle, bp) do
+      {:halt, summary, bp} ->
+        # Translator finalized early — stop draining and let the caller
+        # finish recording from the summary.
+        _ = bp
+        {:done_early, state, rec_acc, summary}
+
+      {:cont, %{paused?: true} = bp} ->
+        case wait_for_resume_or_done(handle) do
+          {:resumed, bp} ->
+            drain_inbound_body_to_translator(state, handle, rec_acc, feed_state, bp)
+
+          {:done_early, summary} ->
+            {:done_early, state, rec_acc, summary}
+
+          {:error, reason} ->
+            {:error, reason, state, rec_acc}
+        end
+
+      {:cont, bp} ->
+        do_drain_step(state, handle, rec_acc, feed_state, bp)
+    end
   end
 
-  defp drain_cl(state, 0, acc), do: {:ok, IO.iodata_to_binary(Enum.reverse(acc)), state}
+  # Non-blocking peek for translator backpressure events. Pulls all
+  # pending events out of the mailbox so we can collapse a flapping
+  # paused/resumed pair into the final state.
+  defp check_translator_backpressure(handle, bp) do
+    ref = handle.ref
 
-  defp drain_cl(state, remaining, acc) when byte_size(state.recv_buffer) > 0 do
+    receive do
+      {:h1_to_h2_translator, ^ref, :flow_paused} ->
+        check_translator_backpressure(handle, %{bp | paused?: true})
+
+      {:h1_to_h2_translator, ^ref, :flow_resumed} ->
+        check_translator_backpressure(handle, %{bp | paused?: false})
+
+      {:h1_to_h2_translator, ^ref, {:exchange_done, summary}} ->
+        {:halt, summary, bp}
+    after
+      0 -> {:cont, bp}
+    end
+  end
+
+  defp wait_for_resume_or_done(handle) do
+    ref = handle.ref
+
+    receive do
+      {:h1_to_h2_translator, ^ref, :flow_resumed} ->
+        {:resumed, %{paused?: false}}
+
+      {:h1_to_h2_translator, ^ref, :flow_paused} ->
+        # Spurious — already paused. Keep waiting.
+        wait_for_resume_or_done(handle)
+
+      {:h1_to_h2_translator, ^ref, {:exchange_done, summary}} ->
+        {:done_early, summary}
+    after
+      60_000 -> {:error, :backpressure_timeout}
+    end
+  end
+
+  defp do_drain_step(state, handle, rec_acc, {:content_length, remaining}, bp)
+       when remaining > 0 and byte_size(state.recv_buffer) > 0 do
     take = min(remaining, byte_size(state.recv_buffer))
     chunk = binary_part(state.recv_buffer, 0, take)
     rest = binary_part(state.recv_buffer, take, byte_size(state.recv_buffer) - take)
-    drain_cl(%{state | recv_buffer: rest}, remaining - take, [chunk | acc])
+    end_stream? = remaining - take == 0
+    :ok = feed_body(handle, chunk, end_stream?)
+    rec_acc = Recording.capture_request_data(rec_acc, chunk)
+
+    drain_inbound_body_to_translator(
+      %{state | recv_buffer: rest},
+      handle,
+      rec_acc,
+      {:content_length, remaining - take},
+      bp
+    )
   end
 
-  defp drain_cl(state, remaining, acc) do
+  defp do_drain_step(state, handle, rec_acc, {:content_length, remaining}, bp)
+       when remaining > 0 do
     case do_recv_inbound(state, min(remaining, 64 * 1024), @recv_timeout_default) do
-      {:ok, bytes} -> drain_cl(state, remaining - byte_size(bytes), [bytes | acc])
-      {:error, reason} -> {:error, reason}
+      {:ok, bytes} ->
+        drain_inbound_body_to_translator(
+          %{state | recv_buffer: bytes},
+          handle,
+          rec_acc,
+          {:content_length, remaining},
+          bp
+        )
+
+      {:error, reason} ->
+        {:error, reason, state, rec_acc}
     end
   end
 
-  defp drain_chunked(state, decoder, acc) do
+  # Chunked: feed bytes through `H1ChunkedDecoder`, send each decoded
+  # body chunk to the translator. `:done` flushes the rest and EOF;
+  # `:more` waits for more inbound bytes.
+  defp do_drain_step(state, handle, rec_acc, {:chunked, decoder}, bp) do
     case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, state.recv_buffer) do
       {:done, body, leftover} ->
-        full_body = IO.iodata_to_binary([acc, body])
-        {:ok, full_body, %{state | recv_buffer: leftover}}
+        rec_acc =
+          if byte_size(body) > 0 do
+            :ok = feed_body(handle, body, false)
+            Recording.capture_request_data(rec_acc, body)
+          else
+            rec_acc
+          end
+
+        :ok = feed_body(handle, <<>>, true)
+        {:ok, %{state | recv_buffer: leftover}, rec_acc}
 
       {:more, body, new_decoder} ->
+        rec_acc =
+          if byte_size(body) > 0 do
+            :ok = feed_body(handle, body, false)
+            Recording.capture_request_data(rec_acc, body)
+          else
+            rec_acc
+          end
+
         case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, @recv_timeout_default) do
           {:ok, bytes} ->
-            drain_chunked(%{state | recv_buffer: bytes}, new_decoder, [acc, body])
+            drain_inbound_body_to_translator(
+              %{state | recv_buffer: bytes},
+              handle,
+              rec_acc,
+              {:chunked, new_decoder},
+              bp
+            )
 
           {:error, reason} ->
-            {:error, reason}
+            {:error, reason, state, rec_acc}
         end
 
       {:error, reason} ->
-        {:error, reason}
+        {:error, reason, state, rec_acc}
     end
+  end
+
+  defp feed_body(handle, bytes, end_stream?) do
+    ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.feed_body(handle, bytes, end_stream?)
   end
 
   defp wait_for_bridge_completion(state, parsed, handle, rec_acc) do
@@ -829,10 +976,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp init_zero_tee(_acc), do: ReactiveProxy.Proxy.BodyTee.init(on_overflow: :discard)
 
   defp append_response_trailers(acc, list) when is_list(list) and list != [] do
-    # Trailing headers go on `response_trailers` in the row. For now we
-    # don't have a hook on Recording to capture trailers separately, so
-    # this is a no-op until tests demand it.
-    acc
+    Recording.capture_response_trailers(acc, list)
   end
 
   defp append_response_trailers(acc, _), do: acc

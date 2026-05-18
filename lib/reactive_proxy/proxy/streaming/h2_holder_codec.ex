@@ -2460,6 +2460,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_trailers, decoded}) do
+    # Capture trailers in the stream's recording accumulator before the
+    # release-and-emit cycle so they land in `response_trailing_headers`
+    # on the http_exchanges row. Skips silently if the stream is gone
+    # (race with RST) or has no rec attached (mock-served stream).
+    state =
+      case Map.fetch(state.streams, sid) do
+        {:ok, %{rec: rec} = entry} when not is_nil(rec) ->
+          new_rec = Recording.capture_response_trailers(rec, decoded)
+          %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+
+        _ ->
+          state
+      end
+
     case H2HpackCodecPair.encode(state.hpack, decoded) do
       {:ok, header_block, hpack} ->
         flags = end_headers_flag() ||| end_stream_flag()

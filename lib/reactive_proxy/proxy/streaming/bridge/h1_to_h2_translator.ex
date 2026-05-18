@@ -298,6 +298,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     %{state | response_done?: true, request_done?: true}
   end
 
+  # T045: H2 holder backpressure events. Forward to the inbound-side
+  # owner (the H1PoolForwarder) so it can suspend / resume reads on
+  # the inbound socket. The translator itself does nothing — its
+  # `forward_request_body` already returns :ok even when the holder
+  # buffers internally, but unbounded buffering is a memory risk.
+  defp handle_outbound_event(state, :flow_paused) do
+    send(state.owner_pid, {:h1_to_h2_translator, state.ref, :flow_paused})
+    state
+  end
+
+  defp handle_outbound_event(state, :flow_resumed) do
+    send(state.owner_pid, {:h1_to_h2_translator, state.ref, :flow_resumed})
+    state
+  end
+
   defp handle_outbound_event(state, _other), do: state
 
   defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, nil) do

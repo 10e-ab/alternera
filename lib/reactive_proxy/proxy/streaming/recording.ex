@@ -57,6 +57,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               response_status: nil,
               response_headers: [],
               response_body_tee: nil,
+              # Decoded trailing HEADERS from the upstream response.
+              # Populated via `capture_response_trailers/2` — currently
+              # the H1→H2 bridge translator routes H2 trailers through
+              # this. Filtered through `DataRedactor` like regular
+              # response headers at emit time.
+              response_trailers: [],
               forwarding_mode_override: nil,
               # Lazy body-tee config used by `capture_request_data/2` and
               # `capture_response_data/2` when the caller hasn't pre-
@@ -203,6 +209,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     Enum.find_value(decoded, fn {k, v} ->
       if String.downcase(k) == "content-type", do: v
     end)
+  end
+
+  @doc """
+  Capture trailing HEADERS sent after the response body (HTTP/2
+  trailing HEADERS, HTTP/1.1 chunked trailers). Appended to
+  `:response_trailers` verbatim; redaction happens at emit time
+  alongside regular response headers. Empty / nil inputs are no-ops.
+  """
+  @spec capture_response_trailers(Accumulator.t(), [{binary(), binary()}] | nil) ::
+          Accumulator.t()
+  def capture_response_trailers(%Accumulator{} = acc, nil), do: acc
+  def capture_response_trailers(%Accumulator{} = acc, []), do: acc
+
+  def capture_response_trailers(%Accumulator{} = acc, trailers) when is_list(trailers) do
+    %{acc | response_trailers: acc.response_trailers ++ trailers}
   end
 
   @doc "Capture a chunk of response body bytes via `BodyTee`. No-op for empty input."
@@ -367,12 +388,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # upstream side.
     upstream_protocol = Map.get(ctx, :upstream_protocol, "HTTP/2")
 
+    # Strip pseudo-headers (`:status`, etc.) from trailers — HTTP/2
+    # trailing HEADERS MUST NOT carry pseudo-headers (RFC 7540 §8.1.2.1)
+    # but defensive filtering keeps a misbehaving upstream from
+    # polluting the recorded `response_trailing_headers`. The legacy
+    # path's `trailers_to_map/1` would also drop them since pseudo keys
+    # don't survive as regular response headers, but explicit is better
+    # than implicit here.
+    response_trailers =
+      Enum.reject(acc.response_trailers, fn {k, _} ->
+        String.starts_with?(k, ":")
+      end)
+
     response_struct =
       %Response{
         status: response_status,
         headers: response_headers_map,
         body: response_body,
-        trailers: [],
+        trailers: response_trailers,
         private: %{
           protocol_version: upstream_protocol,
           protocol_negotiated: true,
