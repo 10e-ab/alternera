@@ -1553,6 +1553,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp handle_inbound_frame({:rst_stream, sid, code}, state) do
     case Map.fetch(state.streams, sid) do
+      {:ok, %{bridge_translator: translator}} when not is_nil(translator) ->
+        # Bridge-served stream — tell the translator to abort the H1
+        # upstream exchange. Without this the translator runs to natural
+        # completion (e.g. a slow Plug handler stays in `Process.sleep`),
+        # blocking the upstream worker and any synchronous calls into the
+        # server. Mirrors the holder's `reset_stream` semantics.
+        H2ToH1Translator.abort(translator)
+        release_stream(state, sid)
+
       {:ok, %{handle: nil}} ->
         # Mock-served stream — no upstream to reset.
         release_stream(state, sid)
@@ -1984,8 +1993,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
           # The claim was made but never tied to a stream record — release it now.
           if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-          send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
-          state
+
+          # `:no_capacity` / `:goaway` mean WE are refusing the stream (or
+          # upstream is shutting down). RFC 7540 REFUSED_STREAM is the
+          # correct H2-layer signal — clients may safely retry on a fresh
+          # stream. Anything else is "upstream is unreachable", which is a
+          # 502 in HTTP semantics; Mint surfaces RST_STREAM as a stream
+          # error (no `:status` response), so without this path the client
+          # has to time out instead of getting a clean gateway error.
+          case reason do
+            r when r in [:no_capacity, :goaway] ->
+              send_inbound_rst(state, inbound_sid, h2_internal_error_for(r))
+              state
+
+            _ ->
+              send_bridge_refused(state, inbound_sid, 502, "upstream_unreachable\r\n")
+          end
         end
     end
   end
