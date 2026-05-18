@@ -145,12 +145,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           parsed.ws_upgrade? ->
             handoff_to_legacy_for_ws(state, parsed)
 
-          ReactiveProxy.Proxy.Streaming.H2cUpgrade.detect_upgrade?(parsed.headers) ->
+          ReactiveProxy.Proxy.Streaming.H2cUpgrade.detect_upgrade?(parsed.headers) and
+              tenant_allows_h2c_inbound?(state.tenant_id) ->
             # Feature 024 Phase D (T058): h2c upgrade dispatch. The
             # upgrade module owns the socket from here — sends 101,
             # reads preface, injects stream 1, hands off to
             # H2HolderCodec which runs the connection to its natural
-            # close.
+            # close. When the tenant doesn't allow h2c inbound, fall
+            # through and let the regular H1 forward path serve the
+            # request — the upgrade headers are stripped before send
+            # in `do_proxy_exchange` so the upstream sees a plain
+            # HTTP/1.1 request.
             handoff_to_h2c_upgrade(state, parsed)
 
           auto_mock_request?(parsed.headers) ->
@@ -192,6 +197,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp auto_mock_request?(headers_list) do
     headers_map = Map.new(headers_list, fn {k, v} -> {k, v} end)
     ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) != :no_header
+  end
+
+  # Skip the gate without a tenant — the request is going to fall
+  # through to the legacy path either way (no tenant ⇒ no settings ⇒
+  # no real h2c handling makes sense).
+  defp tenant_allows_h2c_inbound?(nil), do: false
+
+  defp tenant_allows_h2c_inbound?(tenant_id) when is_binary(tenant_id) do
+    MapSet.member?(ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id), :h2c)
+  rescue
+    _ -> false
   end
 
   # WebSocket upgrades aren't serviced by the pool path — a 101 hijacks
@@ -336,15 +352,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     String.downcase(v) != "close"
   end
 
-  # An actual upgrade request requires BOTH `Upgrade:` and a connection
-  # token containing "upgrade" (RFC 9110 §7.8). `Connection: Upgrade,
-  # KeepAlive` without an Upgrade header is a byte-faithful test fixture
-  # — proxy must NOT treat as upgrade.
+  # A WebSocket upgrade requires `Upgrade: websocket` AND a connection
+  # token containing "upgrade" (RFC 9110 §7.8 + RFC 6455 §4.2.1). h2c
+  # upgrades (RFC 7540 §3.2) also use Connection: Upgrade but with
+  # `Upgrade: h2c` — they MUST NOT trip this flag, since the cond in
+  # `loop/1` would otherwise hand them to the WebSocket fallback instead
+  # of `H2cUpgrade`. `Connection: Upgrade, KeepAlive` without any
+  # `Upgrade` header is also not a real upgrade.
   defp upgrade_from(nil, _), do: false
   defp upgrade_from(_upgrade, nil), do: false
 
-  defp upgrade_from(_upgrade, conn) when is_binary(conn) do
-    String.contains?(String.downcase(conn), "upgrade")
+  defp upgrade_from(upgrade, conn) when is_binary(upgrade) and is_binary(conn) do
+    String.downcase(upgrade) == "websocket" and
+      String.contains?(String.downcase(conn), "upgrade")
   end
 
   defp parse_request_line(line) do

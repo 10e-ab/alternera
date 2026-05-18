@@ -61,7 +61,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   alias ReactiveProxy.Proxy.ByteFaithfulForward
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
+  alias ReactiveProxy.Proxy.Streaming.H2cUpgrade
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
+  alias ReactiveProxy.Proxy.Streaming.Http1RequestParser
   alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
 
   @type ctx :: %{
@@ -122,6 +124,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
       not h1_via_pool?(tenant_id) ->
         dispatch_h1_legacy(inbound_socket, ctx, decision, opts)
 
+      # h2c upgrade (RFC 7540 §3.2) is a connection-level switch. The
+      # pool path's `H1PoolForwarder.loop` honors it via
+      # `H2cUpgrade.execute_upgrade`, handing the socket to
+      # `H2HolderCodec` for the H2 phase — which has its own interception
+      # support (T009–T011), so routing the upgrade itself through the
+      # pool doesn't lose any rule/mock/spy semantics. Without this
+      # bypass, tenants with active interception fall to
+      # `ByteFaithfulForward` which forwards bytes verbatim; the upstream
+      # never honors the h2c Upgrade header and the client sees a plain
+      # HTTP/1.1 response instead of a 101. Gated on the tenant actually
+      # allowing h2c inbound; otherwise the rule/mock/spy path is more
+      # important than the upgrade and interception wins.
+      h2c_upgrade_in_initial?(opts) and tenant_allows_h2c_inbound?(tenant_id) ->
+        dispatch_h1_via_pool(inbound_socket, ctx, decision, opts)
+
       # Cut #1 of FR-017a doesn't run rules / mocks / spies in the pool
       # path. Per-tenant flag is computed by `TenantFlags`; when set,
       # dispatch to the legacy `ByteFaithfulForward` which has the
@@ -131,6 +148,41 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
       true ->
         dispatch_h1_via_pool(inbound_socket, ctx, decision, opts)
+    end
+  end
+
+  # Peek the connection's first request head and return true iff it's a
+  # valid h2c upgrade triplet (`Upgrade: h2c`, `Connection: upgrade`,
+  # `HTTP2-Settings: …`). Returns false for any parser shortfall —
+  # `initial_data` missing, head not yet complete, or upgrade headers
+  # absent — so a parse miss leaves the original dispatch decision
+  # unchanged.
+  defp tenant_allows_h2c_inbound?(nil), do: false
+
+  defp tenant_allows_h2c_inbound?(tenant_id) when is_binary(tenant_id) do
+    MapSet.member?(ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id), :h2c)
+  rescue
+    _ -> false
+  end
+
+  defp h2c_upgrade_in_initial?(opts) do
+    case Keyword.get(opts, :initial_data) do
+      nil ->
+        false
+
+      <<>> ->
+        false
+
+      data when is_binary(data) ->
+        parser = Http1RequestParser.new()
+
+        case Http1RequestParser.feed(parser, data) do
+          {:complete, %{headers: headers}, _rest} ->
+            H2cUpgrade.detect_upgrade?(headers)
+
+          _ ->
+            false
+        end
     end
   end
 
