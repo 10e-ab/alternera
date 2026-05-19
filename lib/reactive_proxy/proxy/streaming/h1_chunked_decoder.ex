@@ -32,8 +32,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
     %__MODULE__{unwrap?: Keyword.get(opts, :unwrap, false)}
   end
 
+  @type trailer :: {name :: binary(), value :: binary()}
+
   @spec feed(t(), binary()) ::
-          {:done, consumed :: binary(), leftover :: binary()}
+          {:done, consumed :: binary(), leftover :: binary(), [trailer()]}
           | {:more, consumed :: binary(), t()}
           | {:error, term()}
   def feed(decoder, <<>>), do: {:more, <<>>, decoder}
@@ -152,7 +154,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
           if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
 
         next_consumed = if d.unwrap?, do: consumed, else: consumed <> from_input
-        {:done, next_consumed, leftover}
+        {:done, next_consumed, leftover, []}
 
       # Need more bytes to decide / find \r\n\r\n.
       :binary.match(full, "\r\n\r\n") == :nomatch ->
@@ -161,6 +163,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
 
       true ->
         {pos, 4} = :binary.match(full, "\r\n\r\n")
+        # `pos` indexes the start of \r\n\r\n. Header lines occupy [0, pos+2)
+        # so the trailing `\r\n` of the last header is included; the empty
+        # `\r\n` at the end is the section terminator.
+        trailer_section = binary_part(full, 0, pos + 2)
+        trailers = parse_trailer_lines(trailer_section)
+
         section_total = pos + 4
         bytes_from_input = max(0, section_total - byte_size(d.trailer_buf))
         leftover = binary_part(full, section_total, byte_size(full) - section_total)
@@ -169,8 +177,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
           if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
 
         next_consumed = if d.unwrap?, do: consumed, else: consumed <> from_input
-        {:done, next_consumed, leftover}
+        {:done, next_consumed, leftover, trailers}
     end
+  end
+
+  # Parse the trailer section (everything from the start of trailers up to
+  # and including the trailing \r\n of the last header). Splits on \r\n,
+  # drops the final empty line, returns `{lowercased_name, value}` pairs
+  # in arrival order. Malformed lines (no colon) are skipped.
+  defp parse_trailer_lines(section) when is_binary(section) do
+    section
+    |> :binary.split("\r\n", [:global])
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.flat_map(fn line ->
+      case :binary.split(line, ":", [:global]) do
+        [name, value | rest] ->
+          full_value = Enum.join([value | rest], ":") |> String.trim()
+          [{String.downcase(String.trim(name)), full_value}]
+
+        _ ->
+          []
+      end
+    end)
   end
 
   defp parse_chunk_size(line) do

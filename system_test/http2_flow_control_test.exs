@@ -98,10 +98,20 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
 
   setup do
     tenant = SystemTestHelper.get_system_test_tenant()
-    # Start HTTPS TestServer with Bandit for HTTP/2 support on outbound
+    # Use h2c (cleartext H2) upstream. The Mint client below is also
+    # h2c — its requests carry `:scheme: "http"`. The streaming holder
+    # uses the inbound `:scheme` to pick the upstream transport, so a
+    # `scheme: :https` TestServer would force the holder to open a
+    # plaintext socket against a TLS port and read `:closed` from the
+    # TLS handshake's reject. Either side could change to TLS instead,
+    # but matching them keeps the test focused on flow control rather
+    # than scheme negotiation.
     TestServer.start(
-      scheme: :https,
-      http_server: {TestServer.HTTPServer.Bandit, []}
+      scheme: :http,
+      http_server: {
+        TestServer.HTTPServer.Bandit,
+        [http_1_options: [enabled: false], http_2_options: [enabled: true]]
+      }
     )
 
     # Give TestServer time to fully start

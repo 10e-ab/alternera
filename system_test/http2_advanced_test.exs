@@ -902,6 +902,17 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
 
   describe "HTTP/2 RST_STREAM handling" do
     test "handles client-initiated RST_STREAM gracefully", %{tenant: tenant} do
+      # The slow handler below sleeps for 5s inside TestServer's
+      # GenServer.handle_call. TestServer's own on_exit then issues a
+      # GenServer.call(:routes) that queues behind the still-running
+      # handler — the proxy correctly aborted the upstream when the
+      # client RST'd, but Bandit's Plug handler is the spawned process
+      # underneath `Process.sleep/1`, which isn't interruptible until
+      # the connection-close detection cycle completes. Kill the
+      # TestServer instance ourselves so its on_exit short-circuits.
+      ts_instance = TestServer.get_instance()
+      on_exit(fn -> Process.alive?(ts_instance) && Process.exit(ts_instance, :kill) end)
+
       # Start a slow upstream that will still be processing when we cancel
       TestServer.add("/slow-for-rst",
         via: :get,

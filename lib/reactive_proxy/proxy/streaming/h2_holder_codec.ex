@@ -103,6 +103,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     state = init_state(inbound_socket, opts)
     prefix_bytes = Keyword.get(opts, :prefix_bytes, <<>>)
 
+    # Trap exits so a `Process.exit(translator, :kill)` on inbound
+    # RST_STREAM (or any other linked-process crash) lands as an `{:EXIT, _,
+    # _}` message we can absorb instead of crashing the codec. Without
+    # this the codec dies on RST_STREAM cancellation — taking the whole
+    # inbound H2 connection down with it.
+    Process.flag(:trap_exit, true)
+
     try do
       # Callers that needed to interact with the inbound socket BEFORE
       # entering us (e.g. `Http2Handler.attempt_byte_faithful` ACK'ing
@@ -208,6 +215,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       bytes_in: 0,
       bytes_out: 0,
       streams_total: 0,
+      # MapSet of bridge-translator PIDs we've deliberately killed (via
+      # `kill_bridge_translator/1` on inbound RST_STREAM). The stream
+      # entry is dropped synchronously by `release_stream/2` at kill
+      # time, so by the time the `{:EXIT, pid, _}` message arrives the
+      # `state.streams` lookup is gone — we use this set to recognize
+      # the EXIT as expected. Removed when the EXIT is drained.
+      dying_translators: MapSet.new(),
       close_reason: nil,
       open?: true,
       start_mono: System.monotonic_time(:microsecond)
@@ -233,16 +247,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   values — they'd then pass `initial_settings_sent: true` to skip the
   in-codec send.
   """
-  @spec initial_server_settings_iodata() :: iodata()
-  def initial_server_settings_iodata do
-    settings_payload = <<0x4::16, @initial_window_size::32>>
-    settings_frame = [<<6::24, 0x4::8, 0::8, 0::1, 0::31>>, settings_payload]
+  @spec initial_server_settings_iodata(tenant_id :: binary() | nil) :: iodata()
+  def initial_server_settings_iodata(tenant_id \\ nil) do
+    max_streams = resolve_inbound_max_concurrent_streams(tenant_id)
+
+    # SETTINGS_INITIAL_WINDOW_SIZE (0x4) + SETTINGS_MAX_CONCURRENT_STREAMS (0x3).
+    # Each setting is 6 bytes (2-byte id + 4-byte value); frame length matches.
+    settings_payload =
+      <<0x4::16, @initial_window_size::32, 0x3::16, max_streams::32>>
+
+    settings_frame = [<<12::24, 0x4::8, 0::8, 0::1, 0::31>>, settings_payload]
     window_update_frame = [<<4::24, 0x8::8, 0::8, 0::1, 0::31>>, <<0::1, @initial_window_delta::31>>]
     [settings_frame, window_update_frame]
   end
 
+  # Per-tenant `inbound_http2_max_concurrent_streams` — falls back to the
+  # global `:proxy_defaults` value when the tenant has no override or no
+  # tenant_id is known yet (handshake before auth). Reads via
+  # `SettingsCache` so a tenant settings update propagates without
+  # restarting the holder.
+  defp resolve_inbound_max_concurrent_streams(nil),
+    do: ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+
+  defp resolve_inbound_max_concurrent_streams(tenant_id) when is_binary(tenant_id) do
+    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
+      try do
+        tenant_value =
+          ReactiveProxy.SettingsCache.get_settings(tenant_id)
+          |> Map.get(:inbound_http2_max_concurrent_streams)
+
+        case tenant_value do
+          n when is_integer(n) and n > 0 -> n
+          _ -> ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+        end
+      rescue
+        _ -> ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+      end
+    else
+      ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+    end
+  end
+
   defp send_initial_server_settings(state) do
-    send_inbound(state, initial_server_settings_iodata())
+    send_inbound(state, initial_server_settings_iodata(state.tenant_id))
   end
 
   ## ── main loop ──────────────────────────────────────────────────────────
@@ -270,6 +317,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:h2_holder, _holder_pid, holder_event} ->
         loop(handle_holder_event(state, holder_event))
+
+      {:EXIT, pid, reason} ->
+        # We trap exits so we can kill bridge translators on inbound
+        # RST_STREAM (see `handle_inbound_frame({:rst_stream, …})`).
+        # `state.dying_translators` carries PIDs we deliberately killed
+        # — drain those quietly. Any other EXIT (most likely an
+        # `H2ConnectionHolder` linked via `acquire/5`) means a peer we
+        # depend on died unexpectedly: re-raise so the codec dies and
+        # the inbound H2 connection is torn down — leaving stale handles
+        # in `state.streams` would silently break every subsequent
+        # `send_data` on this connection.
+        if MapSet.member?(state.dying_translators, pid) do
+          loop(%{state | dying_translators: MapSet.delete(state.dying_translators, pid)})
+        else
+          exit(reason)
+        end
 
       {:translator, ref, event} ->
         loop(handle_translator_event(state, ref, event))
@@ -1459,13 +1522,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = %{state | streams: Map.put(state.streams, sid, new_entry)}
 
         cond do
+          # Over-cap takes precedence over end_stream so the
+          # `[:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched]`
+          # telemetry fires for the "request body decompresses past cap
+          # in a single inbound DATA frame" case (typical for small
+          # gzipped bodies that decompress 1000:1). Without this, a
+          # single DATA frame carrying end_stream + an over-cap body
+          # would take the end-of-stream branch and complete the buffer
+          # quietly via `dispatch_deferred_end_stream` — emitting
+          # `body_inspection.skipped(:over_cap)` but never the
+          # `over_cap_dispatched` event that proves the mid-stream
+          # early-flush path ran.
+          new_buffer.state == :over_cap ->
+            flush_deferred_overcap(state, sid, end_stream?)
+
           end_stream? ->
             dispatch_deferred_end_stream(state, sid)
-
-          new_buffer.state == :over_cap ->
-            # Over-cap mid-stream — abandon Phase B, flush deferred state
-            # to upstream and continue as plain forwarding.
-            flush_deferred_overcap(state, sid)
 
           true ->
             state
@@ -1492,7 +1564,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # fall through to opening upstream + flushing buffered DATA, finalize
   # the buffer for `:skipped`, and emit `:over_cap_dispatched` with
   # outcome `:flush`.
-  defp flush_deferred_overcap(state, sid) do
+  defp flush_deferred_overcap(state, sid, end_stream? \\ false) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
         headers = entry.deferred_headers
@@ -1523,7 +1595,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             case Map.fetch(state.streams, sid) do
               {:ok, %{handle: handle}} when not is_nil(handle) ->
                 if byte_size(buffered) > 0,
-                  do: _ = H2ConnectionHolder.send_data(handle, buffered, false)
+                  do: _ = H2ConnectionHolder.send_data(handle, buffered, end_stream?)
+
+                # Empty-body END_STREAM still has to land on the wire so
+                # the upstream finalises its half of the stream.
+                if end_stream? and byte_size(buffered) == 0,
+                  do: _ = H2ConnectionHolder.send_data(handle, <<>>, true)
 
                 update_stream_rec(state, sid, fn rec ->
                   Recording.capture_request_data(rec, buffered)
@@ -1554,12 +1631,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp handle_inbound_frame({:rst_stream, sid, code}, state) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{bridge_translator: translator}} when not is_nil(translator) ->
-        # Bridge-served stream — tell the translator to abort the H1
-        # upstream exchange. Without this the translator runs to natural
-        # completion (e.g. a slow Plug handler stays in `Process.sleep`),
-        # blocking the upstream worker and any synchronous calls into the
-        # server. Mirrors the holder's `reset_stream` semantics.
-        H2ToH1Translator.abort(translator)
+        # Bridge-served stream — the translator is blocked inside
+        # `H1Connection.recv_response_head` (or similar), waiting on a
+        # slow upstream. `:abort` alone would only be processed once
+        # that recv returns naturally, which for a 5-second sleep handler
+        # means the upstream worker (and TestServer's GenServer) is
+        # blocked the full duration. Kill the translator outright; the
+        # link is severed first so the EXIT message lands in our mailbox
+        # for the trap-exit handler to drain. NimblePool sees the caller
+        # die mid-checkout and drops the worker, which closes the H1
+        # socket — Bandit upstream sees TCP RST and aborts the in-flight
+        # Plug invocation.
+        kill_bridge_translator(translator)
+
+        state = %{
+          state
+          | dying_translators: MapSet.put(state.dying_translators, translator.pid)
+        }
+
         release_stream(state, sid)
 
       {:ok, %{handle: nil}} ->
@@ -1574,6 +1663,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state
     end
   end
+
+  # Forcibly tear down a bridge translator. Unlink first so the kill
+  # delivers as an `{:EXIT, _, :killed}` to our mailbox (caught by
+  # `trap_exit`) instead of cascading the codec process down.
+  defp kill_bridge_translator(%{pid: pid}) when is_pid(pid) do
+    if Process.alive?(pid) do
+      Process.unlink(pid)
+      Process.exit(pid, :kill)
+    end
+
+    :ok
+  end
+
+  defp kill_bridge_translator(_), do: :ok
 
   defp handle_inbound_frame({:settings, false, settings_kw}, state) do
     settings = Map.new(settings_kw)

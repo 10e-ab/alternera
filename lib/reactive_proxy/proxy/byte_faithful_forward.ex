@@ -1770,7 +1770,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         {:error, :self_loop}
 
       true ->
-        do_open_upstream(state, host, port)
+        do_open_upstream(state, host, port, parsed)
     end
   end
 
@@ -1788,15 +1788,24 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
     end
   end
 
-  defp do_open_upstream(state, host, port) do
-    # Upstream transport mirrors inbound transport: TLS inbound (CONNECT-MITM)
-    # → TLS upstream; plaintext inbound → plaintext upstream. This preserves
-    # the original target authority's scheme end-to-end (FR-019b).
-    case transport(state.inbound) do
+  defp do_open_upstream(state, host, port, parsed \\ nil) do
+    # Upstream transport priority:
+    #   1. Absolute-URI request line carries an authoritative scheme
+    #      (`GET https://h/p HTTP/1.1` → TLS upstream regardless of how
+    #      the client connected to the proxy).
+    #   2. Otherwise mirror inbound transport: TLS inbound (CONNECT-MITM)
+    #      → TLS upstream; plaintext inbound → plaintext upstream
+    #      (FR-019b).
+    case absolute_uri_scheme(parsed) || transport(state.inbound) do
       :tls -> do_open_upstream_tls(state, host, port)
+      :https -> do_open_upstream_tls(state, host, port)
       _ -> do_open_upstream_tcp(state, host, port)
     end
   end
+
+  defp absolute_uri_scheme(%{request_target_scheme: :https}), do: :https
+  defp absolute_uri_scheme(%{request_target_scheme: :http}), do: :http
+  defp absolute_uri_scheme(_), do: nil
 
   defp do_open_upstream_tcp(state, host, port) do
     # SO_LINGER {true, 0}: when we close the socket, the OS sends RST instead

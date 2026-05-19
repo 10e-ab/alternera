@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
     Enum.reduce_while(:binary.bin_to_list(bytes), {decoder, <<>>}, fn b, {dec, acc} ->
       case H1ChunkedDecoder.feed(dec, <<b>>) do
         {:more, c, dec2} -> {:cont, {dec2, acc <> c}}
-        {:done, c, leftover} -> {:halt, {:done, acc <> c, leftover}}
+        {:done, c, leftover, _trailers} -> {:halt, {:done, acc <> c, leftover}}
         {:error, e} -> {:halt, {:error, e}}
       end
     end)
@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
     test "single-feed: consumed mirrors the entire chunked wire format" do
       wire = build_chunked(["Hello", " world"])
       d = H1ChunkedDecoder.new()
-      assert {:done, consumed, leftover} = H1ChunkedDecoder.feed(d, wire)
+      assert {:done, consumed, leftover, _trailers} = H1ChunkedDecoder.feed(d, wire)
       assert consumed == wire
       assert leftover == <<>>
     end
@@ -46,7 +46,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
       wire = build_chunked(["payload"])
       trailing = "GET /next HTTP/1.1\r\n"
 
-      assert {:done, consumed, leftover} =
+      assert {:done, consumed, leftover, _trailers} =
                H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), wire <> trailing)
 
       assert consumed == wire
@@ -62,9 +62,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
       wire = build_chunked([a, b, c])
 
       d = H1ChunkedDecoder.new(unwrap: true)
-      assert {:done, consumed, leftover} = H1ChunkedDecoder.feed(d, wire)
+      assert {:done, consumed, leftover, _trailers} = H1ChunkedDecoder.feed(d, wire)
       assert consumed == body
       assert leftover == <<>>
+    end
+
+    test "parses trailer header lines into {:done, _, _, trailers}" do
+      body = "abc"
+
+      wire =
+        IO.iodata_to_binary([
+          Integer.to_string(byte_size(body), 16),
+          "\r\n",
+          body,
+          "\r\n",
+          "0\r\n",
+          "X-Secret-Token: super-secret-value\r\n",
+          "X-Checksum: abc123\r\n",
+          "\r\n"
+        ])
+
+      assert {:done, _consumed, <<>>, trailers} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), wire)
+
+      assert trailers == [
+               {"x-secret-token", "super-secret-value"},
+               {"x-checksum", "abc123"}
+             ]
     end
 
     # Regression for the size_line streaming bug (May 2026): the decoder
@@ -112,7 +136,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
         Enum.reduce_while(parts, {d, <<>>}, fn part, {dec, acc} ->
           case H1ChunkedDecoder.feed(dec, part) do
             {:more, c, dec2} -> {:cont, {dec2, acc <> c}}
-            {:done, c, leftover} -> {:halt, {:done, acc <> c, leftover}}
+            {:done, c, leftover, _trailers} -> {:halt, {:done, acc <> c, leftover}}
             {:error, e} -> {:halt, {:error, e}}
           end
         end)
@@ -124,7 +148,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
       wire = build_chunked(["payload"])
       trailing = "GET /next HTTP/1.1\r\n"
 
-      assert {:done, consumed, leftover} =
+      assert {:done, consumed, leftover, _trailers} =
                H1ChunkedDecoder.feed(H1ChunkedDecoder.new(unwrap: true), wire <> trailing)
 
       assert consumed == "payload"
@@ -138,7 +162,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
       body = <<"abc", 0xFF, "\r\n", 0x00, "def", "\r\n", "ghi">>
       wire = build_chunked([body])
 
-      assert {:done, consumed, <<>>} =
+      assert {:done, consumed, <<>>, _trailers} =
                H1ChunkedDecoder.feed(H1ChunkedDecoder.new(unwrap: true), wire)
 
       assert consumed == body
@@ -148,7 +172,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
       body = :zlib.gzip("Quick brown fox jumps over the lazy dog. " |> String.duplicate(40))
       wire = build_chunked([body])
 
-      assert {:done, consumed, <<>>} =
+      assert {:done, consumed, <<>>, _trailers} =
                H1ChunkedDecoder.feed(H1ChunkedDecoder.new(unwrap: true), wire)
 
       assert consumed == body

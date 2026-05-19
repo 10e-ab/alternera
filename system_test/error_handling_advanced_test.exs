@@ -369,6 +369,11 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
     test "request just over timeout fails with 504", %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_response_timeout(tenant, 2000)
 
+      # Avoid TestServer's `verify_routes!` on_exit blocking behind a
+      # still-sleeping handler past the GenServer.call 5s budget.
+      ts_instance = TestServer.get_instance()
+      on_exit(fn -> Process.alive?(ts_instance) && Process.exit(ts_instance, :kill) end)
+
       # Server responds in 2.5 seconds (over 2 second timeout)
       TestServer.add("/just-over-timeout",
         via: :get,

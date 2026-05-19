@@ -151,11 +151,28 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     transport = Keyword.get(opts, :socket_type, :gen_tcp)
     remaining = Keyword.get(opts, :remaining_data, <<>>)
     client_ip = Keyword.get(opts, :client_ip)
+    auth_info = Keyword.get(opts, :auth_info, %{})
+    connection_id = Keyword.get(opts, :connection_id)
 
     Logger.debug(fn ->
       "[ByteFaithfulH2Forward] attempt: entry_point=#{inspect(entry_point)} " <>
         "tenant=#{inspect(tenant_id)} initial_remaining_bytes=#{byte_size(remaining)}"
     end)
+
+    # Inbound-connection recording. HTTPS+ALPN paths record the row during
+    # the TLS handshake / auth and carry the id through `auth_info`; h2c
+    # prior-knowledge has `auth_info: %{}` and was generating a fresh UUID
+    # downstream without ever inserting — exchanges referenced it but no
+    # row existed. Record now for the h2c case so `inbound_connections`
+    # has the row before any exchange links to it.
+    inbound_connection_id =
+      case Map.get(auth_info, :inbound_connection_id) do
+        id when is_binary(id) ->
+          id
+
+        _ ->
+          record_inbound_h2_connection(inbound_sock, transport, tenant_id, client_ip, connection_id)
+      end
 
     # Send server SETTINGS up-front so the peek loop can answer PINGs
     # inline (RFC 7540 §3.5 forbids non-SETTINGS frames before the
@@ -163,7 +180,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # client side). The holder codec is signalled via
     # `initial_settings_sent: true` so it doesn't re-send.
     _ = do_send(inbound_sock, transport,
-      ReactiveProxy.Proxy.Streaming.H2HolderCodec.initial_server_settings_iodata())
+      ReactiveProxy.Proxy.Streaming.H2HolderCodec.initial_server_settings_iodata(tenant_id))
 
     # Phase 1: consume inbound bytes until the first HEADERS frame so we can
     # peek at :authority.
@@ -207,7 +224,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               authority,
               scheme,
               prefix_bytes,
-              client_ip
+              client_ip,
+              inbound_connection_id
             )
 
           authority_points_to_self?(authority) ->
@@ -236,6 +254,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                   scheme,
                   prefix_bytes,
                   client_ip,
+                  inbound_connection_id,
                   override
                 )
             end
@@ -249,7 +268,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               authority,
               scheme,
               prefix_bytes,
-              client_ip
+              client_ip,
+              inbound_connection_id
             )
         end
 
@@ -312,6 +332,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          scheme,
          prefix_bytes,
          client_ip,
+         inbound_connection_id,
          upstream_authority_override \\ nil
        ) do
     # T076: H2 inbound always goes through the holder. The holder codec
@@ -332,6 +353,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       scheme,
       prefix_bytes,
       client_ip,
+      inbound_connection_id,
       upstream_authority_override
     )
   end
@@ -343,6 +365,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          scheme,
          prefix_bytes,
          client_ip,
+         inbound_connection_id,
          upstream_authority_override \\ nil
        ) do
     # T011: thread the PathSelector streaming decision so H2HolderCodec can
@@ -363,7 +386,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       client_ip: client_ip,
       upstream_scheme: scheme,
       entry_point: entry_point,
-      inbound_connection_id: Uniq.UUID.uuid7(),
+      inbound_connection_id: inbound_connection_id || Uniq.UUID.uuid7(),
       prefix_bytes: prefix_bytes,
       streaming_decision: streaming_decision,
       # SETTINGS was sent up-front in `attempt_byte_faithful` so the
@@ -381,6 +404,45 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     case ReactiveProxy.Proxy.Streaming.H2HolderCodec.handle_connection(inbound_sock, opts) do
       {:ok, summary} when is_map(summary) -> {:ok, summary}
       other -> {:ok, %{summary: other}}
+    end
+  end
+
+  # Record the inbound TCP connection on the byte-faithful H2 path. Called
+  # only when the caller's `auth_info` doesn't already carry an
+  # `inbound_connection_id` — i.e. h2c prior-knowledge (HTTPS+ALPN records
+  # during the TLS auth flow). Returns the new id or nil on tenant-less /
+  # error paths so the holder can still run without linking exchanges.
+  defp record_inbound_h2_connection(_sock, _transport, nil, _client_ip, _connection_id), do: nil
+
+  defp record_inbound_h2_connection(socket, transport, tenant_id, client_ip, connection_id) do
+    client_port = h2_peer_port(socket, transport)
+
+    ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_open(%{
+      connection_id: to_string(connection_id || "unknown"),
+      connection_type: :http2,
+      client_ip: client_ip,
+      client_port: client_port,
+      target_host: nil,
+      target_port: nil,
+      tenant_id: tenant_id
+    })
+  rescue
+    e ->
+      Logger.error("[Http2Handler] failed to record inbound H2 connection: #{inspect(e)}")
+      nil
+  end
+
+  defp h2_peer_port(socket, :ssl) do
+    case :ssl.peername(socket) do
+      {:ok, {_, port}} -> port
+      _ -> nil
+    end
+  end
+
+  defp h2_peer_port(socket, :gen_tcp) do
+    case :inet.peername(socket) do
+      {:ok, {_, port}} -> port
+      _ -> nil
     end
   end
 

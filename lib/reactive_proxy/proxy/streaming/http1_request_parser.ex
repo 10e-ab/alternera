@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
             method: nil,
             path: nil,
             request_target_authority: nil,
+            request_target_scheme: nil,
             http_version: nil,
             headers: [],
             request_line_length: 0,
@@ -31,6 +32,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
           method: atom,
           path: binary,
           request_target_authority: {String.t(), :inet.port_number()} | nil,
+          # When the request line is in absolute-URI form, the URL's
+          # scheme is the authoritative upstream scheme — `Host:` doesn't
+          # carry that. `nil` for origin-form requests.
+          request_target_scheme: :http | :https | nil,
           http_version: {1, 0} | {1, 1},
           headers: [{binary, binary}],
           host: binary,
@@ -65,6 +70,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
             method: normalize_method(method),
             path: normalize_path(path),
             request_target_authority: extract_request_authority(path),
+            request_target_scheme: extract_request_target_scheme(path),
             http_version: version,
             request_line_length: consumed
         }
@@ -144,6 +150,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
       method: parser.method,
       path: parser.path,
       request_target_authority: parser.request_target_authority,
+      request_target_scheme: parser.request_target_scheme,
       http_version: parser.http_version,
       headers: headers,
       host: host,
@@ -166,6 +173,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   end
 
   defp extract_request_authority(_), do: nil
+
+  defp extract_request_target_scheme({:absoluteURI, scheme, _host, _port, _path})
+       when scheme in [:http, :https],
+       do: scheme
+
+  defp extract_request_target_scheme({:absoluteURI, scheme, _host, _port, _path})
+       when is_binary(scheme) do
+    case String.downcase(scheme) do
+      "http" -> :http
+      "https" -> :https
+      _ -> nil
+    end
+  end
+
+  defp extract_request_target_scheme(_), do: nil
 
   defp normalize_authority_port(_scheme, port) when is_integer(port) and port > 0, do: port
 

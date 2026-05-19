@@ -63,7 +63,7 @@ defmodule ReactiveProxy.SystemTest.StreamingChunkedCarryoverTest do
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   @tenant_id BF.system_test_tenant_id()
-  @proxy_node :"reactive_proxy@127.0.0.1"
+  @proxy_node System.get_env("PROXY_NODE", "reactive_proxy@127.0.0.1") |> String.to_atom()
   @system_test_ip {127, 0, 0, 3}
 
   setup_all do

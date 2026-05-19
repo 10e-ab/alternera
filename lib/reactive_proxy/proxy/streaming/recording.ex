@@ -275,16 +275,42 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def emit(%Accumulator{} = _acc, %{tenant_id: nil}), do: :ok
 
   def emit(%Accumulator{} = acc, ctx) when is_map(ctx) do
-    try do
-      do_emit(acc, ctx)
-    rescue
-      e ->
-        Logger.error(
-          "[Streaming.Recording] failed to record exchange: #{inspect(e)}\n" <>
-            Exception.format_stacktrace(__STACKTRACE__)
-        )
+    # Honor the tenant's rate-limit gate on SUCCESS recordings only.
+    # `check_http_limit/1` returns `{:ok, :record}` and increments the
+    # per-window counters; on manual pause or threshold breach it
+    # returns `{:error, :rate_limited, _}` and we skip the row.
+    #
+    # FAILURE recordings (`ctx.failure?: true` set by
+    # `H1PoolForwarder.failure_ctx/2` and the bridge equivalents)
+    # bypass the gate: operators need to see upstream-connection
+    # failures in the monitor regardless of recording-pause / rate-
+    # limit state, and counting failures against the rate-limit
+    # budget would deduct quota for traffic the proxy didn't actually
+    # serve. Mirrors the legacy `should_record_based_on_rate_limit/1`
+    # call sites in `HttpProxyServer`, which only gated success rows.
+    if rate_limit_admits?(ctx) do
+      try do
+        do_emit(acc, ctx)
+      rescue
+        e ->
+          Logger.error(
+            "[Streaming.Recording] failed to record exchange: #{inspect(e)}\n" <>
+              Exception.format_stacktrace(__STACKTRACE__)
+          )
 
-        :ok
+          :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  defp rate_limit_admits?(%{failure?: true}), do: true
+
+  defp rate_limit_admits?(%{tenant_id: tenant_id}) do
+    case ReactiveProxy.RateLimiting.RateLimitChecker.check_http_limit(tenant_id) do
+      {:ok, :record} -> true
+      {:error, :rate_limited, _reason} -> false
     end
   end
 

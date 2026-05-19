@@ -58,6 +58,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     recv_buffer: <<>>,
     drained?: true,
     discard?: false,
+    # Trailer headers from the most recent chunked response, as
+    # `[{lowercased_name, value}]` in arrival order. Empty when the
+    # response wasn't chunked or had no trailers. Reset on each request;
+    # consumed by the caller (e.g. `H1PoolForwarder`) and fed into the
+    # recording accumulator via `capture_response_trailers/2`.
+    response_trailers: [],
     init_error: nil
   ]
 
@@ -326,7 +332,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     {tls_version, cipher_suite, alpn} = tls_info(socket, transport)
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
-      pool_type: :streaming_h1_pool,
+      # Protocol-shape value the monitor / API consumers can filter on
+      # (`http1` / `http2`). The streaming-substrate's pool implementation
+      # is observable via telemetry; the connection row only needs the
+      # wire protocol.
+      pool_type: :http1,
       host: conn.host,
       port: conn.port,
       connection_type: connection_type_for(conn.scheme),
@@ -618,11 +628,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp do_recv_chunked(conn, inbound, tee, timeout, unwrap? \\ false) do
     decoder = H1ChunkedDecoder.new(unwrap: unwrap?)
     initial = conn.recv_buffer
-    conn = %{conn | recv_buffer: <<>>}
+    conn = %{conn | recv_buffer: <<>>, response_trailers: []}
 
     case feed_chunked(conn, inbound, tee, decoder, initial, 0, timeout) do
-      {:done, total, leftover, conn} ->
-        {:ok, total, %{conn | phase: :response_done, drained?: true, recv_buffer: leftover}}
+      {:done, total, leftover, trailers, conn} ->
+        {:ok, total,
+         %{
+           conn
+           | phase: :response_done,
+             drained?: true,
+             recv_buffer: leftover,
+             response_trailers: trailers
+         }}
 
       {:error, reason, conn} ->
         {:error, reason, %{conn | discard?: true, drained?: false}}
@@ -631,9 +648,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   defp feed_chunked(conn, inbound, tee, decoder, bytes, total, timeout) do
     case H1ChunkedDecoder.feed(decoder, bytes) do
-      {:done, consumed, leftover} ->
+      {:done, consumed, leftover, trailers} ->
         case forward(inbound, consumed, tee) do
-          :ok -> {:done, total + byte_size(consumed), leftover, conn}
+          :ok -> {:done, total + byte_size(consumed), leftover, trailers, conn}
           {:error, reason} -> {:error, {:inbound_send_failed, reason}, conn}
         end
 

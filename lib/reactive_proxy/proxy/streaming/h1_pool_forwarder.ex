@@ -55,6 +55,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   @spec handle_connection(:gen_tcp.socket() | :ssl.sslsocket(), keyword()) ::
           :ok | :hijacked | {:fallback, binary()} | {:ws_fallback, binary()} | {:error, term()}
   def handle_connection(inbound_socket, opts) do
+    # Aggregate counters live in the process dict so all the recv/send
+    # call sites (and the per-request iteration in `loop/1`) can update
+    # them without threading. Flushed to `inbound_connections` row on
+    # close. `init_pool_stats/0` resets so a worker that handles multiple
+    # connections in sequence (NimblePool reuse) starts fresh each time.
+    # MUST run before `init_state/2` — the state init accounts for
+    # `initial_data` bytes and the reset would wipe that increment.
+    init_pool_stats()
     state = init_state(inbound_socket, opts)
 
     # Defensive: the dispatcher / CONNECT-MITM tunnel can leave the
@@ -88,16 +96,54 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         :hijacked -> :ok
         {:fallback, _} -> :ok
         {:ws_fallback, _} -> :ok
-        _ -> close_inbound(state)
+        _ ->
+          flush_inbound_close(state, close_reason_from(result))
+          close_inbound(state)
       end
 
       result
     rescue
       e ->
         Logger.error("[H1PoolForwarder] crash: " <> Exception.format(:error, e, __STACKTRACE__))
+        flush_inbound_close(state, :error)
         close_inbound(state)
         {:error, e}
     end
+  end
+
+  defp close_reason_from(:ok), do: :normal
+  defp close_reason_from({:error, _}), do: :error
+  defp close_reason_from(_), do: :normal
+
+  defp init_pool_stats do
+    Process.put(:h1_pool_request_count, 0)
+    Process.put(:h1_pool_bytes_received, 0)
+    Process.put(:h1_pool_bytes_sent, 0)
+  end
+
+  defp incr_pool_stat(key, n) when is_integer(n) do
+    Process.put(key, (Process.get(key) || 0) + n)
+  end
+
+  defp flush_inbound_close(%{inbound_connection_id: nil}, _reason), do: :ok
+
+  defp flush_inbound_close(state, reason) do
+    stats = %{
+      request_count: Process.get(:h1_pool_request_count, 0),
+      bytes_received: Process.get(:h1_pool_bytes_received, 0),
+      bytes_sent: Process.get(:h1_pool_bytes_sent, 0),
+      tenant_id: state.tenant_id
+    }
+
+    Process.delete(:h1_pool_request_count)
+    Process.delete(:h1_pool_bytes_received)
+    Process.delete(:h1_pool_bytes_sent)
+
+    ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_close(
+      state.inbound_connection_id,
+      reason,
+      stats
+    )
   end
 
   ## ── state ──────────────────────────────────────────────────────────────
@@ -110,6 +156,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # buffer with these — otherwise the first request silently
     # disappears and our recv waits for bytes that never arrive.
     initial = Keyword.get(opts, :initial_data, <<>>)
+    # The dispatcher reads bytes off the inbound socket BEFORE handing
+    # to us. Account for those in the connection-aggregate counter.
+    incr_pool_stat(:h1_pool_bytes_received, byte_size(initial))
     # CONNECT-MITM inbound is TLS — when the dispatcher hands us an SSL
     # socket, the upstream must also be TLS (FR-019b: scheme parity).
     default_upstream =
@@ -132,7 +181,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Threaded so the recording path attributes exchanges to the
       # authenticated proxy user.
       auth_info: Keyword.get(opts, :auth_info),
-      recv_buffer: initial
+      recv_buffer: initial,
+      # Per-connection aggregate counters. Flushed to `inbound_connections`
+      # row on close via `record_inbound_close/3` so operators see
+      # request_count + bytes_in/out per connection.
+      request_count: 0,
+      bytes_received: 0,
+      bytes_sent: 0
     }
   end
 
@@ -172,10 +227,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             {:fallback, parsed.raw <> state.recv_buffer}
 
           true ->
+            # RFC 7231 §5.1.1: `Expect: 100-continue` makes the client
+            # wait for an interim 100 before sending the body. We handle
+            # this inline at the proxy boundary so the upstream doesn't
+            # need to participate — strip the Expect header before
+            # forwarding so the upstream sees a plain request.
+            parsed = maybe_handle_100_continue(state, parsed)
+
+            # `request_count` increments only for requests we actually
+            # handled to completion (success OR proxy-synthesized 502
+            # / 503 / 504). WS-upgrade / auto-mock fallbacks return
+            # before forward/2 dispatches and get re-counted by the
+            # legacy handler — double-counting them here would inflate
+            # the monitor's per-connection totals.
             case forward(state, parsed) do
-              {:ok, :keep_alive, state} -> loop(state)
-              {:ok, :close, _state} -> :ok
-              {:error, _} = err -> err
+              {:ok, :keep_alive, state} ->
+                incr_pool_stat(:h1_pool_request_count, 1)
+                loop(state)
+
+              {:ok, :close, _state} ->
+                incr_pool_stat(:h1_pool_request_count, 1)
+                :ok
+
+              {:error, _} = err ->
+                # `forward/2` returns `{:error, _}` only after one of the
+                # `emit_failure_recording` paths already ran — that means
+                # an exchange row exists for this attempt, so the
+                # connection's `total_request_count` should reflect it.
+                incr_pool_stat(:h1_pool_request_count, 1)
+                err
             end
         end
 
@@ -245,17 +325,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       :nomatch ->
-        if byte_size(buffer) > @max_request_head_size do
-          {:error, :request_head_too_large}
-        else
-          case do_recv_inbound(state, 0, @recv_timeout_default) do
-            {:ok, bytes} ->
-              do_read_request_head(state, buffer <> bytes)
+        cond do
+          # HTTP/0.9 style "GET <uri>\r\n" — only one CRLF, never the
+          # second one. Detect by checking the first line: if it doesn't
+          # have an `HTTP/x.y` version token after the URI, the request
+          # is malformed and waiting for more bytes is pointless. Reject
+          # with `:invalid_request_line` so the caller sends 400.
+          malformed_first_line?(buffer) ->
+            {:error, :invalid_request_line}
 
-            {:error, _} = err ->
-              err
-          end
+          byte_size(buffer) > @max_request_head_size ->
+            {:error, :request_head_too_large}
+
+          true ->
+            case do_recv_inbound(state, 0, @recv_timeout_default) do
+              {:ok, bytes} ->
+                do_read_request_head(state, buffer <> bytes)
+
+              {:error, _} = err ->
+                err
+            end
         end
+    end
+  end
+
+  defp malformed_first_line?(buffer) do
+    case :binary.match(buffer, "\r\n") do
+      :nomatch ->
+        false
+
+      {pos, 2} ->
+        first_line = binary_part(buffer, 0, pos)
+        not http_versioned_request_line?(first_line)
+    end
+  end
+
+  defp http_versioned_request_line?(line) do
+    case String.split(line, " ", parts: 3) do
+      [_method, _target, "HTTP/" <> _] -> true
+      _ -> false
     end
   end
 
@@ -422,6 +530,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp default_port_for_uri("https://" <> _), do: 443
   defp default_port_for_uri(_), do: 80
 
+  # Pick the effective upstream scheme for this request. Absolute-URI
+  # proxy-form requests carry their own scheme — honor it. Otherwise fall
+  # back to the connection-level default derived at `init_state/2`.
+  defp upstream_scheme_for(state, parsed) do
+    case parsed.target do
+      "https://" <> _ -> :https
+      "http://" <> _ -> :http
+      _ -> state.upstream_scheme
+    end
+  end
+
   ## ── forward one request/response ──────────────────────────────────────
 
   ## ── T058: h2c upgrade dispatch ────────────────────────────────────────
@@ -543,8 +662,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp bridge_h1_to_h2_engaged?(state) do
     bridge_h1_to_h2_enabled?(state.tenant_id) or
       h2_outbound_preferred?(state.tenant_id) or
-      h1_outbound_disallowed?(state.tenant_id) or
-      explicit_h1_to_h2_allowed?(state)
+      h1_outbound_disallowed?(state.tenant_id)
   end
 
   defp bridge_h1_to_h2_enabled?(nil), do: false
@@ -577,22 +695,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp h1_outbound_allowed?(_), do: true
-
-  defp explicit_h1_to_h2_allowed?(%{tenant_id: tenant_id, upstream_scheme: scheme})
-       when is_binary(tenant_id) do
-    case ReactiveProxy.Settings.get_protocol_bridging(tenant_id) do
-      :explicit ->
-        key = if scheme == :https, do: :https1_h2, else: :http1_h2c
-        key in ReactiveProxy.Settings.get_allowed_protocol_bridges(tenant_id)
-
-      _ ->
-        false
-    end
-  rescue
-    _ -> false
-  end
-
-  defp explicit_h1_to_h2_allowed?(_), do: false
 
   defp tenant_setting(nil, _key), do: nil
 
@@ -858,7 +960,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `:more` waits for more inbound bytes.
   defp do_drain_step(state, handle, rec_acc, {:chunked, decoder}, bp) do
     case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, state.recv_buffer) do
-      {:done, body, leftover} ->
+      {:done, body, leftover, _request_trailers} ->
         rec_acc =
           if byte_size(body) > 0 do
             :ok = feed_body(handle, body, false)
@@ -957,7 +1059,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> Recording.capture_response_headers(synthesized)
       |> Recording.capture_response_data(body)
 
-    Recording.emit(acc, bridge_ctx(state, parsed))
+    Recording.emit(acc, Map.put(bridge_ctx(state, parsed), :failure?, true))
   end
 
   defp append_response_size(acc, size) when is_integer(size) and size > 0 do
@@ -1001,7 +1103,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp do_forward(state, parsed) do
-    pool_key_scheme = state.upstream_scheme
+    # When the inbound request used the absolute-URI proxy form (e.g.
+    # `GET https://h/p HTTP/1.1`), the URL's scheme is authoritative for
+    # upstream — we MUST honor it regardless of `state.upstream_scheme`
+    # (which defaults to the inbound socket's transport-derived scheme:
+    # `:http` for plaintext inbound, `:https` for TLS/CONNECT-MITM). Without
+    # this, `https://` proxy-form requests open a plaintext upstream socket
+    # to a TLS-only peer and silently fail with `:closed`.
+    pool_key_scheme = upstream_scheme_for(state, parsed)
+    state = %{state | upstream_scheme: pool_key_scheme}
     pool_opts = pool_acquire_opts(state)
 
     started_us = System.monotonic_time(:microsecond)
@@ -1024,11 +1134,116 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         # Recording parity with the success path: operators need to see
         # the failed exchange in the monitor (status, URL, headers) when
-        # diagnosing 502s, not just a log line.
-        emit_failure_recording(state, parsed, start_recording(state, parsed), 502)
+        # diagnosing 502s, not just a log line. Drain the inbound body
+        # before recording so `request_body_size` reflects what the
+        # client actually sent — otherwise an upload that fails at
+        # upstream-connect time records a 502 with body_size=0, which
+        # masks bandwidth-vs-availability incidents in the monitor.
+        {acc, state} = drain_request_body_to_acc(state, parsed, start_recording(state, parsed))
+        emit_failure_recording(state, parsed, acc, 502)
         send_error(state.inbound_socket, state.inbound_transport, 502)
         emit_request_stop(state, parsed, started_us, nil, {:error, {:pool_acquire, reason}})
         {:ok, :close, state}
+    end
+  end
+
+  # Drain the inbound request body (content-length or chunked) into the
+  # recording accumulator without forwarding upstream. Used on early-
+  # failure paths (pool acquire / TLS handshake / retry-exhausted) so the
+  # recorded `request_body_size` reflects what the client sent. Best-
+  # effort: socket errors silently abort the drain — the partial-size in
+  # acc is still better than zero.
+  #
+  # Total wall-clock budget is `@drain_budget_ms` (currently 1500ms). The
+  # early-failure path holds an inbound socket and (for the retry path)
+  # a NimblePool worker; a stalled client that opened the socket, sent
+  # headers, then stopped sending would otherwise pin both resources at
+  # `@recv_timeout_default` (30s). 1.5s is well within the proxy's
+  # outer client-recv budgets while preventing a slow-client DoS that
+  # exhausts the H1 pool or accept-worker capacity.
+  @drain_budget_ms 1_500
+
+  defp drain_request_body_to_acc(state, %{body_mode: :none}, acc), do: {acc, state}
+
+  defp drain_request_body_to_acc(state, %{body_mode: :content_length} = parsed, acc) do
+    deadline = System.monotonic_time(:millisecond) + @drain_budget_ms
+    do_drain_cl(state, parsed.content_length, acc, deadline)
+  end
+
+  defp drain_request_body_to_acc(state, %{body_mode: :chunked}, acc) do
+    deadline = System.monotonic_time(:millisecond) + @drain_budget_ms
+
+    do_drain_chunked(
+      state,
+      ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true),
+      acc,
+      deadline
+    )
+  end
+
+  defp drain_remaining_ms(deadline) do
+    max(deadline - System.monotonic_time(:millisecond), 0)
+  end
+
+  defp do_drain_cl(state, 0, acc, _deadline), do: {acc, state}
+
+  defp do_drain_cl(state, remaining, acc, deadline) when remaining > 0 do
+    case state.recv_buffer do
+      <<>> ->
+        case drain_remaining_ms(deadline) do
+          0 ->
+            {acc, state}
+
+          budget ->
+            case do_recv_inbound(state, 0, budget) do
+              {:ok, bytes} ->
+                do_drain_cl(%{state | recv_buffer: bytes}, remaining, acc, deadline)
+
+              {:error, _} ->
+                {acc, state}
+            end
+        end
+
+      buf ->
+        take = min(byte_size(buf), remaining)
+        {chunk, rest} = {binary_part(buf, 0, take), binary_part(buf, take, byte_size(buf) - take)}
+        acc = Recording.capture_request_data(acc, chunk)
+        do_drain_cl(%{state | recv_buffer: rest}, remaining - take, acc, deadline)
+    end
+  end
+
+  defp do_drain_chunked(state, decoder, acc, deadline) do
+    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, state.recv_buffer) do
+      {:done, decoded, leftover, _trailers} ->
+        acc =
+          if byte_size(decoded) > 0,
+            do: Recording.capture_request_data(acc, decoded),
+            else: acc
+
+        {acc, %{state | recv_buffer: leftover}}
+
+      {:more, decoded, new_decoder} ->
+        acc =
+          if byte_size(decoded) > 0,
+            do: Recording.capture_request_data(acc, decoded),
+            else: acc
+
+        case drain_remaining_ms(deadline) do
+          0 ->
+            {acc, %{state | recv_buffer: <<>>}}
+
+          budget ->
+            case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, budget) do
+              {:ok, more} ->
+                do_drain_chunked(%{state | recv_buffer: more}, new_decoder, acc, deadline)
+
+              {:error, _} ->
+                {acc, %{state | recv_buffer: <<>>}}
+            end
+        end
+
+      {:error, _} ->
+        {acc, state}
     end
   end
 
@@ -1108,13 +1323,111 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:error, {:tls_alert, _} = reason, _conn} ->
           {:retry, reason}
 
+        {:error, {:tls_connect_failed, _} = reason, _conn} ->
+          handle_tls_failure(state, parsed, acc, reason)
+
         {:error, reason, _conn} ->
+          # Drain the request body before recording so `request_body_size`
+          # reflects what the client uploaded — early-failure paths
+          # (connect refused, etc.) otherwise record body_size=0 even
+          # when the client streamed megabytes.
+          {acc, _state} = drain_request_body_to_acc(state, parsed, acc)
           emit_failure_recording(state, parsed, acc, 502)
           {:error, reason}
       end
     after
       Process.delete(@rec_chunks_key)
     end
+  end
+
+  # Upstream TLS handshake failed (self-signed cert, bad CA, hostname
+  # mismatch, etc.). Record into `certificate_errors` so operators see
+  # the failure in the monitor with `host`/`port`/`error_type` context,
+  # and send the inbound client a 502 with a TLS-specific body so the
+  # client can tell "verification failed" from a generic upstream 502.
+  defp handle_tls_failure(state, parsed, acc, {:tls_connect_failed, ssl_reason}) do
+    {error_type, error_message} = classify_upstream_tls_error(ssl_reason)
+
+    if state.tenant_id do
+      _ =
+        ReactiveProxy.Proxy.CertificateErrorRecorder.create(%{
+          tenant_id: state.tenant_id,
+          host: parsed.host,
+          port: parsed.port,
+          error_direction: :upstream,
+          error_type: error_type,
+          error_message: error_message,
+          inbound_connection_id: state.inbound_connection_id,
+          occurred_at: DateTime.utc_now()
+        })
+    end
+
+    body = "TLS handshake failed for #{parsed.host}:#{parsed.port} — #{error_message}"
+    emit_failure_recording(state, parsed, acc, 502)
+    send_inbound_status(state, 502, body)
+    {:close, {:close, state, 502}}
+  end
+
+  # Classify upstream-side TLS handshake failures into the error_type
+  # values stored in `certificate_errors.error_type`. The legacy parse-
+  # reserialize path uses the same simple-name set (no `alert_*` prefix
+  # — those are for client→proxy direction). Keeping the vocabulary
+  # consistent so monitor filters / alerts work across paths.
+  defp classify_upstream_tls_error({:tls_alert, {:unknown_ca, _}}),
+    do: {:unknown_ca, "Certificate signed by unknown authority"}
+
+  defp classify_upstream_tls_error({:tls_alert, {:bad_certificate, msg}}) do
+    msg_str = to_string(msg)
+
+    cond do
+      String.contains?(msg_str, "selfsigned_peer") ->
+        {:self_signed, "Self-signed certificate rejected"}
+
+      String.contains?(msg_str, "unknown_ca") ->
+        {:unknown_ca, "Certificate signed by unknown authority"}
+
+      true ->
+        {:unknown, "Bad certificate: #{msg_str}"}
+    end
+  end
+
+  defp classify_upstream_tls_error({:tls_alert, {:certificate_expired, _}}),
+    do: {:expired, "Certificate has expired"}
+
+  defp classify_upstream_tls_error({:tls_alert, {:handshake_failure, msg}}) do
+    msg_str = to_string(msg)
+
+    cond do
+      String.contains?(msg_str, "selfsigned_peer") ->
+        {:self_signed, "Self-signed certificate rejected"}
+
+      String.contains?(msg_str, "unknown_ca") ->
+        {:unknown_ca, "Certificate signed by unknown authority"}
+
+      true ->
+        {:unknown, "TLS handshake failed: #{msg_str}"}
+    end
+  end
+
+  defp classify_upstream_tls_error({:tls_alert, alert}),
+    do: {:unknown, "TLS alert: #{inspect(alert)}"}
+
+  defp classify_upstream_tls_error(reason),
+    do: {:unknown, "TLS handshake failed: #{inspect(reason)}"}
+
+  # Send a custom-body error response to the inbound client. Mirrors the
+  # canned `send_error/3` wire format but lets callers supply a status-
+  # specific body (e.g. TLS handshake details) so the client can
+  # discriminate failure modes without parsing the proxy's logs.
+  defp send_inbound_status(state, code, body) do
+    response =
+      "HTTP/1.1 #{code} #{http_status_reason(code)}\r\n" <>
+        "Content-Length: #{byte_size(body)}\r\n" <>
+        "Content-Type: text/plain; charset=utf-8\r\n" <>
+        "Connection: close\r\n\r\n" <> body
+
+    _ = send_inbound(state, response)
+    :ok
   end
 
   defp continue_exchange(state, conn, parsed, acc) do
@@ -1204,7 +1517,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp recv_body_phase(state, conn, parsed, acc, status, resp_headers) do
     case recv_response_body_with_capture(conn, state, status, parsed.method) do
       {:ok, _bytes, conn} ->
-        acc = drain_captured_body(acc, resp_headers)
+        acc =
+          acc
+          |> drain_captured_body(resp_headers)
+          |> append_response_trailers(conn.response_trailers)
+
         finalize_exchange(state, conn, parsed, resp_headers, acc, status)
 
       {:error, reason, _conn} ->
@@ -1315,6 +1632,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end)
   end
 
+  # When the client sent `Expect: 100-continue`, send the interim
+  # response immediately and remove the header so the upstream isn't
+  # asked to participate in the same negotiation. Returns the parsed
+  # request with Expect stripped from both the decoded headers list and
+  # the raw `headers_block` byte buffer.
+  defp maybe_handle_100_continue(state, parsed) do
+    case header_value(parsed.headers, "expect") do
+      value when is_binary(value) ->
+        if String.downcase(String.trim(value)) == "100-continue" do
+          _ = send_inbound(state, "HTTP/1.1 100 Continue\r\n\r\n")
+
+          headers = Enum.reject(parsed.headers, fn {k, _} -> String.downcase(k) == "expect" end)
+          headers_block = strip_header_line(parsed.headers_block, "expect")
+
+          %{parsed | headers: headers, headers_block: headers_block}
+        else
+          parsed
+        end
+
+      _ ->
+        parsed
+    end
+  end
+
+  # Remove the line for `name` (case-insensitive) from a raw HTTP/1.1
+  # header byte block. Each line is `Name: value\r\n`. Used to strip
+  # request-side hop-by-hop / Expect / similar headers without
+  # re-serializing the whole block. RFC 9112 forbids leading whitespace
+  # in header field names, but real-world parsers tolerate it — trim
+  # before the prefix match so the strip doesn't silently miss a header
+  # that the decoded list dropped (which would let an `Expect:
+  # 100-continue` survive on the wire even after we sent 100 inline).
+  defp strip_header_line(block, name) do
+    lower = String.downcase(name) <> ":"
+    lower_len = byte_size(lower)
+
+    block
+    |> :binary.split("\r\n", [:global])
+    |> Enum.reject(fn line ->
+      trimmed = String.trim_leading(line)
+      prefix = binary_part(trimmed, 0, min(lower_len, byte_size(trimmed)))
+      String.downcase(prefix) == lower
+    end)
+    |> Enum.join("\r\n")
+  end
+
   defp uri_path_and_query(uri) do
     case URI.parse(uri) do
       %URI{path: nil, query: nil} -> "/"
@@ -1389,7 +1752,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     decoder = H1ChunkedDecoder.new(unwrap: true)
 
     case H1ChunkedDecoder.feed(decoder, body) do
-      {:done, decoded, _leftover} -> {:ok, decoded}
+      {:done, decoded, _leftover, _trailers} -> {:ok, decoded}
       {:more, _decoded, _state} -> {:error, :incomplete}
       {:error, _} = err -> err
     end
@@ -1409,39 +1772,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # but in that case `emit_failure_recording_with_status/3` is used
   # instead to preserve it.
   defp emit_failure_recording(state, parsed, acc, status) do
+    # Mirror the bytes the client receives in `send_error/3` so the
+    # recorded exchange shows `response_text_body` (e.g. "Bad Gateway",
+    # "Gateway Timeout") and a `content-type` header — operators
+    # diagnosing 502/503/504s in the monitor previously saw an empty
+    # body and no content-type, which is indistinguishable from a
+    # successful empty response.
+    body = http_status_body(status)
+
+    synthesized_headers = [
+      {":status", Integer.to_string(status)},
+      {"content-type", "text/plain; charset=utf-8"},
+      {"content-length", Integer.to_string(byte_size(body))}
+    ]
+
+    acc =
+      acc
+      |> Recording.capture_response_headers(synthesized_headers)
+      |> Recording.capture_response_data(body)
+
+    # Always record a row on failure, even for `ignored_hosts` passthrough
+    # — operators need to diagnose upstream-connection failures from the
+    # monitor regardless of routine-recording opt-out. Aggregate
+    # passthrough stats still fire for the rollup view.
+    Recording.emit(acc, failure_ctx(state, parsed))
+
     if passthrough_host?(state, parsed) do
       emit_passthrough_stats(state, parsed, acc, status)
-    else
-      # Mirror the bytes the client receives in `send_error/3` so the
-      # recorded exchange shows `response_text_body` (e.g. "Bad Gateway",
-      # "Gateway Timeout") and a `content-type` header — operators
-      # diagnosing 502/503/504s in the monitor previously saw an empty
-      # body and no content-type, which is indistinguishable from a
-      # successful empty response.
-      body = http_status_body(status)
-
-      synthesized_headers = [
-        {":status", Integer.to_string(status)},
-        {"content-type", "text/plain; charset=utf-8"},
-        {"content-length", Integer.to_string(byte_size(body))}
-      ]
-
-      acc =
-        acc
-        |> Recording.capture_response_headers(synthesized_headers)
-        |> Recording.capture_response_data(body)
-
-      Recording.emit(acc, failure_ctx(state, parsed))
     end
   end
 
   # Variant used when the acc already has a captured upstream response
   # status — we don't want to clobber it with the synthesized 502.
   defp emit_failure_recording_with_status(state, parsed, acc) do
+    Recording.emit(acc, failure_ctx(state, parsed))
+
     if passthrough_host?(state, parsed) do
       emit_passthrough_stats(state, parsed, acc, status_from_acc(acc))
-    else
-      Recording.emit(acc, failure_ctx(state, parsed))
     end
   end
 
@@ -1456,7 +1823,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       inbound_connection_id: state.inbound_connection_id,
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id])
+      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      # Recording.emit reads this to bypass the rate-limit gate so
+      # upstream-failure rows always reach the monitor, and so failed
+      # requests don't deduct from the tenant's rate-limit budget.
+      failure?: true
     }
   end
 
@@ -1626,7 +1997,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp do_pump_chunked(state, conn, decoder, buffer, acc) do
     case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
-      {:done, consumed, leftover} ->
+      {:done, consumed, leftover, _request_trailers} ->
         with {:ok, conn} <- H1Connection.send_body_chunk(conn, consumed),
              {:ok, conn} <- H1Connection.send_body_eof(conn, nil) do
           {:ok, %{state | recv_buffer: leftover}, conn,
@@ -1680,19 +2051,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   ## ── inbound transport helpers ─────────────────────────────────────────
 
   defp send_inbound(%{inbound_socket: s, inbound_transport: :tcp}, data) do
+    incr_pool_stat(:h1_pool_bytes_sent, iodata_byte_size(data))
     :gen_tcp.send(s, data)
   end
 
   defp send_inbound(%{inbound_socket: s, inbound_transport: :tls}, data) do
+    incr_pool_stat(:h1_pool_bytes_sent, iodata_byte_size(data))
     :ssl.send(s, data)
   end
 
+  defp iodata_byte_size(data) when is_binary(data), do: byte_size(data)
+  defp iodata_byte_size(data) when is_list(data), do: IO.iodata_length(data)
+  defp iodata_byte_size(_), do: 0
+
   defp do_recv_inbound(%{inbound_socket: s, inbound_transport: :tcp}, n, t) do
-    :gen_tcp.recv(s, n, t)
+    case :gen_tcp.recv(s, n, t) do
+      {:ok, data} = ok ->
+        incr_pool_stat(:h1_pool_bytes_received, byte_size(data))
+        ok
+
+      other ->
+        other
+    end
   end
 
   defp do_recv_inbound(%{inbound_socket: s, inbound_transport: :tls}, n, t) do
-    :ssl.recv(s, n, t)
+    case :ssl.recv(s, n, t) do
+      {:ok, data} = ok ->
+        incr_pool_stat(:h1_pool_bytes_received, byte_size(data))
+        ok
+
+      other ->
+        other
+    end
   end
 
   # `:ssl` sockets are an 8-tuple `{:sslsocket, _, _, _, _, _, _, _}` — the
@@ -1711,6 +2102,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         "Content-Length: #{byte_size(body)}\r\n" <>
         "Content-Type: text/plain; charset=utf-8\r\n" <>
         "Connection: close\r\n\r\n" <> body
+
+    incr_pool_stat(:h1_pool_bytes_sent, byte_size(response))
 
     case transport do
       :tcp -> :gen_tcp.send(socket, response)

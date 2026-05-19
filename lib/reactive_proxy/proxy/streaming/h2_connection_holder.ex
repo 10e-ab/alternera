@@ -296,7 +296,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     {tls_version, cipher_suite, alpn} = tls_info(socket, scheme)
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
-      pool_type: :streaming_h2_holder,
+      # Protocol-shape value the monitor / API consumers can filter on
+      # (`http1` / `http2`). The streaming-substrate's holder implementation
+      # is observable via telemetry; the connection row only needs the
+      # wire protocol.
+      pool_type: :http2,
       host: host,
       port: port,
       connection_type: scheme,
@@ -306,7 +310,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       cipher_suite: cipher_suite,
       alpn_protocol: alpn,
       max_concurrent_streams: peer_setting_value(peer_settings, :max_concurrent_streams),
-      initial_window_size: peer_setting_value(peer_settings, :initial_window_size)
+      # RFC 7540 §6.5.2: when a peer omits SETTINGS_INITIAL_WINDOW_SIZE
+      # the default is 65,535. Record the effective value so the monitor
+      # always shows a meaningful number for the outbound connection
+      # row's window column.
+      initial_window_size:
+        peer_setting_value(peer_settings, :initial_window_size) || 65_535
     })
   end
 
@@ -890,9 +899,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   defp handle_frame({:ping, true, _}, state), do: state
 
-  defp handle_frame({:push_promise, sid, _promised_id, _block}, state) do
-    # PUSH refused per FR-H-022.
-    send_frame(state, encode_rst_stream(sid, @h2_refused_stream))
+  defp handle_frame({:push_promise, sid, promised_id, _block}, state) do
+    # PUSH refused per FR-H-022. RFC 7540 §8.2: when refusing server
+    # push, send RST_STREAM(REFUSED_STREAM=0x7) for the **promised**
+    # stream id (not the associated stream id). The originating
+    # request (`sid`) continues normally — only the never-claimed
+    # promised stream is rejected.
+    send_frame(state, encode_rst_stream(promised_id, @h2_refused_stream))
+
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h2, :push_promise, :refused],
+      %{count: 1},
+      %{
+        tenant_id: state.tenant_id,
+        host: state.host,
+        port: state.port,
+        scheme: state.scheme,
+        holder_pid: self(),
+        inbound_stream_id: sid,
+        promised_stream_id: promised_id,
+        error_code: @h2_refused_stream
+      }
+    )
+
     state
   end
 
