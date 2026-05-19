@@ -65,7 +65,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
-      SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)
+      SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
     end)
 

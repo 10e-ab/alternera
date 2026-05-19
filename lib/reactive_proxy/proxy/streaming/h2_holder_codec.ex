@@ -321,17 +321,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:EXIT, pid, reason} ->
         # We trap exits so we can kill bridge translators on inbound
         # RST_STREAM (see `handle_inbound_frame({:rst_stream, …})`).
-        # `state.dying_translators` carries PIDs we deliberately killed
-        # — drain those quietly. Any other EXIT (most likely an
-        # `H2ConnectionHolder` linked via `acquire/5`) means a peer we
-        # depend on died unexpectedly: re-raise so the codec dies and
-        # the inbound H2 connection is torn down — leaving stale handles
-        # in `state.streams` would silently break every subsequent
-        # `send_data` on this connection.
-        if MapSet.member?(state.dying_translators, pid) do
-          loop(%{state | dying_translators: MapSet.delete(state.dying_translators, pid)})
-        else
-          exit(reason)
+        # Drain quietly when:
+        #   * the PID is in `state.dying_translators` (codec-initiated
+        #     RST_STREAM kill), OR
+        #   * the reason is an orderly shutdown — `:normal` is what
+        #     `H2ToH1Translator` exits with after the bridged exchange
+        #     completes cleanly (response forwarded, end_stream sent),
+        #     and `:shutdown` / `{:shutdown, _}` is the OTP convention
+        #     for supervisor-initiated stops.
+        # Anything else (crashes, `H2ConnectionHolder` link death) means
+        # a peer we depend on died unexpectedly: re-raise so the codec
+        # dies and the inbound H2 connection is torn down — leaving
+        # stale handles in `state.streams` would silently break every
+        # subsequent `send_data` on this connection.
+        cond do
+          MapSet.member?(state.dying_translators, pid) ->
+            loop(%{state | dying_translators: MapSet.delete(state.dying_translators, pid)})
+
+          orderly_exit?(reason) ->
+            loop(state)
+
+          true ->
+            exit(reason)
         end
 
       {:translator, ref, event} ->
@@ -1663,6 +1674,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state
     end
   end
+
+  # Orderly-exit reasons we drain quietly when a linked process dies:
+  # `:normal` is the post-completion exit shape for `H2ToH1Translator`
+  # after the bridged exchange finishes; `:shutdown` / `{:shutdown, _}`
+  # is the OTP convention for supervisor stops.
+  defp orderly_exit?(:normal), do: true
+  defp orderly_exit?(:shutdown), do: true
+  defp orderly_exit?({:shutdown, _}), do: true
+  defp orderly_exit?(_), do: false
 
   # Forcibly tear down a bridge translator. Unlink first so the kill
   # delivers as an `{:EXIT, _, :killed}` to our mailbox (caught by

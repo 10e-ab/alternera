@@ -173,7 +173,7 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
     on_exit(fn ->
       t = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_ssl_skip_hosts(t, [])
-      SystemTestHelper.update_tenant_outbound_protocol(t, :auto)
+      SystemTestHelper.update_tenant_outbound_protocol(t, :http1)
       SystemTestHelper.update_tenant_inbound_protocol(t, :http1)
     end)
 
