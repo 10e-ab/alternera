@@ -1,5 +1,6 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/h2_capture_upstream.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -44,7 +45,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.H2CaptureUpstream
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -103,7 +104,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     # Drain responses (best effort — we mostly care about upstream capture).
     _ = drain_responses(conn, length(refs), 5_000)
 
-    captured = Task.await(server_task, 15_000)
+    %{streams: captured, error: error} = Task.await(server_task, 15_000)
+    assert error == nil, "Upstream capture error: #{inspect(error)}"
     assert is_list(captured), "Upstream did not capture streams: #{inspect(captured)}"
     assert length(captured) == 5, "Expected 5 streams, got #{length(captured)}"
 
@@ -153,7 +155,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     {:ok, conn, ref} = Mint.HTTP2.request(conn, "GET", "/order", ordered_headers, nil)
     _ = drain_responses(conn, 1, 5_000, [ref])
 
-    [stream] = Task.await(server_task, 10_000)
+    %{streams: [stream], error: error} = Task.await(server_task, 10_000)
+    assert error == nil, "Upstream capture error: #{inspect(error)}"
     upstream_order = stream.header_order
 
     expected_order = Enum.map(ordered_headers, fn {k, _} -> k end)
@@ -196,7 +199,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     {:ok, conn, ref} = Mint.HTTP2.request(conn, "GET", "/exotic", headers, nil)
     _ = drain_responses(conn, 1, 5_000, [ref])
 
-    [stream] = Task.await(server_task, 10_000)
+    %{streams: [stream], error: error} = Task.await(server_task, 10_000)
+    assert error == nil, "Upstream capture error: #{inspect(error)}"
     hdrs = stream.headers
 
     assert hdrs["signature"] == exotic_signature,
@@ -238,7 +242,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
 
     _ = drain_responses(conn, length(refs), 15_000, refs)
 
-    captured = Task.await(server_task, 30_000)
+    %{streams: captured, error: error} = Task.await(server_task, 30_000)
+    assert error == nil, "Upstream capture error: #{inspect(error)}"
 
     by_index =
       Enum.into(captured, %{}, fn %{headers: h, data: d} -> {h["x-stream-index"], d} end)
@@ -287,8 +292,28 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     # Mint.HTTP2.initiate/4 takes a transport socket and runs the H2
     # connection preface + initial SETTINGS exchange.
     case Mint.HTTP2.initiate(:ssl, ssl_sock, host, port, mode: :passive) do
-      {:ok, conn} -> {:ok, conn}
-      {:error, reason} -> {:error, reason}
+      {:ok, conn} ->
+        # Drain the server's initial SETTINGS so Mint applies its
+        # `initial_window_size` (the proxy advertises ~4 MiB) before
+        # we send any DATA frames — otherwise Mint sticks with the
+        # RFC default 65 535 and large request bodies fail with
+        # `{:exceeds_window_size, :request, 65535}`.
+        conn = drain_settings(conn, 500)
+        {:ok, conn}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Best-effort: pump `Mint.HTTP2.recv/3` until any responses arrive
+  # (typically only the server SETTINGS+ACK) or the timeout fires. We
+  # only need this once at handshake time so Mint reads the SETTINGS
+  # frame and applies its `initial_window_size`.
+  defp drain_settings(conn, timeout) do
+    case Mint.HTTP2.recv(conn, 0, timeout) do
+      {:ok, conn, _responses} -> conn
+      {:error, conn, _reason, _responses} -> conn
     end
   end
 
@@ -326,202 +351,12 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
   end
 
   defp start_h2_capture_upstream(n_streams, opts \\ []) do
-    capture_order = Keyword.get(opts, :capture_order, true)
-
-    {cert_der, key_entry} = self_signed_cert("localhost")
-
-    {:ok, listen} =
-      :ssl.listen(0, [
-        :binary,
-        {:active, false},
-        {:reuseaddr, true},
-        {:ip, {127, 0, 0, 1}},
-        {:cert, cert_der},
-        {:key, key_entry},
-        {:alpn_preferred_protocols, ["h2"]}
-      ])
-
-    {:ok, {_ip, port}} = :ssl.sockname(listen)
-
-    parent = self()
-    ref = make_ref()
-
-    task =
-      Task.async(fn ->
-        send(parent, {ref, :listening})
-
-        with {:ok, raw} <- :ssl.transport_accept(listen, 10_000),
-             {:ok, sock} <- :ssl.handshake(raw, [], 5_000) do
-          # TODO(T016): drive a real H2 frame parser here. For now we
-          # leave a placeholder that returns enough metadata for the
-          # asserts to attempt comparison and FAIL clearly.
-          result =
-            try do
-              capture_h2_streams(sock, n_streams, capture_order)
-            rescue
-              e -> {:error, {:capture_failed, e}}
-            after
-              :ssl.close(sock)
-              :ssl.close(listen)
-            end
-
-          result
-        else
-          err ->
-            :ssl.close(listen)
-            err
-        end
-      end)
-
-    receive do
-      {^ref, :listening} -> :ok
-    after
-      1_000 -> :ok
-    end
-
-    {port, task}
-  end
-
-  # Minimal H2 frame loop — returns a list of
-  # `%{headers: %{name => val}, header_order: [name, ...], data: binary}`,
-  # one per inbound HEADERS-terminating stream up to `n` streams.
-  #
-  # NOTE: This is intentionally minimal. It uses HPAX (already a dep of
-  # this project via Mint) for header decode. It accepts the 24-byte
-  # connection preface, sends an empty SETTINGS, and reads frames until
-  # `n` streams have been seen with END_STREAM.
-  defp capture_h2_streams(sock, n, capture_order) do
-    # 24-byte preface
-    {:ok, preface} = :ssl.recv(sock, 24, 5_000)
-
-    unless preface == "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" do
-      raise "bad preface: #{inspect(preface)}"
-    end
-
-    # Send empty SETTINGS frame: <len:24=0><type=4><flags=0><R:1><sid:31=0>
-    :ok = :ssl.send(sock, <<0::24, 4, 0, 0::32>>)
-
-    # NOTE: For the purpose of this failing TDD test, we don't fully
-    # implement an H2 server. We read frames until we have `n` streams
-    # with END_STREAM and decode HEADERS via HPAX. If anything goes
-    # wrong (likely until the streaming proxy is implemented), the
-    # tests above will fail with a clear capture failure — which is
-    # the expected RED state.
-    decoder = HPAX.new(4096)
-    do_capture(sock, n, capture_order, %{}, decoder, <<>>)
-  end
-
-  defp do_capture(_sock, 0, _co, acc, _dec, _buf), do: Map.values(acc)
-
-  defp do_capture(sock, n, capture_order, acc, decoder, buf) do
-    case ensure_frame(sock, buf, 5_000) do
-      {:ok, frame, rest} ->
-        case parse_frame(frame) do
-          {:headers, sid, end_stream?, header_block, _rest} ->
-            {:ok, decoded, decoder1} = HPAX.decode(header_block, decoder)
-            order = Enum.map(decoded, fn {k, _} -> k end)
-            map = Enum.into(decoded, %{})
-
-            stream =
-              Map.update(
-                acc,
-                sid,
-                %{headers: map, header_order: if(capture_order, do: order, else: []), data: <<>>},
-                fn s -> %{s | headers: Map.merge(s.headers, map)} end
-              )
-
-            if end_stream? do
-              # Send END_STREAM 200 on this stream.
-              {resp_block, _enc} = HPAX.encode(:store, [{":status", "200"}], HPAX.new(4096))
-              hdr_frame_len = byte_size(resp_block)
-
-              hdr_frame =
-                <<hdr_frame_len::24, 1, 0x05, 0::1, sid::31, resp_block::binary>>
-
-              :ssl.send(sock, hdr_frame)
-
-              if map_size(stream) >= n do
-                Map.values(stream)
-              else
-                do_capture(sock, n, capture_order, stream, decoder1, rest)
-              end
-            else
-              do_capture(sock, n, capture_order, stream, decoder1, rest)
-            end
-
-          {:data, sid, end_stream?, payload, _rest} ->
-            updated =
-              Map.update(
-                acc,
-                sid,
-                %{headers: %{}, header_order: [], data: payload},
-                fn s -> %{s | data: s.data <> payload} end
-              )
-
-            if end_stream? do
-              if map_size(updated) >= n do
-                Map.values(updated)
-              else
-                do_capture(sock, n, capture_order, updated, decoder, rest)
-              end
-            else
-              do_capture(sock, n, capture_order, updated, decoder, rest)
-            end
-
-          :ignore ->
-            do_capture(sock, n, capture_order, acc, decoder, rest)
-        end
-
-      {:error, reason} ->
-        {:error, {:read_failed, reason, Map.values(acc)}}
-    end
-  end
-
-  defp ensure_frame(sock, buf, timeout) when byte_size(buf) >= 9 do
-    <<len::24, _type, _flags, _r::1, _sid::31, _rest::binary>> = buf
-
-    needed = 9 + len
-
-    if byte_size(buf) >= needed do
-      <<frame::binary-size(needed), tail::binary>> = buf
-      {:ok, frame, tail}
-    else
-      case :ssl.recv(sock, needed - byte_size(buf), timeout) do
-        {:ok, more} -> ensure_frame(sock, buf <> more, timeout)
-        err -> err
-      end
-    end
-  end
-
-  defp ensure_frame(sock, buf, timeout) do
-    case :ssl.recv(sock, 0, timeout) do
-      {:ok, data} -> ensure_frame(sock, buf <> data, timeout)
-      err -> err
-    end
-  end
-
-  defp parse_frame(<<len::24, type, flags, _r::1, sid::31, payload::binary-size(len)>>) do
-    end_stream? = Bitwise.band(flags, 0x1) == 0x1
-
-    case type do
-      # HEADERS
-      0x1 ->
-        # Strip optional padding / priority — keep simple: assume neither.
-        {:headers, sid, end_stream?, payload, <<>>}
-
-      # DATA
-      0x0 ->
-        {:data, sid, end_stream?, payload, <<>>}
-
-      _ ->
-        :ignore
-    end
-  end
-
-  defp self_signed_cert(cn) do
-    key = X509.PrivateKey.new_ec(:secp256r1)
-    cert = X509.Certificate.self_signed(key, "/CN=#{cn}", validity: 365)
-    {X509.Certificate.to_der(cert), {:ECPrivateKey, X509.PrivateKey.to_der(key)}}
+    H2CaptureUpstream.start(
+      Keyword.merge(
+        [n_streams: n_streams, tls: true, cn: "localhost", idle_timeout: 10_000],
+        opts
+      )
+    )
   end
 end
 

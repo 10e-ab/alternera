@@ -44,7 +44,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           holder: pid(),
           upstream_stream_id: pos_integer(),
           ref: reference(),
-          monitor_ref: reference()
+          monitor_ref: reference(),
+          outbound_record_id: String.t() | nil
         }
 
   @type capacity_info :: %{
@@ -976,7 +977,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             holder: self(),
             upstream_stream_id: sid,
             ref: ref,
-            monitor_ref: monitor_ref
+            monitor_ref: monitor_ref,
+            outbound_record_id: state.outbound_record_id
           }
 
           :telemetry.execute(

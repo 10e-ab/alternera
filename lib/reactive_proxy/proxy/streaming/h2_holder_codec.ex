@@ -2049,7 +2049,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           claimed?: claimed?,
           rec: rec,
           rule_meta: rule_meta,
-          spy_info: spy_info
+          spy_info: spy_info,
+          outbound_connection_id: Map.get(handle, :outbound_record_id)
         })
 
       stream_by_ref = Map.put(state.stream_by_ref, handle.ref, inbound_sid)
@@ -2840,6 +2841,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
       inbound_connection_id: state.inbound_connection_id,
+      # `outbound_connection_id` links the http_exchange row to the pooled
+      # H2ConnectionHolder's `outbound_connections` row. The codec records
+      # the holder's id when the stream is opened (via the handle returned
+      # by `H2ConnectionHolder.open_stream/3`); without this every H2
+      # streaming exchange would land with `outbound_connection_id: nil`,
+      # breaking FR-033a/b's "ONE outbound row, multiple exchanges linked"
+      # assertion.
+      outbound_connection_id: Map.get(stream, :outbound_connection_id),
       alpn_protocol: alpn_for_entry(state.entry_point),
       stream_id: sid,
       multiplexed?: state.streams_total > 1,
