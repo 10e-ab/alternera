@@ -35,6 +35,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           else → loop again
   """
 
+  require Ash.Query
   require Logger
 
   alias ReactiveProxy.BodyStorage
@@ -213,15 +214,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             # HTTP/1.1 request.
             handoff_to_h2c_upgrade(state, parsed)
 
-          auto_mock_request?(parsed.headers) ->
-            # Mirror `ByteFaithfulForward.handle_request/2` — the auto-
-            # mock CREATE / UPDATE / DELETE flow needs a hook in the
-            # parse-reserialize handler that the streaming codec doesn't
-            # have. Return `{:fallback, raw_bytes}` and the dispatcher
-            # in `HttpProxyServer` re-feeds those bytes through the
-            # parse-reserialize entry point.
+          auto_mock_request?(parsed.headers, state.tenant_id) ->
+            # The streaming forwarder handles `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE`
+            # inline (post-response hook in `do_emit_recording`), so the
+            # only remaining reason to fall back is a bare `REACTIVE-PROXY-TEST-ID`
+            # request that needs the legacy `TestExecutor` mock/spy matching.
             Logger.debug(
-              "[H1PoolForwarder] auto-mock header present, falling back to parse-reserialize"
+              "[H1PoolForwarder] mock/spy match candidate, falling back to parse-reserialize"
             )
 
             {:fallback, parsed.raw <> state.recv_buffer}
@@ -274,9 +273,70 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp auto_mock_request?(headers_list) do
+  # Returns true ⇔ this request needs the legacy parse-reserialize
+  # path to handle some test-related behavior the streaming forwarder
+  # doesn't (yet) implement inline.
+  #
+  # We DON'T fall back for:
+  #   * `:auto_create` / `:auto_update` / `:auto_delete` — these only
+  #     need a post-response hook to invoke `AutoMockCreator`. The
+  #     streaming forwarder does this directly in `do_emit_recording`
+  #     so we keep the byte-faithful response path. (The legacy
+  #     fallback double-wrote 47-byte bodies as 94 bytes for these
+  #     requests — see proxy_header_passthrough_test.exs.)
+  #
+  # We DO fall back for:
+  #   * Bare `{:test_id, _}` when the tenant has any tests defined —
+  #     the legacy `TestExecutor` path runs mock + spy matching, which
+  #     the streaming path hasn't ported. With no tests in the tenant
+  #     there's nothing to match, so we forward through directly.
+  defp auto_mock_request?(headers_list, tenant_id) do
     headers_map = Map.new(headers_list, fn {k, v} -> {k, v} end)
-    ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) != :no_header
+
+    case ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) do
+      :no_header -> false
+      {:auto_create, _, _} -> false
+      {:auto_update, _, _} -> false
+      {:auto_delete, _, _} -> false
+      {:test_id, _} -> tenant_has_tests?(tenant_id)
+      _ -> false
+    end
+  end
+
+  # Cheap ETS-cache lookup. The cache is invalidated on every
+  # Test create/update/destroy (see `TestMatcher.invalidate_test_list_cache/1`)
+  # so a `[]` entry reliably means "no tests for this tenant".
+  #
+  # On cold cache (just after invalidation, or first request after boot)
+  # we hit the DB with a `LIMIT 1` probe — exactly one row of overhead,
+  # not a full mock evaluation. Returning `true` conservatively would
+  # send the request through the buggy legacy fallback even when there
+  # really are no mocks to match.
+  defp tenant_has_tests?(nil), do: false
+
+  defp tenant_has_tests?(tenant_id) do
+    case :ets.lookup(:test_list_cache, tenant_id) do
+      [{^tenant_id, tests}] when is_list(tests) ->
+        tests != []
+
+      _ ->
+        probe_tenant_has_tests?(tenant_id)
+    end
+  rescue
+    _ -> false
+  end
+
+  defp probe_tenant_has_tests?(tenant_id) do
+    ReactiveProxy.Testing.Test
+    |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
+    |> Ash.Query.limit(1)
+    |> Ash.read(tenant: tenant_id)
+    |> case do
+      {:ok, [_ | _]} -> true
+      _ -> false
+    end
+  rescue
+    _ -> false
   end
 
   # Skip the gate without a tenant — the request is going to fall
@@ -1915,8 +1975,169 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id])
     }
 
-    Recording.emit(acc, ctx)
+    result = Recording.emit(acc, ctx)
+
+    # Post-response auto-mock hook. Mirrors `HttpProxyServer.maybe_trigger_auto_mock/4`
+    # so the streaming path doesn't need the legacy parse-reserialize
+    # fallback for `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` headers.
+    maybe_trigger_auto_mock(acc, state, parsed)
+
+    result
   end
+
+  # ── auto-mock CREATE / UPDATE / DELETE (post-response) ────────────────
+
+  defp maybe_trigger_auto_mock(acc, state, parsed) do
+    headers_map = Map.new(parsed.headers, fn {k, v} -> {k, v} end)
+
+    case ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) do
+      {:auto_create, test_id, opts} ->
+        if ReactiveProxy.Settings.get_auto_mock_create_enabled(state.tenant_id) do
+          schedule_auto_mock_create(acc, state, test_id, opts)
+        end
+
+      {:auto_update, test_id, update_info} ->
+        if ReactiveProxy.Settings.get_auto_mock_update_enabled(state.tenant_id) do
+          schedule_auto_mock_update(acc, state, test_id, update_info)
+        end
+
+      {:auto_delete, test_id, types} ->
+        if ReactiveProxy.Settings.get_auto_mock_delete_enabled(state.tenant_id) do
+          schedule_auto_mock_delete(state, test_id, types)
+        end
+
+      _ ->
+        :ok
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[H1PoolForwarder] auto-mock trigger failed: #{inspect(e)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
+      :ok
+  end
+
+  defp schedule_auto_mock_create(acc, state, test_id, opts) do
+    record_id = Map.get(acc, :record_id)
+    tenant_id = state.tenant_id
+
+    start_auto_mock_task(fn ->
+      case wait_for_exchange(record_id, tenant_id) do
+        :ok ->
+          create_opts =
+            []
+            |> maybe_put_opt(:types, opts[:types])
+            |> maybe_put_opt(:include_url, opts[:include_url])
+            |> maybe_put_opt(:exclude_url, opts[:exclude_url])
+            |> maybe_put_opt(:spy_url, opts[:spy_url])
+            |> maybe_put_opt(:mock_url, opts[:mock_url])
+            |> maybe_put_opt(:labels, opts[:labels])
+            |> maybe_put_opt(:delay, opts[:delay])
+
+          ReactiveProxy.Testing.AutoMockCreator.create_test(
+            record_id,
+            test_id,
+            tenant_id,
+            create_opts
+          )
+
+        :timeout ->
+          Logger.warning(
+            "[H1PoolForwarder] auto-mock CREATE: exchange #{inspect(record_id)} not recorded after polling, skipping"
+          )
+      end
+    end)
+  end
+
+  defp schedule_auto_mock_update(acc, state, test_id, update_info) do
+    record_id = Map.get(acc, :record_id)
+    tenant_id = state.tenant_id
+    labels = Map.get(update_info, :labels, %{})
+    types = Map.get(update_info, :types)
+    delay = Map.get(update_info, :delay)
+
+    start_auto_mock_task(fn ->
+      case wait_for_exchange(record_id, tenant_id) do
+        :ok ->
+          update_opts =
+            [labels: labels]
+            |> maybe_put_opt(:types, types)
+            |> maybe_put_opt(:delay, delay)
+
+          ReactiveProxy.Testing.AutoMockCreator.update_mock(
+            record_id,
+            test_id,
+            tenant_id,
+            update_opts
+          )
+
+        :timeout ->
+          Logger.warning(
+            "[H1PoolForwarder] auto-mock UPDATE: exchange #{inspect(record_id)} not recorded after polling, skipping"
+          )
+      end
+    end)
+  end
+
+  defp schedule_auto_mock_delete(state, test_id, types) do
+    tenant_id = state.tenant_id
+
+    start_auto_mock_task(fn ->
+      ReactiveProxy.Testing.AutoMockCreator.delete_mocks(test_id, tenant_id, types)
+    end)
+  end
+
+  defp start_auto_mock_task(fun) do
+    case Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fun) do
+      {:ok, _pid} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("[H1PoolForwarder] auto-mock task failed to start: #{inspect(reason)}")
+        :ok
+    end
+  end
+
+  # Poll the DB until the just-emitted exchange row lands or we exhaust
+  # the attempts. Mirrors `HttpProxyServer.wait_for_exchange/2` —
+  # `Recording.emit` queues the row asynchronously, so we can't call
+  # `AutoMockCreator.create_test/4` (which fetches the exchange) until
+  # the row is committed.
+  @auto_mock_poll_attempts 8
+  @auto_mock_poll_initial_ms 100
+
+  defp wait_for_exchange(nil, _tenant_id), do: :timeout
+
+  defp wait_for_exchange(record_id, tenant_id) do
+    wait_for_exchange(record_id, tenant_id, 1, @auto_mock_poll_initial_ms)
+  end
+
+  defp wait_for_exchange(record_id, tenant_id, attempt, delay_ms)
+       when attempt <= @auto_mock_poll_attempts do
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, record_id,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, ex} when not is_nil(ex) ->
+        :ok
+
+      _ ->
+        Process.sleep(delay_ms)
+        wait_for_exchange(record_id, tenant_id, attempt + 1, min(delay_ms * 2, 2_000))
+    end
+  rescue
+    _ ->
+      Process.sleep(delay_ms)
+      wait_for_exchange(record_id, tenant_id, attempt + 1, min(delay_ms * 2, 2_000))
+  end
+
+  defp wait_for_exchange(_record_id, _tenant_id, _attempt, _delay_ms), do: :timeout
+
+  defp maybe_put_opt(opts, _key, nil), do: opts
+  defp maybe_put_opt(opts, :labels, map) when map_size(map) == 0, do: opts
+  defp maybe_put_opt(opts, key, value), do: Keyword.put(opts, key, value)
 
   defp response_keep_alive?(headers) do
     case Enum.find_value(headers, fn {k, v} -> if k == "connection", do: String.downcase(v) end) do
