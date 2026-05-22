@@ -370,10 +370,18 @@ defmodule ReactiveProxyWeb.SystemController do
     alias ReactiveProxy.Proxy.RoutingRuleEngine
     alias ReactiveProxy.RoutingRules.RuleEvaluator
     alias ReactiveProxy.RoutingRules.Runtime
+    alias ReactiveProxy.Settings.TenantFlags
 
     RoutingRuleEngine.clear_cache(tenant_id)
     RuleEvaluator.invalidate_host_rules_cache(tenant_id)
     RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+
+    # `has_active_interception` is derived from rules + tests; without
+    # this invalidate, the streaming dispatcher's per-tenant pin to the
+    # legacy parse-reserialize path outlives the rule it was reacting
+    # to. Same rationale as the matching line in
+    # `TestMatcher.invalidate_test_list_cache/1`.
+    TenantFlags.invalidate(tenant_id)
 
     # Unload compiled rules module to force use of interpreted rules
     # This is critical for system tests that create rules dynamically

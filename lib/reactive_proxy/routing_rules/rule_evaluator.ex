@@ -500,6 +500,12 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   Call this when routing rules change for the tenant.
   """
   def invalidate_host_rules_cache(tenant_id) do
+    # Also drop the derived `TenantFlags.has_active_interception` cache.
+    # The streaming dispatcher uses it to pin tenants with active rules
+    # to the legacy parse-reserialize path; without this invalidate the
+    # pin outlives the rule that triggered it.
+    _ = ReactiveProxy.Settings.TenantFlags.invalidate(tenant_id)
+
     # Delete all host_has_rules entries for this tenant
     match_spec = [
       {{{:"$1", :host_has_rules, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}

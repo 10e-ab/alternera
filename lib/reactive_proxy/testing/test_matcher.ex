@@ -134,8 +134,16 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @doc """
   Invalidates the test list cache for a tenant.
   Should be called when tests are created, updated, or deleted.
+
+  Also invalidates `ReactiveProxy.Settings.TenantFlags` for the same
+  tenant — the `has_active_interception` flag is derived from the
+  test list (plus rules), so a test mutation that doesn't drop the
+  flag cache leaves the streaming dispatcher pinning all traffic to
+  the legacy parse-reserialize path long after the tests are gone.
   """
   def invalidate_test_list_cache(tenant_id) do
+    _ = ReactiveProxy.Settings.TenantFlags.invalidate(tenant_id)
+
     case :ets.info(@test_list_cache) do
       :undefined ->
         :ok
