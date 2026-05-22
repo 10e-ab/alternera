@@ -140,9 +140,20 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   test list (plus rules), so a test mutation that doesn't drop the
   flag cache leaves the streaming dispatcher pinning all traffic to
   the legacy parse-reserialize path long after the tests are gone.
+
+  Tolerates a non-binary `tenant_id` (e.g. `%Ash.NotLoaded{}` returned
+  by destroy hooks when the attribute wasn't selected back onto the
+  record). The legacy `ets:delete` path silently no-ops on weird
+  keys, but `TenantFlags.invalidate/1` raises on non-binary input;
+  without this guard, a Test destroy crashes inside
+  `Test.change_after_transaction` and the cache stays stale, which
+  in turn pins the streaming dispatcher to legacy until the next
+  successful mutation.
   """
   def invalidate_test_list_cache(tenant_id) do
-    _ = ReactiveProxy.Settings.TenantFlags.invalidate(tenant_id)
+    if is_binary(tenant_id) do
+      _ = ReactiveProxy.Settings.TenantFlags.invalidate(tenant_id)
+    end
 
     case :ets.info(@test_list_cache) do
       :undefined ->
