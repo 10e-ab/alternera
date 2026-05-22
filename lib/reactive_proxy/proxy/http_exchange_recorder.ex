@@ -196,6 +196,81 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   @doc """
+  Build the exchange view synchronously, then async-queue the DB commit.
+
+  Used by the streaming `Recording.emit/2` path so the in-memory
+  exchange map can be handed directly to `AutoMockCreator` without
+  waiting on the async commit to land in the DB.
+
+  Returns `{:ok, exchange_view}` on success, `{:error, reason}` on
+  build failure. The `exchange_view` shape is identical to what
+  `build_exchange_from_attrs/3` produces — same keys an `Ash.get(
+  HttpExchange, _, ...)` row would carry after the recorder finished
+  its work.
+
+  The body-storage helpers short-circuit on prepared_request /
+  response that already carry `body_storage: {:ok, _}` (the streaming
+  path's `BodyTee` shape), so the synchronous phase is essentially a
+  map-builder for that caller. Legacy callers should keep using
+  `record_exchange_async/4`.
+  """
+  def build_and_record_async(prepared_request, response, response_time_us, retry_count \\ 0) do
+    record_id = prepared_request.record_id
+    tenant_id = prepared_request.tenant_id
+    tenant = load_tenant_settings(tenant_id)
+
+    request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
+
+    response_storage =
+      store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
+
+    attrs =
+      build_exchange_attrs(
+        prepared_request,
+        request_storage,
+        response,
+        response_storage,
+        response_time_us,
+        retry_count
+      )
+
+    now = DateTime.utc_now()
+    db_record = attrs_to_db_record(attrs, record_id, now)
+    exchange = build_exchange_from_attrs(attrs, record_id, now)
+    buffer_opts = build_buffer_opts(prepared_request, attrs)
+
+    headers = prepared_request[:headers] || %{}
+    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+
+    commit_fn = fn ->
+      try do
+        if exchange_buffer_enabled?() do
+          ExchangeBuffer.record_exchange_async(db_record, exchange, buffer_opts)
+        else
+          do_direct_insert(db_record, exchange, prepared_request, attrs)
+        end
+      rescue
+        error ->
+          Logger.error("Error committing HTTP exchange: #{inspect(error)}")
+          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+      end
+    end
+
+    if scenario_execution_id do
+      commit_fn.()
+    else
+      Task.start(commit_fn)
+    end
+
+    {:ok, exchange}
+  rescue
+    error ->
+      Logger.error("Failed to build HTTP exchange view: #{inspect(error)}")
+      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+      {:error, error}
+  end
+
+  @doc """
   Record a failed exchange when the request fails without a proper HTTP response.
   """
   def record_failed_exchange_async(

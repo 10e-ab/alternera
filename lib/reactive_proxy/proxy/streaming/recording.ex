@@ -28,14 +28,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       acc = Recording.capture_response_data(acc, payload)
 
       # at stream completion (END_STREAM observed or RST)
-      :ok = Recording.emit(acc, ctx)
+      {:ok, view} = Recording.emit(acc, ctx)
 
   `ctx` carries the connection-level fields (tenant, client_ip, alpn,
   inbound_connection_id, etc.) that the accumulator deliberately
   doesn't store — they're per-codec, not per-stream.
 
-  When `ctx.tenant_id` is `nil`, `emit/2` is a no-op (matches the
-  legacy `H2Codec` guard).
+  Returns `{:ok, exchange_view}` on success (an in-memory map shaped
+  like `Ash.get(HttpExchange, _, ...)` would return after the recorder
+  finished its work — see `HttpExchangeRecorder.build_and_record_async/4`).
+  Callers in the H1 pool path forward this view to
+  `AutoMockCreator.create_test_from_view/4` to skip the
+  exchange-row-poll race against the async DB commit.
+
+  Returns `:noop` when no exchange row was recorded — either
+  `ctx.tenant_id` is `nil` (matches the legacy `H2Codec` guard), the
+  per-tenant rate-limit gate denied recording, or the build raised
+  (logged and swallowed).
   """
 
   require Logger
@@ -271,8 +280,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   Wrapped in `try/rescue` so a recorder failure can never affect
   forwarding.
   """
-  @spec emit(Accumulator.t(), ctx()) :: :ok
-  def emit(%Accumulator{} = _acc, %{tenant_id: nil}), do: :ok
+  @spec emit(Accumulator.t(), ctx()) :: {:ok, map()} | :noop
+  def emit(%Accumulator{} = _acc, %{tenant_id: nil}), do: :noop
 
   def emit(%Accumulator{} = acc, ctx) when is_map(ctx) do
     # Honor the tenant's rate-limit gate on SUCCESS recordings only.
@@ -298,10 +307,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               Exception.format_stacktrace(__STACKTRACE__)
           )
 
-          :ok
+          :noop
       end
     else
-      :ok
+      :noop
     end
   end
 
@@ -451,13 +460,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       |> maybe_put_response_storage(response_body_storage)
       |> maybe_put_response_content_type(response_content_type_for_storage)
 
-    HttpExchangeRecorder.record_exchange_async(
-      prepared_request,
-      response_struct,
-      response_time_us
-    )
-
-    :ok
+    case HttpExchangeRecorder.build_and_record_async(
+           prepared_request,
+           response_struct,
+           response_time_us
+         ) do
+      {:ok, view} -> {:ok, view}
+      {:error, _} -> :noop
+    end
   end
 
   # Match the existing `HttpProxyServer.auth_method_to_string/1`

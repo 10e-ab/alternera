@@ -1980,25 +1980,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Post-response auto-mock hook. Mirrors `HttpProxyServer.maybe_trigger_auto_mock/4`
     # so the streaming path doesn't need the legacy parse-reserialize
     # fallback for `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` headers.
-    maybe_trigger_auto_mock(acc, state, parsed)
+    case result do
+      {:ok, exchange_view} -> maybe_trigger_auto_mock(exchange_view, state, parsed)
+      _ -> :ok
+    end
 
     result
   end
 
   # ── auto-mock CREATE / UPDATE / DELETE (post-response) ────────────────
 
-  defp maybe_trigger_auto_mock(acc, state, parsed) do
+  # `exchange_view` is the in-memory map produced by
+  # `HttpExchangeRecorder.build_and_record_async/4` and surfaced via
+  # `Recording.emit/2`. Carrying the view directly lets us call
+  # `AutoMockCreator.create_test_from_view/4` /
+  # `update_mock_from_view/4` without polling the DB for the async-
+  # committed row — which used to race against the streaming-path
+  # `Process.sleep(2000)` waits in the auto-mock system tests.
+  defp maybe_trigger_auto_mock(exchange_view, state, parsed) do
     headers_map = Map.new(parsed.headers, fn {k, v} -> {k, v} end)
 
     case ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) do
       {:auto_create, test_id, opts} ->
         if ReactiveProxy.Settings.get_auto_mock_create_enabled(state.tenant_id) do
-          schedule_auto_mock_create(acc, state, test_id, opts)
+          schedule_auto_mock_create(exchange_view, state, test_id, opts)
         end
 
       {:auto_update, test_id, update_info} ->
         if ReactiveProxy.Settings.get_auto_mock_update_enabled(state.tenant_id) do
-          schedule_auto_mock_update(acc, state, test_id, update_info)
+          schedule_auto_mock_update(exchange_view, state, test_id, update_info)
         end
 
       {:auto_delete, test_id, types} ->
@@ -2019,65 +2029,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       :ok
   end
 
-  defp schedule_auto_mock_create(acc, state, test_id, opts) do
-    record_id = Map.get(acc, :record_id)
+  defp schedule_auto_mock_create(exchange_view, state, test_id, opts) do
     tenant_id = state.tenant_id
 
+    create_opts =
+      []
+      |> maybe_put_opt(:types, opts[:types])
+      |> maybe_put_opt(:include_url, opts[:include_url])
+      |> maybe_put_opt(:exclude_url, opts[:exclude_url])
+      |> maybe_put_opt(:spy_url, opts[:spy_url])
+      |> maybe_put_opt(:mock_url, opts[:mock_url])
+      |> maybe_put_opt(:labels, opts[:labels])
+      |> maybe_put_opt(:delay, opts[:delay])
+
     start_auto_mock_task(fn ->
-      case wait_for_exchange(record_id, tenant_id) do
-        :ok ->
-          create_opts =
-            []
-            |> maybe_put_opt(:types, opts[:types])
-            |> maybe_put_opt(:include_url, opts[:include_url])
-            |> maybe_put_opt(:exclude_url, opts[:exclude_url])
-            |> maybe_put_opt(:spy_url, opts[:spy_url])
-            |> maybe_put_opt(:mock_url, opts[:mock_url])
-            |> maybe_put_opt(:labels, opts[:labels])
-            |> maybe_put_opt(:delay, opts[:delay])
-
-          ReactiveProxy.Testing.AutoMockCreator.create_test(
-            record_id,
-            test_id,
-            tenant_id,
-            create_opts
-          )
-
-        :timeout ->
-          Logger.warning(
-            "[H1PoolForwarder] auto-mock CREATE: exchange #{inspect(record_id)} not recorded after polling, skipping"
-          )
-      end
+      ReactiveProxy.Testing.AutoMockCreator.create_test_from_view(
+        exchange_view,
+        test_id,
+        tenant_id,
+        create_opts
+      )
     end)
   end
 
-  defp schedule_auto_mock_update(acc, state, test_id, update_info) do
-    record_id = Map.get(acc, :record_id)
+  defp schedule_auto_mock_update(exchange_view, state, test_id, update_info) do
     tenant_id = state.tenant_id
     labels = Map.get(update_info, :labels, %{})
     types = Map.get(update_info, :types)
     delay = Map.get(update_info, :delay)
 
+    update_opts =
+      [labels: labels]
+      |> maybe_put_opt(:types, types)
+      |> maybe_put_opt(:delay, delay)
+
     start_auto_mock_task(fn ->
-      case wait_for_exchange(record_id, tenant_id) do
-        :ok ->
-          update_opts =
-            [labels: labels]
-            |> maybe_put_opt(:types, types)
-            |> maybe_put_opt(:delay, delay)
-
-          ReactiveProxy.Testing.AutoMockCreator.update_mock(
-            record_id,
-            test_id,
-            tenant_id,
-            update_opts
-          )
-
-        :timeout ->
-          Logger.warning(
-            "[H1PoolForwarder] auto-mock UPDATE: exchange #{inspect(record_id)} not recorded after polling, skipping"
-          )
-      end
+      ReactiveProxy.Testing.AutoMockCreator.update_mock_from_view(
+        exchange_view,
+        test_id,
+        tenant_id,
+        update_opts
+      )
     end)
   end
 
@@ -2099,41 +2091,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         :ok
     end
   end
-
-  # Poll the DB until the just-emitted exchange row lands or we exhaust
-  # the attempts. Mirrors `HttpProxyServer.wait_for_exchange/2` —
-  # `Recording.emit` queues the row asynchronously, so we can't call
-  # `AutoMockCreator.create_test/4` (which fetches the exchange) until
-  # the row is committed.
-  @auto_mock_poll_attempts 8
-  @auto_mock_poll_initial_ms 100
-
-  defp wait_for_exchange(nil, _tenant_id), do: :timeout
-
-  defp wait_for_exchange(record_id, tenant_id) do
-    wait_for_exchange(record_id, tenant_id, 1, @auto_mock_poll_initial_ms)
-  end
-
-  defp wait_for_exchange(record_id, tenant_id, attempt, delay_ms)
-       when attempt <= @auto_mock_poll_attempts do
-    case Ash.get(ReactiveProxy.Proxy.HttpExchange, record_id,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, ex} when not is_nil(ex) ->
-        :ok
-
-      _ ->
-        Process.sleep(delay_ms)
-        wait_for_exchange(record_id, tenant_id, attempt + 1, min(delay_ms * 2, 2_000))
-    end
-  rescue
-    _ ->
-      Process.sleep(delay_ms)
-      wait_for_exchange(record_id, tenant_id, attempt + 1, min(delay_ms * 2, 2_000))
-  end
-
-  defp wait_for_exchange(_record_id, _tenant_id, _attempt, _delay_ms), do: :timeout
 
   defp maybe_put_opt(opts, _key, nil), do: opts
   defp maybe_put_opt(opts, :labels, map) when map_size(map) == 0, do: opts
