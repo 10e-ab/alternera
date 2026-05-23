@@ -1753,7 +1753,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   `X-Test-Request-Id` header.
 
   ## Options
-    - `:timeout` - Maximum time to wait in ms (default: 2000)
+    - `:timeout` - Maximum time to wait in ms (default: 5000)
     - `:interval` - Polling interval in ms (default: 100)
     - `:since_seconds` - Only consider exchanges newer than this many seconds
       (default: 300). Bounds the server-side scan via the indexed
@@ -1765,9 +1765,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       {response, test_id} = make_proxy_request(to: url)
       exchange = wait_for_exchange_by_test_id(tenant_id, test_id)
       assert exchange.status_code == 200
+
+  Default 5000 ms accommodates the async commit pipeline under sweep
+  load: `HttpExchangeRecorder.build_and_record_async/4` fires a
+  `Task.start(commit_fn)` that hits `ExchangeBuffer` (which may flush
+  on a 100 ms tick) and then writes via `TrafficRepo`. Fast small
+  requests (HEAD, empty-body GET) return to the test process before
+  the row is visible, so the test races the commit. 2 s was tight
+  even in single-file isolation under load; 5 s holds without masking
+  genuine "exchange never recorded" failures within a tolerable
+  diagnostic window.
   """
   def wait_for_exchange_by_test_id(tenant_id, test_id, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, 2000)
+    timeout = Keyword.get(opts, :timeout, 5000)
     interval = Keyword.get(opts, :interval, 100)
     since_seconds = Keyword.get(opts, :since_seconds, 300)
     deadline = System.monotonic_time(:millisecond) + timeout
