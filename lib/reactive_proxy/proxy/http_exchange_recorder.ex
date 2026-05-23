@@ -215,39 +215,58 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   `record_exchange_async/4`.
   """
   def build_and_record_async(prepared_request, response, response_time_us, retry_count \\ 0) do
+    # Build the in-memory view synchronously, but ONLY from the raw
+    # `prepared_request` + `response` fields — no `store_request_body`
+    # / `store_response_body` calls on the caller's process. Those run
+    # decompression, redaction, and `BodyStorage.store_body` (file I/O
+    # for spilled bodies), which under sweep stress blocks the codec
+    # process long enough to queue up subsequent requests on the same
+    # codec — manifesting as 502s in unrelated tests because their
+    # streams couldn't be served on time.
+    #
+    # The view we return is what `AutoMockCreator.create_*_from_view`
+    # needs: request/response bodies inline as binaries, content-type
+    # derived from headers, content-length-derived sizes. Storage-
+    # specific fields (file_path, storage_type, is_truncated) are nil
+    # in the view — for the typical auto-mock-CREATE traffic these
+    # aren't needed, the mock just stores `response_text_body` inline.
+    # The full storage+DB commit still runs in the async `commit_fn`
+    # so the persisted `http_exchanges` row has correct storage metadata.
     record_id = prepared_request.record_id
-    tenant_id = prepared_request.tenant_id
-    tenant = load_tenant_settings(tenant_id)
-
-    request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
-
-    response_storage =
-      store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
-
-    attrs =
-      build_exchange_attrs(
-        prepared_request,
-        request_storage,
-        response,
-        response_storage,
-        response_time_us,
-        retry_count
-      )
-
-    now = DateTime.utc_now()
-    db_record = attrs_to_db_record(attrs, record_id, now)
-    exchange = build_exchange_from_attrs(attrs, record_id, now)
-    buffer_opts = build_buffer_opts(prepared_request, attrs)
+    exchange = build_thin_view(prepared_request, response, response_time_us, retry_count)
 
     headers = prepared_request[:headers] || %{}
     scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
 
     commit_fn = fn ->
       try do
+        tenant_id = prepared_request.tenant_id
+        tenant = load_tenant_settings(tenant_id)
+
+        request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
+
+        response_storage =
+          store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
+
+        attrs =
+          build_exchange_attrs(
+            prepared_request,
+            request_storage,
+            response,
+            response_storage,
+            response_time_us,
+            retry_count
+          )
+
+        now = DateTime.utc_now()
+        db_record = attrs_to_db_record(attrs, record_id, now)
+        full_exchange = build_exchange_from_attrs(attrs, record_id, now)
+        buffer_opts = build_buffer_opts(prepared_request, attrs)
+
         if exchange_buffer_enabled?() do
-          ExchangeBuffer.record_exchange_async(db_record, exchange, buffer_opts)
+          ExchangeBuffer.record_exchange_async(db_record, full_exchange, buffer_opts)
         else
-          do_direct_insert(db_record, exchange, prepared_request, attrs)
+          do_direct_insert(db_record, full_exchange, prepared_request, attrs)
         end
       rescue
         error ->
@@ -269,6 +288,132 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
       {:error, error}
   end
+
+  # Minimal exchange map shaped like `build_exchange_from_attrs/3`
+  # would produce — enough for `AutoMockCreator.create_*_from_view`
+  # consumers, none of the heavy storage work. Body content comes
+  # straight from `prepared_request.body` / `response.body` (binaries
+  # set by `BodyTee.to_recording_result/2` in the streaming `Recording`
+  # path). Size comes from `original_body_size` if the caller stashed
+  # it (the discard-tee shape).
+  defp build_thin_view(prepared_request, response, response_time_us, _retry_count) do
+    request_body = thin_body(prepared_request[:body])
+    request_size = thin_body_size(prepared_request[:body], prepared_request[:original_body_size])
+    {request_text, request_binary} = split_text_binary(request_body, prepared_request[:headers])
+
+    response_body = thin_body(response.body)
+
+    response_size =
+      thin_body_size(response.body, get_in(response.private, [:original_body_size]))
+
+    {response_text, response_binary} = split_text_binary(response_body, response.headers)
+
+    private = Map.get(response, :private) || %{}
+
+    %{
+      id: prepared_request.record_id,
+      tenant_id: prepared_request.tenant_id,
+      method: prepared_request.method,
+      url: prepared_request.url,
+      request_headers: prepared_request.headers,
+      query_params: prepared_request.query_params,
+      client_ip: prepared_request.client_ip,
+      user_agent: prepared_request.user_agent,
+      requested_at: prepared_request.requested_at,
+      auth_method: prepared_request.auth_method,
+      auth_ip: prepared_request.auth_ip,
+      client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
+      forwarding_mode: Map.get(prepared_request, :forwarding_mode, :streaming),
+      status_code: response.status,
+      response_headers: response.headers,
+      response_time_us: Map.get(prepared_request, :response_time_us, response_time_us),
+      outbound_time_us: response_time_us,
+      retry_count: 0,
+      protocol_version: Map.get(private, :protocol_version, "HTTP/1.1"),
+      protocol_negotiated: Map.get(private, :protocol_negotiated, false),
+      alpn_protocol: Map.get(private, :alpn_protocol),
+      http2_stream_id: Map.get(private, :http2_stream_id),
+      http2_multiplexed: Map.get(private, :http2_multiplexed, false),
+      outbound_connection_id: Map.get(private, :outbound_connection_id),
+      inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
+      proxy_user_id: prepared_request.proxy_user_id,
+      request_text_body: request_text,
+      request_binary_body: request_binary,
+      request_body_file_path: nil,
+      request_content_type: Map.get(prepared_request.headers, "content-type"),
+      request_body_size: request_size,
+      request_storage_type: nil,
+      request_is_truncated: false,
+      request_body_decompressed: false,
+      response_text_body: response_text,
+      response_binary_body: response_binary,
+      response_body_file_path: nil,
+      response_content_type: extract_response_content_type(response.headers),
+      response_body_size: response_size,
+      response_storage_type: nil,
+      response_is_truncated: false,
+      response_body_decompressed: false,
+      test_executed: false,
+      executed_test_id: nil,
+      test_execution_id: nil,
+      test_assertion_failed: false
+    }
+  end
+
+  defp thin_body(nil), do: nil
+  defp thin_body(<<>>), do: nil
+  defp thin_body(body) when is_binary(body), do: body
+  defp thin_body(_), do: nil
+
+  defp thin_body_size(body, original_size)
+       when is_integer(original_size) and original_size > 0,
+       do: original_size
+
+  defp thin_body_size(body, _) when is_binary(body), do: byte_size(body)
+  defp thin_body_size(_, _), do: 0
+
+  # Naive text-vs-binary split for the thin view: if the content-type
+  # header looks textual we route the body into `_text_body`; otherwise
+  # into `_binary_body`. The full storage path in the async commit
+  # runs the real `ContentTypeDetector` against the body bytes, so the
+  # persisted row's classification is authoritative — this is only the
+  # in-memory shape that `AutoMockCreator` reads to seed a new mock.
+  defp split_text_binary(nil, _), do: {nil, nil}
+  defp split_text_binary(<<>>, _), do: {nil, nil}
+
+  defp split_text_binary(body, headers) when is_binary(body) do
+    if text_content_type?(headers), do: {body, nil}, else: {nil, body}
+  end
+
+  defp split_text_binary(_, _), do: {nil, nil}
+
+  defp text_content_type?(headers) when is_map(headers) do
+    case Map.get(headers, "content-type") || Map.get(headers, "Content-Type") do
+      ct when is_binary(ct) ->
+        ct = String.downcase(ct)
+
+        String.starts_with?(ct, "text/") or
+          String.contains?(ct, "json") or
+          String.contains?(ct, "xml") or
+          String.contains?(ct, "javascript") or
+          String.contains?(ct, "urlencoded")
+
+      _ ->
+        # Assume text when no content-type — auto-mock creation cases
+        # typically deal with small text bodies; misclassifying binary
+        # data as text only affects the in-memory view, the async
+        # commit's `ContentTypeDetector` fixes the persisted row.
+        true
+    end
+  end
+
+  defp text_content_type?(_), do: true
+
+  defp extract_response_content_type(headers) when is_map(headers) do
+    Map.get(headers, "content-type") || Map.get(headers, "Content-Type")
+  end
+
+  defp extract_response_content_type(_), do: nil
 
   @doc """
   Record a failed exchange when the request fails without a proper HTTP response.
