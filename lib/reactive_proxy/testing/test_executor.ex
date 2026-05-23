@@ -328,12 +328,17 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # Don't create execution here - it will be created in record_spy_execution
     # after we have the exchange ID and assertion results
 
-    # Return info for the proxy to continue with the request
+    # Return info for the proxy to continue with the request.
+    # `environment_id` lets evaluate_assertions_post_response/5 resolve
+    # variable substitutions without reloading the test resource — the
+    # streaming spy path consumes this directly so the hot path doesn't
+    # hit Ash.get/2 at HEADERS-arrival time.
     {:spy_and_continue,
      %{
        test_id: test.id,
        test_name: test.name,
        assertions: test.assertions,
+       environment_id: Map.get(test, :environment_id),
        tenant_id: tenant_id,
        request_snapshot: build_request_snapshot(request)
      }}

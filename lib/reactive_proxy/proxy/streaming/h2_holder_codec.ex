@@ -1090,15 +1090,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp evaluate_spy_assertions(spy_info, decoded, response_time_us, body_bin) do
     request = Map.get(spy_info, :rule_request) || %{}
-    assertions = Map.get(spy_info, :assertions)
     response = build_response_for_assertions(decoded, response_time_us, body_bin)
+    tenant_id = Map.get(spy_info, :tenant_id)
 
-    ReactiveProxy.Testing.Assertions.Evaluator.evaluate(
-      assertions,
-      request,
-      response,
-      variables: %{}
-    )
+    test = %{
+      id: Map.get(spy_info, :test_id),
+      name: Map.get(spy_info, :test_name),
+      assertions: Map.get(spy_info, :assertions),
+      environment_id: Map.get(spy_info, :environment_id)
+    }
+
+    {status, assertion_results, evaluation_duration, _t, _req, _resp, _tid} =
+      ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+        test,
+        request,
+        response,
+        response_time_us,
+        tenant_id
+      )
+
+    results =
+      case assertion_results do
+        %{} = m -> Map.put(m, :evaluation_duration_us, evaluation_duration)
+        other -> other
+      end
+
+    {status, results}
   rescue
     e ->
       Logger.warning(
