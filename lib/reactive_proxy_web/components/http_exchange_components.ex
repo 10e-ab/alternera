@@ -948,6 +948,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp forwarding_mode_color(mode) when mode in [:streaming, "streaming"], do: "green"
   defp forwarding_mode_color(mode) when mode in [:byte_faithful, "byte_faithful"], do: "green"
   defp forwarding_mode_color(mode) when mode in [:h1_pool, "h1_pool"], do: "green"
+
+  defp forwarding_mode_color(mode) when mode in [:h1_to_h2_bridge, "h1_to_h2_bridge"],
+    do: "blue"
+
+  defp forwarding_mode_color(mode) when mode in [:h2_to_h1_bridge, "h2_to_h1_bridge"],
+    do: "blue"
+
   defp forwarding_mode_color(mode) when mode in [:mock, "mock"], do: "purple"
 
   defp forwarding_mode_color(mode) when mode in [:parse_reserialize, "parse_reserialize"],
@@ -961,6 +968,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     do: "byte-faithful"
 
   defp forwarding_mode_label(mode) when mode in [:h1_pool, "h1_pool"], do: "h1-pool"
+
+  defp forwarding_mode_label(mode) when mode in [:h1_to_h2_bridge, "h1_to_h2_bridge"],
+    do: "h1→h2 bridge"
+
+  defp forwarding_mode_label(mode) when mode in [:h2_to_h1_bridge, "h2_to_h1_bridge"],
+    do: "h2→h1 bridge"
+
   defp forwarding_mode_label(mode) when mode in [:mock, "mock"], do: "mock"
 
   defp forwarding_mode_label(mode) when mode in [:parse_reserialize, "parse_reserialize"],

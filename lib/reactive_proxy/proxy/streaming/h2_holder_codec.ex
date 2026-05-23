@@ -2864,9 +2864,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       client_protocol: "HTTP/2"
     }
 
+    # When the H2 stream was bridged to an H1 upstream (H2ToH1Translator,
+    # auto-engaged in `dispatch_to_bridge_or_holder/9` when the tenant
+    # has no H2 outbound), tag the recorded `forwarding_mode` distinctly
+    # so Observatory can show "h2→h1 bridge" instead of the generic
+    # "byte-faithful" label. The DB schema accepts `:h2_to_h1_bridge`
+    # (`HttpExchange.attribute :forwarding_mode` constraint, fr 024
+    # Phase B/C).
     ctx =
       if Map.get(stream, :bridge_translator) do
-        Map.put(base, :upstream_protocol, "HTTP/1.1")
+        base
+        |> Map.put(:upstream_protocol, "HTTP/1.1")
+        |> Map.put(:forwarding_mode_default, :h2_to_h1_bridge)
       else
         base
       end
