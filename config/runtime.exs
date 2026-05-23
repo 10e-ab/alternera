@@ -316,12 +316,6 @@ cache_ttl_overrides =
     ),
     if(val = env_int.("REACTIVE_PROXY_SETTINGS_REFRESH_MS"),
       do: {:settings_refresh_ms, val}
-    ),
-    if(val = env_int.("REACTIVE_PROXY_PROTOCOL_CACHE_TTL_MS"),
-      do: {:protocol_cache_ttl_ms, val}
-    ),
-    if(val = env_int.("REACTIVE_PROXY_PROTOCOL_BLACKLIST_TTL_MS"),
-      do: {:protocol_blacklist_ttl_ms, val}
     )
   ]
   |> Enum.reject(&is_nil/1)

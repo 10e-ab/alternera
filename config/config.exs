@@ -318,10 +318,6 @@ config :reactive_proxy,
     api_key_cache_ttl_ms: 60_000,
     # Settings cache refresh interval (SettingsCache GenServer)
     settings_refresh_ms: 300_000,
-    # Protocol negotiation result cache (ProtocolCache)
-    protocol_cache_ttl_ms: 86_400_000,
-    # Protocol blacklist cache - hosts that failed negotiation (ProtocolCache)
-    protocol_blacklist_ttl_ms: 3_600_000,
     # LiveView tenant membership cache (LiveUserAuth)
     tenant_membership_cache_ttl_ms: 300_000
   ],
