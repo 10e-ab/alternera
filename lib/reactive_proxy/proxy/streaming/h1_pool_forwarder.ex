@@ -1105,16 +1105,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> append_response_trailers(summary.response_h2_trailers)
       |> Recording.emit(bridge_ctx(state, parsed))
 
-    # H1→H2 bridge needs the same auto-mock hook as the H1→H1 path
-    # (`emit_recording`). Without it, REACTIVE-PROXY-TEST-CREATE / UPDATE
-    # / DELETE headers on requests bridged to H2 upstreams are silently
-    # dropped — auto-mock never fires and tests asserting the mock landed
-    # in the DB fail.
-    case result do
-      {:ok, exchange_view} -> maybe_trigger_auto_mock(exchange_view, state, parsed)
-      _ -> :ok
-    end
-
+    dispatch_auto_mock(result, state, parsed)
     result
   end
 
@@ -1989,125 +1980,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     }
 
     result = Recording.emit(acc, ctx)
-
-    # Post-response auto-mock hook. Mirrors `HttpProxyServer.maybe_trigger_auto_mock/4`
-    # so the streaming path doesn't need the legacy parse-reserialize
-    # fallback for `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` headers.
-    case result do
-      {:ok, exchange_view} -> maybe_trigger_auto_mock(exchange_view, state, parsed)
-      _ -> :ok
-    end
-
+    dispatch_auto_mock(result, state, parsed)
     result
   end
 
-  # ── auto-mock CREATE / UPDATE / DELETE (post-response) ────────────────
-
-  # `exchange_view` is the in-memory map produced by
-  # `HttpExchangeRecorder.build_and_record_async/4` and surfaced via
-  # `Recording.emit/2`. Carrying the view directly lets us call
-  # `AutoMockCreator.create_test_from_view/4` /
-  # `update_mock_from_view/4` without polling the DB for the async-
-  # committed row — which used to race against the streaming-path
-  # `Process.sleep(2000)` waits in the auto-mock system tests.
-  defp maybe_trigger_auto_mock(exchange_view, state, parsed) do
-    headers_map = Map.new(parsed.headers, fn {k, v} -> {k, v} end)
-
-    case ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) do
-      {:auto_create, test_id, opts} ->
-        if ReactiveProxy.Settings.get_auto_mock_create_enabled(state.tenant_id) do
-          schedule_auto_mock_create(exchange_view, state, test_id, opts)
-        end
-
-      {:auto_update, test_id, update_info} ->
-        if ReactiveProxy.Settings.get_auto_mock_update_enabled(state.tenant_id) do
-          schedule_auto_mock_update(exchange_view, state, test_id, update_info)
-        end
-
-      {:auto_delete, test_id, types} ->
-        if ReactiveProxy.Settings.get_auto_mock_delete_enabled(state.tenant_id) do
-          schedule_auto_mock_delete(state, test_id, types)
-        end
-
-      _ ->
-        :ok
-    end
-  rescue
-    e ->
-      Logger.warning(
-        "[H1PoolForwarder] auto-mock trigger failed: #{inspect(e)}\n" <>
-          Exception.format_stacktrace(__STACKTRACE__)
-      )
-
-      :ok
+  # Both emit sites (H1→H1 here and H1→H2 in `emit_bridge_recording`)
+  # fire the same `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` post-emit
+  # hook against the `{:ok, view}` returned by `Recording.emit/2`. The
+  # actual dispatch lives in `Testing.AutoMockDispatch` so both call
+  # sites stay in lockstep — the bridge path missing this hook was the
+  # root cause fixed in 8297462b.
+  defp dispatch_auto_mock({:ok, exchange_view}, state, parsed) do
+    ReactiveProxy.Testing.AutoMockDispatch.dispatch(
+      exchange_view,
+      parsed.headers,
+      state.tenant_id
+    )
   end
 
-  defp schedule_auto_mock_create(exchange_view, state, test_id, opts) do
-    tenant_id = state.tenant_id
-
-    create_opts =
-      []
-      |> maybe_put_opt(:types, opts[:types])
-      |> maybe_put_opt(:include_url, opts[:include_url])
-      |> maybe_put_opt(:exclude_url, opts[:exclude_url])
-      |> maybe_put_opt(:spy_url, opts[:spy_url])
-      |> maybe_put_opt(:mock_url, opts[:mock_url])
-      |> maybe_put_opt(:labels, opts[:labels])
-      |> maybe_put_opt(:delay, opts[:delay])
-
-    start_auto_mock_task(fn ->
-      ReactiveProxy.Testing.AutoMockCreator.create_test_from_view(
-        exchange_view,
-        test_id,
-        tenant_id,
-        create_opts
-      )
-    end)
-  end
-
-  defp schedule_auto_mock_update(exchange_view, state, test_id, update_info) do
-    tenant_id = state.tenant_id
-    labels = Map.get(update_info, :labels, %{})
-    types = Map.get(update_info, :types)
-    delay = Map.get(update_info, :delay)
-
-    update_opts =
-      [labels: labels]
-      |> maybe_put_opt(:types, types)
-      |> maybe_put_opt(:delay, delay)
-
-    start_auto_mock_task(fn ->
-      ReactiveProxy.Testing.AutoMockCreator.update_mock_from_view(
-        exchange_view,
-        test_id,
-        tenant_id,
-        update_opts
-      )
-    end)
-  end
-
-  defp schedule_auto_mock_delete(state, test_id, types) do
-    tenant_id = state.tenant_id
-
-    start_auto_mock_task(fn ->
-      ReactiveProxy.Testing.AutoMockCreator.delete_mocks(test_id, tenant_id, types)
-    end)
-  end
-
-  defp start_auto_mock_task(fun) do
-    case Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fun) do
-      {:ok, _pid} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error("[H1PoolForwarder] auto-mock task failed to start: #{inspect(reason)}")
-        :ok
-    end
-  end
-
-  defp maybe_put_opt(opts, _key, nil), do: opts
-  defp maybe_put_opt(opts, :labels, map) when map_size(map) == 0, do: opts
-  defp maybe_put_opt(opts, key, value), do: Keyword.put(opts, key, value)
+  defp dispatch_auto_mock(_other, _state, _parsed), do: :ok
 
   defp response_keep_alive?(headers) do
     case Enum.find_value(headers, fn {k, v} -> if k == "connection", do: String.downcase(v) end) do

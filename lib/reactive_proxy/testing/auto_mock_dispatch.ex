@@ -1,0 +1,124 @@
+defmodule ReactiveProxy.Testing.AutoMockDispatch do
+  @moduledoc """
+  Single entry point for firing the auto-mock side effect after a
+  recording emit succeeds.
+
+  Streaming emit sites — both H1→H1 (`H1PoolForwarder.emit_recording`)
+  and H1→H2 bridge (`H1PoolForwarder.emit_bridge_recording`) — see the
+  `{:ok, exchange_view}` from `Recording.emit/2` and need to fire the
+  `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` hook. Both used to inline
+  the same `check_test_header` → `schedule_*` → `Task.Supervisor.start_child`
+  pipeline; getting one site wrong (the bridge case, fd9d5a68 → 8297462b)
+  silently dropped auto-mock for any H1 request bridged to an H2 upstream.
+
+  Centralizing the dispatch here keeps the two sites in lockstep and
+  gives any future emit call site one obvious thing to call.
+
+  Contract: pure delegation to `AutoMockCreator.*_from_view/4` (and
+  `delete_mocks/3`). All work runs under the `ReactiveProxy.TaskSupervisor`
+  so the caller process isn't blocked on DB writes.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.Testing.{AutoMockCreator, TestMatcher}
+
+  @doc """
+  Inspect `headers` for `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE` and,
+  if present, schedule the matching `AutoMockCreator` action against
+  `exchange_view`. No-op otherwise.
+
+  `headers` accepts either a list of `{k, v}` pairs (as carried on
+  `parsed.headers` in the streaming pool) or a pre-built map.
+  """
+  @spec dispatch(map(), [{String.t(), String.t()}] | %{optional(String.t()) => String.t()}, String.t() | nil) :: :ok
+  def dispatch(_exchange_view, _headers, nil), do: :ok
+
+  def dispatch(exchange_view, headers, tenant_id) when is_binary(tenant_id) do
+    headers_map = to_headers_map(headers)
+
+    case TestMatcher.check_test_header(headers_map) do
+      {:auto_create, test_id, opts} ->
+        if Settings.get_auto_mock_create_enabled(tenant_id) do
+          schedule_create(exchange_view, tenant_id, test_id, opts)
+        end
+
+      {:auto_update, test_id, update_info} ->
+        if Settings.get_auto_mock_update_enabled(tenant_id) do
+          schedule_update(exchange_view, tenant_id, test_id, update_info)
+        end
+
+      {:auto_delete, test_id, types} ->
+        if Settings.get_auto_mock_delete_enabled(tenant_id) do
+          schedule_delete(tenant_id, test_id, types)
+        end
+
+      _ ->
+        :ok
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[AutoMockDispatch] hook failed: #{inspect(e)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
+      :ok
+  end
+
+  ## ── private ──────────────────────────────────────────────────────────
+
+  defp to_headers_map(headers) when is_map(headers), do: headers
+  defp to_headers_map(headers) when is_list(headers), do: Map.new(headers)
+
+  defp schedule_create(exchange_view, tenant_id, test_id, opts) do
+    create_opts =
+      []
+      |> put_opt(:types, opts[:types])
+      |> put_opt(:include_url, opts[:include_url])
+      |> put_opt(:exclude_url, opts[:exclude_url])
+      |> put_opt(:spy_url, opts[:spy_url])
+      |> put_opt(:mock_url, opts[:mock_url])
+      |> put_opt(:labels, opts[:labels])
+      |> put_opt(:delay, opts[:delay])
+
+    start_task(fn ->
+      AutoMockCreator.create_test_from_view(exchange_view, test_id, tenant_id, create_opts)
+    end)
+  end
+
+  defp schedule_update(exchange_view, tenant_id, test_id, update_info) do
+    labels = Map.get(update_info, :labels, %{})
+    types = Map.get(update_info, :types)
+    delay = Map.get(update_info, :delay)
+
+    update_opts =
+      [labels: labels]
+      |> put_opt(:types, types)
+      |> put_opt(:delay, delay)
+
+    start_task(fn ->
+      AutoMockCreator.update_mock_from_view(exchange_view, test_id, tenant_id, update_opts)
+    end)
+  end
+
+  defp schedule_delete(tenant_id, test_id, types) do
+    start_task(fn -> AutoMockCreator.delete_mocks(test_id, tenant_id, types) end)
+  end
+
+  defp start_task(fun) do
+    case Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fun) do
+      {:ok, _pid} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("[AutoMockDispatch] task failed to start: #{inspect(reason)}")
+        :ok
+    end
+  end
+
+  defp put_opt(opts, _key, nil), do: opts
+  defp put_opt(opts, :labels, map) when map_size(map) == 0, do: opts
+  defp put_opt(opts, key, value), do: Keyword.put(opts, key, value)
+end
