@@ -1565,61 +1565,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # Mid-stream over-cap dispatch (analog of H2Codec's
-  # `dispatch_phase_b_over_cap/2`). The decoded request body has
-  # exceeded the inspection cap — body matchers can't fire — but URL/
-  # header-only mocks still get a chance via TestExecutor with an empty
-  # body. On match, serve the mock now (mid-stream), finalize the
-  # InspectionBuffer for `:skipped` telemetry, and emit
-  # `:phase_b :over_cap_dispatched` with outcome `:mock`. On no match,
-  # fall through to opening upstream + flushing buffered DATA, finalize
-  # the buffer for `:skipped`, and emit `:over_cap_dispatched` with
+  # Mid-stream over-cap dispatch. The decoded request body has exceeded
+  # the inspection cap — body matchers can't fire. We open upstream,
+  # flush the buffered DATA, finalize the InspectionBuffer for
+  # `:skipped` telemetry, and emit `:phase_b :over_cap_dispatched` with
   # outcome `:flush`.
+  #
+  # URL/header-only mocks do NOT fire here: they already had their
+  # chance against the same `(headers, <<>>)` shape in
+  # `dispatch_after_rules` at HEADERS-received time, before the stream
+  # was deferred. A URL-only match there short-circuits to
+  # `serve_mock_stream` and the stream is never deferred, so this point
+  # is only reachable when no header/URL-only mock matched. Re-running
+  # `run_test_executor` with empty body at over_cap would produce the
+  # same decision and is therefore omitted.
   defp flush_deferred_overcap(state, sid, end_stream? \\ false) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
         headers = entry.deferred_headers
 
-        case run_test_executor(state, headers, <<>>) do
-          {:mock, mock_response} ->
-            test_response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
-            payload = response_to_mock_payload(test_response)
+        emit_phase_b_over_cap_dispatched(state, sid, :flush)
+        _ = InspectionBuffer.complete(entry.inspection_buffer)
 
-            emit_phase_b_over_cap_dispatched(state, sid, :mock)
-            # Finalize the InspectionBuffer once for `:skipped` telemetry,
-            # then drop the deferred entry — serve_mock_stream re-creates
-            # the stream record for the synthetic exchange.
-            _ = InspectionBuffer.complete(entry.inspection_buffer)
-            state = %{state | streams: Map.delete(state.streams, sid)}
-            state = %{state | streams_total: state.streams_total - 1}
-            serve_mock_stream(state, sid, headers, payload, true)
+        buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
+        state = %{state | streams: Map.delete(state.streams, sid)}
+        state = %{state | streams_total: state.streams_total - 1}
+        state = open_upstream_stream(state, sid, headers, false)
 
-          :no_mock ->
-            emit_phase_b_over_cap_dispatched(state, sid, :flush)
-            _ = InspectionBuffer.complete(entry.inspection_buffer)
+        case Map.fetch(state.streams, sid) do
+          {:ok, %{handle: handle}} when not is_nil(handle) ->
+            if byte_size(buffered) > 0,
+              do: _ = H2ConnectionHolder.send_data(handle, buffered, end_stream?)
 
-            buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
-            state = %{state | streams: Map.delete(state.streams, sid)}
-            state = %{state | streams_total: state.streams_total - 1}
-            state = open_upstream_stream(state, sid, headers, false)
+            # Empty-body END_STREAM still has to land on the wire so
+            # the upstream finalises its half of the stream.
+            if end_stream? and byte_size(buffered) == 0,
+              do: _ = H2ConnectionHolder.send_data(handle, <<>>, true)
 
-            case Map.fetch(state.streams, sid) do
-              {:ok, %{handle: handle}} when not is_nil(handle) ->
-                if byte_size(buffered) > 0,
-                  do: _ = H2ConnectionHolder.send_data(handle, buffered, end_stream?)
+            update_stream_rec(state, sid, fn rec ->
+              Recording.capture_request_data(rec, buffered)
+            end)
 
-                # Empty-body END_STREAM still has to land on the wire so
-                # the upstream finalises its half of the stream.
-                if end_stream? and byte_size(buffered) == 0,
-                  do: _ = H2ConnectionHolder.send_data(handle, <<>>, true)
-
-                update_stream_rec(state, sid, fn rec ->
-                  Recording.capture_request_data(rec, buffered)
-                end)
-
-              _ ->
-                state
-            end
+          _ ->
+            state
         end
 
       _ ->
