@@ -1098,11 +1098,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         _ -> [{":status", Integer.to_string(status)}]
       end
 
-    rec_acc
-    |> Recording.capture_response_headers(response_headers)
-    |> append_response_size(summary.response_body_size)
-    |> append_response_trailers(summary.response_h2_trailers)
-    |> Recording.emit(bridge_ctx(state, parsed))
+    result =
+      rec_acc
+      |> Recording.capture_response_headers(response_headers)
+      |> append_response_size(summary.response_body_size)
+      |> append_response_trailers(summary.response_h2_trailers)
+      |> Recording.emit(bridge_ctx(state, parsed))
+
+    # H1→H2 bridge needs the same auto-mock hook as the H1→H1 path
+    # (`emit_recording`). Without it, REACTIVE-PROXY-TEST-CREATE / UPDATE
+    # / DELETE headers on requests bridged to H2 upstreams are silently
+    # dropped — auto-mock never fires and tests asserting the mock landed
+    # in the DB fail.
+    case result do
+      {:ok, exchange_view} -> maybe_trigger_auto_mock(exchange_view, state, parsed)
+      _ -> :ok
+    end
+
+    result
   end
 
   defp emit_bridge_failure_recording(state, parsed, rec_acc, status) do
