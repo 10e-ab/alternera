@@ -2909,7 +2909,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         info -> Map.put(ctx, :spy_test_info, info)
       end
 
-    Recording.emit(rec, ctx)
+    case Recording.emit(rec, ctx) do
+      {:ok, view} = result ->
+        # H2 inbound parity with H1PoolForwarder: when the request
+        # carried REACTIVE-PROXY-TEST-{CREATE,UPDATE,DELETE} headers,
+        # fire the auto-mock side effect against the recorded view.
+        # The H2-decoded headers include pseudo-headers (`:method`,
+        # `:path`, etc.) — TestMatcher.check_test_header uppercases
+        # keys and only matches the REACTIVE-PROXY-TEST-* names, so
+        # the pseudos are harmless.
+        ReactiveProxy.Testing.AutoMockDispatch.dispatch(
+          view,
+          rec.request_headers,
+          state.tenant_id
+        )
+
+        result
+
+      other ->
+        other
+    end
   end
 
   defp build_spy_test_info(%{spy_info: spy_info, spy_result: spy_result})
