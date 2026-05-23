@@ -39,8 +39,11 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  # Default cap is 65_536; oversize the payload so we cross the
-  # threshold while still keeping the test fast.
+  # Spy body cap is the tenant's `body_inspect_max_bytes` (default
+  # 1 MiB; PathSelector uses the same knob for inspection_cap_bytes).
+  # We pin the tenant to 65_536 so an 80 KB upstream body overflows
+  # while keeping the test fast.
+  @cap_bytes 65_536
   @body_size 80_000
 
   setup_all do
@@ -50,11 +53,19 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
     tenant = SystemTestHelper.get_system_test_tenant()
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(tenant.id, %{
+        body_inspect_max_bytes: @cap_bytes
+      })
 
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+      # Restore default cap so other test files aren't affected.
+      SystemTestHelper.update_tenant_via_api(tenant.id, %{
+        body_inspect_max_bytes: 1_048_576
+      })
     end)
 
     {:ok, tenant: tenant}
@@ -111,8 +122,8 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
       :binary.copy("payload-payload-payload-", div(@body_size, 23)) <>
         "needle-in-the-big-body"
 
-    assert byte_size(big_body) > 65_536,
-           "body must exceed default inline_threshold (65_536) for this test to be meaningful"
+    assert byte_size(big_body) > @cap_bytes,
+           "body must exceed the configured tenant cap (#{@cap_bytes}) for this test to be meaningful"
 
     TestServer.add("/spy-body-overflow",
       via: :get,
@@ -162,9 +173,104 @@ defmodule ReactiveProxy.SystemTest.StreamingSpyBodyAssertionsTest do
 
     assert metadata[:tenant_id] == tenant.id
     assert is_integer(metadata[:inbound_stream_id])
-    assert metadata[:cap_bytes] == 65_536
+    assert metadata[:cap_bytes] == @cap_bytes,
+           "telemetry's cap_bytes must reflect the tenant's body_inspect_max_bytes " <>
+             "(set to #{@cap_bytes} in setup_all); got #{metadata[:cap_bytes]}"
+
     assert measurements[:buffered_bytes] > metadata[:cap_bytes],
            "buffered_bytes #{measurements[:buffered_bytes]} should exceed cap_bytes #{metadata[:cap_bytes]}"
+  end
+
+  test "raising tenant body_inspect_max_bytes expands the spy cap; same 80 KB body now fits",
+       %{tenant: tenant} do
+    # Temporarily raise the tenant's cap above the body size. The body
+    # the previous test couldn't see (because cap_bytes=65_536 < 80_000)
+    # should now be fully buffered, the assertion runs against the real
+    # bytes, and the needle is found → result=success. This is the
+    # observable proof that `spy_buffer_cap/1` reads the per-tenant
+    # setting rather than the global `BodyStorage.inline_threshold/0`.
+    raised_cap = 200_000
+
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(tenant.id, %{
+        body_inspect_max_bytes: raised_cap
+      })
+
+    on_exit(fn ->
+      SystemTestHelper.update_tenant_via_api(tenant.id, %{
+        body_inspect_max_bytes: @cap_bytes
+      })
+    end)
+
+    spy =
+      create_spy(tenant.id, %{
+        name: "body-fits-spy-h2c",
+        conditions: %{
+          "1" => %{"type" => "path", "operator" => "equals", "value" => "/spy-body-fits"}
+        },
+        assertions: %{
+          "enabled" => true,
+          "combinator" => "and",
+          "not" => false,
+          "groups" => [],
+          "assertions" => [
+            %{
+              "id" => "a-body-fits",
+              "type" => "response_body",
+              "operator" => "contains",
+              "value" => "needle-in-the-big-body",
+              "enabled" => true
+            }
+          ]
+        }
+      })
+
+    on_exit(fn -> cleanup_spy(spy) end)
+
+    big_body =
+      :binary.copy("payload-payload-payload-", div(@body_size, 23)) <>
+        "needle-in-the-big-body"
+
+    assert byte_size(big_body) < raised_cap,
+           "body must fit under the raised cap for this test to be meaningful"
+
+    assert byte_size(big_body) > @cap_bytes,
+           "body must still exceed the previous tenant cap to prove the raise matters"
+
+    TestServer.add("/spy-body-fits",
+      via: :get,
+      to: fn conn -> Plug.Conn.send_resp(conn, 200, big_body) end
+    )
+
+    url = TestServer.url("/spy-body-fits")
+
+    {:ok, response, _test_id} =
+      ProtocolRequestHelper.make_request(
+        protocol: :h2c,
+        method: :get,
+        url: url
+      )
+
+    assert response.status == 200
+    assert response.body == big_body
+
+    assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
+
+    # The body fits under the raised cap → the needle assertion runs
+    # against the real bytes → success. If `spy_buffer_cap/1` were
+    # still wired to the global inline_threshold (65_536), the body
+    # would overflow → eval against <<>> → failure (same as test 1).
+    assert find_header(response.headers, "reactive-proxy-test-result") == "success",
+           "with body_inspect_max_bytes raised, the assertion must see the real body and pass"
+
+    # And: no body_truncated telemetry this time.
+    events = RemoteTelemetry.drain(300)
+
+    refute Enum.any?(events, fn
+             {[:reactive_proxy, :streaming, :spy, :body_truncated], _, _} -> true
+             _ -> false
+           end),
+           "no body_truncated event expected when body fits under raised cap; got: #{inspect(events)}"
   end
 
   defp drain_until_truncated(timeout_ms) do

@@ -838,12 +838,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp elapsed_us(_), do: 0
 
-  # Upper bound on bytes accumulated for a spy's body assertion. The
-  # cap mirrors the recorder's inline-vs-spill boundary so memory
-  # pressure during buffering matches what the recorder would store
-  # inline anyway. Past the cap we downgrade to partial eval and
-  # flush whatever was buffered.
-  defp spy_buffer_cap, do: BodyStorage.inline_threshold()
+  # Upper bound on bytes accumulated for a spy's body assertion.
+  # Reads the tenant's `body_inspect_max_bytes` setting — same knob
+  # PathSelector uses for `inspection_cap_bytes` — so a tenant that
+  # raises body inspection for matchers/predicates also gets matching
+  # headroom for spy body assertions. Past the cap we downgrade to
+  # partial eval and flush whatever was buffered. Falls back to
+  # `BodyStorage.inline_threshold/0` when tenant_id is missing (no
+  # cached settings yet, defensive).
+  defp spy_buffer_cap(nil), do: BodyStorage.inline_threshold()
+
+  defp spy_buffer_cap(tenant_id) when is_binary(tenant_id) do
+    case ReactiveProxy.Settings.get_body_inspect_max_bytes(tenant_id) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> BodyStorage.inline_threshold()
+    end
+  end
 
   # Does the spy on this stream have any assertion that touches the
   # response body? If yes, we must hold the response HEADERS frame
@@ -967,7 +977,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       end_stream? ->
         flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = false, true)
 
-      new_size > spy_buffer_cap() ->
+      new_size > spy_buffer_cap(state.tenant_id) ->
         emit_spy_body_truncated(state, sid, new_size)
         flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = true, false)
 
@@ -1061,7 +1071,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       %{
         tenant_id: state.tenant_id,
         inbound_stream_id: sid,
-        cap_bytes: spy_buffer_cap()
+        cap_bytes: spy_buffer_cap(state.tenant_id)
       }
     )
   end
