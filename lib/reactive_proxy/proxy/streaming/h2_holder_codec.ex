@@ -55,6 +55,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @h2_no_error 0x0
   @h2_internal_error 0x2
   @idle_timeout_ms 30_000
+  # RFC 7540 §7 / §11.4 registry: HTTP_1_1_REQUIRED = 0xD (13 decimal).
+  # RST_STREAM with this code signals the client to retry on HTTP/1.1.
+  # Per RFC 7540 §9.1.1 compliant H2 clients (curl 7.66+) will retry;
+  # most modern H2 libraries do NOT auto-retry — use with known-good clients only.
+  @h2_http1_1_required 0xD
 
   # RFC 7540 §6.5.2: SETTINGS_MAX_FRAME_SIZE valid range is
   # [16384, 16_777_215]. We start at the floor and adopt the peer's
@@ -1831,10 +1836,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       h2_atom = h2_outbound_atom_for(scheme)
       inbound_atom = if scheme == :https, do: :h2, else: :h2c
 
+      bridge_setting = bridge_h2_to_h1_setting(state.tenant_id)
+
       bridge_will_fire? =
-        bridge_h2_to_h1_enabled?(state.tenant_id) or
-          explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, h1_atom) or
-          h2_outbound_disallowed?(state.tenant_id)
+        bridge_setting == :force_on or
+          (bridge_setting != :disabled and
+             (explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, h1_atom) or
+                h2_outbound_disallowed?(state.tenant_id)))
 
       policy_atom =
         cond do
@@ -1918,12 +1926,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          outbound_atom
        ) do
     inbound_atom = if scheme == :https, do: :h2, else: :h2c
+    bridge_setting = bridge_h2_to_h1_setting(state.tenant_id)
 
     cond do
-      bridge_h2_to_h1_enabled?(state.tenant_id) ->
-        # T026: H2→H1 bridge dispatch. The translator owns the outbound
-        # H1 worker; the codec receives `{:translator, ref, _}` response
-        # events and forwards them to the inbound H2 stream.
+      # T110: :disabled → treat protocol mismatch as bridge refusal.
+      # Emit telemetry and fall into the same 502/RST path as BridgePolicy refusals.
+      bridge_setting == :disabled ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :bridge, :refused],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            inbound_stream_id: inbound_sid,
+            bridge_key: BridgePolicy.bridge_key("HTTP/2", outbound_atom),
+            reason: :bridge_not_allowed,
+            source: :tenant_flag,
+            setting_source: :tenant_flag
+          }
+        )
+
+        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+        send_bridge_refused_by_action(state, inbound_sid)
+
+      # T110: :force_on → always bridge regardless of auto-engage conditions.
+      bridge_setting == :force_on ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :bridge, :decided],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            inbound_stream_id: inbound_sid,
+            bridge_key: BridgePolicy.bridge_key("HTTP/2", outbound_atom),
+            decision: :allowed,
+            setting_source: :tenant_flag
+          }
+        )
+
         open_bridged_h2_to_h1_stream(
           state,
           inbound_sid,
@@ -2180,13 +2218,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── T025/T026: H2→H1 bridge dispatch ──────────────────────────────────
 
-  defp bridge_h2_to_h1_enabled?(nil), do: false
+  # T110: Returns :auto | :force_on | :disabled.
+  # :auto preserves legacy auto-engage behaviour (bridge fires only when ALPN/policy says so).
+  # :force_on always routes through the H2→H1 translator when protocols mismatch.
+  # :disabled refuses the bridge, triggering the bridge_refusal_action path.
+  defp bridge_h2_to_h1_setting(nil), do: :auto
 
-  defp bridge_h2_to_h1_enabled?(tenant_id) when is_binary(tenant_id) do
+  defp bridge_h2_to_h1_setting(tenant_id) when is_binary(tenant_id) do
     case tenant_setting(tenant_id, :streaming_bridge_h2_to_h1) do
-      true -> true
-      false -> false
-      _ -> Application.get_env(:reactive_proxy, :streaming_bridge_h2_to_h1, false)
+      v when v in [:auto, :force_on, :disabled] ->
+        v
+
+      true ->
+        # Legacy boolean true (pre-T109 DB value) → treat as :force_on
+        :force_on
+
+      false ->
+        # Legacy boolean false → treat as :auto (preserve old opt-in semantics)
+        :auto
+
+      _ ->
+        # nil or unknown → fall back to app-env for backwards compat, then :auto
+        case Application.get_env(:reactive_proxy, :streaming_bridge_h2_to_h1, :auto) do
+          true -> :force_on
+          false -> :auto
+          v when v in [:auto, :force_on, :disabled] -> v
+          _ -> :auto
+        end
     end
   end
 
@@ -2259,13 +2317,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             tenant_id: state.tenant_id,
             inbound_stream_id: inbound_sid,
             bridge_key: BridgePolicy.bridge_key("HTTP/2", outbound_protocol),
-            reason: reason
+            reason: reason,
+            setting_source: :auto_engage
           }
         )
 
-        # FR-012: refused bridge → 502 to inbound; no upstream contact.
+        # FR-012 / T111: refused bridge → action determined by bridge_refusal_action setting.
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-        send_bridge_refused_502(state, inbound_sid)
+        send_bridge_refused_by_action(state, inbound_sid)
     end
   end
 
@@ -2352,6 +2411,50 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp send_bridge_refused_502(state, inbound_sid) do
     send_bridge_refused(state, inbound_sid, 502, "bridge_not_allowed\r\n")
+  end
+
+  # T111: Bridge-refusal action dispatch.
+  # Reads `bridge_refusal_action` from tenant settings and applies the
+  # configured action. The default :error path mirrors send_bridge_refused_502/2.
+  #
+  # :retry_on_h1 — emit RST_STREAM(HTTP_1_1_REQUIRED, 0xD) per RFC 7540 §7/§11.4.
+  #   Per RFC 7540 §9.1.1 compliant H2 clients (curl 7.66+) will open a new
+  #   HTTP/1.1 connection and retry. Most modern H2 libraries do NOT auto-retry.
+  #   Sharp edge: this option is only meaningful for H2 inbound; for H1 inbound
+  #   the caller must downgrade to :error before reaching this function.
+  defp send_bridge_refused_by_action(state, inbound_sid) do
+    action = tenant_setting(state.tenant_id, :bridge_refusal_action) || :error
+
+    case action do
+      :retry_on_h1 ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :bridge, :refused],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            inbound_stream_id: inbound_sid,
+            action: :retry_on_h1,
+            source: :h2_holder_codec
+          }
+        )
+
+        send_inbound_rst(state, inbound_sid, @h2_http1_1_required)
+
+      _ ->
+        # :error (default) — 502 body on the inbound H2 stream.
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :bridge, :refused],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            inbound_stream_id: inbound_sid,
+            action: :error,
+            source: :h2_holder_codec
+          }
+        )
+
+        send_bridge_refused_502(state, inbound_sid)
+    end
   end
 
   defp send_bridge_refused(state, inbound_sid, status, body) do

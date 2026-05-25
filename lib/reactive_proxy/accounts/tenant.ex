@@ -54,7 +54,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :ssl_verification_mode,
     :ssl_skip_verification_hostnames,
     # Streaming inspection cap — operator-tunable.
-    :body_inspect_max_bytes
+    :body_inspect_max_bytes,
+    # T109: Bridge operator controls (FR-013). Tri-state semantics —
+    # :auto preserves current auto-engage behaviour; :force_on pins
+    # the bridge on; :disabled treats protocol mismatch as refusal.
+    :streaming_bridge_h2_to_h1,
+    :streaming_bridge_h1_to_h2,
+    # FR-013: Action taken on bridge refusal. :error → 502;
+    # :retry_on_h1 → RST_STREAM(HTTP_1_1_REQUIRED, 0xd) for H2 inbound.
+    :bridge_refusal_action
   ]
 
   @retention_fields [
@@ -584,6 +592,50 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 0
 
       description "Per-tenant cap (bytes) on how much of a request/response body the streaming path will buffer for inspection (matchers, predicates, inline assertions). Above the cap, body inspection is skipped but forwarding still proceeds."
+    end
+
+    # T109: Bridge operator controls (FR-013).
+    attribute :streaming_bridge_h2_to_h1, :atom do
+      allow_nil? true
+      default :auto
+      public? true
+      constraints one_of: [:auto, :force_on, :disabled]
+
+      description """
+      Operator control for the H2→H1 streaming bridge.
+      :auto (default) — bridge auto-engages based on ALPN observation and tenant outbound-protocol settings; current behavior.
+      :force_on — always route through the H2→H1 translator when inbound is H2 and protocols mismatch, even if H2 upstream is available.
+      :disabled — treat H2→H1 protocol mismatch as a bridge refusal (returns 502 or RST_STREAM depending on bridge_refusal_action).
+      """
+    end
+
+    attribute :streaming_bridge_h1_to_h2, :atom do
+      allow_nil? true
+      default :auto
+      public? true
+      constraints one_of: [:auto, :force_on, :disabled]
+
+      description """
+      Operator control for the H1→H2 streaming bridge.
+      :auto (default) — bridge auto-engages based on outbound_protocol_preference and allowed_outbound_protocols; current behavior.
+      :force_on — always route through the H1→H2 bridge when inbound is H1 and protocols mismatch.
+      :disabled — treat H1→H2 protocol mismatch as a bridge refusal (returns 403 and closes connection).
+      """
+    end
+
+    attribute :bridge_refusal_action, :atom do
+      allow_nil? true
+      default :error
+      public? true
+      constraints one_of: [:error, :retry_on_h1]
+
+      description """
+      Action taken when a bridge request is refused (via :disabled or BridgePolicy rejection) on an H2 inbound stream.
+      :error (default) — return 502 Bad Gateway body on the inbound H2 stream.
+      :retry_on_h1 — emit RST_STREAM(HTTP_1_1_REQUIRED, 0xd) per RFC 7540 §7/§11.4; compliant H2 clients
+        (curl 7.66+) will retry on HTTP/1.1. Most modern H2 libraries do NOT auto-retry; use only with known-good clients.
+      Note: for H1 inbound refusals, :retry_on_h1 silently downgrades to :error with a log warning (H1 has no RST_STREAM).
+      """
     end
 
     attribute :body_inspection_required, :boolean do

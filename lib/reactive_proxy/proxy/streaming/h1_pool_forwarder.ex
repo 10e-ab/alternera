@@ -653,25 +653,63 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, :close, state}
 
       true ->
-        bridging? = bridge_h1_to_h2_engaged?(state)
-        outbound_protocol = resolve_outbound_protocol(state, bridging?)
+        bridge_setting = bridge_h1_to_h2_setting(state.tenant_id)
 
-        case check_outbound_policy(state, outbound_protocol) do
-          :ok ->
-            if bridging? do
-              # Feature 024 Phase C (T044): H1-in/H2-out bridge dispatch.
-              forward_via_bridge(state, parsed, outbound_protocol)
-            else
-              do_forward(state, parsed)
-            end
+        # T110: :disabled → refuse the H1→H2 bridge without even attempting upstream.
+        # T111 asymmetry: :retry_on_h1 (bridge_refusal_action) has no meaning for H1
+        # inbound (there is no RST_STREAM mechanism on HTTP/1.1). If an operator has
+        # configured :retry_on_h1, we log a warning and downgrade to :error (403 + close).
+        if bridge_setting == :disabled do
+          refusal_action = tenant_setting(state.tenant_id, :bridge_refusal_action) || :error
 
-          {:error, reason} ->
-            # `BridgePolicy` already logged the warning. Mirror legacy
-            # parse-reserialize behaviour (`HttpProxyServer.determine_error_status/1`):
-            # outbound / bridge refusal returns 403, not 502.
-            emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
-            send_error(state.inbound_socket, state.inbound_transport, 403)
-            {:ok, :close, state}
+          if refusal_action == :retry_on_h1 do
+            Logger.warning(
+              "[H1PoolForwarder] bridge_refusal_action: :retry_on_h1 is not applicable " <>
+                "for H1 inbound connections (no RST_STREAM mechanism). " <>
+                "Downgrading to :error (403 + close). tenant_id=#{inspect(state.tenant_id)}"
+            )
+          end
+
+          outbound_protocol = resolve_outbound_protocol(state, true)
+
+          emit_bridge_decided(state, parsed, outbound_protocol, {:refused, :bridge_not_allowed},
+            setting_source: :tenant_flag
+          )
+
+          send_error(state.inbound_socket, state.inbound_transport, 403)
+          {:ok, :close, state}
+        else
+          bridging? =
+            bridge_setting == :force_on or
+              h2_outbound_preferred?(state.tenant_id) or
+              h1_outbound_disallowed?(state.tenant_id)
+
+          outbound_protocol = resolve_outbound_protocol(state, bridging?)
+
+          case check_outbound_policy(state, outbound_protocol) do
+            :ok ->
+              if bridging? do
+                # Feature 024 Phase C (T044): H1-in/H2-out bridge dispatch.
+                setting_source =
+                  if bridge_setting == :force_on, do: :tenant_flag, else: :auto_engage
+
+                emit_bridge_decided(state, parsed, outbound_protocol, :allowed,
+                  setting_source: setting_source
+                )
+
+                do_forward_via_bridge(state, parsed, outbound_protocol)
+              else
+                do_forward(state, parsed)
+              end
+
+            {:error, reason} ->
+              # `BridgePolicy` already logged the warning. Mirror legacy
+              # parse-reserialize behaviour (`HttpProxyServer.determine_error_status/1`):
+              # outbound / bridge refusal returns 403, not 502.
+              emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
+              send_error(state.inbound_socket, state.inbound_transport, 403)
+              {:ok, :close, state}
+          end
         end
     end
   end
@@ -702,36 +740,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     )
   end
 
-  ## ── T043/T044: H1-in/H2-out bridge dispatch ───────────────────────────
+  ## ── T043/T044/T110: H1-in/H2-out bridge dispatch ──────────────────────
 
   # Engage the H1→H2 bridge when any of these fires:
-  #   1. Tenant explicitly opted in via `streaming_bridge_h1_to_h2: true`
+  #   1. Tenant set streaming_bridge_h1_to_h2: :force_on  (T110 explicit override)
   #   2. Tenant's `outbound_protocol_preference` is `:http2` / `:h2c` /
   #      `:h2` (operator wants H2 upstream)
   #   3. Allowed-outbound list excludes H1 (`:http1` / `:https1`) — H1→H1
   #      can't serve, only the bridge can
-  #   4. Tenant has `:explicit` bridge policy with an H1→H2 key (e.g.
-  #      `:http1_h2c`, `:https1_h2`) in `allowed_protocol_bridges`
   #
-  # Mirrors `H2HolderCodec`'s auto-engage triple
-  # (`bridge_h2_to_h1_enabled?` + `h2_outbound_disallowed?` +
-  # `explicit_cross_protocol_allowed?`) so operators don't need separate
+  # :disabled refuses the bridge (403 + close) without auto-engage.
+  # :auto (default) preserves the original auto-engage semantics (conditions 2–3).
+  #
+  # Mirrors `H2HolderCodec`'s auto-engage logic so operators don't need separate
   # flags per direction.
-  defp bridge_h1_to_h2_engaged?(%{tenant_id: nil}), do: false
 
-  defp bridge_h1_to_h2_engaged?(state) do
-    bridge_h1_to_h2_enabled?(state.tenant_id) or
-      h2_outbound_preferred?(state.tenant_id) or
-      h1_outbound_disallowed?(state.tenant_id)
-  end
+  # T110: Returns :auto | :force_on | :disabled.
+  # :auto preserves legacy auto-engage behaviour.
+  # :force_on always routes through the H1→H2 bridge when protocols mismatch.
+  # :disabled refuses the bridge; for H1 inbound, bridge_refusal_action :retry_on_h1
+  # is asymmetric (no RST_STREAM on H1) and silently downgrades to :error (403 + close).
+  defp bridge_h1_to_h2_setting(nil), do: :auto
 
-  defp bridge_h1_to_h2_enabled?(nil), do: false
-
-  defp bridge_h1_to_h2_enabled?(tenant_id) when is_binary(tenant_id) do
+  defp bridge_h1_to_h2_setting(tenant_id) when is_binary(tenant_id) do
     case tenant_setting(tenant_id, :streaming_bridge_h1_to_h2) do
-      true -> true
-      false -> false
-      _ -> Application.get_env(:reactive_proxy, :streaming_bridge_h1_to_h2, false)
+      v when v in [:auto, :force_on, :disabled] ->
+        v
+
+      true ->
+        # Legacy boolean true (pre-T109 DB value) → treat as :force_on
+        :force_on
+
+      false ->
+        # Legacy boolean false → treat as :auto (preserve old opt-in semantics)
+        :auto
+
+      _ ->
+        # nil or unknown → fall back to app-env for backwards compat, then :auto
+        case Application.get_env(:reactive_proxy, :streaming_bridge_h1_to_h2, :auto) do
+          true -> :force_on
+          false -> :auto
+          v when v in [:auto, :force_on, :disabled] -> v
+          _ -> :auto
+        end
     end
   end
 
@@ -768,24 +819,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp forward_via_bridge(state, parsed, outbound_protocol) do
-    # The outbound + bridge policy check already ran in `forward/2`; if
-    # we reach here, the policy allows this `(inbound, outbound)` pair.
-    emit_bridge_decided(state, parsed, outbound_protocol, :allowed)
-    do_forward_via_bridge(state, parsed, outbound_protocol)
-  end
+  defp emit_bridge_decided(state, parsed, outbound_protocol, outcome, opts \\ []) do
+    base_meta = %{
+      tenant_id: state.tenant_id,
+      bridge_key: ReactiveProxy.Proxy.BridgePolicy.bridge_key("HTTP/1.1", outbound_protocol),
+      outcome: outcome,
+      host: parsed.host,
+      port: parsed.port
+    }
 
-  defp emit_bridge_decided(state, parsed, outbound_protocol, outcome) do
+    meta =
+      case Keyword.get(opts, :setting_source) do
+        nil -> base_meta
+        src -> Map.put(base_meta, :setting_source, src)
+      end
+
     :telemetry.execute(
       [:reactive_proxy, :streaming, :bridge, :decided],
       %{system_time: System.system_time()},
-      %{
-        tenant_id: state.tenant_id,
-        bridge_key: ReactiveProxy.Proxy.BridgePolicy.bridge_key("HTTP/1.1", outbound_protocol),
-        outcome: outcome,
-        host: parsed.host,
-        port: parsed.port
-      }
+      meta
     )
   end
 
@@ -2201,8 +2253,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     :exit, _ -> :ok
   end
 
+  defp http_status_reason(200), do: "OK"
+  defp http_status_reason(201), do: "Created"
+  defp http_status_reason(202), do: "Accepted"
+  defp http_status_reason(204), do: "No Content"
+  defp http_status_reason(301), do: "Moved Permanently"
+  defp http_status_reason(302), do: "Found"
+  defp http_status_reason(304), do: "Not Modified"
   defp http_status_reason(400), do: "Bad Request"
+  defp http_status_reason(401), do: "Unauthorized"
   defp http_status_reason(403), do: "Forbidden"
+  defp http_status_reason(404), do: "Not Found"
+  defp http_status_reason(409), do: "Conflict"
+  defp http_status_reason(418), do: "I'm a teapot"
+  defp http_status_reason(422), do: "Unprocessable Entity"
+  defp http_status_reason(500), do: "Internal Server Error"
   defp http_status_reason(502), do: "Bad Gateway"
   defp http_status_reason(503), do: "Service Unavailable"
   defp http_status_reason(504), do: "Gateway Timeout"
