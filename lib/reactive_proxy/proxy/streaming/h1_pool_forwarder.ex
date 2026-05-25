@@ -233,28 +233,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             # forwarding so the upstream sees a plain request.
             parsed = maybe_handle_100_continue(state, parsed)
 
-            # `request_count` increments only for requests we actually
-            # handled to completion (success OR proxy-synthesized 502
-            # / 503 / 504). WS-upgrade / auto-mock fallbacks return
-            # before forward/2 dispatches and get re-counted by the
-            # legacy handler — double-counting them here would inflate
-            # the monitor's per-connection totals.
-            case forward(state, parsed) do
-              {:ok, :keep_alive, state} ->
+            # T101 (Phase G): URL/header-only mock dispatch. Run
+            # `TestExecutor.execute` against the parsed request HEAD
+            # (empty body) BEFORE acquiring an upstream connection. On
+            # match, synthesize the mock response on the inbound socket
+            # and emit a `:mock`-tagged recording. Mirrors
+            # `H2HolderCodec.dispatch_after_rules/4` for the
+            # `{:mock, mock_response}` arm (T009). Body-matcher mocks
+            # land in T103 via the InspectionBuffer path.
+            case maybe_serve_url_header_mock(state, parsed) do
+              {:served, decision, state} ->
                 incr_pool_stat(:h1_pool_request_count, 1)
-                loop(state)
+                if decision == :keep_alive, do: loop(state), else: :ok
 
-              {:ok, :close, _state} ->
-                incr_pool_stat(:h1_pool_request_count, 1)
-                :ok
-
-              {:error, _} = err ->
-                # `forward/2` returns `{:error, _}` only after one of the
-                # `emit_failure_recording` paths already ran — that means
-                # an exchange row exists for this attempt, so the
-                # connection's `total_request_count` should reflect it.
-                incr_pool_stat(:h1_pool_request_count, 1)
-                err
+              :no_mock ->
+                forward_after_mock_check(state, parsed)
             end
         end
 
@@ -271,6 +264,310 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         send_error_safe(state.inbound_socket, state.inbound_transport, 400)
         {:error, reason}
     end
+  end
+
+  # The post-mock-check forwarding tail. Extracted so the URL/header-only
+  # mock-served branch and the no-mock branch share one implementation.
+  # `request_count` increments only for requests we actually handled to
+  # completion (success OR proxy-synthesized 502 / 503 / 504); WS-upgrade
+  # / auto-mock fallbacks return before forward/2 dispatches and get
+  # re-counted by the legacy handler.
+  defp forward_after_mock_check(state, parsed) do
+    case forward(state, parsed) do
+      {:ok, :keep_alive, state} ->
+        incr_pool_stat(:h1_pool_request_count, 1)
+        loop(state)
+
+      {:ok, :close, _state} ->
+        incr_pool_stat(:h1_pool_request_count, 1)
+        :ok
+
+      {:error, _} = err ->
+        # `forward/2` returns `{:error, _}` only after one of the
+        # `emit_failure_recording` paths already ran — that means
+        # an exchange row exists for this attempt, so the
+        # connection's `total_request_count` should reflect it.
+        incr_pool_stat(:h1_pool_request_count, 1)
+        err
+    end
+  end
+
+  ## ── T101: URL/header-only mock dispatch (Phase G) ─────────────────────
+
+  # Tenant-less requests never match a mock (TestExecutor short-circuits)
+  # and `nil` tenant is the dispatcher's fall-through case anyway.
+  defp maybe_serve_url_header_mock(%{tenant_id: nil}, _parsed), do: :no_mock
+
+  defp maybe_serve_url_header_mock(state, parsed) do
+    rule_request = build_rule_request(state, parsed)
+
+    try do
+      case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+        {:ok, mock_response} ->
+          serve_url_header_mock(state, parsed, mock_response)
+
+        _ ->
+          # `:spy_and_continue`, `:not_found`, `{:error, _}` — fall through
+          # to the regular forward path. Spy assertions land in T103
+          # alongside the body-matcher port.
+          :no_mock
+      end
+    rescue
+      e ->
+        Logger.warning(
+          "[H1PoolForwarder] TestExecutor error: " <>
+            Exception.format(:error, e, __STACKTRACE__)
+        )
+
+        :no_mock
+    end
+  end
+
+  # Build the rule-engine request map from the parsed H1 head with an
+  # empty body. URL/header-only matchers don't need the body; body-matcher
+  # dispatch (T103) re-runs TestExecutor with the inspected body bytes.
+  defp build_rule_request(state, parsed) do
+    raw_target = parsed.target
+
+    {clean_path, query_string, query_params} = split_target(raw_target)
+    headers_map = headers_list_to_map(parsed.headers)
+    scheme = to_string(state.upstream_scheme)
+
+    %{
+      method: parsed.method,
+      url: "#{scheme}://#{parsed.host}:#{parsed.port}#{full_path_for_url(raw_target, clean_path, query_string)}",
+      headers: headers_map,
+      host: parsed.host,
+      path: clean_path,
+      query_string: query_string,
+      query_params: query_params,
+      scheme: scheme,
+      port: parsed.port,
+      client_ip: Map.get(state, :client_ip) || "127.0.0.1",
+      tenant_id: state.tenant_id,
+      body: <<>>
+    }
+  end
+
+  defp split_target(target) do
+    bare =
+      case target do
+        "http://" <> _ -> uri_path_and_query(target)
+        "https://" <> _ -> uri_path_and_query(target)
+        other -> other
+      end
+
+    case String.split(bare, "?", parts: 2) do
+      [p] ->
+        {p, "", %{}}
+
+      [p, q] ->
+        params =
+          q
+          |> String.split("&", trim: true)
+          |> Enum.reduce(%{}, fn pair, acc ->
+            case String.split(pair, "=", parts: 2) do
+              [k, v] -> Map.put(acc, k, v)
+              [k] -> Map.put(acc, k, "")
+            end
+          end)
+
+        {p, q, params}
+    end
+  end
+
+  defp full_path_for_url(_raw, clean_path, ""), do: clean_path
+  defp full_path_for_url(_raw, clean_path, q), do: clean_path <> "?" <> q
+
+  defp headers_list_to_map(headers) do
+    Enum.reduce(headers, %{}, fn {k, v}, acc ->
+      key = String.downcase(k)
+
+      case Map.get(acc, key) do
+        nil -> Map.put(acc, key, v)
+        existing -> Map.put(acc, key, existing <> ", " <> v)
+      end
+    end)
+  end
+
+  # Synthesize the mock response on the inbound socket, drain any
+  # request body bytes (so the inbound TCP buffer doesn't carry into
+  # the next request on a keep-alive connection), then emit a `:mock`-
+  # tagged recording and fire the AutoMockDispatch hook against the
+  # synthesized exchange view. Mirrors `H2HolderCodec.serve_mock_stream/5`.
+  defp serve_url_header_mock(state, parsed, mock_response) do
+    response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+    %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
+      response
+
+    body_bin = body || <<>>
+    status_int = status || 200
+
+    # Build the start-line + headers block. `Connection: close` semantics
+    # follow the inbound request — H2HolderCodec's mock path leaves the
+    # H2 stream open for keep-alive; here we honor `parsed.keep_alive?`
+    # so the next request can pipeline on the same TCP socket.
+    keep_alive? = parsed.keep_alive?
+    response_bytes = build_mock_response_bytes(status_int, resp_headers, body_bin, keep_alive?)
+
+    # Drain inbound request body BEFORE writing the response, so the
+    # client's body bytes don't get parsed as the start of the next
+    # request on a keep-alive socket. Best-effort — on socket errors
+    # we abandon keep-alive.
+    {acc0, state, drain_ok?} = drain_request_body_for_mock(state, parsed)
+
+    case send_inbound(state, response_bytes) do
+      :ok ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h1_pool_forwarder, :mock, :served],
+          %{system_time: System.system_time()},
+          %{tenant_id: state.tenant_id, status: status_int}
+        )
+
+        # Build a recording accumulator tagged as :mock and emit a
+        # synthesized exchange view so AutoMockDispatch can run.
+        acc =
+          acc0
+          |> Recording.capture_response_headers(status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers))
+          |> Recording.capture_response_data(body_bin)
+
+        emit_mock_recording(acc, state, parsed)
+
+        decision = if keep_alive? and drain_ok?, do: :keep_alive, else: :close
+        {:served, decision, state}
+
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] mock send_inbound failed: #{inspect(reason)}")
+        {:served, :close, state}
+    end
+  end
+
+  # Drain the request body into a recording accumulator pre-stamped with
+  # `forwarding_mode_override: :mock`. We reuse the existing drain helpers
+  # so chunked / content-length / no-body cases are handled identically
+  # to the early-failure path. Returns `{acc, state, drain_ok?}` —
+  # `drain_ok?` is false when the body couldn't be fully consumed (over
+  # the drain budget); the caller drops keep-alive in that case so the
+  # next request on the socket doesn't start mid-body.
+  defp drain_request_body_for_mock(state, parsed) do
+    acc = start_mock_recording(state, parsed)
+
+    case parsed.body_mode do
+      :none ->
+        {acc, state, true}
+
+      _ ->
+        {acc2, state2} = drain_request_body_to_acc(state, parsed, acc)
+        # Best-effort: detect partial drain. `recv_buffer` non-empty
+        # means we never finished consuming.
+        drain_ok? = state2.recv_buffer == <<>>
+        {acc2, state2, drain_ok?}
+    end
+  end
+
+  defp start_mock_recording(state, parsed) do
+    path =
+      case parsed.target do
+        "http://" <> _ -> uri_path_and_query(parsed.target)
+        "https://" <> _ -> uri_path_and_query(parsed.target)
+        other -> other
+      end
+
+    pseudo = [
+      {":method", parsed.method},
+      {":scheme", to_string(state.upstream_scheme)},
+      {":authority", "#{parsed.host}:#{parsed.port}"},
+      {":path", path}
+    ]
+
+    url = "#{state.upstream_scheme}://#{parsed.host}:#{parsed.port}#{path}"
+    request_content_type = header_value(parsed.headers, "content-type")
+
+    Recording.start_stream(
+      request_headers: pseudo ++ parsed.headers,
+      record_id: Uniq.UUID.uuid7(),
+      url: url,
+      forwarding_mode_override: :mock,
+      on_overflow: overflow_strategy_for(state.tenant_id, url),
+      threshold: BodyStorage.inline_threshold(),
+      tenant_id: state.tenant_id,
+      request_content_type: request_content_type
+    )
+  end
+
+  defp emit_mock_recording(acc, state, parsed) do
+    ctx = %{
+      tenant_id: state.tenant_id,
+      client_ip: state.client_ip,
+      # `:mock` so even if Recording falls back to ctx default the exchange
+      # is tagged correctly; the override on the accumulator wins.
+      forwarding_mode_default: :mock,
+      client_protocol: parsed.version,
+      # No upstream connection was opened — no upstream protocol /
+      # ALPN to report. Leave nil so the recorder/UI shows blanks
+      # rather than stale values.
+      upstream_protocol: nil,
+      alpn_protocol: nil,
+      inbound_connection_id: state.inbound_connection_id,
+      outbound_connection_id: nil,
+      auth_method: get_in(state.auth_info || %{}, [:method]),
+      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id])
+    }
+
+    result = Recording.emit(acc, ctx)
+    dispatch_auto_mock(result, state, parsed)
+    result
+  end
+
+  # Flatten Response.headers (`%{name => binary() | [binary()]}`) into
+  # a list of lowercased `{name, value}` pairs. Multi-valued headers
+  # (Plug-style list) are emitted as one wire line per value, matching
+  # RFC 7230 §3.2.2 "duplicate header field" behaviour.
+  defp mock_resp_headers_list(headers) when is_map(headers) do
+    Enum.flat_map(headers, fn
+      {k, vs} when is_list(vs) ->
+        Enum.map(vs, fn v -> {String.downcase(to_string(k)), to_string(v)} end)
+
+      {k, v} ->
+        [{String.downcase(to_string(k)), to_string(v)}]
+    end)
+  end
+
+  defp mock_resp_headers_list(headers) when is_list(headers) do
+    Enum.flat_map(headers, fn
+      {k, vs} when is_list(vs) ->
+        Enum.map(vs, fn v -> {String.downcase(to_string(k)), to_string(v)} end)
+
+      {k, v} ->
+        [{String.downcase(to_string(k)), to_string(v)}]
+    end)
+  end
+
+  defp mock_resp_headers_list(_), do: []
+
+  defp build_mock_response_bytes(status, headers, body, keep_alive?) do
+    headers_list = mock_resp_headers_list(headers)
+
+    # Authoritative framing: synthesize Content-Length + Connection ourselves
+    # so the inbound client sees a well-formed response regardless of what
+    # the mock author put in `headers`. Strip any conflicting framing
+    # headers from the mock.
+    filtered =
+      Enum.reject(headers_list, fn {k, _} ->
+        k in ["content-length", "transfer-encoding", "connection"]
+      end)
+
+    header_block =
+      Enum.map_join(filtered, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
+
+    conn_header = if keep_alive?, do: "keep-alive", else: "close"
+
+    "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
+      "Content-Length: #{byte_size(body)}\r\n" <>
+      "Connection: #{conn_header}\r\n" <>
+      header_block <>
+      "\r\n" <> body
   end
 
   # Returns true ⇔ this request needs the legacy parse-reserialize

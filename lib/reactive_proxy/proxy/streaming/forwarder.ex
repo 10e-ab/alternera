@@ -143,7 +143,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
       # path. Per-tenant flag is computed by `TenantFlags`; when set,
       # dispatch to the legacy `ByteFaithfulForward` which has the
       # runtime per-request rule/mock/spy detection.
-      tenant_has_interception?(tenant_id) ->
+      #
+      # T100 (Phase G) scaffolding: `:force_streaming_pool_for_interception`
+      # bypasses this fallback so the new pool-resident interception path
+      # (T101–T103) can be exercised by system_test without flipping
+      # tenant flags. Removed by T106 along with `tenant_has_interception?/1`
+      # once BFF is retired.
+      tenant_has_interception?(tenant_id) and not force_pool_for_interception?() ->
         dispatch_h1_legacy(inbound_socket, ctx, decision, opts)
 
       true ->
@@ -309,6 +315,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
         opts
       )
     )
+  end
+
+  # T100 (Phase G) scaffolding: a global Application env that forces the
+  # H1 streaming pool path even when the tenant has active interception
+  # (rules / mocks / spies). Used by the Phase G port-validation tests
+  # in `system_test/h1_pool_interception_port_test.exs` to exercise the
+  # pool-resident URL/header mock / rule / body-matcher / spy paths
+  # without flipping the tenant's `has_active_interception` flag in the
+  # cache. Removed by T106 along with `tenant_has_interception?/1` once
+  # `ByteFaithfulForward` is retired.
+  defp force_pool_for_interception? do
+    Application.get_env(:reactive_proxy, :force_streaming_pool_for_interception, false) == true
   end
 
   # Feature-flag lookup. Tenant-level setting takes precedence; falls
