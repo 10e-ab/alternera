@@ -1,0 +1,337 @@
+defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
+  @moduledoc """
+  Feature 024 T104 — unit tests for `Streaming.WebSocketUpgrade`.
+
+  These tests stand up a loopback `:gen_tcp` listener as the
+  "upstream" target. The proxy-side state is built by hand with a
+  paired inbound socket so each test can drive the inbound client and
+  the upstream server directly. No live `rp024` proxy is required.
+
+  Coverage:
+    * 101 handshake succeeds → bytes relay end-to-end
+    * malformed request (missing Sec-WebSocket-Key) → 400 inbound
+    * upstream returns 200 (refuses upgrade) → 502 inbound
+    * upstream connect fails → 502 inbound
+  """
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Proxy.Streaming.WebSocketUpgrade
+
+  describe "module surface" do
+    test "exports upgrade_and_relay/2" do
+      assert Code.ensure_loaded?(WebSocketUpgrade)
+      assert function_exported?(WebSocketUpgrade, :upgrade_and_relay, 2)
+    end
+  end
+
+  describe "successful 101 handshake" do
+    setup :ws_loopback
+
+    test "writes upstream's 101 head verbatim to inbound and relays frames", ctx do
+      parsed = make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+      state = make_state(ctx.proxy_inbound)
+
+      # Run upgrade_and_relay in a spawned process and transfer the
+      # inbound socket to it first — `WebSocketRelay.relay/3` calls
+      # `controlling_process` on both sockets and that requires the
+      # caller to be the current owner. The upstream socket is opened
+      # by `upgrade_and_relay` itself, so ownership of that one is
+      # automatic.
+      relay_task = run_upgrade_in_owner_task(state, parsed)
+
+      # Accept the upstream-side connection and answer with a 101.
+      {:ok, upstream_server_sock} = :gen_tcp.accept(ctx.upstream_listener, 5_000)
+
+      # Read the full request head the proxy forwarded.
+      _ = read_until_double_crlf(upstream_server_sock, 5_000)
+
+      # Send a minimal 101.
+      :ok =
+        :gen_tcp.send(
+          upstream_server_sock,
+          "HTTP/1.1 101 Switching Protocols\r\n" <>
+            "Upgrade: websocket\r\n" <>
+            "Connection: Upgrade\r\n" <>
+            "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+        )
+
+      # The proxy must forward that 101 head to the inbound client.
+      head = read_until_double_crlf(ctx.client, 5_000)
+      assert String.starts_with?(head, "HTTP/1.1 101 Switching Protocols\r\n")
+      assert head =~ "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+
+      # Now the relay is live — push a frame each way and verify they
+      # arrive byte-equal.
+      client_frame = <<0x81, 0x05, "hello"::binary>>
+      :ok = :gen_tcp.send(ctx.client, client_frame)
+      assert {:ok, ^client_frame} = :gen_tcp.recv(upstream_server_sock, byte_size(client_frame), 2_000)
+
+      server_frame = <<0x81, 0x04, "pong"::binary>>
+      :ok = :gen_tcp.send(upstream_server_sock, server_frame)
+      assert {:ok, ^server_frame} = :gen_tcp.recv(ctx.client, byte_size(server_frame), 2_000)
+
+      # Close client → relay tears down both sockets and returns :ok.
+      :ok = :gen_tcp.close(ctx.client)
+      assert :ok = await_owner_task(relay_task, 5_000)
+    end
+  end
+
+  describe "malformed handshake" do
+    setup :ws_loopback
+
+    test "missing Sec-WebSocket-Key returns 400 inbound, never contacts upstream", ctx do
+      # Build a parsed request that LACKS Sec-WebSocket-Key.
+      raw =
+        "GET /ws HTTP/1.1\r\n" <>
+          "Host: #{ctx.upstream_host}:#{ctx.upstream_port}\r\n" <>
+          "Upgrade: websocket\r\n" <>
+          "Connection: Upgrade\r\n" <>
+          "Sec-WebSocket-Version: 13\r\n\r\n"
+
+      parsed = %{
+        raw: raw,
+        headers: [
+          {"host", "#{ctx.upstream_host}:#{ctx.upstream_port}"},
+          {"upgrade", "websocket"},
+          {"connection", "Upgrade"},
+          {"sec-websocket-version", "13"}
+        ],
+        host: ctx.upstream_host,
+        port: ctx.upstream_port
+      }
+
+      state = make_state(ctx.proxy_inbound)
+
+      assert {:error, :invalid_ws_request} =
+               WebSocketUpgrade.upgrade_and_relay(state, parsed)
+
+      # Inbound got a 400.
+      data = recv_all(ctx.client, 1_000)
+      assert data =~ "HTTP/1.1 400 Bad Request"
+
+      # Upstream listener still has nothing to accept (give a tiny grace).
+      assert {:error, :timeout} =
+               :gen_tcp.accept(ctx.upstream_listener, 50)
+    end
+  end
+
+  describe "upstream refuses upgrade" do
+    setup :ws_loopback
+
+    test "non-101 response → 502 inbound", ctx do
+      parsed = make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+      state = make_state(ctx.proxy_inbound)
+
+      task = run_upgrade_in_owner_task(state, parsed)
+
+      {:ok, upstream_server_sock} = :gen_tcp.accept(ctx.upstream_listener, 5_000)
+      _ = read_until_double_crlf(upstream_server_sock, 5_000)
+
+      :ok =
+        :gen_tcp.send(
+          upstream_server_sock,
+          "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+        )
+
+      assert {:error, {:upstream_status, 200}} = await_owner_task(task, 5_000)
+
+      data = recv_all(ctx.client, 1_000)
+      assert data =~ "HTTP/1.1 502 Bad Gateway"
+    end
+  end
+
+  describe "upstream connect failure" do
+    setup :proxy_inbound_only
+
+    test "no listener at upstream port → 502 inbound", ctx do
+      # Pick a port nothing is listening on. Listen on 0, get the port,
+      # immediately close — the port is then almost certainly free in
+      # this PID's window.
+      {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, dead_port} = :inet.port(l)
+      :ok = :gen_tcp.close(l)
+
+      parsed = make_parsed_ws_get("127.0.0.1", dead_port, "dGhlIHNhbXBsZSBub25jZQ==")
+      state = make_state(ctx.proxy_inbound)
+
+      assert {:error, {:upstream_connect, _reason}} =
+               WebSocketUpgrade.upgrade_and_relay(state, parsed)
+
+      data = recv_all(ctx.client, 1_000)
+      assert data =~ "HTTP/1.1 502 Bad Gateway"
+    end
+  end
+
+  # ── helpers ──────────────────────────────────────────────────────────
+
+  defp ws_loopback(_ctx) do
+    {proxy_inbound, client} = socket_pair()
+    {:ok, upstream_listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, upstream_port} = :inet.port(upstream_listener)
+
+    on_exit(fn ->
+      _ = try_close(proxy_inbound)
+      _ = try_close(client)
+      _ = try_close(upstream_listener)
+    end)
+
+    %{
+      proxy_inbound: proxy_inbound,
+      client: client,
+      upstream_listener: upstream_listener,
+      upstream_host: "127.0.0.1",
+      upstream_port: upstream_port
+    }
+  end
+
+  defp proxy_inbound_only(_ctx) do
+    {proxy_inbound, client} = socket_pair()
+
+    on_exit(fn ->
+      _ = try_close(proxy_inbound)
+      _ = try_close(client)
+    end)
+
+    %{proxy_inbound: proxy_inbound, client: client}
+  end
+
+  # Build a pair of TCP sockets that are connected to each other on
+  # loopback. The first returned is the "server side" (the proxy's
+  # inbound socket — the side it sends to), the second is the "client
+  # side" (driven by the test).
+  defp socket_pair do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn_link(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+      :gen_tcp.close(listener)
+    end)
+
+    {:ok, client} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 5_000)
+
+    server =
+      receive do
+        {^ref, s} -> s
+      after
+        5_000 -> raise "accept timeout"
+      end
+
+    {server, client}
+  end
+
+  defp make_state(proxy_inbound) do
+    %{
+      inbound_socket: proxy_inbound,
+      inbound_transport: :tcp,
+      tenant_id: nil,
+      upstream_scheme: :http
+    }
+  end
+
+  defp make_parsed_ws_get(host, port, key) do
+    raw =
+      "GET /ws HTTP/1.1\r\n" <>
+        "Host: #{host}:#{port}\r\n" <>
+        "Upgrade: websocket\r\n" <>
+        "Connection: Upgrade\r\n" <>
+        "Sec-WebSocket-Key: #{key}\r\n" <>
+        "Sec-WebSocket-Version: 13\r\n\r\n"
+
+    %{
+      raw: raw,
+      headers: [
+        {"host", "#{host}:#{port}"},
+        {"upgrade", "websocket"},
+        {"connection", "Upgrade"},
+        {"sec-websocket-key", key},
+        {"sec-websocket-version", "13"}
+      ],
+      host: host,
+      port: port
+    }
+  end
+
+  defp read_until_double_crlf(sock, timeout_ms) do
+    do_read_until_double_crlf(sock, <<>>, timeout_ms)
+  end
+
+  defp do_read_until_double_crlf(sock, acc, timeout_ms) do
+    case :binary.match(acc, "\r\n\r\n") do
+      {pos, 4} ->
+        binary_part(acc, 0, pos + 4)
+
+      :nomatch ->
+        case :gen_tcp.recv(sock, 0, timeout_ms) do
+          {:ok, chunk} -> do_read_until_double_crlf(sock, acc <> chunk, timeout_ms)
+          {:error, reason} -> raise "recv failed: #{inspect(reason)} acc=#{inspect(acc)}"
+        end
+    end
+  end
+
+  defp recv_all(sock, timeout_ms) do
+    do_recv_all(sock, <<>>, timeout_ms)
+  end
+
+  defp do_recv_all(sock, acc, timeout_ms) do
+    case :gen_tcp.recv(sock, 0, timeout_ms) do
+      {:ok, chunk} -> do_recv_all(sock, acc <> chunk, timeout_ms)
+      {:error, _} -> acc
+    end
+  end
+
+  defp try_close(sock) do
+    try do
+      :gen_tcp.close(sock)
+    catch
+      _, _ -> :ok
+    end
+  end
+
+  # Spawn an owner process for the proxy_inbound socket, transfer it,
+  # then run upgrade_and_relay inside that process. Returns a
+  # `{pid, ref}` handle the test can await on. We can't use Task.async
+  # because Task processes run inside the test PID's monitor — but the
+  # caller of `relay/3` (which calls `controlling_process`) needs to be
+  # the *current owner* of the socket, which means we must transfer
+  # ownership BEFORE the relay invocation.
+  defp run_upgrade_in_owner_task(state, parsed) do
+    parent = self()
+    ref = make_ref()
+    go_ref = make_ref()
+
+    pid =
+      spawn(fn ->
+        # Block until the parent has transferred ownership of the
+        # inbound socket. `WebSocketRelay.relay/3` calls
+        # `controlling_process` on it inside the upgrade flow, which
+        # requires this process to be the current owner.
+        receive do
+          {^go_ref, :go} -> :ok
+        after
+          5_000 -> exit(:no_go_signal)
+        end
+
+        result = WebSocketUpgrade.upgrade_and_relay(state, parsed)
+        send(parent, {ref, result})
+      end)
+
+    :ok = :gen_tcp.controlling_process(state.inbound_socket, pid)
+    send(pid, {go_ref, :go})
+
+    {pid, ref}
+  end
+
+  defp await_owner_task({_pid, ref}, timeout_ms) do
+    receive do
+      {^ref, result} -> result
+    after
+      timeout_ms -> flunk("upgrade task did not complete within #{timeout_ms}ms")
+    end
+  end
+end

@@ -272,12 +272,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   end
 
   describe "WebSocket upgrade detection" do
-    test "Connection: upgrade hands off to ByteFaithfulForward (returns :hijacked)" do
-      # WS handoff at the unit level: we assert the forwarder routes
-      # to legacy BFF rather than refusing. BFF will fail in the test
-      # environment (no real upstream WS target, no full proxy ctx),
-      # but the routing decision is what matters here. End-to-end WS
-      # behaviour is covered in `system_test/byte_faithful_websocket_*`.
+    test "Connection: upgrade routes via Streaming.WebSocketUpgrade (T104)" do
+      # Feature 024 T104 (Phase G): WS upgrades no longer fall back to
+      # `ByteFaithfulForward`. The streaming `WebSocketUpgrade` module
+      # owns the handshake. This unit-level test verifies the routing
+      # decision was made — the test upstream answers 200 (not 101)
+      # so the upgrade fails inside `WebSocketUpgrade`, which writes a
+      # 502 to inbound and returns `{:error, _}`; the forwarder maps
+      # that to `:ok`. End-to-end WS behaviour is covered in
+      # `system_test/byte_faithful_websocket_*` and `websocket_protocol_test.exs`.
       {upstream_port, _} =
         start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
 
@@ -300,13 +303,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
 
       result = Task.await(task, 5_000)
 
-      # Either `:hijacked` (legacy BFF returned cleanly) or an error
-      # tuple (BFF errored partway through, e.g. because the test
-      # upstream isn't a real WS server) — both prove the hand-off
-      # decision was taken (vs. the old behavior of immediately
-      # closing the inbound socket without invoking BFF at all).
-      assert result == :hijacked or match?({:error, _}, result),
-             "expected hand-off to legacy, got: #{inspect(result)}"
+      # `:hijacked` = handshake succeeded + relay completed (won't
+      # happen here since upstream answers 200, not 101);
+      # `:ok`        = WebSocketUpgrade returned {:error, _} after
+      #                writing a 502 to inbound (expected here);
+      # `{:error,_}` = unexpected forwarder-level error (also accepted
+      #                for robustness as the upstream-non-101 path may
+      #                evolve).
+      # Old `{:ws_fallback, _}` is no longer reachable post-T104.
+      assert result in [:ok, :hijacked] or match?({:error, _}, result),
+             "expected WS handoff to streaming upgrade, got: #{inspect(result)}"
+
+      # Inbound should have received a 502 (upstream didn't speak WS).
+      case :gen_tcp.recv(client_sock, 0, 1_000) do
+        {:ok, data} ->
+          assert data =~ "HTTP/1.1 502", "expected 502 from failed upgrade, got: #{inspect(data)}"
+
+        {:error, :closed} ->
+          # Inbound already closed by cleanup — acceptable, the routing
+          # decision was still taken (we verified via `result`).
+          :ok
+      end
 
       _ = :gen_tcp.close(client_sock)
     end

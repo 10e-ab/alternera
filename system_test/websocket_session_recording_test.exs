@@ -4,35 +4,36 @@ ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
 
-defmodule ReactiveProxy.SystemTest.ByteFaithfulWebsocketRecordingTest do
+defmodule ReactiveProxy.SystemTest.WebsocketSessionRecordingTest do
   @moduledoc """
-  Spec § 021-implement-a-byte FR-019k — session-level recording for
-  byte-faithful WebSocket sessions.
+  WebSocket session recording contract — path-agnostic.
 
-  After a successful byte-faithful WebSocket session, the database must
-  contain:
+  After a successful WebSocket session, regardless of which forwarding
+  path served it (`:byte_faithful`, `:h1_pool`, `:streaming`), the
+  database must contain:
 
     1. An `http_exchange` row for the 101 handshake with
-       `forwarding_mode: :byte_faithful` and `status_code: 101`.
+       `status_code: 101` and a streaming-family `forwarding_mode`.
     2. A `WebSocketSession` row linked to that tenant + upstream, with
        byte counters reflecting the relayed traffic and a final
        lifecycle status of `:closed`.
     3. One `WebSocketMessage` row per frame relayed in each direction
        (client_to_server and server_to_client), with type, direction,
-       and decoded payload preserved. Per FR-019m the byte-faithful
-       relay decodes frames passively — bytes still flow through to
-       the peer verbatim, and the recorder is a side-observer tee.
+       and decoded payload preserved. The frame recorder
+       (`WebSocketFrameRecorder`) decodes frames passively — bytes
+       still flow through to the peer verbatim, and the recorder is a
+       side-observer tee.
 
-  EXPECTED STATE BEFORE T072–T074 LAND: this test is RED because the
-  byte-faithful relay does not yet exist; no WebSocketSession row will
-  be created, byte counters will be missing, and the underlying
-  connection will be torn down before the close handshake completes.
+  Originally specced as `byte_faithful_websocket_recording_test.exs`
+  for spec § 021-implement-a-byte FR-019k; renamed in feature 024
+  Phase G T104 when the streaming `WebSocketUpgrade` path landed and
+  the contract was confirmed identical across all three forwarding
+  modes.
   """
   use ExUnit.Case, async: false
   require Ash.Query
 
   @moduletag :system_test
-  @moduletag :byte_faithful
 
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage

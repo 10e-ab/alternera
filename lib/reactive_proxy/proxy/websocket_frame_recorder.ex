@@ -1,11 +1,13 @@
-defmodule ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder do
+defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
   @moduledoc """
-  Per-direction passive WebSocket frame parser used by the byte-faithful
-  WebSocket relay (spec § 021-implement-a-byte FR-019m).
+  Per-direction passive WebSocket frame parser used by the WebSocket
+  relay (originally spec § 021-implement-a-byte FR-019m; carried into
+  the streaming substrate's `Streaming.WebSocketRelay` in feature 024
+  Phase G — see `Streaming.WebSocketUpgrade`).
 
   This is a **side observer** — it does not transform or buffer the
   bytes the relay copies between sockets. Bytes flow through the relay
-  byte-faithful; this recorder takes a copy of each chunk, decodes
+  unchanged; this recorder takes a copy of each chunk, decodes
   WebSocket frames, reassembles fragmented messages, decompresses
   per-message-deflate-encoded payloads, and emits one
   `WebSocketRecorder.record_message/4` call per completed text/binary
@@ -117,7 +119,7 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder do
 
       :malformed ->
         Logger.debug(
-          "ByteFaithfulWebSocketFrameRecorder: malformed frame on #{state.direction}; " <>
+          "WebSocketFrameRecorder: malformed frame on #{state.direction}; " <>
             "stopping recording for this session"
         )
 
@@ -290,11 +292,11 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder do
       WebSocketRecorder.record_message(state.session_id, state.direction, type, payload)
     rescue
       e ->
-        Logger.error("ByteFaithfulWebSocketFrameRecorder.safe_record/3 failed: #{inspect(e)}")
+        Logger.error("WebSocketFrameRecorder.safe_record/3 failed: #{inspect(e)}")
     catch
       kind, reason ->
         Logger.error(
-          "ByteFaithfulWebSocketFrameRecorder.safe_record/3 caught #{kind}: #{inspect(reason)}"
+          "WebSocketFrameRecorder.safe_record/3 caught #{kind}: #{inspect(reason)}"
         )
     end
 

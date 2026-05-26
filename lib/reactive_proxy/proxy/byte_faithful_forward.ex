@@ -2263,14 +2263,14 @@ defmodule ReactiveProxy.Proxy.ByteFaithfulForward do
         WebSocketRecorder.record_connection(session_id, response_headers)
 
         c2u_recorder =
-          ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder.new(
+          ReactiveProxy.Proxy.WebSocketFrameRecorder.new(
             session_id,
             :client_to_server,
             pmd: pmd?
           )
 
         u2c_recorder =
-          ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder.new(
+          ReactiveProxy.Proxy.WebSocketFrameRecorder.new(
             session_id,
             :server_to_client,
             pmd: pmd?

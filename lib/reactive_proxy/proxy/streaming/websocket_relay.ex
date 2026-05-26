@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     * `:drain_timeout_ms` — milliseconds to wait for the second
       direction after the first finishes (default 2000). The relay
       hard-closes both sockets after the timeout.
-    * `:c2u_recorder` — `ByteFaithfulWebSocketFrameRecorder` state to
+    * `:c2u_recorder` — `WebSocketFrameRecorder` state to
       use as a passive frame tee for client→upstream traffic. Defaults
       to `nil` (no per-frame recording on this direction).
     * `:u2c_recorder` — same for upstream→client traffic.
@@ -199,13 +199,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   defp feed_recorder(nil, _data), do: nil
 
   defp feed_recorder(recorder, data) do
-    ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder.feed(recorder, data)
+    ReactiveProxy.Proxy.WebSocketFrameRecorder.feed(recorder, data)
   end
 
   defp close_recorder(nil), do: :ok
 
   defp close_recorder(recorder) do
-    _ = ReactiveProxy.Proxy.ByteFaithfulWebSocketFrameRecorder.close(recorder)
+    _ = ReactiveProxy.Proxy.WebSocketFrameRecorder.close(recorder)
     :ok
   end
 

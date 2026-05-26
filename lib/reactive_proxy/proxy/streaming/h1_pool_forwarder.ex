@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Connection, H1ConnectionPool, Recording}
 
   # Process-dictionary key used by the response-body tee to accumulate
@@ -233,21 +234,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             # forwarding so the upstream sees a plain request.
             parsed = maybe_handle_100_continue(state, parsed)
 
-            # T101 (Phase G): URL/header-only mock dispatch. Run
-            # `TestExecutor.execute` against the parsed request HEAD
-            # (empty body) BEFORE acquiring an upstream connection. On
-            # match, synthesize the mock response on the inbound socket
-            # and emit a `:mock`-tagged recording. Mirrors
-            # `H2HolderCodec.dispatch_after_rules/4` for the
-            # `{:mock, mock_response}` arm (T009). Body-matcher mocks
-            # land in T103 via the InspectionBuffer path.
-            case maybe_serve_url_header_mock(state, parsed) do
-              {:served, decision, state} ->
+            # T102 (Phase G): routing-rule engine. Runs BEFORE T101
+            # URL/header-only mock dispatch so that header-mutation rules
+            # apply to the *pre-TestExecutor* headers — matching H2's
+            # `dispatch_new_stream/4` ordering (T010 before T009). On
+            # `{:rule_mock, _}` the rule itself synthesizes a response;
+            # on `{:transformed, parsed}` the mutated headers are
+            # threaded into both mock dispatch and upstream forwarding.
+            case run_rule_engine(state, parsed) do
+              {:rule_mock, mock_response} ->
+                # Rule-defined mock: serve directly, bypass TestExecutor.
+                {:served, decision, state} = serve_url_header_mock(state, parsed, mock_response)
                 incr_pool_stat(:h1_pool_request_count, 1)
                 if decision == :keep_alive, do: loop(state), else: :ok
 
-              :no_mock ->
-                forward_after_mock_check(state, parsed)
+              {rule_outcome, parsed} when rule_outcome in [:transformed, :unchanged] ->
+                # T101 (Phase G): URL/header-only mock dispatch. Run
+                # `TestExecutor.execute` against the parsed request HEAD
+                # (empty body) BEFORE acquiring an upstream connection. On
+                # match, synthesize the mock response on the inbound socket
+                # and emit a `:mock`-tagged recording. Mirrors
+                # `H2HolderCodec.dispatch_after_rules/4` for the
+                # `{:mock, mock_response}` arm (T009). Body-matcher mocks
+                # land in T103 via the InspectionBuffer path.
+                case maybe_serve_url_header_mock(state, parsed) do
+                  {:served, decision, state} ->
+                    incr_pool_stat(:h1_pool_request_count, 1)
+                    if decision == :keep_alive, do: loop(state), else: :ok
+
+                  :no_mock ->
+                    forward_after_mock_check(state, parsed)
+                end
             end
         end
 
@@ -520,6 +537,116 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     result
   end
 
+  ## ── T102: RoutingRuleEngine integration (Phase G) ─────────────────────
+  #
+  # Mirrors `H2HolderCodec.run_rule_engine/2` (T010). Runs at HEADERS-
+  # received time BEFORE T101 URL/header-only mock dispatch so that
+  # header-mutation rules see the decoded header list first, matching the
+  # H2 ordering. FR-020 header-order preservation is best-effort: headers
+  # that survive a mutation keep their original wire position; new headers
+  # are appended in rule-definition order.
+  #
+  # Returns one of:
+  #   {:rule_mock, mock_response}  — rule fired a mock; skip TestExecutor
+  #   {:transformed, parsed}       — rules mutated parsed.headers +
+  #                                   parsed.headers_block; proceed
+  #   {:unchanged, parsed}         — no mutation; proceed with original
+  #
+  # Note: H2 has no early_response shape from apply_with_decision/2 —
+  # verified against RoutingRuleEngine.apply_with_decision/2 spec at
+  # lib/reactive_proxy/proxy/routing_rule_engine.ex:165.
+
+  defp run_rule_engine(%{tenant_id: nil}, parsed), do: {:unchanged, parsed}
+
+  defp run_rule_engine(state, parsed) do
+    try do
+      rule_request = build_rule_request(state, parsed)
+
+      case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id) do
+        {:mock, mock_response} ->
+          emit_rule_applied_telemetry(state, parsed, :mock)
+          {:rule_mock, mock_response}
+
+        {:transformed, mutated_req, applied} ->
+          emit_rule_applied_telemetry(state, parsed, :transformed, length(applied))
+          {:transformed, rule_request_to_h1_parsed(mutated_req, parsed)}
+
+        {:unchanged, _tracked, _applied} ->
+          {:unchanged, parsed}
+      end
+    rescue
+      e ->
+        Logger.warning(
+          "[H1PoolForwarder] RoutingRuleEngine error: " <>
+            Exception.format(:error, e, __STACKTRACE__)
+        )
+
+        {:unchanged, parsed}
+    end
+  end
+
+  # Rebuild `parsed` from a (possibly mutated) rule_request. Updates:
+  #   - `parsed.headers`       — the decoded `{name, value}` list (FR-020
+  #                              order: originals in wire order, new keys
+  #                              appended at end)
+  #   - `parsed.headers_block` — re-serialised raw bytes for upstream send
+  #
+  # H1 has no pseudo-headers in `parsed.headers`; all routing information
+  # (method, path) lives in `parsed.request_line` which rules do NOT
+  # mutate on the H1 path (H2's `rule_request_to_h2_headers/2` rebuilds
+  # pseudo-headers from mutated method/scheme/authority/path — on H1 the
+  # request line is byte-faithful and is not rewritten by rule mutations).
+  defp rule_request_to_h1_parsed(mutated_req, parsed) do
+    original_keys =
+      parsed.headers
+      |> Enum.map(fn {k, _} -> String.downcase(k) end)
+
+    mutated_headers_map = mutated_req.headers || %{}
+
+    # Walk original order: keep surviving headers, skip removed ones.
+    {ordered_known, seen} =
+      Enum.reduce(original_keys, {[], MapSet.new()}, fn key, {acc, seen} ->
+        if MapSet.member?(seen, key) do
+          # Duplicate key in original list: already emitted; skip.
+          {acc, seen}
+        else
+          case Map.fetch(mutated_headers_map, key) do
+            {:ok, v} -> {[{key, to_string(v)} | acc], MapSet.put(seen, key)}
+            :error -> {acc, MapSet.put(seen, key)}
+          end
+        end
+      end)
+
+    # Append headers added by rules (not in original list).
+    new_keys = Enum.reject(Map.keys(mutated_headers_map), &MapSet.member?(seen, &1))
+    appended = Enum.map(new_keys, fn k -> {k, to_string(Map.fetch!(mutated_headers_map, k))} end)
+
+    new_headers = Enum.reverse(ordered_known) ++ appended
+    new_headers_block = rebuild_headers_block(new_headers)
+
+    %{parsed | headers: new_headers, headers_block: new_headers_block}
+  end
+
+  # Re-serialise a `[{name, value}]` list to an HTTP/1.1 header block
+  # (each line is `Name: value\r\n`, block ends with `\r\n`).
+  defp rebuild_headers_block(headers) do
+    Enum.map_join(headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end) <> "\r\n"
+  end
+
+  defp emit_rule_applied_telemetry(state, parsed, outcome, rule_count \\ 1) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h1_pool_forwarder, :rule_applied],
+      %{system_time: System.system_time(), rule_count: rule_count},
+      %{
+        tenant_id: state.tenant_id,
+        host: parsed.host,
+        port: parsed.port,
+        method: parsed.method,
+        outcome: outcome
+      }
+    )
+  end
+
   # Flatten Response.headers (`%{name => binary() | [binary()]}`) into
   # a list of lowercased `{name, value}` pairs. Multi-valued headers
   # (Plug-style list) are emitted as one wire line per value, matching
@@ -647,18 +774,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     _ -> false
   end
 
-  # WebSocket upgrades aren't serviced by the pool path — a 101 hijacks
-  # the upstream connection, which the pool worker can't release back
-  # to NimblePool. We signal `{:ws_fallback, initial_data}` upward and
-  # let `Forwarder.dispatch_h1_via_pool` re-dispatch via
-  # `dispatch_h1_legacy`, which uses the byte-faithful legacy path that
-  # implements WS upgrade + relay correctly.
+  # Feature 024 T104: WS upgrades now run on the streaming path via
+  # `Streaming.WebSocketUpgrade`. A successful 101 still hijacks the
+  # upstream socket — the upgrade module opens a dedicated raw socket
+  # (bypassing `H1ConnectionPool`, which can't take a hijacked worker
+  # back) and hands both sockets to `Streaming.WebSocketRelay` once the
+  # handshake completes.
+  #
+  # Returning `:ok` here (rather than `{:ws_fallback, _}`) tells the
+  # caller in `handle_connection/2` that this connection is fully
+  # consumed — the relay has closed both sockets, so the post-loop
+  # cleanup must NOT touch the inbound (matches the `:hijacked` branch).
+  # We signal that by returning `:hijacked` so the existing dispatch
+  # table at line ~96 leaves inbound alone.
   defp handoff_to_legacy_for_ws(state, parsed) do
-    Logger.debug(
-      "[H1PoolForwarder] WS upgrade detected; returning to Forwarder for legacy re-dispatch"
-    )
+    case ReactiveProxy.Proxy.Streaming.WebSocketUpgrade.upgrade_and_relay(state, parsed) do
+      :ok ->
+        # Relay completed; inbound is closed by the relay. Tell the
+        # outer try/case to skip its own flush_inbound_close — the
+        # `:hijacked` branch in `handle_connection/2` does exactly that.
+        :hijacked
 
-    {:ws_fallback, parsed.raw <> state.recv_buffer}
+      {:error, _reason} ->
+        # `upgrade_and_relay` already wrote a 4xx/5xx and torn down
+        # upstream; the outer cleanup will close inbound. Return `:ok`
+        # so the connection exits cleanly without an additional error
+        # log at the dispatcher.
+        :ok
+    end
   end
 
   ## ── request head reading ──────────────────────────────────────────────
@@ -738,7 +881,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           body_mode = body_mode_from(extracted)
           content_length = parse_content_length(extracted.content_length)
           keep_alive? = keep_alive_from(version, extracted.connection)
-          ws_upgrade? = upgrade_from(extracted.upgrade, extracted.connection)
+          ws_upgrade? =
+            upgrade_from(extracted.upgrade, extracted.connection) and
+              has_ws_handshake_headers?(headers)
 
           parsed = %{
             raw: raw,
@@ -830,6 +975,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp upgrade_from(upgrade, conn) when is_binary(upgrade) and is_binary(conn) do
     String.downcase(upgrade) == "websocket" and
       String.contains?(String.downcase(conn), "upgrade")
+  end
+
+  # Match BFF's `websocket_upgrade?/1` (lines 290-298): a request only
+  # counts as a real WS upgrade when it carries ALL four preconditions —
+  # `Upgrade: websocket` + `Connection: upgrade` + `Sec-WebSocket-Key` +
+  # `Sec-WebSocket-Version`. Without all four, the request is forwarded
+  # as plain HTTP (the upstream may then 200 the partial-upgrade request
+  # as a regular GET, which several `websocket_protocol_test.exs` cases
+  # exercise).
+  defp has_ws_handshake_headers?(headers) do
+    Enum.any?(headers, fn {k, _} ->
+      String.downcase(to_string(k)) == "sec-websocket-key"
+    end) and
+      Enum.any?(headers, fn {k, _} ->
+        String.downcase(to_string(k)) == "sec-websocket-version"
+      end)
   end
 
   defp parse_request_line(line) do

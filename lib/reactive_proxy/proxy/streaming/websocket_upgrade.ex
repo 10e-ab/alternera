@@ -1,0 +1,662 @@
+defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
+  @moduledoc """
+  WebSocket 101 upgrade handshake for the streaming H1 codec path.
+
+  Feature 024 Phase G T104: ports the WS upgrade flow out of
+  `ByteFaithfulForward` so the streaming `H1PoolForwarder` no longer
+  has to bail to BFF on `Connection: upgrade`. The post-101 bidirectional
+  byte relay was already implemented in `Streaming.WebSocketRelay`; this
+  module owns the handshake (open upstream, forward request bytes, read
+  upstream's 101, write to inbound, hand sockets to the relay).
+
+  ## Design — why a fresh raw socket, not the H1 pool
+
+  A successful WS upgrade hijacks the upstream socket for the rest of
+  the relay's lifetime. The `H1ConnectionPool` worker contract requires
+  the worker socket to be returned to the pool drained and reusable —
+  we have neither property after a 101. So we open a dedicated raw
+  upstream connection per WS session (matching what BFF did for
+  feature 021's byte-faithful path). One outbound TCP/TLS per active
+  WS session is the inherent shape of WebSocket forwarding.
+
+  ## Byte fidelity
+
+  The client's request bytes (parsed.raw — request line + headers +
+  blank line) are forwarded verbatim, preserving `Sec-WebSocket-Key`,
+  `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol`,
+  `Sec-WebSocket-Extensions`, and any subprotocol-specific headers.
+  The upstream's response head is forwarded to the inbound verbatim
+  too, including its `Sec-WebSocket-Accept` (computed by the upstream
+  from the client's key — we don't validate or recompute it; that's
+  the client's contract with the upstream, mirroring BFF behavior).
+
+  ## Validation
+
+  Before contacting upstream we revalidate the four RFC 6455 §4.2.1
+  upgrade preconditions on the parsed request:
+
+    * `Connection` contains `upgrade` (case-insensitive)
+    * `Upgrade` equals `websocket` (case-insensitive)
+    * `Sec-WebSocket-Key` present
+    * `Sec-WebSocket-Version` present
+
+  H1PoolForwarder's `upgrade_from/2` (parse-time) already gates on the
+  first two; the latter two are validated here so we can reject
+  malformed upgrades with `400 Bad Request` without bothering upstream.
+
+  Tenant WS-protocol allow-listing (`:ws` / `:wss`) is checked at the
+  HttpProxyServer dispatcher layer (the inbound listener accepts the
+  connection only if the tenant allows that protocol); we do not
+  re-check here, matching the streaming path's existing assumption.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Proxy.WebSocketFrameRecorder
+  alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
+  alias ReactiveProxy.Proxy.WebSocketRecorder
+
+  @upstream_connect_timeout_ms 10_000
+  @upstream_handshake_recv_timeout_ms 10_000
+  @max_response_head_bytes 64 * 1024
+
+  @type state :: %{
+          required(:inbound_socket) => :gen_tcp.socket() | :ssl.sslsocket(),
+          required(:inbound_transport) => :tcp | :tls,
+          required(:tenant_id) => binary() | nil,
+          required(:upstream_scheme) => :http | :https,
+          optional(any) => any
+        }
+
+  @type parsed :: %{
+          required(:raw) => binary(),
+          required(:headers) => [{binary(), binary()}],
+          required(:host) => binary(),
+          required(:port) => pos_integer(),
+          optional(any) => any
+        }
+
+  @doc """
+  Drive a WebSocket upgrade end-to-end from a parsed inbound request.
+
+  Returns `:ok` (post-relay; both sockets closed by the relay) or
+  `{:error, reason}` on handshake failure. On error, the inbound socket
+  has already received a `4xx`/`5xx` response; the caller should close
+  inbound and exit its loop.
+  """
+  @spec upgrade_and_relay(state(), parsed()) :: :ok | {:error, term()}
+  def upgrade_and_relay(state, parsed) do
+    # Capture timing up-front so every terminal arm can emit an
+    # http_exchange row for the upgrade attempt (FR-019k contract:
+    # every WS upgrade — success OR failure — leaves an http_exchange
+    # row with status 101 / 4xx / 5xx as appropriate).
+    requested_at = DateTime.utc_now()
+    started_us = System.monotonic_time(:microsecond)
+
+    with :ok <- validate_request(parsed),
+         :ok <- check_ws_inbound_allowed(state),
+         {:ok, upstream, transport} <- open_upstream(state, parsed),
+         :ok <- send_request_to_upstream(upstream, transport, parsed.raw),
+         {:ok, head_bytes, rest, status} <- recv_upstream_response_head(upstream, transport),
+         :ok <- expect_status_101(status, state, upstream, transport),
+         :ok <- send_to_inbound(state, head_bytes),
+         :ok <- maybe_send_carryover(state, rest) do
+      # T104 follow-up: WS-session recording. Build the session row + the
+      # two per-direction frame recorders before handing the sockets to
+      # the relay. On relay completion, finalize stats + close reason.
+      response_headers = parse_response_headers(head_bytes)
+      relay_opts = build_relay_recorders(state, parsed, response_headers)
+
+      # Record the 101 handshake exchange BEFORE the relay starts so the
+      # row lands even if the relay process crashes mid-session.
+      safe_record_upgrade_exchange(state, parsed, 101, response_headers, requested_at, started_us)
+
+      case WebSocketRelay.relay(state.inbound_socket, normalize_upstream(upstream, transport), relay_opts) do
+        {:ok, summary} ->
+          finalize_session_recording(Keyword.get(relay_opts, :session_id), summary)
+          # Relay has closed both sockets. Signal `:ok` so the caller
+          # (H1PoolForwarder.loop) exits cleanly without trying to
+          # close the inbound a second time.
+          :ok
+
+        {:error, reason} = err ->
+          finalize_session_recording(
+            Keyword.get(relay_opts, :session_id),
+            %{bytes_client_to_upstream: 0, bytes_upstream_to_client: 0, close_reason: :error}
+          )
+
+          Logger.warning("[WebSocketUpgrade] relay setup failed: #{inspect(reason)}")
+          err
+      end
+    else
+      {:error, :invalid_ws_request} ->
+        # Malformed handshake — RFC 6455 §4.2.2 says respond with 400.
+        send_error(state, 400)
+        safe_record_upgrade_exchange(state, parsed, 400, %{}, requested_at, started_us)
+        {:error, :invalid_ws_request}
+
+      {:error, :ws_not_allowed} ->
+        # Tenant's `allowed_inbound_protocols` excludes ws/wss. Mirrors
+        # BFF's `forwarder.ex:267` 403 — policy-level refusal at the
+        # proxy boundary, not an upstream 502.
+        send_error(state, 403)
+        safe_record_upgrade_exchange(state, parsed, 403, %{}, requested_at, started_us)
+        {:error, :ws_not_allowed}
+
+      {:error, {:upstream_connect, reason}} ->
+        Logger.warning(
+          "[WebSocketUpgrade] upstream connect failed #{parsed.host}:#{parsed.port} #{inspect(reason)}"
+        )
+
+        send_error(state, 502)
+        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+        {:error, {:upstream_connect, reason}}
+
+      {:error, {:upstream_send, reason}} ->
+        Logger.warning("[WebSocketUpgrade] upstream send failed: #{inspect(reason)}")
+        send_error(state, 502)
+        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+        {:error, {:upstream_send, reason}}
+
+      {:error, {:upstream_recv, reason}} ->
+        Logger.warning("[WebSocketUpgrade] upstream recv failed: #{inspect(reason)}")
+        send_error(state, 502)
+        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+        {:error, {:upstream_recv, reason}}
+
+      {:error, {:upstream_status, status}} ->
+        # Upstream refused the upgrade (any non-101). RFC says relay the
+        # error to the client; but since we already consumed and may have
+        # buffered the upstream response, the simplest safe thing is to
+        # 502 inbound and tear down. This matches BFF behavior when the
+        # WS code path encounters a non-101 (BFF would relay the bytes,
+        # but the inbound is then dead-protocol anyway from the client's
+        # POV).
+        Logger.info("[WebSocketUpgrade] upstream returned #{status}, not 101 — refusing upgrade")
+        send_error(state, 502)
+        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+        {:error, {:upstream_status, status}}
+
+      {:error, reason} = err ->
+        Logger.warning("[WebSocketUpgrade] handshake failed: #{inspect(reason)}")
+        send_error(state, 502)
+        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+        err
+    end
+  end
+
+  # ── validation ────────────────────────────────────────────────────────
+
+  defp validate_request(%{headers: headers}) do
+    upgrade = find_header(headers, "upgrade")
+    connection = find_header(headers, "connection")
+    key = find_header(headers, "sec-websocket-key")
+    version = find_header(headers, "sec-websocket-version")
+
+    cond do
+      is_nil(upgrade) or String.downcase(upgrade) != "websocket" ->
+        {:error, :invalid_ws_request}
+
+      is_nil(connection) or
+          not String.contains?(String.downcase(connection), "upgrade") ->
+        {:error, :invalid_ws_request}
+
+      is_nil(key) or byte_size(key) == 0 ->
+        {:error, :invalid_ws_request}
+
+      is_nil(version) or String.trim(version) == "" ->
+        {:error, :invalid_ws_request}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp check_ws_inbound_allowed(%{tenant_id: nil}), do: :ok
+
+  defp check_ws_inbound_allowed(%{tenant_id: tenant_id, inbound_transport: transport}) do
+    needed = if transport == :tls, do: :wss, else: :ws
+
+    allowed =
+      try do
+        ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id)
+      rescue
+        _ -> nil
+      end
+
+    cond do
+      is_nil(allowed) -> :ok
+      MapSet.member?(allowed, needed) -> :ok
+      true -> {:error, :ws_not_allowed}
+    end
+  end
+
+  defp find_header(headers, name) do
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(to_string(k)) == name, do: v, else: nil
+    end)
+  end
+
+  # ── upstream socket ───────────────────────────────────────────────────
+
+  defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id}, parsed) do
+    connect_tls(parsed.host, parsed.port, tenant_id)
+  end
+
+  defp open_upstream(_state, parsed) do
+    connect_tcp(parsed.host, parsed.port)
+  end
+
+  defp connect_tcp(host, port) do
+    opts = [
+      :binary,
+      {:active, false},
+      {:packet, :raw},
+      {:linger, {true, 0}},
+      {:nodelay, true}
+    ]
+
+    case :gen_tcp.connect(
+           String.to_charlist(host),
+           port,
+           opts,
+           @upstream_connect_timeout_ms
+         ) do
+      {:ok, sock} -> {:ok, sock, :tcp}
+      {:error, reason} -> {:error, {:upstream_connect, reason}}
+    end
+  end
+
+  defp connect_tls(host, port, tenant_id) do
+    base_opts = [
+      :binary,
+      {:active, false},
+      {:packet, :raw},
+      {:linger, {true, 0}},
+      {:alpn_advertised_protocols, ["http/1.1"]},
+      {:server_name_indication, String.to_charlist(host)},
+      {:versions, [:"tlsv1.3", :"tlsv1.2"]},
+      {:session_tickets, :auto},
+      {:reuse_sessions, true},
+      {:nodelay, true}
+    ]
+
+    tenant_opts = tenant_tls_opts(tenant_id, host)
+    opts = base_opts ++ tenant_opts
+
+    case :ssl.connect(
+           String.to_charlist(host),
+           port,
+           opts,
+           @upstream_connect_timeout_ms
+         ) do
+      {:ok, sock} -> {:ok, sock, :tls}
+      {:error, reason} -> {:error, {:upstream_connect, reason}}
+    end
+  end
+
+  defp tenant_tls_opts(nil, _host), do: [{:verify, :verify_none}]
+
+  defp tenant_tls_opts(tenant_id, host) do
+    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+      {:ok, opts} ->
+        opts
+
+      {:error, reason} ->
+        Logger.warning(
+          "[WebSocketUpgrade] tenant TLS opts unavailable #{tenant_id}/#{host}: " <>
+            "#{inspect(reason)} — verify_none"
+        )
+
+        [{:verify, :verify_none}]
+    end
+  end
+
+  # ── send / recv on upstream ───────────────────────────────────────────
+
+  defp send_request_to_upstream(sock, :tcp, bytes) do
+    case :gen_tcp.send(sock, bytes) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:upstream_send, reason}}
+    end
+  end
+
+  defp send_request_to_upstream(sock, :tls, bytes) do
+    case :ssl.send(sock, bytes) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:upstream_send, reason}}
+    end
+  end
+
+  defp recv_upstream_response_head(sock, transport) do
+    do_recv_head(sock, transport, <<>>)
+  end
+
+  defp do_recv_head(sock, transport, acc) do
+    case do_recv(sock, transport, 0, @upstream_handshake_recv_timeout_ms) do
+      {:ok, chunk} ->
+        acc = acc <> chunk
+
+        case :binary.match(acc, "\r\n\r\n") do
+          {pos, 4} ->
+            head = binary_part(acc, 0, pos + 4)
+            rest = binary_part(acc, pos + 4, byte_size(acc) - pos - 4)
+            status = parse_status(head)
+            {:ok, head, rest, status}
+
+          :nomatch ->
+            if byte_size(acc) > @max_response_head_bytes do
+              {:error, {:upstream_recv, :response_head_too_large}}
+            else
+              do_recv_head(sock, transport, acc)
+            end
+        end
+
+      {:error, reason} ->
+        {:error, {:upstream_recv, reason}}
+    end
+  end
+
+  defp do_recv(sock, :tcp, len, timeout), do: :gen_tcp.recv(sock, len, timeout)
+  defp do_recv(sock, :tls, len, timeout), do: :ssl.recv(sock, len, timeout)
+
+  defp parse_status(head_bytes) do
+    case head_bytes do
+      <<"HTTP/", _major::binary-size(1), ".", _minor::binary-size(1), " ", rest::binary>> ->
+        case rest do
+          <<a, b, c, _::binary>> when a in ?0..?9 and b in ?0..?9 and c in ?0..?9 ->
+            (a - ?0) * 100 + (b - ?0) * 10 + (c - ?0)
+
+          _ ->
+            0
+        end
+
+      _ ->
+        0
+    end
+  end
+
+  defp expect_status_101(101, _state, _sock, _transport), do: :ok
+
+  defp expect_status_101(status, _state, sock, transport) do
+    close_upstream(sock, transport)
+    {:error, {:upstream_status, status}}
+  end
+
+  defp normalize_upstream(sock, _transport), do: sock
+
+  defp close_upstream(sock, :tcp), do: (try do :gen_tcp.close(sock) catch _, _ -> :ok end)
+  defp close_upstream(sock, :tls), do: (try do :ssl.close(sock) catch _, _ -> :ok end)
+
+  # ── send on inbound ───────────────────────────────────────────────────
+
+  defp send_to_inbound(%{inbound_socket: s, inbound_transport: :tcp}, bytes) do
+    case :gen_tcp.send(s, bytes) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:inbound_send, reason}}
+    end
+  end
+
+  defp send_to_inbound(%{inbound_socket: s, inbound_transport: :tls}, bytes) do
+    case :ssl.send(s, bytes) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:inbound_send, reason}}
+    end
+  end
+
+  # The upstream may coalesce its 101 head with the first server-pushed
+  # frame on the same recv. Forward any such carryover bytes to the
+  # inbound before active mode takes over in the relay — matches BFF's
+  # `body_carryover` handling.
+  defp maybe_send_carryover(_state, <<>>), do: :ok
+  defp maybe_send_carryover(state, rest), do: send_to_inbound(state, rest)
+
+  defp send_error(state, code) do
+    body =
+      case code do
+        400 -> "Bad Request"
+        502 -> "Bad Gateway"
+        _ -> "Error"
+      end
+
+    reason =
+      case code do
+        400 -> "Bad Request"
+        502 -> "Bad Gateway"
+        _ -> "Error"
+      end
+
+    payload =
+      "HTTP/1.1 #{code} #{reason}\r\n" <>
+        "Content-Length: #{byte_size(body)}\r\n" <>
+        "Content-Type: text/plain; charset=utf-8\r\n" <>
+        "Connection: close\r\n\r\n" <>
+        body
+
+    _ =
+      case state.inbound_transport do
+        :tcp -> safe_send(:gen_tcp, :send, [state.inbound_socket, payload])
+        :tls -> safe_send(:ssl, :send, [state.inbound_socket, payload])
+      end
+
+    :ok
+  end
+
+  defp safe_send(mod, fun, args) do
+    apply(mod, fun, args)
+  rescue
+    _ -> :ok
+  catch
+    _, _ -> :ok
+  end
+
+  # ── WS session recording (parity with ByteFaithfulForward) ────────────
+
+  # Create the WebSocketSession row + per-direction frame recorders so
+  # the relay can attribute messages to a session_id. On any failure,
+  # return [] and let the relay run without recording — forwarding must
+  # not break because recording is unhealthy. Mirrors BFF's
+  # `build_relay_recorders/3` + `safe_record_ws_session/3` pair.
+  defp build_relay_recorders(state, parsed, response_headers_map) do
+    pmd? = response_pmd_negotiated?(response_headers_map)
+    request_headers_map = headers_list_to_map(parsed.headers)
+    {path, query_params} = split_path_and_query(parsed.target)
+    session_id = Uniq.UUID.uuid7()
+
+    attrs = %{
+      session_id: session_id,
+      tenant_id: state.tenant_id,
+      client_ip: Map.get(state, :client_ip),
+      client_port: 0,
+      upstream_url: build_websocket_url(state, parsed, path),
+      query_params: query_params,
+      upstream_host: parsed.host,
+      upstream_port: parsed.port,
+      protocol: ws_protocol(state),
+      headers: request_headers_map,
+      metadata: %{forwarding_mode: "streaming"},
+      inbound_connection_id: inbound_connection_id_from(state)
+    }
+
+    case WebSocketRecorder.record_session_buffered(attrs) do
+      {:ok, _} ->
+        WebSocketRecorder.record_connection(session_id, response_headers_map)
+
+        [
+          session_id: session_id,
+          c2u_recorder:
+            WebSocketFrameRecorder.new(session_id, :client_to_server, pmd: pmd?),
+          u2c_recorder:
+            WebSocketFrameRecorder.new(session_id, :server_to_client, pmd: pmd?)
+        ]
+
+      err ->
+        Logger.error(
+          "[WebSocketUpgrade] WebSocketRecorder.record_session_buffered failed: #{inspect(err)}"
+        )
+
+        []
+    end
+  rescue
+    e ->
+      Logger.error(
+        "[WebSocketUpgrade] build_relay_recorders failed: #{inspect(e)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
+      []
+  end
+
+  defp finalize_session_recording(nil, _summary), do: :ok
+
+  defp finalize_session_recording(session_id, summary) when is_binary(session_id) do
+    bytes_c2u = Map.get(summary, :bytes_client_to_upstream, 0)
+    bytes_u2c = Map.get(summary, :bytes_upstream_to_client, 0)
+    close_reason = Map.get(summary, :close_reason, :half_close)
+
+    WebSocketRecorder.update_stats(session_id, bytes_c2u, bytes_u2c)
+    WebSocketRecorder.record_close(session_id, nil, Atom.to_string(close_reason))
+    :ok
+  rescue
+    e ->
+      Logger.error(
+        "[WebSocketUpgrade] finalize_session_recording failed: #{inspect(e)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
+      :ok
+  end
+
+  defp parse_response_headers(head_bytes) do
+    case :binary.split(head_bytes, "\r\n") do
+      [_status_line, rest] ->
+        rest
+        |> String.split("\r\n", trim: true)
+        |> Enum.reduce(%{}, fn line, acc ->
+          case String.split(line, ":", parts: 2) do
+            [k, v] -> Map.put(acc, String.downcase(String.trim(k)), String.trim(v))
+            _ -> acc
+          end
+        end)
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp response_pmd_negotiated?(headers_map) do
+    case Map.get(headers_map, "sec-websocket-extensions") do
+      nil -> false
+      v when is_binary(v) -> String.contains?(String.downcase(v), "permessage-deflate")
+      _ -> false
+    end
+  end
+
+  defp headers_list_to_map(headers) do
+    Enum.reduce(headers, %{}, fn {k, v}, acc ->
+      key = String.downcase(to_string(k))
+      Map.update(acc, key, v, fn existing -> existing <> ", " <> v end)
+    end)
+  end
+
+  defp split_path_and_query(target) do
+    case String.split(target, "?", parts: 2) do
+      [p] ->
+        {p, %{}}
+
+      [p, q] ->
+        params =
+          q
+          |> String.split("&", trim: true)
+          |> Enum.reduce(%{}, fn pair, acc ->
+            case String.split(pair, "=", parts: 2) do
+              [k, v] -> Map.put(acc, k, v)
+              [k] -> Map.put(acc, k, "")
+            end
+          end)
+
+        {p, params}
+    end
+  end
+
+  defp build_websocket_url(state, parsed, path) do
+    scheme = ws_protocol(state)
+    "#{scheme}://#{parsed.host}:#{parsed.port}#{path}"
+  end
+
+  defp ws_protocol(%{upstream_scheme: :https}), do: "wss"
+  defp ws_protocol(_state), do: "ws"
+
+  defp inbound_connection_id_from(%{auth_info: %{inbound_connection_id: id}}), do: id
+  defp inbound_connection_id_from(%{inbound_connection_id: id}), do: id
+  defp inbound_connection_id_from(_), do: nil
+
+  # ── http_exchange recording for the WS upgrade itself ────────────────
+  #
+  # Contract pinned by `system_test/websocket_session_recording_test`
+  # (despite the name, the test asserts the contract is path-agnostic —
+  # any forwarding mode that completes a WS upgrade emits an
+  # http_exchange row for the 101 + a WebSocketSession row for the
+  # session). Failure terminal arms emit 4xx/5xx rows so operators see
+  # rejected upgrade attempts in the monitor.
+
+  defp safe_record_upgrade_exchange(%{tenant_id: nil}, _parsed, _status, _resp_headers, _req_at, _start_us),
+    do: :ok
+
+  defp safe_record_upgrade_exchange(state, parsed, status, response_headers_list, requested_at, started_us) do
+    response_time_us = System.monotonic_time(:microsecond) - started_us
+    request_headers_map = headers_list_to_map(parsed.headers)
+    {clean_path, query_params} = split_path_and_query(Map.get(parsed, :target, "/"))
+
+    prepared_request = %{
+      record_id: Uniq.UUID.uuid7(),
+      method: "GET",
+      url: build_request_url(state, parsed, clean_path),
+      headers: request_headers_map,
+      query_params: query_params,
+      body: <<>>,
+      client_ip: Map.get(state, :client_ip),
+      user_agent: Map.get(request_headers_map, "user-agent"),
+      requested_at: requested_at,
+      user_id: auth_info_field(state, :proxy_user_id),
+      proxy_user_id: auth_info_field(state, :proxy_user_id),
+      tenant_id: state.tenant_id,
+      auth_method: auth_info_field(state, :method),
+      auth_ip: Map.get(state, :client_ip),
+      client_protocol: "HTTP/1.1",
+      forwarding_mode: :streaming,
+      original_body_size: 0,
+      inbound_connection_id: inbound_connection_id_from(state),
+      request_trailing_headers: []
+    }
+
+    response_struct = %Response{
+      status: status,
+      headers: response_headers_list,
+      body: <<>>,
+      trailers: [],
+      private: %{}
+    }
+
+    HttpExchangeRecorder.record_exchange_async(prepared_request, response_struct, response_time_us)
+    :ok
+  rescue
+    e ->
+      Logger.error(
+        "[WebSocketUpgrade] safe_record_upgrade_exchange failed: #{inspect(e)}\n" <>
+          Exception.format_stacktrace(__STACKTRACE__)
+      )
+
+      :ok
+  end
+
+  defp auth_info_field(%{auth_info: ai}, key) when is_map(ai), do: Map.get(ai, key)
+  defp auth_info_field(_, _), do: nil
+
+  defp build_request_url(state, parsed, path) do
+    scheme = if state.upstream_scheme == :https, do: "https", else: "http"
+    "#{scheme}://#{parsed.host}:#{parsed.port}#{path}"
+  end
+end
