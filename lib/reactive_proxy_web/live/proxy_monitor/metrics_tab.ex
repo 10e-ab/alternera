@@ -339,7 +339,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         # Count live HTTP/1.1 pools (check if process exists)
         http1_live =
           Enum.count(http1_pools, fn pool ->
-            pool.pool_name && Process.whereis(pool.pool_name) != nil
+            case pool.pool_name do
+              name when is_atom(name) and not is_nil(name) -> Process.whereis(name) != nil
+              pid when is_pid(pid) -> Process.alive?(pid)
+              _ -> false
+            end
           end)
 
         # Get live HTTP/2 connection count from detailed stats
