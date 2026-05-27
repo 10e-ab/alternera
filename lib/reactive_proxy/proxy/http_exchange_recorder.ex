@@ -1503,36 +1503,53 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp get_header_value(_headers, _key), do: nil
 
-  # Helper functions to extract test execution info from prepared_request
+  # Helper functions to extract test execution info from prepared_request.
+  #
+  # Two sources:
+  #   * Spies — `spy_test_info` carries the matched test's id + assertion
+  #     result (threaded by the spy-eval path).
+  #   * Mocks — a direct `executed_test_id` is threaded by the mock-serve
+  #     path (streaming H1/H2). Mocks have no `spy_test_info`, so without
+  #     this a matched mock recorded `test_executed: false`.
   defp has_test_execution?(prepared_request) do
-    case Map.get(prepared_request, :spy_test_info) do
-      nil ->
-        false
+    cond do
+      Map.get(prepared_request, :executed_test_id) != nil ->
+        true
 
-      assert_info when is_map(assert_info) ->
-        # A spy matched if we have spy_test_info with a test_id
-        # Don't require test_execution_id as it's created after exchange recording
-        case Map.get(assert_info, :test_id) do
-          nil -> false
-          _ -> true
+      true ->
+        case Map.get(prepared_request, :spy_test_info) do
+          assert_info when is_map(assert_info) ->
+            # A spy matched if we have spy_test_info with a test_id.
+            # Don't require test_execution_id as it's created after exchange
+            # recording.
+            Map.get(assert_info, :test_id) != nil
+
+          _ ->
+            false
         end
-
-      _ ->
-        false
     end
   end
 
   defp get_executed_test_id(prepared_request) do
-    case Map.get(prepared_request, :spy_test_info) do
-      %{test_id: test_id} -> test_id
-      _ -> nil
+    case Map.get(prepared_request, :executed_test_id) do
+      nil ->
+        case Map.get(prepared_request, :spy_test_info) do
+          %{test_id: test_id} -> test_id
+          _ -> nil
+        end
+
+      test_id ->
+        test_id
     end
   end
 
   defp get_test_execution_id(prepared_request) do
     case Map.get(prepared_request, :spy_test_info) do
-      %{test_execution_id: test_execution_id} -> test_execution_id
-      _ -> nil
+      %{test_execution_id: test_execution_id} ->
+        test_execution_id
+
+      _ ->
+        Map.get(prepared_request, :test_execution_id)
     end
   end
 

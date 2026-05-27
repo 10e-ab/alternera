@@ -416,6 +416,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # reserialize path threads via
       # `HttpProxyServer.add_assertion_to_prepared_request/4`.
       |> maybe_put(:spy_test_info, Map.get(ctx, :spy_test_info))
+      # Mock matches carry no `spy_test_info`; the mock-serve path threads
+      # the matched test's id via `ctx.executed_test_id` so the recorder
+      # stamps `test_executed: true` + `executed_test_id` (and writes a
+      # `test_executions` row). Mirrors the spy path's `spy_test_info`.
+      |> maybe_put(:executed_test_id, Map.get(ctx, :executed_test_id))
+      |> maybe_put(:test_execution_id, Map.get(ctx, :test_execution_id))
 
     # `protocol_version` defaults to "HTTP/2" for back-compat with the
     # original H2 callers; H1 callers (FR-017a) MUST pass

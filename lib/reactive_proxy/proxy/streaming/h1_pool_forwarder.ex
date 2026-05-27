@@ -499,7 +499,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           )
           |> Recording.capture_response_data(body_bin)
 
-        emit_mock_recording(acc, state, parsed)
+        emit_mock_recording(acc, state, stash_mock_test_meta(parsed, mock_response))
         if keep_alive?, do: :keep_alive, else: :close
 
       {:error, reason} ->
@@ -663,7 +663,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           |> Recording.capture_response_headers(status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers))
           |> Recording.capture_response_data(body_bin)
 
-        emit_mock_recording(acc, state, parsed)
+        emit_mock_recording(acc, state, stash_mock_test_meta(parsed, mock_response))
 
         decision = if keep_alive? and drain_ok?, do: :keep_alive, else: :close
         {:served, decision, state}
@@ -743,12 +743,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       inbound_connection_id: state.inbound_connection_id,
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id])
+      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      # T103: a mock match carries the matched test's id (stamped on
+      # `parsed` by the serve path). Thread it so the recording records
+      # `test_executed: true` + `executed_test_id` — mocks have no
+      # `spy_test_info`, so without this the exchange recorded
+      # `test_executed: false`.
+      executed_test_id: Map.get(parsed, :executed_test_id),
+      test_execution_id: Map.get(parsed, :mock_test_execution_id)
     }
 
     result = Recording.emit(acc, ctx)
     dispatch_auto_mock(result, state, parsed)
     result
+  end
+
+  # Extract the matched test's id + execution id from a mock response so
+  # the mock-serve recording can stamp `executed_test_id`. Tolerant of a
+  # missing `:metadata` map.
+  defp stash_mock_test_meta(parsed, mock_response) do
+    meta = Map.get(mock_response, :metadata) || %{}
+
+    parsed
+    |> Map.put(:executed_test_id, Map.get(meta, :test_id))
+    |> Map.put(:mock_test_execution_id, Map.get(meta, :test_execution_id))
   end
 
   ## ── T102: RoutingRuleEngine integration (Phase G) ─────────────────────
@@ -776,7 +794,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     try do
       rule_request = build_rule_request(state, parsed)
 
-      case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id) do
+      # Per-proxy-user rule-version override (FR: proxy_user.rule_version):
+      # pin the compiled version this user resolves to, or force interpreted
+      # mode with `0`. Mirrors the legacy `apply_routing_rules/2`
+      # (`http_proxy_server.ex`), which threads `auth_info.rule_version`
+      # into the engine as `:rule_version_override`. Without this the pool
+      # always uses the tenant's active compiled version.
+      rule_opts =
+        case get_in(state.auth_info || %{}, [:rule_version]) do
+          nil -> []
+          override -> [rule_version_override: override]
+        end
+
+      case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id, rule_opts) do
         {:mock, mock_response} ->
           emit_rule_applied_telemetry(state, parsed, :mock)
           {:rule_mock, mock_response}
