@@ -1,8 +1,7 @@
 defmodule ReactiveProxy.Settings.TenantFlags do
   @moduledoc """
   Computes the derived per-tenant streaming flag `body_inspection_required`
-  from a tenant's routing rules, mocks, and tests, plus the
-  `has_active_interception` flag used by the H1 pool fast-path.
+  from a tenant's routing rules, mocks, and tests.
 
   Spec: feature 023, FR-029c (`body_inspection_required`).
 
@@ -24,12 +23,11 @@ defmodule ReactiveProxy.Settings.TenantFlags do
   ## Output
 
       %{
-        body_inspection_required: boolean,
-        has_active_interception: boolean
+        body_inspection_required: boolean
       }
 
-  Both flags default to `false`; they become `true` only when a concrete
-  body-touching artifact is found.
+  Defaults to `false`; becomes `true` only when a concrete body-touching
+  artifact is found.
 
   ## Body inspection sources (FR-029c)
 
@@ -66,8 +64,7 @@ defmodule ReactiveProxy.Settings.TenantFlags do
   )
 
   @type flags :: %{
-          body_inspection_required: boolean(),
-          has_active_interception: boolean()
+          body_inspection_required: boolean()
         }
 
   @doc """
@@ -99,13 +96,7 @@ defmodule ReactiveProxy.Settings.TenantFlags do
     inspection_inputs = active_rules ++ active_mocks ++ active_tests
 
     %{
-      body_inspection_required: Enum.any?(inspection_inputs, &reads_body?/1),
-      # Cut #1 of the H1 streaming pool (FR-017a) doesn't apply rules,
-      # mocks, or spies — those still need the legacy parse-reserialize
-      # path. The H1 dispatch consults this flag to decide whether to
-      # use the pool or fall back. Any active rule (header OR body),
-      # mock, or test counts.
-      has_active_interception: active_rules != [] or active_mocks != [] or active_tests != []
+      body_inspection_required: Enum.any?(inspection_inputs, &reads_body?/1)
     }
   end
 
@@ -132,7 +123,7 @@ defmodule ReactiveProxy.Settings.TenantFlags do
       # Fail-safe: assume body_inspection_required so the streaming path
       # allocates the inspection buffer until the next compute succeeds.
       # False negatives here would leak past inspection requirements.
-      %{body_inspection_required: true, has_active_interception: true}
+      %{body_inspection_required: true}
   end
 
   # Default to enabled when the field is absent (test stub maps without

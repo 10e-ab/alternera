@@ -6,29 +6,17 @@ ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
   @moduledoc """
-  Phase G / T100 — port-validation for `H1PoolForwarder` URL/header-only
+  Phase G / T100–T101 — port-validation for `H1PoolForwarder` URL/header-only
   mock dispatch.
 
-  Mirrors a slice of `streaming_mock_url_match_test.exs`, but flips the
-  Phase-G scaffolding flag `force_streaming_pool_for_interception` on
-  the proxy node so dispatch bypasses the `tenant_has_interception?`
-  fallback to `ByteFaithfulForward`. The mock match MUST now be served
-  by the pool path itself.
+  Mirrors a slice of `streaming_mock_url_match_test.exs`. Post-T106 the H1
+  pool path serves URL/header mock dispatch inline (`TestExecutor.execute`
+  at HEADERS-received, synthesizing the mock and never opening upstream) —
+  there is no `tenant_has_interception?` → `ByteFaithfulForward` fallback,
+  so the mock MUST be served by the pool path itself whenever
+  `streaming_h1_via_pool` is on (the default, pinned in setup_all).
 
-  ### Expected lifecycle
-
-  - **Before T101 lands:** RED — the pool path opens upstream (sentinel
-    accepts) and returns either upstream bytes or 502; no mock body.
-  - **After T101 lands:** GREEN — pool path runs `TestExecutor.execute`
-    at HEADERS-received, synthesizes the mock response, never opens
-    upstream.
-  - **After T106 lands:** the force flag is removed along with
-    `tenant_has_interception?/1`; this file should switch to plain
-    interception-on tenant setup (or be deleted, since the original
-    `streaming_mock_url_match_test.exs` then covers the pool path
-    natively).
-
-  Requires distributed Erlang to flip the flag on the running proxy
+  Requires distributed Erlang to set the pool flag on the running proxy
   node. The proxy must be started with:
 
       iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
@@ -59,8 +47,8 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
 
     unless Node.alive?() and Node.connect(@proxy_node) do
       raise """
-      Test requires distributed Erlang to flip the proxy node's
-      `force_streaming_pool_for_interception` flag. Start the proxy with:
+      Test requires distributed Erlang to set the proxy node's
+      `streaming_h1_via_pool` flag. Start the proxy with:
 
         iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
       """
@@ -85,26 +73,11 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
       true
     ])
 
-    # Phase G scaffolding: force the pool path even when the tenant has
-    # active interception (mocks). Without this, `Forwarder.dispatch_h1`
-    # routes to `ByteFaithfulForward` and the new pool-resident mock
-    # dispatch never runs.
-    original_force =
-      :rpc.call(@proxy_node, Application, :get_env, [
-        :reactive_proxy,
-        :force_streaming_pool_for_interception,
-        :unset
-      ])
-
-    :rpc.call(@proxy_node, Application, :put_env, [
-      :reactive_proxy,
-      :force_streaming_pool_for_interception,
-      true
-    ])
-
+    # T106: the H1 pool path now serves URL/header mock dispatch inline —
+    # there is no interception → BFF fallback to bypass, so the pool path
+    # runs whenever `streaming_h1_via_pool` is on (default + pinned above).
     on_exit(fn ->
       restore_env(@proxy_node, :streaming_h1_via_pool, original_via_pool)
-      restore_env(@proxy_node, :force_streaming_pool_for_interception, original_force)
     end)
 
     {:ok, api_key: api_key}
@@ -267,7 +240,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     # for requests to path `/rule-inject-*`. The upstream (capture socket)
     # verifies the header arrives. Mirrors "adds multiple request headers" in
     # `protocol_features_test.exs` §"Routing rules - Request transformations"
-    # but uses `force_streaming_pool_for_interception: true` (Phase G flag).
+    # but runs on the H1 pool path directly (T106 — no BFF fallback).
 
     path = "/rule-inject-#{System.unique_integer([:positive])}"
     test_id = "h1-pool-rule-#{System.unique_integer([:positive])}"

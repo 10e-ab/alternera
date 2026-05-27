@@ -136,10 +136,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   Should be called when tests are created, updated, or deleted.
 
   Also invalidates `ReactiveProxy.Settings.TenantFlags` for the same
-  tenant — the `has_active_interception` flag is derived from the
+  tenant — the `body_inspection_required` flag is derived from the
   test list (plus rules), so a test mutation that doesn't drop the
-  flag cache leaves the streaming dispatcher pinning all traffic to
-  the legacy parse-reserialize path long after the tests are gone.
+  flag cache leaves the streaming path's body-inspection decision
+  stale long after the tests change.
 
   Tolerates a non-binary `tenant_id` (e.g. `%Ash.NotLoaded{}` returned
   by destroy hooks when the attribute wasn't selected back onto the

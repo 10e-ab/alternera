@@ -84,25 +84,10 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
     ReactiveProxy.SystemTest.Bootstrap.start_distributed()
     Node.connect(@proxy_node)
 
-    # H1 tests need the pool path to be reached. If any earlier test left
-    # active interception (rules/mocks) on the test tenant, the H1
-    # forwarder routes to BFF instead of the pool, and Phase H's
-    # `forward/2` bridge dispatch never runs. Flip the Phase-G scaffolding
-    # flag for the duration of this suite to bypass the interception
-    # fallback. Removed by T106 along with `tenant_has_interception?/1`.
-    original_force =
-      :rpc.call(@proxy_node, Application, :get_env, [
-        :reactive_proxy,
-        :force_streaming_pool_for_interception,
-        :unset
-      ])
-
-    :rpc.call(@proxy_node, Application, :put_env, [
-      :reactive_proxy,
-      :force_streaming_pool_for_interception,
-      true
-    ])
-
+    # T106: the H1 pool path now handles interception (rules/mocks/spies)
+    # inline, so there is no interception → BFF fallback to bypass — H1
+    # bridge dispatch always runs on the pool path (default
+    # streaming_h1_via_pool: true).
     tenant = SystemTestHelper.get_system_test_tenant()
 
     # Defensively restore the three bridge controls to their defaults at the
@@ -125,22 +110,6 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
 
       SystemTestHelper.update_tenant_inbound_protocol(t, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(t, :http2)
-
-      # Restore the Phase-G scaffolding flag.
-      case original_force do
-        :unset ->
-          :rpc.call(@proxy_node, Application, :delete_env, [
-            :reactive_proxy,
-            :force_streaming_pool_for_interception
-          ])
-
-        v ->
-          :rpc.call(@proxy_node, Application, :put_env, [
-            :reactive_proxy,
-            :force_streaming_pool_for_interception,
-            v
-          ])
-      end
     end)
 
     {:ok, tenant: tenant}

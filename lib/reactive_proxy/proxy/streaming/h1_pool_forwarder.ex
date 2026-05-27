@@ -42,12 +42,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Connection, H1ConnectionPool, Recording}
+  alias ReactiveProxy.Proxy.RoutingRuleTransformer
+  alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Connection, H1ConnectionPool, InspectionBuffer, Recording}
 
   # Process-dictionary key used by the response-body tee to accumulate
   # captured bytes for Recording. The tee runs in THIS process (the
   # codec), not a worker process — so process dict is safe.
   @rec_chunks_key :h1_pool_forwarder_rec_chunks
+
+  # Process-dictionary key for the spy assertion result evaluated this
+  # request. Read by `do_emit_recording` to thread `spy_test_info` into the
+  # recording (T098 → `test_executions` row). Same single-process safety as
+  # `@rec_chunks_key`; reset per request in `do_proxy_exchange`.
+  @spy_result_key :h1_pool_forwarder_spy_result
 
   @recv_timeout_default 30_000
   @max_request_head_size 64 * 1024
@@ -257,10 +264,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
                 # `H2HolderCodec.dispatch_after_rules/4` for the
                 # `{:mock, mock_response}` arm (T009). Body-matcher mocks
                 # land in T103 via the InspectionBuffer path.
+                # T103: `maybe_serve_url_header_mock/2` now also returns
+                # `{:spy, spy_info}` for spy matches so the body-inspection
+                # path can thread spy_info through the exchange and evaluate
+                # assertions once the response body is known.
                 case maybe_serve_url_header_mock(state, parsed) do
                   {:served, decision, state} ->
                     incr_pool_stat(:h1_pool_request_count, 1)
                     if decision == :keep_alive, do: loop(state), else: :ok
+
+                  {:spy, spy_info} ->
+                    # `parsed` has no `:spy_info` key from `parse_request_head/1`,
+                    # so map-update syntax would raise KeyError — use Map.put.
+                    forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
 
                   :no_mock ->
                     forward_after_mock_check(state, parsed)
@@ -323,10 +339,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, mock_response} ->
           serve_url_header_mock(state, parsed, mock_response)
 
+        {:spy_and_continue, spy_info} ->
+          # T103: spy match at HEADERS time (URL/header-only assertions).
+          # Thread spy_info through to the exchange so `recv_phase/4` can
+          # inject `reactive-proxy-test-*` headers into the response head
+          # and `evaluate_spy_assertions/4` can score the result post-
+          # response. Mirrors H2HolderCodec's `put_spy_info/3` arm.
+          {:spy, Map.put(spy_info, :rule_request, rule_request)}
+
         _ ->
-          # `:spy_and_continue`, `:not_found`, `{:error, _}` — fall through
-          # to the regular forward path. Spy assertions land in T103
-          # alongside the body-matcher port.
+          # `:not_found`, `{:error, _}` — fall through to the regular
+          # forward path.
           :no_mock
       end
     rescue
@@ -569,10 +592,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         {:transformed, mutated_req, applied} ->
           emit_rule_applied_telemetry(state, parsed, :transformed, length(applied))
-          {:transformed, rule_request_to_h1_parsed(mutated_req, parsed)}
 
-        {:unchanged, _tracked, _applied} ->
-          {:unchanged, parsed}
+          parsed =
+            mutated_req
+            |> rule_request_to_h1_parsed(parsed)
+            |> stash_rule_meta(mutated_req, applied)
+
+          {:transformed, parsed}
+
+        {:unchanged, tracked, applied} ->
+          # Rules may match without mutating the request — e.g. a
+          # response-only transformation. Stash the meta so the recording
+          # gets `rules_applied`/`matching_rules` and the response path can
+          # apply `response_transformations`.
+          {:unchanged, stash_rule_meta(parsed, tracked, applied)}
       end
     rescue
       e ->
@@ -631,6 +664,394 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # (each line is `Name: value\r\n`, block ends with `\r\n`).
   defp rebuild_headers_block(headers) do
     Enum.map_join(headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end) <> "\r\n"
+  end
+
+  # Stash the rule-engine bookkeeping on `parsed` so `do_emit_recording`
+  # threads it into the recording (`rules_applied` / `matching_rules`) and
+  # the response path can apply `response_transformations`. Mirrors
+  # `H2HolderCodec.build_rule_meta/2` + `stash_pending_rule_meta/4`.
+  defp stash_rule_meta(parsed, tracked, applied) do
+    Map.put(parsed, :rule_meta, build_rule_meta(tracked, applied))
+  end
+
+  defp build_rule_meta(tracked, applied_rules) do
+    %{
+      routing_rules_applied: applied_rules != [],
+      matching_rules: applied_rules,
+      applied_rules: applied_rules,
+      compiled_rules_version: Map.get(tracked || %{}, :compiled_rules_version),
+      rule_evaluation_time_us: Map.get(tracked || %{}, :rule_evaluation_time_us),
+      rule_evaluation_mode: Map.get(tracked || %{}, :rule_evaluation_mode),
+      record_execution: Map.get(tracked || %{}, :record_execution, false)
+    }
+  end
+
+  # T102 (response side): apply add/set/remove/modify response-header
+  # transformations from applied rules to the upstream response head.
+  # Mirrors `H2HolderCodec.maybe_apply_response_transformations/3` but
+  # rebuilds the raw HTTP/1.1 head from the (transformed) header list.
+  # No-op (and byte-faithful passthrough of `raw_resp_head`) when no
+  # applied rule carries a response transformation.
+  #
+  # Returns `{resp_headers, raw_resp_head}` (possibly rewritten).
+  defp maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head) do
+    applied = get_in(parsed, [:rule_meta, :applied_rules]) || []
+
+    rules_with_resp =
+      Enum.filter(applied, fn rule ->
+        case Map.get(rule, :response_transformations) do
+          nil -> false
+          [] -> false
+          %{} = m when map_size(m) == 0 -> false
+          _ -> true
+        end
+      end)
+
+    if rules_with_resp == [] do
+      {resp_headers, raw_resp_head}
+    else
+      headers_map = Enum.reduce(resp_headers, %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+      response_map = %{headers: headers_map, status: status, body: <<>>}
+
+      transformed =
+        try do
+          RoutingRuleTransformer.apply_response_transformations(response_map, rules_with_resp)
+        rescue
+          e ->
+            Logger.warning(
+              "[H1PoolForwarder] response transformation error: " <>
+                Exception.format(:error, e, __STACKTRACE__)
+            )
+
+            response_map
+        end
+
+      new_headers =
+        Enum.map(transformed.headers || %{}, fn {k, v} ->
+          {String.downcase(to_string(k)), header_value_to_string(v)}
+        end)
+
+      {new_headers, rebuild_resp_head(status, new_headers)}
+    end
+  end
+
+  defp rebuild_resp_head(status, headers) do
+    "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
+      Enum.map_join(headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end) <> "\r\n"
+  end
+
+  defp header_value_to_string([v]) when is_binary(v), do: v
+  defp header_value_to_string([v]), do: to_string(v)
+  defp header_value_to_string(v) when is_binary(v), do: v
+  defp header_value_to_string(vs) when is_list(vs), do: Enum.map_join(vs, ", ", &to_string/1)
+  defp header_value_to_string(v), do: to_string(v)
+
+  ## ── T103: body-inspection + spy assertions ────────────────────────────
+  #
+  # Mirrors `H2HolderCodec`'s Phase B body-matcher dispatch (T011) and spy
+  # assertion evaluation (T096/T097) for the H1 pool path.
+  #
+  # Three moving parts:
+  #   1. `body_inspection_required?/1` — tenant flag check (same ETS cache
+  #      that `PathSelector` uses).
+  #   2. `inspection_buf_cap/1` — `Settings.get_body_inspect_max_bytes/1`
+  #      with `BodyStorage.inline_threshold/0` fallback when tenant_id nil.
+  #   3. `evaluate_spy_assertions/4` — calls
+  #      `TestExecutor.evaluate_assertions_post_response/5`, threads
+  #      `environment_id` from spy_info. Verbatim from H2HolderCodec.
+
+  # Returns true iff the tenant's compiled rules require body access for
+  # at least one matcher or predicate. Same flag PathSelector writes via
+  # `TenantFlags.put/2`.
+  defp body_inspection_required?(%{tenant_id: nil}), do: false
+
+  defp body_inspection_required?(%{tenant_id: tenant_id}) do
+    try do
+      settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
+      Map.get(settings, :body_inspection_required, false)
+    rescue
+      _ -> false
+    end
+  end
+
+  # Cap for the inspection buffer. Mirrors `H2HolderCodec.spy_buffer_cap/1`.
+  defp inspection_buf_cap(%{tenant_id: nil}), do: BodyStorage.inline_threshold()
+
+  defp inspection_buf_cap(%{tenant_id: tenant_id}) do
+    case ReactiveProxy.Settings.get_body_inspect_max_bytes(tenant_id) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> BodyStorage.inline_threshold()
+    end
+  end
+
+  # Extract the request's Content-Encoding for the InspectionBuffer
+  # decompressor. Mirrors `H2HolderCodec.defer_phase_b/3` which reads
+  # the H2 `content-encoding` pseudo-header value.
+  defp inspection_content_encoding(%{headers: headers}) do
+    case Enum.find_value(headers, fn {k, v} ->
+           if String.downcase(k) == "content-encoding", do: v
+         end) do
+      nil -> :identity
+      v -> v |> String.downcase() |> String.to_atom()
+    end
+  end
+
+  defp inspection_content_encoding(_parsed), do: :identity
+
+  # T103: Inject spy result headers into a raw HTTP/1.1 response head
+  # (status-line + headers block ending with `\r\n\r\n`). Mirrors
+  # `H2HolderCodec.inject_spy_result_headers/4` but operates on the
+  # raw byte buffer returned by `H1Connection.recv_response_head/2`.
+  #
+  # Strategy: locate the double-CRLF terminator and splice the spy
+  # header lines immediately before it. The parser has already validated
+  # the format, so this is always safe on the `:ok` recv_response_head path.
+  #
+  # Returns `{updated_acc, raw_resp_head_with_spy_headers}`.
+  defp maybe_inject_spy_headers(state, parsed, acc, resp_headers, raw_resp_head, status) do
+    case Map.get(parsed, :spy_info) do
+      %{} = spy_info when map_size(spy_info) > 0 ->
+        # response_time_us: approximate using zero for now — we don't
+        # have a per-request started_mono on the H1 pool path (the
+        # recording accumulator carries it, but we don't expose it here).
+        response_time_us = 0
+
+        # Prepend the `:status` pseudo so `build_response_for_spy/3` can read
+        # the status code (recv_response_head returns it separately from the
+        # header list). Without this, `status_code` assertions see 0 and fail
+        # — the H2 path passes the decoded list which already carries :status.
+        {spy_status, assertion_results} =
+          evaluate_spy_assertions(
+            spy_info,
+            status_pseudo(status) ++ resp_headers,
+            response_time_us,
+            <<>>
+          )
+
+        stash_spy_result(spy_info, spy_status, assertion_results)
+        spy_lines = build_spy_header_lines(spy_info, spy_status, assertion_results)
+        raw_with_spy = splice_spy_headers_into_raw(raw_resp_head, spy_lines)
+
+        _ = emit_spy_eval_telemetry(state, parsed)
+        # Return acc unchanged — spy headers are injected into the wire
+        # bytes only; the recording captures the real upstream response
+        # headers without the synthetic proxy-meta additions. Mirrors
+        # H2HolderCodec's `capture_response_headers_in_rec` + `inject_spy_result_headers` split.
+        {acc, raw_with_spy}
+
+      _ ->
+        {acc, raw_resp_head}
+    end
+  end
+
+  # Splice the spy header key-value pairs into the raw HTTP/1.1 head bytes
+  # immediately before the terminating `\r\n\r\n`. Each pair becomes one
+  # `Name: value\r\n` wire line. Returns `raw` unchanged on empty list or
+  # when the double-CRLF terminator is not found.
+  defp splice_spy_headers_into_raw(raw, spy_kv_pairs) do
+    if spy_kv_pairs == [] do
+      raw
+    else
+      case :binary.match(raw, "\r\n\r\n") do
+        {pos, 4} ->
+          before = binary_part(raw, 0, pos + 2)
+          after_part = binary_part(raw, pos + 2, byte_size(raw) - pos - 2)
+          spy_block = Enum.map_join(spy_kv_pairs, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
+          before <> spy_block <> after_part
+
+        :nomatch ->
+          raw
+      end
+    end
+  end
+
+  defp build_spy_header_lines(spy_info, status, assertion_results) do
+    test_id = Map.get(spy_info, :test_id)
+    status_str = if status == :success, do: "success", else: "failure"
+
+    base = [
+      {"reactive-proxy-test-executed", "true"},
+      {"reactive-proxy-test-type", "spy"},
+      {"reactive-proxy-test-id", to_string(test_id)},
+      {"reactive-proxy-test-definition-id", to_string(test_id)},
+      {"reactive-proxy-test-result", status_str}
+    ]
+
+    case extract_spy_failure_reasons(assertion_results) do
+      "" -> base
+      reasons -> base ++ [{"reactive-proxy-test-failure-reason", reasons}]
+    end
+  end
+
+  defp extract_spy_failure_reasons(%{} = assertion_results) do
+    assertion_results
+    |> Map.get(:assertions, [])
+    |> Enum.filter(fn a -> not Map.get(a, :passed, true) end)
+    |> Enum.map(fn a -> Map.get(a, :reason) end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("; ")
+  end
+
+  defp extract_spy_failure_reasons(_), do: ""
+
+  # Evaluate the spy's assertions against the response. Verbatim from
+  # `H2HolderCodec.evaluate_spy_assertions/4` — same TestExecutor call,
+  # same environment_id threading, same error-to-:success fallback.
+  #
+  # `resp_headers_list` is the decoded `[{name, value}]` list from
+  # `H1Connection.recv_response_head/2`. `body_bin` is `<<>>` for spies
+  # that assert only on URL/headers (evaluated at HEADERS time on the
+  # streaming path); spies with response-body assertions buffer via
+  # `recv_spy_buffered_body/6` and pass the real bytes here (or `<<>>`
+  # when the body exceeds the per-tenant cap).
+  defp evaluate_spy_assertions(spy_info, resp_headers_list, response_time_us, body_bin) do
+    request = Map.get(spy_info, :rule_request) || %{}
+    response = build_response_for_spy(resp_headers_list, response_time_us, body_bin)
+    tenant_id = Map.get(spy_info, :tenant_id)
+
+    test = %{
+      id: Map.get(spy_info, :test_id),
+      name: Map.get(spy_info, :test_name),
+      assertions: Map.get(spy_info, :assertions),
+      environment_id: Map.get(spy_info, :environment_id)
+    }
+
+    {status, assertion_results, evaluation_duration, _t, _req, _resp, _tid} =
+      ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+        test,
+        request,
+        response,
+        response_time_us,
+        tenant_id
+      )
+
+    results =
+      case assertion_results do
+        %{} = m -> Map.put(m, :evaluation_duration_us, evaluation_duration)
+        other -> other
+      end
+
+    {status, results}
+  rescue
+    e ->
+      Logger.warning(
+        "[H1PoolForwarder] spy evaluation error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:success, %{assertions: []}}
+  end
+
+  # Build a response map for `TestExecutor.evaluate_assertions_post_response/5`
+  # from H1 response headers (decoded list). Mirrors
+  # `H2HolderCodec.build_response_for_assertions/3`.
+  defp build_response_for_spy(resp_headers_list, response_time_us, body_bin) do
+    # resp_headers_list may include the `:status` pseudo-header from
+    # `Recording.capture_response_headers`; guard for both forms.
+    status =
+      case Enum.find_value(resp_headers_list, fn
+             {":status", v} -> v
+             _ -> nil
+           end) do
+        nil -> 0
+        v ->
+          case Integer.parse(v) do
+            {n, _} -> n
+            _ -> 0
+          end
+      end
+
+    headers =
+      resp_headers_list
+      |> Enum.reject(fn {k, _} -> String.starts_with?(to_string(k), ":") end)
+      |> Enum.reduce(%{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+
+    {text_body, binary_body} =
+      cond do
+        byte_size(body_bin) == 0 -> {"", nil}
+        String.valid?(body_bin) -> {body_bin, nil}
+        true -> {nil, body_bin}
+      end
+
+    %{
+      status: status,
+      status_code: status,
+      headers: headers,
+      body: body_bin,
+      response_text_body: text_body,
+      response_binary_body: binary_body,
+      response_time_us: response_time_us
+    }
+  end
+
+  # Upper bound on bytes accumulated for a spy's body assertion. Mirrors
+  # `H2HolderCodec.spy_buffer_cap/1` exactly. Reads
+  # `Settings.get_body_inspect_max_bytes/1` so the same tenant knob
+  # governs both request-body inspection and spy-buffer sizing.
+  defp spy_buffer_cap(nil), do: BodyStorage.inline_threshold()
+
+  defp spy_buffer_cap(tenant_id) when is_binary(tenant_id) do
+    case ReactiveProxy.Settings.get_body_inspect_max_bytes(tenant_id) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> BodyStorage.inline_threshold()
+    end
+  end
+
+  # Overflow telemetry — mirrors `H2HolderCodec.emit_spy_body_truncated/3`.
+  # Uses `parsed.target` as the stream identifier (H1 has no numeric stream
+  # id; target/path gives the same diagnostic context).
+  defp emit_spy_body_truncated(state, parsed, buffered_size) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :spy, :body_truncated],
+      %{system_time: System.system_time(), buffered_bytes: buffered_size},
+      %{
+        tenant_id: state.tenant_id,
+        inbound_stream_id: parsed.target,
+        cap_bytes: spy_buffer_cap(state.tenant_id)
+      }
+    )
+  end
+
+  defp emit_spy_eval_telemetry(state, _parsed) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :h1_pool_forwarder, :spy, :evaluated],
+      %{system_time: System.system_time()},
+      %{tenant_id: state.tenant_id}
+    )
+  end
+
+  # Stash the spy assertion result for this request so `do_emit_recording`
+  # threads `spy_test_info` into the recording (T098 → `test_executions`).
+  # Mirrors `H2HolderCodec.stash_spy_result/5` (process-dict variant; same
+  # single-process safety as the response-body tee).
+  defp stash_spy_result(spy_info, status, results) do
+    duration = if is_map(results), do: Map.get(results, :evaluation_duration_us, 0), else: 0
+
+    Process.put(@spy_result_key, %{
+      spy_info: spy_info,
+      status: status,
+      assertion_results: results,
+      evaluation_duration_us: duration
+    })
+  end
+
+  # Build the `spy_test_info` map the recorder expects (T098), from the
+  # stashed spy result. Mirrors `H2HolderCodec.build_spy_test_info/1`.
+  defp build_spy_test_info do
+    case Process.get(@spy_result_key) do
+      %{spy_info: spy_info, status: status, assertion_results: results} = stashed ->
+        %{
+          test_id: Map.get(spy_info, :test_id),
+          assertion_status: status,
+          assertion_results: results,
+          evaluation_duration: Map.get(stashed, :evaluation_duration_us, 0),
+          request_snapshot: Map.get(spy_info, :request_snapshot),
+          response_snapshot: %{}
+        }
+
+      _ ->
+        nil
+    end
   end
 
   defp emit_rule_applied_telemetry(state, parsed, outcome, rule_count \\ 1) do
@@ -1879,6 +2300,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp do_proxy_exchange(state, conn, parsed) do
     acc = start_recording(state, parsed)
     Process.put(@rec_chunks_key, [])
+    Process.delete(@spy_result_key)
 
     try do
       # The first `send_request_head` is the canonical "is this socket
@@ -1891,7 +2313,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, conn} ->
           continue_exchange(state, conn, parsed, acc)
 
-        {:error, reason, _conn} when reason in [:closed, :tls_closed, :enotconn, :ehostunreach] ->
+        {:error, reason, _conn}
+        when reason in [:closed, :tls_closed, :enotconn, :ehostunreach, :epipe, :econnreset] ->
+          # T105: :epipe / :econnreset close the BFF parity gap — a stale
+          # pooled socket whose first write surfaces these (rather than
+          # :closed) must retry on a fresh worker, not 502. No inbound
+          # bytes consumed yet, so the retry is safe.
           {:retry, reason}
 
         {:error, {:tls_alert, _} = reason, _conn} ->
@@ -2005,8 +2432,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp continue_exchange(state, conn, parsed, acc) do
-    case stream_request_body(state, conn, parsed, acc) do
+    # T103: When the tenant has body-inspection configured AND the request
+    # carries a body, allocate an InspectionBuffer to tee body bytes for
+    # body-matcher mock dispatch and spy body assertions. The buffer feeds
+    # alongside the upstream send — upstream forwarding semantics are
+    # unchanged. Mirrors `H2HolderCodec.phase_b_eligible?` / `defer_phase_b`.
+    inspection_buf =
+      if body_inspection_required?(state) and parsed.body_mode != :none do
+        cap = inspection_buf_cap(state)
+        encoding = inspection_content_encoding(parsed)
+        InspectionBuffer.allocate(cap, encoding, tenant_id: state.tenant_id)
+      else
+        nil
+      end
+
+    case stream_request_body_with_inspection(state, conn, parsed, acc, inspection_buf) do
       {:ok, state, conn, acc} ->
+        # T103: with a completed inspection buffer, run TestExecutor with
+        # the buffered body. On body-matcher mock match: absorb the
+        # upstream response (already sent) and serve the mock to inbound.
+        # On spy: thread spy_info into recv_phase so assertions run post-
+        # response. On :no_mock with a spy already set from HEADERS:
+        # preserve the existing spy_info.
+        parsed = maybe_run_body_inspection(state, parsed, inspection_buf)
         recv_phase(state, conn, parsed, acc)
 
       {:error, reason, _conn} ->
@@ -2014,6 +2462,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # AND we hadn't started consuming inbound (body_mode :none),
         # safe to retry. For body requests, partial inbound may have
         # been read so retry isn't safe.
+        _ = if inspection_buf, do: InspectionBuffer.release(inspection_buf)
+
         if parsed.body_mode == :none and transient_transport_error?(reason) do
           {:retry, reason}
         else
@@ -2023,21 +2473,186 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # T103: After streaming the request body with tee, complete the
+  # InspectionBuffer and run TestExecutor against the decoded body.
+  # Returns the (possibly updated) `parsed` map with `spy_info` set.
+  #
+  # When `inspection_buf` is nil (no body, no inspection configured, or
+  # no tenant), returns `parsed` unchanged — the URL/header-only spy
+  # info from `maybe_serve_url_header_mock` is already in `parsed.spy_info`.
+  #
+  # When the body matcher fires a `:mock`, we stash the mock response in
+  # `parsed.body_mock` so `recv_phase/4` can serve it after discarding
+  # the real upstream response.
+  defp maybe_run_body_inspection(_state, parsed, nil), do: parsed
+
+  defp maybe_run_body_inspection(state, parsed, inspection_buf) do
+    # Snapshot wire_size BEFORE complete/1, which releases the decompressor
+    # and may discard internal state. Used for the :over_cap telemetry event.
+    wire_size = inspection_buf.wire_size
+
+    body =
+      case InspectionBuffer.complete(inspection_buf) do
+        {:ok, decoded} ->
+          decoded
+
+        {:skip, :over_cap} ->
+          # Cap exceeded during body streaming — emit overflow telemetry
+          # (mirrors `H2HolderCodec.emit_spy_body_truncated/3`) and fall
+          # back to empty body so TestExecutor can still run URL/header
+          # matchers without the body context.
+          emit_spy_body_truncated(state, parsed, wire_size)
+          <<>>
+
+        {:skip, _} ->
+          <<>>
+      end
+
+    rule_request =
+      state
+      |> build_rule_request(parsed)
+      |> Map.put(:body, body)
+
+    try do
+      case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+        {:ok, mock_response} ->
+          # Body-matcher mock fired. Stash on parsed so recv_phase can
+          # absorb the upstream response and serve this instead.
+          Map.put(parsed, :body_mock, mock_response)
+
+        {:spy_and_continue, spy_info} ->
+          # Body-matcher spy: upgrade spy_info (or replace the HEADERS-
+          # time spy) with the version that saw the request body.
+          Map.put(parsed, :spy_info, Map.put(spy_info, :rule_request, rule_request))
+
+        _ ->
+          parsed
+      end
+    rescue
+      e ->
+        Logger.warning(
+          "[H1PoolForwarder] TestExecutor body-inspection error: " <>
+            Exception.format(:error, e, __STACKTRACE__)
+        )
+
+        parsed
+    end
+  end
+
+
   defp recv_phase(state, conn, parsed, acc) do
+    # T103: body-matcher mock fired during body inspection — absorb the
+    # upstream response (it already received the full request) and serve
+    # the mock to the inbound client instead.
+    if Map.has_key?(parsed, :body_mock) do
+      absorb_upstream_serve_body_mock(state, conn, parsed, acc)
+    else
+      do_recv_phase(state, conn, parsed, acc)
+    end
+  end
+
+  # T103: Upstream already received the full request. Absorb (drain and
+  # discard) the upstream response, then serve the body-matcher mock to
+  # inbound. Mirrors the URL/header mock path (`serve_url_header_mock/3`)
+  # but runs AFTER body forwarding rather than before pool acquisition.
+  defp absorb_upstream_serve_body_mock(state, conn, parsed, acc) do
+    mock_response = Map.fetch!(parsed, :body_mock)
+
+    # Drain the upstream response so the pool worker is left in a clean
+    # state. Ignore the response contents — the mock wins.
+    _ = absorb_upstream_response(conn, response_recv_timeout(state))
+
+    response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+    %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
+      response
+
+    body_bin = body || <<>>
+    status_int = status || 200
+    keep_alive? = parsed.keep_alive?
+    response_bytes = build_mock_response_bytes(status_int, resp_headers, body_bin, keep_alive?)
+
+    # The request body was already captured into `acc` by the body pump.
+    acc =
+      acc
+      |> Recording.capture_response_headers(status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers))
+      |> Recording.capture_response_data(body_bin)
+
+    case send_inbound(state, response_bytes) do
+      :ok ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h1_pool_forwarder, :mock, :served],
+          %{system_time: System.system_time()},
+          %{tenant_id: state.tenant_id, status: status_int, source: :body_matcher}
+        )
+
+        emit_mock_recording(acc, state, parsed)
+        # Return shape: always :close since we can't guarantee the upstream
+        # worker's buffer is clean after absorbing an arbitrary response.
+        # `keep_alive?` applies only to the inbound-socket decision which is
+        # handled by the outer `run_transaction` → `forward_after_mock_check`
+        # chain via the `:close` decision here.
+        _ = keep_alive?
+        {:close, {:close, state, status_int}}
+
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] body-mock send_inbound failed: #{inspect(reason)}")
+        {:close, {:close, state, status_int}}
+    end
+  end
+
+  # Drain and discard the upstream response headers + body without
+  # forwarding anything to inbound. Returns `:absorbed` when done or an
+  # error atom so the caller can drop the worker.
+  #
+  # We use a no-op 1-arity function as the `inbound` argument to
+  # `H1Connection.recv_body_to/3` — that path accepts a function that
+  # consumes each chunk and returns `:ok` (used by the H2-to-H1 bridge
+  # translator). Passing it here lets us drain the upstream body without
+  # holding a real inbound socket.
+  defp absorb_upstream_response(conn, timeout_ms) do
+    sink = fn _bytes -> :ok end
+
+    case H1Connection.recv_response_head(conn, timeout_ms) do
+      {:ok, _status, _resp_headers, _raw, conn} ->
+        case H1Connection.recv_body_to(conn, sink, timeout_ms: timeout_ms) do
+          {:ok, _, _conn} -> :absorbed
+          {:error, _, _} -> :absorbed
+        end
+
+        :absorbed
+
+      {:error, _, _} ->
+        :absorbed
+    end
+  end
+
+  defp do_recv_phase(state, conn, parsed, acc) do
     case H1Connection.recv_response_head(conn, response_recv_timeout(state)) do
       {:ok, status, resp_headers, raw_resp_head, conn} ->
+        # T102 (response side): apply rule response-header transformations
+        # before capture so the recording AND every response path (spy
+        # buffered + streaming) see the transformed headers.
+        {resp_headers, raw_resp_head} =
+          maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head)
+
         acc = Recording.capture_response_headers(acc, status_pseudo(status) ++ resp_headers)
 
-        case send_inbound(state, raw_resp_head) do
-          :ok ->
-            recv_body_phase(state, conn, parsed, acc, status, resp_headers)
+        cond do
+          # T103: spy with a response-body assertion. Hold the response
+          # head, buffer the decoded body (to the per-tenant cap), then
+          # evaluate against the real bytes — mirrors H2HolderCodec's
+          # `begin_spy_buffering`/`flush_spy_buffer` path.
+          spy_needs_response_body?(parsed, conn, status, parsed.method) ->
+            recv_spy_buffered_body(state, conn, parsed, acc, status, resp_headers)
 
-          {:error, reason} ->
-            # Inbound write failed after we got the upstream response —
-            # record what we have (real upstream status + headers) so
-            # the operator can see the exchange in the monitor.
-            emit_failure_recording_with_status(state, parsed, acc)
-            {:error, reason}
+          true ->
+            # T103: a spy matched but asserts only on URL/headers (or no
+            # spy at all). Inject the `reactive-proxy-test-*` result headers
+            # into `raw_resp_head` BEFORE sending it so the client sees them
+            # as part of the response head — matches the H2HolderCodec
+            # `inject_spy_result_headers/4` flow — then stream the body.
+            do_recv_phase_streaming(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
         end
 
       {:error, :timeout, _conn} ->
@@ -2067,6 +2682,221 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
     end
   end
+
+  # Non-buffered response path: send the (possibly spy-annotated) head as
+  # raw bytes, then stream the body straight through to inbound. Used for
+  # everything except spies whose assertions touch the response body.
+  defp do_recv_phase_streaming(state, conn, parsed, acc, status, resp_headers, raw_resp_head) do
+    {acc, raw_resp_head} =
+      maybe_inject_spy_headers(state, parsed, acc, resp_headers, raw_resp_head, status)
+
+    case send_inbound(state, raw_resp_head) do
+      :ok ->
+        recv_body_phase(state, conn, parsed, acc, status, resp_headers)
+
+      {:error, reason} ->
+        # Inbound write failed after we got the upstream response —
+        # record what we have (real upstream status + headers) so
+        # the operator can see the exchange in the monitor.
+        emit_failure_recording_with_status(state, parsed, acc)
+        {:error, reason}
+    end
+  end
+
+  # T103: True when a spy matched this request, asserts on the response
+  # body, and the response actually carries a body. Mirrors
+  # `H2HolderCodec.spy_needs_body_buffering?/2` gated on response framing.
+  defp spy_needs_response_body?(parsed, conn, status, method) do
+    case Map.get(parsed, :spy_info) do
+      %{assertions: assertions} = spy_info when map_size(spy_info) > 0 ->
+        assertions_touch_body?(assertions) and response_carries_body?(conn, status, method)
+
+      _ ->
+        false
+    end
+  end
+
+  # A HEAD response, a 204/304, or a `:none` body mode carries no body —
+  # there is nothing to buffer, so the spy evaluates against `<<>>` on the
+  # streaming path (same as the H2 end_stream fast path).
+  defp response_carries_body?(_conn, _status, "HEAD"), do: false
+  defp response_carries_body?(_conn, status, _method) when status in [204, 304], do: false
+  defp response_carries_body?(%{response_body_mode: :none}, _status, _method), do: false
+  defp response_carries_body?(_conn, _status, _method), do: true
+
+  # Mirror of `H2HolderCodec.assertions_touch_body?/1` + `body_assertion?/1`.
+  defp assertions_touch_body?(%{} = node) do
+    inner = Map.get(node, "assertions") || Map.get(node, :assertions) || []
+    groups = Map.get(node, "groups") || Map.get(node, :groups) || []
+    Enum.any?(inner, &body_assertion?/1) or Enum.any?(groups, &assertions_touch_body?/1)
+  end
+
+  defp assertions_touch_body?(list) when is_list(list) do
+    Enum.any?(list, &body_assertion?/1)
+  end
+
+  defp assertions_touch_body?(_), do: false
+
+  defp body_assertion?(%{} = a) do
+    case Map.get(a, "type") || Map.get(a, :type) do
+      "response_body" -> true
+      "response_binary_body" -> true
+      :response_body -> true
+      :response_binary_body -> true
+      _ -> false
+    end
+  end
+
+  defp body_assertion?(_), do: false
+
+  # T103: spy body-assertion path. Hold the response head, buffer the
+  # decoded upstream body up to the per-tenant cap, evaluate the spy
+  # assertions against the real bytes, then emit the response to inbound
+  # re-framed as chunked (uniform output for content-length AND chunked
+  # upstreams; lets the over-cap case stream the tail without dropping
+  # bytes — the H1 analogue of `H2HolderCodec.flush_spy_buffer/7`).
+  #
+  # The recording tee captures the full decoded body independent of the
+  # eval cap, so `response_body`/`response_body_size` stay accurate.
+  defp recv_spy_buffered_body(state, conn, parsed, acc, status, resp_headers) do
+    spy_info = Map.fetch!(parsed, :spy_info)
+    cap = spy_buffer_cap(state.tenant_id)
+    key = {:h1_spy_eval_buf, make_ref()}
+    Process.put(key, %{buf: [], size: 0, head_sent?: false})
+
+    collector = fn bytes ->
+      spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, key, bytes)
+    end
+
+    recv =
+      H1Connection.recv_body_to(conn, collector,
+        tee: response_body_tee(),
+        unwrap_chunked: true,
+        timeout_ms: response_recv_timeout(state)
+      )
+
+    bufstate = Process.get(key)
+    Process.delete(key)
+
+    case recv do
+      {:ok, _total, conn} ->
+        acc =
+          acc
+          |> drain_captured_body([])
+          |> append_response_trailers(conn.response_trailers)
+
+        finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, spy_info, bufstate)
+
+      {:error, reason, _conn} ->
+        _ = drain_captured_body(acc, [])
+        emit_failure_recording_with_status(state, parsed, acc)
+        {:error, reason}
+    end
+  end
+
+  # Per-chunk collector for the spy body-buffering path. Accumulates into
+  # the eval buffer until the cap is crossed; on overflow it switches to
+  # pass-through (the H1 analogue of H2's overflow leg): evaluate with
+  # `<<>>`, emit the truncation telemetry, send the chunked head plus the
+  # buffered-and-current bytes, and stream every subsequent chunk straight
+  # through so no upstream bytes are dropped.
+  defp spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, key, bytes) do
+    s = Process.get(key)
+
+    cond do
+      s.head_sent? ->
+        # Already overflowed and emitted the head — stream the tail.
+        Process.put(key, %{s | size: s.size + byte_size(bytes)})
+        send_chunk_if_any(state, bytes)
+
+      s.size + byte_size(bytes) > cap ->
+        new_size = s.size + byte_size(bytes)
+        emit_spy_body_truncated(state, parsed, new_size)
+        {spy_status, results} = evaluate_spy_assertions(spy_info, status_pseudo(status) ++ resp_headers, 0, <<>>)
+        stash_spy_result(spy_info, spy_status, results)
+        spy_lines = build_spy_header_lines(spy_info, spy_status, results)
+        head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
+        buffered = s.buf |> Enum.reverse() |> IO.iodata_to_binary()
+        Process.put(key, %{s | head_sent?: true, size: new_size, buf: []})
+
+        with :ok <- send_inbound(state, head),
+             :ok <- send_chunk_if_any(state, buffered),
+             :ok <- send_chunk_if_any(state, bytes) do
+          :ok
+        end
+
+      true ->
+        Process.put(key, %{s | buf: [bytes | s.buf], size: s.size + byte_size(bytes)})
+        :ok
+    end
+  end
+
+  # Emit the response once the upstream body is fully read.
+  #
+  #   * overflow leg — head + leading chunks already on the wire; just
+  #     terminate the chunked stream.
+  #   * buffered leg — full body in hand: evaluate against the real bytes,
+  #     then send head + single chunk + terminator in one write.
+  defp finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, spy_info, bufstate) do
+    if bufstate.head_sent? do
+      case send_inbound(state, "0\r\n\r\n") do
+        :ok ->
+          finalize_exchange(state, conn, parsed, resp_headers, acc, status)
+
+        {:error, reason} ->
+          emit_failure_recording_with_status(state, parsed, acc)
+          {:error, reason}
+      end
+    else
+      body = bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
+      {spy_status, results} = evaluate_spy_assertions(spy_info, status_pseudo(status) ++ resp_headers, 0, body)
+      stash_spy_result(spy_info, spy_status, results)
+      spy_lines = build_spy_header_lines(spy_info, spy_status, results)
+      head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
+
+      payload =
+        [head] ++
+          if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
+          ["0\r\n\r\n"]
+
+      case send_inbound(state, payload) do
+        :ok ->
+          _ = emit_spy_eval_telemetry(state, parsed)
+          finalize_exchange(state, conn, parsed, resp_headers, acc, status)
+
+        {:error, reason} ->
+          emit_failure_recording_with_status(state, parsed, acc)
+          {:error, reason}
+      end
+    end
+  end
+
+  # Rebuild an HTTP/1.1 response head with chunked framing + spy headers.
+  # Strips the upstream framing/connection headers (we own them now) and
+  # any pseudo-headers, preserves the rest in order (FR-020).
+  defp build_buffered_response_head(status, resp_headers, spy_lines, keep_alive?) do
+    filtered =
+      Enum.reject(resp_headers, fn {k, _} ->
+        dk = String.downcase(to_string(k))
+        dk in ["content-length", "transfer-encoding", "connection"] or String.starts_with?(dk, ":")
+      end)
+
+    conn_header = if keep_alive?, do: "keep-alive", else: "close"
+    block = Enum.map_join(filtered ++ spy_lines, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
+
+    "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
+      "Transfer-Encoding: chunked\r\n" <>
+      "Connection: #{conn_header}\r\n" <>
+      block <> "\r\n"
+  end
+
+  # A single HTTP/1.1 chunk: `<hex-size>\r\n<bytes>\r\n`. Returned as iodata.
+  defp chunk_frame(bytes) do
+    [Integer.to_string(byte_size(bytes), 16), "\r\n", bytes, "\r\n"]
+  end
+
+  defp send_chunk_if_any(_state, <<>>), do: :ok
+  defp send_chunk_if_any(state, bytes), do: send_inbound(state, chunk_frame(bytes))
 
   # Use the tenant's `read_timeout_ms` for the upstream response-head
   # recv. Without this the streaming forwarder ignored
@@ -2133,6 +2963,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp transient_transport_error?(:closed), do: true
   defp transient_transport_error?(:tls_closed), do: true
   defp transient_transport_error?(:enotconn), do: true
+  # T105: a peer-reset keep-alive socket can surface as :epipe / :econnreset
+  # instead of :closed; BFF retried these and the pool path must too. Site C
+  # (post-head recv) additionally gates on `idempotent?/1`, so this stays
+  # strictly safer than BFF's body-less-but-any-method retry.
+  defp transient_transport_error?(:epipe), do: true
+  defp transient_transport_error?(:econnreset), do: true
   defp transient_transport_error?(_), do: false
 
   defp finalize_exchange(state, conn, parsed, resp_headers, acc, status) do
@@ -2489,6 +3325,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id])
     }
 
+    # Thread rule-engine bookkeeping (rules_applied / matching_rules) and,
+    # when a spy ran this request, the assertion result so the recorder
+    # writes a `test_executions` row (T098). Mirrors the H2 holder emit.
+    ctx =
+      case Map.get(parsed, :rule_meta) do
+        nil -> ctx
+        rule_meta -> Map.put(ctx, :rule_meta, rule_meta)
+      end
+
+    ctx =
+      case build_spy_test_info() do
+        nil -> ctx
+        info -> Map.put(ctx, :spy_test_info, info)
+      end
+
     result = Recording.emit(acc, ctx)
     dispatch_auto_mock(result, state, parsed)
     result
@@ -2532,6 +3383,167 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp stream_request_body(state, conn, %{body_mode: :chunked}, acc) do
     pump_request_body_chunked(state, conn, acc)
+  end
+
+  # T103: body streaming with optional InspectionBuffer tee. When
+  # `inspection_buf` is nil, delegates to the original `stream_request_body/4`
+  # unchanged. When non-nil, each forwarded chunk is also fed into the buffer
+  # so `maybe_run_body_inspection/3` can call TestExecutor with the decoded
+  # body after the stream completes.
+  #
+  # Upstream forwarding semantics are IDENTICAL to the non-inspection path —
+  # every byte is sent to upstream in the same order and with the same EOF
+  # signals. The buffer is purely additive (tee, not branch).
+  defp stream_request_body_with_inspection(state, conn, parsed, acc, nil) do
+    stream_request_body(state, conn, parsed, acc)
+  end
+
+  defp stream_request_body_with_inspection(
+         state,
+         conn,
+         %{body_mode: :none} = parsed,
+         acc,
+         _buf
+       ) do
+    # No body — nothing to inspect. The buffer was allocated with a body_mode
+    # check guard in continue_exchange so this branch shouldn't be reached,
+    # but be safe.
+    stream_request_body(state, conn, parsed, acc)
+  end
+
+  defp stream_request_body_with_inspection(
+         state,
+         conn,
+         %{body_mode: :content_length, content_length: n} = _parsed,
+         acc,
+         buf
+       ) do
+    pump_request_body_cl_with_buf(state, conn, n, acc, buf)
+  end
+
+  defp stream_request_body_with_inspection(state, conn, %{body_mode: :chunked}, acc, buf) do
+    pump_request_body_chunked_with_buf(state, conn, acc, buf)
+  end
+
+  # Content-length variant with InspectionBuffer tee. Mirrors
+  # `pump_request_body_cl/4` exactly — feeds `chunk` into `buf` after each
+  # upstream `send_body_chunk` so the body bytes are available for
+  # TestExecutor dispatch after the body stream completes.
+  defp pump_request_body_cl_with_buf(state, conn, 0, acc, buf) do
+    case H1Connection.send_body_eof(conn, nil) do
+      {:ok, conn} -> {:ok, state, conn, acc}
+      err ->
+        _ = InspectionBuffer.release(buf)
+        err
+    end
+  end
+
+  defp pump_request_body_cl_with_buf(state, conn, remaining, acc, buf)
+       when byte_size(state.recv_buffer) > 0 do
+    take = min(remaining, byte_size(state.recv_buffer))
+    chunk = binary_part(state.recv_buffer, 0, take)
+    rest = binary_part(state.recv_buffer, take, byte_size(state.recv_buffer) - take)
+
+    case H1Connection.send_body_chunk(conn, chunk) do
+      {:ok, conn} ->
+        # Tee into inspection buffer. `{:over_cap, buf}` and other
+        # non-:ok returns are accepted (buffer auto-transitions to
+        # terminal state); we don't abort the forward on overflow.
+        {_tag, buf} = InspectionBuffer.feed(buf, chunk)
+
+        pump_request_body_cl_with_buf(
+          %{state | recv_buffer: rest},
+          conn,
+          remaining - take,
+          Recording.capture_request_data(acc, chunk),
+          buf
+        )
+
+      err ->
+        _ = InspectionBuffer.release(buf)
+        err
+    end
+  end
+
+  defp pump_request_body_cl_with_buf(state, conn, remaining, acc, buf) do
+    case do_recv_inbound(state, min(remaining, 64 * 1024), @recv_timeout_default) do
+      {:ok, bytes} ->
+        case H1Connection.send_body_chunk(conn, bytes) do
+          {:ok, conn} ->
+            {_tag, buf} = InspectionBuffer.feed(buf, bytes)
+
+            pump_request_body_cl_with_buf(
+              state,
+              conn,
+              remaining - byte_size(bytes),
+              Recording.capture_request_data(acc, bytes),
+              buf
+            )
+
+          err ->
+            _ = InspectionBuffer.release(buf)
+            err
+        end
+
+      {:error, reason} ->
+        _ = InspectionBuffer.release(buf)
+        {:error, reason, conn}
+    end
+  end
+
+  # Chunked variant with InspectionBuffer tee. Mirrors
+  # `pump_request_body_chunked/3` / `do_pump_chunked/5`, feeding each
+  # decoded chunk into `buf` alongside the upstream send.
+  defp pump_request_body_chunked_with_buf(state, conn, acc, buf) do
+    decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new()
+    do_pump_chunked_with_buf(state, conn, decoder, state.recv_buffer, acc, buf)
+  end
+
+  defp do_pump_chunked_with_buf(state, conn, decoder, buffer, acc, buf) do
+    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
+      {:done, consumed, leftover, _request_trailers} ->
+        with {:ok, conn} <- H1Connection.send_body_chunk(conn, consumed),
+             {:ok, conn} <- H1Connection.send_body_eof(conn, nil) do
+          {_tag, _buf} = InspectionBuffer.feed(buf, consumed)
+
+          {:ok, %{state | recv_buffer: leftover}, conn,
+           Recording.capture_request_data(acc, consumed)}
+        else
+          err ->
+            _ = InspectionBuffer.release(buf)
+            err
+        end
+
+      {:more, consumed, new_decoder} ->
+        case H1Connection.send_body_chunk(conn, consumed) do
+          {:ok, conn} ->
+            {_tag, buf} = InspectionBuffer.feed(buf, consumed)
+
+            case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, @recv_timeout_default) do
+              {:ok, more_bytes} ->
+                do_pump_chunked_with_buf(
+                  state,
+                  conn,
+                  new_decoder,
+                  more_bytes,
+                  Recording.capture_request_data(acc, consumed),
+                  buf
+                )
+
+              {:error, reason} ->
+                _ = InspectionBuffer.release(buf)
+                {:error, reason, conn}
+            end
+
+          err ->
+            _ = InspectionBuffer.release(buf)
+            err
+        end
+
+      {:error, reason} ->
+        _ = InspectionBuffer.release(buf)
+        {:error, reason, conn}
+    end
   end
 
   defp pump_request_body_cl(state, conn, 0, acc) do

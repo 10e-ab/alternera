@@ -44,9 +44,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
 
   describe "HttpProxyServer wiring" do
     @tag :integration
-    test "byte-faithful decision dispatches to ByteFaithfulForward.handle_connection/5" do
-      # Verified end-to-end via system tests (T011-T019). Unit-level wiring
-      # is asserted via the telemetry event emitted by PathSelector.
+    test "byte-faithful decision is emitted by PathSelector for plain HTTP/1.1" do
+      # Post-T107 every H1 decision is served by the H1 streaming pool path
+      # (`H1PoolForwarder`); this asserts only the PathSelector decision label
+      # via the telemetry event. End-to-end wiring is covered by system tests.
       PathSelector.select(:http1, nil, [])
       assert_receive {:telemetry, @telemetry_event, _, %{decision: :byte_faithful}}
     end
