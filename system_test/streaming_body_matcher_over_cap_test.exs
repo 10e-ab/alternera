@@ -169,8 +169,8 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode == :streaming,
-           "Expected :streaming forwarding_mode (mock was skipped over cap), got " <>
+    assert exchange.forwarding_mode == :h1_pool,
+           "Expected :h1_pool forwarding_mode (mock was skipped over cap), got " <>
              inspect(exchange.forwarding_mode)
   end
 

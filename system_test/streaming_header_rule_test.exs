@@ -161,7 +161,7 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
     exchange = wait_for_recording(test_id, 5_000)
     assert exchange != nil, "Exchange not recorded for #{test_id}"
 
-    assert exchange.forwarding_mode == :streaming,
+    assert exchange.forwarding_mode == :h1_pool,
            """
            Header-mutation rule must NOT cause a fallback. Acceptance
            Scenario 5: "No fallback to a different forwarding path

@@ -118,8 +118,8 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulHttpsRuleFallbackTest do
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode == :streaming,
-           "Expected forwarding_mode :streaming after header-mutating rule over HTTPS (the " <>
+    assert exchange.forwarding_mode == :h1_pool,
+           "Expected forwarding_mode :h1_pool after header-mutating rule over HTTPS (the " <>
              "legacy :parse_reserialize SSL fallback was retired in T074/T084), got " <>
              "#{inspect(exchange.forwarding_mode)}"
   end
