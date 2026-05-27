@@ -37,8 +37,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
       assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :parse_reserialize
     end
 
-    test "HTTP/2 prior knowledge selects :parse_reserialize" do
-      assert PathSelector.select(:http2_prior_knowledge, nil, []) == :parse_reserialize
+    test "HTTP/2 prior knowledge selects byte-faithful (streaming holder)" do
+      # Post-T076 all H2 inbound routes through the streaming H2 holder
+      # (`decide/1` rule 3: only :h2c_upgrade defers to legacy). So
+      # prior-knowledge H2 is a streaming decision, not :parse_reserialize.
+      assert {:byte_faithful, :h2_cleartext} =
+               PathSelector.select(:http2_prior_knowledge, nil, [])
     end
   end
 

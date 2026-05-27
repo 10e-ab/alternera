@@ -45,23 +45,11 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
     end
   end
 
-  describe "byte-faithful dispatch (PathSelector returns {:byte_faithful, :h2_alpn})" do
-    @tag :pending
-    test "spawns Streaming.H2Codec and transfers socket ownership" do
-      # The full assertion is a system-test concern (T016). Here we want to
-      # observe the dispatch via telemetry: when path_selector says
-      # {:byte_faithful, :h2_alpn}, the byte-faithful connection :start event
-      # MUST fire.
-      flunk("contract scenario — exercised by system_test/byte_faithful_h2_alpn_test.exs (T016)")
-    end
-  end
-
-  describe "parse-reserialize dispatch (PathSelector returns :parse_reserialize)" do
-    @tag :pending
-    test "runs the existing GenServer-based handler unchanged" do
-      flunk("contract scenario — verified by existing http2_handler_test.exs and T063")
-    end
-  end
+  # Two `@tag :pending` flunk-placeholders previously stood here for the
+  # byte-faithful and parse-reserialize dispatch scenarios. Both are now
+  # covered end-to-end (byte-faithful H2 by the streaming holder + its
+  # system tests; parse-reserialize by http2_handler_test), so the TODO
+  # markers were removed rather than left as perpetual failures.
 
   describe "telemetry observability" do
     test "dispatch decision is observable via [:reactive_proxy, :path_selector, :decision]" do
