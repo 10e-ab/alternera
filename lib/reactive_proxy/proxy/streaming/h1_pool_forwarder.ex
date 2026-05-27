@@ -876,22 +876,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `rule_request_to_h2_headers/2`). Only rebuilds when something actually
   # changed, keeping the line byte-faithful for header-only mutations.
   defp rule_request_to_h1_parsed(mutated_req, parsed) do
-    original_keys =
-      parsed.headers
-      |> Enum.map(fn {k, _} -> String.downcase(k) end)
-
     mutated_headers_map = mutated_req.headers || %{}
 
-    # Walk original order: keep surviving headers, skip removed ones.
+    # `parse_headers/1` lowercases names, and the rule-engine map is keyed
+    # lowercase too — so emitting either would downcase `User-Agent` →
+    # `user-agent` at upstream. Recover the original-case name per header
+    # from the raw `headers_block` (case_map), keyed by lowercase.
+    case_map = original_header_case_map(parsed.headers_block)
+
+    # Walk original headers in wire order; keep surviving headers (with their
+    # original-case name), pick up mutated values by lowercased key, skip
+    # removed.
     {ordered_known, seen} =
-      Enum.reduce(original_keys, {[], MapSet.new()}, fn key, {acc, seen} ->
+      Enum.reduce(parsed.headers, {[], MapSet.new()}, fn {orig_name, _orig_val},
+                                                         {acc, seen} ->
+        key = String.downcase(orig_name)
+
         if MapSet.member?(seen, key) do
           # Duplicate key in original list: already emitted; skip.
           {acc, seen}
         else
           case Map.fetch(mutated_headers_map, key) do
-            {:ok, v} -> {[{key, to_string(v)} | acc], MapSet.put(seen, key)}
-            :error -> {acc, MapSet.put(seen, key)}
+            {:ok, v} ->
+              name = Map.get(case_map, key, orig_name)
+              {[{name, to_string(v)} | acc], MapSet.put(seen, key)}
+
+            :error ->
+              {acc, MapSet.put(seen, key)}
           end
         end
       end)
@@ -918,6 +929,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     else
       base
     end
+  end
+
+  # Map of `lowercased_name => original_case_name` parsed from the raw
+  # header block, so the rule-rebuild path can restore each surviving
+  # header's wire case (first occurrence wins).
+  defp original_header_case_map(headers_block) do
+    headers_block
+    |> String.split("\r\n", trim: true)
+    |> Enum.reduce(%{}, fn line, acc ->
+      case String.split(line, ":", parts: 2) do
+        [k, _] ->
+          name = String.trim(k)
+          Map.put_new(acc, String.downcase(name), name)
+
+        _ ->
+          acc
+      end
+    end)
   end
 
   # Origin-form request target from a (mutated) rule request: path +
@@ -1415,10 +1444,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp build_mock_response_bytes(status, headers, body, keep_alive?) do
     headers_list = mock_resp_headers_list(headers)
 
-    # Authoritative framing: synthesize Content-Length + Connection ourselves
-    # so the inbound client sees a well-formed response regardless of what
-    # the mock author put in `headers`. Strip any conflicting framing
-    # headers from the mock.
+    # Authoritative framing: synthesize Content-Length / Transfer-Encoding +
+    # Connection ourselves so the inbound client sees a well-formed response
+    # regardless of what the mock author put in `headers`. Strip any
+    # conflicting framing headers from the mock.
     filtered =
       Enum.reject(headers_list, fn {k, _} ->
         k in ["content-length", "transfer-encoding", "connection"]
@@ -1429,11 +1458,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     conn_header = if keep_alive?, do: "keep-alive", else: "close"
 
-    "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
-      "Content-Length: #{byte_size(body)}\r\n" <>
-      "Connection: #{conn_header}\r\n" <>
-      header_block <>
-      "\r\n" <> body
+    status_line =
+      "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
+        "Connection: #{conn_header}\r\n" <> header_block
+
+    if byte_size(body) > BodyStorage.inline_threshold() do
+      # Large (file-backed) mock body: frame as chunked transfer-encoding
+      # rather than a multi-MB Content-Length response, mirroring how BFF
+      # streamed over-threshold mock bodies. `chunk_frame_body/1` splits into
+      # wire chunks; the `0\r\n\r\n` terminator ends the body.
+      status_line <>
+        "Transfer-Encoding: chunked\r\n\r\n" <>
+        chunk_frame_body(body) <> "0\r\n\r\n"
+    else
+      status_line <> "Content-Length: #{byte_size(body)}\r\n\r\n" <> body
+    end
+  end
+
+  # Frame a binary body as HTTP/1.1 chunked-encoding wire bytes (64 KiB
+  # chunks), excluding the terminating `0\r\n\r\n` (callers append it).
+  defp chunk_frame_body(<<>>), do: ""
+
+  defp chunk_frame_body(body) do
+    body
+    |> chunk_binary(64 * 1024, [])
+    |> Enum.map_join("", fn c -> Integer.to_string(byte_size(c), 16) <> "\r\n" <> c <> "\r\n" end)
+  end
+
+  defp chunk_binary(<<>>, _size, acc), do: Enum.reverse(acc)
+
+  defp chunk_binary(bin, size, acc) when byte_size(bin) <= size do
+    Enum.reverse([bin | acc])
+  end
+
+  defp chunk_binary(bin, size, acc) do
+    <<chunk::binary-size(size), rest::binary>> = bin
+    chunk_binary(rest, size, [chunk | acc])
   end
 
   # Returns true ⇔ this request needs the legacy parse-reserialize
