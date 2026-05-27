@@ -280,7 +280,14 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       # Feature 023 streaming — body_inspect_max_bytes is operator-tunable;
       # body_inspection_required is read-only (rule compiler writes it).
       "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
-      "body_inspection_required" => to_string(tenant.body_inspection_required || false)
+      "body_inspection_required" => to_string(tenant.body_inspection_required || false),
+      # T112: Bridge operator controls (FR-013).
+      "streaming_bridge_h2_to_h1" =>
+        to_string(tenant.streaming_bridge_h2_to_h1 || :auto),
+      "streaming_bridge_h1_to_h2" =>
+        to_string(tenant.streaming_bridge_h1_to_h2 || :auto),
+      "bridge_refusal_action" =>
+        to_string(tenant.bridge_refusal_action || :error)
     }
   end
 
@@ -426,7 +433,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       allowed_outbound_protocols: parse_atom_list_field(params["allowed_outbound_protocols"]),
       retry_policy: safe_to_existing_atom(params["retry_policy"]),
       enable_response_decompression: params["enable_response_decompression"] == "true",
-      body_inspect_max_bytes: parse_integer_field(params["body_inspect_max_bytes"]) || 1_048_576
+      body_inspect_max_bytes: parse_integer_field(params["body_inspect_max_bytes"]) || 1_048_576,
+      # T112: Bridge operator controls (FR-013).
+      streaming_bridge_h2_to_h1: safe_to_existing_atom(params["streaming_bridge_h2_to_h1"]),
+      streaming_bridge_h1_to_h2: safe_to_existing_atom(params["streaming_bridge_h1_to_h2"]),
+      bridge_refusal_action: safe_to_existing_atom(params["bridge_refusal_action"])
     }
 
     # Protocol bridging is a PRO feature — strip from params on Free tier
