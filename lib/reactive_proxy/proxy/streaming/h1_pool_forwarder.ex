@@ -792,17 +792,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #      `TestExecutor.evaluate_assertions_post_response/5`, threads
   #      `environment_id` from spy_info. Verbatim from H2HolderCodec.
 
-  # Returns true iff the tenant's compiled rules require body access for
-  # at least one matcher or predicate. Same flag PathSelector writes via
-  # `TenantFlags.put/2`.
+  # Returns true iff the tenant has a rule/mock/test that needs request-body
+  # access for at least one matcher or predicate. Reads `TenantFlags` — the
+  # canonical, mutation-invalidated source (recomputed live from rules +
+  # mocks + tests on cache miss) — NOT the persisted SettingsCache flag,
+  # which is only refreshed on rule compile and goes stale when a
+  # body-matcher mock/test is created without a recompile.
   defp body_inspection_required?(%{tenant_id: nil}), do: false
 
   defp body_inspection_required?(%{tenant_id: tenant_id}) do
-    try do
-      settings = ReactiveProxy.SettingsCache.get_settings(tenant_id)
-      Map.get(settings, :body_inspection_required, false)
-    rescue
-      _ -> false
+    alias ReactiveProxy.Settings.TenantFlags
+
+    case TenantFlags.lookup(tenant_id) do
+      {:ok, %{body_inspection_required: required}} ->
+        required
+
+      {:ok, _} ->
+        false
+
+      :error ->
+        try do
+          flags = TenantFlags.compute(tenant_id)
+          TenantFlags.put(tenant_id, flags)
+          Map.get(flags, :body_inspection_required, false)
+        rescue
+          _ -> false
+        end
     end
   end
 
@@ -2504,14 +2519,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     case stream_request_body_with_inspection(state, conn, parsed, acc, inspection_buf) do
-      {:ok, state, conn, acc} ->
-        # T103: with a completed inspection buffer, run TestExecutor with
-        # the buffered body. On body-matcher mock match: absorb the
-        # upstream response (already sent) and serve the mock to inbound.
-        # On spy: thread spy_info into recv_phase so assertions run post-
-        # response. On :no_mock with a spy already set from HEADERS:
-        # preserve the existing spy_info.
-        parsed = maybe_run_body_inspection(state, parsed, inspection_buf)
+      {:ok, state, conn, acc, fed_buf} ->
+        # T103: run TestExecutor with the buffered body. `fed_buf` is the
+        # InspectionBuffer threaded back through the body pump — the buffer
+        # is immutable, so the original `inspection_buf` is empty; only the
+        # returned `fed_buf` carries the accumulated body.
+        parsed = maybe_run_body_inspection(state, parsed, fed_buf)
         recv_phase(state, conn, parsed, acc)
 
       {:error, reason, _conn} ->
@@ -3452,7 +3465,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # every byte is sent to upstream in the same order and with the same EOF
   # signals. The buffer is purely additive (tee, not branch).
   defp stream_request_body_with_inspection(state, conn, parsed, acc, nil) do
-    stream_request_body(state, conn, parsed, acc)
+    with {:ok, state, conn, acc} <- stream_request_body(state, conn, parsed, acc) do
+      {:ok, state, conn, acc, nil}
+    end
   end
 
   defp stream_request_body_with_inspection(
@@ -3465,7 +3480,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # No body — nothing to inspect. The buffer was allocated with a body_mode
     # check guard in continue_exchange so this branch shouldn't be reached,
     # but be safe.
-    stream_request_body(state, conn, parsed, acc)
+    with {:ok, state, conn, acc} <- stream_request_body(state, conn, parsed, acc) do
+      {:ok, state, conn, acc, nil}
+    end
   end
 
   defp stream_request_body_with_inspection(
@@ -3488,7 +3505,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # TestExecutor dispatch after the body stream completes.
   defp pump_request_body_cl_with_buf(state, conn, 0, acc, buf) do
     case H1Connection.send_body_eof(conn, nil) do
-      {:ok, conn} -> {:ok, state, conn, acc}
+      {:ok, conn} ->
+        {:ok, state, conn, acc, buf}
+
       err ->
         _ = InspectionBuffer.release(buf)
         err
@@ -3561,10 +3580,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:done, consumed, leftover, _request_trailers} ->
         with {:ok, conn} <- H1Connection.send_body_chunk(conn, consumed),
              {:ok, conn} <- H1Connection.send_body_eof(conn, nil) do
-          {_tag, _buf} = InspectionBuffer.feed(buf, consumed)
+          {_tag, buf} = InspectionBuffer.feed(buf, consumed)
 
           {:ok, %{state | recv_buffer: leftover}, conn,
-           Recording.capture_request_data(acc, consumed)}
+           Recording.capture_request_data(acc, consumed), buf}
         else
           err ->
             _ = InspectionBuffer.release(buf)
