@@ -429,7 +429,14 @@ defmodule ReactiveProxyWeb.SystemController do
       "recording_mode",
       "retry_policy",
       "ssl_verification_mode",
-      "protocol_bridging"
+      "protocol_bridging",
+      # T109: Bridge operator controls (FR-013). Without these in the
+      # allowlist, the controller silently drops the params and the
+      # tenant stays at the default value, which is why
+      # operator_bridge_controls_test.exs initially failed 0/6.
+      "streaming_bridge_h2_to_h1",
+      "streaming_bridge_h1_to_h2",
+      "bridge_refusal_action"
     ]
 
     # Array-of-atom fields: each element is converted from string to existing atom
