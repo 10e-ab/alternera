@@ -646,8 +646,11 @@ defmodule ReactiveProxy.Testing.Test do
     tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
     cond do
-      # No text body provided
-      is_nil(response_text_body) or response_text_body == "" ->
+      # No concrete text body to evaluate — nil, empty, or an unloaded
+      # attribute (`%Ash.NotLoaded{}`) when the record was fetched with a
+      # restricted `select`. `byte_size/1` would raise on NotLoaded, so guard
+      # on `is_binary/1` before measuring.
+      not is_binary(response_text_body) or response_text_body == "" ->
         changeset
 
       # Body is under threshold - keep inline

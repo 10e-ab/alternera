@@ -1151,7 +1151,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           )
 
         stash_spy_result(spy_info, spy_status, assertion_results)
-        spy_lines = build_spy_header_lines(spy_info, spy_status, assertion_results)
+        spy_lines = build_spy_header_lines(spy_info, spy_status, assertion_results, request_test_seq(parsed))
         raw_with_spy = splice_spy_headers_into_raw(raw_resp_head, spy_lines)
 
         _ = emit_spy_eval_telemetry(state, parsed)
@@ -1187,7 +1187,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp build_spy_header_lines(spy_info, status, assertion_results) do
+  defp build_spy_header_lines(spy_info, status, assertion_results, seq) do
     test_id = Map.get(spy_info, :test_id)
     status_str = if status == :success, do: "success", else: "failure"
 
@@ -1199,11 +1199,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {"reactive-proxy-test-result", status_str}
     ]
 
+    # Echo the request's REACTIVE-PROXY-TEST-SEQ on the spy response (parity
+    # with the mock path, where `TestExecutor.create_response/1` adds it from
+    # the request). Lets a client correlate the spy result with the request
+    # it sent.
+    base =
+      case seq do
+        s when is_binary(s) and s != "" -> base ++ [{"reactive-proxy-test-seq", s}]
+        _ -> base
+      end
+
     case extract_spy_failure_reasons(assertion_results) do
       "" -> base
       reasons -> base ++ [{"reactive-proxy-test-failure-reason", reasons}]
     end
   end
+
+  # The request's REACTIVE-PROXY-TEST-SEQ value, if present (case-insensitive).
+  defp request_test_seq(parsed), do: header_value(parsed.headers, "reactive-proxy-test-seq")
 
   defp extract_spy_failure_reasons(%{} = assertion_results) do
     assertion_results
@@ -3219,7 +3232,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         emit_spy_body_truncated(state, parsed, new_size)
         {spy_status, results} = evaluate_spy_assertions(spy_info, status_pseudo(status) ++ resp_headers, 0, <<>>)
         stash_spy_result(spy_info, spy_status, results)
-        spy_lines = build_spy_header_lines(spy_info, spy_status, results)
+        spy_lines = build_spy_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
         head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
         buffered = s.buf |> Enum.reverse() |> IO.iodata_to_binary()
         Process.put(key, %{s | head_sent?: true, size: new_size, buf: []})
@@ -3256,7 +3269,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       body = bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
       {spy_status, results} = evaluate_spy_assertions(spy_info, status_pseudo(status) ++ resp_headers, 0, body)
       stash_spy_result(spy_info, spy_status, results)
-      spy_lines = build_spy_header_lines(spy_info, spy_status, results)
+      spy_lines = build_spy_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
       head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
 
       payload =

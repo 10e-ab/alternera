@@ -474,9 +474,12 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   defp find_all_tests_by_test_id(test_id, tenant_id) do
     actor = SystemActor.new()
 
+    # Load full records (no restrictive `select`): the matched tests are fed
+    # straight into `Ash.update/3`, whose `:update` change reads
+    # `response_text_body` — a restricted select leaves it `%Ash.NotLoaded{}`
+    # and the change crashes (`byte_size(NotLoaded)`).
     query =
       Test
-      |> Ash.Query.select([:id, :type, :conditions, :assertions, :labels, :tenant_id])
       |> Ash.Query.filter(
         fragment(
           "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",
@@ -529,6 +532,14 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   # Find the specific test that matches this request using TestMatcher's
   # condition evaluation. Returns a list with the single matched test,
   # or all tests as fallback if request_data is unavailable.
+  # A single test-id-matched candidate is unambiguous — update it directly.
+  # `find_all_tests_by_test_id/2` already matched on the REACTIVE-PROXY-TEST-ID
+  # header condition, so re-running the full `TestMatcher.find_matching_test/2`
+  # here is both redundant and fragile (compiled-rule/mock cache misses make it
+  # intermittently return `[]`, silently dropping the update).
+  defp find_matching_test_for_update(_request_data, [single_test], _tenant_id),
+    do: [single_test]
+
   defp find_matching_test_for_update(nil, _tests, _tenant_id) do
     Logger.warning("[AutoMockCreator] No request_data for update, skipping")
     []

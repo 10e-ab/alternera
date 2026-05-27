@@ -747,7 +747,12 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
       on_exit(fn ->
         t = SystemTestHelper.get_system_test_tenant()
         SystemTestHelper.update_tenant_inbound_protocol(t, :http1)
-        SystemTestHelper.update_tenant_outbound_protocol(t, :http2)
+        # Reset outbound to :http1 (the default), NOT :http2. Leaving the
+        # tenant on :http2 outbound makes every subsequent test's H1 request
+        # auto-engage the H1→H2 bridge (`forward/2`'s `h2_outbound_preferred?`),
+        # which bypasses the H1→H1 spy-header injection — the spy-seq test
+        # then flakes depending on ExUnit's random describe-block ordering.
+        SystemTestHelper.update_tenant_outbound_protocol(t, :http1)
       end)
 
       %{tenant: tenant}
