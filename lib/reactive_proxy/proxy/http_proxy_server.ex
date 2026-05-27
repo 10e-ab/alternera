@@ -3617,6 +3617,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               :ok ->
                 :handled
 
+              :hijacked ->
+                # WebSocket (wss) upgrade: the streaming pool path handed the
+                # SSL socket to WebSocketRelay (T104). Ownership is gone —
+                # the caller must NOT close or re-dispatch it.
+                :handled
+
               {:error, reason} ->
                 Logger.warning(
                   "[byte-faithful] HTTPS forward error (tenant=#{tenant_id}): #{inspect(reason)}"

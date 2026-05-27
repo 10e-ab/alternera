@@ -441,7 +441,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
       response
 
-    body_bin = body || <<>>
+    body_bin = resolve_mock_body(body)
     status_int = status || 200
 
     # Build the start-line + headers block. `Connection: close` semantics
@@ -624,11 +624,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #                              appended at end)
   #   - `parsed.headers_block` — re-serialised raw bytes for upstream send
   #
-  # H1 has no pseudo-headers in `parsed.headers`; all routing information
-  # (method, path) lives in `parsed.request_line` which rules do NOT
-  # mutate on the H1 path (H2's `rule_request_to_h2_headers/2` rebuilds
-  # pseudo-headers from mutated method/scheme/authority/path — on H1 the
-  # request line is byte-faithful and is not rewritten by rule mutations).
+  # H1 has no pseudo-headers; method/path/query live in the request line.
+  # When a rule mutates them, rebuild `request_line` + `target` + `method`
+  # so the upstream sees the rewrite (H2 does the equivalent via
+  # `rule_request_to_h2_headers/2`). Only rebuilds when something actually
+  # changed, keeping the line byte-faithful for header-only mutations.
   defp rule_request_to_h1_parsed(mutated_req, parsed) do
     original_keys =
       parsed.headers
@@ -657,7 +657,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     new_headers = Enum.reverse(ordered_known) ++ appended
     new_headers_block = rebuild_headers_block(new_headers)
 
-    %{parsed | headers: new_headers, headers_block: new_headers_block}
+    base = %{parsed | headers: new_headers, headers_block: new_headers_block}
+
+    new_method = mutated_req.method || parsed.method
+    new_target = build_request_target(mutated_req, parsed.target)
+
+    if new_method != parsed.method or new_target != parsed.target do
+      %{
+        base
+        | method: new_method,
+          target: new_target,
+          request_line: "#{new_method} #{new_target} #{parsed.version}\r\n"
+      }
+    else
+      base
+    end
+  end
+
+  # Origin-form request target from a (mutated) rule request: path +
+  # optional `?query_string`. Mirrors `rule_request_to_h2_headers/2`'s
+  # `:path` reconstruction. Falls back to the original target if the
+  # mutated request carries no path.
+  defp build_request_target(req, original_target) do
+    case Map.get(req, :path) do
+      nil ->
+        original_target
+
+      path ->
+        case Map.get(req, :query_string) do
+          nil -> path
+          "" -> path
+          q -> path <> "?" <> q
+        end
+    end
   end
 
   # Re-serialise a `[{name, value}]` list to an HTTP/1.1 header block
@@ -1093,6 +1125,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp mock_resp_headers_list(_), do: []
+
+  # Mock response bodies over the inline threshold are stored on disk and
+  # surface from `TestExecutor.create_response/1` as `{:stream_file, path,
+  # size}`. The H1 pool mock-serve path frames a single response, so
+  # materialize the file into memory here. (BFF streamed it chunk-by-chunk;
+  # for the mock path the bodies are bounded test fixtures, so a one-shot
+  # read is acceptable and keeps the framing simple.)
+  defp resolve_mock_body(nil), do: <<>>
+  defp resolve_mock_body(bin) when is_binary(bin), do: bin
+
+  defp resolve_mock_body({:stream_file, path, _size}) do
+    case File.read(path) do
+      {:ok, bin} ->
+        bin
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H1PoolForwarder] mock body file read failed #{inspect(path)}: #{inspect(reason)}"
+        )
+
+        <<>>
+    end
+  end
+
+  defp resolve_mock_body(other), do: to_string(other)
 
   defp build_mock_response_bytes(status, headers, body, keep_alive?) do
     headers_list = mock_resp_headers_list(headers)
@@ -2567,7 +2624,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
       response
 
-    body_bin = body || <<>>
+    body_bin = resolve_mock_body(body)
     status_int = status || 200
     keep_alive? = parsed.keep_alive?
     response_bytes = build_mock_response_bytes(status_int, resp_headers, body_bin, keep_alive?)
