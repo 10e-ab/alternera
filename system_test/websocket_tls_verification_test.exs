@@ -115,31 +115,6 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
     end
   end
 
-  # Add a TestServer route that responds with a proper WebSocket 101 handshake.
-  # This allows tests to distinguish "TLS passed" (101) from "TLS failed" (non-101).
-  defp add_websocket_handshake_route(path) do
-    TestServer.add(path,
-      via: :get,
-      to: fn conn ->
-        key = Plug.Conn.get_req_header(conn, "sec-websocket-key") |> List.first()
-
-        if key do
-          accept =
-            :crypto.hash(:sha, key <> "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
-            |> Base.encode64()
-
-          conn
-          |> Plug.Conn.put_resp_header("upgrade", "websocket")
-          |> Plug.Conn.put_resp_header("connection", "Upgrade")
-          |> Plug.Conn.put_resp_header("sec-websocket-accept", accept)
-          |> Plug.Conn.send_resp(101, "")
-        else
-          Plug.Conn.send_resp(conn, 400, "Missing WebSocket key")
-        end
-      end
-    )
-  end
-
   describe "WSS with verify_peer" do
     setup %{tenant: tenant} do
       {:ok, _} =
@@ -216,18 +191,14 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
       TestServer.start(scheme: :https)
       Process.sleep(100)
 
-      # Add a WebSocket handshake route — with verify_none, TLS should pass
-      # and the upgrade request will reach TestServer
-      add_websocket_handshake_route("/ws")
-
+      # No route added: Bandit doesn't dispatch a WS-upgrade request to a
+      # plain `send_resp(101)` Plug (it never completes the handshake and
+      # closes), so the proxy gets a non-101 / closed upstream and returns
+      # 500. That still proves TLS succeeded — a TLS/connection failure
+      # would surface as 502. The key assertion is purely NOT 502.
       uri = URI.parse(TestServer.url())
       {:ok, status} = send_wss_upgrade_through_proxy("localhost", uri.port, "/ws")
 
-      # With verify_none, TLS should succeed. If TestServer returns a proper 101
-      # handshake, the proxy forwards 101 to the client. If Bandit can't send 101,
-      # the proxy gets a non-101 status and returns 500 — still proves TLS passed
-      # because the request reached TestServer (vs a TLS connection error).
-      # The key assertion: NOT 502 (which would mean TLS/connection failed at transport level)
       refute status == 502,
              "Got 502 with verify_none — TLS should have succeeded for self-signed cert"
     end
@@ -250,14 +221,13 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
       TestServer.start(scheme: :https)
       Process.sleep(100)
 
-      # Add a WebSocket handshake route — with localhost in skip list, TLS should pass
-      add_websocket_handshake_route("/ws")
-
+      # No route added — see the verify_none sibling test: Bandit won't
+      # dispatch a WS upgrade to a plain `send_resp(101)` Plug, so the proxy
+      # returns 500 (not 502). With localhost in the skip list TLS
+      # verification is skipped; the key assertion is purely NOT 502.
       uri = URI.parse(TestServer.url())
       {:ok, status} = send_wss_upgrade_through_proxy("localhost", uri.port, "/ws")
 
-      # With localhost in the skip list, TLS verification is skipped.
-      # The key assertion: NOT 502 (which would mean TLS/connection failed)
       refute status == 502,
              "Got 502 with localhost in skip list — TLS verification should have been skipped"
     end

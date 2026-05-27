@@ -98,7 +98,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     with :ok <- validate_request(parsed),
          :ok <- check_ws_inbound_allowed(state),
          {:ok, upstream, transport} <- open_upstream(state, parsed),
-         :ok <- send_request_to_upstream(upstream, transport, parsed.raw),
+         :ok <- send_request_to_upstream(upstream, transport, upstream_request_bytes(parsed)),
          {:ok, head_bytes, rest, status} <- recv_upstream_response_head(upstream, transport),
          :ok <- expect_status_101(status, state, upstream, transport),
          :ok <- send_to_inbound(state, head_bytes),
@@ -161,22 +161,26 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         {:error, {:upstream_send, reason}}
 
       {:error, {:upstream_recv, reason}} ->
+        # We connected (TLS handshake succeeded) and sent the upgrade, but
+        # the upstream closed / timed out before sending a response head.
+        # That's an upgrade-handshake failure at the application layer, NOT
+        # a transport/connect failure — surface it as 500, reserving 502 for
+        # "couldn't reach upstream". The distinction lets a client (and the
+        # WSS-verification tests) tell a TLS/connect failure apart from a
+        # reachable-but-uncooperative upstream.
         Logger.warning("[WebSocketUpgrade] upstream recv failed: #{inspect(reason)}")
-        send_error(state, 502)
-        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+        send_error(state, 500)
+        safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us)
         {:error, {:upstream_recv, reason}}
 
       {:error, {:upstream_status, status}} ->
-        # Upstream refused the upgrade (any non-101). RFC says relay the
-        # error to the client; but since we already consumed and may have
-        # buffered the upstream response, the simplest safe thing is to
-        # 502 inbound and tear down. This matches BFF behavior when the
-        # WS code path encounters a non-101 (BFF would relay the bytes,
-        # but the inbound is then dead-protocol anyway from the client's
-        # POV).
+        # Upstream was reached and responded, but with a non-101 status —
+        # it declined the upgrade. Same reasoning as `:upstream_recv`: the
+        # connection succeeded, so this is a 500 (upgrade failed), not a 502
+        # (upstream unreachable).
         Logger.info("[WebSocketUpgrade] upstream returned #{status}, not 101 — refusing upgrade")
-        send_error(state, 502)
-        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+        send_error(state, 500)
+        safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us)
         {:error, {:upstream_status, status}}
 
       {:error, reason} = err ->
@@ -237,6 +241,37 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     Enum.find_value(headers, fn {k, v} ->
       if String.downcase(to_string(k)) == name, do: v, else: nil
     end)
+  end
+
+  # Rebuild the request head with an ORIGIN-form request line before
+  # forwarding to the upstream origin server. The inbound client speaks
+  # proxy-style and may send an absolute-form target
+  # (`GET https://host:port/path`); RFC 7230 §5.3.2 requires a proxy to
+  # convert that to origin-form (`GET /path`) when forwarding to the origin
+  # — a strict origin server (Bandit) closes the connection on absolute-form,
+  # which surfaced as a spurious 502 on the WS upgrade. Headers (incl. Host)
+  # are forwarded unchanged; WS upgrades carry no body.
+  defp upstream_request_bytes(parsed) do
+    origin_target = origin_form_target(parsed.target)
+    request_line = "#{parsed.method} #{origin_target} #{parsed.version}\r\n"
+    request_line <> parsed.headers_block
+  end
+
+  defp origin_form_target("http://" <> _ = target), do: uri_path_and_query(target)
+  defp origin_form_target("https://" <> _ = target), do: uri_path_and_query(target)
+  defp origin_form_target(target), do: target
+
+  defp uri_path_and_query(target) do
+    case URI.parse(target) do
+      %URI{path: path} = uri when is_binary(path) ->
+        case uri.query do
+          nil -> path
+          q -> path <> "?" <> q
+        end
+
+      _ ->
+        "/"
+    end
   end
 
   # ── upstream socket ───────────────────────────────────────────────────
