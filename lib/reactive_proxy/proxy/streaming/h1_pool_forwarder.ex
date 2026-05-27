@@ -318,22 +318,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #     (empty body) BEFORE acquiring an upstream connection. Mirrors
   #     `H2HolderCodec.dispatch_after_rules/4`.
   defp dispatch_after_rules(state, parsed) do
-    if body_inspection_required?(state) and parsed.body_mode != :none do
-      inspect_body_then_forward(state, parsed)
-    else
-      case maybe_serve_url_header_mock(state, parsed) do
-        {:served, decision, state} ->
-          incr_pool_stat(:h1_pool_request_count, 1)
-          if decision == :keep_alive, do: loop(state), else: :ok
+    cond do
+      # Auto-mock CREATE/UPDATE/DELETE requests must reach upstream so the
+      # post-emit `dispatch_auto_mock` hook captures the REAL response —
+      # never short-circuit them on an existing mock (an UPDATE would
+      # otherwise re-record the stale mock, and the upstream route would
+      # never be hit). Mirrors the legacy path skipping `TestExecutor` when
+      # `auto_mock_action != nil` (`http_proxy_server.ex`).
+      auto_mock_mutation?(parsed.headers) ->
+        forward_after_mock_check(state, parsed)
 
-        {:spy, spy_info} ->
-          # `parsed` has no `:spy_info` key from `parse_request_head/1`,
-          # so map-update syntax would raise KeyError — use Map.put.
-          forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
+      body_inspection_required?(state) and parsed.body_mode != :none ->
+        inspect_body_then_forward(state, parsed)
 
-        :no_mock ->
-          forward_after_mock_check(state, parsed)
-      end
+      true ->
+        case maybe_serve_url_header_mock(state, parsed) do
+          {:served, decision, state} ->
+            incr_pool_stat(:h1_pool_request_count, 1)
+            if decision == :keep_alive, do: loop(state), else: :ok
+
+          {:spy, spy_info} ->
+            # `parsed` has no `:spy_info` key from `parse_request_head/1`,
+            # so map-update syntax would raise KeyError — use Map.put.
+            forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
+
+          :no_mock ->
+            forward_after_mock_check(state, parsed)
+        end
+    end
+  end
+
+  # True when the request carries a REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE
+  # header — an auto-mock mutation that must be forwarded to upstream rather
+  # than served from an existing mock.
+  defp auto_mock_mutation?(headers_list) do
+    headers_map = Map.new(headers_list, fn {k, v} -> {k, v} end)
+
+    case ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) do
+      {:auto_create, _, _} -> true
+      {:auto_update, _, _} -> true
+      {:auto_delete, _, _} -> true
+      _ -> false
     end
   end
 
@@ -3672,10 +3697,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # sites stay in lockstep — the bridge path missing this hook was the
   # root cause fixed in 8297462b.
   defp dispatch_auto_mock({:ok, exchange_view}, state, parsed) do
+    # Thread the request map so AutoMockCreator can run duplicate detection
+    # (idempotent CREATE) and match the right test on UPDATE — both skip
+    # when `:request_data` is nil. `build_rule_request/2` is the same
+    # method/url/headers/query shape `TestMatcher.find_matching_test/2`
+    # consumes.
+    request_data = build_rule_request(state, parsed)
+
     ReactiveProxy.Testing.AutoMockDispatch.dispatch(
       exchange_view,
       parsed.headers,
-      state.tenant_id
+      state.tenant_id,
+      request_data
     )
   end
 

@@ -32,21 +32,28 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
   `headers` accepts either a list of `{k, v}` pairs (as carried on
   `parsed.headers` in the streaming pool) or a pre-built map.
   """
-  @spec dispatch(map(), [{String.t(), String.t()}] | %{optional(String.t()) => String.t()}, String.t() | nil) :: :ok
-  def dispatch(_exchange_view, _headers, nil), do: :ok
+  @spec dispatch(
+          map(),
+          [{String.t(), String.t()}] | %{optional(String.t()) => String.t()},
+          String.t() | nil,
+          map() | nil
+        ) :: :ok
+  def dispatch(exchange_view, headers, tenant_id, request_data \\ nil)
 
-  def dispatch(exchange_view, headers, tenant_id) when is_binary(tenant_id) do
+  def dispatch(_exchange_view, _headers, nil, _request_data), do: :ok
+
+  def dispatch(exchange_view, headers, tenant_id, request_data) when is_binary(tenant_id) do
     headers_map = to_headers_map(headers)
 
     case TestMatcher.check_test_header(headers_map) do
       {:auto_create, test_id, opts} ->
         if Settings.get_auto_mock_create_enabled(tenant_id) do
-          schedule_create(exchange_view, tenant_id, test_id, opts)
+          schedule_create(exchange_view, tenant_id, test_id, opts, request_data)
         end
 
       {:auto_update, test_id, update_info} ->
         if Settings.get_auto_mock_update_enabled(tenant_id) do
-          schedule_update(exchange_view, tenant_id, test_id, update_info)
+          schedule_update(exchange_view, tenant_id, test_id, update_info, request_data)
         end
 
       {:auto_delete, test_id, types} ->
@@ -72,7 +79,7 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
   defp to_headers_map(headers) when is_map(headers), do: headers
   defp to_headers_map(headers) when is_list(headers), do: Map.new(headers)
 
-  defp schedule_create(exchange_view, tenant_id, test_id, opts) do
+  defp schedule_create(exchange_view, tenant_id, test_id, opts, request_data) do
     create_opts =
       []
       |> put_opt(:types, opts[:types])
@@ -82,13 +89,18 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
       |> put_opt(:mock_url, opts[:mock_url])
       |> put_opt(:labels, opts[:labels])
       |> put_opt(:delay, opts[:delay])
+      # Duplicate detection in `AutoMockCreator.do_create_test/6` only runs
+      # when `:request_data` is present — without it, repeated CREATE
+      # requests for the same pattern each insert a new test. The streaming
+      # codec threads the request map so idempotent-create dedup works.
+      |> put_opt(:request_data, request_data)
 
     start_task(fn ->
       AutoMockCreator.create_test_from_view(exchange_view, test_id, tenant_id, create_opts)
     end)
   end
 
-  defp schedule_update(exchange_view, tenant_id, test_id, update_info) do
+  defp schedule_update(exchange_view, tenant_id, test_id, update_info, request_data) do
     labels = Map.get(update_info, :labels, %{})
     types = Map.get(update_info, :types)
     delay = Map.get(update_info, :delay)
@@ -97,6 +109,9 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
       [labels: labels]
       |> put_opt(:types, types)
       |> put_opt(:delay, delay)
+      # `update_mock_from_view` skips the update entirely when
+      # `:request_data` is absent (`find_matching_test_for_update(nil, ...)`).
+      |> put_opt(:request_data, request_data)
 
     start_task(fn ->
       AutoMockCreator.update_mock_from_view(exchange_view, test_id, tenant_id, update_opts)
