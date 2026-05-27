@@ -206,9 +206,11 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
     # The URL mock fires regardless of body — body matcher skip does not
-    # prevent URL/method/header-based mocks/rules from applying.
-    assert exchange.forwarding_mode in [:mock, :streaming],
-           "Expected :mock (URL match) or :streaming, got #{inspect(exchange.forwarding_mode)}"
+    # prevent URL/method/header-based mocks/rules from applying. With no
+    # URL mock configured for this path the request forwards to upstream
+    # via the H1 pool, which records `:h1_pool`.
+    assert exchange.forwarding_mode in [:mock, :streaming, :h1_pool],
+           "Expected :mock (URL match), :streaming, or :h1_pool, got #{inspect(exchange.forwarding_mode)}"
   end
 
   defp build_large_json(target_size) do

@@ -256,31 +256,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
                 if decision == :keep_alive, do: loop(state), else: :ok
 
               {rule_outcome, parsed} when rule_outcome in [:transformed, :unchanged] ->
-                # T101 (Phase G): URL/header-only mock dispatch. Run
-                # `TestExecutor.execute` against the parsed request HEAD
-                # (empty body) BEFORE acquiring an upstream connection. On
-                # match, synthesize the mock response on the inbound socket
-                # and emit a `:mock`-tagged recording. Mirrors
-                # `H2HolderCodec.dispatch_after_rules/4` for the
-                # `{:mock, mock_response}` arm (T009). Body-matcher mocks
-                # land in T103 via the InspectionBuffer path.
-                # T103: `maybe_serve_url_header_mock/2` now also returns
-                # `{:spy, spy_info}` for spy matches so the body-inspection
-                # path can thread spy_info through the exchange and evaluate
-                # assertions once the response body is known.
-                case maybe_serve_url_header_mock(state, parsed) do
-                  {:served, decision, state} ->
-                    incr_pool_stat(:h1_pool_request_count, 1)
-                    if decision == :keep_alive, do: loop(state), else: :ok
-
-                  {:spy, spy_info} ->
-                    # `parsed` has no `:spy_info` key from `parse_request_head/1`,
-                    # so map-update syntax would raise KeyError — use Map.put.
-                    forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
-
-                  :no_mock ->
-                    forward_after_mock_check(state, parsed)
-                end
+                dispatch_after_rules(state, parsed)
             end
         end
 
@@ -323,6 +299,221 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         incr_pool_stat(:h1_pool_request_count, 1)
         err
     end
+  end
+
+  ## ── T103: body-matcher inspection (pre-upstream) ──────────────────────
+
+  # Post-rule mock/spy dispatch. Two paths:
+  #
+  #   * Body-inspection tenants with a request body — buffer the body off
+  #     the inbound socket and run a SINGLE `TestExecutor` pass against the
+  #     decoded view (or `<<>>` on over-cap). That one pass covers
+  #     URL/header-only AND body matchers, so an over-cap body still fires
+  #     its `:skipped` telemetry before a URL-only mock serves. Running the
+  #     headers-time URL mock first would short-circuit before the body is
+  #     ever inspected.
+  #
+  #   * Everyone else — the original headers-time URL/header-only mock
+  #     dispatch (T101): `TestExecutor.execute` against the request HEAD
+  #     (empty body) BEFORE acquiring an upstream connection. Mirrors
+  #     `H2HolderCodec.dispatch_after_rules/4`.
+  defp dispatch_after_rules(state, parsed) do
+    if body_inspection_required?(state) and parsed.body_mode != :none do
+      inspect_body_then_forward(state, parsed)
+    else
+      case maybe_serve_url_header_mock(state, parsed) do
+        {:served, decision, state} ->
+          incr_pool_stat(:h1_pool_request_count, 1)
+          if decision == :keep_alive, do: loop(state), else: :ok
+
+        {:spy, spy_info} ->
+          # `parsed` has no `:spy_info` key from `parse_request_head/1`,
+          # so map-update syntax would raise KeyError — use Map.put.
+          forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
+
+        :no_mock ->
+          forward_after_mock_check(state, parsed)
+      end
+    end
+  end
+
+  # Buffer the request body off the inbound socket and run the mock/spy
+  # matcher against the decoded view BEFORE acquiring any upstream
+  # connection. A body-matcher (or URL/header) mock therefore fires without
+  # ever contacting upstream (the sentinel-upstream system tests assert no
+  # connection opens). When no mock fires, the buffered raw body is threaded
+  # into `forward/2` via `parsed.prebuffered_body` so `continue_exchange/4`
+  # replays it to upstream verbatim — retry-safe, since the bytes live in
+  # the captured `parsed` rather than on the (already-consumed) socket.
+  defp inspect_body_then_forward(state, parsed) do
+    cap = inspection_buf_cap(state)
+    encoding = inspection_content_encoding(parsed)
+    buf = InspectionBuffer.allocate(cap, encoding, tenant_id: state.tenant_id)
+
+    case prebuffer_request_body(state, parsed, buf) do
+      {:ok, state, raw_body, fed_buf} ->
+        parsed = maybe_run_body_inspection(state, parsed, fed_buf)
+
+        case Map.get(parsed, :body_mock) do
+          nil ->
+            # No mock — forward with the buffered body for replay.
+            forward_after_mock_check(state, Map.put(parsed, :prebuffered_body, raw_body))
+
+          mock_response ->
+            # Mock fired: serve it on the inbound socket with no upstream
+            # contact. The body is already consumed (in `raw_body`), so the
+            # URL/header serve path's drain step is skipped here.
+            decision = serve_body_matcher_mock(state, parsed, mock_response, raw_body)
+            incr_pool_stat(:h1_pool_request_count, 1)
+            if decision == :keep_alive, do: loop(state), else: :ok
+        end
+
+      {:error, _reason} ->
+        # Couldn't read the full request body off inbound (client closed /
+        # timed out mid-body). No upstream was contacted; record the
+        # failed exchange and close. Mirrors the early-failure recording
+        # parity the pool-acquire path keeps.
+        _ = InspectionBuffer.release(buf)
+        acc = drain_recording_for_failed_body(state, parsed)
+        emit_failure_recording(state, parsed, acc, 400)
+        send_error_safe(state.inbound_socket, state.inbound_transport, 400)
+        incr_pool_stat(:h1_pool_request_count, 1)
+        :ok
+    end
+  end
+
+  # Read the complete request body off the inbound socket WITHOUT contacting
+  # upstream. Returns `{:ok, state, raw_body, fed_buf}` where `raw_body` is
+  # the exact wire bytes of the body (replayable to upstream verbatim) and
+  # `fed_buf` is the InspectionBuffer fed with the DECODED entity body
+  # (chunked framing stripped; Content-Encoding handled inside the buffer).
+  # `state.recv_buffer` is left holding any pipelined bytes after the body.
+  defp prebuffer_request_body(state, %{body_mode: :content_length, content_length: n}, buf) do
+    case read_n_raw(state, n, []) do
+      {:ok, state, raw} ->
+        # Content-length bodies carry no transfer framing — feed the raw
+        # bytes straight in; the buffer decompresses per Content-Encoding.
+        {_tag, buf} = InspectionBuffer.feed(buf, raw)
+        {:ok, state, raw, buf}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  defp prebuffer_request_body(state, %{body_mode: :chunked}, buf) do
+    case read_chunked_raw(state, H1ChunkedDecoder.new(), state.recv_buffer, []) do
+      {:ok, state, raw} ->
+        # `raw` is the full chunked wire stream (framing + terminator) for
+        # verbatim replay. The matcher needs the decoded entity body, so
+        # unwrap once before feeding the inspection buffer.
+        decoded = unwrap_chunked_body(raw)
+        {_tag, buf} = InspectionBuffer.feed(buf, decoded)
+        {:ok, state, raw, buf}
+
+      {:error, _} = err ->
+        err
+    end
+  end
+
+  # Read exactly `n` body bytes (content-length) from `recv_buffer` then the
+  # inbound socket. `:gen_tcp.recv/3` with a positive length never over-reads,
+  # so pipelined bytes beyond the body stay untouched in `recv_buffer`.
+  defp read_n_raw(state, 0, acc), do: {:ok, state, IO.iodata_to_binary(acc)}
+
+  defp read_n_raw(state, remaining, acc) when byte_size(state.recv_buffer) > 0 do
+    take = min(remaining, byte_size(state.recv_buffer))
+    chunk = binary_part(state.recv_buffer, 0, take)
+    rest = binary_part(state.recv_buffer, take, byte_size(state.recv_buffer) - take)
+    read_n_raw(%{state | recv_buffer: rest}, remaining - take, [acc | chunk])
+  end
+
+  defp read_n_raw(state, remaining, acc) do
+    case do_recv_inbound(state, min(remaining, 64 * 1024), @recv_timeout_default) do
+      {:ok, bytes} -> read_n_raw(state, remaining - byte_size(bytes), [acc | bytes])
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Read the complete chunked body, accumulating the RAW wire bytes (framing
+  # included) for verbatim replay. Uses the framing-preserving decoder so
+  # `consumed` carries the size lines, CRLFs, and terminator.
+  defp read_chunked_raw(state, decoder, buffer, acc) do
+    case H1ChunkedDecoder.feed(decoder, buffer) do
+      {:done, consumed, leftover, _trailers} ->
+        {:ok, %{state | recv_buffer: leftover}, IO.iodata_to_binary([acc | consumed])}
+
+      {:more, consumed, new_decoder} ->
+        case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, @recv_timeout_default) do
+          {:ok, more} -> read_chunked_raw(state, new_decoder, more, [acc | consumed])
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Strip chunked framing from a complete raw chunked body, returning the
+  # decoded entity body for matcher evaluation.
+  defp unwrap_chunked_body(raw) do
+    case H1ChunkedDecoder.feed(H1ChunkedDecoder.new(unwrap: true), raw) do
+      {:done, decoded, _leftover, _trailers} -> decoded
+      {:more, decoded, _decoder} -> decoded
+      {:error, _} -> <<>>
+    end
+  end
+
+  # Serve a body-matcher mock on the inbound socket with NO upstream contact.
+  # The request body has already been consumed into `raw_body` (and is not
+  # forwarded), so unlike `serve_url_header_mock/3` there's no drain step.
+  # Returns `:keep_alive` or `:close`.
+  defp serve_body_matcher_mock(state, parsed, mock_response, raw_body) do
+    response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+
+    %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
+      response
+
+    body_bin = resolve_mock_body(body)
+    status_int = status || 200
+    keep_alive? = parsed.keep_alive?
+    response_bytes = build_mock_response_bytes(status_int, resp_headers, body_bin, keep_alive?)
+
+    acc =
+      state
+      |> start_mock_recording(parsed)
+      |> Recording.capture_request_data(raw_body)
+
+    case send_inbound(state, response_bytes) do
+      :ok ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h1_pool_forwarder, :mock, :served],
+          %{system_time: System.system_time()},
+          %{tenant_id: state.tenant_id, status: status_int, source: :body_matcher}
+        )
+
+        acc =
+          acc
+          |> Recording.capture_response_headers(
+            status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
+          )
+          |> Recording.capture_response_data(body_bin)
+
+        emit_mock_recording(acc, state, parsed)
+        if keep_alive?, do: :keep_alive, else: :close
+
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] body-mock send_inbound failed: #{inspect(reason)}")
+        :close
+    end
+  end
+
+  # Build a recording accumulator capturing whatever request body bytes we
+  # managed to read before the inbound read failed, so a partial-upload
+  # failure still records a non-zero `request_body_size`.
+  defp drain_recording_for_failed_body(state, parsed) do
+    {acc, _state} = drain_request_body_to_acc(state, parsed, start_recording(state, parsed))
+    acc
   end
 
   ## ── T101: URL/header-only mock dispatch (Phase G) ─────────────────────
@@ -2403,8 +2594,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # Drain the request body before recording so `request_body_size`
           # reflects what the client uploaded — early-failure paths
           # (connect refused, etc.) otherwise record body_size=0 even
-          # when the client streamed megabytes.
-          {acc, _state} = drain_request_body_to_acc(state, parsed, acc)
+          # when the client streamed megabytes. For the prebuffer path the
+          # body is already in `parsed.prebuffered_body` (NOT on the socket
+          # anymore) — draining would consume the next pipelined request, so
+          # capture the buffered bytes directly instead.
+          acc =
+            case parsed do
+              %{prebuffered_body: raw_body} ->
+                Recording.capture_request_data(acc, raw_body)
+
+              _ ->
+                {acc, _state} = drain_request_body_to_acc(state, parsed, acc)
+                acc
+            end
+
           emit_failure_recording(state, parsed, acc, 502)
           {:error, reason}
       end
@@ -2501,6 +2704,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     _ = send_inbound(state, response)
     :ok
+  end
+
+  # T103: body-inspection prebuffer path. The matcher already ran in
+  # `inspect_body_then_forward/2` against the buffered body and fired no
+  # mock, so the buffered raw body is replayed to upstream verbatim. No
+  # inspection buffer here — it was completed (and telemetry emitted)
+  # before this point.
+  defp continue_exchange(state, conn, %{prebuffered_body: raw_body} = parsed, acc) do
+    case H1Connection.send_body_chunk(conn, raw_body) do
+      {:ok, conn} ->
+        acc = Recording.capture_request_data(acc, raw_body)
+        recv_phase(state, conn, parsed, acc)
+
+      {:error, reason, _conn} ->
+        emit_failure_recording(state, parsed, acc, 502)
+        {:error, reason}
+    end
   end
 
   defp continue_exchange(state, conn, parsed, acc) do
