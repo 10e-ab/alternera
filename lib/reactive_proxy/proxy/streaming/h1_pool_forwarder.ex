@@ -2320,10 +2320,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         result -> Map.put(ctx, :spy_test_info, spy_test_info_from_result(result))
       end
 
+    # FR-020 bridge parity: feed the translator-captured body prefix into
+    # the recording tee. When the upstream body exceeded
+    # `body_inspect_max_bytes`, `response_body_recorded` is a strict
+    # prefix of the full upstream bytes — we then bump `tee.total_size`
+    # via `append_response_size/2` for the un-captured remainder so the
+    # http_exchange row shows the full size with a truncated body
+    # content (matches BodyTee threshold-overflow behavior on H1→H1).
+    captured = Map.get(summary, :response_body_recorded, <<>>) || <<>>
+    recorded_size = byte_size(captured)
+    total_size = summary.response_body_size || 0
+    remainder = max(total_size - recorded_size, 0)
+
     result =
       rec_acc
       |> Recording.capture_response_headers(response_headers)
-      |> append_response_size(summary.response_body_size)
+      |> Recording.capture_response_data(captured)
+      |> append_response_size(remainder)
       |> append_response_trailers(summary.response_h2_trailers)
       |> Recording.emit(ctx)
 

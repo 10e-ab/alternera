@@ -153,6 +153,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
                   # (`emit_bridge_recording` prefers `response_h1_headers`
                   # over `response_h2_headers` when present).
                   response_h1_headers: nil,
+                  # Bounded in-memory capture of the response body bytes
+                  # for the recording side (FR-020 parity with the H1→H1
+                  # `response_body_tee` path). Cap = per-tenant
+                  # `body_inspect_max_bytes`. Bytes beyond the cap are
+                  # forwarded to inbound but not captured — exchange row
+                  # then stores the prefix with `response_body_size`
+                  # set to the full upstream count (the forwarder bumps
+                  # `tee.total_size` for the un-captured remainder).
+                  recording_buffer: %{
+                    bytes: [],
+                    size: 0,
+                    cap: SpyInjection.body_cap(tenant_id)
+                  },
                   # Bridge body-assertion buffering (T103 post-T095 follow-up).
                   # `nil` when not buffering; a `%{buf, size, cap, status,
                   # h1_headers, decoded_h2_headers, head_sent?}` map while a
@@ -358,7 +371,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         :ok
     end
 
-    state = %{state | response_body_size: state.response_body_size + byte_size(bytes)}
+    state =
+      state
+      |> capture_for_recording(bytes)
+      |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
 
     if end_stream? do
       maybe_send_chunked_terminator(state, nil)
@@ -538,7 +554,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     cond do
       sb.head_sent? ->
         _ = send_chunk_if_any(state, bytes)
-        state = %{state | response_body_size: state.response_body_size + byte_size(bytes)}
+
+        state =
+          state
+          |> capture_for_recording(bytes)
+          |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
 
         if end_stream? do
           _ = inbound_send(state, "0\r\n\r\n")
@@ -577,9 +597,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # Reconcile `response_body_size`: during buffering this counter
         # stayed at 0 (totals lived in `sb.size`); now that we've flushed
         # `new_size` bytes to inbound, set it to `new_size` rather than
-        # only adding the current chunk's bytes.
+        # only adding the current chunk's bytes. Also capture the current
+        # chunk for recording — `recording_buffer` already holds the prior
+        # `sb.buf` content because the under-cap accumulate leg mirrored
+        # each chunk as it arrived.
         state =
           state
+          |> capture_for_recording(bytes)
           |> stash_spy_result(state.spy_info, spy_status, results)
           |> Map.put(:response_framing, :chunked)
           |> Map.put(:response_body_size, new_size)
@@ -622,7 +646,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
         _ = inbound_send(state, payload)
 
+        # Capture the current chunk for recording — `recording_buffer`
+        # already mirrors the prior `sb.buf` chunks via the under-cap
+        # accumulate leg.
         state
+        |> capture_for_recording(bytes)
         |> stash_spy_result(state.spy_info, spy_status, results)
         |> Map.put(:response_framing, :chunked)
         |> Map.put(:response_body_size, byte_size(body))
@@ -630,6 +658,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         |> Map.put(:spy_buffer, nil)
 
       true ->
+        # Under-cap accumulation: mirror the chunk into `recording_buffer`
+        # so the recording side captures it too. Without this, the
+        # final-chunk leg (and the spy_buffer-overflow leg) would have to
+        # re-walk `sb.buf` for recording — adds duplication, and overflow
+        # bytes that arrived during buffering would be lost since `sb.buf`
+        # is reset to `[]` on overflow.
+        state = capture_for_recording(state, bytes)
         %{state | spy_buffer: %{sb | buf: [bytes | sb.buf], size: new_size}}
     end
   end
@@ -668,6 +703,31 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp send_chunk_if_any(state, bytes), do: inbound_send(state, chunk_frame(bytes))
 
+  # Append `bytes` into `recording_buffer` up to the per-tenant cap.
+  # Truncates without complaint when the cap is reached — the forwarder
+  # uses the captured prefix as the recording body and bumps
+  # `tee.total_size` for the un-captured remainder, so the http_exchange
+  # row carries the full upstream size with a possibly-truncated body
+  # (FR-020 parity with H1→H1's BodyTee threshold behavior).
+  defp capture_for_recording(state, <<>>), do: state
+
+  defp capture_for_recording(state, bytes) do
+    rb = state.recording_buffer
+
+    cond do
+      rb.size >= rb.cap ->
+        state
+
+      rb.size + byte_size(bytes) <= rb.cap ->
+        %{state | recording_buffer: %{rb | bytes: [bytes | rb.bytes], size: rb.size + byte_size(bytes)}}
+
+      true ->
+        take = rb.cap - rb.size
+        prefix = binary_part(bytes, 0, take)
+        %{state | recording_buffer: %{rb | bytes: [prefix | rb.bytes], size: rb.cap}}
+    end
+  end
+
   defp headers_for_eval(decoded_h2_headers, status) do
     # `decoded_h2_headers` already carries `{":status", ...}` from the
     # holder; guard for the defensive case where a future H2 lib variant
@@ -702,12 +762,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp emit_body_truncated_telemetry(state, buffered_bytes) do
+    {_method, target, _version} = state.request_line
+
     :telemetry.execute(
       [:reactive_proxy, :streaming, :spy, :body_truncated],
       %{system_time: System.system_time(), buffered_bytes: buffered_bytes},
       %{
         tenant_id: state.tenant_id,
-        inbound_stream_id: nil,
+        inbound_stream_id: target,
         cap_bytes: SpyInjection.body_cap(state.tenant_id)
       }
     )
@@ -754,7 +816,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # the inbound client actually saw). `nil` when no transformations
       # applied — `emit_bridge_recording` falls back to
       # `response_h2_headers`.
-      response_h1_headers: state.response_h1_headers
+      response_h1_headers: state.response_h1_headers,
+      # FR-020 bridge parity: bounded in-memory capture of the response
+      # body bytes for the recording side. May be a strict prefix of the
+      # full upstream body (`< response_body_size`) when the body
+      # exceeded `body_inspect_max_bytes`; the forwarder bumps
+      # `tee.total_size` for the remainder so the http_exchange row
+      # shows the full upstream count with a truncated body content.
+      response_body_recorded:
+        state.recording_buffer.bytes |> Enum.reverse() |> IO.iodata_to_binary()
     }
 
     send(
