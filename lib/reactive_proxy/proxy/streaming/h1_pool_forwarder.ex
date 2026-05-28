@@ -2001,7 +2001,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            # but no mock fired; thread it (and the request seq) into the
            # translator so it can inject result lines on the H1 response head.
            spy_info: Map.get(parsed, :spy_info),
-           request_seq: request_test_seq(parsed)
+           request_seq: request_test_seq(parsed),
+           # FR-020 bridge parity. Pass the matched rules so the translator
+           # can apply response-header transformations on the way back to
+           # inbound. Only rules with `:response_transformations` need to
+           # flow — but cheaper to forward the full list and let the
+           # translator filter than to filter here twice.
+           applied_rules: get_in(parsed, [:rule_meta, :applied_rules]) || []
          ) do
       {:ok, handle} ->
         if has_body? do
@@ -2271,20 +2277,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp emit_bridge_recording(state, parsed, rec_acc, summary) do
     status = summary.status || 0
 
+    # FR-020 bridge parity: when the translator applied response-header
+    # rule transformations, prefer the post-transformation H1 list so
+    # the recording reflects what the client actually saw. Prepend
+    # `:status` to mimic the H2-decoded shape the recorder expects.
     response_headers =
-      case summary.response_h2_headers do
-        list when is_list(list) and list != [] -> list
-        _ -> [{":status", Integer.to_string(status)}]
+      cond do
+        is_list(Map.get(summary, :response_h1_headers)) and
+            summary.response_h1_headers != [] ->
+          [{":status", Integer.to_string(status)} | summary.response_h1_headers]
+
+        is_list(summary.response_h2_headers) and summary.response_h2_headers != [] ->
+          summary.response_h2_headers
+
+        true ->
+          [{":status", Integer.to_string(status)}]
       end
 
-    # T103 bridge spy: thread `spy_test_info` into the bridge context so
-    # the recorder persists a `test_executions` row matching the H1→H1
-    # path (T098 parity). The translator captures the spy result in its
-    # own process; we can't read it from `Process.get` here.
+    # Bridge-path recording ctx threads three optional bookkeeping fields
+    # alongside `bridge_ctx`, mirroring the H1→H1 `do_emit_recording`
+    # path:
+    #
+    #   * `:rule_meta` — `routing_rules_applied` / `matching_rules` /
+    #     `applied_rules` from `parsed.rule_meta`, so bridged exchanges
+    #     show the same rule-engine bookkeeping in `http_exchanges` as
+    #     the regular pool path.
+    #   * `:spy_test_info` — built from `summary.spy_result` (the
+    #     translator captures the eval result in its own process; we
+    #     can't read it via `Process.get` here, hence the summary hop).
+    #     Drives T098 `test_executions` persistence.
+    ctx = bridge_ctx(state, parsed)
+
+    ctx =
+      case Map.get(parsed, :rule_meta) do
+        nil -> ctx
+        rule_meta -> Map.put(ctx, :rule_meta, rule_meta)
+      end
+
     ctx =
       case Map.get(summary, :spy_result) do
-        nil -> bridge_ctx(state, parsed)
-        result -> Map.put(bridge_ctx(state, parsed), :spy_test_info, spy_test_info_from_result(result))
+        nil -> ctx
+        result -> Map.put(ctx, :spy_test_info, spy_test_info_from_result(result))
       end
 
     result =

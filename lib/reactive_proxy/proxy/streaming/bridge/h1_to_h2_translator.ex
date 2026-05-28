@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, SpyInjection}
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
 
@@ -66,6 +67,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         * `:request_seq` — `REACTIVE-PROXY-TEST-SEQ` request header value;
           echoed on the spy response when present (parity with the H1→H1
           path's `request_test_seq/1`).
+        * `:applied_rules` — list of applied routing rules (the subset
+          of `parsed.rule_meta.applied_rules` that carry
+          `response_transformations`). Mirrors the H1→H1 path's
+          `maybe_apply_response_transformations/4`: header mutations
+          are applied to the H1 response header list before the head is
+          serialized and emitted. Summary carries the transformed list
+          back to the owner as `:response_h1_headers` so the recording
+          reflects what the inbound client saw (FR-020 parity).
   """
   @spec start(
           inbound_socket :: term(),
@@ -82,6 +91,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     transport = Keyword.get(opts, :transport, :tcp)
     spy_info = Keyword.get(opts, :spy_info)
     request_seq = Keyword.get(opts, :request_seq)
+    applied_rules = Keyword.get(opts, :applied_rules, [])
 
     decoded_h2_headers = HeaderTranslator.h1_to_h2(request_line, h1_request_headers, scheme)
     end_stream_on_headers? = request_end_stream? and byte_size(request_body) == 0
@@ -135,6 +145,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
                   request_seq: request_seq,
                   spy_result: nil,
                   tenant_id: tenant_id,
+                  applied_rules: applied_rules,
+                  # Set on the `{:headers, ...}` event when
+                  # `applied_rules` carries response transformations;
+                  # ridden back to the owner via `:exchange_done` so the
+                  # recording reflects the transformed headers
+                  # (`emit_bridge_recording` prefers `response_h1_headers`
+                  # over `response_h2_headers` when present).
+                  response_h1_headers: nil,
                   # Bridge body-assertion buffering (T103 post-T095 follow-up).
                   # `nil` when not buffering; a `%{buf, size, cap, status,
                   # h1_headers, decoded_h2_headers, head_sent?}` map while a
@@ -253,6 +271,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp handle_outbound_event(state, {:headers, decoded_h2_headers, end_stream?}) do
     {status, h1_headers} = HeaderTranslator.response_h2_to_h1(decoded_h2_headers)
+    {h1_headers, state} = maybe_apply_response_transformations(state, status, h1_headers)
     state = %{state | response_h2_headers: decoded_h2_headers}
 
     if spy_needs_body_buffering?(state, status, end_stream?) do
@@ -400,6 +419,65 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp maybe_send_chunked_terminator(_state, _), do: :ok
+
+  ## ── response-header rule transformations (FR-020 bridge parity) ───────
+
+  # When the request's matched rules carry response-side transformations,
+  # apply them to the decoded H1 header list BEFORE framing / spy
+  # injection / serialization. Mirrors
+  # `H1PoolForwarder.maybe_apply_response_transformations/4`. The
+  # transformed list is also stashed on state for `finalize/2` to
+  # forward to the recording.
+  defp maybe_apply_response_transformations(%{applied_rules: []} = state, _status, h1_headers) do
+    {h1_headers, state}
+  end
+
+  defp maybe_apply_response_transformations(state, status, h1_headers) do
+    rules_with_resp =
+      Enum.filter(state.applied_rules, fn rule ->
+        case Map.get(rule, :response_transformations) do
+          nil -> false
+          [] -> false
+          %{} = m when map_size(m) == 0 -> false
+          _ -> true
+        end
+      end)
+
+    if rules_with_resp == [] do
+      {h1_headers, state}
+    else
+      headers_map = Enum.reduce(h1_headers, %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+      response_map = %{headers: headers_map, status: status, body: <<>>}
+
+      transformed =
+        try do
+          RoutingRuleTransformer.apply_response_transformations(response_map, rules_with_resp)
+        rescue
+          e ->
+            require Logger
+
+            Logger.warning(
+              "[H1ToH2Translator] response transformation error: " <>
+                Exception.format(:error, e, __STACKTRACE__)
+            )
+
+            response_map
+        end
+
+      new_headers =
+        Enum.map(transformed.headers || %{}, fn {k, v} ->
+          {String.downcase(to_string(k)), header_value_to_string(v)}
+        end)
+
+      {new_headers, %{state | response_h1_headers: new_headers}}
+    end
+  end
+
+  defp header_value_to_string([v]) when is_binary(v), do: v
+  defp header_value_to_string([v]), do: to_string(v)
+  defp header_value_to_string(v) when is_binary(v), do: v
+  defp header_value_to_string(vs) when is_list(vs), do: Enum.map_join(vs, ", ", &to_string/1)
+  defp header_value_to_string(v), do: to_string(v)
 
   ## ── spy injection (T103 bridge parity with H1→H1) ──────────────────────
 
@@ -670,7 +748,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # `test_executions` row via `spy_test_info` (T098 parity). `nil` when
       # no spy matched or when the response never reached the headers-emit
       # handler (e.g. translator aborted before upstream replied).
-      spy_result: state.spy_result
+      spy_result: state.spy_result,
+      # FR-020 bridge parity: when response-side rule transformations
+      # ran, this list is the post-transformation H1 header list (what
+      # the inbound client actually saw). `nil` when no transformations
+      # applied — `emit_bridge_recording` falls back to
+      # `response_h2_headers`.
+      response_h1_headers: state.response_h1_headers
     }
 
     send(
