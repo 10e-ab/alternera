@@ -84,10 +84,9 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
     ReactiveProxy.SystemTest.Bootstrap.start_distributed()
     Node.connect(@proxy_node)
 
-    # T106: the H1 pool path now handles interception (rules/mocks/spies)
-    # inline, so there is no interception → BFF fallback to bypass — H1
-    # bridge dispatch always runs on the pool path (default
-    # streaming_h1_via_pool: true).
+    # T107: the H1 pool path is the sole H1 forward path and handles
+    # interception (rules/mocks/spies) inline — H1 bridge dispatch always
+    # runs through it.
     tenant = SystemTestHelper.get_system_test_tenant()
 
     # Defensively restore the three bridge controls to their defaults at the

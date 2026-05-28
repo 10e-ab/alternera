@@ -9,15 +9,14 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
   Phase G / T100–T101 — port-validation for `H1PoolForwarder` URL/header-only
   mock dispatch.
 
-  Mirrors a slice of `streaming_mock_url_match_test.exs`. Post-T106 the H1
+  Mirrors a slice of `streaming_mock_url_match_test.exs`. Post-T107 the H1
   pool path serves URL/header mock dispatch inline (`TestExecutor.execute`
   at HEADERS-received, synthesizing the mock and never opening upstream) —
-  there is no `tenant_has_interception?` → `ByteFaithfulForward` fallback,
-  so the mock MUST be served by the pool path itself whenever
-  `streaming_h1_via_pool` is on (the default, pinned in setup_all).
+  `H1PoolForwarder` is the sole H1 forward path so the mock MUST be served
+  by it.
 
-  Requires distributed Erlang to set the pool flag on the running proxy
-  node. The proxy must be started with:
+  Requires distributed Erlang to attach to the proxy node for the cleanup
+  RPCs. The proxy must be started with:
 
       iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
 
@@ -47,8 +46,8 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
 
     unless Node.alive?() and Node.connect(@proxy_node) do
       raise """
-      Test requires distributed Erlang to set the proxy node's
-      `streaming_h1_via_pool` flag. Start the proxy with:
+      Test requires distributed Erlang to attach to the proxy node. Start
+      the proxy with:
 
         iex --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret -S mix phx.server
       """
@@ -58,27 +57,8 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     cleanup_all_tests(@tenant_id, api_key)
     on_exit(fn -> cleanup_all_tests(@tenant_id, api_key) end)
 
-    # Ensure the pool path is engaged for this tenant (Phase F default
-    # leaves it on, but pin explicitly so the test is hermetic).
-    original_via_pool =
-      :rpc.call(@proxy_node, Application, :get_env, [
-        :reactive_proxy,
-        :streaming_h1_via_pool,
-        :unset
-      ])
-
-    :rpc.call(@proxy_node, Application, :put_env, [
-      :reactive_proxy,
-      :streaming_h1_via_pool,
-      true
-    ])
-
-    # T106: the H1 pool path now serves URL/header mock dispatch inline —
-    # there is no interception → BFF fallback to bypass, so the pool path
-    # runs whenever `streaming_h1_via_pool` is on (default + pinned above).
-    on_exit(fn ->
-      restore_env(@proxy_node, :streaming_h1_via_pool, original_via_pool)
-    end)
+    # T107: the H1 pool path is the sole H1 forward path and serves
+    # URL/header mock dispatch inline — no opt-in flag needed.
 
     {:ok, api_key: api_key}
   end
@@ -471,16 +451,6 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
   # ------------------------------------------------------------------
   # Helpers (mirror streaming_mock_url_match_test.exs)
   # ------------------------------------------------------------------
-
-  defp restore_env(node, key, :unset) do
-    :rpc.call(node, Application, :delete_env, [:reactive_proxy, key])
-    :ok
-  end
-
-  defp restore_env(node, key, value) do
-    :rpc.call(node, Application, :put_env, [:reactive_proxy, key, value])
-    :ok
-  end
 
   defp create_routing_rule(tenant_id, attrs, api_key) do
     url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"

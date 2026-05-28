@@ -119,7 +119,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   # spies / body-matchers inline (Phase G T101–T103), honors h2c upgrades
   # via `H2cUpgrade.execute_upgrade`, and drives WebSocket upgrades via
   # `Streaming.WebSocketUpgrade` (T104). The former `streaming_h1_via_pool`
-  # opt-out (the canary rollback-to-BFF lever) is gone with it.
+  # opt-out (the canary rollback-to-BFF lever) was deleted in the post-T095
+  # cleanup pass alongside the dead config default.
   defp dispatch_h1(inbound_socket, ctx, decision, opts) do
     dispatch_h1_via_pool(inbound_socket, ctx, decision, opts)
   end

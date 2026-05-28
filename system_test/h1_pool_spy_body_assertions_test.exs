@@ -27,9 +27,9 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
        and still pass the full upstream body through (no bytes dropped —
        the proxy re-frames the response as chunked).
 
-  Post-T106 the H1 pool path handles interception (rules/mocks/spies)
-  inline with no `ByteFaithfulForward` fallback, so a spy request takes the
-  pool path by default (`streaming_h1_via_pool: true`).
+  Post-T107 `H1PoolForwarder` is the sole H1 forward path (ByteFaithfulForward
+  retired) and runs rules/mocks/spies/body-matchers inline; a spy request
+  always takes the pool path with no opt-out flag needed.
   """
 
   use ExUnit.Case, async: false
@@ -59,8 +59,8 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
 
     unless Node.alive?() and Node.connect(@proxy_node) do
       raise """
-      Test requires distributed Erlang to set the proxy node's
-      `streaming_h1_via_pool` flag.
+      Test requires distributed Erlang to attach to the proxy node for
+      remote telemetry.
       """
     end
 
@@ -71,14 +71,10 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
     {:ok, _} = SystemTestHelper.update_tenant_via_api(tenant.id, %{body_inspect_max_bytes: @cap_bytes})
 
-    original_via_pool = get_env(:streaming_h1_via_pool)
-    put_env(:streaming_h1_via_pool, true)
-
     on_exit(fn ->
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
       SystemTestHelper.update_tenant_via_api(tenant.id, %{body_inspect_max_bytes: 1_048_576})
-      restore_env(:streaming_h1_via_pool, original_via_pool)
     end)
 
     {:ok, tenant: tenant}
@@ -217,11 +213,6 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
     name = String.downcase(name)
     Enum.find_value(headers, fn {k, v} -> if String.downcase(k) == name, do: v, else: nil end)
   end
-
-  defp get_env(key), do: :rpc.call(@proxy_node, Application, :get_env, [:reactive_proxy, key, :unset])
-  defp put_env(key, value), do: :rpc.call(@proxy_node, Application, :put_env, [:reactive_proxy, key, value])
-  defp restore_env(key, :unset), do: :rpc.call(@proxy_node, Application, :delete_env, [:reactive_proxy, key])
-  defp restore_env(key, value), do: put_env(key, value)
 
   defp drain_until_truncated(timeout_ms) do
     deadline = System.monotonic_time(:millisecond) + timeout_ms
