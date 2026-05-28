@@ -1,0 +1,267 @@
+defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
+  @moduledoc """
+  Pure-function helpers for evaluating a spy's assertions against an upstream
+  response and serializing the result into the `reactive-proxy-test-*` header
+  lines that get injected into the response head.
+
+  Used by:
+
+    * `ReactiveProxy.Proxy.Streaming.H1PoolForwarder` (H1→H1 path) — splices
+      result lines into the raw HTTP/1.1 head bytes before forwarding.
+    * `ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator` (H1→H2 path) —
+      appends result lines onto the decoded H1 header list before serializing
+      the H1 response head built from the H2 :headers event.
+    * `ReactiveProxy.Proxy.Streaming.H2HolderCodec` (H2 inbound path) — its
+      own `inject_spy_result_headers/4` keeps the H2 wire-format injection;
+      both paths share the assertion eval here so spy result semantics stay
+      identical regardless of forwarding mode.
+
+  All functions are stateless. The forwarder still owns telemetry +
+  `Process.put`-based stashing of the result for `test_executions`
+  persistence; this module only computes the headers + result triple.
+  """
+
+  require Logger
+
+  @doc """
+  Evaluate the spy's assertions against the response. Mirrors
+  `H2HolderCodec.evaluate_spy_assertions/4` exactly — same `TestExecutor`
+  call, same `environment_id` threading, same error-to-`:success` fallback.
+
+  `resp_headers_list` is a `[{name, value}]` list from either
+  `H1Connection.recv_response_head/2` (H1) or `Bridge.HeaderTranslator.response_h2_to_h1/1`
+  (bridge). Callers MUST prepend `{":status", Integer.to_string(status)}` so
+  `status_code` assertions see the integer status — `recv_response_head` and
+  the bridge both return status separately.
+
+  `body_bin` is `<<>>` for spies that assert only on URL/headers and for the
+  bridge MVP path (no body buffering yet); spies with response-body
+  assertions on H1→H1 buffer via `recv_spy_buffered_body/6` and pass the real
+  bytes here (or `<<>>` when the body exceeds the per-tenant cap).
+
+  Returns `{spy_status, assertion_results}` where `spy_status` is
+  `:success | :failure` and `assertion_results` is a map carrying the
+  per-assertion outcomes plus `:evaluation_duration_us`.
+  """
+  @spec evaluate(map(), [{String.t(), String.t()}], non_neg_integer(), binary()) ::
+          {:success | :failure, map()}
+  def evaluate(spy_info, resp_headers_list, response_time_us, body_bin) do
+    request = Map.get(spy_info, :rule_request) || %{}
+    response = build_response_for_spy(resp_headers_list, response_time_us, body_bin)
+    tenant_id = Map.get(spy_info, :tenant_id)
+
+    test = %{
+      id: Map.get(spy_info, :test_id),
+      name: Map.get(spy_info, :test_name),
+      assertions: Map.get(spy_info, :assertions),
+      environment_id: Map.get(spy_info, :environment_id)
+    }
+
+    {status, assertion_results, evaluation_duration, _t, _req, _resp, _tid} =
+      ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+        test,
+        request,
+        response,
+        response_time_us,
+        tenant_id
+      )
+
+    results =
+      case assertion_results do
+        %{} = m -> Map.put(m, :evaluation_duration_us, evaluation_duration)
+        other -> other
+      end
+
+    {status, results}
+  rescue
+    e ->
+      Logger.warning(
+        "[SpyInjection] spy evaluation error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:success, %{assertions: []}}
+  end
+
+  @doc """
+  Build the `[{name, value}]` list of `reactive-proxy-test-*` headers
+  describing the spy result.
+
+    * `reactive-proxy-test-executed: true`
+    * `reactive-proxy-test-type: spy`
+    * `reactive-proxy-test-id: <id>`
+    * `reactive-proxy-test-definition-id: <id>` (matches H1→H1 today)
+    * `reactive-proxy-test-result: success | failure`
+    * `reactive-proxy-test-seq: <seq>` (when the request carried a seq)
+    * `reactive-proxy-test-failure-reason: <"; "-joined reasons>` (failures only)
+  """
+  @spec build_header_lines(map(), :success | :failure, map(), binary() | nil) ::
+          [{String.t(), String.t()}]
+  def build_header_lines(spy_info, status, assertion_results, seq) do
+    test_id = Map.get(spy_info, :test_id)
+    status_str = if status == :success, do: "success", else: "failure"
+
+    base = [
+      {"reactive-proxy-test-executed", "true"},
+      {"reactive-proxy-test-type", "spy"},
+      {"reactive-proxy-test-id", to_string(test_id)},
+      {"reactive-proxy-test-definition-id", to_string(test_id)},
+      {"reactive-proxy-test-result", status_str}
+    ]
+
+    base =
+      case seq do
+        s when is_binary(s) and s != "" -> base ++ [{"reactive-proxy-test-seq", s}]
+        _ -> base
+      end
+
+    case extract_failure_reasons(assertion_results) do
+      "" -> base
+      reasons -> base ++ [{"reactive-proxy-test-failure-reason", reasons}]
+    end
+  end
+
+  @doc """
+  Splice the spy header key-value pairs into the raw HTTP/1.1 head bytes
+  immediately before the terminating `\\r\\n\\r\\n`. Each pair becomes one
+  `Name: value\\r\\n` wire line. Returns `raw` unchanged on empty list or
+  when the double-CRLF terminator is not found (defensive — caller is
+  expected to pass output from `H1Connection.recv_response_head/2` which
+  always carries the terminator).
+
+  Used only by the raw-byte H1→H1 path. The bridge path appends headers to
+  the decoded list before re-serializing the head, so it doesn't need a
+  splice step.
+  """
+  @spec splice_into_raw(binary(), [{String.t(), String.t()}]) :: binary()
+  def splice_into_raw(raw, []), do: raw
+
+  def splice_into_raw(raw, spy_kv_pairs) do
+    case :binary.match(raw, "\r\n\r\n") do
+      {pos, 4} ->
+        before = binary_part(raw, 0, pos + 2)
+        after_part = binary_part(raw, pos + 2, byte_size(raw) - pos - 2)
+        spy_block = Enum.map_join(spy_kv_pairs, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
+        before <> spy_block <> after_part
+
+      :nomatch ->
+        raw
+    end
+  end
+
+  @doc """
+  True when the spy's assertions reference the response body
+  (`response_body` or `response_binary_body`). Walks both legacy flat-list
+  assertion shapes and the grouped `%{"assertions" => [...], "groups" => [...]}`
+  shape used by the rule compiler.
+
+  Used to decide whether a streaming-path spy needs to buffer the upstream
+  body before evaluating: H1→H1 routes to `recv_spy_buffered_body/6`, the
+  H1→H2 bridge translator enters its own buffering mode.
+  """
+  @spec assertions_touch_body?(map() | list() | nil) :: boolean()
+  def assertions_touch_body?(%{assertions: assertions}) when not is_nil(assertions) do
+    do_assertions_touch_body?(assertions)
+  end
+
+  def assertions_touch_body?(spec) when is_map(spec) or is_list(spec) do
+    do_assertions_touch_body?(spec)
+  end
+
+  def assertions_touch_body?(_), do: false
+
+  @doc """
+  Upper bound on bytes accumulated for a spy's body assertion. Reads
+  `ReactiveProxy.Settings.get_body_inspect_max_bytes/1` so the per-tenant
+  body-inspection cap also governs spy buffering. Falls back to
+  `BodyStorage.inline_threshold/0` when `tenant_id` is `nil` or the setting
+  isn't a positive integer.
+  """
+  @spec body_cap(binary() | nil) :: pos_integer()
+  def body_cap(nil), do: ReactiveProxy.BodyStorage.inline_threshold()
+
+  def body_cap(tenant_id) when is_binary(tenant_id) do
+    case ReactiveProxy.Settings.get_body_inspect_max_bytes(tenant_id) do
+      n when is_integer(n) and n > 0 -> n
+      _ -> ReactiveProxy.BodyStorage.inline_threshold()
+    end
+  end
+
+  ## ── internal helpers ─────────────────────────────────────────────────────
+
+  defp do_assertions_touch_body?(%{} = node) do
+    inner = Map.get(node, "assertions") || Map.get(node, :assertions) || []
+    groups = Map.get(node, "groups") || Map.get(node, :groups) || []
+    Enum.any?(inner, &body_assertion?/1) or Enum.any?(groups, &do_assertions_touch_body?/1)
+  end
+
+  defp do_assertions_touch_body?(list) when is_list(list) do
+    Enum.any?(list, &body_assertion?/1)
+  end
+
+  defp do_assertions_touch_body?(_), do: false
+
+  defp body_assertion?(%{} = a) do
+    case Map.get(a, "type") || Map.get(a, :type) do
+      "response_body" -> true
+      "response_binary_body" -> true
+      :response_body -> true
+      :response_binary_body -> true
+      _ -> false
+    end
+  end
+
+  defp body_assertion?(_), do: false
+
+  # Build the response map TestExecutor.evaluate_assertions_post_response/5
+  # consumes. Mirrors `H2HolderCodec.build_response_for_assertions/3`.
+  defp build_response_for_spy(resp_headers_list, response_time_us, body_bin) do
+    status =
+      case Enum.find_value(resp_headers_list, fn
+             {":status", v} -> v
+             _ -> nil
+           end) do
+        nil ->
+          0
+
+        v ->
+          case Integer.parse(v) do
+            {n, _} -> n
+            _ -> 0
+          end
+      end
+
+    headers =
+      resp_headers_list
+      |> Enum.reject(fn {k, _} -> String.starts_with?(to_string(k), ":") end)
+      |> Enum.reduce(%{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+
+    {text_body, binary_body} =
+      cond do
+        byte_size(body_bin) == 0 -> {"", nil}
+        String.valid?(body_bin) -> {body_bin, nil}
+        true -> {nil, body_bin}
+      end
+
+    %{
+      status: status,
+      status_code: status,
+      headers: headers,
+      body: body_bin,
+      response_text_body: text_body,
+      response_binary_body: binary_body,
+      response_time_us: response_time_us
+    }
+  end
+
+  defp extract_failure_reasons(%{} = assertion_results) do
+    assertion_results
+    |> Map.get(:assertions, [])
+    |> Enum.filter(fn a -> not Map.get(a, :passed, true) end)
+    |> Enum.map(fn a -> Map.get(a, :reason) end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("; ")
+  end
+
+  defp extract_failure_reasons(_), do: ""
+end
