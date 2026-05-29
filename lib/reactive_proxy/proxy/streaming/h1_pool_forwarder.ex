@@ -699,8 +699,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Drain the request body into a recording accumulator pre-stamped with
-  # `forwarding_mode_override: :mock`. We reuse the existing drain helpers
+  # Drain the request body into a recording accumulator for a mock-served
+  # exchange (no upstream connection). We reuse the existing drain helpers
   # so chunked / content-length / no-body cases are handled identically
   # to the early-failure path. Returns `{acc, state, drain_ok?}` —
   # `drain_ok?` is false when the body couldn't be fully consumed (over
@@ -744,7 +744,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       request_headers: pseudo ++ parsed.headers,
       record_id: Uniq.UUID.uuid7(),
       url: url,
-      forwarding_mode_override: :mock,
       on_overflow: overflow_strategy_for(state.tenant_id, url),
       threshold: BodyStorage.inline_threshold(),
       tenant_id: state.tenant_id,
@@ -756,9 +755,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     ctx = %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
-      # `:mock` so even if Recording falls back to ctx default the exchange
-      # is tagged correctly; the override on the accumulator wins.
-      forwarding_mode_default: :mock,
       client_protocol: parsed.version,
       # No upstream connection was opened — no upstream protocol /
       # ALPN to report. Leave nil so the recorder/UI shows blanks
@@ -2386,12 +2382,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
-      # Distinguishes bridge recordings from the regular `:h1_pool` path
-      # so operators can filter on this at a glance.
-      forwarding_mode_default: :h1_to_h2_bridge,
       client_protocol: parsed.version,
       # The whole point of the bridge: upstream side is H2 even though
-      # the inbound was H1.
+      # the inbound was H1. This drives the recorded `protocol_version`
+      # (and the Observatory "Protocol Flow" H1 → H2 / bridge tag).
       upstream_protocol: "HTTP/2",
       alpn_protocol: if(state.upstream_scheme == :https, do: "h2", else: nil),
       inbound_connection_id: state.inbound_connection_id,
@@ -3446,7 +3440,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
-      forwarding_mode_default: :h1_pool,
       client_protocol: parsed.version,
       upstream_protocol: "HTTP/1.1",
       alpn_protocol: if(state.upstream_scheme == :https, do: "http/1.1", else: nil),
@@ -3516,10 +3509,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     ctx = %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
-      # `:h1_pool` distinguishes recordings produced by this codec from
-      # the legacy ByteFaithfulForward (`:byte_faithful`) and the H2
-      # streaming codec — operators can filter on this at a glance.
-      forwarding_mode_default: :h1_pool,
       client_protocol: parsed.version,
       # The H1 pool path always speaks HTTP/1.1 to upstream — the
       # worker advertises ALPN "http/1.1" on TLS connects. Override

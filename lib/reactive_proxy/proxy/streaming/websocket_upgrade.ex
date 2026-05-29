@@ -661,7 +661,6 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       auth_method: auth_info_field(state, :method),
       auth_ip: Map.get(state, :client_ip),
       client_protocol: "HTTP/1.1",
-      forwarding_mode: :streaming,
       original_body_size: 0,
       inbound_connection_id: inbound_connection_id_from(state),
       request_trailing_headers: []

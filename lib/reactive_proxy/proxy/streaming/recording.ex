@@ -72,7 +72,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               # this. Filtered through `DataRedactor` like regular
               # response headers at emit time.
               response_trailers: [],
-              forwarding_mode_override: nil,
               # Lazy body-tee config used by `capture_request_data/2` and
               # `capture_response_data/2` when the caller hasn't pre-
               # allocated tees. `nil` → legacy `BodyTee :discard` default
@@ -99,7 +98,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
           optional(:alpn_protocol) => binary() | nil,
           optional(:stream_id) => pos_integer() | nil,
           optional(:multiplexed?) => boolean(),
-          optional(:forwarding_mode_default) => atom(),
           optional(:client_protocol) => binary()
         }
 
@@ -113,8 +111,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     * `:request_url` — explicit URL when the codec already computed one;
        otherwise built from `:scheme`/`:authority`/`:path` at emit time.
     * `:record_id` — pre-allocated UUIDv7; otherwise generated at emit.
-    * `:forwarding_mode_override` — overrides `ctx.forwarding_mode_default`
-       for this stream (e.g. fallback path).
 
   Body-storage opts (all optional; pass them when the codec wants
   inline body bytes recorded for small bodies and a truncation marker
@@ -142,7 +138,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       request_headers: Keyword.get(opts, :request_headers, []),
       request_url: Keyword.get(opts, :request_url) || Keyword.get(opts, :url),
       record_id: Keyword.get(opts, :record_id),
-      forwarding_mode_override: Keyword.get(opts, :forwarding_mode_override),
       body_storage_config: build_body_storage_config(opts)
     }
   end
@@ -392,7 +387,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         auth_method: stringify_auth_method(Map.get(ctx, :auth_method)),
         auth_ip: client_ip,
         client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
-        forwarding_mode: acc.forwarding_mode_override || Map.get(ctx, :forwarding_mode_default),
         # Rule-engine bookkeeping threaded from the H2 holder via
         # `ctx.rule_meta`. Without this, streaming-path exchanges
         # record `rules_applied=false` and nil mode even when the

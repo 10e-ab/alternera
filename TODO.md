@@ -35,6 +35,8 @@
 ### Bugs
 ### Database
 - [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables.
+- [ ] Fix misleading `http_exchanges` protocol column naming. `protocol_version` is NOT a generic "request/response version" (as its description in `http_exchange.ex:712` claims) — on the streaming path it's assigned the **upstream** protocol (`streaming/recording.ex:430,451` → `protocol_version: upstream_protocol`), paired with `client_protocol` (the inbound side, `recording.ex:394`). The Observatory "Protocol Flow" line reads them as exactly that Client→Upstream pair. Rename the column to `upstream_protocol` to mirror `client_protocol`, and fix the schema description. Before relying on it, verify the legacy `http_proxy_server.ex` recording path stamps it with the same "upstream" meaning (not the request's HTTP version) — possible cross-path inconsistency.
+  - ~~Related: remove the redundant/incoherent `forwarding_mode` field~~ **DONE (2026-05-29)** — attribute + Postgres column dropped (`20260529093008_drop_forwarding_mode`), all writers removed, Observatory now derives topology in `protocol_flow/1`, ~13 system tests + 1 unit test updated. Mock is NOT derivable from protocols (records `protocol_version "HTTP/1.1"` like a real forward) — the reliable mock signal is `test_executed`/`executed_test_id`. See `docs/FORWARDING_MODE_CLEANUP_PLAN.md`. The `protocol_version → upstream_protocol` rename above is the remaining (held) follow-up.
 
 ## Testing Infrastructure
 

@@ -169,9 +169,12 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode == :h1_pool,
-           "Expected :h1_pool forwarding_mode (mock was skipped over cap), got " <>
-             inspect(exchange.forwarding_mode)
+    # forwarding_mode removed; mock was skipped over cap, so the request forwarded
+    # via the H1 pool → H1→H1 topology (a mock would have a nil upstream).
+    assert exchange.client_protocol == "HTTP/1.1" and
+             exchange.protocol_version == "HTTP/1.1",
+           "Expected H1→H1 topology (mock skipped over cap), got " <>
+             "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}"
   end
 
   test "URL/method/header mocks/rules still apply alongside the skipped body matcher" do
@@ -209,8 +212,12 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     # prevent URL/method/header-based mocks/rules from applying. With no
     # URL mock configured for this path the request forwards to upstream
     # via the H1 pool, which records `:h1_pool`.
-    assert exchange.forwarding_mode in [:mock, :streaming, :h1_pool],
-           "Expected :mock (URL match), :streaming, or :h1_pool, got #{inspect(exchange.forwarding_mode)}"
+    # forwarding_mode removed; with no URL mock for this path the request forwards
+    # to upstream via the H1 pool → H1→H1 topology.
+    assert exchange.client_protocol == "HTTP/1.1" and
+             exchange.protocol_version == "HTTP/1.1",
+           "Expected H1→H1 topology (forwards via H1 pool), got " <>
+             "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}"
   end
 
   defp build_large_json(target_size) do

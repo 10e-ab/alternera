@@ -444,8 +444,11 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     exchange = wait_for_recording(test_id, 5_000)
     assert exchange != nil, "Exchange not recorded for #{test_id}"
 
-    assert exchange.forwarding_mode == :mock,
-           "Pool-path mock fire must record forwarding_mode :mock — got #{inspect(exchange.forwarding_mode)}"
+    # forwarding_mode removed; the reliable mock signal is the recorded test
+    # execution (executed_test_id / test_executed), not the protocol.
+    assert exchange.test_executed == true and exchange.executed_test_id == mock.id,
+           "Pool-path mock fire must record the executed mock test — got test_executed=" <>
+             "#{inspect(exchange.test_executed)} executed_test_id=#{inspect(exchange.executed_test_id)}"
   end
 
   # ------------------------------------------------------------------

@@ -19,7 +19,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2BodyRecordingTest do
 
   Confirmed via SQL probe:
     SELECT response_body_size, octet_length(response_text_body) FROM
-    http_exchanges WHERE forwarding_mode = 'h1_to_h2_bridge' …
+    http_exchanges WHERE client_protocol = 'HTTP/1.1' AND protocol_version = 'HTTP/2' …
   → `body_len` was always `nil`; H1→H1 (`h1_pool`) populated it
   matching `response_body_size`.
 

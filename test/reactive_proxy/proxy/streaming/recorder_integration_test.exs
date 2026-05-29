@@ -8,8 +8,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
 
   These tests are written before the streaming forwarder exists (TDD red
   phase). They will fail until:
-    - the streaming forwarder hands the recorder `forwarding_mode: :streaming`
-      with raw_headers preserved (T046)
+    - the streaming forwarder hands the recorder raw_headers preserved (T046)
     - inbound/outbound connection rows are linked (FR-033a)
     - independent recorder-side decompression for storage (FR-029h)
 
@@ -54,7 +53,6 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
       tenant_id: tenant_id,
       proxy_user_id: nil,
       client_protocol: "HTTP/1.1",
-      forwarding_mode: :streaming,
       inbound_connection_id: nil,
       outbound_connection_id: nil,
       raw_request_headers: nil,
@@ -78,8 +76,8 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
 
   defp wait_for_persisted_exchange(record_id, attempts \\ 50) do
     case TrafficRepo.query(
-           "SELECT id, forwarding_mode, request_headers, response_headers, request_body, response_body, inbound_connection_id, outbound_connection_id FROM http_exchanges WHERE id = $1",
-           [Ecto.UUID.dump!(record_id) |> elem(1)]
+           "SELECT id, request_headers, response_headers, request_text_body, response_text_body, inbound_connection_id, outbound_connection_id FROM http_exchanges WHERE id = $1",
+           [Ecto.UUID.dump!(record_id)]
          ) do
       {:ok, %{rows: [row]}} ->
         {:ok, row}
@@ -90,24 +88,6 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
 
       other ->
         {:error, other}
-    end
-  end
-
-  describe "forwarding_mode :streaming" do
-    test "streaming exchange persists with forwarding_mode = :streaming" do
-      tenant = create_tenant(%{})
-      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-
-      prepared = build_prepared_request(tenant.id)
-      response = build_response()
-
-      HttpExchangeRecorder.record_exchange_async(prepared, response, 1500, 0)
-
-      assert {:ok, [_id, mode | _]} = wait_for_persisted_exchange(prepared.record_id)
-      # `:streaming` is one of the values allowed by the http_exchanges
-      # constraint after T002. The recorder MUST persist it without
-      # falling back to :parse_reserialize.
-      assert to_string(mode) == "streaming"
     end
   end
 
@@ -143,7 +123,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
 
       HttpExchangeRecorder.record_exchange_async(prepared, response, 1500, 0)
 
-      assert {:ok, [_id, _mode, request_headers, response_headers | _]} =
+      assert {:ok, [_id, request_headers, response_headers | _]} =
                wait_for_persisted_exchange(prepared.record_id)
 
       # request_headers and response_headers are stored as JSONB; the
@@ -179,7 +159,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
       HttpExchangeRecorder.record_exchange_async(prepared, build_response(), 1500, 0)
 
       assert {:ok, row} = wait_for_persisted_exchange(prepared.record_id)
-      [_id, _mode, _req_h, _resp_h, _req_b, _resp_b, in_id, out_id] = row
+      [_id, _req_h, _resp_h, _req_b, _resp_b, in_id, out_id] = row
 
       assert in_id != nil
       assert out_id != nil
@@ -206,7 +186,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
 
       HttpExchangeRecorder.record_exchange_async(prepared, build_response(), 1500, 0)
 
-      assert {:ok, [_id, _mode, _req_h, _resp_h, request_body | _]} =
+      assert {:ok, [_id, _req_h, _resp_h, request_body | _]} =
                wait_for_persisted_exchange(prepared.record_id)
 
       # Recorder-side decompression: the stored body must be the decoded view,
@@ -233,7 +213,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
 
       HttpExchangeRecorder.record_exchange_async(prepared, build_response(), 1500, 0)
 
-      assert {:ok, [_id, _mode, request_headers | _]} =
+      assert {:ok, [_id, request_headers | _]} =
                wait_for_persisted_exchange(prepared.record_id)
 
       # The masked value must NOT appear in plaintext.
@@ -260,7 +240,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
 
       HttpExchangeRecorder.record_exchange_async(prepared, build_response(), 1500, 0)
 
-      assert {:ok, [_id, _mode, request_headers | _]} =
+      assert {:ok, [_id, request_headers | _]} =
                wait_for_persisted_exchange(prepared.record_id)
 
       refute request_headers

@@ -530,39 +530,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             show_filter_buttons={@show_filter_buttons}
           />
 
-          <div :if={
-            Map.get(@full_exchange, :client_protocol) || Map.get(@full_exchange, :protocol_version)
-          }>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
-            <div class="mt-1 flex items-center gap-2">
-              <div :if={Map.get(@full_exchange, :client_protocol)} class="flex items-center gap-2">
-                <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
-                <.protocol_badge protocol={Map.get(@full_exchange, :client_protocol, "HTTP/1.1")} />
-              </div>
-              <span
-                :if={
-                  Map.get(@full_exchange, :client_protocol) &&
-                    Map.get(@full_exchange, :protocol_version)
-                }
-                class="text-xs text-gray-400 dark:text-gray-500"
-              >
-                →
-              </span>
-              <div :if={Map.get(@full_exchange, :protocol_version)} class="flex items-center gap-2">
-                <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
-                <.protocol_badge protocol={Map.get(@full_exchange, :protocol_version, "HTTP/1.1")} />
-              </div>
-            </div>
-          </div>
-
-          <div :if={Map.get(@full_exchange, :forwarding_mode)}>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Forwarding Mode:
-            </span>
-            <span class="ml-2">
-              <.forwarding_mode_badge mode={Map.get(@full_exchange, :forwarding_mode)} />
-            </span>
-          </div>
+          <.protocol_flow exchange={@full_exchange} />
 
           <.details_field
             :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
@@ -925,62 +893,64 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  Renders a forwarding-mode badge. Mode is one of `:streaming`
-  (feature 023 unified streaming path; was `:byte_faithful` pre-023),
-  `:h1_pool`, or `:mock` (or their string equivalents). The legacy
-  `:parse_reserialize` value was retired in feature 024 T084; the
-  badge still renders historical rows that carry it.
-  """
-  attr :mode, :any, required: true
+  Renders the protocol flow for an exchange — `Client → Upstream` — derived
+  entirely from `client_protocol` (the inbound side) and `protocol_version`
+  (which holds the upstream protocol). This replaces the old standalone
+  "Forwarding Mode" field: the topology *is* the forwarding mode, and showing
+  both protocols makes bridges self-evident (the two sides differ).
 
-  def forwarding_mode_badge(assigns) do
+    * client == upstream  → passthrough (HTTP/1.1 or HTTP/2)
+    * client != upstream  → bridge (tagged)
+    * no upstream         → "no upstream" (e.g. mock-served or pre-connect error)
+    * status_code 101     → WebSocket (upgraded)
+
+  Whether an exchange was mock-served is shown separately by the
+  test-execution section (`test_executed` / `executed_test_id`), so it is not
+  inferred here — a mock and a real H1→H1 forward can carry identical protocols.
+  """
+  attr :exchange, :map, required: true
+
+  def protocol_flow(assigns) do
+    client = Map.get(assigns.exchange, :client_protocol)
+    upstream = Map.get(assigns.exchange, :protocol_version)
+    websocket? = Map.get(assigns.exchange, :status_code) == 101
+    has_upstream? = is_binary(upstream) and upstream != ""
+
+    assigns =
+      assigns
+      |> assign(:client, client)
+      |> assign(:upstream, upstream)
+      |> assign(:websocket?, websocket?)
+      |> assign(:show_upstream_badge?, not websocket? and has_upstream?)
+      |> assign(:show_no_upstream?, not websocket? and not has_upstream?)
+      |> assign(:bridge?, not websocket? and is_binary(client) and has_upstream? and client != upstream)
+
     ~H"""
-    <.badge
-      color={forwarding_mode_color(@mode)}
-      variant="solid"
-      class="text-xs"
-    >
-      {forwarding_mode_label(@mode)}
-    </.badge>
+    <div :if={@client || @upstream || @websocket?}>
+      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
+      <div class="mt-1 flex items-center gap-2">
+        <div :if={@client} class="flex items-center gap-2">
+          <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
+          <.protocol_badge protocol={@client} />
+        </div>
+        <span class="text-xs text-gray-400 dark:text-gray-500">→</span>
+        <div class="flex items-center gap-2">
+          <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
+          <.badge :if={@websocket?} color="green" variant="solid" class="text-xs">
+            WebSocket (upgraded)
+          </.badge>
+          <.protocol_badge :if={@show_upstream_badge?} protocol={@upstream} />
+          <span :if={@show_no_upstream?} class="text-xs text-gray-400 dark:text-gray-500">
+            — (no upstream)
+          </span>
+        </div>
+        <.badge :if={@bridge?} color="blue" variant="solid" class="text-xs">
+          bridge
+        </.badge>
+      </div>
+    </div>
     """
   end
-
-  defp forwarding_mode_color(mode) when mode in [:streaming, "streaming"], do: "green"
-  defp forwarding_mode_color(mode) when mode in [:byte_faithful, "byte_faithful"], do: "green"
-  defp forwarding_mode_color(mode) when mode in [:h1_pool, "h1_pool"], do: "green"
-
-  defp forwarding_mode_color(mode) when mode in [:h1_to_h2_bridge, "h1_to_h2_bridge"],
-    do: "blue"
-
-  defp forwarding_mode_color(mode) when mode in [:h2_to_h1_bridge, "h2_to_h1_bridge"],
-    do: "blue"
-
-  defp forwarding_mode_color(mode) when mode in [:mock, "mock"], do: "purple"
-
-  defp forwarding_mode_color(mode) when mode in [:parse_reserialize, "parse_reserialize"],
-    do: "gray"
-
-  defp forwarding_mode_color(_), do: "gray"
-
-  defp forwarding_mode_label(mode) when mode in [:streaming, "streaming"], do: "streaming"
-
-  defp forwarding_mode_label(mode) when mode in [:byte_faithful, "byte_faithful"],
-    do: "byte-faithful"
-
-  defp forwarding_mode_label(mode) when mode in [:h1_pool, "h1_pool"], do: "h1-pool"
-
-  defp forwarding_mode_label(mode) when mode in [:h1_to_h2_bridge, "h1_to_h2_bridge"],
-    do: "h1→h2 bridge"
-
-  defp forwarding_mode_label(mode) when mode in [:h2_to_h1_bridge, "h2_to_h1_bridge"],
-    do: "h2→h1 bridge"
-
-  defp forwarding_mode_label(mode) when mode in [:mock, "mock"], do: "mock"
-
-  defp forwarding_mode_label(mode) when mode in [:parse_reserialize, "parse_reserialize"],
-    do: "parse-and-reserialize (legacy)"
-
-  defp forwarding_mode_label(_), do: "unknown"
 
   @doc """
   Renders a status code badge with appropriate coloring.

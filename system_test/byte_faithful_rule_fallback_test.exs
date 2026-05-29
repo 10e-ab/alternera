@@ -105,11 +105,12 @@ defmodule ReactiveProxy.SystemTest.ByteFaithfulRuleFallbackTest do
 
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode == :h1_pool,
-           "Expected forwarding_mode :h1_pool after header-mutating rule — the H1 streaming " <>
-             "pool path (`H1PoolForwarder`) is the sole H1 path after T107 (legacy " <>
-             ":parse_reserialize retired T074/T084, ByteFaithfulForward `:streaming` retired " <>
-             "T107), got #{inspect(exchange.forwarding_mode)}"
+    # forwarding_mode removed; assert the H1→H1 topology (a fallback to a bridge
+    # would show upstream HTTP/2). The H1 pool path is the sole H1 path after T107.
+    assert exchange.client_protocol == "HTTP/1.1" and
+             exchange.protocol_version == "HTTP/1.1",
+           "Expected H1→H1 topology after header-mutating rule, got " <>
+             "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}"
   end
 
   defp wait_for_recording(test_id, timeout) do

@@ -70,10 +70,13 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
     exchange = wait_for_recording(test_id, 10_000)
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode in [:streaming, :h1_pool], """
-    Expected streaming-family forwarding_mode (:streaming or :h1_pool)
-    for plain HTTP/1.1, got #{inspect(exchange.forwarding_mode)}
-    """
+    # forwarding_mode removed; assert the H1→H1 topology for plain HTTP/1.1.
+    assert exchange.client_protocol == "HTTP/1.1" and
+             exchange.protocol_version == "HTTP/1.1",
+           """
+           Expected H1→H1 topology for plain HTTP/1.1, got
+           client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}
+           """
 
     refute is_nil(exchange.inbound_connection_id),
            "http_exchange.inbound_connection_id MUST be set on streaming path (FR-033a)"
