@@ -218,20 +218,25 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     default_table = Naming.default_partition(table_type)
 
     # Query distinct tenant/date groups from the default partition.
-    # For most tables, extract date from UUIDv7 id (encodes insertion time).
-    # For passthrough_stats, use period_start instead — aggregate records have
-    # IDs encoding creation time, not the period they represent.
+    # Most tables encode insertion time in a UUIDv7 id, but a few use a
+    # different timestamp column because their ids aren't time-ordered
+    # (e.g. Ash's `uuid_primary_key` generates UUIDv4, and aggregate records
+    # have ids encoding creation time, not the period they represent).
+    # Rows whose computed date is NULL are filtered — Period.from_date/2 would
+    # crash on nil, so without the filter a single such row poisons the whole
+    # maintenance run.
     date_expr =
-      if table_type == :passthrough_stats do
-        "period_start::date"
-      else
-        "uuid_extract_timestamp(id)::date"
+      case table_type do
+        :passthrough_stats -> "period_start::date"
+        :performance_metrics -> "snapshot_at::date"
+        _ -> "uuid_extract_timestamp(id)::date"
       end
 
     sql = """
     SELECT DISTINCT tenant_id::text,
            #{date_expr} AS row_date
     FROM #{default_table}
+    WHERE #{date_expr} IS NOT NULL
     LIMIT 1000
     """
 

@@ -55,6 +55,18 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
       assert {:ok, 0} =
                PartitionMaintenanceWorker.move_misrouted_rows_for_table(:http_exchanges)
     end
+
+    test "handles performance_metrics rows with UUIDv4 ids (uuid_extract_timestamp returns NULL)" do
+      # Disaster #3: performance_metric_snapshots uses Ash's uuid_primary_key
+      # which generates UUIDv4 ids. uuid_extract_timestamp(uuidv4_id) returns
+      # NULL, and before this fix the worker called Period.from_date(:week, nil)
+      # and crashed every run, blocking maintenance for all other tables too.
+      tenant = create_tenant!()
+      insert_perf_metrics_row!(tenant.id)
+
+      assert {:ok, _} =
+               PartitionMaintenanceWorker.move_misrouted_rows_for_table(:performance_metrics)
+    end
   end
 
   describe "Oban unique scope (cron-tick regression)" do
@@ -145,6 +157,24 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
       )
 
     id
+  end
+
+  # Inserts a performance_metric_snapshots row with a UUIDv4 id, matching
+  # what Ash's `uuid_primary_key` produces in production.
+  defp insert_perf_metrics_row!(tenant_id) do
+    {:ok, id_bin} = Ecto.UUID.dump(Ecto.UUID.generate())
+    {:ok, tenant_bin} = Ecto.UUID.dump(tenant_id)
+
+    {:ok, _} =
+      Repo.query(
+        """
+        INSERT INTO performance_metric_snapshots (id, tenant_id, snapshot_at, interval_seconds)
+        VALUES ($1, $2, now() AT TIME ZONE 'utc', 60)
+        """,
+        [id_bin, tenant_bin]
+      )
+
+    :ok
   end
 
   defp partition_of(row_id) do
