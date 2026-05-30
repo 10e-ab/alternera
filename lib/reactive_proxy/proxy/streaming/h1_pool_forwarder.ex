@@ -1767,6 +1767,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          ) do
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] h2c upgrade failed: #{inspect(reason)}")
+        # Record the failed upgrade so it's visible in the monitor, matching
+        # the other early-exit failure paths in forward/2. The socket is
+        # already closed by execute_upgrade; this only writes the exchange row.
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 502)
 
       _ ->
         :ok
@@ -1781,7 +1785,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp forward(state, parsed) do
     cond do
       parsed.host == "" ->
-        send_error(state.inbound_socket, state.inbound_transport, 400)
+        case send_error(state.inbound_socket, state.inbound_transport, 400) do
+          {:error, reason} ->
+            Logger.error("[H1PoolForwarder] failed to send 400 (empty host): #{inspect(reason)}")
+
+          _ ->
+            :ok
+        end
+
         {:ok, :close, state}
 
       true ->

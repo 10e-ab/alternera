@@ -459,14 +459,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp handle_outbound_event(state, _other), do: state
 
   defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, nil) do
-    _ = inbound_send(state, "0\r\n\r\n")
+    log_inbound_send(state, "0\r\n\r\n", "chunked terminator")
     :ok
   end
 
   defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, h1_trailers)
        when is_list(h1_trailers) do
     iodata = ["0\r\n", serialize_h1_headers(h1_trailers), "\r\n"]
-    _ = inbound_send(state, IO.iodata_to_binary(iodata))
+    log_inbound_send(state, IO.iodata_to_binary(iodata), "chunked trailers terminator")
     :ok
   end
 
@@ -855,13 +855,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp inbound_send(%{inbound_socket: socket}, bytes), do: :gen_tcp.send(socket, bytes)
 
+  # Like inbound_send/2 but logs a send failure instead of silently dropping
+  # it — a failed terminator leaves the inbound client with a truncated body,
+  # which operators need to see when diagnosing half-closed connections.
+  defp log_inbound_send(state, bytes, what) do
+    case inbound_send(state, bytes) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[H1ToH2Translator] #{what} send failed: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
   defp serialize_h1_headers(headers) do
     Enum.map(headers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
   end
 
   defp finalize(state, reason) do
     summary = %{
-      status: state.response_status,
+      # `response_status` is nil until upstream HEADERS are processed. If the
+      # exchange aborts first (timeout, upstream reset, inbound close), default
+      # to 502 so the owner's recording/formatting never sees a nil status.
+      status: state.response_status || 502,
       response_h2_headers: state.response_h2_headers,
       response_h2_trailers: state.response_h2_trailers,
       response_body_size: state.response_body_size,

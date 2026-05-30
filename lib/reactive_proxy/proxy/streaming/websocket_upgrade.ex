@@ -592,12 +592,27 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       [_status_line, rest] ->
         rest
         |> String.split("\r\n", trim: true)
-        |> Enum.reduce(%{}, fn line, acc ->
-          case String.split(line, ":", parts: 2) do
-            [k, v] -> Map.put(acc, String.downcase(String.trim(k)), String.trim(v))
-            _ -> acc
+        |> Enum.reduce({%{}, nil}, fn line, {acc, last_key} ->
+          cond do
+            # RFC 7230 §3.2.4 obs-fold: a line beginning with SP/HTAB is a
+            # continuation of the previous header's value. Append it (rather
+            # than dropping it via the catch-all) so multi-line values like a
+            # folded Sec-WebSocket-Extensions aren't silently truncated.
+            last_key != nil and String.match?(line, ~r/^[ \t]/) ->
+              {Map.update!(acc, last_key, &(&1 <> " " <> String.trim(line))), last_key}
+
+            true ->
+              case String.split(line, ":", parts: 2) do
+                [k, v] ->
+                  key = String.downcase(String.trim(k))
+                  {Map.put(acc, key, String.trim(v)), key}
+
+                _ ->
+                  {acc, last_key}
+              end
           end
         end)
+        |> elem(0)
 
       _ ->
         %{}

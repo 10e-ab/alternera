@@ -156,7 +156,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         {":status", v} -> v
         _ -> nil
       end)
-      |> String.to_integer()
+      |> parse_status()
 
     regular = Enum.reject(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
     hop_set = compute_hop_set(regular)
@@ -170,6 +170,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   end
 
   ## ── Helpers ───────────────────────────────────────────────────────────
+
+  # An upstream H2 server can send a non-numeric/garbage `:status` (`""`,
+  # `"200 OK"`, `"invalid"`). `String.to_integer/1` would raise and tear down
+  # the translator, so parse defensively and default to 502 when unusable.
+  defp parse_status(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {code, _} -> code
+      :error -> 502
+    end
+  end
+
+  defp parse_status(_), do: 502
 
   defp split_pseudo(headers) do
     Enum.split_with(headers, fn {k, _} -> String.starts_with?(k, ":") end)

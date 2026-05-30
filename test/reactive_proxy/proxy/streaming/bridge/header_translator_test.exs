@@ -282,4 +282,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       assert {"content-type", "text/plain"} in decoded
     end
   end
+
+  describe "response_h2_to_h1/1 — H2 response headers → H1 status + headers" do
+    test "parses numeric :status" do
+      assert {200, [{"content-type", "text/plain"}]} =
+               HeaderTranslator.response_h2_to_h1([
+                 {":status", "200"},
+                 {"content-type", "text/plain"}
+               ])
+    end
+
+    test "defaults to 200 when :status pseudo-header is absent" do
+      assert {200, _} = HeaderTranslator.response_h2_to_h1([{"x-foo", "bar"}])
+    end
+
+    test "defaults to 502 on a fully non-numeric :status rather than crashing" do
+      # A misbehaving upstream can send a non-numeric status; String.to_integer/1
+      # would raise and tear down the translator. Fully unparseable → 502.
+      for bad <- ["", "invalid", "xx2"] do
+        assert {502, _} = HeaderTranslator.response_h2_to_h1([{":status", bad}])
+      end
+    end
+
+    test "leniently takes the leading integer of a noisy :status without crashing" do
+      assert {200, _} = HeaderTranslator.response_h2_to_h1([{":status", "200 OK"}])
+    end
+  end
 end

@@ -6,16 +6,12 @@ defmodule LoadTest.Scenarios.ByteFaithfulHelper do
   Helpers for the byte-faithful load-test scenarios:
 
     - parse `--mode byte_faithful|parse_reserialize` from argv
-    - flip the tenant's `force_parse_reserialize` setting via RPC against the
-      running proxy node
+    - `set_path_mode/1` (no-op since feature 024 retired the legacy path)
     - print Observatory-friendly run banner
 
   Tenant ID comes from `LOAD_TEST_TENANT_ID` (same convention as the other
   load-test scripts).
   """
-
-  @target_node :"reactive_proxy@127.0.0.1"
-  @cookie :reactive_proxy_secret
 
   @doc """
   Parse argv. Returns `%{mode: :byte_faithful | :parse_reserialize, opts: keyword}`.
@@ -39,51 +35,17 @@ defmodule LoadTest.Scenarios.ByteFaithfulHelper do
   end
 
   @doc """
-  Flip the tenant's `force_parse_reserialize` to match the requested mode.
+  No-op since feature 024.
 
-  byte_faithful      → force_parse_reserialize: false
-  parse_reserialize  → force_parse_reserialize: true
+  The legacy parse-and-reserialize path and the `force_parse_reserialize`
+  tenant column were retired (migration `20260515182154`). There is now a
+  single streaming path, so "path mode" no longer means anything. This is
+  kept as a logging no-op so existing scenario scripts that call it don't
+  crash on the removed Ash attribute.
   """
   def set_path_mode(mode) do
-    tenant_id = require_env!("LOAD_TEST_TENANT_ID")
-    ensure_distributed!()
-    ensure_connected!()
-
-    force = mode == :parse_reserialize
-
-    # RPC reaches modules that are loaded on the proxy node — never the
-    # script's local module. Drive the toggle through Ash, which is compiled
-    # into the running proxy. The `:update_protocol` Ash action accepts
-    # `force_parse_reserialize` (see lib/reactive_proxy/accounts/tenant.ex).
-    tenant_mod = ReactiveProxy.Accounts.Tenant
-
-    case :rpc.call(@target_node, tenant_mod, :get_by_id, [%{id: tenant_id}, [authorize?: false]]) do
-      {:ok, tenant} ->
-        cs =
-          :rpc.call(@target_node, Ash.Changeset, :for_update, [
-            tenant,
-            :update_protocol,
-            %{force_parse_reserialize: force}
-          ])
-
-        case :rpc.call(@target_node, Ash, :update, [cs, [authorize?: false]]) do
-          {:ok, _updated} ->
-            IO.puts("  Path mode set: #{mode} (force_parse_reserialize: #{force})")
-            :ok
-
-          {:badrpc, reason} ->
-            raise "RPC update to #{inspect(@target_node)} failed: #{inspect(reason)}"
-
-          {:error, reason} ->
-            raise "Ash.update failed: #{inspect(reason)}"
-        end
-
-      {:badrpc, reason} ->
-        raise "RPC get_by_id to #{inspect(@target_node)} failed: #{inspect(reason)}"
-
-      {:error, reason} ->
-        raise "Failed to fetch tenant #{tenant_id}: #{inspect(reason)}"
-    end
+    IO.puts("  Path mode requested: #{mode} (no-op — single streaming path since feature 024)")
+    :ok
   end
 
   @doc """
@@ -113,40 +75,4 @@ defmodule LoadTest.Scenarios.ByteFaithfulHelper do
     ]
   end
 
-  defp require_env!(name) do
-    case System.get_env(name) do
-      v when is_binary(v) and v != "" -> v
-      _ -> raise "Missing required env var #{name}"
-    end
-  end
-
-  defp ensure_distributed! do
-    case Node.alive?() do
-      true ->
-        :ok
-
-      false ->
-        raise """
-        Run this script with distribution enabled, e.g.:
-
-            elixir --name lt_$$@127.0.0.1 --cookie reactive_proxy_secret \\
-              load_test/scenarios/06_connection_burst.exs --mode byte_faithful
-        """
-    end
-  end
-
-  defp ensure_connected! do
-    Node.set_cookie(@cookie)
-
-    case Node.connect(@target_node) do
-      true ->
-        :ok
-
-      false ->
-        raise "Could not connect to #{inspect(@target_node)} — is the proxy running with --name reactive_proxy@127.0.0.1 --cookie reactive_proxy_secret?"
-
-      :ignored ->
-        raise "Distribution not started in this script"
-    end
-  end
 end
