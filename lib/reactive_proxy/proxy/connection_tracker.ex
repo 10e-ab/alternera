@@ -417,6 +417,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   # can look at the target without re-querying ETS.
   defp dispatch_initial_signals(entries) do
     counts = %{
+      http2: 0,
       websocket: 0,
       pending_killed: 0,
       sync_deferred: 0,
@@ -443,6 +444,14 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   end
 
   # Signal dispatch policy — returns updated counts.
+
+  defp dispatch_signal(_conn_type, {:http2, h2_pid}, _tracking_pid, counts) do
+    # HTTP/2 handlers receive a `:graceful_shutdown` cast so they can emit a
+    # GOAWAY and drain in-flight streams before exiting. cast/2 to a dead pid
+    # silently drops, so no rescue is needed.
+    GenServer.cast(h2_pid, :graceful_shutdown)
+    Map.update!(counts, :http2, &(&1 + 1))
+  end
 
   defp dispatch_signal(_conn_type, {:websocket, ws_pid}, _tracking_pid, counts) do
     # send/2 to a dead pid silently drops the message (no error), so no

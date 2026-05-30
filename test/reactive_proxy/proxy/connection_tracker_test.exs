@@ -97,6 +97,10 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
       test_pid = self()
 
       {:ok, h2_pid} = __MODULE__.StubHttp2Handler.start_link(test_pid)
+      # Unlink: the tracker shuts this stub handler down (GenServer {:stop, ...}),
+      # and as a linked GenServer that EXIT would propagate to and crash the test
+      # process before the assertions run.
+      Process.unlink(h2_pid)
 
       ConnectionTracker.register(conn_id, h2_pid)
       ConnectionTracker.set_type(conn_id, :http2)
@@ -104,7 +108,10 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
 
       result = ConnectionTracker.shutdown_all(1_000)
 
-      assert_received :h2_graceful_shutdown
+      # The handler receives the cast and notifies us; the cast → send →
+      # notify hop is async relative to shutdown_all returning, so wait for
+      # the message rather than requiring it already be in the mailbox.
+      assert_receive :h2_graceful_shutdown, 1_000
       assert result.total == 1
       assert result.drained == 1
       assert result.killed == 0
