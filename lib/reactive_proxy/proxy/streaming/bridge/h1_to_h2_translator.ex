@@ -214,6 +214,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {^init_ref, {:error, _} = err} -> err
     after
       connect_timeout + 2_000 ->
+        # Unlink BEFORE killing: `spawn_link` is bidirectional, so a `:kill`
+        # would propagate an EXIT(:killed) back to the caller (H1PoolForwarder),
+        # which does not trap exits and would crash instead of receiving
+        # `{:error, :translator_start_timeout}`.
+        Process.unlink(pid)
         Process.exit(pid, :kill)
         {:error, :translator_start_timeout}
     end

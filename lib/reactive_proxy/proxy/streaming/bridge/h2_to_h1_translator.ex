@@ -84,6 +84,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
           {^ref, :ready} -> {:ok, %{pid: pid, ref: ref}}
         after
           1_000 ->
+            # Unlink BEFORE killing: `spawn_link` makes the link bidirectional,
+            # so a `:kill` would send an EXIT(:killed) back to the caller (the
+            # H2HolderCodec), which doesn't trap this and would crash instead
+            # of getting `{:error, :translator_start_timeout}`. NimblePool
+            # monitors the checkout owner, so reclaiming the H1 worker on the
+            # killed process is handled independently.
+            Process.unlink(pid)
             Process.exit(pid, :kill)
             {:error, :translator_start_timeout}
         end
@@ -120,10 +127,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end_stream? = Keyword.get(opts, :request_end_stream?, false)
     recv_timeout = Keyword.get(opts, :recv_timeout_ms, 30_000)
 
+    # `{ref, :ready}` was sent to the caller before we got here, so the owner
+    # already holds the handle. If the transaction/exchange crashes we MUST
+    # still notify the owner — otherwise it would send feed_body/abort to a
+    # dead pid (silently dropped) and the inbound H2 stream would stall until
+    # timeout. try/rescue converts a crash into an `:exchange_failed` so the
+    # owner can RST the stream promptly.
     result =
-      H1ConnectionPool.transaction(pool_pid, fn conn ->
-        exchange(owner_pid, ref, conn, decoded_request_headers, scheme, end_stream?, recv_timeout)
-      end)
+      try do
+        H1ConnectionPool.transaction(pool_pid, fn conn ->
+          exchange(owner_pid, ref, conn, decoded_request_headers, scheme, end_stream?, recv_timeout)
+        end)
+      rescue
+        e -> {:error, {:translator_crash, Exception.message(e)}}
+      catch
+        kind, reason -> {:error, {:translator_crash, {kind, reason}}}
+      end
 
     case result do
       {:ok, summary} ->
@@ -261,7 +280,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     Enum.map(trailers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
   end
 
-  defp step_recv_response_head(conn, recv_timeout) do
+  # A drip-feeding upstream could emit interim 1xx responses indefinitely; cap
+  # the drain so a misbehaving/malicious upstream can't drive unbounded
+  # recursion (stack growth) or unbounded wall-clock (each recursion resets
+  # `recv_timeout`).
+  @max_interim_responses 8
+
+  defp step_recv_response_head(conn, recv_timeout),
+    do: step_recv_response_head(conn, recv_timeout, 0)
+
+  defp step_recv_response_head(conn, _recv_timeout, attempts)
+       when attempts >= @max_interim_responses do
+    {:error, :too_many_interim_responses, conn}
+  end
+
+  defp step_recv_response_head(conn, recv_timeout, attempts) do
     case H1Connection.recv_response_head(conn, recv_timeout) do
       # RFC 7231 §6.2: 1xx is interim — the FINAL response follows on the same
       # connection. Keep reading until status >= 200; otherwise the real
@@ -269,8 +302,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       # that reuses this pooled H1 connection (response mixing). We drop the
       # interim 1xx (a proxy is not required to forward it) and forward only
       # the final response.
-      {:ok, status, _headers, _raw, conn} when status in 100..199 ->
-        step_recv_response_head(conn, recv_timeout)
+      #
+      # 101 Switching Protocols is NOT drained: it's terminal (the upstream
+      # switches protocols and never sends a >= 200 response), so recursing
+      # would block until `recv_timeout`. The bridge doesn't support upgrades,
+      # so we forward the 101 as a bodyless response (see `response_has_no_body?`).
+      {:ok, status, _headers, _raw, conn} when status in 100..199 and status != 101 ->
+        step_recv_response_head(conn, recv_timeout, attempts + 1)
 
       {:ok, status, headers, _raw, conn} ->
         {:ok, status, headers, conn}
