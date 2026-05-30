@@ -71,7 +71,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   defp connect(host, port, :http, _opts, timeout) do
     host_charlist = String.to_charlist(host)
 
-    :gen_tcp.connect(host_charlist, port, [:binary, active: false, packet: :raw], timeout)
+    :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout)
+  end
+
+  # TCP_NODELAY is mandatory for HTTP/2: the protocol relies on prompt
+  # delivery of tiny control frames (WINDOW_UPDATE, SETTINGS_ACK, PING).
+  # Without it, Nagle's algorithm coalesces these with the next outbound
+  # write and waits for delayed-ACK from the peer (~40 ms on Linux),
+  # which throttles large-body transfers to ~0.85 MB/s as the
+  # WINDOW_UPDATE every ~32 KB stalls upstream from sending more DATA.
+  @doc false
+  @spec tcp_connect_options() :: list()
+  def tcp_connect_options, do: [:binary, active: false, packet: :raw, nodelay: true]
+
+  # TLS base options for upstream H2. Includes TCP_NODELAY for the same
+  # reason as the plaintext path — see tcp_connect_options/0.
+  @doc false
+  @spec tls_connect_base_options(binary()) :: list()
+  def tls_connect_base_options(host) do
+    [
+      active: false,
+      packet: :raw,
+      nodelay: true,
+      alpn_advertised_protocols: [<<"h2">>],
+      server_name_indication: String.to_charlist(host),
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      session_tickets: :auto,
+      reuse_sessions: true
+    ]
   end
 
   defp connect(host, port, :https, opts, timeout) do
@@ -86,15 +113,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # atom-and-keyword lists are accepted by `:ssl.connect/4` but rejected
     # by `Keyword.merge/2`. Keep `:binary` out of the keyword merge and
     # prepend it once we're done.
-    base = [
-      active: false,
-      packet: :raw,
-      alpn_advertised_protocols: [<<"h2">>],
-      server_name_indication: String.to_charlist(host),
-      versions: [:"tlsv1.3", :"tlsv1.2"],
-      session_tickets: :auto,
-      reuse_sessions: true
-    ]
+    base = tls_connect_base_options(host)
 
     tenant_opts = tenant_tls_opts(Keyword.get(opts, :tenant_id), host)
     explicit = Keyword.get(opts, :tls_opts, [])

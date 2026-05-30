@@ -1967,14 +1967,17 @@ defmodule LoadTest.Runner do
               :http_passthrough,
               :https_passthrough
             ] do
-    # Map protocols to their underlying client protocol
+    # Map protocols to their underlying client protocol. NOTE: `:http2c` is
+    # NOT collapsed to `:http` here — h2c is HTTP/2-over-cleartext, so it
+    # needs LargeFileClient's HTTP/2 connect path (and HTTP/2 tracker), not
+    # the HTTP/1.1 client. Mapping it to `:http` made the client open an
+    # HTTP/1.1 socket and call Http1Tracker, which is never started for h2c.
     client_protocol =
       case protocol do
         :https1_https2 -> :https
         :http1_http2 -> :http
         :http2_http1 -> :http
         :https2_https1 -> :https
-        :http2c -> :http
         :http_passthrough -> :http
         :https_passthrough -> :https
         other -> other
@@ -1998,7 +2001,7 @@ defmodule LoadTest.Runner do
   end
 
   defp run_large_scenario(
-         :websocket,
+         protocol,
          file_size_mb,
          concurrency,
          num_requests,
@@ -2008,7 +2011,20 @@ defmodule LoadTest.Runner do
          ports,
          delay_ms,
          _http_methods
-       ) do
+       )
+       when protocol in [:websocket, :websocket_tls] do
+    # The non-large `:websocket_tls` runner translates :direct → :direct_tls and
+    # :proxy → :proxy_tls; the WebSocketClient.connect/2 path needs the _tls
+    # variants to wrap the socket in :ssl. Without this translation,
+    # `:websocket_tls` falls through to plain ws:// and either fails the
+    # handshake against the wss mock or silently downgrades the proxy mode.
+    effective_mode =
+      case {protocol, mode} do
+        {:websocket_tls, :direct} -> :direct_tls
+        {:websocket_tls, :proxy} -> :proxy_tls
+        {_, other} -> other
+      end
+
     {all_results, duration, total_requests, extra_stats} =
       WebSocketClient.run_large_scenario(
         file_size_mb,
@@ -2016,7 +2032,7 @@ defmodule LoadTest.Runner do
         num_requests,
         num_ports,
         iterations,
-        mode,
+        effective_mode,
         ports,
         delay_ms
       )

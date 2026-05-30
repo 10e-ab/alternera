@@ -666,12 +666,15 @@ defmodule LoadTest.WebSocketClient do
     end
   end
 
-  # Send the payload request command and receive all binary data
+  # Send the payload request command and receive all binary data.
+  # `send_data/2` already dispatches on the `:transport` field — using the
+  # hardcoded `:gen_tcp.send/2` crashed with FunctionClauseError for the
+  # `wss` (TLS) variant because :gen_tcp doesn't accept an :sslsocket tuple.
   defp request_and_receive_payload(conn, size_bytes, start_time) do
     command = "payload:#{size_bytes}"
     frame = encode_text_frame(command)
 
-    case :gen_tcp.send(conn.socket, frame) do
+    case send_data(conn, frame) do
       :ok ->
         receive_large_payload(conn, size_bytes, start_time)
 
