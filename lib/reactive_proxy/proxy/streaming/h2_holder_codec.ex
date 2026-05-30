@@ -2505,7 +2505,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] bridge translator start failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-        send_inbound_rst(state, inbound_sid, @h2_internal_error)
+        # Map capacity/pool-saturation errors to RST_STREAM(REFUSED_STREAM, 0x7)
+        # so RFC 7540 §8.1.4-compliant clients retry, rather than treating a
+        # transient pool exhaustion as a permanent INTERNAL_ERROR. Mirrors the
+        # holder-open path's use of h2_internal_error_for/1.
+        send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
     end
   end
 
@@ -2889,16 +2893,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp dispatch_translator_event_to_inbound(state, _sid, {:exchange_done, _status, _summary}) do
-    # Recording already emitted via release_stream when end_stream:true
-    # was set on the final DATA frame.
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_done, _status, _summary}) do
     :telemetry.execute(
       [:reactive_proxy, :streaming, :bridge_translator, :exchange, :stop],
       %{system_time: System.system_time()},
       %{tenant_id: state.tenant_id}
     )
 
-    state
+    # Only release here when the stream is NOT mid-flow-control-drain. A clean
+    # exchange whose response body is still queued in `pending_send` (peer
+    # window exhausted) must NOT be torn down now — the WINDOW_UPDATE drain
+    # path releases it once the queue empties (same `stream_fully_drained?`
+    # guard the response-data handlers use). Releasing prematurely would drop
+    # the queued bytes. When the stream IS drained (no body, or an aborted
+    # exchange that finalized without a clean end_stream), release here so the
+    # entry + StreamBudget claim don't leak; release_stream is idempotent
+    # (Map.pop no-ops if the final-DATA handler already released it).
+    if stream_fully_drained?(state, sid) do
+      release_stream(state, sid)
+    else
+      state
+    end
   end
 
   ## ── send-side flow control + DATA framing ────────────────────────────

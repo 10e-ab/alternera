@@ -176,7 +176,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           # The codec sources upstream `:scheme` from each request's
           # `:scheme` pseudo-header; this is just the default if the
           # request omits it.
-          upstream_scheme: Map.get(ctx, :upstream_scheme, :https)
+          upstream_scheme: Map.get(ctx, :upstream_scheme, :https),
+          # Parity with dispatch_h1_via_pool: without this the H2 exchange
+          # rows persist with a nil inbound_connection_id and can't be
+          # joined to the inbound connection's TLS metadata/lifetime.
+          inbound_connection_id: Map.get(ctx, :inbound_connection_id),
+          auth_info: Map.get(ctx, :auth_info)
         ],
         opts
       )

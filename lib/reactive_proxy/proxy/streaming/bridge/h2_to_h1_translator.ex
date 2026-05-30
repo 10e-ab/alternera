@@ -95,7 +95,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
             {:error, :translator_start_timeout}
         end
 
-      {:error, _} = err ->
+      {:error, reason} = err ->
+        Logger.warning(
+          "[H2ToH1Translator] H1ConnectionPool.acquire failed " <>
+            "(#{host}:#{port} #{scheme}): #{inspect(reason)}"
+        )
+
         err
     end
   end
@@ -170,12 +175,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     raw_headers = serialize_headers([{"connection", "keep-alive"} | h1_headers]) <> "\r\n"
 
     with {:ok, conn} <- step_send_head(conn, request_line, raw_headers),
-         {:ok, conn} <- step_send_request_body(owner_pid, ref, conn, end_stream?, framing),
+         {:ok, conn} <- step_send_request_body(owner_pid, ref, conn, end_stream?, framing, recv_timeout),
          {:ok, status, h1_response_headers, conn} <- step_recv_response_head(conn, recv_timeout),
          conn = force_no_body_for_method(conn, method),
+         no_body? = response_has_no_body?(status, conn),
          :ok <- send_response_headers(owner_pid, ref, status, h1_response_headers, conn),
          {:ok, total_resp_bytes, conn} <-
-           step_recv_response_body(owner_pid, ref, conn, recv_timeout),
+           maybe_recv_response_body(owner_pid, ref, conn, recv_timeout, no_body?),
          {:ok, summary, conn_result} <-
            step_finalize(owner_pid, ref, conn, status, total_resp_bytes) do
       {conn_result, summary, conn}
@@ -212,7 +218,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # messages. Each chunk is sent to the H1 worker via `send_body_chunk/2`
   # (or eof when end_stream? is set). Returns when the request body is
   # done (or aborted).
-  defp step_send_request_body(_owner_pid, _ref, conn, true, _framing) do
+  defp step_send_request_body(_owner_pid, _ref, conn, true, _framing, _recv_timeout) do
     # Inbound HEADERS already carried END_STREAM → zero-body request.
     case H1Connection.send_body_eof(conn, nil) do
       {:ok, conn} -> {:ok, conn}
@@ -220,11 +226,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end
   end
 
-  defp step_send_request_body(owner_pid, ref, conn, false, framing) do
-    loop_request_body(owner_pid, ref, conn, framing)
+  defp step_send_request_body(owner_pid, ref, conn, false, framing, recv_timeout) do
+    loop_request_body(owner_pid, ref, conn, framing, recv_timeout)
   end
 
-  defp loop_request_body(owner_pid, ref, conn, framing) do
+  defp loop_request_body(owner_pid, ref, conn, framing, recv_timeout) do
     receive do
       {:feed_body, <<>>, true} ->
         finish_request_body(conn, framing, nil)
@@ -237,7 +243,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
             if end_stream? do
               finish_request_body(conn, framing, nil)
             else
-              loop_request_body(owner_pid, ref, conn, framing)
+              loop_request_body(owner_pid, ref, conn, framing, recv_timeout)
             end
 
           {:error, reason, conn} ->
@@ -251,9 +257,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       :abort ->
         :aborted
     after
-      60_000 ->
+      # Per-chunk idle guard against an inbound H2 client that stops sending
+      # DATA mid-upload. Driven by the tenant-configurable `recv_timeout_ms`
+      # (was a hardcoded 60s) so slow-uplink tenants can tune it.
+      recv_timeout ->
         {:error, :inbound_body_timeout, conn}
     end
+  end
+
+  # Skip reading an H1 response body for responses that have none (204/304/
+  # 1xx/HEAD). `send_response_headers/5` already signalled end_stream on the
+  # HEADERS event; calling step_recv_response_body here would emit a second
+  # `{:response_data, <<>>, true}` — a duplicate END_STREAM the owner forwards
+  # as a redundant empty DATA frame (which strict H2 clients may RST).
+  defp maybe_recv_response_body(_owner_pid, _ref, conn, _recv_timeout, true), do: {:ok, 0, conn}
+
+  defp maybe_recv_response_body(owner_pid, ref, conn, recv_timeout, false) do
+    step_recv_response_body(owner_pid, ref, conn, recv_timeout)
   end
 
   defp encode_request_chunk(bytes, :chunked) do

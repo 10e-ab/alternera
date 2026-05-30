@@ -774,6 +774,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       test_execution_id: Map.get(parsed, :mock_test_execution_id)
     }
 
+    # Parity with do_emit_recording: thread rule_meta so a mock fired BY a
+    # routing rule records `routing_rules_applied: true` (+ applied_rule_ids)
+    # instead of falsely reporting no rules ran.
+    ctx =
+      case Map.get(parsed, :rule_meta) do
+        nil -> ctx
+        rule_meta -> Map.put(ctx, :rule_meta, rule_meta)
+      end
+
     result = Recording.emit(acc, ctx)
     dispatch_auto_mock(result, state, parsed)
     result

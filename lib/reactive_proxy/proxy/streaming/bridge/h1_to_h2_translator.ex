@@ -834,7 +834,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   ## ── helpers ────────────────────────────────────────────────────────────
 
-  defp decide_response_framing(status, _h1_headers, true) when status in [204, 304], do: :no_body
+  # 204/304 carry no body by definition (RFC 7230 §3.3.1-2). This must NOT
+  # depend on `end_stream?`: a conformant H2 upstream may send the 204/304
+  # HEADERS without END_STREAM (the END_STREAM rides a trailing empty DATA),
+  # in which case keying on `end_stream? == true` would fall through to the
+  # catch-all and frame a bodyless response as chunked — corrupting the H1
+  # wire (spurious Transfer-Encoding + a 0-chunk the client waits on).
+  defp decide_response_framing(status, _h1_headers, _end?) when status in [204, 304], do: :no_body
 
   # 1xx informational responses are interim and carry no body. They normally
   # arrive with `end_stream? == false` (the final response follows), so this
@@ -915,27 +921,58 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   ## ── reason phrase mapping ──────────────────────────────────────────────
 
+  defp reason_phrase(100), do: "Continue"
+  defp reason_phrase(101), do: "Switching Protocols"
+  defp reason_phrase(103), do: "Early Hints"
   defp reason_phrase(200), do: "OK"
   defp reason_phrase(201), do: "Created"
   defp reason_phrase(202), do: "Accepted"
+  defp reason_phrase(203), do: "Non-Authoritative Information"
   defp reason_phrase(204), do: "No Content"
+  defp reason_phrase(205), do: "Reset Content"
   defp reason_phrase(206), do: "Partial Content"
+  defp reason_phrase(300), do: "Multiple Choices"
   defp reason_phrase(301), do: "Moved Permanently"
   defp reason_phrase(302), do: "Found"
+  defp reason_phrase(303), do: "See Other"
   defp reason_phrase(304), do: "Not Modified"
   defp reason_phrase(307), do: "Temporary Redirect"
   defp reason_phrase(308), do: "Permanent Redirect"
   defp reason_phrase(400), do: "Bad Request"
   defp reason_phrase(401), do: "Unauthorized"
+  defp reason_phrase(402), do: "Payment Required"
   defp reason_phrase(403), do: "Forbidden"
   defp reason_phrase(404), do: "Not Found"
   defp reason_phrase(405), do: "Method Not Allowed"
+  defp reason_phrase(406), do: "Not Acceptable"
+  defp reason_phrase(407), do: "Proxy Authentication Required"
+  defp reason_phrase(408), do: "Request Timeout"
   defp reason_phrase(409), do: "Conflict"
   defp reason_phrase(410), do: "Gone"
+  defp reason_phrase(411), do: "Length Required"
+  defp reason_phrase(412), do: "Precondition Failed"
+  defp reason_phrase(413), do: "Content Too Large"
+  defp reason_phrase(414), do: "URI Too Long"
+  defp reason_phrase(415), do: "Unsupported Media Type"
+  defp reason_phrase(416), do: "Range Not Satisfiable"
+  defp reason_phrase(417), do: "Expectation Failed"
+  defp reason_phrase(421), do: "Misdirected Request"
+  defp reason_phrase(422), do: "Unprocessable Content"
+  defp reason_phrase(423), do: "Locked"
+  defp reason_phrase(424), do: "Failed Dependency"
+  defp reason_phrase(425), do: "Too Early"
+  defp reason_phrase(426), do: "Upgrade Required"
+  defp reason_phrase(428), do: "Precondition Required"
   defp reason_phrase(429), do: "Too Many Requests"
+  defp reason_phrase(431), do: "Request Header Fields Too Large"
+  defp reason_phrase(451), do: "Unavailable For Legal Reasons"
   defp reason_phrase(500), do: "Internal Server Error"
+  defp reason_phrase(501), do: "Not Implemented"
   defp reason_phrase(502), do: "Bad Gateway"
   defp reason_phrase(503), do: "Service Unavailable"
   defp reason_phrase(504), do: "Gateway Timeout"
+  defp reason_phrase(505), do: "HTTP Version Not Supported"
+  defp reason_phrase(507), do: "Insufficient Storage"
+  defp reason_phrase(511), do: "Network Authentication Required"
   defp reason_phrase(_), do: "Status"
 end
