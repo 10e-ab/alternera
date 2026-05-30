@@ -118,6 +118,19 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     end
   end
 
+  # Hand a socket back to the relay parent before this direction process exits,
+  # so the socket is not auto-closed by the runtime while the opposite direction
+  # may still be writing to it (half-close). `controlling_process` may fail if
+  # the socket is already fully closed — that's fine, nothing to preserve then.
+  defp give_socket_back(sock, parent) do
+    case transport(sock) do
+      :tcp -> :gen_tcp.controlling_process(sock, parent)
+      :tls -> :ssl.controlling_process(sock, parent)
+    end
+  catch
+    _, _ -> :ok
+  end
+
   # The new owner must be the one to call `setopts(active: :once)`.
   # Send the pid a request to do that and wait for ack.
   defp arm_active_once(pid, sock) do
@@ -176,6 +189,14 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
 
       {closed_tag, ^from} when closed_tag in [:tcp_closed, :ssl_closed] ->
         close_recorder(recorder)
+        # Half-close: our SOURCE half-closed (peer sent FIN), but the OTHER
+        # direction may still be writing to this very socket's other half (a
+        # TCP socket is bidirectional — `from` here is the destination socket
+        # for the opposite direction). If we just exited, the runtime would
+        # auto-close `from` because we own it, killing the surviving
+        # direction's writes. Hand the socket back to the relay parent (which
+        # closes both sockets only at the very end) so it stays open.
+        give_socket_back(from, parent)
         send(parent, {:direction_done, label, :source_closed, bytes})
 
       {err_tag, ^from, reason} when err_tag in [:tcp_error, :ssl_error] ->
@@ -219,24 +240,48 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
 
     state = await_first(state)
 
-    # Wake the still-running direction:
-    #   1. Shut down its destination's write half (sends FIN to the
-    #      peer — useful even if the direction loop doesn't read on
-    #      that socket, because subsequent peer activity may reflect
-    #      the FIN back).
-    #   2. Send `:peer_closed` directly to the surviving direction's
-    #      pid so it reports its final byte count and exits, even if
-    #      its source has not produced any new data.
-    case still_running(state) do
-      :c2u ->
+    # The first direction finished. How we treat the surviving direction
+    # depends on WHY the first one ended:
+    #
+    #   * Clean source FIN (`:source_closed`) — this is a TCP half-close. The
+    #     peer that FIN'd may still RECEIVE data, and the other endpoint may
+    #     still SEND. We propagate the FIN to the destination's write half
+    #     (so the peer sees end-of-stream) but DO NOT tear the surviving
+    #     direction down: it keeps relaying until its own source closes.
+    #     Forcing `:peer_closed` here would drop in-flight data the survivor
+    #     could still deliver (half-close support, see moduledoc).
+    #
+    #   * Anything else (error/reset/abort) — the session is no longer viable.
+    #     Shut the destination write half and nudge the survivor with
+    #     `:peer_closed` so it reports its byte count and exits promptly.
+    first_reason = first_done_reason(state)
+    half_close? = first_reason == :source_closed
+
+    case {still_running(state), half_close?} do
+      # Half-close: the surviving direction WRITES to the destination socket
+      # named below, so we must NOT shut that write half — doing so would drop
+      # the in-flight bytes it still needs to deliver. We also leave it running
+      # (no `:peer_closed`) until its own source closes. The FIN from the
+      # finished direction's source already reached this proxy; the surviving
+      # direction will see its source's FIN in turn and exit cleanly.
+      {:c2u, true} ->
+        :ok
+
+      {:u2c, true} ->
+        :ok
+
+      # Non-clean first exit (error/reset/abort): tear the survivor down. Shut
+      # its destination write half (peer sees FIN) and nudge it with
+      # `:peer_closed` so it reports its byte count and exits promptly.
+      {:c2u, false} ->
         shutdown_write(upstream)
         send(c2u_pid, :peer_closed)
 
-      :u2c ->
+      {:u2c, false} ->
         shutdown_write(inbound)
         send(u2c_pid, :peer_closed)
 
-      :both_done ->
+      {:both_done, _} ->
         :ok
     end
 
@@ -280,6 +325,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   defp still_running(%{reason_c2u: nil}), do: :c2u
   defp still_running(%{reason_u2c: nil}), do: :u2c
   defp still_running(_), do: :both_done
+
+  # The reason reported by whichever direction finished first (the other is
+  # still nil at this point).
+  defp first_done_reason(%{reason_c2u: nil, reason_u2c: r}), do: r
+  defp first_done_reason(%{reason_c2u: r}), do: r
 
   defp derive_close_reason(state) do
     cond do

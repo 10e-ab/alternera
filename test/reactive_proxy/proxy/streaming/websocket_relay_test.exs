@@ -195,6 +195,12 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     helper =
       spawn(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        # The accepted socket is the proxy-SIDE socket the relay reads/writes.
+        # Enable TCP half-close: with the default `exit_on_close: true`, OTP
+        # fully closes the socket the moment it receives a FIN, making true
+        # half-close (one direction FINs, the other keeps relaying) impossible.
+        # A proxy that supports half-close must set this; mirror that here.
+        :ok = :inet.setopts(sock, exit_on_close: false)
         :ok = :gen_tcp.controlling_process(sock, parent)
         send(parent, {ref, sock})
 
