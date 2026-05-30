@@ -418,4 +418,122 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       port
     end
   end
+
+  describe "StreamBudget — per-tenant concurrency cap spans H1" do
+    test "returns 503 + close without contacting upstream when the tenant budget is exhausted" do
+      alias ReactiveProxy.Proxy.StreamBudget
+
+      tenant_id = "h1pf-budget-#{System.unique_integer([:positive])}"
+
+      # Saturate the tenant's StreamBudget by direct claim calls (mirrors the
+      # H2 codec's exhaustion test). The default budget is large but ETS
+      # increments are cheap; loop until exhausted.
+      saturate = fn loop, n ->
+        case StreamBudget.claim_stream(tenant_id) do
+          :ok -> loop.(loop, n + 1)
+          {:error, :budget_exhausted} -> n
+        end
+      end
+
+      claimed = saturate.(saturate, 0)
+      assert claimed > 0, "could not claim any budget — test setup wrong"
+
+      on_exit(fn ->
+        Enum.each(1..claimed, fn _ -> StreamBudget.release_stream(tenant_id) end)
+      end)
+
+      # Upstream server that signals the parent on every accept. If the
+      # forwarder routed through the pool despite the exhausted budget, we'd
+      # see an :upstream_accepted message — the refute below proves we didn't.
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: tenant_id, upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock, 3_000)
+      assert String.starts_with?(response, "HTTP/1.1 503 ")
+
+      # No upstream connection should have been opened — the budget gate fires
+      # before pool acquire, the H1 analog of H2's RST_STREAM(REFUSED_STREAM).
+      refute_received :upstream_accepted
+
+      Task.await(task, 3_000)
+    end
+
+    test "releases the claimed slot after a successful request (next request succeeds)" do
+      alias ReactiveProxy.Proxy.StreamBudget
+
+      tenant_id = "h1pf-budget-rel-#{System.unique_integer([:positive])}"
+
+      {upstream_port, _} =
+        start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: tenant_id, upstream_scheme: :http)
+
+      # Two sequential keep-alive requests. If the first request's slot leaked
+      # (never released), the budget would only shrink — but it must return to
+      # baseline after each completes. Assert the active count is 0 at the end.
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /a HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n"
+        )
+
+      {:ok, resp1} = recv_response(client_sock)
+      assert String.starts_with?(resp1, "HTTP/1.1 200 OK")
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /b HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, resp2} = recv_response(client_sock)
+      assert String.starts_with?(resp2, "HTTP/1.1 200 OK")
+
+      Task.await(task, 3_000)
+
+      {active, _budget} = StreamBudget.get_budget(tenant_id)
+      assert active == 0, "expected all H1 budget slots released, got #{active} still active"
+    end
+
+    test "releases the claimed slot when the upstream request fails (502)" do
+      alias ReactiveProxy.Proxy.StreamBudget
+
+      tenant_id = "h1pf-budget-fail-#{System.unique_integer([:positive])}"
+
+      # No server listening — pool acquire / connect fails, the forwarder
+      # returns 502. The slot is claimed before the upstream attempt, so this
+      # exercises release on the failure return (the `after` block must fire on
+      # the {:ok, :close} / {:error, _} path, not just the happy path).
+      unreachable_port = pick_unused_port()
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: tenant_id, upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x HTTP/1.1\r\nHost: 127.0.0.1:#{unreachable_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock, 3_000)
+      assert String.starts_with?(response, "HTTP/1.1 502 ")
+
+      Task.await(task, 3_000)
+
+      {active, _budget} = StreamBudget.get_budget(tenant_id)
+      assert active == 0, "budget slot leaked on upstream failure: #{active} still active"
+    end
+  end
 end

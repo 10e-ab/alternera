@@ -43,6 +43,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
+  alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Connection, H1ConnectionPool, InspectionBuffer, Recording, SpyInjection}
 
   # Process-dictionary key used by the response-body tee to accumulate
@@ -1853,18 +1854,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
           case check_outbound_policy(state, outbound_protocol) do
             :ok ->
-              if bridging? do
-                # Feature 024 Phase C (T044): H1-in/H2-out bridge dispatch.
-                setting_source =
-                  if bridge_setting == :force_on, do: :tenant_flag, else: :auto_engage
+              # FR-016a parity: claim a per-tenant StreamBudget slot before
+              # contacting upstream. H2 inbound claims one slot per stream in
+              # `H2HolderCodec`; H1 is one request-at-a-time per connection, so
+              # we claim once per in-flight upstream request here and release it
+              # on completion (success, failure, or crash via `after`). This
+              # makes the per-tenant concurrency cap span BOTH protocols — a
+              # tenant saturating its H2 budget can no longer push unlimited
+              # concurrent H1 requests. The H1 pool's poolboy already bounds real
+              # upstream concurrency, so this is the tenant-fairness ceiling, the
+              # H1 analog of H2's REFUSED_STREAM. `claim_stream(nil)` is a no-op,
+              # so untenanted (IP-auth-miss) traffic is unaffected. Note: H1 does
+              # not feed AIMD (no timeout/pressure reports, no SETTINGS broadcast
+              # — those are H2-only); it only consumes/releases slots against the
+              # shared budget.
+              case StreamBudget.claim_stream(state.tenant_id) do
+                :ok ->
+                  try do
+                    if bridging? do
+                      # Feature 024 Phase C (T044): H1-in/H2-out bridge dispatch.
+                      setting_source =
+                        if bridge_setting == :force_on, do: :tenant_flag, else: :auto_engage
 
-                emit_bridge_decided(state, parsed, outbound_protocol, :allowed,
-                  setting_source: setting_source
-                )
+                      emit_bridge_decided(state, parsed, outbound_protocol, :allowed,
+                        setting_source: setting_source
+                      )
 
-                do_forward_via_bridge(state, parsed, outbound_protocol)
-              else
-                do_forward(state, parsed)
+                      do_forward_via_bridge(state, parsed, outbound_protocol)
+                    else
+                      do_forward(state, parsed)
+                    end
+                  after
+                    StreamBudget.release_stream(state.tenant_id)
+                  end
+
+                {:error, :budget_exhausted} ->
+                  # Per-tenant concurrency cap reached. 503 + close is the H1
+                  # analog of H2's RST_STREAM(REFUSED_STREAM); no upstream is
+                  # contacted. We deliberately do NOT emit `[:bridge, :decided]`
+                  # here — budget exhaustion is an orthogonal capacity gate that
+                  # also fires for plain H1→H1 traffic, so routing it through
+                  # bridge telemetry would inflate "bridge refusal" counts. The
+                  # canonical signal is `[:reactive_proxy, :stream_budget,
+                  # :exhausted]`, already emitted by `claim_stream/1`. FR-012:
+                  # record the refused exchange so operators see a row in the
+                  # monitor, mirroring the policy-refusal legs above and the
+                  # `:pool_full` 503 in `run_transaction/4`.
+                  emit_failure_recording(state, parsed, start_recording(state, parsed), 503)
+                  send_error(state.inbound_socket, state.inbound_transport, 503)
+                  {:ok, :close, state}
               end
 
             {:error, reason} ->

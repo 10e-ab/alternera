@@ -1,10 +1,22 @@
 defmodule ReactiveProxy.Proxy.StreamBudget do
   @moduledoc """
-  Per-tenant stream budget for HTTP/2 inbound connections.
+  Per-tenant concurrency budget for inbound connections.
 
-  Limits the total number of concurrent HTTP/2 streams across all connections
-  for a given tenant. Uses AIMD (Additive Increase, Multiplicative Decrease)
-  to adapt the budget based on observed performance:
+  Limits the total number of concurrent in-flight upstream requests across all
+  connections for a given tenant. HTTP/2 inbound claims one slot per stream
+  (`H2HolderCodec`); HTTP/1.1 inbound claims one slot per in-flight upstream
+  request (`H1PoolForwarder`), since H1 is one-request-at-a-time per connection.
+  The budget therefore spans both protocols — a tenant can't sidestep its H2
+  stream cap by switching to H1.
+
+  The AIMD adaptation below (SETTINGS broadcast, timeout/pressure reports) is
+  HTTP/2-only: it informs H2 clients of a reduced `max_concurrent_streams` via
+  Registry dispatch. H1 connections consume and release slots against the shared
+  budget but do not participate in AIMD feedback (there is no equivalent
+  in-band throttle signal on HTTP/1.1).
+
+  Uses AIMD (Additive Increase, Multiplicative Decrease) to adapt the H2 budget
+  based on observed performance:
 
   - **Additive increase**: Every tick, if utilization < 80%, recover by step (up to initial)
   - **Multiplicative decrease**: On timeout report, halve the budget (floor at min)
@@ -65,9 +77,11 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   @doc """
   Claim a stream slot for a tenant. Returns :ok or {:error, :budget_exhausted}.
-  Called from Http2Handler when a new HEADERS frame opens a stream.
+  Called from `H2HolderCodec` when a new HEADERS frame opens a stream, and from
+  `H1PoolForwarder` before contacting upstream for an in-flight H1 request.
 
-  When tenant_id is nil (pre-auth h2c), always allows (budget not enforced).
+  When tenant_id is nil (pre-auth h2c / IP-auth miss), always allows (budget not
+  enforced).
   """
   @spec claim_stream(String.t() | nil) :: :ok | {:error, :budget_exhausted}
   def claim_stream(nil), do: :ok
@@ -115,7 +129,9 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   @doc """
   Release a stream slot for a tenant.
-  Called from Http2Handler when a stream completes or is reset.
+  Called from `H2HolderCodec` when a stream completes or is reset, and from
+  `H1PoolForwarder` when an in-flight H1 request completes (success, failure, or
+  crash).
   """
   @spec release_stream(String.t() | nil) :: :ok
   def release_stream(nil), do: :ok
