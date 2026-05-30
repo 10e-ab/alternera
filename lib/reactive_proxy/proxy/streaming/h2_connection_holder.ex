@@ -768,23 +768,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           state
       end
     else
-      # CONTINUATION expected — first-pass: accumulate is not yet handled.
-      # In practice large responses split with CONTINUATION are rare for
-      # proxy upstreams within a single connection. Refuse for now so we
-      # surface this case if it arises in production.
+      # HEADERS without END_HEADERS must be followed by a CONTINUATION
+      # sequence we don't support. Per RFC 7540 §6.10 a malformed or
+      # unsupported HEADERS/CONTINUATION sequence is a CONNECTION-level
+      # error (PROTOCOL_ERROR), NOT a stream error: emit GOAWAY and tear
+      # the connection down. RST_STREAM would leave the connection open
+      # while the peer keeps sending CONTINUATION frames for this stream,
+      # which we'd misroute. Mirrors the HPACK-decode-error path above.
       Logger.warning(
-        "[H2ConnectionHolder] HEADERS without END_HEADERS (CONTINUATION not yet supported)"
+        "[H2ConnectionHolder] HEADERS without END_HEADERS (CONTINUATION unsupported) — GOAWAY(PROTOCOL_ERROR)"
       )
 
-      send_frame(state, encode_rst_stream(sid, protocol_error_code()))
-      release_stream(state, sid, {:protocol_error, :continuation_unsupported})
+      send_frame(state, encode_goaway(0, protocol_error_code()))
+      broadcast_close(state, {:protocol_error, :continuation_unsupported})
+      state
     end
   end
 
-  defp handle_frame({:continuation, sid, _end_headers?, _block}, state) do
-    Logger.warning("[H2ConnectionHolder] CONTINUATION frame received (not yet supported)")
-    send_frame(state, encode_rst_stream(sid, protocol_error_code()))
-    release_stream(state, sid, {:protocol_error, :continuation_unsupported})
+  defp handle_frame({:continuation, _sid, _end_headers?, _block}, state) do
+    # A CONTINUATION not preceded by an END_HEADERS-less HEADERS is itself
+    # a connection error per RFC 7540 §6.10. Same treatment as above.
+    Logger.warning(
+      "[H2ConnectionHolder] CONTINUATION frame received (unsupported) — GOAWAY(PROTOCOL_ERROR)"
+    )
+
+    send_frame(state, encode_goaway(0, protocol_error_code()))
+    broadcast_close(state, {:protocol_error, :continuation_unsupported})
+    state
   end
 
   defp handle_frame({:data, sid, end_stream?, payload}, state) do
@@ -961,8 +971,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             request_done?: end_stream?,
             # Backpressure: bytes the caller queued via send_data that
             # we couldn't send because flow-control windows were
-            # insufficient. Drained on WINDOW_UPDATE.
-            pending: <<>>,
+            # insufficient. Drained on WINDOW_UPDATE. Held as an iolist
+            # (O(1) append); `pending_size` tracks the byte count so the
+            # guards stay O(1) and we only flatten to a binary at drain.
+            pending: [],
+            pending_size: 0,
             pending_end_stream?: false,
             paused?: false
           }
@@ -1029,7 +1042,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # If there's pending buffered bytes, append the end_stream marker
     # to those instead so framing order is preserved.
     case Map.fetch(state.streams, sid) do
-      {:ok, %{pending: pending}} when byte_size(pending) > 0 ->
+      {:ok, %{pending_size: psize}} when psize > 0 ->
         state =
           update_in(state, [:streams, sid], fn s ->
             %{s | pending_end_stream?: end_stream?}
@@ -1048,10 +1061,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # If the stream already has pending buffered bytes, append. Don't
     # re-attempt to send — wait for WINDOW_UPDATE.
     case Map.fetch(state.streams, sid) do
-      {:ok, %{pending: pending}} when byte_size(pending) > 0 ->
+      {:ok, %{pending_size: psize}} when psize > 0 ->
+        # O(1) iolist append — do NOT flatten here (binary concat under
+        # sustained backpressure is O(n²) in total buffered bytes).
         state =
           update_in(state, [:streams, sid], fn s ->
-            %{s | pending: s.pending <> bytes, pending_end_stream?: end_stream?}
+            %{
+              s
+              | pending: [s.pending, bytes],
+                pending_size: s.pending_size + byte_size(bytes),
+                pending_end_stream?: end_stream?
+            }
           end)
 
         {:ok, state}
@@ -1083,6 +1103,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             new = %{
               s
               | pending: leftover,
+                pending_size: byte_size(leftover),
                 pending_end_stream?: leftover_end_stream?,
                 paused?: true
             }
@@ -1188,14 +1209,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   defp drain_pending(state, sid) do
     case Map.fetch(state.streams, sid) do
-      {:ok, %{pending: pending} = stream} when byte_size(pending) > 0 ->
-        chunks = split_bytes(pending, state.peer_max_frame_size)
+      {:ok, %{pending: pending, pending_size: psize} = stream} when psize > 0 ->
+        # Flatten the iolist to a binary exactly once, here at drain time.
+        chunks = split_bytes(IO.iodata_to_binary(pending), state.peer_max_frame_size)
         end_stream? = stream.pending_end_stream?
         {state, leftover, leftover_end_stream?} = drain_chunks(state, sid, chunks, end_stream?)
 
         state =
           update_in(state, [:streams, sid], fn s ->
-            %{s | pending: leftover, pending_end_stream?: leftover_end_stream?}
+            %{
+              s
+              | pending: leftover,
+                pending_size: byte_size(leftover),
+                pending_end_stream?: leftover_end_stream?
+            }
           end)
 
         cond do

@@ -33,6 +33,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, SpyInjection}
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
 
+  # RFC 7540 §7 error code — stream no longer needed.
+  @h2_cancel 0x8
+
   ## ── public API ─────────────────────────────────────────────────────────
 
   @type request_line :: {method :: String.t(), target :: String.t(), version :: String.t()}
@@ -280,6 +283,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
       {:error, reason} ->
         Logger.warning("[H1ToH2Translator] outbound send_data failed: #{inspect(reason)}")
+
+        # We can't complete the request body, so the upstream stream must
+        # not be left half-open waiting for DATA that will never arrive
+        # (it would hold a holder stream slot until the idle timer fires).
+        # RST_STREAM(CANCEL) releases it immediately. Mirrors the holder's
+        # own caller-down / send-failure teardown.
+        _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
         %{state | request_done?: true}
     end
   end

@@ -411,12 +411,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp handle_inbound_frame({:headers, sid, end_stream?, end_headers?, header_block}, state) do
     cond do
       not end_headers? ->
+        # HEADERS without END_HEADERS requires a CONTINUATION sequence we
+        # don't support. Per RFC 7540 §6.10 that's a CONNECTION-level error
+        # (PROTOCOL_ERROR), not a stream error: GOAWAY + close, mirroring
+        # the HPACK-decode-error path below. RST_STREAM would leave the
+        # connection open with the peer's CONTINUATION frames misrouted.
         Logger.warning(
-          "[H2HolderCodec] inbound HEADERS without END_HEADERS (CONTINUATION not supported)"
+          "[H2HolderCodec] inbound HEADERS without END_HEADERS (CONTINUATION unsupported) — GOAWAY(PROTOCOL_ERROR)"
         )
 
-        send_inbound_rst(state, sid, @h2_protocol_error)
-        state
+        send_inbound_goaway(state, @h2_protocol_error)
+        close(state, {:protocol_error, :continuation_unsupported})
 
       Map.has_key?(state.streams, sid) ->
         # HEADERS on an already-open stream are trailers (request-side trailers).
@@ -1773,6 +1778,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # Servers send PUSH_PROMISE; clients sending it is a protocol error.
     send_inbound_rst(state, sid, @h2_protocol_error)
     state
+  end
+
+  defp handle_inbound_frame({:continuation, _sid, _end_headers?, _block}, state) do
+    # We don't support CONTINUATION (single-frame HEADERS only). A
+    # CONTINUATION reaching us is either part of an unsupported sequence or
+    # unsolicited — both are CONNECTION-level PROTOCOL_ERRORs per RFC 7540
+    # §6.10. GOAWAY + close rather than silently ignoring it.
+    Logger.warning(
+      "[H2HolderCodec] inbound CONTINUATION frame (unsupported) — GOAWAY(PROTOCOL_ERROR)"
+    )
+
+    send_inbound_goaway(state, @h2_protocol_error)
+    close(state, {:protocol_error, :continuation_unsupported})
   end
 
   defp handle_inbound_frame(_other, state), do: state

@@ -182,6 +182,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       Process.sleep(50)
       assert {:ok, %{open_streams: 0}} = H2ConnectionHolder.capacity(holder)
     end
+
+    test "upstream HEADERS without END_HEADERS is a connection-level GOAWAY(PROTOCOL_ERROR)" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid, ref: _ref}} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      # Drain the HEADERS the holder sent on open.
+      {_, _} = recv_one_frame(peer, peer_state())
+
+      # Peer sends response HEADERS WITHOUT END_HEADERS (flags = 0) — the
+      # start of a CONTINUATION sequence the holder doesn't support. Per
+      # RFC 7540 §6.10 this is a connection error, NOT a stream error: the
+      # holder must answer with GOAWAY(PROTOCOL_ERROR), not RST_STREAM.
+      {:ok, block, _} = H2HpackCodecPair.encode(peer_hpack, [{":status", "200"}])
+      :ok = :gen_tcp.send(peer, encode_frame(0x1, 0x0, sid, block))
+
+      {frame, _ps} = recv_one_frame(peer, peer_state())
+      assert {:goaway, _last_id, 0x1, _debug} = frame
+
+      # Caller is told the whole connection closed (not just one stream reset).
+      assert_receive {:h2_holder, ^holder, {:closed, {:protocol_error, :continuation_unsupported}}},
+                     1_000
+    end
   end
 
   describe "send_data/3" do
