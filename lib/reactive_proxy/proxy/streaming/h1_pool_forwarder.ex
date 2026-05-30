@@ -1475,7 +1475,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         head = binary_part(buffer, 0, pos + 4)
         rest = binary_part(buffer, pos + 4, byte_size(buffer) - pos - 4)
 
-        case parse_request_head(head) do
+        case parse_request_head(head, state.inbound_transport) do
           {:ok, parsed} ->
             {:ok, parsed, %{state | recv_buffer: rest}}
 
@@ -1526,7 +1526,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp parse_request_head(raw) do
+  defp parse_request_head(raw, inbound_transport) do
     case :binary.split(raw, "\r\n") do
       [request_line, rest] ->
         with {:ok, method, target, version} <- parse_request_line(request_line),
@@ -1536,7 +1536,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # upgrade detection). Avoids 5+ Enum.find passes per request.
           extracted = extract_routing_headers(headers)
 
-          {host, port} = upstream_target(target, extracted.host)
+          {host, port} = upstream_target(target, extracted.host, inbound_transport)
           body_mode = body_mode_from(extracted)
           content_length = parse_content_length(extracted.content_length)
           keep_alive? = keep_alive_from(version, extracted.connection)
@@ -1672,7 +1672,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   ## ── upstream target derivation ────────────────────────────────────────
 
-  defp upstream_target(target, host_header) do
+  defp upstream_target(target, host_header, inbound_transport) do
+    # When the Host header (or absolute target) carries no explicit port, the
+    # default MUST track the inbound transport: a `wss`/`https` inbound implies
+    # the 443 origin, not 80. Defaulting to 80 made `WebSocketUpgrade` do a TLS
+    # connect against the plaintext port → 10s connect timeout → 502 (the h2
+    # page path resolves 443 via `:authority`, so only the h1/WS path hit this).
+    default_port = default_port_for_transport(inbound_transport)
+
     cond do
       String.starts_with?(target, "http://") or String.starts_with?(target, "https://") ->
         # Absolute-form (proxy-style request line).
@@ -1681,28 +1688,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             {host, port || default_port_for_uri(target)}
 
           _ ->
-            host_from_value(host_header)
+            host_from_value(host_header, default_port)
         end
 
       true ->
-        host_from_value(host_header)
+        host_from_value(host_header, default_port)
     end
   end
 
-  defp host_from_value(nil), do: {"", 0}
+  defp host_from_value(nil, _default_port), do: {"", 0}
 
-  defp host_from_value(host_value) do
+  defp host_from_value(host_value, default_port) do
     case :binary.split(host_value, ":") do
       [h, p] ->
         case Integer.parse(p) do
           {n, _} -> {h, n}
-          _ -> {h, 80}
+          _ -> {h, default_port}
         end
 
       [h] ->
-        {h, 80}
+        {h, default_port}
     end
   end
+
+  defp default_port_for_transport(:tls), do: 443
+  defp default_port_for_transport(_), do: 80
 
   defp default_port_for_uri("https://" <> _), do: 443
   defp default_port_for_uri(_), do: 80
