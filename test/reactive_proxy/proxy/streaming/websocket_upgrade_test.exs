@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
   describe "upstream refuses upgrade" do
     setup :ws_loopback
 
-    test "non-101 response → 502 inbound", ctx do
+    test "non-101 response → 500 inbound (reached upstream, upgrade failed)", ctx do
       parsed = make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
       state = make_state(ctx.proxy_inbound)
 
@@ -136,7 +136,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
       assert {:error, {:upstream_status, 200}} = await_owner_task(task, 5_000)
 
       data = recv_all(ctx.client, 1_000)
-      assert data =~ "HTTP/1.1 502 Bad Gateway"
+      # Reached upstream but it declined the upgrade → 500 (upgrade failed),
+      # NOT 502 (which is reserved for "couldn't reach upstream"). See the
+      # 500-vs-502 rationale in WebSocketUpgrade (moduledoc + :upstream_status).
+      assert data =~ "HTTP/1.1 500"
     end
   end
 
@@ -235,16 +238,24 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
   end
 
   defp make_parsed_ws_get(host, port, key) do
-    raw =
-      "GET /ws HTTP/1.1\r\n" <>
-        "Host: #{host}:#{port}\r\n" <>
+    # `headers_block` is everything after the request line (headers + the
+    # terminating blank line) — `WebSocketUpgrade.upstream_request_bytes/1`
+    # rebuilds the request line in origin-form and prepends it to this.
+    headers_block =
+      "Host: #{host}:#{port}\r\n" <>
         "Upgrade: websocket\r\n" <>
         "Connection: Upgrade\r\n" <>
         "Sec-WebSocket-Key: #{key}\r\n" <>
         "Sec-WebSocket-Version: 13\r\n\r\n"
 
+    raw = "GET /ws HTTP/1.1\r\n" <> headers_block
+
     %{
       raw: raw,
+      method: "GET",
+      target: "/ws",
+      version: "HTTP/1.1",
+      headers_block: headers_block,
       headers: [
         {"host", "#{host}:#{port}"},
         {"upgrade", "websocket"},

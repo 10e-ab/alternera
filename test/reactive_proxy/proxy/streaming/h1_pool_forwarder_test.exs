@@ -278,8 +278,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       # owns the handshake. This unit-level test verifies the routing
       # decision was made — the test upstream answers 200 (not 101)
       # so the upgrade fails inside `WebSocketUpgrade`, which writes a
-      # 502 to inbound and returns `{:error, _}`; the forwarder maps
-      # that to `:ok`. End-to-end WS behaviour is covered in
+      # 500 to inbound (reached upstream, upgrade declined — 502 is
+      # reserved for "couldn't connect") and returns `{:error, _}`; the
+      # forwarder maps that to `:ok`. End-to-end WS behaviour is covered in
       # `system_test/byte_faithful_websocket_*` and `websocket_protocol_test.exs`.
       {upstream_port, _} =
         start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
@@ -314,10 +315,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       assert result in [:ok, :hijacked] or match?({:error, _}, result),
              "expected WS handoff to streaming upgrade, got: #{inspect(result)}"
 
-      # Inbound should have received a 502 (upstream didn't speak WS).
+      # Inbound should have received a 500 (upstream reached but didn't
+      # speak WS — 502 is reserved for "couldn't connect").
       case :gen_tcp.recv(client_sock, 0, 1_000) do
         {:ok, data} ->
-          assert data =~ "HTTP/1.1 502", "expected 502 from failed upgrade, got: #{inspect(data)}"
+          assert data =~ "HTTP/1.1 500", "expected 500 from failed upgrade, got: #{inspect(data)}"
 
         {:error, :closed} ->
           # Inbound already closed by cleanup — acceptable, the routing
