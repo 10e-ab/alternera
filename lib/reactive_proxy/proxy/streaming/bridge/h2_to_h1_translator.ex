@@ -157,12 +157,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
            step_finalize(owner_pid, ref, conn, status, total_resp_bytes) do
       {conn_result, summary, conn}
     else
+      # NOTE: do NOT notify the owner here. `transaction/3` propagates this
+      # `{:error, reason}` back to `run/6`, which is the single point that
+      # sends `{:exchange_failed, reason}`. Sending here too produced a
+      # duplicate failure notification (double RST_STREAM / stale stream-map
+      # cleanup) for every error path.
       {:error, reason, _conn} ->
-        send(owner_pid, {:translator, ref, {:exchange_failed, reason}})
         {:error, reason}
 
       {:error, reason} ->
-        send(owner_pid, {:translator, ref, {:exchange_failed, reason}})
         {:error, reason}
 
       :aborted ->

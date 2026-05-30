@@ -755,7 +755,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       headers_map =
         Enum.reduce(regular, %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
 
-      response_map = %{headers: headers_map, status: 200, body: <<>>}
+      # Thread the real upstream status through so response-transformation
+      # rules conditioned on the status code evaluate correctly (parity with
+      # the H1 path in `H1PoolForwarder.maybe_apply_response_transformations/4`).
+      status =
+        pseudo
+        |> Enum.find_value("200", fn {k, v} -> if k == ":status", do: v end)
+        |> String.to_integer()
+
+      response_map = %{headers: headers_map, status: status, body: <<>>}
 
       transformed =
         try do

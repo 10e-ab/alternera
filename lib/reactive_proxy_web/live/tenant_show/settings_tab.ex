@@ -35,6 +35,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   @pool_tuning_fields [
     :http1_pool_size,
+    :streaming_h1_pool_size,
     :http1_pool_timeout_ms,
     :http1_idle_timeout_ms,
     :http2_max_connections_per_host,
@@ -482,6 +483,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp build_section_update_params("pool_tuning", params) do
     %{
       http1_pool_size: parse_integer_field(params["http1_pool_size"]),
+      streaming_h1_pool_size: parse_integer_field(params["streaming_h1_pool_size"]),
       http1_pool_timeout_ms: parse_integer_field(params["http1_pool_timeout_ms"]),
       http1_idle_timeout_ms: parse_integer_field(params["http1_idle_timeout_ms"]),
       http2_max_connections_per_host:
