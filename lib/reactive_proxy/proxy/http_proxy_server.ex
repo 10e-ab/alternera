@@ -3291,6 +3291,42 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     inbound_set = ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id)
     outbound_set = ReactiveProxy.Settings.get_allowed_outbound_protocols_set(tenant_id)
 
+    alpn_protocols = compute_alpn_protocols(inbound_set, outbound_set)
+
+    Logger.debug(
+      "[ALPN] Tenant #{tenant_id} MITM ALPN (inbound ∩ outbound-serviceable, holder bridge included): #{inspect(alpn_protocols)}"
+    )
+
+    alpn_protocols
+  end
+
+  @doc """
+  Compute the MITM ALPN advertise list from a tenant's allowed inbound and
+  outbound protocol sets. Pure (no settings lookup) so it is unit-testable
+  across the full inbound × outbound matrix.
+
+  Both gates account for the streaming holder bridges: an inbound protocol is
+  advertised whenever the tenant has ANY HTTP outbound, because the holder
+  transparently bridges across protocols in either direction
+  (H2-in→H1-out and H1-in→H2-out).
+
+  Returns `nil` when nothing can be served (so the listener falls back to its
+  default ALPN handling).
+
+  ## Bridge regression pins
+
+  - **`h2` gate** (T099): advertise `h2` when inbound allows `:h2` and the
+    tenant has any HTTP outbound, even if outbound is h1-only — the H2→H1
+    bridge serves it. Stripping `h2` here broke `https2_https1`.
+  - **`http/1.1` gate**: advertise `http/1.1` when inbound allows `:https1`
+    and the tenant has any HTTP outbound, even if outbound is h2-only — the
+    H1→H2 bridge serves it. This gate previously required an h1-capable
+    outbound, which broke WebSocket (an h1-inbound TLS upgrade) for
+    h2-only-outbound tenants: the handshake failed with `no_application_protocol`
+    before any HTTP. Symmetric to the T099 `h2` bug.
+  """
+  @spec compute_alpn_protocols(MapSet.t(), MapSet.t()) :: [String.t()] | nil
+  def compute_alpn_protocols(inbound_set, outbound_set) do
     h2_capable_outbound? =
       MapSet.member?(outbound_set, :h2) or MapSet.member?(outbound_set, :h2c)
 
@@ -3299,30 +3335,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     any_http_outbound? = h2_capable_outbound? or h1_capable_outbound?
 
-    alpn_protocols =
-      []
-      |> then(fn acc ->
-        if MapSet.member?(inbound_set, :https1) and h1_capable_outbound?,
-          do: ["http/1.1" | acc],
-          else: acc
-      end)
-      |> then(fn acc ->
-        if MapSet.member?(inbound_set, :h2) and any_http_outbound?,
-          do: ["h2" | acc],
-          else: acc
-      end)
-
-    alpn_protocols =
-      case alpn_protocols do
-        [] -> nil
-        list -> list
-      end
-
-    Logger.debug(
-      "[ALPN] Tenant #{tenant_id} MITM ALPN (inbound ∩ outbound-serviceable, holder bridge included): #{inspect(alpn_protocols)}"
-    )
-
-    alpn_protocols
+    []
+    |> then(fn acc ->
+      if MapSet.member?(inbound_set, :https1) and any_http_outbound?,
+        do: ["http/1.1" | acc],
+        else: acc
+    end)
+    |> then(fn acc ->
+      if MapSet.member?(inbound_set, :h2) and any_http_outbound?,
+        do: ["h2" | acc],
+        else: acc
+    end)
+    |> case do
+      [] -> nil
+      list -> list
+    end
   end
 
   # Perform the actual SSL server handshake with multiple approaches
