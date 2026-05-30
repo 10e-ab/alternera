@@ -289,13 +289,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     case H2ConnectionHolder.send_trailers(state.stream_handle, h2_trailers) do
       :ok ->
-        :ok
+        %{state | request_done?: true}
 
       {:error, reason} ->
+        # Leave request_done? false: the upstream never saw END_STREAM, so the
+        # request did NOT complete cleanly. Let the loop guard / idle-timeout
+        # (or an upstream RST) drive finalization rather than silently burying
+        # the half-open request.
         Logger.warning("[H1ToH2Translator] outbound send_trailers failed: #{inspect(reason)}")
+        state
     end
-
-    %{state | request_done?: true}
   end
 
   ## ── handle outbound H2 events → write H1 to inbound socket ───────────
@@ -606,11 +609,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
         buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
-        with :ok <- inbound_send(state, head),
-             :ok <- send_chunk_if_any(state, buffered),
-             :ok <- send_chunk_if_any(state, bytes) do
-          :ok
-        end
+        _ = inbound_send(state, head)
+        _ = send_chunk_if_any(state, buffered)
+        _ = send_chunk_if_any(state, bytes)
 
         # Reconcile `response_body_size`: during buffering this counter
         # stayed at 0 (totals lived in `sb.size`); now that we've flushed

@@ -196,5 +196,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeTest do
       assert {":authority", "example.test"} in decoded
       assert {"x-custom", "preserved"} in decoded
     end
+
+    test ":scheme reflects the upstream scheme (https for a TLS h2 upstream)" do
+      parsed = %{
+        method: "GET",
+        path: "/",
+        headers: [{"host", "example.test"}, {"upgrade", "h2c"}]
+      }
+
+      decode = fn bytes ->
+        <<header_len::24, _type::8, _flags::8, _r::1, _sid::31, rest::binary>> = bytes
+        <<header_block::binary-size(header_len), _::binary>> = rest
+        hpack = ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.new(4096, 4096)
+
+        {:ok, decoded, _} =
+          ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.decode(hpack, header_block)
+
+        decoded
+      end
+
+      # Default (omitted) stays :http for backward compatibility.
+      {:ok, http_bytes} = H2cUpgrade.build_stream1_frames(parsed, <<>>)
+      assert {":scheme", "http"} in decode.(http_bytes)
+
+      # TLS upstream → :scheme must be https, else strict H2 servers reject the
+      # stream with PROTOCOL_ERROR right after the h2c handshake.
+      {:ok, https_bytes} = H2cUpgrade.build_stream1_frames(parsed, <<>>, :https)
+      assert {":scheme", "https"} in decode.(https_bytes)
+    end
   end
 end

@@ -113,7 +113,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
 
     with :ok <- send_101(inbound_socket),
          :ok <- read_client_preface(inbound_socket),
-         {:ok, stream1_bytes} <- build_stream1_frames(parsed_request, pending_body_bytes) do
+         {:ok, stream1_bytes} <-
+           build_stream1_frames(
+             parsed_request,
+             pending_body_bytes,
+             Keyword.get(opts, :upstream_scheme, :http)
+           ) do
       duration_us = System.monotonic_time(:microsecond) - started_us
 
       :telemetry.execute(
@@ -189,8 +194,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   parsed H1 request and any body bytes already received before the
   upgrade fired. Public for testability.
   """
-  @spec build_stream1_frames(map(), binary()) :: {:ok, binary()} | {:error, term()}
-  def build_stream1_frames(parsed_request, pending_body_bytes) do
+  @spec build_stream1_frames(map(), binary(), :http | :https) ::
+          {:ok, binary()} | {:error, term()}
+  def build_stream1_frames(parsed_request, pending_body_bytes, upstream_scheme \\ :http) do
     request_line = {parsed_request.method, parsed_request.path, "HTTP/1.1"}
 
     # Strip upgrade-specific headers before translation (per contract).
@@ -199,7 +205,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
         String.downcase(k) in ["upgrade", "http2-settings", "connection"]
       end)
 
-    decoded_h2 = HeaderTranslator.h1_to_h2(request_line, filtered_headers, :http)
+    # `:scheme` must reflect the UPSTREAM connection scheme (RFC 7540 §8.1.2.3):
+    # an h2c upgrade can bridge to a TLS (https) h2 upstream, and strict H2
+    # servers reject `:scheme: http` on a TLS connection with PROTOCOL_ERROR.
+    decoded_h2 = HeaderTranslator.h1_to_h2(request_line, filtered_headers, upstream_scheme)
 
     hpack = H2HpackCodecPair.new(4096, 4096)
 

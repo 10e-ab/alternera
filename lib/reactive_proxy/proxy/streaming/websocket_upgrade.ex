@@ -355,22 +355,41 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   # ── send / recv on upstream ───────────────────────────────────────────
 
+  # On send/recv failure the upstream socket must be closed HERE: the
+  # `with`/`else` in `upgrade_and_relay/2` can't see the `upstream`/`transport`
+  # bindings, so a leak would otherwise accumulate file descriptors under
+  # rapid upgrade failures.
   defp send_request_to_upstream(sock, :tcp, bytes) do
     case :gen_tcp.send(sock, bytes) do
-      :ok -> :ok
-      {:error, reason} -> {:error, {:upstream_send, reason}}
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        close_upstream(sock, :tcp)
+        {:error, {:upstream_send, reason}}
     end
   end
 
   defp send_request_to_upstream(sock, :tls, bytes) do
     case :ssl.send(sock, bytes) do
-      :ok -> :ok
-      {:error, reason} -> {:error, {:upstream_send, reason}}
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        close_upstream(sock, :tls)
+        {:error, {:upstream_send, reason}}
     end
   end
 
   defp recv_upstream_response_head(sock, transport) do
-    do_recv_head(sock, transport, <<>>)
+    case do_recv_head(sock, transport, <<>>) do
+      {:ok, _head, _rest, _status} = ok ->
+        ok
+
+      {:error, _reason} = err ->
+        close_upstream(sock, transport)
+        err
+    end
   end
 
   defp do_recv_head(sock, transport, acc) do

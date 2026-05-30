@@ -263,8 +263,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   defp step_recv_response_head(conn, recv_timeout) do
     case H1Connection.recv_response_head(conn, recv_timeout) do
-      {:ok, status, headers, _raw, conn} -> {:ok, status, headers, conn}
-      {:error, reason, conn} -> {:error, reason, conn}
+      # RFC 7231 §6.2: 1xx is interim — the FINAL response follows on the same
+      # connection. Keep reading until status >= 200; otherwise the real
+      # response stays in the socket buffer and leaks into the next request
+      # that reuses this pooled H1 connection (response mixing). We drop the
+      # interim 1xx (a proxy is not required to forward it) and forward only
+      # the final response.
+      {:ok, status, _headers, _raw, conn} when status in 100..199 ->
+        step_recv_response_head(conn, recv_timeout)
+
+      {:ok, status, headers, _raw, conn} ->
+        {:ok, status, headers, conn}
+
+      {:error, reason, conn} ->
+        {:error, reason, conn}
     end
   end
 
@@ -276,7 +288,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   end
 
   defp response_has_no_body?(status, _conn) when status in [204, 304], do: true
-  defp response_has_no_body?(status, _conn) when status in 100..199, do: true
+  # NOTE: 1xx is handled (drained) in step_recv_response_head/2 and never
+  # reaches here — only final (>= 200) responses are passed to this function.
   defp response_has_no_body?(_status, %H1Connection{response_body_mode: :none}), do: true
   defp response_has_no_body?(_, _), do: false
 
