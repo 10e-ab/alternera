@@ -190,6 +190,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Threaded so the recording path attributes exchanges to the
       # authenticated proxy user.
       auth_info: Keyword.get(opts, :auth_info),
+      # Per-tenant inbound read timeout (`read_timeout_ms`), resolved once.
+      # Used for all inbound-client recv calls; falls back to the 30s default
+      # when the tenant has no override. Previously these reads ignored the
+      # setting and always waited the hardcoded default.
+      read_timeout_ms: tenant_read_timeout_ms(Keyword.get(opts, :tenant_id)),
       recv_buffer: initial,
       # Per-connection aggregate counters. Flushed to `inbound_connections`
       # row on close via `record_inbound_close/3` so operators see
@@ -454,7 +459,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp read_n_raw(state, remaining, acc) do
-    case do_recv_inbound(state, min(remaining, 64 * 1024), @recv_timeout_default) do
+    case do_recv_inbound(state, min(remaining, 64 * 1024), state.read_timeout_ms) do
       {:ok, bytes} -> read_n_raw(state, remaining - byte_size(bytes), [acc | bytes])
       {:error, reason} -> {:error, reason}
     end
@@ -469,7 +474,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, %{state | recv_buffer: leftover}, IO.iodata_to_binary([acc | consumed])}
 
       {:more, consumed, new_decoder} ->
-        case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, @recv_timeout_default) do
+        case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
           {:ok, more} -> read_chunked_raw(state, new_decoder, more, [acc | consumed])
           {:error, reason} -> {:error, reason}
         end
@@ -1506,7 +1511,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             {:error, :request_head_too_large}
 
           true ->
-            case do_recv_inbound(state, 0, @recv_timeout_default) do
+            case do_recv_inbound(state, 0, state.read_timeout_ms) do
               {:ok, bytes} ->
                 do_read_request_head(state, buffer <> bytes)
 
@@ -2223,7 +2228,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp do_drain_step(state, handle, rec_acc, {:content_length, remaining}, bp)
        when remaining > 0 do
-    case do_recv_inbound(state, min(remaining, 64 * 1024), @recv_timeout_default) do
+    case do_recv_inbound(state, min(remaining, 64 * 1024), state.read_timeout_ms) do
       {:ok, bytes} ->
         drain_inbound_body_to_translator(
           %{state | recv_buffer: bytes},
@@ -2264,7 +2269,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             rec_acc
           end
 
-        case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, @recv_timeout_default) do
+        case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
           {:ok, bytes} ->
             drain_inbound_body_to_translator(
               %{state | recv_buffer: bytes},
@@ -2589,9 +2594,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp run_transaction(state, pool, parsed, started_us) do
     result =
-      H1ConnectionPool.transaction(pool, fn %H1Connection{} = conn ->
-        do_proxy_exchange(state, conn, parsed)
-      end)
+      H1ConnectionPool.transaction(
+        pool,
+        fn %H1Connection{} = conn ->
+          do_proxy_exchange(state, conn, parsed)
+        end,
+        # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
+        # (was always the 5s default).
+        tenant_pool_checkout_timeout_ms(state.tenant_id)
+      )
 
     case result do
       {:ok, {decision, state, status}} ->
@@ -3164,16 +3175,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `update_tenant_response_timeout` and waited the full 30s default,
   # so client-visible "504 Gateway Timeout" never fired before
   # upstream finally responded (test 504 expected → got 200).
-  defp response_recv_timeout(state) do
-    case state.tenant_id do
-      nil ->
-        @recv_timeout_default
+  defp response_recv_timeout(state), do: state.read_timeout_ms
 
-      tenant_id ->
-        case ReactiveProxy.Settings.get_pool_config(tenant_id) do
-          %{read_timeout_ms: ms} when is_integer(ms) and ms > 0 -> ms
-          _ -> @recv_timeout_default
-        end
+  # Per-tenant H1 pool checkout timeout (`http1_pool_timeout_ms`); 5s default.
+  defp tenant_pool_checkout_timeout_ms(nil), do: 5_000
+
+  defp tenant_pool_checkout_timeout_ms(tenant_id) do
+    case ReactiveProxy.Settings.get_pool_setting(tenant_id, :http1_pool_timeout_ms) do
+      ms when is_integer(ms) and ms > 0 -> ms
+      _ -> 5_000
+    end
+  rescue
+    _ -> 5_000
+  end
+
+  # Resolve the tenant's `read_timeout_ms` once (at init). Falls back to the
+  # 30s default when unset or on any lookup error.
+  defp tenant_read_timeout_ms(nil), do: @recv_timeout_default
+
+  defp tenant_read_timeout_ms(tenant_id) do
+    case ReactiveProxy.Settings.get_pool_setting(tenant_id, :read_timeout_ms) do
+      ms when is_integer(ms) and ms > 0 -> ms
+      _ -> @recv_timeout_default
     end
   rescue
     _ -> @recv_timeout_default
@@ -3736,7 +3759,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp pump_request_body_cl_with_buf(state, conn, remaining, acc, buf) do
-    case do_recv_inbound(state, min(remaining, 64 * 1024), @recv_timeout_default) do
+    case do_recv_inbound(state, min(remaining, 64 * 1024), state.read_timeout_ms) do
       {:ok, bytes} ->
         case H1Connection.send_body_chunk(conn, bytes) do
           {:ok, conn} ->
@@ -3789,7 +3812,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:ok, conn} ->
             {_tag, buf} = InspectionBuffer.feed(buf, consumed)
 
-            case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, @recv_timeout_default) do
+            case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
               {:ok, more_bytes} ->
                 do_pump_chunked_with_buf(
                   state,
@@ -3844,7 +3867,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp pump_request_body_cl(state, conn, remaining, acc) do
-    case do_recv_inbound(state, min(remaining, 64 * 1024), @recv_timeout_default) do
+    case do_recv_inbound(state, min(remaining, 64 * 1024), state.read_timeout_ms) do
       {:ok, bytes} ->
         case H1Connection.send_body_chunk(conn, bytes) do
           {:ok, conn} ->
@@ -3881,7 +3904,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:more, consumed, new_decoder} ->
         case H1Connection.send_body_chunk(conn, consumed) do
           {:ok, conn} ->
-            case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, @recv_timeout_default) do
+            case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
               {:ok, more_bytes} ->
                 do_pump_chunked(
                   state,

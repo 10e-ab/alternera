@@ -99,34 +99,47 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          {:ok, upstream, transport} <- open_upstream(state, parsed),
          :ok <- send_request_to_upstream(upstream, transport, upstream_request_bytes(parsed)),
          {:ok, head_bytes, rest, status} <- recv_upstream_response_head(upstream, transport),
-         :ok <- expect_status_101(status, state, upstream, transport),
-         :ok <- send_to_inbound(state, head_bytes),
-         :ok <- maybe_send_carryover(state, rest) do
-      # T104 follow-up: WS-session recording. Build the session row + the
-      # two per-direction frame recorders before handing the sockets to
-      # the relay. On relay completion, finalize stats + close reason.
-      response_headers = parse_response_headers(head_bytes)
-      relay_opts = build_relay_recorders(state, parsed, response_headers)
+         :ok <- expect_status_101(status, state, upstream, transport) do
+      # Past the 101 the upstream socket is open and ours to close on any
+      # inbound-side failure — the outer `else` arms never bind `upstream`.
+      # Forward the 101 head + carryover inside a nested `with` so a failed
+      # inbound send closes the upstream instead of leaking the FD.
+      with :ok <- send_to_inbound(state, head_bytes),
+           :ok <- maybe_send_carryover(state, rest) do
+        # T104 follow-up: WS-session recording. Build the session row + the
+        # two per-direction frame recorders before handing the sockets to
+        # the relay. On relay completion, finalize stats + close reason.
+        response_headers = parse_response_headers(head_bytes)
+        relay_opts = build_relay_recorders(state, parsed, response_headers)
 
-      # Record the 101 handshake exchange BEFORE the relay starts so the
-      # row lands even if the relay process crashes mid-session.
-      safe_record_upgrade_exchange(state, parsed, 101, response_headers, requested_at, started_us)
+        # Record the 101 handshake exchange BEFORE the relay starts so the
+        # row lands even if the relay process crashes mid-session.
+        safe_record_upgrade_exchange(state, parsed, 101, response_headers, requested_at, started_us)
 
-      case WebSocketRelay.relay(state.inbound_socket, normalize_upstream(upstream, transport), relay_opts) do
-        {:ok, summary} ->
-          finalize_session_recording(Keyword.get(relay_opts, :session_id), summary)
-          # Relay has closed both sockets. Signal `:ok` so the caller
-          # (H1PoolForwarder.loop) exits cleanly without trying to
-          # close the inbound a second time.
-          :ok
+        case WebSocketRelay.relay(state.inbound_socket, normalize_upstream(upstream, transport), relay_opts) do
+          {:ok, summary} ->
+            finalize_session_recording(Keyword.get(relay_opts, :session_id), summary)
+            # Relay has closed both sockets. Signal `:ok` so the caller
+            # (H1PoolForwarder.loop) exits cleanly without trying to
+            # close the inbound a second time.
+            :ok
 
+          {:error, reason} = err ->
+            finalize_session_recording(
+              Keyword.get(relay_opts, :session_id),
+              %{bytes_client_to_upstream: 0, bytes_upstream_to_client: 0, close_reason: :error}
+            )
+
+            Logger.warning("[WebSocketUpgrade] relay setup failed: #{inspect(reason)}")
+            err
+        end
+      else
         {:error, reason} = err ->
-          finalize_session_recording(
-            Keyword.get(relay_opts, :session_id),
-            %{bytes_client_to_upstream: 0, bytes_upstream_to_client: 0, close_reason: :error}
-          )
-
-          Logger.warning("[WebSocketUpgrade] relay setup failed: #{inspect(reason)}")
+          # Inbound send failed after the upstream confirmed 101 — close the
+          # upstream socket we own so it isn't leaked.
+          close_upstream(upstream, transport)
+          Logger.warning("[WebSocketUpgrade] inbound send after 101 failed: #{inspect(reason)}")
+          safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
           err
       end
     else
@@ -472,19 +485,20 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp maybe_send_carryover(state, rest), do: send_to_inbound(state, rest)
 
   defp send_error(state, code) do
-    body =
+    # `send_error` is called with 400 / 403 / 500 / 502; without explicit
+    # phrases the catch-all emitted `HTTP/1.1 403 Error` (wrong RFC 7231
+    # reason phrase) for the policy-refusal (403) and upstream-failure (500)
+    # paths. Body mirrors the reason phrase.
+    reason =
       case code do
         400 -> "Bad Request"
+        403 -> "Forbidden"
+        500 -> "Internal Server Error"
         502 -> "Bad Gateway"
         _ -> "Error"
       end
 
-    reason =
-      case code do
-        400 -> "Bad Request"
-        502 -> "Bad Gateway"
-        _ -> "Error"
-      end
+    body = reason
 
     payload =
       "HTTP/1.1 #{code} #{reason}\r\n" <>

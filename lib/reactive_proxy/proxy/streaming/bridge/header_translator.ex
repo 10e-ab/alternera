@@ -69,7 +69,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
       {cookies, others} ->
         merged = cookies |> Enum.map(fn {_, v} -> v end) |> Enum.join("; ")
-        # Preserve the position of the first cookie header in the list.
+        # Preserve the position of the first cookie header in the list. The
+        # original-list index equals the count of preceding NON-cookie headers
+        # (nothing before the first cookie is itself a cookie), so it is also
+        # the correct insert index into the cookie-stripped `others` list.
         first_cookie_index =
           Enum.find_index(headers, fn {k, _} -> k == "cookie" end)
 
