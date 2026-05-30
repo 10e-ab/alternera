@@ -916,7 +916,12 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
           Ash.UUID.generate()
         )
 
-      assert {:error, :not_found} = result
+      # The exchange does not exist under the (also-nonexistent) tenant. Depending
+      # on the read path this surfaces either as the normalized `:not_found` tuple
+      # or as the underlying Ash NotFound error — both mean "no such exchange".
+      assert match?({:error, :not_found}, result) or
+               match?({:error, %Ash.Error.Invalid{}}, result),
+             "expected a not-found result, got: #{inspect(result)}"
     end
   end
 

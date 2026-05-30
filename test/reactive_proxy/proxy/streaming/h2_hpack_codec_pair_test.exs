@@ -84,15 +84,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
       pair1 = pair()
       pair2 = pair()
 
-      {:ok, _block1, pair1} = H2HpackCodecPair.encode(pair1, seed)
+      {:ok, block1, pair1} = H2HpackCodecPair.encode(pair1, seed)
       {:ok, block_after_seed, _pair1} = H2HpackCodecPair.encode(pair1, headers)
       {:ok, block_fresh, _pair2} = H2HpackCodecPair.encode(pair2, headers)
 
-      # Different bytes are fine (table state differs); but the *decoded* view
-      # must be identical (faithfulness).
-      assert {:ok, decoded_a, _} =
-               H2HpackCodecPair.decode(paired_decoder(pair1), block_after_seed)
+      # HPACK decoders are stateful: a decoder must process every block the
+      # encoder emitted, IN ORDER, to track the encoder's evolving dynamic
+      # table. `block_after_seed` references dynamic-table entries added while
+      # encoding `seed`, so its paired decoder must first decode `block1`.
+      dec1 = paired_decoder(pair1)
+      {:ok, _seed_decoded, dec1} = H2HpackCodecPair.decode(dec1, block1)
+      assert {:ok, decoded_a, _} = H2HpackCodecPair.decode(dec1, block_after_seed)
 
+      # pair2 is a fresh, independent encoder; its single block decodes against
+      # a fresh paired decoder. The decoded view must be identical regardless of
+      # the differing wire bytes/table state between the two pairs (faithfulness).
       assert {:ok, decoded_b, _} = H2HpackCodecPair.decode(paired_decoder(pair2), block_fresh)
       assert decoded_a == headers
       assert decoded_b == headers
