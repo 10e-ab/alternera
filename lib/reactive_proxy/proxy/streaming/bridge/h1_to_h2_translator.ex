@@ -276,7 +276,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp forward_request_trailers(state, h1_trailers) do
     h2_trailers = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
-    _ = H2ConnectionHolder.send_trailers(state.stream_handle, h2_trailers)
+
+    case H2ConnectionHolder.send_trailers(state.stream_handle, h2_trailers) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[H1ToH2Translator] outbound send_trailers failed: #{inspect(reason)}")
+    end
+
     %{state | request_done?: true}
   end
 
@@ -779,7 +787,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp decide_response_framing(status, _h1_headers, true) when status in [204, 304], do: :no_body
 
-  defp decide_response_framing(status, _h1_headers, true) when status in 100..199, do: :no_body
+  # 1xx informational responses are interim and carry no body. They normally
+  # arrive with `end_stream? == false` (the final response follows), so this
+  # must NOT depend on `end_stream?` — otherwise a 1xx falls through to the
+  # catch-all and gets framed as chunked/content-length, corrupting the head.
+  defp decide_response_framing(status, _h1_headers, _end?) when status in 100..199, do: :no_body
 
   defp decide_response_framing(_status, h1_headers, _end?) do
     if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do

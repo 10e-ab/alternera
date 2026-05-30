@@ -130,6 +130,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         send(owner_pid, {:translator, ref, {:exchange_done, summary.status, summary}})
 
       {:error, reason} ->
+        Logger.warning(
+          "[H2ToH1Translator] exchange failed (ref #{inspect(ref)}): #{inspect(reason)}"
+        )
+
         send(owner_pid, {:translator, ref, {:exchange_failed, reason}})
     end
   end

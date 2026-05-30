@@ -161,7 +161,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       assert String.contains?(raw, "x-path: /bridge-h1-get\r\n")
       assert raw =~ "h2-upstream-echoed:"
 
-      assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, 200, :complete}}, 5_000
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{status: 200, reason: :complete}}},
+                     5_000
 
       :gen_tcp.close(test_sock)
     end
@@ -210,7 +212,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       assert String.starts_with?(raw, "HTTP/1.1 200")
       assert raw =~ "h2-upstream-echoed:bridge-data!"
 
-      assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, 200, :complete}}, 5_000
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{status: 200, reason: :complete}}},
+                     5_000
 
       :gen_tcp.close(test_sock)
     end

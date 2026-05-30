@@ -1746,16 +1746,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       headers: parsed.headers
     }
 
-    _ =
-      ReactiveProxy.Proxy.Streaming.H2cUpgrade.execute_upgrade(
-        state.inbound_socket,
-        parsed_for_upgrade,
-        pending_body,
-        state.tenant_id,
-        upstream_scheme: state.upstream_scheme,
-        client_ip: state.client_ip,
-        inbound_connection_id: state.inbound_connection_id
-      )
+    case ReactiveProxy.Proxy.Streaming.H2cUpgrade.execute_upgrade(
+           state.inbound_socket,
+           parsed_for_upgrade,
+           pending_body,
+           state.tenant_id,
+           upstream_scheme: state.upstream_scheme,
+           client_ip: state.client_ip,
+           inbound_connection_id: state.inbound_connection_id
+         ) do
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] h2c upgrade failed: #{inspect(reason)}")
+
+      _ ->
+        :ok
+    end
 
     # Either branch: socket ownership has transferred to the holder
     # codec (success) or was closed (failure). Either way the H1
