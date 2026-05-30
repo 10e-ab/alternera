@@ -1874,9 +1874,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           )
 
         {:error, reason} ->
-          # BridgePolicy already logged. Mirror H1's 403-on-refusal so
-          # operators get a clean policy-refused signal instead of a
-          # 502 from a forced upstream connect.
+          # BridgePolicy already logged. Default refusal mirrors H1's 403
+          # (legacy parity — see the 403/502 reconciliation note in the
+          # handoff doc). FR-013: tenants who opted into :retry_on_h1 still
+          # get RST_STREAM(HTTP_1_1_REQUIRED) here — the action is honored on
+          # the policy-refusal path, not only on the :disabled kill-switch.
           :telemetry.execute(
             [:reactive_proxy, :streaming, :bridge, :refused],
             %{system_time: System.system_time()},
@@ -1890,7 +1892,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           )
 
           if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-          send_bridge_refused(state, inbound_sid, 403, refused_body(reason))
+
+          send_bridge_refused_by_action(state, inbound_sid, %{
+            decoded_headers: decoded_headers,
+            host: host,
+            port: port,
+            scheme: scheme,
+            upstream_protocol: upstream_protocol_for(policy_atom),
+            error_status: 403,
+            error_body: refused_body(reason)
+          })
       end
     else
       {:error, reason} ->
@@ -1954,7 +1965,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         )
 
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-        send_bridge_refused_by_action(state, inbound_sid)
+
+        send_bridge_refused_by_action(state, inbound_sid, %{
+          decoded_headers: decoded_headers,
+          host: host,
+          port: port,
+          scheme: scheme,
+          upstream_protocol: upstream_protocol_for(outbound_atom),
+          error_status: 502,
+          error_body: "bridge_not_allowed\r\n"
+        })
 
       # T110: :force_on → always bridge regardless of auto-engage conditions.
       bridge_setting == :force_on ->
@@ -2332,7 +2352,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         # FR-012 / T111: refused bridge → action determined by bridge_refusal_action setting.
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-        send_bridge_refused_by_action(state, inbound_sid)
+
+        send_bridge_refused_by_action(state, inbound_sid, %{
+          decoded_headers: decoded_headers,
+          host: host,
+          port: port,
+          scheme: scheme,
+          upstream_protocol: upstream_protocol_for(outbound_protocol),
+          error_status: 502,
+          error_body: "bridge_not_allowed\r\n"
+        })
     end
   end
 
@@ -2417,21 +2446,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp send_bridge_refused_502(state, inbound_sid) do
-    send_bridge_refused(state, inbound_sid, 502, "bridge_not_allowed\r\n")
-  end
-
   # T111: Bridge-refusal action dispatch.
   # Reads `bridge_refusal_action` from tenant settings and applies the
-  # configured action. The default :error path mirrors send_bridge_refused_502/2.
+  # configured action.
   #
   # :retry_on_h1 — emit RST_STREAM(HTTP_1_1_REQUIRED, 0xD) per RFC 7540 §7/§11.4.
   #   Per RFC 7540 §9.1.1 compliant H2 clients (curl 7.66+) will open a new
   #   HTTP/1.1 connection and retry. Most modern H2 libraries do NOT auto-retry.
   #   Sharp edge: this option is only meaningful for H2 inbound; for H1 inbound
   #   the caller must downgrade to :error before reaching this function.
-  defp send_bridge_refused_by_action(state, inbound_sid) do
+  # `refusal` carries everything the refused exchange needs:
+  #   %{decoded_headers, host, port, scheme, upstream_protocol,
+  #     error_status, error_body}
+  # `error_status`/`error_body` are what the `:error` (default) action puts
+  # on the wire — 403 for a BridgePolicy refusal (legacy parity), 502 for a
+  # `:disabled`/auto-engage refusal. `:retry_on_h1` (H2 inbound only, FR-013)
+  # ignores them and emits RST_STREAM(HTTP_1_1_REQUIRED) instead.
+  defp send_bridge_refused_by_action(state, inbound_sid, refusal) do
     action = tenant_setting(state.tenant_id, :bridge_refusal_action) || :error
+
+    # FR-012: record the refused exchange so operators see a row in the
+    # monitor, not just `[:bridge, :refused]` telemetry. No upstream was
+    # contacted; the inbound-visible response is synthesized.
+    emit_bridge_refusal_recording(state, inbound_sid, refusal)
 
     case action do
       :retry_on_h1 ->
@@ -2449,7 +2486,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         send_inbound_rst(state, inbound_sid, @h2_http1_1_required)
 
       _ ->
-        # :error (default) — 502 body on the inbound H2 stream.
+        # :error (default) — error_status body on the inbound H2 stream.
         :telemetry.execute(
           [:reactive_proxy, :streaming, :bridge, :refused],
           %{system_time: System.system_time()},
@@ -2461,9 +2498,60 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           }
         )
 
-        send_bridge_refused_502(state, inbound_sid)
+        send_bridge_refused(state, inbound_sid, refusal.error_status, refusal.error_body)
     end
   end
+
+  # FR-012: synthesize and persist an `http_exchanges` row for a refused
+  # bridge. Mirrors `H1PoolForwarder.emit_failure_recording/4` on the H2
+  # side. `outbound_connection_id` is nil (no upstream opened); the recorded
+  # `protocol_version` reflects what the bridge *would* have spoken.
+  defp emit_bridge_refusal_recording(state, inbound_sid, refusal) do
+    url = build_request_url(refusal.scheme, refusal.host, refusal.port, refusal.decoded_headers)
+    status = refusal.error_status
+    body = refusal_recording_body(status)
+
+    rec =
+      Recording.start_stream(
+        request_headers: refusal.decoded_headers,
+        record_id: Uniq.UUID.uuid7(),
+        url: url,
+        on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+        threshold: BodyStorage.inline_threshold(),
+        tenant_id: state.tenant_id,
+        request_content_type: h2_header_value(refusal.decoded_headers, "content-type")
+      )
+
+    synthesized = [
+      {":status", Integer.to_string(status)},
+      {"content-type", "text/plain"},
+      {"content-length", Integer.to_string(byte_size(body))}
+    ]
+
+    acc =
+      rec
+      |> Recording.capture_response_headers(synthesized)
+      |> Recording.capture_response_data(body)
+
+    Recording.emit(acc, %{
+      tenant_id: state.tenant_id,
+      client_ip: state.client_ip,
+      inbound_connection_id: state.inbound_connection_id,
+      outbound_connection_id: nil,
+      alpn_protocol: alpn_for_entry(state.entry_point),
+      stream_id: inbound_sid,
+      client_protocol: "HTTP/2",
+      upstream_protocol: refusal.upstream_protocol,
+      failure?: true
+    })
+  end
+
+  defp refusal_recording_body(403), do: "Forbidden"
+  defp refusal_recording_body(502), do: "Bad Gateway"
+  defp refusal_recording_body(_), do: "Bridge Refused"
+
+  defp upstream_protocol_for(atom) when atom in [:h2, :h2c], do: "HTTP/2"
+  defp upstream_protocol_for(_), do: "HTTP/1.1"
 
   defp send_bridge_refused(state, inbound_sid, status, body) do
     h2_headers = [

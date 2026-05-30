@@ -1808,6 +1808,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             setting_source: :tenant_flag
           )
 
+          # FR-012: record the refused exchange so operators see a row in the
+          # monitor, not just `[:bridge, :decided]` telemetry. No upstream was
+          # contacted; `emit_failure_recording` synthesizes the 403 response.
+          emit_failure_recording(state, parsed, start_recording(state, parsed), 403)
           send_error(state.inbound_socket, state.inbound_transport, 403)
           {:ok, :close, state}
         else
@@ -1839,6 +1843,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               # parse-reserialize behaviour (`HttpProxyServer.determine_error_status/1`):
               # outbound / bridge refusal returns 403, not 502.
               emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
+              # FR-012: record the refused exchange (row in the monitor, not
+              # just telemetry). No upstream contacted; synthesize the 403.
+              emit_failure_recording(state, parsed, start_recording(state, parsed), 403)
               send_error(state.inbound_socket, state.inbound_transport, 403)
               {:ok, :close, state}
           end
