@@ -168,6 +168,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       inbound_transport: socket_transport(inbound_socket),
       tenant_id: Keyword.get(opts, :tenant_id),
       client_ip: Keyword.get(opts, :client_ip),
+      # Threaded so build_rule_request can carry it to TestMatcher for
+      # per-proxy-user mock_version/spy_version pinning (parity with H1).
+      auth_info: Keyword.get(opts, :auth_info),
       upstream_scheme: normalize_scheme(Keyword.get(opts, :upstream_scheme, :https)),
       # `:h2_alpn` (TLS) | `:h2c` (cleartext prior-knowledge) | nil. Used
       # solely to populate the recorded exchange's
@@ -1318,6 +1321,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       port: port,
       client_ip: Map.get(state, :client_ip) || "127.0.0.1",
       tenant_id: Map.get(state, :tenant_id),
+      # Per-proxy-user mock/spy version pinning (TestMatcher reads this).
+      auth_info: Map.get(state, :auth_info),
       body: <<>>
     }
   end

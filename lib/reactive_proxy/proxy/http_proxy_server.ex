@@ -731,7 +731,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # block on the connect handshake before noticing the GOAWAY.
   defp send_h2_goaway_close(socket) do
     settings_frame = <<0::24, 0x4::8, 0x0::8, 0::1, 0::31>>
-    goaway_payload = <<0::1, 0::31, 0x0B::32>>
+    # HTTP_1_1_REQUIRED is 0x0D (RFC 7540 §7/§11.4), NOT 0x0B (which is
+    # ENHANCE_YOUR_CALM). Compliant clients (Mint, curl ≥7.66) retry over
+    # HTTP/1.1 only on 0x0D. Matches `H2HolderCodec`'s @h2_http1_1_required.
+    goaway_payload = <<0::1, 0::31, 0x0D::32>>
 
     goaway_frame =
       <<byte_size(goaway_payload)::24, 0x7::8, 0::8, 0::1, 0::31, goaway_payload::binary>>

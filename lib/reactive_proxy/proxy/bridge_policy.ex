@@ -50,13 +50,17 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   def check_outbound_policy(outbound_protocol, opts, tenant_id) do
     allowed_set = Keyword.get(opts, :allowed_outbound_protocols_set)
 
-    # Skip checks if no allowed set provided — this happens when callers invoke
-    # the policy module directly without going through HttpClientAdapter (e.g.
-    # internal health checks, pool warmup). HttpClientAdapter always injects
-    # the set from tenant settings. Once all external callers go through
-    # HttpClientAdapter, this bypass can be removed.
+    # Defense-in-depth: a nil allowed-set means a caller forgot to inject the
+    # tenant's outbound-protocol restrictions, which would silently bypass this
+    # security control. All production callers (H1PoolForwarder, H2HolderCodec)
+    # inject the set from tenant settings, so this should never fire — log at
+    # WARNING (not debug) so an accidental bypass from a new call site is
+    # visible in the default log stream rather than hidden.
     if allowed_set == nil do
-      Logger.debug("Protocol policy bypass: no allowed_outbound_protocols_set in opts")
+      Logger.warning(
+        "Protocol policy bypass: no allowed_outbound_protocols_set in opts (tenant=#{tenant_id})"
+      )
+
       :ok
     else
       case check_outbound_allowed(outbound_protocol, allowed_set, tenant_id) do
