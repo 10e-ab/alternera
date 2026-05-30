@@ -630,6 +630,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             state = %{state | streams_total: state.streams_total - 1}
             serve_mock_stream(state, sid, headers, payload, true)
 
+          {:spy, spy_info} ->
+            # Body-matched spy on a deferred stream: stash the spy info (the
+            # response-side handler evaluates assertions later) and forward
+            # the buffered request upstream. Mirrors the non-deferred
+            # `dispatch_after_rules/4` spy branch. Without this clause the
+            # `{:spy, _}` return hits no `case` clause and crashes the codec,
+            # tearing down the whole inbound H2 connection.
+            state = put_spy_info(state, sid, spy_info)
+            flush_deferred_to_upstream(state, sid, entry)
+
           :no_mock ->
             flush_deferred_to_upstream(state, sid, entry)
         end
@@ -2068,6 +2078,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # Skip enforcement when we have no tenant context.
+  # Bridge-policy defaults sourced from tenant settings. With no tenant
+  # context we stay permissive — matches `check_h2_outbound_policy/2`'s
+  # `tenant_id: nil -> :ok` bypass.
+  defp tenant_bridge_policy_defaults(nil) do
+    %{
+      allowed_outbound_protocols_set: MapSet.new([:http1, :https1, :h2c, :h2]),
+      protocol_bridging: :any,
+      allowed_protocol_bridges: []
+    }
+  end
+
+  defp tenant_bridge_policy_defaults(tenant_id) do
+    %{
+      allowed_outbound_protocols_set:
+        ReactiveProxy.Settings.get_allowed_outbound_protocols_set(tenant_id),
+      protocol_bridging: ReactiveProxy.Settings.get_protocol_bridging(tenant_id),
+      allowed_protocol_bridges: ReactiveProxy.Settings.get_allowed_protocol_bridges(tenant_id)
+    }
+  end
+
   defp check_h2_outbound_policy(%{tenant_id: nil}, _outbound), do: :ok
 
   defp check_h2_outbound_policy(state, outbound_atom) do
@@ -2319,16 +2349,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # Map scheme → outbound H1 protocol atom.
     outbound_protocol = if scheme == :https, do: :https1, else: :http1
 
+    # Default the bridge policy from the tenant's settings (mirrors
+    # `check_h2_outbound_policy/2`), falling back to explicit `state.bridge_opts`
+    # overrides when a caller supplied them (e.g. tests). Previously this
+    # defaulted to permissive literals, so inbound entry points that don't
+    # thread `bridge_opts` — `http2_handler.run_holder_codec/8` and
+    # `h2c_upgrade` both pass `[]` — silently bypassed `protocol_bridging` /
+    # `allowed_protocol_bridges` and ran in permissive `:any` mode.
+    policy_defaults = tenant_bridge_policy_defaults(state.tenant_id)
+
     bridge_opts = [
       allowed_outbound_protocols_set:
         Keyword.get(
           state.bridge_opts,
           :allowed_outbound_protocols_set,
-          MapSet.new([:http1, :https1, :h2c, :h2])
+          policy_defaults.allowed_outbound_protocols_set
         ),
       inbound_protocol: "HTTP/2",
-      protocol_bridging: Keyword.get(state.bridge_opts, :protocol_bridging, :any),
-      allowed_protocol_bridges: Keyword.get(state.bridge_opts, :allowed_protocol_bridges, [])
+      protocol_bridging:
+        Keyword.get(state.bridge_opts, :protocol_bridging, policy_defaults.protocol_bridging),
+      allowed_protocol_bridges:
+        Keyword.get(
+          state.bridge_opts,
+          :allowed_protocol_bridges,
+          policy_defaults.allowed_protocol_bridges
+        )
     ]
 
     case BridgePolicy.check_bridge_policy(outbound_protocol, bridge_opts, state.tenant_id) do

@@ -493,16 +493,27 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     if rules_with_resp == [] do
       {h1_headers, state}
     else
-      headers_map = Enum.reduce(h1_headers, %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
-      response_map = %{headers: headers_map, status: status, body: <<>>}
+      # `RoutingRuleTransformer` operates on a scalar header MAP, which can't
+      # represent duplicate header names. Collapsing the list into a map and
+      # back would silently drop every repeated header after the first —
+      # `Set-Cookie` being the common victim (a session-handling bug). To
+      # avoid that, we feed the transformer a (first-wins) scalar map but only
+      # ADOPT its output for keys it actually changed or added; every original
+      # header the rules left alone is preserved verbatim (duplicates included).
+      # Keys the transform removed are dropped.
+      orig_pairs =
+        Enum.map(h1_headers, fn {k, v} ->
+          {String.downcase(to_string(k)), header_value_to_string(v)}
+        end)
+
+      orig_map = Enum.reduce(orig_pairs, %{}, fn {k, v}, acc -> Map.put_new(acc, k, v) end)
+      response_map = %{headers: orig_map, status: status, body: <<>>}
 
       transformed =
         try do
           RoutingRuleTransformer.apply_response_transformations(response_map, rules_with_resp)
         rescue
           e ->
-            require Logger
-
             Logger.warning(
               "[H1ToH2Translator] response transformation error: " <>
                 Exception.format(:error, e, __STACKTRACE__)
@@ -511,10 +522,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             response_map
         end
 
-      new_headers =
-        Enum.map(transformed.headers || %{}, fn {k, v} ->
-          {String.downcase(to_string(k)), header_value_to_string(v)}
+      tmap =
+        Enum.reduce(transformed.headers || %{}, %{}, fn {k, v}, acc ->
+          Map.put(acc, String.downcase(to_string(k)), header_value_to_string(v))
         end)
+
+      # Keys the transform added or whose value it changed.
+      changed = tmap |> Enum.filter(fn {k, v} -> Map.get(orig_map, k) != v end) |> Map.new()
+      # Keys present originally but removed by the transform.
+      removed_keys = Map.keys(orig_map) -- Map.keys(tmap)
+
+      preserved =
+        Enum.reject(orig_pairs, fn {k, _} ->
+          k in removed_keys or Map.has_key?(changed, k)
+        end)
+
+      new_headers = preserved ++ Enum.map(changed, fn {k, v} -> {k, v} end)
 
       {new_headers, %{state | response_h1_headers: new_headers}}
     end
