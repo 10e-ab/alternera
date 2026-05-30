@@ -5,6 +5,14 @@
 - [ ] Suppress Sobelow false positives via `.sobelow-conf` (150+ findings: File traversal on internal paths, SQL injection in partition DDL, atom interpolation in telemetry)
 - [ ] Make variables a pro feature
 - [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
+- [ ] Give `performance_metric_snapshots.id` a DB-level UUIDv7 default (proper migration)
+  - Now: column keeps its `gen_random_uuid()` (v4) default; the app supplies a `Uniq.UUID.uuid7()` id in `create_tenant_snapshot` (`uuid_primary_key :id, writable?: true`). Done migration-free to avoid altering the shared worktree dev DB.
+  - Why: `for_tenant_in_range` filters `id` against UUIDv7 time bounds, so the id MUST be v7. A DB-level `uuid_generate_v7()` default hardens this against any future insert path that bypasses Ash (and lets us drop the explicit id + `writable?`), switching to `uuid_v7_primary_key :id`.
+  - When: do it in a real production codegen cycle (`mix ash.codegen`), NOT `--dev` on the shared dev DB. Verify the `uuid_generate_v7()` Postgres function exists before applying.
+- [ ] Add an "HTTP/2 Connection Acquire" latency tile to the Live Monitor Metrics tab
+  - Context: the Latency Metrics section has "HTTP/1.1 Pool Checkout" (NimblePool connection acquire) but no H2 equivalent, because H2 multiplexes streams over one held connection (`H2ConnectionHolder`) — there's no per-request pool checkout.
+  - What: emit a telemetry duration for acquiring/establishing a holder connection (and/or opening a stream) on the streaming H2 path, aggregate it in `PerformanceMetrics`, and render a tile next to Pool Checkout. Different concept from H1 checkout — it's connection establishment + stream open, not per-request pool acquisition.
+  - Note: the legacy outbound H2 connect metrics were removed with the dead Mint-pool dashboard sections, so this is net-new instrumentation on the holder path.
 - [x] In load and system test send http headers to tell the test name or load test scenario other settings
 ## UI/Frontend
 - [ ] Manually test body transformers

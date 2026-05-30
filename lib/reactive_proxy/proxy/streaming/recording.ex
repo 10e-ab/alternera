@@ -279,6 +279,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def emit(%Accumulator{} = _acc, %{tenant_id: nil}), do: :noop
 
   def emit(%Accumulator{} = acc, ctx) when is_map(ctx) do
+    # Per-exchange dashboard telemetry. Emitted for EVERY served
+    # exchange — before the recording rate-limit gate below — because
+    # the Live Monitor → Metrics tab counts requests served, not rows
+    # persisted. `PerformanceMetrics` aggregates this into Total
+    # Requests / Req·sec / the HTTP/1.1·HTTP/2 split / Total Request
+    # Time. The legacy `HttpProxyServer` emitted the same event from
+    # its response path independent of the recording gate; the
+    # streaming path (now the default) emitted nothing, leaving the
+    # whole tab dark.
+    emit_total_request_telemetry(acc, ctx)
+
     # Honor the tenant's rate-limit gate on SUCCESS recordings only.
     # `check_http_limit/1` returns `{:ok, :record}` and increments the
     # per-window counters; on manual pause or threshold breach it
@@ -308,6 +319,33 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       :noop
     end
   end
+
+  # Emit `[:reactive_proxy, :hot_path, :total_request]` so the existing
+  # `PerformanceMetrics` aggregator (and thus the Live Monitor Metrics
+  # tab) picks up streaming-path traffic with no aggregator/UI changes.
+  # `protocol` is the INBOUND protocol, matching the legacy path's
+  # `:http1`/`:http2` tagging that drives the per-protocol split.
+  defp emit_total_request_telemetry(%Accumulator{started_mono: nil}, _ctx), do: :ok
+
+  defp emit_total_request_telemetry(%Accumulator{started_mono: started_mono}, ctx) do
+    duration = System.monotonic_time(:microsecond) - started_mono
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :total_request],
+      %{duration: duration},
+      %{tenant_id: ctx.tenant_id, protocol: protocol_tag(ctx)}
+    )
+
+    :ok
+  rescue
+    # Telemetry must never break forwarding/recording.
+    _ -> :ok
+  end
+
+  defp protocol_tag(%{client_protocol: "HTTP/2" <> _}), do: :http2
+  defp protocol_tag(%{client_protocol: "HTTP/1" <> _}), do: :http1
+  # Holder default is "HTTP/2"; anything unrecognized falls back to it.
+  defp protocol_tag(_), do: :http2
 
   defp rate_limit_admits?(%{failure?: true}), do: true
 

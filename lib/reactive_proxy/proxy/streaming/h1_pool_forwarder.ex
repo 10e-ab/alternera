@@ -2433,6 +2433,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            pool_opts
          ) do
       {:ok, pool} ->
+        # Pool-checkout latency for the Live Monitor Metrics tab. The
+        # legacy `[:reactive_proxy, :pool, :checkout]` event is emitted
+        # nowhere else anymore, so without this the "HTTP/1.1 Pool
+        # Checkout" tile is dark. `acquire/5` is the checkout span.
+        emit_pool_checkout(state, parsed, System.monotonic_time(:microsecond) - started_us)
         run_transaction(state, pool, parsed, started_us)
 
       {:error, reason} ->
@@ -4027,6 +4032,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       base_meta(state, parsed)
       |> Map.put(:status, status)
       |> Map.put(:result, classify_result(result))
+    )
+  end
+
+  # `[:reactive_proxy, :pool, :checkout]` with `%{duration}` + `tenant_id`
+  # is what `PerformanceMetrics` aggregates into `checkout_http1` →
+  # the dashboard's Pool Checkout tile.
+  defp emit_pool_checkout(state, parsed, duration_us) do
+    :telemetry.execute(
+      [:reactive_proxy, :pool, :checkout],
+      %{duration: duration_us},
+      base_meta(state, parsed)
     )
   end
 

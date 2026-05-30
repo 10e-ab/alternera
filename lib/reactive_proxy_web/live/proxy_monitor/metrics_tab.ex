@@ -59,7 +59,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:requests_per_second, 0.0)
      # Timeline chart state
      |> assign(:timeline_collapsed, false)
-     |> assign(:timeline_graph, "total_overhead")
+     |> assign(:timeline_graph, "response_time")
      |> assign(:timeline_loading, false)
      |> assign(:timeline_has_data, false)
      |> assign(:timeline_resolution, :minutes)
@@ -240,7 +240,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       initial_time_range = assigns[:initial_time_range] || 60
       initial_date_from = assigns[:initial_date_from] || ""
       initial_date_to = assigns[:initial_date_to] || ""
-      initial_timeline_graph = assigns[:initial_timeline_graph] || "total_overhead"
+      initial_timeline_graph = assigns[:initial_timeline_graph] || "response_time"
       timezone = assigns[:timezone] || "UTC"
 
       {initial_date_from, initial_date_to} =
