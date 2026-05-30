@@ -623,9 +623,7 @@ defmodule ReactiveProxy.Testing.Test do
   # resource change, so PathSelector routes the next request correctly.
   # Without this, adding/removing a body matcher wouldn't flip the
   # streaming inspection decision until the next explicit test compile.
-  defp refresh_tenant_flags(nil), do: :ok
-
-  defp refresh_tenant_flags(tenant_id) do
+  defp refresh_tenant_flags(tenant_id) when is_binary(tenant_id) do
     case TenantFlags.refresh_for_tenant(tenant_id) do
       {:ok, _} ->
         :ok
@@ -638,6 +636,11 @@ defmodule ReactiveProxy.Testing.Test do
         :ok
     end
   end
+
+  # tenant_id may be nil or `%Ash.NotLoaded{}` — e.g. a destroy whose record
+  # didn't load the attribute (AutoMockCreator.delete_mocks). Nothing to
+  # refresh; skip gracefully instead of crashing the action's after_transaction.
+  defp refresh_tenant_flags(_), do: :ok
 
   # Check if response_text_body exceeds threshold and store to file if needed
   # This enables chunked streaming for large mock response bodies

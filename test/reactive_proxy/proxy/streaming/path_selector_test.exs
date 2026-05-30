@@ -55,7 +55,10 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
       assert {:legacy, :h2c_upgrade_deferred} = PathSelector.decide(args)
     end
 
-    test "inbound HTTP/2 with allowed_outbound_protocols=[:http1] returns {:legacy, :protocol_mismatch}" do
+    test "inbound HTTP/2 with allowed_outbound_protocols=[:http1] now streams (H2->H1 bridge)" do
+      # Feature 024: H2-in / H1-out is no longer a legacy :protocol_mismatch —
+      # the H2 holder codec transparently bridges it to the H1 pool, so
+      # PathSelector returns a :streaming decision on the :h2 codec.
       args =
         base_args(%{
           inbound_protocol: :http2,
@@ -63,7 +66,9 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
           allowed_outbound_protocols: [:http1]
         })
 
-      assert {:legacy, :protocol_mismatch} = PathSelector.decide(args)
+      assert {:streaming, decision} = PathSelector.decide(args)
+      assert decision.codec == :h2
+      assert decision.transport == :tls
     end
   end
 
