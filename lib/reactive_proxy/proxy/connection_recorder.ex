@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:server_cert_issuer, attrs[:server_cert_issuer])
       |> maybe_put(:auth_method, attrs[:auth_method])
 
-    Task.start(fn ->
+    spawn_writer(fn ->
       try do
         TrafficRepo.insert_all("inbound_connections", [db_record])
       rescue
@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     # Allow callers to pass tenant_id to skip the SELECT query
     known_tenant_id = stats[:tenant_id]
 
-    Task.start(fn ->
+    spawn_writer(fn ->
       try do
         dumped_id = Ecto.UUID.dump!(id)
 
@@ -203,7 +203,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:initial_window_size, attrs[:initial_window_size])
       |> maybe_put(:server_cert_san, attrs[:server_cert_san])
 
-    Task.start(fn ->
+    spawn_writer(fn ->
       try do
         TrafficRepo.insert_all("outbound_connections", [db_record])
       rescue
@@ -257,7 +257,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     reason_str = stringify_reason(close_reason)
     known_tenant_id = stats[:tenant_id]
 
-    Task.start(fn ->
+    spawn_writer(fn ->
       try do
         dumped_id = Ecto.UUID.dump!(id)
 
@@ -315,6 +315,25 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   end
 
   # --- Helpers ---
+
+  # Spawns an async DB-writer process that explicitly carries the caller's
+  # `$callers` chain. In production this is a harmless no-op; under the Ecto SQL
+  # sandbox (tests) it lets the spawned process resolve the owner connection via
+  # allowance-by-caller, so writes are visible to the test's checked-out
+  # connection. `Task.start/1` already propagates `$callers`, so this is a plain
+  # refactor of the previous `Task.start` writers — a single named helper that
+  # makes the sandbox-visibility contract explicit at every write site, not a
+  # behavior change.
+  defp spawn_writer(fun) when is_function(fun, 0) do
+    callers = [self() | Process.get(:"$callers", [])]
+
+    spawn(fn ->
+      Process.put(:"$callers", callers)
+      fun.()
+    end)
+
+    :ok
+  end
 
   defp dump_uuid(nil), do: nil
 
