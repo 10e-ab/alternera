@@ -58,7 +58,6 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
   alias ReactiveProxy.Proxy.WebSocketRecorder
 
-  @upstream_connect_timeout_ms 10_000
   @upstream_handshake_recv_timeout_ms 10_000
   @max_response_head_bytes 64 * 1024
 
@@ -277,14 +276,19 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # ── upstream socket ───────────────────────────────────────────────────
 
   defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id}, parsed) do
-    connect_tls(parsed.host, parsed.port, tenant_id)
+    connect_tls(parsed.host, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
   end
 
-  defp open_upstream(_state, parsed) do
-    connect_tcp(parsed.host, parsed.port)
+  defp open_upstream(%{tenant_id: tenant_id}, parsed) do
+    connect_tcp(parsed.host, parsed.port, ws_connect_timeout(tenant_id))
   end
 
-  defp connect_tcp(host, port) do
+  # Per-tenant upstream connect timeout (TCP/TLS handshake), default 10s.
+  defp ws_connect_timeout(tenant_id) do
+    ReactiveProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
+  end
+
+  defp connect_tcp(host, port, connect_timeout) do
     opts = [
       :binary,
       {:active, false},
@@ -297,14 +301,14 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
            String.to_charlist(host),
            port,
            opts,
-           @upstream_connect_timeout_ms
+           connect_timeout
          ) do
       {:ok, sock} -> {:ok, sock, :tcp}
       {:error, reason} -> {:error, {:upstream_connect, reason}}
     end
   end
 
-  defp connect_tls(host, port, tenant_id) do
+  defp connect_tls(host, port, tenant_id, connect_timeout) do
     base_opts = [
       :binary,
       {:active, false},
@@ -325,7 +329,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
            String.to_charlist(host),
            port,
            opts,
-           @upstream_connect_timeout_ms
+           connect_timeout
          ) do
       {:ok, sock} -> {:ok, sock, :tls}
       {:error, reason} -> {:error, {:upstream_connect, reason}}

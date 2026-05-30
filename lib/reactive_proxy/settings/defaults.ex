@@ -418,6 +418,12 @@ defmodule ReactiveProxy.Settings.Defaults do
           :read_timeout_ms,
           Keyword.get(proxy_defaults, :outbound_read_timeout_ms, 30_000)
         ),
+      upstream_connect_timeout_ms:
+        Keyword.get(
+          outbound_config,
+          :upstream_connect_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_connect_timeout_ms, 10_000)
+        ),
       # Inbound setting — read from :inbound config (env var overrides), not :outbound
       inbound_http2_max_concurrent_streams:
         Keyword.get(
@@ -478,6 +484,9 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default inbound HTTP/2 max concurrent streams"
   def inbound_http2_max_concurrent_streams,
     do: pool_defaults().inbound_http2_max_concurrent_streams
+
+  @doc "Get default upstream connect (TCP/TLS/H2 handshake) timeout in ms"
+  def upstream_connect_timeout_ms, do: pool_defaults().upstream_connect_timeout_ms
 
   # Monitor defaults
 

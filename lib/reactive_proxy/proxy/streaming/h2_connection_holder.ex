@@ -79,6 +79,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           {:ok, pid()} | {:error, term()}
   def acquire(tenant_id, host, port, scheme, opts \\ [])
       when scheme in [:http, :https] and is_integer(port) do
+    # Resolve the per-tenant upstream connect timeout once and thread it as
+    # `:connect_timeout_ms` so both the acquire coordinator's wait window and
+    # the connector's TCP/TLS/H2 handshake honor it. `put_new_lazy` lets an
+    # explicit caller override win and skips the settings lookup on the
+    # registry fast path below.
+    opts =
+      Keyword.put_new_lazy(opts, :connect_timeout_ms, fn ->
+        ReactiveProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
+      end)
+
     # Fast path: registry hit without coordinator round-trip. The
     # coordinator only matters when no holder exists yet for this key
     # — once one is registered, every caller can find it directly.

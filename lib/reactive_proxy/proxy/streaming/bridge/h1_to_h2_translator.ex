@@ -95,8 +95,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # Must match `H2ConnectionHolder.acquire`'s own connect timeout so the
     # parent's `after` guard below always outlives a cold TCP+TLS+H2 handshake;
     # a shorter guard would kill the translator mid-connect and force a
-    # spurious `:translator_start_timeout` → H1 fallback.
-    connect_timeout = Keyword.get(opts, :connect_timeout_ms, 10_000)
+    # spurious `:translator_start_timeout` → H1 fallback. Resolve the per-tenant
+    # `upstream_connect_timeout_ms` (default 10s) unless a caller pinned it.
+    connect_timeout =
+      Keyword.get(opts, :connect_timeout_ms) ||
+        ReactiveProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
 
     decoded_h2_headers = HeaderTranslator.h1_to_h2(request_line, h1_request_headers, scheme)
     end_stream_on_headers? = request_end_stream? and byte_size(request_body) == 0

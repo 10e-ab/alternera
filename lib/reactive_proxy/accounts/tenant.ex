@@ -120,7 +120,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # Http2Handler caches max_concurrent_streams in GenServer state at init,
     # so per-tenant enforcement will need per-connection config injection or live lookup.
     :inbound_http2_max_concurrent_streams,
-    :streaming_h1_pool_size
+    :streaming_h1_pool_size,
+    :upstream_connect_timeout_ms
   ]
 
   @storage_tuning_fields [
@@ -960,6 +961,17 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 1_000, max: 120_000
+    end
+
+    # Upstream connect timeout — the TCP/TLS/H2 handshake window for opening a
+    # NEW outbound connection (distinct from the pool *checkout* wait in
+    # http1_pool_timeout_ms). Applies to the H2 holder acquire, the H1->H2
+    # bridge translator start guard, and the WebSocket upstream connect.
+    attribute :upstream_connect_timeout_ms, :integer do
+      description "Upstream connect (TCP/TLS/H2 handshake) timeout in milliseconds (nil = global default 10s)"
+      allow_nil? true
+      public? true
+      constraints min: 100, max: 120_000
     end
 
     # Inbound HTTP/2 stream limit

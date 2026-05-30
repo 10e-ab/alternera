@@ -530,7 +530,9 @@ defmodule ReactiveProxy.SettingsCache do
       # Inbound HTTP/2 max concurrent streams per connection - nil means use global default
       inbound_http2_max_concurrent_streams: tenant.inbound_http2_max_concurrent_streams,
       # Streaming H1 NimblePool worker count per (host, port, scheme) - nil means use global default of 4
-      streaming_h1_pool_size: tenant.streaming_h1_pool_size
+      streaming_h1_pool_size: tenant.streaming_h1_pool_size,
+      # Upstream connect (TCP/TLS/H2 handshake) timeout - nil means use global default of 10s
+      upstream_connect_timeout_ms: tenant.upstream_connect_timeout_ms
     }
   end
 
