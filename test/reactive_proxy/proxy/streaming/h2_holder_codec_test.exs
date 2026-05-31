@@ -238,6 +238,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert summary.streams_total == 1
   end
 
+  test "stale-connection reaper (Process.exit :timeout) is handled as a clean reap, not a fault" do
+    {test_sock, codec_sock} = loopback_pair()
+    parent = self()
+
+    codec_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            result =
+              H2HolderCodec.handle_connection(codec_sock,
+                tenant_id: "reaper-tenant",
+                client_ip: "127.0.0.1",
+                upstream_scheme: :http,
+                # High codec-internal idle timeout so the codec's own `after`
+                # clause can't fire first — we want to exercise the external
+                # ConnectionTracker reap path.
+                idle_timeout_ms: 60_000
+              )
+
+            send(parent, {:codec_done, result})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(codec_sock, codec_pid)
+    send(codec_pid, :start)
+
+    # Drain the codec's initial SETTINGS + connection WINDOW_UPDATE so we
+    # know it has reached the idle receive loop and is blocked on `receive`.
+    ps = peer_state()
+    {{:settings, false, _}, ps} = recv_one_frame(test_sock, ps)
+    {{:window_update, 0, _}, _ps} = recv_one_frame(test_sock, ps)
+
+    Process.flag(:trap_exit, true)
+
+    # Simulate `ConnectionTracker.cleanup_stale/0`: it reaps an idle inbound
+    # connection with `Process.exit(handler_pid, :timeout)`. Because the codec
+    # traps exits, this lands as `{:EXIT, _, :timeout}` and must be treated as
+    # a routine reap — a clean `{:ok, summary}` with no `[error]`/stacktrace
+    # crash.
+    Process.exit(codec_pid, :timeout)
+
+    assert_receive {:codec_done, {:ok, summary}}, 5_000
+    assert summary.close_reason == :stale_timeout
+    # The codec returned normally rather than crashing on the trapped exit.
+    refute_received {:codec_done, {:error, _}}
+
+    :gen_tcp.close(test_sock)
+  end
+
   defp drain_body(sock, ps, sid, acc) do
     {frame, ps} = recv_one_frame(sock, ps)
 

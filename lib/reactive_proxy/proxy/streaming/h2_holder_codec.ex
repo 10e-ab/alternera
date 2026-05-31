@@ -348,6 +348,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           orderly_exit?(reason) ->
             loop(state)
 
+          reason == :timeout ->
+            # `ConnectionTracker.cleanup_stale/0` reaps idle connections with
+            # `Process.exit(handler_pid, :timeout)`. Because we trap exits,
+            # that signal lands here instead of killing us instantly. It is a
+            # deliberate, routine idle-reap — not a dependency crash — so tear
+            # the connection down cleanly (release stream recordings/budget via
+            # `close/2`) instead of re-raising into `handle_connection`'s catch,
+            # which would log an `[error]` + stacktrace and mask genuine codec
+            # faults. Safe to treat `:timeout` as the reaper unconditionally:
+            # no linked child exits with raw `:timeout` — translators wrap
+            # failures into `:exchange_failed` and exit `:normal`, codec kills
+            # go through `dying_translators`, and the holder isn't
+            # connection-tracked — so `{:EXIT, _, :timeout}` is exclusively the
+            # reaper.
+            Logger.info("[H2HolderCodec] inbound connection reaped by stale-connection sweep")
+            loop(close(state, :stale_timeout))
+
           true ->
             exit(reason)
         end
