@@ -107,12 +107,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       h1_headers
       |> Enum.reject(fn {k, _} ->
         lower = String.downcase(k)
-        # Drop hop-by-hop, the Host header (replaced by :authority above),
-        # and Accept-Encoding (the proxy decompresses-then-recompresses end-
-        # to-end and a literal forward would surface upstream compression
-        # the proxy doesn't pass through). Matches the historic strip in
-        # the retired `MintHttp2Pool` for H1→H2 outbound.
-        lower in hop_set or lower == "host" or lower == "accept-encoding"
+        # Drop hop-by-hop and the Host header (replaced by :authority above).
+        # Accept-Encoding is FORWARDED verbatim — matching the H1→H1 path and
+        # every other forwarding path in the proxy. The streaming bridge passes
+        # response DATA frames through unchanged (it does NOT decompress), and
+        # the recorder decompresses independently (FR-029h), so honouring the
+        # client's compression preference is both correct and faster for
+        # text-heavy APIs. (The retired `MintHttp2Pool` H1→H2 path stripped it
+        # because it decoded/re-encoded bodies end-to-end; that no longer
+        # applies to the streaming bridge.)
+        lower in hop_set or lower == "host"
       end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
