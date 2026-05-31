@@ -29,31 +29,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
   end
 
   describe "PathSelector dispatch decisions" do
-    test "HTTP/1.1 plain selects byte-faithful" do
-      assert {:byte_faithful, :h1} = PathSelector.select(:http1, nil, [])
+    test "HTTP/1.1 plain selects streaming forward" do
+      assert {:streaming_forward, :h1} = PathSelector.select(:http1, nil, [])
     end
 
     test "HTTP/1 with h2c upgrade selects :parse_reserialize" do
       assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :parse_reserialize
     end
 
-    test "HTTP/2 prior knowledge selects byte-faithful (streaming holder)" do
+    test "HTTP/2 prior knowledge selects streaming forward (streaming holder)" do
       # Post-T076 all H2 inbound routes through the streaming H2 holder
       # (`decide/1` rule 3: only :h2c_upgrade defers to legacy). So
       # prior-knowledge H2 is a streaming decision, not :parse_reserialize.
-      assert {:byte_faithful, :h2_cleartext} =
+      assert {:streaming_forward, :h2_cleartext} =
                PathSelector.select(:http2_prior_knowledge, nil, [])
     end
   end
 
   describe "HttpProxyServer wiring" do
     @tag :integration
-    test "byte-faithful decision is emitted by PathSelector for plain HTTP/1.1" do
+    test "streaming decision is emitted by PathSelector for plain HTTP/1.1" do
       # Post-T107 every H1 decision is served by the H1 streaming pool path
       # (`H1PoolForwarder`); this asserts only the PathSelector decision label
       # via the telemetry event. End-to-end wiring is covered by system tests.
       PathSelector.select(:http1, nil, [])
-      assert_receive {:telemetry, @telemetry_event, _, %{decision: :byte_faithful}}
+      assert_receive {:telemetry, @telemetry_event, _, %{decision: :streaming}}
     end
 
     @tag :integration

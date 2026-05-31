@@ -116,7 +116,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     try do
       # Callers that needed to interact with the inbound socket BEFORE
-      # entering us (e.g. `Http2Handler.attempt_byte_faithful` ACK'ing
+      # entering us (e.g. `Http2Handler.attempt_streaming_forward` ACK'ing
       # PINGs during HEADERS-peek) must have sent SETTINGS first per
       # RFC 7540 §3.5. They pass `initial_settings_sent: true` so we
       # don't duplicate the SETTINGS frame on the wire.
@@ -249,7 +249,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   Returns the iodata for the proxy's initial server SETTINGS + the
   connection-level WINDOW_UPDATE that lifts the connection recv window
   to match. Public so callers that need to send these bytes before
-  entering `handle_connection/2` (e.g. `Http2Handler.attempt_byte_faithful`
+  entering `handle_connection/2` (e.g. `Http2Handler.attempt_streaming_forward`
   when it must answer PINGs during the HEADERS-peek) can use the same
   values — they'd then pass `initial_settings_sent: true` to skip the
   in-codec send.

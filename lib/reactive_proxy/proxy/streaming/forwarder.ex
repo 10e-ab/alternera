@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   Phase 3.4:
 
     * **T044** — wire `handle_connection/3` into `HttpProxyServer`'s
-      protocol dispatch, replacing the current `:byte_faithful` /
+      protocol dispatch, replacing the current `:streaming_forward` /
       `:parse_reserialize` branch with a `PathSelector` call followed by
       either this module (`:streaming`) or the existing legacy path
       (`:legacy`).

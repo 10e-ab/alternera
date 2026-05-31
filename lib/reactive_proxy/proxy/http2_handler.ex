@@ -94,18 +94,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   `{:error, reason}` returned. The retired path no longer exists; there
   is nothing to fall back to.
   """
-  @spec dispatch_byte_faithful_or_handle(
+  @spec dispatch_streaming_or_handle(
           socket :: :gen_tcp.socket() | :ssl.sslsocket(),
           tenant_id :: Ecto.UUID.t() | nil,
           opts :: keyword()
         ) :: map() | :ok | {:error, term()}
-  def dispatch_byte_faithful_or_handle(socket, tenant_id, opts) do
+  def dispatch_streaming_or_handle(socket, tenant_id, opts) do
     protocol = Keyword.get(opts, :protocol, :http2_prior_knowledge)
     path_decision = ReactiveProxy.Proxy.Streaming.PathSelector.select(protocol, tenant_id, [])
 
     case path_decision do
-      {:byte_faithful, entry_point} ->
-        case attempt_byte_faithful(socket, tenant_id, entry_point, opts) do
+      {:streaming_forward, entry_point} ->
+        case attempt_streaming_forward(socket, tenant_id, entry_point, opts) do
           {:ok, summary} ->
             summary
 
@@ -141,13 +141,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     {:error, reason}
   end
 
-  # ── byte-faithful H2 dispatch (T044) ────────────────────────────────────
+  # ── streaming H2 dispatch (T044) ─────────────────────────────────────────
 
   # Read inbound bytes until we see the first HEADERS frame, decode just
   # enough HPACK to extract :authority + :scheme, then hand off to
   # `H2HolderCodec.handle_connection/2` with all the buffered raw bytes
   # as `:prefix_bytes`.
-  defp attempt_byte_faithful(inbound_sock, tenant_id, entry_point, opts) do
+  defp attempt_streaming_forward(inbound_sock, tenant_id, entry_point, opts) do
     transport = Keyword.get(opts, :socket_type, :gen_tcp)
     remaining = Keyword.get(opts, :remaining_data, <<>>)
     client_ip = Keyword.get(opts, :client_ip)
@@ -155,7 +155,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     connection_id = Keyword.get(opts, :connection_id)
 
     Logger.debug(fn ->
-      "[ByteFaithfulH2Forward] attempt: entry_point=#{inspect(entry_point)} " <>
+      "[StreamingH2Forward] attempt: entry_point=#{inspect(entry_point)} " <>
         "tenant=#{inspect(tenant_id)} initial_remaining_bytes=#{byte_size(remaining)}"
     end)
 
@@ -187,7 +187,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     case read_until_first_headers(inbound_sock, transport, remaining) do
       {:ok, prefix_bytes, authority, scheme, path, host_header} ->
         Logger.debug(fn ->
-          "[ByteFaithfulH2Forward] peeked HEADERS: scheme=#{inspect(scheme)} " <>
+          "[StreamingH2Forward] peeked HEADERS: scheme=#{inspect(scheme)} " <>
             "authority=#{inspect(authority)} host=#{inspect(host_header)} " <>
             "path=#{inspect(path)} prefix_size=#{byte_size(prefix_bytes)}"
         end)
@@ -211,12 +211,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         cond do
           absolute_uri_path?(path) ->
             Logger.debug(fn ->
-              "[ByteFaithfulH2Forward] absolute-URI in :path — deferring to " <>
+              "[StreamingH2Forward] absolute-URI in :path — deferring to " <>
                 "holder for per-request rewrite " <>
                 "(path=#{inspect(path)} authority=#{inspect(authority)})"
             end)
 
-            run_byte_faithful_or_close(
+            run_streaming_or_close(
               inbound_sock,
               transport,
               tenant_id,
@@ -232,7 +232,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             case usable_host_override(host_header) do
               nil ->
                 Logger.debug(fn ->
-                  "[ByteFaithfulH2Forward] :authority resolves to proxy itself and no usable " <>
+                  "[StreamingH2Forward] :authority resolves to proxy itself and no usable " <>
                     "host header — refusing " <>
                     "(authority=#{inspect(authority)} host=#{inspect(host_header)})"
                 end)
@@ -241,11 +241,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
               override ->
                 Logger.debug(fn ->
-                  "[ByteFaithfulH2Forward] :authority resolves to proxy itself; using host " <>
+                  "[StreamingH2Forward] :authority resolves to proxy itself; using host " <>
                     "header for upstream resolution (host=#{inspect(host_header)})"
                 end)
 
-                run_byte_faithful_or_close(
+                run_streaming_or_close(
                   inbound_sock,
                   transport,
                   tenant_id,
@@ -260,7 +260,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             end
 
           true ->
-            run_byte_faithful_or_close(
+            run_streaming_or_close(
               inbound_sock,
               transport,
               tenant_id,
@@ -323,7 +323,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     Keyword.get(proxy_config, :port, Keyword.get(proxy_defaults, :port, 8888))
   end
 
-  defp run_byte_faithful_or_close(
+  defp run_streaming_or_close(
          inbound_sock,
          _transport,
          tenant_id,
@@ -389,7 +389,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       inbound_connection_id: inbound_connection_id || Uniq.UUID.uuid7(),
       prefix_bytes: prefix_bytes,
       streaming_decision: streaming_decision,
-      # SETTINGS was sent up-front in `attempt_byte_faithful` so the
+      # SETTINGS was sent up-front in `attempt_streaming_forward` so the
       # HEADERS-peek loop could answer inline PINGs (RFC 7540 §3.5).
       initial_settings_sent: true
     ]

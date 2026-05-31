@@ -161,7 +161,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   Used during T044's incremental wiring so existing dispatch sites in
   `HttpProxyServer` and `Http2Handler` can switch over without changing
   their match-shape. Translates between the legacy
-  `{:byte_faithful, entry_point} | :parse_reserialize` shape and this
+  `{:streaming_forward, entry_point} | :parse_reserialize` shape and this
   module's `{:streaming, decision} | {:legacy, reason}` result.
 
   The `protocol` argument follows the legacy connection-protocol vocabulary
@@ -178,7 +178,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   the lookup (useful for tests).
   """
   @spec select(atom(), binary() | nil, keyword()) ::
-          :parse_reserialize | {:byte_faithful, :h1 | :h2_alpn | :h2_cleartext | :h2_upgrade}
+          :parse_reserialize | {:streaming_forward, :h1 | :h2_alpn | :h2_cleartext | :h2_upgrade}
   def select(protocol, tenant_id, opts \\ []) do
     {inbound_protocol, transport, legacy_entry_point} = legacy_protocol_to_args(protocol)
 
@@ -194,7 +194,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
     }
 
     case decide(args) do
-      {:streaming, _decision} -> {:byte_faithful, legacy_entry_point}
+      {:streaming, _decision} -> {:streaming_forward, legacy_entry_point}
       {:legacy, _reason} -> :parse_reserialize
     end
   end

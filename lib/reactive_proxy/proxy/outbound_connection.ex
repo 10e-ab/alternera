@@ -173,12 +173,11 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
     uuid_primary_key :id
 
     attribute :pool_type, :atom do
-      description "Which pool manages this connection: legacy http1/http2 Mint pools, byte_faithful (BFF direct connect), the streaming H1 NimblePool (FR-017a), or the streaming H2 holder (FR-017b)"
+      description "Which pool manages this connection: legacy http1/http2 Mint pools, the streaming H1 NimblePool (FR-017a), or the streaming H2 holder (FR-017b)"
 
       constraints one_of: [
                     :http1,
                     :http2,
-                    :byte_faithful,
                     :streaming_h1_pool,
                     :streaming_h2_holder
                   ]

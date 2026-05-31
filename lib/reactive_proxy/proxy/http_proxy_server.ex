@@ -520,7 +520,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # Tenant doesn't allow h2c inbound. Send GOAWAY with
           # HTTP_1_1_REQUIRED (0xb) so well-behaved clients fall back
           # to HTTP/1.1, then close. Mirrors the H1-side gate in
-          # `do_maybe_dispatch_byte_faithful/3` and the WS
+          # `do_maybe_dispatch_streaming/3` and the WS
           # `reject_websocket_upgrade` semantics.
           Logger.warning(
             "Protocol not allowed: tenant=#{tenant_id} protocol=h2c " <>
@@ -529,7 +529,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           send_h2_goaway_close(socket)
         else
-          Http2Handler.dispatch_byte_faithful_or_handle(
+          Http2Handler.dispatch_streaming_or_handle(
             socket,
             tenant_id,
             protocol: :http2_prior_knowledge,
@@ -578,7 +578,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # parse-reserialize fall-back (h2c_upgrade / protocol_mismatch). Tenants
     # that authenticate per-request via Proxy-Authorization headers fall
     # through to the parse-reserialize path (no tenant context yet).
-    case maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip) do
+    case maybe_dispatch_streaming(socket, initial_data, real_client_ip) do
       :handled ->
         :ok
 
@@ -593,13 +593,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip) do
+  defp maybe_dispatch_streaming(socket, initial_data, real_client_ip) do
     # CONNECT requests are HTTPS tunnel-establishment and require MITM/tunnel
     # handling; the byte-faithful path forwards plain HTTP/1.1 only.
     if connect_request?(initial_data) do
       :continue
     else
-      do_maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip)
+      do_maybe_dispatch_streaming(socket, initial_data, real_client_ip)
     end
   end
 
@@ -610,7 +610,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # yields nothing, parse the request head from `initial_data` and retry
   # with headers (covers Proxy-Authorization tenants). Any partial-head
   # case falls through to parse-reserialize.
-  defp authenticate_for_byte_faithful(initial_data, real_client_ip) do
+  defp authenticate_for_streaming(initial_data, real_client_ip) do
     # Try IP-only first; on miss, peek headers from `initial_data` and retry.
     # `Authenticator.authenticate/2` expects a header map (not a list), and
     # `verify_both_auth` is invoked even on IP hits to validate any present
@@ -655,12 +655,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp do_maybe_dispatch_byte_faithful(socket, initial_data, real_client_ip) do
+  defp do_maybe_dispatch_streaming(socket, initial_data, real_client_ip) do
     # Try IP-only auth first (fast path for IP-bound tenants). If that fails,
     # peek the request headers from initial_data and retry — this catches
     # tenants identified by Proxy-Authorization without forcing every IP-auth
     # connection to parse a request head.
-    case authenticate_for_byte_faithful(initial_data, real_client_ip) do
+    case authenticate_for_streaming(initial_data, real_client_ip) do
       nil ->
         # Cannot decide path without a tenant — fall through.
         _ = ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, nil, [])
@@ -785,7 +785,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           Map.get(auth_info, :inbound_connection_id) ||
             record_inbound_for_streaming(socket, real_client_ip, tenant_id, auth_info)
 
-        byte_faithful_auth_info =
+        streaming_auth_info =
           auth_info
           |> Map.take([
             :method,
@@ -807,7 +807,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           decision: {:streaming, decision},
           tenant_id: tenant_id,
           client_ip: real_client_ip,
-          auth_info: byte_faithful_auth_info,
+          auth_info: streaming_auth_info,
           inbound_connection_id: inbound_connection_id
         }
 
@@ -3474,7 +3474,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # connection is forwarded byte-faithful (entry point :h2_alpn).
         # Otherwise dispatch falls back to the existing GenServer handler.
         h2_stats =
-          Http2Handler.dispatch_byte_faithful_or_handle(
+          Http2Handler.dispatch_streaming_or_handle(
             ssl_socket,
             tenant_id,
             protocol: :tls_alpn_h2,
@@ -3520,7 +3520,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = if auth_info, do: Map.get(auth_info, :tenant_id), else: nil
     inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
 
-    case maybe_dispatch_byte_faithful_ssl(
+    case maybe_dispatch_streaming_ssl(
            ssl_socket,
            client_ip,
            tenant_id,
@@ -3572,7 +3572,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           {:error, reason} ->
             Logger.warning(
-              "[byte-faithful] SSL fallback parse failed for #{host}: #{inspect(reason)}"
+              "[streaming] SSL fallback parse failed for #{host}: #{inspect(reason)}"
             )
 
             send_ssl_error_response(ssl_socket, 400, "Bad Request - Invalid HTTP Format")
@@ -3587,7 +3587,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # we only need to consult PathSelector. Returns `:handled` when the byte-faithful
   # path took ownership of the SSL socket, `:continue` when the caller should fall
   # through to the existing parse-reserialize path.
-  defp maybe_dispatch_byte_faithful_ssl(
+  defp maybe_dispatch_streaming_ssl(
          _ssl_socket,
          _client_ip,
          nil,
@@ -3600,7 +3600,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :continue
   end
 
-  defp maybe_dispatch_byte_faithful_ssl(
+  defp maybe_dispatch_streaming_ssl(
          ssl_socket,
          client_ip,
          tenant_id,
@@ -3622,7 +3622,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         case :ssl.recv(ssl_socket, 0, 30_000) do
           {:ok, initial_data} ->
-            byte_faithful_auth_info =
+            streaming_auth_info =
               auth_info
               |> Map.take([
                 :method,
@@ -3641,8 +3641,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               decision: {:streaming, %{decision | transport: :tls}},
               tenant_id: tenant_id,
               client_ip: client_ip,
-              auth_info: byte_faithful_auth_info,
-              inbound_connection_id: Map.get(byte_faithful_auth_info, :inbound_connection_id)
+              auth_info: streaming_auth_info,
+              inbound_connection_id: Map.get(streaming_auth_info, :inbound_connection_id)
             }
 
             result =
@@ -3672,7 +3672,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
               {:error, reason} ->
                 Logger.warning(
-                  "[byte-faithful] HTTPS forward error (tenant=#{tenant_id}): #{inspect(reason)}"
+                  "[streaming] HTTPS forward error (tenant=#{tenant_id}): #{inspect(reason)}"
                 )
 
                 :handled
@@ -3683,7 +3683,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           {:error, reason} ->
             Logger.warning(
-              "[byte-faithful] HTTPS initial recv failed (tenant=#{tenant_id}): #{inspect(reason)}"
+              "[streaming] HTTPS initial recv failed (tenant=#{tenant_id}): #{inspect(reason)}"
             )
 
             :handled
