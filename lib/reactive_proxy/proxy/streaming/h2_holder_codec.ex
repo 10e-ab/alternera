@@ -446,15 +446,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # for upstream forwarding). On mock we serve directly.
     case run_rule_engine(state, decoded) do
       {:mock, mock, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
         serve_mock_stream(state, sid, decoded, response_to_mock_payload(mock), end_stream?)
 
       {:transformed, new_decoded, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
         dispatch_after_rules(state, sid, new_decoded, end_stream?)
 
       {:unchanged, rule_meta} ->
-        state = stash_pending_rule_meta(state, sid, rule_meta, nil)
+        state = stash_pending_rule_meta(state, sid, rule_meta, nil, decoded)
         dispatch_after_rules(state, sid, decoded, end_stream?)
     end
   end
@@ -487,19 +487,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp stash_pending_rule_meta(state, sid, rule_meta, spy_info) do
-    entry = %{rule_meta: rule_meta || empty_rule_meta(), spy_info: spy_info}
+  # `original_decoded` is the client's decoded header list captured BEFORE the
+  # routing-rule engine could rewrite the `:authority`/`:scheme`/`:path`
+  # pseudo-headers. Recording and auto-mock use it so the exchange + generated
+  # mock reflect what the CLIENT requested, not the rewritten upstream target.
+  defp stash_pending_rule_meta(state, sid, rule_meta, spy_info, original_decoded) do
+    entry = %{
+      rule_meta: rule_meta || empty_rule_meta(),
+      spy_info: spy_info,
+      original_decoded: original_decoded
+    }
+
     %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, entry)}
   end
 
   defp put_spy_info(state, sid, spy_info) do
-    existing = Map.get(state.pending_rule_meta, sid, %{rule_meta: empty_rule_meta(), spy_info: nil})
+    existing = Map.get(state.pending_rule_meta, sid, empty_pending_meta())
     new_entry = %{existing | spy_info: spy_info}
     %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, new_entry)}
   end
 
   defp pending_meta_for(state, sid) do
-    Map.get(state.pending_rule_meta, sid, %{rule_meta: empty_rule_meta(), spy_info: nil})
+    Map.get(state.pending_rule_meta, sid, empty_pending_meta())
+  end
+
+  defp empty_pending_meta do
+    %{rule_meta: empty_rule_meta(), spy_info: nil, original_decoded: nil}
   end
 
   ## ── Phase B body-matcher dispatch (T011) ──────────────────────────────
@@ -1423,12 +1436,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             state
           end
 
-        url = build_request_url_from_headers(request_headers, state.upstream_scheme)
+        %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
+          pending_meta_for(state, sid)
+
+        recorded_headers = restore_original_pseudos(request_headers, original_decoded)
+        url = build_request_url_from_headers(original_decoded || request_headers, state.upstream_scheme)
         request_content_type = h2_header_value(request_headers, "content-type")
 
         rec =
           Recording.start_stream(
-            request_headers: request_headers,
+            request_headers: recorded_headers,
             record_id: Uniq.UUID.uuid7(),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
@@ -1442,8 +1459,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           |> Recording.capture_response_headers(h2_response_headers)
           |> Recording.capture_response_data(body_bin)
 
-        %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, sid)
-
         entry = %{
           handle: nil,
           ref: nil,
@@ -1451,7 +1466,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           mock_served?: true,
           rec: rec,
           rule_meta: rule_meta,
-          spy_info: spy_info
+          spy_info: spy_info,
+          original_decoded: original_decoded
         }
 
         state = %{
@@ -2179,12 +2195,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       flow = %{state.flow | stream_send: stream_send_window}
 
-      url = build_request_url(scheme, host, port, decoded_headers)
+      %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
+        pending_meta_for(state, inbound_sid)
+
+      url = recorded_request_url(original_decoded, scheme, host, port, decoded_headers)
       request_content_type = h2_header_value(decoded_headers, "content-type")
 
       rec =
         Recording.start_stream(
-          request_headers: decoded_headers,
+          request_headers: restore_original_pseudos(decoded_headers, original_decoded),
           record_id: Uniq.UUID.uuid7(),
           url: url,
           on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
@@ -2192,8 +2211,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           tenant_id: state.tenant_id,
           request_content_type: request_content_type
         )
-
-      %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, inbound_sid)
 
       streams =
         Map.put(state.streams, inbound_sid, %{
@@ -2203,6 +2220,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           rec: rec,
           rule_meta: rule_meta,
           spy_info: spy_info,
+          original_decoded: original_decoded,
           outbound_connection_id: Map.get(handle, :outbound_record_id)
         })
 
@@ -2456,12 +2474,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
            request_end_stream?: end_stream?
          ) do
       {:ok, translator_handle} ->
-        url = build_request_url(scheme, host, port, decoded_headers)
+        %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
+          pending_meta_for(state, inbound_sid)
+
+        url = recorded_request_url(original_decoded, scheme, host, port, decoded_headers)
         request_content_type = h2_header_value(decoded_headers, "content-type")
 
         rec =
           Recording.start_stream(
-            request_headers: decoded_headers,
+            request_headers: restore_original_pseudos(decoded_headers, original_decoded),
             record_id: Uniq.UUID.uuid7(),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
@@ -2469,8 +2490,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             tenant_id: state.tenant_id,
             request_content_type: request_content_type
           )
-
-        %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, inbound_sid)
 
         entry = %{
           handle: nil,
@@ -2480,7 +2499,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           bridge_translator: translator_handle,
           rec: rec,
           rule_meta: rule_meta,
-          spy_info: spy_info
+          spy_info: spy_info,
+          original_decoded: original_decoded
         }
 
         :telemetry.execute(
@@ -2752,6 +2772,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       end)
 
     "#{scheme}://#{host}:#{port}#{path}"
+  end
+
+  # Recorded request URL: built from the ORIGINAL client pseudo-headers
+  # (`:scheme`/`:authority`/`:path`) when available, so a rewrite_host/
+  # rewrite_url rule doesn't make the recording show the rewritten upstream
+  # target. Falls back to the live (rewritten) target when no original was
+  # captured.
+  defp recorded_request_url(nil, scheme, host, port, decoded_headers),
+    do: build_request_url(scheme, host, port, decoded_headers)
+
+  defp recorded_request_url(original_decoded, default_scheme, _host, _port, _decoded),
+    do: build_request_url_from_headers(original_decoded, default_scheme)
+
+  # Restore the client's original `:authority`/`:scheme`/`:path` pseudo-headers
+  # in the recorded header list (the rewritten ones still go upstream).
+  defp restore_original_pseudos(decoded_headers, nil), do: decoded_headers
+
+  defp restore_original_pseudos(decoded_headers, original_decoded) do
+    Enum.map(decoded_headers, fn
+      {k, v} when k in [":authority", ":scheme", ":path"] ->
+        {k, h2_header_value(original_decoded, k) || v}
+
+      pair ->
+        pair
+    end)
   end
 
   defp h2_header_value(headers, name) do
@@ -3143,6 +3188,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # Build the auto-mock dedup/match request_data from the ORIGINAL client
+  # headers (pre-rewrite). `nil` when no original was captured — dispatch then
+  # skips dedup, preserving prior behaviour rather than keying on the rewritten
+  # target.
+  defp auto_mock_request_data(state, stream) do
+    case Map.get(stream, :original_decoded) do
+      nil -> nil
+      original_decoded -> build_rule_request(state, original_decoded)
+    end
+  end
+
   defp emit_recording(_state, _sid, %{rec: nil}), do: :ok
   defp emit_recording(_state, _sid, stream) when not is_map_key(stream, :rec), do: :ok
 
@@ -3202,7 +3258,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         ReactiveProxy.Testing.AutoMockDispatch.dispatch(
           view,
           rec.request_headers,
-          state.tenant_id
+          state.tenant_id,
+          auto_mock_request_data(state, stream)
         )
 
         result
