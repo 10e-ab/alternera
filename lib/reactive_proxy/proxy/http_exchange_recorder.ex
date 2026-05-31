@@ -818,12 +818,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp do_store_request_body(nil, prepared_request, _record_id, _tenant_id, _tenant),
-    do: empty_storage_with_original_size(prepared_request)
-
-  defp do_store_request_body("", prepared_request, _record_id, _tenant_id, _tenant),
-    do: empty_storage_with_original_size(prepared_request)
-
   # Streaming paths discard request bytes for inspection (`BodyTee.init(
   # on_overflow: :discard)`) and pass `body: <<>>` plus
   # `original_body_size: <real-byte-count>` on prepared_request. We have
@@ -839,6 +833,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         create_empty_storage_result()
     end
   end
+
+  defp do_store_request_body(nil, prepared_request, _record_id, _tenant_id, _tenant),
+    do: empty_storage_with_original_size(prepared_request)
+
+  defp do_store_request_body("", prepared_request, _record_id, _tenant_id, _tenant),
+    do: empty_storage_with_original_size(prepared_request)
 
   # Handle new 8-element streaming tuple format
   # {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms, initial_bytes_read, buffer}
@@ -1030,12 +1030,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_regular_response_body(nil, storage_context),
-    do: empty_response_storage_with_original_size(storage_context)
-
-  defp store_regular_response_body("", storage_context),
-    do: empty_response_storage_with_original_size(storage_context)
-
   # Mirror of `empty_storage_with_original_size/1` for the request side.
   # Streaming paths discard response bytes via `BodyTee :discard`; the
   # `Streaming.Recording` codec stashes the real size on
@@ -1050,6 +1044,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         create_empty_storage_result()
     end
   end
+
+  defp store_regular_response_body(nil, storage_context),
+    do: empty_response_storage_with_original_size(storage_context)
+
+  defp store_regular_response_body("", storage_context),
+    do: empty_response_storage_with_original_size(storage_context)
 
   defp store_regular_response_body(body, storage_context) when is_binary(body) do
     # Prefer the wire size stashed by the streaming path on

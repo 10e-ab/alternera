@@ -74,6 +74,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout)
   end
 
+  defp connect(host, port, :https, opts, timeout) do
+    host_charlist = String.to_charlist(host)
+    tls_opts = build_tls_opts(host, opts)
+
+    :ssl.connect(host_charlist, port, tls_opts, timeout)
+  end
+
   # TCP_NODELAY is mandatory for HTTP/2: the protocol relies on prompt
   # delivery of tiny control frames (WINDOW_UPDATE, SETTINGS_ACK, PING).
   # Without it, Nagle's algorithm coalesces these with the next outbound
@@ -99,13 +106,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       session_tickets: :auto,
       reuse_sessions: true
     ]
-  end
-
-  defp connect(host, port, :https, opts, timeout) do
-    host_charlist = String.to_charlist(host)
-    tls_opts = build_tls_opts(host, opts)
-
-    :ssl.connect(host_charlist, port, tls_opts, timeout)
   end
 
   defp build_tls_opts(host, opts) do

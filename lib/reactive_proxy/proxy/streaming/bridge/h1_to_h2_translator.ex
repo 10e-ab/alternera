@@ -355,46 +355,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
-  # Direct-emit path (URL/header-only spies and the no-spy case). Builds
-  # framing per the current rules and appends `reactive-proxy-test-*` lines
-  # when a spy matched but body assertions aren't present (or the response
-  # has no body to assert on, e.g. 204/304/HEAD).
-  defp emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?) do
-    framing = decide_response_framing(status, h1_headers, end_stream?)
-    response_line = "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n"
-
-    h1_headers_out =
-      case framing do
-        :no_body ->
-          h1_headers
-
-        :content_length ->
-          h1_headers
-
-        :chunked ->
-          if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "transfer-encoding" end) do
-            h1_headers
-          else
-            h1_headers ++ [{"transfer-encoding", "chunked"}]
-          end
-      end
-
-    {h1_headers_out, state} =
-      maybe_inject_bridge_spy_headers(state, status, decoded_h2_headers, h1_headers_out)
-
-    head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
-    _ = inbound_send(state, IO.iodata_to_binary(head_iodata))
-
-    state = %{state | response_framing: framing, response_status: status}
-
-    if end_stream? do
-      maybe_send_chunked_terminator(state, nil)
-      %{state | response_done?: true}
-    else
-      state
-    end
-  end
-
   defp handle_outbound_event(%{spy_buffer: %{}} = state, {:data, bytes, end_stream?}) do
     handle_spy_buffer_data(state, bytes, end_stream?)
   end
@@ -470,6 +430,46 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp handle_outbound_event(state, _other), do: state
+
+  # Direct-emit path (URL/header-only spies and the no-spy case). Builds
+  # framing per the current rules and appends `reactive-proxy-test-*` lines
+  # when a spy matched but body assertions aren't present (or the response
+  # has no body to assert on, e.g. 204/304/HEAD).
+  defp emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?) do
+    framing = decide_response_framing(status, h1_headers, end_stream?)
+    response_line = "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n"
+
+    h1_headers_out =
+      case framing do
+        :no_body ->
+          h1_headers
+
+        :content_length ->
+          h1_headers
+
+        :chunked ->
+          if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "transfer-encoding" end) do
+            h1_headers
+          else
+            h1_headers ++ [{"transfer-encoding", "chunked"}]
+          end
+      end
+
+    {h1_headers_out, state} =
+      maybe_inject_bridge_spy_headers(state, status, decoded_h2_headers, h1_headers_out)
+
+    head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
+    _ = inbound_send(state, IO.iodata_to_binary(head_iodata))
+
+    state = %{state | response_framing: framing, response_status: status}
+
+    if end_stream? do
+      maybe_send_chunked_terminator(state, nil)
+      %{state | response_done?: true}
+    else
+      state
+    end
+  end
 
   defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, nil) do
     log_inbound_send(state, "0\r\n\r\n", "chunked terminator")
