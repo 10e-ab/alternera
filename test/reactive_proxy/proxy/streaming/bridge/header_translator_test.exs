@@ -292,8 +292,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
                ])
     end
 
-    test "defaults to 200 when :status pseudo-header is absent" do
-      assert {200, _} = HeaderTranslator.response_h2_to_h1([{"x-foo", "bar"}])
+    test "defaults to 502 when :status pseudo-header is absent" do
+      # A well-formed H2 response MUST carry :status (RFC 7540 §8.1.2.4); a
+      # missing one is a malformed upstream response and must not be forwarded
+      # to the client as a fabricated 200 OK.
+      assert {502, _} = HeaderTranslator.response_h2_to_h1([{"x-foo", "bar"}])
     end
 
     test "defaults to 502 on a fully non-numeric :status rather than crashing" do

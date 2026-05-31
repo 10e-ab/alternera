@@ -191,7 +191,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
                   # assertions is held pending its full upstream body.
                   # Mirrors `H1PoolForwarder.recv_spy_buffered_body/6`'s
                   # under-cap / over-cap legs.
-                  spy_buffer: nil
+                  spy_buffer: nil,
+                  # Set true once an inbound write returns `{:error, _}` (client
+                  # closed the socket mid-exchange). We then stop forwarding,
+                  # RST the upstream stream, and drive to finalize with a
+                  # non-`:complete` reason instead of burying the failure and
+                  # recording the exchange as a success.
+                  inbound_closed?: false,
+                  # Drives the terminal `finalize/2` reason from the loop guard.
+                  # `nil` → `:complete`; set to `{:send_error, _}`,
+                  # `{:inbound_closed, _}`, etc. by the error paths so the
+                  # owner's recording reflects the real outcome.
+                  finalize_reason: nil
                 }
 
                 # If caller already buffered a body, feed it now before
@@ -253,11 +264,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   ## ── translator loop ────────────────────────────────────────────────────
 
   defp run(state) do
+    # NOTE: an unhandled crash here propagates EXIT to H1PoolForwarder via
+    # `spawn_link` (the forwarder does NOT trap exits), tearing down the
+    # inbound socket as a TCP RST. This fail-fast asymmetry vs `H2ToH1Translator`
+    # (which wraps the exchange in try/rescue and notifies the owner) is
+    # intentional: unlike the H2 owner there is no codec waiting for a specific
+    # message to RST an H2 stream, so a TCP reset is an acceptable substitute
+    # for a 502. All clean-exit paths flow through `finalize/2`.
     loop(state)
   end
 
   defp loop(%{response_done?: true, request_done?: true} = state) do
-    finalize(state, :complete)
+    finalize(state, state.finalize_reason || :complete)
   end
 
   defp loop(state) do
@@ -300,7 +318,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # RST_STREAM(CANCEL) releases it immediately. Mirrors the holder's
         # own caller-down / send-failure teardown.
         _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
-        %{state | request_done?: true}
+
+        # Drive to finalize NOW. Previously only `request_done?` was set, so
+        # the loop fell back to waiting for `{:h2_stream, ref, _}` events that
+        # never arrive (the holder drops the stream after RST), stalling the
+        # translator — and the inbound socket + a StreamBudget slot — until
+        # `recv_timeout_ms` (default 60s) fired.
+        %{
+          state
+          | request_done?: true,
+            response_done?: true,
+            finalize_reason: {:send_error, reason}
+        }
     end
   end
 
@@ -360,37 +389,59 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp handle_outbound_event(state, {:data, bytes, end_stream?}) do
-    case state.response_framing do
-      :chunked when byte_size(bytes) > 0 ->
-        size_hex = Integer.to_string(byte_size(bytes), 16)
-        _ = inbound_send(state, [size_hex, "\r\n", bytes, "\r\n"])
+    send_result =
+      case state.response_framing do
+        :chunked when byte_size(bytes) > 0 ->
+          size_hex = Integer.to_string(byte_size(bytes), 16)
+          inbound_send(state, [size_hex, "\r\n", bytes, "\r\n"])
 
-      :content_length when byte_size(bytes) > 0 ->
-        _ = inbound_send(state, bytes)
+        :content_length when byte_size(bytes) > 0 ->
+          inbound_send(state, bytes)
 
-      :unset when byte_size(bytes) > 0 ->
-        # DATA before HEADERS — an upstream H2 protocol violation. We drop the
-        # bytes (no framing decided yet) but log it; recording counters below
-        # still advance, so a recorded size > 0 here flags the anomaly.
-        Logger.warning(
-          "[H1ToH2Translator] DATA before HEADERS; dropping #{byte_size(bytes)} bytes"
-        )
+        :unset when byte_size(bytes) > 0 ->
+          # DATA before HEADERS — an upstream H2 protocol violation. We drop the
+          # bytes (no framing decided yet) but log it; recording counters below
+          # still advance, so a recorded size > 0 here flags the anomaly.
+          Logger.warning(
+            "[H1ToH2Translator] DATA before HEADERS; dropping #{byte_size(bytes)} bytes"
+          )
 
-      _ ->
-        :ok
+        _ ->
+          :ok
+      end
+
+    case send_result do
+      {:error, reason} ->
+        # Client closed mid-download: stop forwarding the rest of the body and
+        # finalize now rather than streaming megabytes into a dead socket.
+        abort_inbound_closed(state, reason)
+
+      _ok ->
+        state =
+          state
+          |> capture_for_recording(bytes)
+          |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
+
+        if end_stream? do
+          maybe_send_chunked_terminator(state, nil)
+          %{state | response_done?: true}
+        else
+          state
+        end
     end
+  end
 
-    state =
-      state
-      |> capture_for_recording(bytes)
-      |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
-
-    if end_stream? do
-      maybe_send_chunked_terminator(state, nil)
-      %{state | response_done?: true}
-    else
-      state
-    end
+  defp handle_outbound_event(%{spy_buffer: %{}} = state, {:trailers, decoded_trailers}) do
+    # Upstream sent trailers (a trailing HEADERS frame) while a body-assertion
+    # spy is still buffering the response head + body. Without this guard the
+    # head sits unsent in `spy_buffer` forever and the inbound H1 client hangs.
+    # Treat the trailers as end-of-body: flush the buffered response (head +
+    # body + spy headers + chunked terminator) via the existing end_stream leg.
+    # H1 chunked trailers from the buffered path are dropped — consistent with
+    # the non-chunked trailer-drop below; the re-framed chunked body already
+    # carries its own terminator.
+    state = handle_spy_buffer_data(state, <<>>, true)
+    %{state | response_h2_trailers: decoded_trailers}
   end
 
   defp handle_outbound_event(state, {:trailers, decoded_trailers}) do
@@ -410,7 +461,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     %{state | response_done?: true, response_h2_trailers: decoded_trailers}
   end
 
-  defp handle_outbound_event(state, {:rst_stream, _code}) do
+  defp handle_outbound_event(state, {:rst_stream, code}) do
+    # Log the upstream RST_STREAM code — without it, abort patterns
+    # (ENHANCE_YOUR_CALM rate-limiting, CANCEL, INTERNAL_ERROR) are invisible
+    # when diagnosing truncated/empty bridged responses.
+    Logger.warning(
+      "[H1ToH2Translator] upstream RST_STREAM received: 0x#{Integer.to_string(code, 16)}"
+    )
+
     %{state | response_done?: true, request_done?: true}
   end
 
@@ -459,16 +517,46 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       maybe_inject_bridge_spy_headers(state, status, decoded_h2_headers, h1_headers_out)
 
     head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
-    _ = inbound_send(state, IO.iodata_to_binary(head_iodata))
 
-    state = %{state | response_framing: framing, response_status: status}
+    case inbound_send(state, IO.iodata_to_binary(head_iodata)) do
+      {:error, reason} ->
+        # Client closed before we could deliver the response head — it
+        # received nothing. Abort instead of forwarding body bytes into a
+        # dead socket and recording the exchange as a success. We leave
+        # `response_status` unset so `finalize/2` records the conventional
+        # 502 (same as other pre-response aborts).
+        abort_inbound_closed(state, reason)
 
-    if end_stream? do
-      maybe_send_chunked_terminator(state, nil)
-      %{state | response_done?: true}
-    else
-      state
+      _ok ->
+        state = %{state | response_framing: framing, response_status: status}
+
+        if end_stream? do
+          maybe_send_chunked_terminator(state, nil)
+          %{state | response_done?: true}
+        else
+          state
+        end
     end
+  end
+
+  # Inbound socket closed mid-exchange: stop forwarding, release the upstream
+  # H2 stream, and drive the loop to finalize with a non-`:complete` reason so
+  # the failure is never buried as a recorded success.
+  defp abort_inbound_closed(state, reason) do
+    Logger.warning(
+      "[H1ToH2Translator] inbound send failed (#{inspect(reason)}); aborting exchange"
+    )
+
+    _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+
+    %{
+      state
+      | inbound_closed?: true,
+        response_done?: true,
+        request_done?: true,
+        spy_buffer: nil,
+        finalize_reason: {:inbound_closed, reason}
+    }
   end
 
   defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, nil) do
@@ -545,17 +633,36 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           Map.put(acc, String.downcase(to_string(k)), header_value_to_string(v))
         end)
 
-      # Keys the transform added or whose value it changed.
+      # Keys the transform added or whose value it changed (vs the first-wins
+      # `orig_map` value).
       changed = tmap |> Enum.filter(fn {k, v} -> Map.get(orig_map, k) != v end) |> Map.new()
       # Keys present originally but removed by the transform.
       removed_keys = Map.keys(orig_map) -- Map.keys(tmap)
+      # Changed keys that did NOT exist originally — pure additions.
+      added_keys = Map.keys(changed) -- Map.keys(orig_map)
 
-      preserved =
-        Enum.reject(orig_pairs, fn {k, _} ->
-          k in removed_keys or Map.has_key?(changed, k)
+      # Walk the original pairs once, preserving order and duplicates. For a
+      # CHANGED key we apply the new value to the FIRST occurrence only (the
+      # transformer saw the first-wins value) and keep any further duplicate
+      # instances verbatim — otherwise a rule touching a repeated header like
+      # `Set-Cookie` would collapse all of its values to one, breaking session
+      # management. Removed keys drop all instances; untouched keys pass through.
+      {rebuilt, _applied} =
+        Enum.flat_map_reduce(orig_pairs, MapSet.new(), fn {k, v}, applied ->
+          cond do
+            k in removed_keys ->
+              {[], applied}
+
+            Map.has_key?(changed, k) and not MapSet.member?(applied, k) ->
+              {[{k, Map.fetch!(changed, k)}], MapSet.put(applied, k)}
+
+            true ->
+              {[{k, v}], applied}
+          end
         end)
 
-      new_headers = preserved ++ Enum.map(changed, fn {k, v} -> {k, v} end)
+      added_pairs = Enum.map(added_keys, fn k -> {k, Map.fetch!(changed, k)} end)
+      new_headers = rebuilt ++ added_pairs
 
       {new_headers, %{state | response_h1_headers: new_headers}}
     end
@@ -620,6 +727,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   #   * under-cap — accumulate. On `end_stream?` evaluate against the full
   #     buffered body and send head + chunked body + terminator in one write.
   defp handle_spy_buffer_data(state, bytes, end_stream?) do
+    # A buffered-head/body flush is a single multi-part write; if any part
+    # fails because the client closed, the inner legs `throw` and we abort
+    # the whole exchange rather than leaving a half-written response.
+    try do
+      do_handle_spy_buffer_data(state, bytes, end_stream?)
+    catch
+      {:inbound_closed, reason} -> abort_inbound_closed(state, reason)
+    end
+  end
+
+  defp do_handle_spy_buffer_data(state, bytes, end_stream?) do
     sb = state.spy_buffer
     new_size = sb.size + byte_size(bytes)
 
@@ -660,9 +778,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
         buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
-        _ = inbound_send(state, head)
-        _ = send_chunk_if_any(state, buffered)
-        _ = send_chunk_if_any(state, bytes)
+        case inbound_send(state, head) do
+          {:error, reason} ->
+            throw({:inbound_closed, reason})
+
+          _ok ->
+            _ = send_chunk_if_any(state, buffered)
+            _ = send_chunk_if_any(state, bytes)
+        end
 
         # Reconcile `response_body_size`: during buffering this counter
         # stayed at 0 (totals lived in `sb.size`); now that we've flushed
@@ -714,7 +837,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
             ["0\r\n\r\n"]
 
-        _ = inbound_send(state, payload)
+        case inbound_send(state, payload) do
+          {:error, reason} -> throw({:inbound_closed, reason})
+          _ok -> :ok
+        end
 
         # Capture the current chunk for recording — `recording_buffer`
         # already mirrors the prior `sb.buf` chunks via the under-cap

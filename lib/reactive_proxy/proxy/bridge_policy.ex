@@ -4,13 +4,12 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
 
   Decides whether a given `(inbound_protocol, outbound_protocol, tenant_settings)`
   combination represents a permitted exchange. No I/O, no side effects beyond
-  returning a result (and a `Logger.warning` on refusal). Used by all streaming
-  codecs at upstream-connect time; also called from legacy `MintPoolHttpClient`
-  during the 024 migration window.
+  returning a result (and a `Logger` line on refusal). This is the single policy
+  gate for all streaming codecs (`H1PoolForwarder`, `H2HolderCodec`), evaluated
+  at upstream-connect time.
 
-  Logic was lifted verbatim from `mint_pool_http_client.ex` lines 711–841 in
-  the pre-024 codebase. The 024 cleanup (Phase E) deletes the legacy caller;
-  this module persists as the single source of truth.
+  (The 024 cleanup (Phase E) deleted the legacy `MintPoolHttpClient` from which
+  this logic was originally lifted; this module is now the sole source of truth.)
 
   See `specs/024-streaming-bridging/contracts/bridge-policy.md` for the contract.
   """
@@ -50,18 +49,21 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   def check_outbound_policy(outbound_protocol, opts, tenant_id) do
     allowed_set = Keyword.get(opts, :allowed_outbound_protocols_set)
 
-    # Defense-in-depth: a nil allowed-set means a caller forgot to inject the
-    # tenant's outbound-protocol restrictions, which would silently bypass this
-    # security control. All production callers (H1PoolForwarder, H2HolderCodec)
-    # inject the set from tenant settings, so this should never fire — log at
-    # WARNING (not debug) so an accidental bypass from a new call site is
-    # visible in the default log stream rather than hidden.
+    # Defense-in-depth, fail-CLOSED: a nil allowed-set means a caller forgot to
+    # inject the tenant's outbound-protocol restrictions. All production callers
+    # (H1PoolForwarder, H2HolderCodec) resolve a non-nil set from tenant
+    # settings (`Settings.get_allowed_outbound_protocols_set/1` always returns a
+    # MapSet), so this should never fire — but the safe default for a security
+    # control is to DENY rather than silently grant full protocol access. Log at
+    # ERROR so an accidental bypass from a new/refactored call site surfaces in
+    # the default log stream.
     if allowed_set == nil do
-      Logger.warning(
-        "Protocol policy bypass: no allowed_outbound_protocols_set in opts (tenant=#{tenant_id})"
+      Logger.error(
+        "Protocol policy bypass prevented: no allowed_outbound_protocols_set in opts " <>
+          "(tenant=#{tenant_id}) — denying request"
       )
 
-      :ok
+      {:error, :protocol_not_allowed}
     else
       case check_outbound_allowed(outbound_protocol, allowed_set, tenant_id) do
         :ok -> check_bridge_policy(outbound_protocol, opts, tenant_id)

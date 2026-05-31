@@ -632,7 +632,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
       description """
       Action taken when a bridge request is refused (via :disabled or BridgePolicy rejection) on an H2 inbound stream.
-      :error (default) — return 502 Bad Gateway body on the inbound H2 stream.
+      :error (default) — return an error body on the inbound H2 stream: 403 Forbidden for a BridgePolicy
+        rejection (:same_only / :upgrade_only / :explicit violations), or 502 Bad Gateway for the :disabled
+        kill-switch / auto-engage-disabled refusal.
       :retry_on_h1 — emit RST_STREAM(HTTP_1_1_REQUIRED, 0xd) per RFC 7540 §7/§11.4; compliant H2 clients
         (curl 7.66+) will retry on HTTP/1.1. Most modern H2 libraries do NOT auto-retry; use only with known-good clients.
       Note: for H1 inbound refusals, :retry_on_h1 silently downgrades to :error with a log warning (H1 has no RST_STREAM).

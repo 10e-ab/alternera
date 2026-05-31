@@ -72,28 +72,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
     case H1ConnectionPool.acquire(Keyword.get(opts, :tenant_id), host, port, scheme) do
       {:ok, pool_pid} ->
-        parent = self()
+        # Return the handle as soon as the translator process exists. We do NOT
+        # wait for a `:ready` round-trip from the child: `spawn_link` already
+        # yields a live pid synchronously, the child does all upstream work
+        # AFTER spawn, and any `feed_body`/`abort` the owner sends in the
+        # meantime simply queues in the child's mailbox. The previous
+        # `receive … after 1_000` handshake blocked the H2HolderCodec's single
+        # event loop for up to 1s under scheduler starvation — head-of-line
+        # blocking every other multiplexed stream — while guarding nothing the
+        # spawn doesn't already guarantee.
+        # Carry host/port so the child can re-acquire (respawn) the pool if it
+        # was torn down between this acquire and the child's checkout.
+        child_opts = Keyword.merge(opts, host: host, port: port)
 
         pid =
           spawn_link(fn ->
-            send(parent, {ref, :ready})
-            run(owner_pid, ref, pool_pid, decoded_request_headers, scheme, opts)
+            run(owner_pid, ref, pool_pid, decoded_request_headers, scheme, child_opts)
           end)
 
-        receive do
-          {^ref, :ready} -> {:ok, %{pid: pid, ref: ref}}
-        after
-          1_000 ->
-            # Unlink BEFORE killing: `spawn_link` makes the link bidirectional,
-            # so a `:kill` would send an EXIT(:killed) back to the caller (the
-            # H2HolderCodec), which doesn't trap this and would crash instead
-            # of getting `{:error, :translator_start_timeout}`. NimblePool
-            # monitors the checkout owner, so reclaiming the H1 worker on the
-            # killed process is handled independently.
-            Process.unlink(pid)
-            Process.exit(pid, :kill)
-            {:error, :translator_start_timeout}
-        end
+        {:ok, %{pid: pid, ref: ref}}
 
       {:error, reason} = err ->
         Logger.warning(
@@ -128,6 +125,31 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   ## ── translator loop ────────────────────────────────────────────────────
 
+  # Run the exchange transaction, retrying once on `:noproc` — the pool can be
+  # stopped (e.g. a tenant settings save calls `stop_tenant/1`) in the window
+  # between `start/4`'s acquire and the child's checkout. `:noproc` means
+  # `NimblePool.checkout!` exited before ever invoking `fun`, so re-acquiring
+  # (which respawns the pool) and retrying is safe — the exchange had no effect.
+  defp run_transaction(pool_pid, scheme, opts, fun) do
+    case H1ConnectionPool.transaction(pool_pid, fun) do
+      {:error, :noproc} ->
+        Logger.warning("[H2ToH1Translator] pool gone before checkout; re-acquiring once")
+
+        case H1ConnectionPool.acquire(
+               Keyword.get(opts, :tenant_id),
+               Keyword.fetch!(opts, :host),
+               Keyword.fetch!(opts, :port),
+               scheme
+             ) do
+          {:ok, fresh_pool} -> H1ConnectionPool.transaction(fresh_pool, fun)
+          {:error, _} = err -> err
+        end
+
+      other ->
+        other
+    end
+  end
+
   defp run(owner_pid, ref, pool_pid, decoded_request_headers, scheme, opts) do
     end_stream? = Keyword.get(opts, :request_end_stream?, false)
     recv_timeout = Keyword.get(opts, :recv_timeout_ms, 30_000)
@@ -140,7 +162,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     # owner can RST the stream promptly.
     result =
       try do
-        H1ConnectionPool.transaction(pool_pid, fn conn ->
+        run_transaction(pool_pid, scheme, opts, fn conn ->
           exchange(owner_pid, ref, conn, decoded_request_headers, scheme, end_stream?, recv_timeout)
         end)
       rescue
@@ -255,6 +277,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         finish_request_body(conn, framing, serialize_trailers(trailers))
 
       :abort ->
+        Logger.debug("[H2ToH1Translator] inbound abort received (RST_STREAM mid-upload)")
         :aborted
     after
       # Per-chunk idle guard against an inbound H2 client that stops sending
@@ -358,8 +381,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # to `:none` here. Without this the translator blocks on
   # `H1Connection.recv_body_to/3` waiting for bytes that never arrive,
   # and the inbound H2 client times out instead of seeing the response.
-  defp force_no_body_for_method(%H1Connection{} = conn, "HEAD") do
-    %{conn | response_body_mode: :none}
+  # Match case-insensitively: the method comes from the inbound H2 `:method`
+  # pseudo-header and may arrive un-normalised (`head`/`Head`) from an edge
+  # proxy or a non-conformant client. A missed match would leave body mode
+  # unset and hang `recv_response_body` until the recv timeout.
+  defp force_no_body_for_method(%H1Connection{} = conn, method) when is_binary(method) do
+    if String.upcase(method) == "HEAD" do
+      %{conn | response_body_mode: :none}
+    else
+      conn
+    end
   end
 
   defp force_no_body_for_method(conn, _method), do: conn

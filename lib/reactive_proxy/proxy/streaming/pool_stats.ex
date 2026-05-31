@@ -1,11 +1,8 @@
 defmodule ReactiveProxy.Proxy.Streaming.PoolStats do
   @moduledoc """
-  Pool / holder statistics surfaced by the streaming substrate. Same
-  shape as the (now-deleted) `MintPoolHttpClient.get_stats/0`,
-  `get_http2_connection_stats/0`, and `get_outbound_config/0` —
-  observability / metrics callers (`PerformanceMetrics`, MCP tools,
-  `SystemController.pool_stats`, `MetricsTab`) keep working
-  unchanged after T072.
+  Pool / holder statistics surfaced by the streaming substrate, consumed by
+  the observability / metrics callers (`PerformanceMetrics`, MCP tools,
+  `SystemController.pool_stats`, `MetricsTab`).
 
   Source of truth:
 
@@ -14,15 +11,14 @@ defmodule ReactiveProxy.Proxy.Streaming.PoolStats do
     * `H2ConnectionHolder.list_holders/0` → registered H2 holder pids
       per `{tenant_id, host, port, scheme}` with best-effort capacity.
 
-  Configuration defaults come from the same Application env keys the
-  legacy module read (`:outbound` overrides → `:proxy_defaults`).
+  Configuration defaults come from the `:outbound` / `:proxy_defaults`
+  Application env keys.
   """
 
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
 
   @doc """
-  Returns aggregate pool/holder counts and per-entry summaries. Shape
-  matches the legacy `MintPoolHttpClient.get_stats/0`.
+  Returns aggregate pool/holder counts and per-entry summaries.
   """
   @spec get_stats() :: %{pool_count: non_neg_integer(), pools: [map()]}
   def get_stats do

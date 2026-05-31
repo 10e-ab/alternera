@@ -80,20 +80,6 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default ignored hosts list"
   def ignored_hosts, do: get(:ignored_hosts) || []
 
-  # T109: Bridge operator control defaults.
-
-  @doc "Default bridge mode for H2→H1 streaming bridge. :auto preserves current auto-engage behaviour."
-  @spec streaming_bridge_h2_to_h1() :: :auto | :force_on | :disabled
-  def streaming_bridge_h2_to_h1, do: get(:streaming_bridge_h2_to_h1) || :auto
-
-  @doc "Default bridge mode for H1→H2 streaming bridge. :auto preserves current auto-engage behaviour."
-  @spec streaming_bridge_h1_to_h2() :: :auto | :force_on | :disabled
-  def streaming_bridge_h1_to_h2, do: get(:streaming_bridge_h1_to_h2) || :auto
-
-  @doc "Default action taken on bridge refusal for H2 inbound streams. :error returns 502."
-  @spec bridge_refusal_action() :: :error | :retry_on_h1
-  def bridge_refusal_action, do: get(:bridge_refusal_action) || :error
-
   @doc "Get default SSL skip verification hostnames list"
   def ssl_skip_verification_hostnames, do: get(:ssl_skip_verification_hostnames) || []
 

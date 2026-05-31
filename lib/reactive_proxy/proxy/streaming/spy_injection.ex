@@ -243,10 +243,14 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
           end
       end
 
+    # Combine duplicate header values (RFC 7230 §3.2.2) instead of last-wins —
+    # otherwise a spy asserting on an earlier value of a repeated header
+    # (Set-Cookie, Vary, Cache-Control, Link, …) silently evaluates against the
+    # wrong string. Matches the comma-join the H1→H1 / TestExecutor paths use.
     headers =
       resp_headers_list
       |> Enum.reject(fn {k, _} -> String.starts_with?(to_string(k), ":") end)
-      |> Enum.reduce(%{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+      |> Enum.reduce(%{}, fn {k, v}, acc -> Map.update(acc, k, v, &(&1 <> ", " <> v)) end)
 
     {text_body, binary_body} =
       cond do

@@ -209,10 +209,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       streams: %{},
       # %{ref => inbound_stream_id} — reverse lookup for holder events
       stream_by_ref: %{},
-      # %{sid => [{bytes, end_stream?}, ...]} — DATA bytes queued when
-      # the peer's flow-control window is exhausted. Drained from the
-      # front on WINDOW_UPDATE.
+      # %{sid => :queue.queue({bytes, end_stream?})} — DATA bytes queued when
+      # the peer's flow-control window is exhausted. Drained from the front on
+      # WINDOW_UPDATE. A `:queue` (not a list) gives O(1) enqueue/dequeue;
+      # `pending_send_bytes` tracks each queue's total so the per-stream cap
+      # check is O(1) instead of re-summing the queue on every enqueue (the
+      # old list + `++` + scan was O(n²) under sustained backpressure).
       pending_send: %{},
+      # %{sid => non_neg_integer} — running byte total of `pending_send[sid]`.
+      pending_send_bytes: %{},
       # %{sid => %{rule_meta: map(), spy_info: map() | nil}}.
       # Populated in `dispatch_new_stream` after `run_rule_engine` /
       # `run_test_executor` so all entry-creation sites (mock /
@@ -394,6 +399,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # dropped any in-flight stream's recording on abnormal close.
       emit_recording(state, sid, stream)
 
+      # Free any still-deferred InspectionBuffer decompressor on abnormal
+      # teardown (RST / GOAWAY / idle timeout / codec catch) — otherwise the
+      # zlib port leaks for every deferred stream open at close.
+      release_inspection_buffer(stream)
+
       unless is_nil(Map.get(stream, :handle)) do
         try do
           H2ConnectionHolder.reset_stream(stream.handle, h2_cancel())
@@ -501,6 +511,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     %{state | pending_rule_meta: Map.put(state.pending_rule_meta, sid, entry)}
   end
 
+  # Drop a stream's stashed rule/spy meta. Refusal, budget-exhaustion and
+  # target-resolution-failure paths reject a stream BEFORE it is promoted into
+  # `state.streams`, so `release_stream/2` (which normally clears this entry)
+  # never runs for them. Without this the `pending_rule_meta` map grows for the
+  # life of a long-lived H2 connection under sustained refusals (memory leak).
+  defp drop_pending_meta(state, sid) do
+    %{state | pending_rule_meta: Map.delete(state.pending_rule_meta, sid)}
+  end
+
   defp put_spy_info(state, sid, spy_info) do
     existing = Map.get(state.pending_rule_meta, sid, empty_pending_meta())
     new_entry = %{existing | spy_info: spy_info}
@@ -554,13 +573,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # Map a content-encoding header value to a supported encoding atom.
+  # NEVER use String.to_atom/1 on a peer-controlled header value — the atom
+  # table is global and uncollected, so cycling unique values would exhaust
+  # it (DoS). Unknown encodings fall back to :identity (the body is forwarded
+  # verbatim regardless; only inspection skips decompression).
+  defp encoding_atom(value) do
+    case String.downcase(value) do
+      "gzip" -> :gzip
+      "x-gzip" -> :gzip
+      "deflate" -> :deflate
+      "br" -> :br
+      "zstd" -> :zstd
+      _ -> :identity
+    end
+  end
+
   defp defer_phase_b(state, sid, decoded) do
     cap = inspection_cap_bytes(state.streaming_decision)
     # encoding from Content-Encoding (if present); :identity by default.
     encoding =
       case h2_header_value(decoded, "content-encoding") do
         nil -> :identity
-        v -> v |> String.downcase() |> String.to_atom()
+        v -> encoding_atom(v)
       end
 
     inspection_buffer = InspectionBuffer.allocate(cap, encoding, tenant_id: state.tenant_id)
@@ -1148,7 +1183,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           0
       end
 
-    headers = Enum.reduce(regular, %{}, fn {k, v}, acc -> Map.put(acc, k, v) end)
+    # Combine duplicate header values (RFC 7230 §3.2.2) instead of last-wins —
+    # otherwise a spy asserting on an earlier value of a repeated header
+    # (Set-Cookie, Vary, Cache-Control, Link, …) silently evaluates against the
+    # wrong string. Matches the comma-join the H1→H1 / TestExecutor paths use.
+    headers =
+      Enum.reduce(regular, %{}, fn {k, v}, acc ->
+        Map.update(acc, k, v, &(&1 <> ", " <> v))
+      end)
 
     {text_body, binary_body} =
       cond do
@@ -1848,7 +1890,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           "[H2HolderCodec] StreamBudget exhausted for tenant=#{inspect(state.tenant_id)}"
         )
 
-        send_inbound_rst(state, inbound_sid, @h2_refused_stream)
+        state = send_inbound_rst(state, inbound_sid, @h2_refused_stream)
+        drop_pending_meta(state, inbound_sid)
     end
   end
 
@@ -1955,8 +1998,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-        send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
-        state
+        state = send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
+        drop_pending_meta(state, inbound_sid)
     end
   end
 
@@ -2562,6 +2605,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp send_bridge_refused_by_action(state, inbound_sid, refusal) do
     action = tenant_setting(state.tenant_id, :bridge_refusal_action) || :error
 
+    # The stream was refused before being promoted into `state.streams`, so
+    # `release_stream/2` never runs to clear its stashed meta — drop it here.
+    state = drop_pending_meta(state, inbound_sid)
+
     # FR-012: record the refused exchange so operators see a row in the
     # monitor, not just `[:bridge, :refused]` telemetry. No upstream was
     # contacted; the inbound-visible response is synthesized.
@@ -2994,18 +3041,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # behind buffered bytes. Otherwise the END_STREAM frame would
     # fly past queued DATA and the peer would see a truncated
     # response.
-    case Map.get(state.pending_send, sid, []) do
-      [] ->
-        case try_send_data_chunks(state, sid, bytes, end_stream?) do
-          {:sent, state} ->
-            state
+    if pending_empty?(state, sid) do
+      case try_send_data_chunks(state, sid, bytes, end_stream?) do
+        {:sent, state} ->
+          state
 
-          {:partial, state, leftover, leftover_es?} ->
-            enqueue_pending(state, sid, leftover, leftover_es?)
-        end
+        {:partial, state, leftover, leftover_es?} ->
+          enqueue_pending(state, sid, leftover, leftover_es?)
+      end
+    else
+      enqueue_pending(state, sid, bytes, end_stream?)
+    end
+  end
 
-      _existing_queue ->
-        enqueue_pending(state, sid, bytes, end_stream?)
+  defp pending_empty?(state, sid) do
+    case Map.get(state.pending_send, sid) do
+      nil -> true
+      q -> :queue.is_empty(q)
     end
   end
 
@@ -3057,8 +3109,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp clamp_max_frame_size(_), do: @rfc_min_max_frame_size
 
   defp enqueue_pending(state, sid, bytes, end_stream?) do
-    pending = Map.get(state.pending_send, sid, [])
-    bytes_queued = pending_bytes(pending) + byte_size(bytes)
+    bytes_queued = Map.get(state.pending_send_bytes, sid, 0) + byte_size(bytes)
 
     if bytes_queued > @max_pending_send_per_stream do
       Logger.warning(
@@ -3074,13 +3125,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       state = send_inbound_rst(state, sid, h2_cancel())
       release_stream(state, sid)
     else
-      new_pending = pending ++ [{bytes, end_stream?}]
-      %{state | pending_send: Map.put(state.pending_send, sid, new_pending)}
-    end
-  end
+      queue = Map.get(state.pending_send, sid, :queue.new())
+      queue = :queue.in({bytes, end_stream?}, queue)
 
-  defp pending_bytes(pending) when is_list(pending) do
-    Enum.reduce(pending, 0, fn {b, _}, acc -> acc + byte_size(b) end)
+      %{
+        state
+        | pending_send: Map.put(state.pending_send, sid, queue),
+          pending_send_bytes: Map.put(state.pending_send_bytes, sid, bytes_queued)
+      }
+    end
   end
 
   defp drain_all_pending(state) do
@@ -3090,38 +3143,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp drain_pending_for_stream(state, sid) do
-    case Map.get(state.pending_send, sid, []) do
-      [] ->
+    queue = Map.get(state.pending_send, sid, :queue.new())
+
+    case :queue.out(queue) do
+      {:empty, _} ->
         state
 
-      [{bytes, es?} | rest] ->
-        # Pop the head, attempt to send. If it partially sends, the
-        # leftover gets re-prepended (not enqueued at the tail — order
-        # would otherwise be wrong).
-        state = %{state | pending_send: Map.put(state.pending_send, sid, rest)}
+      {{:value, {bytes, es?}}, rest} ->
+        # Pop the head, attempt to send. If it partially sends, the leftover
+        # gets re-queued at the FRONT (`:queue.in_r`) — tail-enqueue would
+        # reorder it behind later chunks and truncate the response.
+        state = put_pending_queue(state, sid, rest, -byte_size(bytes))
 
         case try_send_data_chunks(state, sid, bytes, es?) do
           {:sent, state} ->
-            # Made progress; keep draining. If this entry was the
-            # logical end-of-stream and the queue is now empty,
-            # also release the stream.
+            # Made progress; keep draining. If this entry was the logical
+            # end-of-stream and the queue is now empty, also release the stream.
             state =
-              if es? and Map.get(state.pending_send, sid, []) == [],
+              if es? and pending_empty?(state, sid),
                 do: release_stream(state, sid),
                 else: state
 
             drain_pending_for_stream(state, sid)
 
           {:partial, state, leftover, leftover_es?} ->
-            # Window exhausted mid-chunk; re-prepend the leftover.
-            new_pending = [{leftover, leftover_es?} | Map.get(state.pending_send, sid, [])]
-            %{state | pending_send: Map.put(state.pending_send, sid, new_pending)}
+            # Window exhausted mid-chunk; re-prepend the leftover (and restore
+            # its bytes to the running counter — we only sent `bytes - leftover`).
+            front = Map.get(state.pending_send, sid, :queue.new())
+            front = :queue.in_r({leftover, leftover_es?}, front)
+            put_pending_queue(state, sid, front, byte_size(leftover))
         end
     end
   end
 
-  defp stream_fully_drained?(state, sid),
-    do: Map.get(state.pending_send, sid, []) == []
+  # Store a stream's pending-send queue and adjust its running byte counter by
+  # `delta`. Keeps `pending_send` and `pending_send_bytes` in lockstep so the
+  # cap check stays O(1) and accurate.
+  defp put_pending_queue(state, sid, queue, delta) do
+    new_count = max(Map.get(state.pending_send_bytes, sid, 0) + delta, 0)
+
+    %{
+      state
+      | pending_send: Map.put(state.pending_send, sid, queue),
+        pending_send_bytes: Map.put(state.pending_send_bytes, sid, new_count)
+    }
+  end
+
+  defp stream_fully_drained?(state, sid), do: pending_empty?(state, sid)
 
   ## ── release ────────────────────────────────────────────────────────────
 
@@ -3144,6 +3212,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # never reached do_open_upstream_stream).
         emit_recording(state, sid, stream)
 
+        # Free the InspectionBuffer's decompressor (a zlib port resource) if
+        # this stream was still deferred — a completed buffer has already been
+        # released and its entry rebuilt without the buffer, so only the
+        # never-completed (RST/teardown mid-upload) case needs this.
+        release_inspection_buffer(stream)
+
         flow = %{
           state.flow
           | stream_send: Map.delete(state.flow.stream_send, sid),
@@ -3151,16 +3225,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             stream_drained: Map.delete(state.flow.stream_drained, sid)
         }
 
+        # Deferred / mock stream entries carry `ref: nil`; guard the
+        # `stream_by_ref` delete so a nil key can never collide with a real
+        # entry (defensive — nil is not inserted as a key today).
+        stream_by_ref =
+          if is_nil(stream.ref),
+            do: state.stream_by_ref,
+            else: Map.delete(state.stream_by_ref, stream.ref)
+
         %{
           state
           | streams: streams,
-            stream_by_ref: Map.delete(state.stream_by_ref, stream.ref),
+            stream_by_ref: stream_by_ref,
             flow: flow,
             pending_send: Map.delete(state.pending_send, sid),
+            pending_send_bytes: Map.delete(state.pending_send_bytes, sid),
             pending_rule_meta: Map.delete(state.pending_rule_meta, sid)
         }
     end
   end
+
+  # Release the decompressor backing a still-deferred stream's InspectionBuffer.
+  # Only deferred entries that never reached `InspectionBuffer.complete/1` hold
+  # a live decompressor here; everything else is a no-op.
+  defp release_inspection_buffer(%{deferred?: true, inspection_buffer: buf}) when not is_nil(buf) do
+    InspectionBuffer.release(buf)
+    :ok
+  end
+
+  defp release_inspection_buffer(_), do: :ok
 
   ## ── recording helpers ─────────────────────────────────────────────────
 

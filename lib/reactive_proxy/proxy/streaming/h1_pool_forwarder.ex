@@ -1194,11 +1194,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            if String.downcase(k) == "content-encoding", do: v
          end) do
       nil -> :identity
-      v -> v |> String.downcase() |> String.to_atom()
+      v -> encoding_atom(v)
     end
   end
 
   defp inspection_content_encoding(_parsed), do: :identity
+
+  # Map a Content-Encoding header value to a supported encoding atom.
+  # NEVER use String.to_atom/1 on a client-controlled header value — the
+  # atom table is global and uncollected, so cycling unique values would
+  # exhaust it (DoS). Unknown encodings fall back to :identity (the body
+  # is forwarded verbatim regardless; only inspection skips decompression).
+  defp encoding_atom(value) do
+    case String.downcase(value) do
+      "gzip" -> :gzip
+      "x-gzip" -> :gzip
+      "deflate" -> :deflate
+      "br" -> :br
+      "zstd" -> :zstd
+      _ -> :identity
+    end
+  end
 
   # T103: Inject spy result headers into a raw HTTP/1.1 response head
   # (status-line + headers block ending with `\r\n\r\n`). Mirrors
@@ -2175,6 +2191,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            request_body: <<>>,
            request_end_stream?: not has_body?,
            transport: state.inbound_transport,
+           # Tune the translator's per-event idle guard to the tenant's
+           # `read_timeout_ms` (was the translator's hardcoded 60s default) so
+           # slow-uplink tenants can raise it, and so the owner's completion
+           # backstop below can be derived from the same value.
+           recv_timeout_ms: state.read_timeout_ms,
            # T103 bridge spy parity. `parsed.spy_info` is populated by
            # `maybe_serve_url_header_mock/2` when a URL/header spy matched
            # but no mock fired; thread it (and the request seq) into the
@@ -2428,6 +2449,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.feed_body(handle, bytes, end_stream?)
   end
 
+  # Owner-side backstop for a bridge translator that never sends
+  # `:exchange_done`. The translator's own per-event idle guard
+  # (`recv_timeout_ms`, set to the tenant's `read_timeout_ms` above) is the
+  # normal completion signal; this only catches a translator that is alive but
+  # silently stuck. Derived from `read_timeout_ms` + slack so it always
+  # outlives the translator's idle guard and honours a tenant that raised its
+  # timeout (the old hardcoded 120s undercut tenants configured above ~60s).
+  defp bridge_completion_backstop_ms(state) do
+    state.read_timeout_ms + 60_000
+  end
+
   defp wait_for_bridge_completion(state, parsed, handle, rec_acc) do
     ref = handle.ref
 
@@ -2446,7 +2478,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:ok, :close, state}
         end
     after
-      120_000 ->
+      bridge_completion_backstop_ms(state) ->
         Logger.warning("[H1PoolForwarder] H1→H2 bridge translator timeout")
         # Abort the still-running translator so it finalizes and exits now,
         # which triggers the holder's caller-down monitor to release its H2

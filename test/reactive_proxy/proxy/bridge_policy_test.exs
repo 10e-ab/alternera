@@ -115,9 +115,13 @@ defmodule ReactiveProxy.Proxy.BridgePolicyTest do
       assert BridgePolicy.check_outbound_policy(:http1, restricted, @tenant_id) == :ok
     end
 
-    test "bypasses checks when allowed_outbound_protocols_set is nil (legacy bypass)" do
+    test "fails closed when allowed_outbound_protocols_set is nil" do
+      # A missing allow-set means a caller forgot to inject the tenant's
+      # restrictions; the security control denies rather than silently granting
+      # full protocol access (was a fail-open bypass before the 024 hardening).
       no_set = opts([]) |> Keyword.delete(:allowed_outbound_protocols_set)
-      assert BridgePolicy.check_outbound_policy(:h2, no_set, @tenant_id) == :ok
+      assert BridgePolicy.check_outbound_policy(:h2, no_set, @tenant_id) ==
+               {:error, :protocol_not_allowed}
     end
   end
 

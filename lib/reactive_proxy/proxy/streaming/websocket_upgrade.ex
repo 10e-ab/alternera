@@ -125,6 +125,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
             :ok
 
           {:error, reason} = err ->
+            # Relay setup failed before it armed/took ownership of the sockets
+            # (its docstring: errors return without launching sub-processes and
+            # without closing). The upstream socket is still ours — close it so
+            # the FD isn't leaked under rapid WS upgrade-then-fail bursts. The
+            # inbound socket is closed by the caller (H1PoolForwarder) on `err`.
+            close_upstream(upstream, transport)
+
             finalize_session_recording(
               Keyword.get(relay_opts, :session_id),
               %{bytes_client_to_upstream: 0, bytes_upstream_to_client: 0, close_reason: :error}

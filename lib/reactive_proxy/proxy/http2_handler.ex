@@ -133,7 +133,24 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         "(legacy parse-reserialize path retired, T074)"
     end)
 
-    case Keyword.get(opts, :socket_type, :gen_tcp) do
+    transport = Keyword.get(opts, :socket_type, :gen_tcp)
+
+    # RFC 7540 §6.8: send a GOAWAY before closing so the peer can tell a
+    # deliberate policy refusal from a bare TCP/TLS reset (which H2 clients
+    # treat as transient and retry indefinitely). The connection can't be
+    # served as streaming H2, so HTTP_1_1_REQUIRED (0x0D) signals "retry over
+    # HTTP/1.1" — matching `send_h2_goaway_close/1` and the holder codec's
+    # `@h2_http1_1_required`. A leading empty SETTINGS satisfies §3.5 frame
+    # ordering for the pre-handshake refusal paths.
+    settings_frame = <<0::24, 0x4::8, 0x0::8, 0::1, 0::31>>
+    goaway_payload = <<0::1, 0::31, 0x0D::32>>
+
+    goaway_frame =
+      <<byte_size(goaway_payload)::24, 0x7::8, 0::8, 0::1, 0::31, goaway_payload::binary>>
+
+    _ = do_send(socket, transport, settings_frame <> goaway_frame)
+
+    case transport do
       :ssl -> :ssl.close(socket)
       :gen_tcp -> :gen_tcp.close(socket)
     end

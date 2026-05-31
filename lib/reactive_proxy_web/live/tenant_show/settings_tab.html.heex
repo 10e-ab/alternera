@@ -995,6 +995,7 @@
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                 Controls the streaming bridge for HTTP/1.1 inbound → HTTP/2 outbound connections.
                 "Auto" preserves the current automatic behaviour. "Disabled" returns 403 and closes the connection.
+                Note: the Bridge Refusal Action setting below does not apply to H1 inbound — H1 always returns 403 on refusal.
               </p>
             </div>
 

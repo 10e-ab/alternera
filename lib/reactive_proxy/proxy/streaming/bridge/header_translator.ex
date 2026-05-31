@@ -157,9 +157,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   @spec response_h2_to_h1([h2_header_pair()]) ::
           {non_neg_integer(), [h1_header_pair()]}
   def response_h2_to_h1(decoded) do
+    # A well-formed H2 response MUST carry `:status` (RFC 7540 §8.1.2.4); a
+    # missing one is a malformed upstream response. Default to `nil` (not
+    # `"200"`) so it flows to `parse_status/1`'s 502 fallback rather than being
+    # silently forwarded to the client as `HTTP/1.1 200 OK`.
     status =
       decoded
-      |> Enum.find_value("200", fn
+      |> Enum.find_value(nil, fn
         {":status", v} -> v
         _ -> nil
       end)
@@ -206,6 +210,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   list plus any header named in the inbound `Connection` value list
   (RFC 7230 §6.1). Public because `Bridge.TrailerTranslator` calls it.
   """
+  @spec compute_hop_set([h1_header_pair() | h2_header_pair()]) :: MapSet.t(String.t())
   def compute_hop_set(headers) do
     connection_values =
       headers

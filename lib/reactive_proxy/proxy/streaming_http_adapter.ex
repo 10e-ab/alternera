@@ -389,6 +389,25 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
           trailers,
           deadline
         )
+
+      other ->
+        # Drain any unmatched message (a stale `{:h2_stream, _}` for a different
+        # ref, a late monitor `:DOWN`, a racing broadcast) so it can't pile up
+        # in the mailbox. The `deadline` is absolute and `remaining` is
+        # recomputed from it on re-entry, so this can't extend the timeout.
+        Logger.debug("[drain_h2_async_loop] discarding unexpected message: #{inspect(other)}")
+
+        drain_h2_async_loop(
+          ref,
+          handle,
+          callback,
+          phase,
+          status,
+          hdrs,
+          body_acc,
+          trailers,
+          deadline
+        )
     after
       remaining ->
         H2ConnectionHolder.reset_stream(handle, 0x8)
@@ -948,6 +967,13 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         {:error, {:upstream_goaway, code}}
 
       {:h2_holder, _pid, {:settings_changed, _}} ->
+        drain_h2_loop(ref, handle, callback, phase, status, hdrs, body_acc, trailers, deadline)
+
+      other ->
+        # Drain unmatched messages so they can't accumulate in the mailbox.
+        # `deadline` is absolute (remaining is recomputed on re-entry), so this
+        # cannot extend the timeout.
+        Logger.debug("[drain_h2_loop] discarding unexpected message: #{inspect(other)}")
         drain_h2_loop(ref, handle, callback, phase, status, hdrs, body_acc, trailers, deadline)
     after
       remaining ->
