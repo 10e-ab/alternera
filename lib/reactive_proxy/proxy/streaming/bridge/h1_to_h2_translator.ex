@@ -341,12 +341,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         %{state | request_done?: true}
 
       {:error, reason} ->
-        # Leave request_done? false: the upstream never saw END_STREAM, so the
-        # request did NOT complete cleanly. Let the loop guard / idle-timeout
-        # (or an upstream RST) drive finalization rather than silently burying
-        # the half-open request.
         Logger.warning("[H1ToH2Translator] outbound send_trailers failed: #{inspect(reason)}")
-        state
+
+        # Symmetric with the send_data failure path: the upstream stream is
+        # half-open (it never saw END_STREAM), so RST it and finalize now
+        # instead of holding the holder slot + inbound socket until the idle
+        # timeout fires.
+        _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+
+        %{
+          state
+          | request_done?: true,
+            response_done?: true,
+            finalize_reason: {:send_error, reason}
+        }
     end
   end
 
@@ -423,8 +431,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
 
         if end_stream? do
-          maybe_send_chunked_terminator(state, nil)
-          %{state | response_done?: true}
+          finalize_after_terminator(state, maybe_send_chunked_terminator(state, nil))
         else
           state
         end
@@ -531,8 +538,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         state = %{state | response_framing: framing, response_status: status}
 
         if end_stream? do
-          maybe_send_chunked_terminator(state, nil)
-          %{state | response_done?: true}
+          finalize_after_terminator(state, maybe_send_chunked_terminator(state, nil))
         else
           state
         end
@@ -559,19 +565,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     }
   end
 
+  # Returns `:ok` or `{:error, reason}` so the caller can mark the exchange as
+  # inbound-closed rather than recording a clean `:complete` when the final
+  # terminator write fails (client closed after the body but before the 0-chunk).
   defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, nil) do
     log_inbound_send(state, "0\r\n\r\n", "chunked terminator")
-    :ok
   end
 
   defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, h1_trailers)
        when is_list(h1_trailers) do
     iodata = ["0\r\n", serialize_h1_headers(h1_trailers), "\r\n"]
     log_inbound_send(state, IO.iodata_to_binary(iodata), "chunked trailers terminator")
-    :ok
   end
 
   defp maybe_send_chunked_terminator(_state, _), do: :ok
+
+  # Finalize after a terminator send: if the write failed the client closed, so
+  # record the exchange as inbound-closed instead of a clean completion.
+  defp finalize_after_terminator(state, :ok), do: %{state | response_done?: true}
+
+  defp finalize_after_terminator(state, {:error, reason}) do
+    %{
+      state
+      | response_done?: true,
+        request_done?: true,
+        inbound_closed?: true,
+        finalize_reason: {:inbound_closed, reason}
+    }
+  end
 
   ## ── response-header rule transformations (FR-020 bridge parity) ───────
 
@@ -737,6 +758,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
+  # Send the final chunked terminator; on a write failure the client closed
+  # mid-response, so `throw` to the `handle_spy_buffer_data` catch which routes
+  # to `abort_inbound_closed/2` (matches the head-send failure handling).
+  defp send_terminator_or_abort(state) do
+    case inbound_send(state, "0\r\n\r\n") do
+      {:error, reason} -> throw({:inbound_closed, reason})
+      _ok -> :ok
+    end
+  end
+
   defp do_handle_spy_buffer_data(state, bytes, end_stream?) do
     sb = state.spy_buffer
     new_size = sb.size + byte_size(bytes)
@@ -751,7 +782,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
 
         if end_stream? do
-          _ = inbound_send(state, "0\r\n\r\n")
+          send_terminator_or_abort(state)
           %{state | response_done?: true, spy_buffer: nil}
         else
           %{state | spy_buffer: %{sb | size: new_size}}
@@ -804,7 +835,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         sb = %{sb | size: new_size, head_sent?: true, buf: []}
 
         if end_stream? do
-          _ = inbound_send(state, "0\r\n\r\n")
+          send_terminator_or_abort(state)
           %{state | response_done?: true, spy_buffer: nil}
         else
           %{state | spy_buffer: sb}

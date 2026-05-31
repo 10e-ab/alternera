@@ -53,6 +53,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @rfc_default_window 65_535
   @h2_protocol_error 0x1
   @h2_internal_error 0x2
+  @h2_flow_control_error 0x3
   @idle_timeout_ms 30_000
   # RFC 7540 §7 / §11.4 registry: HTTP_1_1_REQUIRED = 0xD (13 decimal).
   # RST_STREAM with this code signals the client to retry on HTTP/1.1.
@@ -1759,15 +1760,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp handle_inbound_frame({:window_update, 0, increment}, state) do
     case H2FlowControl.apply_window_update(state.flow, 0, increment) do
-      {:ok, new_flow} -> drain_all_pending(%{state | flow: new_flow})
-      {:error, _} -> state
+      {:ok, new_flow} ->
+        drain_all_pending(%{state | flow: new_flow})
+
+      {:error, reason} ->
+        # RFC 7540 §6.9.1: a bad connection-level WINDOW_UPDATE (zero-increment
+        # or window overflow) is a CONNECTION error — GOAWAY + close rather than
+        # silently continuing with corrupted flow-control accounting.
+        Logger.warning(
+          "[H2HolderCodec] connection WINDOW_UPDATE error: #{inspect(reason)}; GOAWAY(FLOW_CONTROL_ERROR)"
+        )
+
+        state = send_inbound_goaway(state, @h2_flow_control_error)
+        close(state, {:flow_control_error, reason})
     end
   end
 
   defp handle_inbound_frame({:window_update, sid, increment}, state) do
     case H2FlowControl.apply_window_update(state.flow, sid, increment) do
-      {:ok, new_flow} -> drain_pending_for_stream(%{state | flow: new_flow}, sid)
-      {:error, _} -> state
+      {:ok, new_flow} ->
+        drain_pending_for_stream(%{state | flow: new_flow}, sid)
+
+      {:error, reason} ->
+        # RFC 7540 §6.9.1: a bad stream-level WINDOW_UPDATE is a STREAM error —
+        # RST_STREAM(FLOW_CONTROL_ERROR) + release rather than swallowing it.
+        Logger.warning(
+          "[H2HolderCodec] stream #{sid} WINDOW_UPDATE error: #{inspect(reason)}; RST_STREAM(FLOW_CONTROL_ERROR)"
+        )
+
+        state = send_inbound_rst(state, sid, @h2_flow_control_error)
+        release_stream(state, sid)
     end
   end
 
@@ -2543,7 +2565,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
              ReactiveProxy.Settings.get_pool_setting(
                state.tenant_id,
                :upstream_connect_timeout_ms
-             )
+             ),
+           # Honour the tenant's read timeout for the translator's per-event idle
+           # guard (was silently using the translator's 30s default).
+           recv_timeout_ms:
+             ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms)
          ) do
       {:ok, translator_handle} ->
         %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
