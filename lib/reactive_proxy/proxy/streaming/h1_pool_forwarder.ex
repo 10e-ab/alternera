@@ -2241,7 +2241,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         _ = bp
         {:done_early, state, rec_acc, summary}
 
-      {:cont, %{paused?: true} = bp} ->
+      {:cont, %{paused?: true} = _bp} ->
         case wait_for_resume_or_done(handle) do
           {:resumed, bp} ->
             drain_inbound_body_to_translator(state, handle, rec_acc, feed_state, bp)
@@ -3506,7 +3506,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # If de-chunking errors out for any reason we fall back to the raw bytes
   # so the recording still lands; the recorder will store the wire form
   # exactly as before this fix.
-  defp drain_captured_body(acc, resp_headers \\ []) do
+  defp drain_captured_body(acc, resp_headers) do
     case Process.get(@rec_chunks_key, []) do
       [] ->
         acc

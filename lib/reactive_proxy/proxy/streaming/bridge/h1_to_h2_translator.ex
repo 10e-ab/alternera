@@ -601,9 +601,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # Mirrors `H1PoolForwarder.spy_needs_response_body?/4`.
   defp spy_needs_body_buffering?(%{spy_info: nil}, _status, _end?), do: false
 
-  defp spy_needs_body_buffering?(state, _status, true), do: false
+  defp spy_needs_body_buffering?(_state, _status, true), do: false
 
-  defp spy_needs_body_buffering?(state, status, _end?) when status in [204, 304], do: false
+  defp spy_needs_body_buffering?(_state, status, _end?) when status in [204, 304], do: false
 
   defp spy_needs_body_buffering?(state, _status, _end?) do
     {method, _target, _version} = state.request_line

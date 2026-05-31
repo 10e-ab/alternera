@@ -52,7 +52,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   @rfc_default_window 65_535
   @h2_protocol_error 0x1
-  @h2_no_error 0x0
   @h2_internal_error 0x2
   @idle_timeout_ms 30_000
   # RFC 7540 §7 / §11.4 registry: HTTP_1_1_REQUIRED = 0xD (13 decimal).
@@ -829,7 +828,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   #
   # The two-tuple return is so callers update both `state` (with the
   # stashed spy result) and `decoded` (with the headers) atomically.
-  defp maybe_apply_spy_headers(state, sid, decoded, body_bin \\ <<>>) do
+  defp maybe_apply_spy_headers(state, sid, decoded, body_bin) do
     case Map.get(state.streams, sid) do
       %{spy_info: %{} = spy_info} = entry when map_size(spy_info) > 0 ->
         response_time_us = elapsed_us(entry)
@@ -955,11 +954,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = send_inbound(state, frame)
         state = capture_response_headers_in_rec(state, sid, decoded)
         if end_stream?, do: release_stream(state, sid), else: state
-
-      {:error, reason} ->
-        Logger.warning("[H2HolderCodec] inbound HPACK encode failed: #{inspect(reason)}")
-        state = send_inbound_rst(state, sid, @h2_internal_error)
-        release_stream(state, sid)
     end
   end
 
@@ -1084,14 +1078,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         if end_stream? and stream_fully_drained?(state, sid),
           do: release_stream(state, sid),
           else: state
-
-      {:error, reason} ->
-        Logger.warning(
-          "[H2HolderCodec] inbound HPACK encode failed during spy flush: #{inspect(reason)}"
-        )
-
-        state = send_inbound_rst(state, sid, @h2_internal_error)
-        release_stream(state, sid)
     end
   end
 
@@ -1517,10 +1503,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # complete; release now. Otherwise wait for inbound end_stream
         # (handled in the DATA clause) to discard the request body cleanly.
         if inbound_end_stream?, do: release_stream(state, sid), else: state
-
-      {:error, reason} ->
-        Logger.warning("[H2HolderCodec] mock HPACK encode failed: #{inspect(reason)}")
-        send_inbound_rst(state, sid, @h2_internal_error)
     end
   end
 
@@ -1639,7 +1621,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # is only reachable when no header/URL-only mock matched. Re-running
   # `run_test_executor` with empty body at over_cap would produce the
   # same decision and is therefore omitted.
-  defp flush_deferred_overcap(state, sid, end_stream? \\ false) do
+  defp flush_deferred_overcap(state, sid, end_stream?) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
         headers = entry.deferred_headers
@@ -2646,9 +2628,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           send_inbound(state, encode_frame(0x1, end_headers_flag(), inbound_sid, header_block))
 
         send_inbound(state, encode_frame(0x0, end_stream_flag(), inbound_sid, body))
-
-      {:error, _} ->
-        send_inbound_rst(state, inbound_sid, @h2_refused_stream)
     end
   end
 
@@ -2813,11 +2792,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = %{state | hpack: hpack}
         state = send_inbound(state, frame)
         release_stream(state, sid)
-
-      {:error, reason} ->
-        Logger.warning("[H2HolderCodec] trailer encode failed: #{inspect(reason)}")
-        state = send_inbound_rst(state, sid, @h2_internal_error)
-        release_stream(state, sid)
     end
   end
 
@@ -2896,10 +2870,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         frame = encode_frame(0x1, flags, sid, header_block)
         state = %{state | hpack: hpack}
         state = send_inbound(state, frame)
-        release_stream(state, sid)
-
-      {:error, _reason} ->
-        state = send_inbound_rst(state, sid, @h2_internal_error)
         release_stream(state, sid)
     end
   end

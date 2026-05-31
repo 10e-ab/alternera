@@ -625,7 +625,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── chunked recv loop ────────────────────────────────────────────────
 
-  defp do_recv_chunked(conn, inbound, tee, timeout, unwrap? \\ false) do
+  defp do_recv_chunked(conn, inbound, tee, timeout, unwrap?) do
     decoder = H1ChunkedDecoder.new(unwrap: unwrap?)
     initial = conn.recv_buffer
     conn = %{conn | recv_buffer: <<>>, response_trailers: []}

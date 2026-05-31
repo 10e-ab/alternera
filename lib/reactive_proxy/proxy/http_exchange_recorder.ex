@@ -364,7 +364,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp thin_body(body) when is_binary(body), do: body
   defp thin_body(_), do: nil
 
-  defp thin_body_size(body, original_size)
+  defp thin_body_size(_body, original_size)
        when is_integer(original_size) and original_size > 0,
        do: original_size
 

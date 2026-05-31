@@ -228,9 +228,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
           end
 
         {:ok, bytes}
-
-      {:error, _} = err ->
-        err
     end
   end
 

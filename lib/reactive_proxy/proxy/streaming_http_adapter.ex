@@ -470,7 +470,6 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
               case H1Connection.confirm_drain(conn) do
                 :ok -> {:ok, response, conn}
                 :discard -> {:close, response}
-                {:error, _} -> {:close, response}
               end
 
             {:error, reason, _conn} ->

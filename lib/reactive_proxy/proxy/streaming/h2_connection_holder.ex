@@ -231,10 +231,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     :exit, _ -> :spawn_new
   end
 
-  defp choose_best(nil, pid, open, :infinity), do: {pid, 0.0}
+  defp choose_best(nil, pid, _open, :infinity), do: {pid, 0.0}
   defp choose_best(nil, pid, open, max), do: {pid, open / max}
 
-  defp choose_best({_, current_ratio} = current, pid, open, :infinity) do
+  defp choose_best({_, current_ratio} = current, pid, _open, :infinity) do
     if 0.0 < current_ratio, do: {pid, 0.0}, else: current
   end
 
@@ -586,7 +586,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:ok, _stream} ->
         case do_send_data(state, sid, bytes, end_stream?) do
           {:ok, new_state} -> {:reply, :ok, new_state}
-          {:error, reason, new_state} -> {:reply, {:error, reason}, new_state}
         end
 
       :error ->
@@ -1021,9 +1020,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
           {:ok, handle, new_state}
         end
-
-      {:error, reason} ->
-        {:error, {:hpack_encode_failed, reason}, state}
     end
   end
 
@@ -1259,9 +1255,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           send_frame(%{state | codec: new_codec}, frame)
           {:ok, %{state | codec: new_codec}}
         end
-
-      {:error, reason} ->
-        {:error, {:hpack_encode_failed, reason}, state}
     end
   end
 

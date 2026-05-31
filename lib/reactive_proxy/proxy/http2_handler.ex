@@ -366,7 +366,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          prefix_bytes,
          client_ip,
          inbound_connection_id,
-         upstream_authority_override \\ nil
+         upstream_authority_override
        ) do
     # T011: thread the PathSelector streaming decision so H2HolderCodec can
     # allocate per-stream InspectionBuffers for tenants with body-matcher

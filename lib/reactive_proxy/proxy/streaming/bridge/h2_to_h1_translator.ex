@@ -168,7 +168,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   #   {:close, summary}            → worker dropped from pool (drain failed
   #                                   or close-delimited response)
   #   {:error, reason}             → worker dropped, error surfaced
-  defp exchange(owner_pid, ref, conn, decoded_request_headers, scheme, end_stream?, recv_timeout) do
+  defp exchange(owner_pid, ref, conn, decoded_request_headers, _scheme, end_stream?, recv_timeout) do
     {{method, path, _ver}, h1_headers} = HeaderTranslator.h2_to_h1(decoded_request_headers)
     {framing, h1_headers} = decide_request_framing(h1_headers, end_stream?)
     request_line = "#{method} #{path} HTTP/1.1\r\n"
