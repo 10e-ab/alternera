@@ -7669,8 +7669,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       collector: collector,
       result_pid: result_pid,
       streaming_request_id: streaming_request_id,
-      streaming_atomics: streaming_atomics,
-      pool_info: nil
+      streaming_atomics: streaming_atomics
     }
 
     {Keyword.put(opts, :response_callback, callback), streaming_state}
@@ -7712,20 +7711,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       inline_mode = self() == target_pid
 
       case message do
-        # Pool info is sent by HTTP/2 pool for backpressure signaling.
-        # Forward to the streaming loop so it can send :data_sent confirmations
-        # back to the pool, allowing connection_buffer_size to drain and the
-        # buffer alarm to clear. Without this, the alarm fires at 16MB and
-        # never clears, stalling all HTTP/2 streams on the connection.
-        {:pool_info, pool_pid, ref} ->
-          if inline_mode do
-            Process.put({:inline_pool_info, streaming_request_id}, {pool_pid, ref})
-          else
-            send(target_pid, {:streaming_pool_info, streaming_request_id, pool_pid, ref})
-          end
-
-          :ok
-
         {:status, status} ->
           if inline_mode do
             # Store status in process dictionary for inline mode
@@ -7875,14 +7860,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         case send_chunked_data_inline(socket, socket_type, chunk) do
           :ok ->
             chunk_size = byte_size(chunk)
-
-            # Notify H2 pool that data was delivered so it can decrement
-            # connection_buffer_size and clear the buffer alarm if needed.
-            # nil connection_id: inline paths have no H2StreamWriter connection_id.
-            case Process.get({:inline_pool_info, streaming_request_id}) do
-              {pool_pid, ref} -> send(pool_pid, {:data_sent, nil, ref, chunk_size})
-              nil -> :ok
-            end
 
             # Update collector for recording
             {updated_collector, _stopped} = update_inline_collector(state.collector, chunk)
@@ -8045,7 +8022,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       bytes_received: 0,
       chunks_count: 0,
       error: nil,
-      pool_info: nil,
       pool_pid: pool_pid,
       trailers: []
     }
@@ -8123,13 +8099,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         new_loop_state = %{loop_state | trailers: loop_state.trailers ++ trailers}
         do_realtime_streaming_loop(new_loop_state, timeout)
 
-      {:streaming_pool_info, ^current_request_id, pool_pid, ref} ->
-        # Store pool info so handle_forwarded_chunk can send :data_sent confirmations,
-        # keeping the H2 pool's connection_buffer_size from accumulating and triggering
-        # the buffer alarm that stalls all streams on the connection.
-        new_loop_state = %{loop_state | pool_info: {pool_pid, ref}}
-        do_realtime_streaming_loop(new_loop_state, timeout)
-
       {:http2_completion, ^caller_ref, {:ok, response}} ->
         # Request complete - finalize
         finalize_realtime_streaming(loop_state, {:ok, response})
@@ -8169,15 +8138,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     case send_chunked_data_safe(socket, chunk) do
       :ok ->
         updated_collector = add_chunk_to_collector(loop_state.collector, chunk)
-
-        # Notify the H2 pool that data was delivered to the downstream client so it can
-        # decrement connection_buffer_size and clear the buffer alarm if needed.
-        # Without this, the alarm fires at 16MB and never clears, stalling all streams.
-        # nil connection_id: realtime streaming paths have no H2StreamWriter connection_id.
-        case loop_state.pool_info do
-          {pool_pid, ref} -> send(pool_pid, {:data_sent, nil, ref, byte_size(chunk)})
-          nil -> :ok
-        end
 
         %{
           loop_state
@@ -8557,7 +8517,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Process.delete({:inline_status, streaming_request_id})
     Process.delete({:inline_collector, streaming_request_id})
     Process.delete({:inline_buffer, streaming_request_id})
-    Process.delete({:inline_pool_info, streaming_request_id})
     Process.delete({:inline_trailers, streaming_request_id})
   end
 
@@ -8645,13 +8604,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           if state.headers_sent do
             send_chunked_data(state.socket, chunk)
 
-            # Notify H2 pool that data was delivered so connection_buffer_size can drain.
-            # nil connection_id: sync streaming paths have no H2StreamWriter connection_id.
-            case state.pool_info do
-              {pool_pid, ref} -> send(pool_pid, {:data_sent, nil, ref, byte_size(chunk)})
-              nil -> :ok
-            end
-
             %{
               state
               | bytes_received: state.bytes_received + byte_size(chunk),
@@ -8670,11 +8622,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       {:streaming_response, ^current_request_id, {:trailers, trailers}} ->
         new_state = %{state | trailers: state.trailers ++ trailers}
-        process_streaming_loop(new_state, response, chunks_count)
-
-      {:streaming_pool_info, ^current_request_id, pool_pid, ref} ->
-        # Store pool info so we can send :data_sent confirmations after writing each chunk
-        new_state = %{state | pool_info: {pool_pid, ref}}
         process_streaming_loop(new_state, response, chunks_count)
 
       {:streaming_response, _stale_request_id, _message} ->
