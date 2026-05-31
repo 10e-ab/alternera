@@ -448,16 +448,25 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   # Type-aware: a mock existing won't block spy creation and vice versa.
   # Caches are invalidated once in create_test before this is called.
   defp test_of_type_already_exists?(request_data, tenant_id, test_type) do
-    # First try direct DB lookup by test_id header (reliable, bypasses compiled module cache)
     test_id = get_test_id_from_request(request_data)
 
     if test_id do
-      case find_test_by_test_id_and_type(test_id, tenant_id, test_type) do
-        nil -> false
-        _test -> true
-      end
+      # A single test_id can group MANY tests of the same type — e.g. one mock
+      # per upstream endpoint in a call flow (a primary request plus the
+      # downstream sub-calls it triggers, all tagged with the same
+      # REACTIVE-PROXY-TEST-ID). A duplicate therefore exists only when an
+      # existing test of this id+type actually MATCHES this request's
+      # URL/method/body — NOT merely when ANY test with this id exists.
+      # (Keying on id alone made only the first sub-call create a mock and
+      # skipped all the rest.) Loading by id straight from the DB avoids the
+      # compiled-matcher cache being stale for tests created earlier in the
+      # same flow.
+      test_id
+      |> find_all_tests_by_test_id(tenant_id)
+      |> Enum.filter(&(&1.type == test_type))
+      |> Enum.any?(&TestMatcher.matches?(&1, request_data))
     else
-      # Fall back to full matching if no test_id header
+      # No test_id header — fall back to full pattern matching.
       case TestMatcher.find_matching_test(request_data, tenant_id) do
         {:ok, test, _match_info} -> test.type == test_type
         _ -> false
@@ -498,34 +507,6 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         )
 
         []
-    end
-  end
-
-  defp find_test_by_test_id_and_type(test_id, tenant_id, test_type) do
-    actor = SystemActor.new()
-
-    query =
-      Test
-      |> Ash.Query.select([:id, :type, :conditions, :assertions, :labels, :tenant_id])
-      |> Ash.Query.filter(
-        fragment(
-          "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",
-          conditions,
-          ^test_id
-        )
-      )
-      |> Ash.Query.filter(type == ^test_type)
-
-    case Ash.read_one(query, actor: actor, tenant: tenant_id) do
-      {:ok, test} ->
-        test
-
-      {:error, error} ->
-        Logger.error(
-          "[AutoMockCreator] Failed to read test for test_id=#{test_id}, type=#{test_type}: #{inspect(error)}"
-        )
-
-        nil
     end
   end
 
