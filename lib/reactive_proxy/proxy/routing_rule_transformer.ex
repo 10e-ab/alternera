@@ -225,9 +225,20 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     Map.put(updated_request, :url, new_url)
   end
 
+  # Decide the upstream scheme after a host rewrite.
+  #
+  # An unambiguous TLS port (443 or an `x443` port like 8443) always implies
+  # HTTPS. Otherwise PRESERVE the inbound scheme rather than guessing. The
+  # previous behaviour forced internal hosts on non-443 ports to plaintext
+  # `http`, which silently downgraded an inbound-HTTPS request and broke TLS
+  # listeners on ports like 8112 (e.g. a local Mule HTTPS listener) — the
+  # connection would succeed at TCP level then be closed when the proxy spoke
+  # plaintext to a TLS port. Preserving the scheme keeps `https` for
+  # `localhost:8112` while a genuinely plaintext local server still works: an
+  # inbound `http` request keeps `http`. External hosts are unchanged.
   defp determine_scheme_for_host(hostname, port, current_scheme) do
     if internal_host?(hostname) do
-      if https_port?(port), do: "https", else: "http"
+      if https_port?(port), do: "https", else: current_scheme
     else
       current_scheme
     end
