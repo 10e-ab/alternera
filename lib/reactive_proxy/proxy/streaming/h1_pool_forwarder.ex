@@ -732,6 +732,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # The recorded request headers, with the Host header restored to the value
+  # the client sent (pre-rewrite). The rewritten Host goes to the upstream;
+  # the recording should reflect the original request. No-op when nothing was
+  # stashed or the request had no Host header.
+  defp recorded_request_headers(parsed) do
+    case Map.get(parsed, :original_host_header) do
+      nil ->
+        parsed.headers
+
+      original ->
+        Enum.map(parsed.headers, fn
+          {k, _v} = pair -> if String.downcase(k) == "host", do: {k, original}, else: pair
+        end)
+    end
+  end
+
   defp start_mock_recording(state, parsed) do
     path =
       case parsed.target do
@@ -740,18 +756,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         other -> other
       end
 
+    # Record the ORIGINAL client-facing identity (pre-rewrite), not the
+    # rewritten upstream target. Falls back to live values when no original
+    # was stashed (e.g. callers that didn't go through parse_request_head).
+    rec_scheme = Map.get(parsed, :original_scheme) || to_string(state.upstream_scheme)
+    rec_host = Map.get(parsed, :original_host) || parsed.host
+    rec_port = Map.get(parsed, :original_port) || parsed.port
+    rec_authority = "#{rec_host}:#{rec_port}"
+
     pseudo = [
       {":method", parsed.method},
-      {":scheme", to_string(state.upstream_scheme)},
-      {":authority", "#{parsed.host}:#{parsed.port}"},
+      {":scheme", rec_scheme},
+      {":authority", rec_authority},
       {":path", path}
     ]
 
-    url = "#{state.upstream_scheme}://#{parsed.host}:#{parsed.port}#{path}"
+    url = "#{rec_scheme}://#{rec_authority}#{path}"
     request_content_type = header_value(parsed.headers, "content-type")
 
     Recording.start_stream(
-      request_headers: pseudo ++ parsed.headers,
+      request_headers: pseudo ++ recorded_request_headers(parsed),
       record_id: Uniq.UUID.uuid7(),
       url: url,
       on_overflow: overflow_strategy_for(state.tenant_id, url),
@@ -1617,7 +1641,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             body_mode: body_mode,
             content_length: content_length,
             keep_alive?: keep_alive?,
-            ws_upgrade?: ws_upgrade?
+            ws_upgrade?: ws_upgrade?,
+            # Original client-facing identity, captured BEFORE any
+            # rewrite_host/rewrite_url rule mutates host/port/scheme/headers.
+            # Recording and auto-mock use these so the exchange and the
+            # generated mock reflect what the CLIENT requested
+            # (https://mule.local:443/…), not the rewritten upstream target
+            # (localhost:8110) the proxy actually dials.
+            original_host: host,
+            original_port: port,
+            original_scheme: if(inbound_transport == :tls, do: "https", else: "http"),
+            original_host_header: extracted.host
           }
 
           {:ok, parsed}
@@ -3421,18 +3455,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         other -> other
       end
 
+    # Record the ORIGINAL client-facing identity (pre-rewrite), not the
+    # rewritten upstream target. Falls back to live values when no original
+    # was stashed (e.g. callers that didn't go through parse_request_head).
+    rec_scheme = Map.get(parsed, :original_scheme) || to_string(state.upstream_scheme)
+    rec_host = Map.get(parsed, :original_host) || parsed.host
+    rec_port = Map.get(parsed, :original_port) || parsed.port
+    rec_authority = "#{rec_host}:#{rec_port}"
+
     pseudo = [
       {":method", parsed.method},
-      {":scheme", to_string(state.upstream_scheme)},
-      {":authority", "#{parsed.host}:#{parsed.port}"},
+      {":scheme", rec_scheme},
+      {":authority", rec_authority},
       {":path", path}
     ]
 
-    url = "#{state.upstream_scheme}://#{parsed.host}:#{parsed.port}#{path}"
+    url = "#{rec_scheme}://#{rec_authority}#{path}"
     request_content_type = header_value(parsed.headers, "content-type")
 
     Recording.start_stream(
-      request_headers: pseudo ++ parsed.headers,
+      request_headers: pseudo ++ recorded_request_headers(parsed),
       record_id: Uniq.UUID.uuid7(),
       url: url,
       on_overflow: overflow_strategy_for(state.tenant_id, url),
@@ -3764,7 +3806,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # when `:request_data` is nil. `build_rule_request/2` is the same
     # method/url/headers/query shape `TestMatcher.find_matching_test/2`
     # consumes.
-    request_data = build_rule_request(state, parsed)
+    # Key the generated mock + dedup on the ORIGINAL client request (the same
+    # identity the recording captured), not the rewritten upstream target —
+    # otherwise the mock's conditions (built from the recorded exchange URL)
+    # and the dedup request_data would disagree and every replay would
+    # re-create duplicates.
+    request_data = with_original_identity(build_rule_request(state, parsed), parsed)
 
     ReactiveProxy.Testing.AutoMockDispatch.dispatch(
       exchange_view,
@@ -3775,6 +3822,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp dispatch_auto_mock(_other, _state, _parsed), do: :ok
+
+  # Override a rule_request's identity (scheme/host/port/url + Host header)
+  # with the original client-facing target captured at parse time. No-op when
+  # nothing was stashed.
+  defp with_original_identity(request_data, parsed) do
+    case Map.get(parsed, :original_host) do
+      nil ->
+        request_data
+
+      orig_host ->
+        orig_port = Map.get(parsed, :original_port) || request_data.port
+        orig_scheme = Map.get(parsed, :original_scheme) || request_data.scheme
+
+        path_q =
+          case request_data.query_string do
+            q when is_binary(q) and q != "" -> "#{request_data.path}?#{q}"
+            _ -> request_data.path
+          end
+
+        %{
+          request_data
+          | scheme: orig_scheme,
+            host: orig_host,
+            port: orig_port,
+            url: "#{orig_scheme}://#{orig_host}:#{orig_port}#{path_q}",
+            headers: headers_list_to_map(recorded_request_headers(parsed))
+        }
+    end
+  end
 
   defp response_keep_alive?(headers) do
     case Enum.find_value(headers, fn {k, v} -> if k == "connection", do: String.downcase(v) end) do
