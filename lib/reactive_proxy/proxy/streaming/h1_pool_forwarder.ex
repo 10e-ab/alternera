@@ -338,21 +338,58 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           body_inspection_eligible?(state, parsed) ->
         inspect_body_then_forward(state, parsed)
 
+      body_inspection_required?(state) and parsed.body_mode != :none ->
+        # Body present but too large to inspect (declared Content-Length over
+        # the cap). Skip inspection (emit telemetry — body matchers couldn't
+        # see past the cap anyway) and dispatch the URL/header mock + forward.
+        emit_body_inspection_skipped(state, parsed, declared_body_size(parsed), :over_cap)
+        dispatch_url_header_mock(state, parsed)
+
       true ->
-        case maybe_serve_url_header_mock(state, parsed) do
-          {:served, decision, state} ->
-            incr_pool_stat(:h1_pool_request_count, 1)
-            if decision == :keep_alive, do: loop(state), else: :ok
-
-          {:spy, spy_info} ->
-            # `parsed` has no `:spy_info` key from `parse_request_head/1`,
-            # so map-update syntax would raise KeyError — use Map.put.
-            forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
-
-          :no_mock ->
-            forward_after_mock_check(state, parsed)
-        end
+        dispatch_url_header_mock(state, parsed)
     end
+  end
+
+  # URL/header-only mock dispatch (TestExecutor against an empty body) + the
+  # no-mock forward tail. Shared by the no-inspection path and the over-cap
+  # fallbacks (where body matchers can't run).
+  defp dispatch_url_header_mock(state, parsed) do
+    case maybe_serve_url_header_mock(state, parsed) do
+      {:served, decision, state} ->
+        incr_pool_stat(:h1_pool_request_count, 1)
+        if decision == :keep_alive, do: loop(state), else: :ok
+
+      {:spy, spy_info} ->
+        # `parsed` has no `:spy_info` key from `parse_request_head/1`,
+        # so map-update syntax would raise KeyError — use Map.put.
+        forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
+
+      :no_mock ->
+        forward_after_mock_check(state, parsed)
+    end
+  end
+
+  # Declared request-body size for telemetry: Content-Length when known,
+  # else 0 (chunked has no declared length).
+  defp declared_body_size(%{body_mode: :content_length, content_length: n}) when is_integer(n),
+    do: n
+
+  defp declared_body_size(_), do: 0
+
+  # Emit the `[:body_inspection, :skipped]` event with the same shape
+  # `InspectionBuffer.complete/1` produces, for the over-cap paths that never
+  # allocate/feed a buffer (declared-CL over cap, chunked over cap).
+  defp emit_body_inspection_skipped(state, parsed, wire_size, reason) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :body_inspection, :skipped],
+      %{decoded_size_at_skip: 0, wire_size_at_skip: wire_size},
+      %{
+        tenant_id: state.tenant_id,
+        reason: reason,
+        cap_bytes: inspection_buf_cap(state),
+        encoding: inspection_content_encoding(parsed)
+      }
+    )
   end
 
   # True when the request carries a REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE
@@ -415,6 +452,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             if decision == :keep_alive, do: loop(state), else: :ok
         end
 
+      {:over_cap, state, prefix_raw} ->
+        # Body exceeded the inspection cap — body matchers can't run, but a
+        # URL/header-only mock can still fire (eval against <<>>) and an
+        # un-mocked request must still reach upstream. Emit the `:skipped`
+        # telemetry, release the unfed buffer, put the consumed prefix back so
+        # the body can be drained (mock) or replayed (forward), and dispatch the
+        # URL/header mock + stream path — forwarding then prefix-then-streams
+        # the prefix (from `recv_buffer`) plus the rest (from the socket).
+        # `:skip_body_inspection` stops the forward path re-buffering/re-emitting.
+        _ = InspectionBuffer.release(buf)
+        emit_body_inspection_skipped(state, parsed, byte_size(prefix_raw), :over_cap)
+        state = %{state | recv_buffer: prefix_raw <> state.recv_buffer}
+        dispatch_url_header_mock(state, Map.put(parsed, :skip_body_inspection, true))
+
       {:error, reason} ->
         # Couldn't read the full request body off inbound (client closed /
         # timed out mid-body), or a chunked body exceeded the inspection cap.
@@ -464,6 +515,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {_tag, buf} = InspectionBuffer.feed(buf, decoded)
         {:ok, state, raw, buf}
 
+      {:over_cap, state, prefix_raw} ->
+        {:over_cap, state, prefix_raw}
+
       {:error, _} = err ->
         err
     end
@@ -500,7 +554,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         new_size = size + byte_size(consumed)
 
         if new_size > cap do
-          {:error, :body_too_large}
+          # Over the inspection cap. Stop buffering and hand the consumed RAW
+          # prefix back (framing-on mode forwards every input byte verbatim, so
+          # `[acc | consumed]` is the exact wire prefix). The caller re-streams
+          # it via `recv_buffer` (prefix-then-stream) — no OOM, no 413.
+          {:over_cap, %{state | recv_buffer: <<>>}, IO.iodata_to_binary([acc | consumed])}
         else
           case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
             {:ok, more} ->
@@ -3034,7 +3092,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # alongside the upstream send — upstream forwarding semantics are
     # unchanged. Mirrors `H2HolderCodec.phase_b_eligible?` / `defer_phase_b`.
     inspection_buf =
-      if body_inspection_required?(state) and parsed.body_mode != :none do
+      if body_inspection_required?(state) and parsed.body_mode != :none and
+           not Map.get(parsed, :skip_body_inspection, false) do
         cap = inspection_buf_cap(state)
         encoding = inspection_content_encoding(parsed)
         InspectionBuffer.allocate(cap, encoding, tenant_id: state.tenant_id)
