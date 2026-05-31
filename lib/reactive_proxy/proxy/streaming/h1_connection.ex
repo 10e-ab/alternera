@@ -64,7 +64,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     # consumed by the caller (e.g. `H1PoolForwarder`) and fed into the
     # recording accumulator via `capture_response_trailers/2`.
     response_trailers: [],
-    init_error: nil
+    init_error: nil,
+    # Monotonic ms timestamp of when this connection was last returned to
+    # the pool (set on checkin). `nil` means "never pooled yet" — i.e. a
+    # brand-new worker on its first checkout. Used to (a) refuse reuse of a
+    # connection idle longer than the tenant's `http1_idle_timeout_ms`
+    # (a middlebox may have silently reaped it without a FIN), and (b) let
+    # the forwarder distinguish a reused connection from a fresh one so it
+    # can retry an idempotent request on a half-open-connection timeout.
+    idle_since_ms: nil
   ]
 
   @type t :: %__MODULE__{}
@@ -285,6 +293,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   def set_active(%__MODULE__{socket: s, transport: :tls}, mode),
     do: :ssl.setopts(s, [{:active, mode}])
+
+  @doc """
+  Stamp the connection as just returned to the pool (idle as of now).
+  Called by the NimblePool worker on checkin.
+  """
+  @spec mark_returned_to_pool(t()) :: t()
+  def mark_returned_to_pool(%__MODULE__{} = conn),
+    do: %{conn | idle_since_ms: System.monotonic_time(:millisecond)}
+
+  @doc """
+  Milliseconds this connection has been idle in the pool since its last
+  checkin, or `nil` if it has never been pooled (brand-new worker).
+  """
+  @spec idle_ms(t()) :: non_neg_integer() | nil
+  def idle_ms(%__MODULE__{idle_since_ms: nil}), do: nil
+  def idle_ms(%__MODULE__{idle_since_ms: t}),
+    do: max(0, System.monotonic_time(:millisecond) - t)
+
+  @doc """
+  True if this connection was reused from the pool (served ≥1 prior
+  request and sat idle), as opposed to a freshly-connected worker. Lets
+  the forwarder retry an idempotent request on a timeout that is likely a
+  silently-reaped half-open connection rather than a slow upstream.
+  """
+  @spec reused?(t()) :: boolean()
+  def reused?(%__MODULE__{idle_since_ms: t}), do: t != nil
 
   @doc """
   Returns true if the message is a transport-close event for THIS

@@ -3061,16 +3061,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       {:error, :timeout, _conn} ->
-        # Upstream took longer than the tenant's `read_timeout_ms` to
-        # produce a response head. Report as 504 Gateway Timeout (not
-        # 502) so monitors can distinguish "upstream slow" from
-        # "upstream broken". Return the `{:close, ...}` shape so the
-        # outer `run_transaction` records status 504 and drops the
-        # upstream worker without re-sending a generic 502 error
-        # (which would double-write on the inbound socket).
-        emit_failure_recording(state, parsed, acc, 504)
-        send_error(state.inbound_socket, state.inbound_transport, 504)
-        {:close, {:close, state, 504}}
+        cond do
+          # Backstop for a reused connection silently reaped INSIDE the
+          # `http1_idle_timeout_ms` window (a race the checkout staleness
+          # guard can't catch): a half-open keep-alive swallows the request
+          # and never answers, timing out at `read_timeout_ms`. For an
+          # idempotent method with no forwarded body (RFC 9110 §9.2.2 — safe
+          # to repeat, and nothing on the inbound pipe was consumed) retry
+          # ONCE on a fresh worker rather than surfacing a 120s 504. A FRESH
+          # connection timing out is a genuinely slow upstream → 504.
+          H1Connection.reused?(conn) and idempotent?(parsed.method) and
+              parsed.body_mode == :none ->
+            Logger.warning(
+              "[H1PoolForwarder] read timeout on reused upstream connection " <>
+                "(#{parsed.method} #{parsed.host}) — retrying once on a fresh connection"
+            )
+
+            {:retry, :timeout_on_reused_conn}
+
+          true ->
+            # Upstream took longer than the tenant's `read_timeout_ms` to
+            # produce a response head. Report as 504 Gateway Timeout (not
+            # 502) so monitors can distinguish "upstream slow" from
+            # "upstream broken". Return the `{:close, ...}` shape so the
+            # outer `run_transaction` records status 504 and drops the
+            # upstream worker without re-sending a generic 502 error
+            # (which would double-write on the inbound socket).
+            emit_failure_recording(state, parsed, acc, 504)
+            send_error(state.inbound_socket, state.inbound_transport, 504)
+            {:close, {:close, state, 504}}
+        end
 
       {:error, reason, _conn} ->
         # Upstream RST after we sent the request but before responding.

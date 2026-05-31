@@ -420,4 +420,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
       assert :discard = H1Connection.confirm_drain(conn)
     end
   end
+
+  describe "idle-reuse tracking (stale keep-alive guard)" do
+    test "a fresh (never-pooled) connection is not reused and has no idle age" do
+      conn = H1Connection.new(host: "127.0.0.1", port: 80, scheme: :http)
+
+      assert H1Connection.reused?(conn) == false
+      assert H1Connection.idle_ms(conn) == nil
+    end
+
+    test "mark_returned_to_pool/1 marks the connection reused with a measurable idle age" do
+      conn =
+        H1Connection.new(host: "127.0.0.1", port: 80, scheme: :http)
+        |> H1Connection.mark_returned_to_pool()
+
+      assert H1Connection.reused?(conn) == true
+
+      idle = H1Connection.idle_ms(conn)
+      assert is_integer(idle) and idle >= 0
+    end
+
+    test "idle_ms/1 grows as the pooled connection sits idle" do
+      conn =
+        H1Connection.new(host: "127.0.0.1", port: 80, scheme: :http)
+        |> H1Connection.mark_returned_to_pool()
+
+      Process.sleep(20)
+      assert H1Connection.idle_ms(conn) >= 15
+    end
+  end
 end

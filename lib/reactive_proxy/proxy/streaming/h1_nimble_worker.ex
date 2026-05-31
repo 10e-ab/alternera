@@ -49,30 +49,67 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
 
   @impl true
   def handle_checkout(:checkout, {caller_pid, _ref}, conn, pool_state) do
-    # 1. Take socket out of `{:active, :once}` mode (which we put it in
-    #    on checkin so we'd get notified about idle-side closes).
-    # 2. Transfer ownership to the caller (passive recv from a non-owner
-    #    returns :einval).
-    # 3. First-time checkout: socket may be `nil` (lazy connect deferred
-    #    to first I/O); both setops + transfer are no-ops for nil.
-    with :ok <- H1Connection.set_active(conn, false),
-         :ok <- H1Connection.transfer_to(conn, caller_pid) do
-      {:ok, conn, conn, pool_state}
+    # Refuse to reuse a connection that has been idle longer than the
+    # tenant's `http1_idle_timeout_ms`. The `{:active, :once}` close
+    # detection (handle_info) only fires on a real FIN/RST — a middlebox /
+    # load balancer that silently drops an idle keep-alive flow leaves the
+    # socket looking open, so without this guard we'd send the request into
+    # a half-open connection and block until the full `read_timeout_ms`
+    # (observed as a 120s Gateway Timeout). `{:remove, ...}` makes NimblePool
+    # discard this worker and lazily connect a fresh one.
+    if stale_idle?(conn, pool_state) do
+      emit_worker_event(:idle_reuse_expired, pool_state, %{
+        idle_ms: H1Connection.idle_ms(conn),
+        connection_id: conn.outbound_record_id
+      })
+
+      {:remove, :idle_reuse_expired, pool_state}
     else
-      {:error, reason} ->
-        # Likely the previous owner already closed the socket, or
-        # set_active raced with a kernel-level close. Drop the worker.
-        {:remove, {:checkout_transfer_failed, reason}, pool_state}
+      # 1. Take socket out of `{:active, :once}` mode (which we put it in
+      #    on checkin so we'd get notified about idle-side closes).
+      # 2. Transfer ownership to the caller (passive recv from a non-owner
+      #    returns :einval).
+      # 3. First-time checkout: socket may be `nil` (lazy connect deferred
+      #    to first I/O); both setops + transfer are no-ops for nil.
+      with :ok <- H1Connection.set_active(conn, false),
+           :ok <- H1Connection.transfer_to(conn, caller_pid) do
+        {:ok, conn, conn, pool_state}
+      else
+        {:error, reason} ->
+          # Likely the previous owner already closed the socket, or
+          # set_active raced with a kernel-level close. Drop the worker.
+          {:remove, {:checkout_transfer_failed, reason}, pool_state}
+      end
     end
+  end
+
+  # A nil socket (never connected) or a never-pooled worker is always fresh.
+  defp stale_idle?(%H1Connection{socket: nil}, _pool_state), do: false
+
+  defp stale_idle?(%H1Connection{} = conn, pool_state) do
+    case H1Connection.idle_ms(conn) do
+      nil -> false
+      idle_ms -> idle_ms > idle_reuse_cap_ms(pool_state)
+    end
+  end
+
+  defp idle_reuse_cap_ms(pool_state) do
+    tenant_id = Keyword.get(pool_state, :tenant_id)
+    ReactiveProxy.Settings.get_pool_setting(tenant_id, :http1_idle_timeout_ms)
+  rescue
+    _ -> ReactiveProxy.Settings.Defaults.http1_idle_timeout_ms()
   end
 
   @impl true
   def handle_checkin({:ok, %H1Connection{} = conn}, _from, _old_conn, pool_state) do
     # Caller (codec) already transferred socket ownership back to us in
-    # the transaction wrapper. Now flip to `{:active, :once}` so the
-    # BEAM delivers `{:tcp_closed, _}` / `{:ssl_closed, _}` to this
-    # process if upstream closes the keep-alive idle. `handle_info/2`
-    # below picks them up and removes the worker proactively.
+    # the transaction wrapper. Stamp the idle clock (consumed by the next
+    # checkout's `http1_idle_timeout_ms` staleness guard), then flip to
+    # `{:active, :once}` so the BEAM delivers `{:tcp_closed, _}` /
+    # `{:ssl_closed, _}` to this process if upstream closes the keep-alive
+    # idle. `handle_info/2` below picks them up and removes the worker.
+    conn = H1Connection.mark_returned_to_pool(conn)
+
     case H1Connection.set_active(conn, :once) do
       :ok -> {:ok, conn, pool_state}
       {:error, _} -> {:remove, :checkin_set_active_failed, pool_state}
