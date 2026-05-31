@@ -1,0 +1,67 @@
+defmodule ReactiveProxy.Testing.TestExecutorTest do
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Testing.{Test, TestExecutor}
+
+  setup do
+    {:ok, tenant: create_tenant()}
+  end
+
+  describe "get_test_response/2 — serving a mock whose storage type is unstamped" do
+    test "serves the inline body even when response_storage_type is nil", %{tenant: tenant} do
+      body = ~s({"name":"Alice","age":30})
+
+      {:ok, mock} =
+        Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "GET https://api.example.com/x",
+          type: :mock,
+          status_code: 200,
+          response_text_body: body,
+          response_headers: %{"content-type" => "application/json"}
+        })
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      # Reproduce a streaming/bridge-recorded mock: body stored inline, but the
+      # storage type left unstamped. The :create action defaults it to
+      # :inline_text, so force it nil exactly as an auto-mock UPDATE from a
+      # nil-storage exchange did (the :update action keeps an explicit nil
+      # instead of re-deriving it from the body).
+      {:ok, mock} =
+        mock
+        |> Ash.Changeset.for_update(:update, %{response_storage_type: nil})
+        |> Ash.update(authorize?: false, tenant: tenant.id)
+
+      assert is_nil(mock.response_storage_type)
+      assert mock.response_text_body == body
+
+      # Regression: previously returned an EMPTY body because retrieve_response_body/1
+      # keyed only on the (nil) storage type and ignored response_text_body.
+      assert {:ok, response} = TestExecutor.get_test_response(mock.id, tenant.id)
+      assert response.body == body
+    end
+
+    test "still serves a normally-stamped :inline_text mock", %{tenant: tenant} do
+      body = ~s({"ok":true})
+
+      {:ok, mock} =
+        Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "GET https://api.example.com/y",
+          type: :mock,
+          status_code: 200,
+          response_text_body: body,
+          response_headers: %{"content-type" => "application/json"}
+        })
+        |> Ash.create(authorize?: false, tenant: tenant.id)
+
+      assert mock.response_storage_type == :inline_text
+      assert {:ok, response} = TestExecutor.get_test_response(mock.id, tenant.id)
+      assert response.body == body
+    end
+  end
+end

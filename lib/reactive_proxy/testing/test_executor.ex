@@ -519,12 +519,31 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         end
 
       nil ->
-        # No body stored
-        {:ok, ""}
+        # No storage type stamped. A streaming/bridge-recorded exchange stores
+        # its body inline in `response_text_body` but historically left
+        # `response_storage_type` nil — keying purely on the storage type then
+        # serves an EMPTY body for a mock that actually has one. Fall back to
+        # whatever inline body is present.
+        {:ok, inline_body_fallback(test)}
 
       _ ->
         Logger.warning("Unknown storage type: #{inspect(test.response_storage_type)}")
-        {:ok, ""}
+        {:ok, inline_body_fallback(test)}
+    end
+  end
+
+  # Recover an inline body when `response_storage_type` is missing/unknown:
+  # prefer text, then binary, else empty.
+  defp inline_body_fallback(test) do
+    cond do
+      is_binary(test.response_text_body) and test.response_text_body != "" ->
+        test.response_text_body
+
+      is_binary(test.response_binary_body) and test.response_binary_body != "" ->
+        test.response_binary_body
+
+      true ->
+        ""
     end
   end
 
@@ -555,11 +574,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
           {:ok, ""}
         end
 
-      nil ->
-        {:ok, ""}
-
       _ ->
-        {:ok, ""}
+        # nil/unknown: recover an inline body if one was stored without a
+        # stamped storage type (streaming/bridge-recorded mocks).
+        {:ok, inline_body_fallback(test)}
     end
   end
 

@@ -226,10 +226,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     #
     # The view we return is what `AutoMockCreator.create_*_from_view`
     # needs: request/response bodies inline as binaries, content-type
-    # derived from headers, content-length-derived sizes. Storage-
-    # specific fields (file_path, storage_type, is_truncated) are nil
-    # in the view — for the typical auto-mock-CREATE traffic these
-    # aren't needed, the mock just stores `response_text_body` inline.
+    # derived from headers, content-length-derived sizes. `storage_type`
+    # is stamped `:inline_text`/`:inline_binary` to match the inline body
+    # (file_path/is_truncated stay nil) — auto-mock UPDATE copies it into the
+    # mock, and the mock-serve path (`TestExecutor.retrieve_response_body/1`)
+    # keys on it; leaving it nil made updated mocks serve an EMPTY body.
     # The full storage+DB commit still runs in the async `commit_fn`
     # so the persisted `http_exchanges` row has correct storage metadata.
     record_id = prepared_request.record_id
@@ -341,7 +342,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       request_body_file_path: nil,
       request_content_type: Map.get(prepared_request.headers, "content-type"),
       request_body_size: request_size,
-      request_storage_type: nil,
+      request_storage_type: inline_storage_type(request_text, request_binary),
       request_is_truncated: false,
       request_body_decompressed: false,
       response_text_body: response_text,
@@ -349,7 +350,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       response_body_file_path: nil,
       response_content_type: extract_response_content_type(response.headers),
       response_body_size: response_size,
-      response_storage_type: nil,
+      response_storage_type: inline_storage_type(response_text, response_binary),
       response_is_truncated: false,
       response_body_decompressed: false,
       test_executed: false,
@@ -357,6 +358,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       test_execution_id: nil,
       test_assertion_failed: false
     }
+  end
+
+  # The thin view stores bodies inline (no file staging). Stamp the storage
+  # type to match the body present, so downstream consumers — chiefly mock
+  # serving via `TestExecutor.retrieve_response_body/1`, which keys on it —
+  # can locate the body. Leaving it `nil` made streaming/bridge-recorded
+  # mocks serve an EMPTY body despite holding the bytes inline.
+  defp inline_storage_type(text, binary) do
+    cond do
+      is_binary(text) and text != "" -> :inline_text
+      is_binary(binary) and binary != "" -> :inline_binary
+      true -> nil
+    end
   end
 
   defp thin_body(nil), do: nil
