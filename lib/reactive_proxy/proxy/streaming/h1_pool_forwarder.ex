@@ -931,6 +931,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     base = %{parsed | headers: new_headers, headers_block: new_headers_block}
 
+    # A `rewrite_host` / `rewrite_url` rule transformation changes the upstream
+    # CONNECTION target (host + port + scheme), not just the `Host` header. The
+    # rule engine carries the new target on `mutated_req` (`:host` / `:port` /
+    # `:scheme`); propagate it into `parsed` so `do_forward`/`acquire` dials the
+    # rewritten upstream. Without this the proxy rewrites the Host header but
+    # still connects to the ORIGINAL host — e.g. a `mule.local:443 →
+    # localhost:8110` rule fails with `:econnrefused` against mule.local:443.
+    # For header-only mutations `mutated_req` still carries the originals
+    # (seeded by `build_rule_request/2`), so this is a no-op there.
+    base = apply_upstream_target_rewrite(base, mutated_req, parsed)
+
     new_method = mutated_req.method || parsed.method
     new_target = build_request_target(mutated_req, parsed.target)
 
@@ -945,6 +956,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       base
     end
   end
+
+  # Copy a rule-rewritten upstream target (`:host` / `:port` / `:scheme`) from
+  # the mutated rule request into `parsed`. `mutated_req.host` may embed the
+  # port (`"localhost:8110"`), so split it and keep `parsed.host` bare. The
+  # rewritten scheme is stashed under `:rewritten_scheme` for
+  # `upstream_scheme_for/2` to honor (it otherwise can't tell that a localhost
+  # rewrite should downgrade an inbound-TLS request to plaintext upstream).
+  defp apply_upstream_target_rewrite(base, mutated_req, parsed) do
+    {host, port} =
+      case ReactiveProxy.Proxy.HttpUtils.parse_host_port(
+             to_string(Map.get(mutated_req, :host) || parsed.host)
+           ) do
+        {nil, _} -> {parsed.host, parsed.port}
+        {h, nil} -> {h, Map.get(mutated_req, :port) || parsed.port}
+        {h, p} -> {h, p}
+      end
+
+    base
+    |> Map.put(:host, host)
+    |> Map.put(:port, port)
+    |> maybe_put_rewritten_scheme(rewritten_scheme(Map.get(mutated_req, :scheme)))
+  end
+
+  defp rewritten_scheme("https"), do: :https
+  defp rewritten_scheme("http"), do: :http
+  defp rewritten_scheme(s) when s in [:https, :http], do: s
+  defp rewritten_scheme(_), do: nil
+
+  defp maybe_put_rewritten_scheme(parsed, nil), do: parsed
+  defp maybe_put_rewritten_scheme(parsed, scheme), do: Map.put(parsed, :rewritten_scheme, scheme)
 
   # Map of `lowercased_name => original_case_name` parsed from the raw
   # header block, so the rule-rebuild path can restore each surviving
@@ -1743,7 +1784,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case parsed.target do
       "https://" <> _ -> :https
       "http://" <> _ -> :http
-      _ -> state.upstream_scheme
+      # A `rewrite_host`/`rewrite_url` rule may have changed the upstream
+      # scheme (e.g. an inbound-TLS request rewritten to a plaintext
+      # `localhost:8110` upstream). Honor it over the inbound-derived default.
+      _ -> Map.get(parsed, :rewritten_scheme) || state.upstream_scheme
     end
   end
 
