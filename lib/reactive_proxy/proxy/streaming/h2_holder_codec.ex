@@ -410,56 +410,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp handle_inbound_frame({:headers, sid, end_stream?, end_headers?, header_block}, state) do
-    cond do
-      not end_headers? ->
-        # HEADERS without END_HEADERS requires a CONTINUATION sequence we
-        # don't support. Per RFC 7540 §6.10 that's a CONNECTION-level error
-        # (PROTOCOL_ERROR), not a stream error: GOAWAY + close, mirroring
-        # the HPACK-decode-error path below. RST_STREAM would leave the
-        # connection open with the peer's CONTINUATION frames misrouted.
-        Logger.warning(
-          "[H2HolderCodec] inbound HEADERS without END_HEADERS (CONTINUATION unsupported) — GOAWAY(PROTOCOL_ERROR)"
-        )
-
-        send_inbound_goaway(state, @h2_protocol_error)
-        close(state, {:protocol_error, :continuation_unsupported})
-
-      Map.has_key?(state.streams, sid) ->
-        # HEADERS on an already-open stream are trailers (request-side trailers).
-        case H2HpackCodecPair.decode(state.hpack, header_block) do
-          {:ok, decoded, hpack} ->
-            state = %{state | hpack: hpack}
-            entry = Map.fetch!(state.streams, sid)
-            # Mock-served streams have no upstream handle — record trailers
-            # for the synthetic exchange but skip the upstream send.
-            unless Map.get(entry, :mock_served?, false) do
-              _ = H2ConnectionHolder.send_trailers(entry.handle, decoded)
-            end
-
-            new_rec = Recording.append_request_headers(entry.rec, decoded)
-            %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
-
-          {:error, reason} ->
-            Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-            send_inbound_goaway(state, @h2_protocol_error)
-            close(state, {:hpack_error, reason})
-        end
-
-      true ->
-        case H2HpackCodecPair.decode(state.hpack, header_block) do
-          {:ok, decoded, hpack} ->
-            state = %{state | hpack: hpack}
-            dispatch_new_stream(state, sid, decoded, end_stream?)
-
-          {:error, reason} ->
-            Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-            send_inbound_goaway(state, @h2_protocol_error)
-            close(state, {:hpack_error, reason})
-        end
-    end
-  end
-
   ## ── new-stream dispatch (T009) ─────────────────────────────────────────
   #
   # Per FR-020/FR-021: rule and mock dispatch run at HEADERS-received time,
@@ -1528,6 +1478,56 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     "#{scheme}://#{authority}#{path}"
   end
 
+  defp handle_inbound_frame({:headers, sid, end_stream?, end_headers?, header_block}, state) do
+    cond do
+      not end_headers? ->
+        # HEADERS without END_HEADERS requires a CONTINUATION sequence we
+        # don't support. Per RFC 7540 §6.10 that's a CONNECTION-level error
+        # (PROTOCOL_ERROR), not a stream error: GOAWAY + close, mirroring
+        # the HPACK-decode-error path below. RST_STREAM would leave the
+        # connection open with the peer's CONTINUATION frames misrouted.
+        Logger.warning(
+          "[H2HolderCodec] inbound HEADERS without END_HEADERS (CONTINUATION unsupported) — GOAWAY(PROTOCOL_ERROR)"
+        )
+
+        send_inbound_goaway(state, @h2_protocol_error)
+        close(state, {:protocol_error, :continuation_unsupported})
+
+      Map.has_key?(state.streams, sid) ->
+        # HEADERS on an already-open stream are trailers (request-side trailers).
+        case H2HpackCodecPair.decode(state.hpack, header_block) do
+          {:ok, decoded, hpack} ->
+            state = %{state | hpack: hpack}
+            entry = Map.fetch!(state.streams, sid)
+            # Mock-served streams have no upstream handle — record trailers
+            # for the synthetic exchange but skip the upstream send.
+            unless Map.get(entry, :mock_served?, false) do
+              _ = H2ConnectionHolder.send_trailers(entry.handle, decoded)
+            end
+
+            new_rec = Recording.append_request_headers(entry.rec, decoded)
+            %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+
+          {:error, reason} ->
+            Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
+            send_inbound_goaway(state, @h2_protocol_error)
+            close(state, {:hpack_error, reason})
+        end
+
+      true ->
+        case H2HpackCodecPair.decode(state.hpack, header_block) do
+          {:ok, decoded, hpack} ->
+            state = %{state | hpack: hpack}
+            dispatch_new_stream(state, sid, decoded, end_stream?)
+
+          {:error, reason} ->
+            Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
+            send_inbound_goaway(state, @h2_protocol_error)
+            close(state, {:hpack_error, reason})
+        end
+    end
+  end
+
   defp handle_inbound_frame({:data, sid, end_stream?, payload}, state) do
     bytes = byte_size(payload)
 
@@ -1607,68 +1607,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # Mid-stream over-cap dispatch. The decoded request body has exceeded
-  # the inspection cap — body matchers can't fire. We open upstream,
-  # flush the buffered DATA, finalize the InspectionBuffer for
-  # `:skipped` telemetry, and emit `:phase_b :over_cap_dispatched` with
-  # outcome `:flush`.
-  #
-  # URL/header-only mocks do NOT fire here: they already had their
-  # chance against the same `(headers, <<>>)` shape in
-  # `dispatch_after_rules` at HEADERS-received time, before the stream
-  # was deferred. A URL-only match there short-circuits to
-  # `serve_mock_stream` and the stream is never deferred, so this point
-  # is only reachable when no header/URL-only mock matched. Re-running
-  # `run_test_executor` with empty body at over_cap would produce the
-  # same decision and is therefore omitted.
-  defp flush_deferred_overcap(state, sid, end_stream?) do
-    case Map.fetch(state.streams, sid) do
-      {:ok, %{deferred?: true} = entry} ->
-        headers = entry.deferred_headers
-
-        emit_phase_b_over_cap_dispatched(state, sid, :flush)
-        _ = InspectionBuffer.complete(entry.inspection_buffer)
-
-        buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
-        state = %{state | streams: Map.delete(state.streams, sid)}
-        state = %{state | streams_total: state.streams_total - 1}
-        state = open_upstream_stream(state, sid, headers, false)
-
-        case Map.fetch(state.streams, sid) do
-          {:ok, %{handle: handle}} when not is_nil(handle) ->
-            if byte_size(buffered) > 0,
-              do: _ = H2ConnectionHolder.send_data(handle, buffered, end_stream?)
-
-            # Empty-body END_STREAM still has to land on the wire so
-            # the upstream finalises its half of the stream.
-            if end_stream? and byte_size(buffered) == 0,
-              do: _ = H2ConnectionHolder.send_data(handle, <<>>, true)
-
-            update_stream_rec(state, sid, fn rec ->
-              Recording.capture_request_data(rec, buffered)
-            end)
-
-          _ ->
-            state
-        end
-
-      _ ->
-        state
-    end
-  end
-
-  defp emit_phase_b_over_cap_dispatched(state, sid, outcome) do
-    :telemetry.execute(
-      [:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched],
-      %{system_time: System.system_time()},
-      %{
-        tenant_id: state.tenant_id,
-        inbound_stream_id: sid,
-        outcome: outcome
-      }
-    )
-  end
-
   defp handle_inbound_frame({:rst_stream, sid, code}, state) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{bridge_translator: translator}} when not is_nil(translator) ->
@@ -1704,29 +1642,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state
     end
   end
-
-  # Orderly-exit reasons we drain quietly when a linked process dies:
-  # `:normal` is the post-completion exit shape for `H2ToH1Translator`
-  # after the bridged exchange finishes; `:shutdown` / `{:shutdown, _}`
-  # is the OTP convention for supervisor stops.
-  defp orderly_exit?(:normal), do: true
-  defp orderly_exit?(:shutdown), do: true
-  defp orderly_exit?({:shutdown, _}), do: true
-  defp orderly_exit?(_), do: false
-
-  # Forcibly tear down a bridge translator. Unlink first so the kill
-  # delivers as an `{:EXIT, _, :killed}` to our mailbox (caught by
-  # `trap_exit`) instead of cascading the codec process down.
-  defp kill_bridge_translator(%{pid: pid}) when is_pid(pid) do
-    if Process.alive?(pid) do
-      Process.unlink(pid)
-      Process.exit(pid, :kill)
-    end
-
-    :ok
-  end
-
-  defp kill_bridge_translator(_), do: :ok
 
   defp handle_inbound_frame({:settings, false, settings_kw}, state) do
     settings = Map.new(settings_kw)
@@ -1791,6 +1706,91 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp handle_inbound_frame(_other, state), do: state
+
+  # Mid-stream over-cap dispatch. The decoded request body has exceeded
+  # the inspection cap — body matchers can't fire. We open upstream,
+  # flush the buffered DATA, finalize the InspectionBuffer for
+  # `:skipped` telemetry, and emit `:phase_b :over_cap_dispatched` with
+  # outcome `:flush`.
+  #
+  # URL/header-only mocks do NOT fire here: they already had their
+  # chance against the same `(headers, <<>>)` shape in
+  # `dispatch_after_rules` at HEADERS-received time, before the stream
+  # was deferred. A URL-only match there short-circuits to
+  # `serve_mock_stream` and the stream is never deferred, so this point
+  # is only reachable when no header/URL-only mock matched. Re-running
+  # `run_test_executor` with empty body at over_cap would produce the
+  # same decision and is therefore omitted.
+  defp flush_deferred_overcap(state, sid, end_stream?) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{deferred?: true} = entry} ->
+        headers = entry.deferred_headers
+
+        emit_phase_b_over_cap_dispatched(state, sid, :flush)
+        _ = InspectionBuffer.complete(entry.inspection_buffer)
+
+        buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
+        state = %{state | streams: Map.delete(state.streams, sid)}
+        state = %{state | streams_total: state.streams_total - 1}
+        state = open_upstream_stream(state, sid, headers, false)
+
+        case Map.fetch(state.streams, sid) do
+          {:ok, %{handle: handle}} when not is_nil(handle) ->
+            if byte_size(buffered) > 0,
+              do: _ = H2ConnectionHolder.send_data(handle, buffered, end_stream?)
+
+            # Empty-body END_STREAM still has to land on the wire so
+            # the upstream finalises its half of the stream.
+            if end_stream? and byte_size(buffered) == 0,
+              do: _ = H2ConnectionHolder.send_data(handle, <<>>, true)
+
+            update_stream_rec(state, sid, fn rec ->
+              Recording.capture_request_data(rec, buffered)
+            end)
+
+          _ ->
+            state
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  defp emit_phase_b_over_cap_dispatched(state, sid, outcome) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched],
+      %{system_time: System.system_time()},
+      %{
+        tenant_id: state.tenant_id,
+        inbound_stream_id: sid,
+        outcome: outcome
+      }
+    )
+  end
+
+  # Orderly-exit reasons we drain quietly when a linked process dies:
+  # `:normal` is the post-completion exit shape for `H2ToH1Translator`
+  # after the bridged exchange finishes; `:shutdown` / `{:shutdown, _}`
+  # is the OTP convention for supervisor stops.
+  defp orderly_exit?(:normal), do: true
+  defp orderly_exit?(:shutdown), do: true
+  defp orderly_exit?({:shutdown, _}), do: true
+  defp orderly_exit?(_), do: false
+
+  # Forcibly tear down a bridge translator. Unlink first so the kill
+  # delivers as an `{:EXIT, _, :killed}` to our mailbox (caught by
+  # `trap_exit`) instead of cascading the codec process down.
+  defp kill_bridge_translator(%{pid: pid}) when is_pid(pid) do
+    if Process.alive?(pid) do
+      Process.unlink(pid)
+      Process.exit(pid, :kill)
+    end
+
+    :ok
+  end
+
+  defp kill_bridge_translator(_), do: :ok
 
   ## ── stream open ────────────────────────────────────────────────────────
 
@@ -2897,6 +2897,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
+    Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
+    state = send_inbound_rst(state, sid, @h2_internal_error)
+    release_stream(state, sid)
+  end
+
   ## ── send-side flow control + DATA framing ────────────────────────────
   #
   # `send_data_with_flow_control/4` is the single entry point for
@@ -3054,12 +3060,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp stream_fully_drained?(state, sid),
     do: Map.get(state.pending_send, sid, []) == []
-
-  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
-    Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
-    state = send_inbound_rst(state, sid, @h2_internal_error)
-    release_stream(state, sid)
-  end
 
   ## ── release ────────────────────────────────────────────────────────────
 
