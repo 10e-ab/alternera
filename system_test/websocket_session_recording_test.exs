@@ -213,16 +213,25 @@ defmodule ReactiveProxy.SystemTest.WebsocketSessionRecordingTest do
   end
 
   defp do_wait_ws_session(upstream_port, deadline) do
-    case query_ws_session(upstream_port) do
-      nil ->
-        if System.monotonic_time(:millisecond) < deadline do
-          Process.sleep(100)
-          do_wait_ws_session(upstream_port, deadline)
-        else
-          nil
-        end
+    sess = query_ws_session(upstream_port)
 
-      sess ->
+    cond do
+      # Wait for the lifecycle to reach a terminal state. The session row is
+      # created at connect time (status "connecting"/"connected"); the close
+      # transition is written asynchronously by WebSocketRecorder after relay
+      # teardown (a batched GenServer cast). Returning on the first existing
+      # row races that write — poll until it lands, like the byte-counter and
+      # message assertions below do.
+      sess != nil and sess.status in ["closed", "disconnected"] ->
+        sess
+
+      System.monotonic_time(:millisecond) < deadline ->
+        Process.sleep(100)
+        do_wait_ws_session(upstream_port, deadline)
+
+      true ->
+        # Timed out — return the last seen row (possibly nil) so the caller's
+        # assertions produce a meaningful failure message.
         sess
     end
   end
