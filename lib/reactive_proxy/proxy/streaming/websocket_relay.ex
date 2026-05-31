@@ -258,17 +258,27 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     half_close? = first_reason == :source_closed
 
     case {still_running(state), half_close?} do
-      # Half-close: the surviving direction WRITES to the destination socket
-      # named below, so we must NOT shut that write half — doing so would drop
-      # the in-flight bytes it still needs to deliver. We also leave it running
-      # (no `:peer_closed`) until its own source closes. The FIN from the
-      # finished direction's source already reached this proxy; the surviving
-      # direction will see its source's FIN in turn and exit cleanly.
+      # Half-close: the FINISHED direction's source FIN'd cleanly. Propagate
+      # that FIN to the FINISHED direction's DESTINATION (the opposite socket
+      # from the survivor's destination) so the peer sees end-of-stream and a
+      # clean WebSocket close handshake actually closes the connection
+      # (FR-019j). We do NOT send `:peer_closed`, so the survivor keeps relaying
+      # its own in-flight bytes until its source FINs.
+      #
+      # still_running == :c2u ⇒ u2c finished (upstream FIN'd); u2c wrote to
+      # `inbound`, so shut inbound's write half. The survivor c2u writes to
+      # `upstream` (untouched), so its in-flight client→upstream bytes keep
+      # flowing. For TCP `shutdown_write` is a write-only shutdown (true
+      # half-close); for TLS it fully closes, which is correct for a close
+      # handshake (the relay can't write-half a TLS socket anyway).
       {:c2u, true} ->
-        :ok
+        shutdown_write(inbound)
 
+      # still_running == :u2c ⇒ c2u finished (client FIN'd); c2u wrote to
+      # `upstream`, so shut upstream's write half. Survivor u2c writes to
+      # `inbound` (untouched).
       {:u2c, true} ->
-        :ok
+        shutdown_write(upstream)
 
       # Non-clean first exit (error/reset/abort): tear the survivor down. Shut
       # its destination write half (peer sees FIN) and nudge it with
