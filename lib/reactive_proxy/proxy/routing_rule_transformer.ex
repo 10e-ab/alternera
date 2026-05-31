@@ -210,7 +210,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     {new_hostname, new_port} = HttpUtils.parse_host_port(target_host)
     new_scheme = determine_scheme_for_host(new_hostname, new_port, current_scheme)
     host_value = if new_port, do: target_host, else: new_hostname
-    updated_headers = Map.put(request[:headers] || %{}, "Host", target_host)
+    # Replace the Host header's value, preserving whatever case the client
+    # sent (e.g. lowercase "host"). A plain `Map.put(headers, "Host", _)`
+    # leaves the pre-existing key in place (map keys are case-sensitive; HTTP
+    # header names are not) AND rewrites the casing — the two keys then coalesce
+    # on the wire into `Host: old, new` (RFC 7230 §3.2.2). We never manipulate
+    # header casing, so reuse the existing key.
+    updated_headers = put_header_preserving_case(request[:headers] || %{}, "Host", target_host)
 
     updated_request =
       request
@@ -331,6 +337,21 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       acc = if key_to_remove, do: Map.delete(acc, key_to_remove), else: acc
       Map.put(acc, name, header_value)
     end)
+  end
+
+  # Replace a header's VALUE while preserving the original header-name case
+  # the client sent — we never rewrite header casing. If a header of this name
+  # already exists (matched case-insensitively) reuse its EXACT key; only when
+  # none exists do we add it under `name`. This avoids leaving BOTH "host" and
+  # "Host" in the map (which coalesce on the wire into `Host: old, new`,
+  # RFC 7230 §3.2.2) without touching the casing.
+  defp put_header_preserving_case(headers, name, value) do
+    normalized = String.downcase(to_string(name))
+
+    case Enum.find(Map.keys(headers), fn k -> String.downcase(to_string(k)) == normalized end) do
+      nil -> Map.put(headers, name, value)
+      existing_key -> Map.put(headers, existing_key, value)
+    end
   end
 
   defp remove_headers(headers, nil), do: headers
