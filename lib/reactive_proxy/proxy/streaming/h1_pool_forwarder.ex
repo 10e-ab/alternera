@@ -334,7 +334,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       auto_mock_mutation?(parsed.headers) ->
         forward_after_mock_check(state, parsed)
 
-      body_inspection_required?(state) and parsed.body_mode != :none ->
+      body_inspection_required?(state) and parsed.body_mode != :none and
+          body_inspection_eligible?(state, parsed) ->
         inspect_body_then_forward(state, parsed)
 
       true ->
@@ -368,6 +369,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # Only prebuffer (and thus fully buffer in memory) bodies small enough to
+  # inspect. A declared `Content-Length` larger than the inspection cap would
+  # otherwise force a multi-GiB allocation before the matcher even runs (OOM
+  # DoS); such bodies skip inspection and stream to upstream normally — the
+  # matcher couldn't see past the cap anyway. Mirrors `H2HolderCodec`'s
+  # `phase_b_eligible?` content-length gate. Chunked bodies have no declared
+  # size, so they pass here but are bounded inside `read_chunked_raw/6`.
+  defp body_inspection_eligible?(state, %{body_mode: :content_length, content_length: n})
+       when is_integer(n) do
+    n <= inspection_buf_cap(state)
+  end
+
+  defp body_inspection_eligible?(_state, %{body_mode: :chunked}), do: true
+  defp body_inspection_eligible?(_state, _), do: false
+
   # Buffer the request body off the inbound socket and run the mock/spy
   # matcher against the decoded view BEFORE acquiring any upstream
   # connection. A body-matcher (or URL/header) mock therefore fires without
@@ -399,15 +415,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             if decision == :keep_alive, do: loop(state), else: :ok
         end
 
-      {:error, _reason} ->
+      {:error, reason} ->
         # Couldn't read the full request body off inbound (client closed /
-        # timed out mid-body). No upstream was contacted; record the
-        # failed exchange and close. Mirrors the early-failure recording
-        # parity the pool-acquire path keeps.
+        # timed out mid-body), or a chunked body exceeded the inspection cap.
+        # No upstream was contacted; record the failed exchange and close.
+        # `:body_too_large` → 413; everything else → 400.
+        status = if reason == :body_too_large, do: 413, else: 400
         _ = InspectionBuffer.release(buf)
         acc = drain_recording_for_failed_body(state, parsed)
-        emit_failure_recording(state, parsed, acc, 400)
-        send_error_safe(state.inbound_socket, state.inbound_transport, 400)
+        emit_failure_recording(state, parsed, acc, status)
+        send_error_safe(state.inbound_socket, state.inbound_transport, status)
         incr_pool_stat(:h1_pool_request_count, 1)
         :ok
     end
@@ -433,7 +450,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp prebuffer_request_body(state, %{body_mode: :chunked}, buf) do
-    case read_chunked_raw(state, H1ChunkedDecoder.new(), state.recv_buffer, []) do
+    # Chunked bodies have no declared length, so bound the raw accumulation at
+    # the inspection cap to avoid an unbounded in-memory build-up (the matcher
+    # can't see past the cap anyway). Over-cap → `{:error, :body_too_large}`.
+    cap = inspection_buf_cap(state)
+
+    case read_chunked_raw(state, H1ChunkedDecoder.new(), state.recv_buffer, [], 0, cap) do
       {:ok, state, raw} ->
         # `raw` is the full chunked wire stream (framing + terminator) for
         # verbatim replay. The matcher needs the decoded entity body, so
@@ -469,15 +491,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Read the complete chunked body, accumulating the RAW wire bytes (framing
   # included) for verbatim replay. Uses the framing-preserving decoder so
   # `consumed` carries the size lines, CRLFs, and terminator.
-  defp read_chunked_raw(state, decoder, buffer, acc) do
+  defp read_chunked_raw(state, decoder, buffer, acc, size, cap) do
     case H1ChunkedDecoder.feed(decoder, buffer) do
       {:done, consumed, leftover, _trailers} ->
         {:ok, %{state | recv_buffer: leftover}, IO.iodata_to_binary([acc | consumed])}
 
       {:more, consumed, new_decoder} ->
-        case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
-          {:ok, more} -> read_chunked_raw(state, new_decoder, more, [acc | consumed])
-          {:error, reason} -> {:error, reason}
+        new_size = size + byte_size(consumed)
+
+        if new_size > cap do
+          {:error, :body_too_large}
+        else
+          case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
+            {:ok, more} ->
+              read_chunked_raw(state, new_decoder, more, [acc | consumed], new_size, cap)
+
+            {:error, reason} ->
+              {:error, reason}
+          end
         end
 
       {:error, reason} ->
@@ -2280,8 +2311,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         )
 
         ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.abort(handle, reason)
-        emit_bridge_failure_recording(state, parsed, rec_acc, 400)
-        send_error_safe(state.inbound_socket, state.inbound_transport, 400)
+        # A backpressure timeout is a proxy-side gateway stall (translator never
+        # resumed flow) → 504, not 400 which would wrongly blame the client.
+        # Inbound read/parse errors (client closed / malformed body) stay 400.
+        status = if reason == :backpressure_timeout, do: 504, else: 400
+        emit_bridge_failure_recording(state, parsed, rec_acc, status)
+        send_error_safe(state.inbound_socket, state.inbound_transport, status)
         {:ok, :close, state}
     end
   end
@@ -2311,7 +2346,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:done_early, state, rec_acc, summary}
 
       {:cont, %{paused?: true} = _bp} ->
-        case wait_for_resume_or_done(handle) do
+        case wait_for_resume_or_done(handle, state.read_timeout_ms) do
           {:resumed, bp} ->
             drain_inbound_body_to_translator(state, handle, rec_acc, feed_state, bp)
 
@@ -2347,7 +2382,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp wait_for_resume_or_done(handle) do
+  defp wait_for_resume_or_done(handle, timeout_ms) do
     ref = handle.ref
 
     receive do
@@ -2356,12 +2391,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:h1_to_h2_translator, ^ref, :flow_paused} ->
         # Spurious — already paused. Keep waiting.
-        wait_for_resume_or_done(handle)
+        wait_for_resume_or_done(handle, timeout_ms)
 
       {:h1_to_h2_translator, ^ref, {:exchange_done, summary}} ->
         {:done_early, summary}
     after
-      60_000 -> {:error, :backpressure_timeout}
+      # Honour the tenant's read timeout (was a hardcoded 60s) — the rest of the
+      # bridge drain already passes `state.read_timeout_ms` everywhere.
+      timeout_ms -> {:error, :backpressure_timeout}
     end
   end
 

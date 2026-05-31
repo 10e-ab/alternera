@@ -452,10 +452,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp handle_outbound_event(state, {:trailers, decoded_trailers}) do
+    state = %{state | response_h2_trailers: decoded_trailers}
+
     case state.response_framing do
       :chunked ->
         h1_trailers = TrailerTranslator.h2_trailers_to_chunked(decoded_trailers)
-        maybe_send_chunked_terminator(state, h1_trailers)
+        # Route the terminator+trailers write result through finalize_after_
+        # terminator/2 so a failed write (client closed mid-stream) records the
+        # exchange as inbound-closed rather than a clean completion — same as
+        # the {:data} end-stream path.
+        finalize_after_terminator(state, maybe_send_chunked_terminator(state, h1_trailers))
 
       _ ->
         Logger.debug(
@@ -463,9 +469,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             "#{inspect(state.response_framing)}; trailers dropped (HTTP/1.1 " <>
             "cannot convey trailers without chunked encoding)"
         )
-    end
 
-    %{state | response_done?: true, response_h2_trailers: decoded_trailers}
+        %{state | response_done?: true}
+    end
   end
 
   defp handle_outbound_event(state, {:rst_stream, code}) do

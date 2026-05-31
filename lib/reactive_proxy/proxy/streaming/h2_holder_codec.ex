@@ -352,6 +352,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             loop(%{state | dying_translators: MapSet.delete(state.dying_translators, pid)})
 
           orderly_exit?(reason) ->
+            # The translator should have sent `:exchange_done`/`:exchange_failed`
+            # (which removes its stream entry) before exiting orderly. If its pid
+            # is still referenced in `state.streams`, that notification was lost
+            # and the entry would leak — surface it rather than failing silently.
+            warn_if_translator_still_referenced(state, pid)
             loop(state)
 
           reason == :timeout ->
@@ -519,6 +524,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # life of a long-lived H2 connection under sustained refusals (memory leak).
   defp drop_pending_meta(state, sid) do
     %{state | pending_rule_meta: Map.delete(state.pending_rule_meta, sid)}
+  end
+
+  # Defensive: an orderly translator exit should already have removed its stream
+  # entry (via :exchange_done/:exchange_failed). If the entry is still present,
+  # the notification was lost — log so the leak is diagnosable instead of silent.
+  defp warn_if_translator_still_referenced(state, pid) do
+    leaked? =
+      Enum.any?(state.streams, fn {_sid, entry} ->
+        match?(%{pid: ^pid}, Map.get(entry, :bridge_translator))
+      end)
+
+    if leaked? do
+      Logger.error(
+        "[H2HolderCodec] bridge translator #{inspect(pid)} exited orderly without " <>
+          "notifying — stream entry may leak"
+      )
+    end
+
+    :ok
   end
 
   defp put_spy_info(state, sid, spy_info) do
@@ -2633,6 +2657,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] bridge translator start failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+        # The stream was never promoted into `state.streams`, so release_stream
+        # won't run to clear its stashed meta — drop it here (matches the other
+        # refusal paths) to avoid leaking a pending_rule_meta entry per failure.
+        state = drop_pending_meta(state, inbound_sid)
         # Map capacity/pool-saturation errors to RST_STREAM(REFUSED_STREAM, 0x7)
         # so RFC 7540 §8.1.4-compliant clients retry, rather than treating a
         # transient pool exhaustion as a permanent INTERNAL_ERROR. Mirrors the

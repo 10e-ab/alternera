@@ -219,7 +219,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
            maybe_recv_response_body(owner_pid, ref, conn, recv_timeout, no_body?),
          {:ok, summary, conn_result} <-
            step_finalize(owner_pid, ref, conn, status, total_resp_bytes) do
-      {conn_result, summary, conn}
+      # Return the exact `fun_result` shapes `H1ConnectionPool.transaction/3`
+      # expects: `{:ok, summary, conn}` to keep the worker, or the 2-tuple
+      # `{:close, summary}` to drop it (close-delimited / HTTP/1.0 responses).
+      # Returning a 3-tuple `{:close, summary, conn}` here fell through to the
+      # pool's `unexpected_fun_result` clause → `:exchange_failed` → the H2
+      # client never saw the (perfectly valid) close-delimited response.
+      case conn_result do
+        :ok -> {:ok, summary, conn}
+        :close -> {:close, summary}
+      end
     else
       # NOTE: do NOT notify the owner here. `transaction/3` propagates this
       # `{:error, reason}` back to `run/6`, which is the single point that
