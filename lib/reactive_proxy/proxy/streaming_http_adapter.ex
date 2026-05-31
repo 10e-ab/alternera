@@ -235,13 +235,30 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     caller_ref = make_ref()
 
     spawn(fn ->
+      # Wrap the drain in try/rescue/catch so a RAISE or EXIT inside
+      # `open_stream`/`maybe_send_h2_body`/`drain_h2_response_async` (e.g. the
+      # holder process is gone and `open_stream` raises instead of returning
+      # `{:error, _}`) is still turned into a `{:http2_completion, ...}` message.
+      # Without this the bare `spawn` could die before sending, leaving the
+      # caller's `do_realtime_streaming_loop` blocked until its read-timeout
+      # `after` clause fires (fail-slow). Converting the crash to an `{:error,
+      # {:drainer_crashed, _}}` result makes it fail-fast and is recorded like
+      # any other upstream error. (An untrappable `:kill` is not a concern here
+      # — nothing force-kills this drainer; the caller's timeout remains the
+      # final backstop.)
       result =
-        with {:ok, stream_handle} <-
-               H2ConnectionHolder.open_stream(holder, decoded_headers, not has_body?),
-             :ok <- maybe_send_h2_body(stream_handle, body) do
-          drain_h2_response_async(stream_handle, response_callback, timeout)
-        else
-          {:error, _} = error -> error
+        try do
+          with {:ok, stream_handle} <-
+                 H2ConnectionHolder.open_stream(holder, decoded_headers, not has_body?),
+               :ok <- maybe_send_h2_body(stream_handle, body) do
+            drain_h2_response_async(stream_handle, response_callback, timeout)
+          else
+            {:error, _} = error -> error
+          end
+        rescue
+          e -> {:error, {:drainer_crashed, Exception.message(e)}}
+        catch
+          kind, reason -> {:error, {:drainer_crashed, {kind, reason}}}
         end
 
       send(caller_pid, {:http2_completion, caller_ref, result})
