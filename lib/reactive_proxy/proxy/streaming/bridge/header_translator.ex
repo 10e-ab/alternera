@@ -197,9 +197,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     end)
   end
 
-  @doc false
-  # The hop-by-hop set is the standard list plus any header named in the
-  # inbound `Connection` value list. RFC 7230 §6.1.
+  @doc """
+  Computes the hop-by-hop header set for a request/response: the standard
+  list plus any header named in the inbound `Connection` value list
+  (RFC 7230 §6.1). Public because `Bridge.TrailerTranslator` calls it.
+  """
   def compute_hop_set(headers) do
     connection_values =
       headers

@@ -95,6 +95,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     spy_info = Keyword.get(opts, :spy_info)
     request_seq = Keyword.get(opts, :request_seq)
     applied_rules = Keyword.get(opts, :applied_rules, [])
+    # Idle timeout for the response loop. Mirrors `H2ToH1Translator`'s
+    # per-tenant `recv_timeout_ms` so a tenant can tune the bridged H1→H2
+    # path the same way; defaults to 60s to preserve prior behavior.
+    recv_timeout_ms = Keyword.get(opts, :recv_timeout_ms, 60_000)
     # Must match `H2ConnectionHolder.acquire`'s own connect timeout so the
     # parent's `after` guard below always outlives a cold TCP+TLS+H2 handshake;
     # a shorter guard would kill the translator mid-connect and force a
@@ -137,6 +141,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
                   h1_request_headers: h1_request_headers,
                   response_framing: :unset,
                   response_status: nil,
+                  recv_timeout_ms: recv_timeout_ms,
                   # Captured upstream response info, signaled back to the
                   # owner via `:exchange_done` so the forwarder can emit
                   # an `http_exchanges` row with the correct
@@ -269,7 +274,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {:abort, reason} ->
         finalize(state, {:aborted, reason})
     after
-      60_000 ->
+      state.recv_timeout_ms ->
         Logger.warning(
           "[H1ToH2Translator] idle_timeout response_done?=#{state.response_done?} " <>
             "request_done?=#{state.request_done?}"
@@ -402,6 +407,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
       :content_length when byte_size(bytes) > 0 ->
         _ = inbound_send(state, bytes)
+
+      :unset when byte_size(bytes) > 0 ->
+        # DATA before HEADERS — an upstream H2 protocol violation. We drop the
+        # bytes (no framing decided yet) but log it; recording counters below
+        # still advance, so a recorded size > 0 here flags the anomaly.
+        Logger.warning(
+          "[H1ToH2Translator] DATA before HEADERS; dropping #{byte_size(bytes)} bytes"
+        )
 
       _ ->
         :ok

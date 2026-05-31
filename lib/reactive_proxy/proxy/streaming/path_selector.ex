@@ -234,7 +234,14 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   defp legacy_protocol_to_args(:http1_h2c_upgrade), do: {:h2c_upgrade, :tcp, :h2_upgrade}
   defp legacy_protocol_to_args(:http2_prior_knowledge), do: {:http2, :tcp, :h2_cleartext}
   defp legacy_protocol_to_args(:tls_alpn_h2), do: {:http2, :tls, :h2_alpn}
-  defp legacy_protocol_to_args(_), do: {:http1, :tcp, :h1}
+
+  defp legacy_protocol_to_args(unknown) do
+    Logger.warning(
+      "[PathSelector] Unknown protocol #{inspect(unknown)}, defaulting to HTTP/1.1"
+    )
+
+    {:http1, :tcp, :h1}
+  end
 
   defp legacy_load_flags(nil, _opts) do
     # No tenant context — only the streaming-derived inspection flags apply.

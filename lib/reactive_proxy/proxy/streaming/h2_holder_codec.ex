@@ -2381,7 +2381,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         )
     ]
 
-    case BridgePolicy.check_bridge_policy(outbound_protocol, bridge_opts, state.tenant_id) do
+    # Enforce the tenant's allowed_outbound_protocols set BEFORE the bridge
+    # policy: `check_outbound_policy/3` checks the allowed-set, then chains to
+    # `check_bridge_policy/3`. Calling `check_bridge_policy/3` directly here
+    # would skip the allowed-set check, letting an H2-only-restricted tenant
+    # still open an H1 upstream via the ALPN-fallback bridge (the set is built
+    # into `bridge_opts` above but was previously never consulted).
+    case BridgePolicy.check_outbound_policy(outbound_protocol, bridge_opts, state.tenant_id) do
       :ok ->
         :telemetry.execute(
           [:reactive_proxy, :streaming, :bridge, :decided],
