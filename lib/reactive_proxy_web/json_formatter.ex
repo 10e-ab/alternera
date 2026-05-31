@@ -20,7 +20,11 @@ defmodule ReactiveProxyWeb.JsonFormatter do
       :error
   """
   def prettify_json(content) when is_binary(content) do
-    case Jason.decode(content) do
+    # `objects: :ordered_objects` decodes JSON objects into
+    # `Jason.OrderedObject` structs that retain the original property order.
+    # Decoding into plain maps would drop that order and Jason would
+    # re-emit keys sorted, which is not what the user sent.
+    case Jason.decode(content, objects: :ordered_objects) do
       {:ok, json} ->
         case Jason.encode(json, pretty: true) do
           {:ok, prettified} -> {:ok, prettified}
@@ -96,7 +100,8 @@ defmodule ReactiveProxyWeb.JsonFormatter do
   def prettify_json_with_nested(content, expand_nested \\ false)
 
   def prettify_json_with_nested(content, expand_nested) when is_binary(content) do
-    case Jason.decode(content) do
+    # Preserve original property order (see `prettify_json/1`).
+    case Jason.decode(content, objects: :ordered_objects) do
       {:ok, json} ->
         # Optionally expand nested JSON strings
         processed_json = if expand_nested, do: expand_nested_json(json), else: json
@@ -179,46 +184,37 @@ defmodule ReactiveProxyWeb.JsonFormatter do
 
   # Private functions
 
-  @doc false
+  # Ordered objects must stay ordered — rebuild the struct in place rather
+  # than collapsing it into a plain (key-sorted) map.
+  defp expand_nested_json(%Jason.OrderedObject{values: values}) do
+    %Jason.OrderedObject{
+      values: Enum.map(values, fn {key, value} -> {key, expand_nested_value(value)} end)
+    }
+  end
+
   defp expand_nested_json(data) when is_map(data) do
-    Map.new(data, fn
-      {key, value} when is_binary(value) ->
-        if detect_nested_json(value) do
-          case Jason.decode(value) do
-            {:ok, nested} -> {key, expand_nested_json(nested)}
-            {:error, _} -> {key, value}
-          end
-        else
-          {key, value}
-        end
-
-      {key, value} when is_map(value) or is_list(value) ->
-        {key, expand_nested_json(value)}
-
-      {key, value} ->
-        {key, value}
-    end)
+    Map.new(data, fn {key, value} -> {key, expand_nested_value(value)} end)
   end
 
   defp expand_nested_json(data) when is_list(data) do
-    Enum.map(data, fn
-      value when is_binary(value) ->
-        if detect_nested_json(value) do
-          case Jason.decode(value) do
-            {:ok, nested} -> expand_nested_json(nested)
-            {:error, _} -> value
-          end
-        else
-          value
-        end
-
-      value when is_map(value) or is_list(value) ->
-        expand_nested_json(value)
-
-      value ->
-        value
-    end)
+    Enum.map(data, &expand_nested_value/1)
   end
 
   defp expand_nested_json(data), do: data
+
+  # Expand one value: parse-and-recurse if it is a nested JSON string,
+  # otherwise recurse into containers and pass scalars through unchanged.
+  defp expand_nested_value(value) when is_binary(value) do
+    if detect_nested_json(value) do
+      # Keep nested objects ordered too.
+      case Jason.decode(value, objects: :ordered_objects) do
+        {:ok, nested} -> expand_nested_json(nested)
+        {:error, _} -> value
+      end
+    else
+      value
+    end
+  end
+
+  defp expand_nested_value(value), do: expand_nested_json(value)
 end
