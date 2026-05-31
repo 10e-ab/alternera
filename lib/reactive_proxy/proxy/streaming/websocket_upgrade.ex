@@ -296,11 +296,33 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # ── upstream socket ───────────────────────────────────────────────────
 
   defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id}, parsed) do
-    connect_tls(parsed.host, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
+    with :ok <- ssrf_check(parsed.host, parsed.port) do
+      connect_tls(parsed.host, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
+    end
   end
 
   defp open_upstream(%{tenant_id: tenant_id}, parsed) do
-    connect_tcp(parsed.host, parsed.port, ws_connect_timeout(tenant_id))
+    with :ok <- ssrf_check(parsed.host, parsed.port) do
+      connect_tcp(parsed.host, parsed.port, ws_connect_timeout(tenant_id))
+    end
+  end
+
+  # SECURITY (SSRF): the upstream host/port come from the client-controlled
+  # WebSocket upgrade target, so apply the same SSRF guard as the CONNECT
+  # tunnel and the H1/H2 streaming connect paths.
+  defp ssrf_check(host, port) do
+    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
+           allowlist: ssrf_allowlist
+         ) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[WebSocketUpgrade] SSRF block #{host}:#{port}: #{inspect(reason)}")
+        {:error, {:ssrf_blocked, reason}}
+    end
   end
 
   # Per-tenant upstream connect timeout (TCP/TLS handshake), default 10s.

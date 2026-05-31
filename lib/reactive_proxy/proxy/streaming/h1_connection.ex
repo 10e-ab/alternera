@@ -425,14 +425,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     scheme = Keyword.get(opts, :scheme, :http)
     timeout = Keyword.get(opts, :connect_timeout_ms, @connect_timeout_default)
 
-    case scheme do
-      :http ->
-        connect_tcp(host, port, timeout)
+    # SECURITY (SSRF): the streaming H1 pool resolves its upstream from the
+    # client-controlled request target, so it must enforce the same SSRF guard
+    # the CONNECT tunnel does — otherwise a request to a private/loopback/cloud-
+    # metadata address would be forwarded unchecked.
+    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-      :https ->
-        tenant_id = Keyword.get(opts, :tenant_id)
-        explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
-        connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+    case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
+           allowlist: ssrf_allowlist
+         ) do
+      :ok ->
+        case scheme do
+          :http ->
+            connect_tcp(host, port, timeout)
+
+          :https ->
+            tenant_id = Keyword.get(opts, :tenant_id)
+            explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
+            connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+        end
+
+      {:error, reason} ->
+        Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
+        {:error, {:ssrf_blocked, reason}}
     end
   end
 

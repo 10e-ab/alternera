@@ -2,6 +2,10 @@ import Config
 
 config :reactive_proxy,
   token_signing_secret: "5mMEiUTkroU3kTSCk01pTfQ7YLRdXIoR",
+  # Tests proxy to local TestServer instances on the loopback range; allowlist
+  # them so the SSRF guard on the streaming/CONNECT connect paths doesn't block
+  # them (mirrors config/dev.exs).
+  ssrf_connect_allowlist: ["localhost", "127.0.0.1"],
   # Enable PRO features in test so super admin bypasses work
   pro: true,
   # Enable test mode for testing features

@@ -33,6 +33,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   @default_max_frame_size 16_384
   @default_max_concurrent_streams 100
   @default_idle_close_ms 30_000
+  # Upper bound on outbound DATA bytes buffered per stream when the upstream's
+  # flow-control window is exhausted. Without this, a stalled upstream that
+  # stops sending WINDOW_UPDATE lets `pending` grow unbounded (the send_data
+  # call always replies :ok, so the caller applies no backpressure). Mirrors
+  # `H2HolderCodec.@max_pending_send_per_stream` on the inbound direction.
+  @max_pending_send_per_stream 16 * 1024 * 1024
   # NO_ERROR, REFUSED_STREAM, CANCEL — RFC 7540 §7
   @h2_no_error 0x0
   @h2_refused_stream 0x7
@@ -586,6 +592,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:ok, _stream} ->
         case do_send_data(state, sid, bytes, end_stream?) do
           {:ok, new_state} -> {:reply, :ok, new_state}
+          {:error, reason, new_state} -> {:reply, {:error, reason}, new_state}
         end
 
       :error ->
@@ -645,8 +652,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:ok, frames, new_router} ->
         state = %{state | router: new_router}
         state = Enum.reduce(frames, state, &handle_frame/2)
-        :ok = set_active(sock, state.upstream_transport, :once)
-        {:noreply, state}
+
+        # A fatal frame (HPACK decode error / unsupported CONTINUATION) already
+        # sent GOAWAY + broadcast_close and set `closing?`. Stop the holder
+        # instead of re-arming the socket — otherwise it would zombie, keep
+        # reading a connection every caller was already told is gone, and hold
+        # stream slots until the idle timer.
+        if Map.get(state, :closing?, false) do
+          {:stop, :normal, state}
+        else
+          :ok = set_active(sock, state.upstream_transport, :once)
+          {:noreply, state}
+        end
 
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] frame parse error: #{inspect(reason)}")
@@ -764,7 +781,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
           send_frame(state, encode_goaway(0, protocol_error_code()))
           broadcast_close(state, {:hpack_decode_error, reason})
-          state
+          Map.put(state, :closing?, true)
       end
     else
       # HEADERS without END_HEADERS must be followed by a CONTINUATION
@@ -780,7 +797,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
       send_frame(state, encode_goaway(0, protocol_error_code()))
       broadcast_close(state, {:protocol_error, :continuation_unsupported})
-      state
+      Map.put(state, :closing?, true)
     end
   end
 
@@ -793,7 +810,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
     send_frame(state, encode_goaway(0, protocol_error_code()))
     broadcast_close(state, {:protocol_error, :continuation_unsupported})
-    state
+    Map.put(state, :closing?, true)
   end
 
   defp handle_frame({:data, sid, end_stream?, payload}, state) do
@@ -1054,6 +1071,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   defp do_send_data(state, sid, bytes, end_stream?) do
+    current_pending =
+      case Map.fetch(state.streams, sid) do
+        {:ok, %{pending_size: ps}} -> ps
+        _ -> 0
+      end
+
+    if current_pending + byte_size(bytes) > @max_pending_send_per_stream do
+      # Upstream stalled with the send window exhausted and the buffer is full —
+      # tear the stream down rather than accumulate unbounded memory. The caller
+      # gets {:error, :send_queue_overflow} (vs the usual :ok) so it can finalize.
+      Logger.warning(
+        "[H2ConnectionHolder] outbound pending_send overflow sid=#{sid} " <>
+          "queued=#{current_pending + byte_size(bytes)}; aborting stream"
+      )
+
+      :telemetry.execute(
+        [:reactive_proxy, :streaming, :send_queue, :overflow],
+        %{system_time: System.system_time(), bytes_queued: current_pending + byte_size(bytes)},
+        %{tenant_id: state.tenant_id, upstream_stream_id: sid, direction: :outbound}
+      )
+
+      send_frame(state, encode_rst_stream(sid, @h2_cancel))
+      {:error, :send_queue_overflow, release_stream(state, sid, :send_queue_overflow)}
+    else
+      do_send_data_buffered(state, sid, bytes, end_stream?)
+    end
+  end
+
+  defp do_send_data_buffered(state, sid, bytes, end_stream?) do
     # If the stream already has pending buffered bytes, append. Don't
     # re-attempt to send — wait for WINDOW_UPDATE.
     case Map.fetch(state.streams, sid) do

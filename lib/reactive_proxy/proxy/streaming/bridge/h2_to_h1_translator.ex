@@ -70,7 +70,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   def start(owner_pid, decoded_request_headers, {host, port, scheme}, opts) do
     ref = make_ref()
 
-    case H1ConnectionPool.acquire(Keyword.get(opts, :tenant_id), host, port, scheme) do
+    acquire_opts =
+      case Keyword.get(opts, :connect_timeout_ms) do
+        nil -> []
+        ms -> [connect_timeout_ms: ms]
+      end
+
+    case H1ConnectionPool.acquire(Keyword.get(opts, :tenant_id), host, port, scheme, acquire_opts) do
       {:ok, pool_pid} ->
         # Return the handle as soon as the translator process exists. We do NOT
         # wait for a `:ready` round-trip from the child: `spawn_link` already
@@ -135,11 +141,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       {:error, :noproc} ->
         Logger.warning("[H2ToH1Translator] pool gone before checkout; re-acquiring once")
 
+        acquire_opts =
+          case Keyword.get(opts, :connect_timeout_ms) do
+            nil -> []
+            ms -> [connect_timeout_ms: ms]
+          end
+
         case H1ConnectionPool.acquire(
                Keyword.get(opts, :tenant_id),
                Keyword.fetch!(opts, :host),
                Keyword.fetch!(opts, :port),
-               scheme
+               scheme,
+               acquire_opts
              ) do
           {:ok, fresh_pool} -> H1ConnectionPool.transaction(fresh_pool, fun)
           {:error, _} = err -> err

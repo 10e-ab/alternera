@@ -16,6 +16,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # for the dispatch path (it builds an inbound SETTINGS frame in
   # `build_settings_frame/1`); all other frame types are interpreted by
   # `Streaming.H2FrameRouter` / `Streaming.H2HpackCodecPair`.
+  # Upper bound on bytes buffered while peeking for the first HEADERS frame.
+  # Guards against a client that streams endless non-HEADERS frames without ever
+  # opening a stream (the per-read recv timeout doesn't bound total growth).
+  @peek_max_bytes 262_144
+
   @frame_type_settings 0x04
 
   # Settings parameters used when constructing our SETTINGS frame.
@@ -490,6 +495,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         case find_authority(frames, codec) do
           {:ok, authority, scheme, path, host_header, _codec_after} ->
             {:ok, cumulative, authority, scheme, path, host_header}
+
+          :not_found when byte_size(cumulative) > @peek_max_bytes ->
+            # Bound the pre-HEADERS accumulator: a client that streams an endless
+            # run of valid non-HEADERS frames (PING/SETTINGS/WINDOW_UPDATE) while
+            # never opening a stream would otherwise grow `cumulative` without
+            # limit (the 5s recv timeout is per-read and resets each chunk),
+            # exhausting BEAM memory. Initial control frames before HEADERS are
+            # tiny, so this cap is generous.
+            {:error, :peek_limit_exceeded}
 
           :not_found ->
             case do_recv(sock, transport, 5_000) do

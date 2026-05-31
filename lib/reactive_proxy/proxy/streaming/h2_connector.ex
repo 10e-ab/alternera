@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
@@ -24,7 +25,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     connect_timeout = Keyword.get(opts, :connect_timeout_ms, @default_connect_timeout)
     handshake_timeout = Keyword.get(opts, :handshake_timeout_ms, @default_handshake_timeout)
 
-    with {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout),
+    # SECURITY (SSRF): the streaming H2 path resolves its upstream from the
+    # client-controlled `:authority`, so it must enforce the same SSRF guard the
+    # CONNECT tunnel does — otherwise a request to `169.254.169.254` (cloud
+    # metadata) or any private/loopback address would be forwarded unchecked.
+    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    with :ok <- ssrf_check(host, port, ssrf_allowlist),
+         {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout),
          :ok <- verify_alpn_h2(socket, scheme),
          :ok <- send_preface_and_settings(socket, scheme),
          {:ok, peer_settings} <- read_peer_settings(socket, scheme, handshake_timeout),
@@ -33,6 +41,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       {:ok, socket, peer_settings}
     else
       {:error, _} = err -> err
+    end
+  end
+
+  defp ssrf_check(host, port, allowlist) do
+    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[H2Connector] SSRF block #{host}:#{port}: #{inspect(reason)}")
+        {:error, {:ssrf_blocked, reason}}
     end
   end
 

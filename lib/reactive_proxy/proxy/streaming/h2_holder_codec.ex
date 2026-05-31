@@ -1474,8 +1474,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           if end_stream_on_headers? do
             state
           else
-            state = send_inbound(state, encode_frame(0x0, end_stream_flag(), sid, body_bin))
-            state
+            # Chunk the mock body into <= peer-max-frame-size DATA frames.
+            # Emitting the whole body as one frame violates RFC 7540 §4.2 for
+            # any mock larger than MAX_FRAME_SIZE (default 16384) → the client
+            # RSTs with FRAME_SIZE_ERROR. (Per-window flow control for very
+            # large mock bodies to a strict default-window client is a separate
+            # follow-up — it needs the synchronous mock-serve path to buffer +
+            # drain like the upstream path does.)
+            send_mock_body_framed(state, sid, body_bin)
           end
 
         %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
@@ -1529,6 +1535,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # (handled in the DATA clause) to discard the request body cleanly.
         if inbound_end_stream?, do: release_stream(state, sid), else: state
     end
+  end
+
+  # Emit a mock response body as one or more DATA frames, each <= the peer's
+  # MAX_FRAME_SIZE; the final frame carries END_STREAM.
+  defp send_mock_body_framed(state, sid, body_bin) do
+    send_mock_body_chunks(state, sid, body_bin, max_data_frame_size(state))
+  end
+
+  defp send_mock_body_chunks(state, sid, bytes, cap) when byte_size(bytes) <= cap do
+    send_inbound(state, encode_frame(0x0, end_stream_flag(), sid, bytes))
+  end
+
+  defp send_mock_body_chunks(state, sid, bytes, cap) do
+    <<chunk::binary-size(cap), rest::binary>> = bytes
+    state = send_inbound(state, encode_frame(0x0, 0, sid, chunk))
+    send_mock_body_chunks(state, sid, rest, cap)
   end
 
   defp normalize_mock_headers(headers) when is_map(headers) do
@@ -2514,7 +2536,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
            decoded_headers,
            {host, port, scheme},
            tenant_id: state.tenant_id,
-           request_end_stream?: end_stream?
+           request_end_stream?: end_stream?,
+           # Honour the tenant's upstream connect timeout (was silently falling
+           # back to the pool's 10s default).
+           connect_timeout_ms:
+             ReactiveProxy.Settings.get_pool_setting(
+               state.tenant_id,
+               :upstream_connect_timeout_ms
+             )
          ) do
       {:ok, translator_handle} ->
         %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
