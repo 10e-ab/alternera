@@ -107,21 +107,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       h1_headers
       |> Enum.reject(fn {k, _} ->
         lower = String.downcase(k)
-        # Drop hop-by-hop and the Host header (replaced by :authority above).
-        # Accept-Encoding is FORWARDED verbatim — matching the H1→H1 path and
-        # every other forwarding path in the proxy. The streaming bridge passes
-        # response DATA frames through unchanged (it does NOT decompress), and
-        # the recorder decompresses independently (FR-029h), so honouring the
-        # client's compression preference is both correct and faster for
-        # text-heavy APIs. (The retired `MintHttp2Pool` H1→H2 path stripped it
-        # because it decoded/re-encoded bodies end-to-end; that no longer
-        # applies to the streaming bridge.)
+        # Drop hop-by-hop, the Host header (replaced by :authority above), and
+        # Accept-Encoding. Stripping Accept-Encoding is intentional: the bridge
+        # forwards response DATA frames verbatim without decompressing, so the
+        # upstream MUST return an uncompressed body — otherwise a client that
+        # can't decompress the forwarded bytes gets garbage, and body inspection
+        # (mock/spy matchers) needs plaintext. (Pinned by
+        # `header_translation_http2_to_http1_test` "Accept-Encoding request
+        # header preserved" + docs/HEADER_TRANSLATION_ISSUES_ROOT_CAUSE.md.)
         # Also drop any client-supplied colon-prefixed header (e.g. a literal
         # `:method:` line). Left in, it would be lowercased into a second
         # `:method`/`:path`/… pseudo-header on the H2 side; RFC 7540 §8.1.2.1
         # forbids duplicate pseudo-headers, so a conformant upstream RSTs the
         # stream — which on a shared holder can disrupt other tenants' streams.
-        lower in hop_set or lower == "host" or String.starts_with?(lower, ":")
+        lower in hop_set or lower == "host" or lower == "accept-encoding" or
+          String.starts_with?(lower, ":")
       end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 

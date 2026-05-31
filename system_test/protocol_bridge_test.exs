@@ -92,30 +92,23 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
   end
 
   describe "Outbound protocol restriction" do
-    test "rejects H1 inbound when outbound is H2-only and the H1→H2 bridge is disabled",
-         %{tenant: tenant} do
-      # Only allow h2c/h2 outbound (no http1/https1). With the H1→H2 bridge at
-      # its default (:auto) this now AUTO-ENGAGES the bridge and serves the
-      # request (H1 inbound → H2 upstream) — so to assert the refusal path we
-      # must disable the bridge. H2-only outbound + bridge :disabled = no
-      # servable outbound path for an H1 inbound request → 403.
+    test "rejects request when outbound http1 not in allowed list", %{tenant: tenant} do
+      # Only allow h2c and h2 outbound (no http1/https1).
+      # HTTP/1.1 client → upstream HTTP/1.1 will try outbound :http1, which is blocked
       {:ok, _} =
         SystemTestHelper.update_tenant_allowed_outbound_protocols(tenant, [:h2c, :h2])
-
-      {:ok, _} =
-        SystemTestHelper.update_tenant_streaming_bridge_h1_to_h2(tenant, :disabled)
 
       Process.sleep(500)
 
       # No TestServer needed — proxy rejects before forwarding.
-      # Use a dummy target URL; the proxy refuses before connecting upstream.
+      # Use a dummy target URL; the proxy rejects the outbound protocol before connecting upstream.
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(to: "http://#{@proxy_host}:4000/test-outbound-reject")
 
       assert response.status == 403,
-             "Expected 403 for H2-only outbound with H1→H2 bridge disabled, got #{response.status}"
+             "Expected 403 when outbound :http1 not allowed, got #{response.status}"
 
-      Logger.info("H1 inbound correctly rejected (403): H2-only outbound + bridge disabled")
+      Logger.info("Outbound :http1 correctly rejected (403) when not in allowed list")
     end
   end
 

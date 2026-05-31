@@ -680,16 +680,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             close_socket(socket)
             :handled
 
-          not h1_inbound_serviceable?(tenant_id) ->
-            # No servable outbound path for this H1 inbound request. A direct
-            # H1 outbound (:http1 / :https1) serves H1→H1; an H2 outbound
-            # (:h2 / :h2c) is servable via the H1→H2 bridge (H1PoolForwarder
-            # `forward/2` condition #3) UNLESS the tenant explicitly disabled it
-            # (streaming_bridge_h1_to_h2: :disabled). When neither applies, reject
-            # 403 here so callers get a clear policy refusal instead of a 502 from
-            # a forced upstream connect attempt. Mirrors
-            # `BridgePolicy.check_outbound_policy/3` (`:protocol_not_allowed`)
-            # which `HttpProxyServer.determine_error_status/1` maps to 403.
+          not h1_outbound_reachable?(tenant_id) ->
+            # Tenant's `allowed_outbound_protocols` doesn't permit any H1
+            # outbound (:http1 / :https1). HTTP/1.1 inbound can't bridge to
+            # H2-only outbound here: a cleartext request would need :h2c and a
+            # TLS one :h2, so "any H2 allowed" is NOT sufficient (e.g. cleartext
+            # + :h2-only must still 403, not connect). Reject 403 here so callers
+            # get a clear policy refusal instead of a 502/404 from a forced
+            # upstream attempt. Mirrors `BridgePolicy.check_outbound_policy/3`
+            # (`:protocol_not_allowed`) which
+            # `HttpProxyServer.determine_error_status/1` maps to 403.
             outbound = Settings.get_allowed_outbound_protocols_set(tenant_id)
 
             Logger.warning(
@@ -719,25 +719,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # An H1 inbound request is serviceable when the tenant allows a direct H1
-  # outbound (:http1 / :https1 → H1→H1) OR an H2 outbound (:h2 / :h2c) that the
-  # H1→H2 bridge can reach. The bridge auto-engages for H2-only outbound
-  # (H1PoolForwarder's `h1_outbound_disallowed?` branch) unless the tenant
-  # explicitly set `streaming_bridge_h1_to_h2: :disabled`, in which case there
-  # is no servable path and we refuse. We consult H1PoolForwarder's setting
-  # resolver so the gate and the forwarder agree on a single source of truth —
-  # otherwise this gate would 403 exactly the traffic the bridge was built to
-  # serve (the `H1ToH2Translator` dead-code bug).
-  defp h1_inbound_serviceable?(tenant_id) do
+  defp h1_outbound_reachable?(tenant_id) do
     set = Settings.get_allowed_outbound_protocols_set(tenant_id)
-    h1_direct = MapSet.member?(set, :http1) or MapSet.member?(set, :https1)
-
-    h2_bridgeable =
-      (MapSet.member?(set, :h2) or MapSet.member?(set, :h2c)) and
-        ReactiveProxy.Proxy.Streaming.H1PoolForwarder.bridge_h1_to_h2_setting(tenant_id) !=
-          :disabled
-
-    h1_direct or h2_bridgeable
+    MapSet.member?(set, :http1) or MapSet.member?(set, :https1)
   end
 
   # Send an empty SETTINGS frame, then GOAWAY with HTTP_1_1_REQUIRED
