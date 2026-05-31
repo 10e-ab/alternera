@@ -117,8 +117,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # Spawn FIRST so that acquire/open_stream run inside the translator
     # process — H2ConnectionHolder dispatches `{:h2_stream, ref, _}` events
     # to whichever pid called open_stream, so it must be the loop owner.
+    #
+    # `spawn` (NOT `spawn_link`): the owner is `H1PoolForwarder`, which does not
+    # trap exits and coordinates the translator purely via the init handshake +
+    # `:exchange_done`/`abort` messages. A `spawn_link` would propagate ANY
+    # translator crash (init OR loop) straight into the forwarder, tearing down
+    # the inbound connection as a TCP RST. With plain `spawn`: an init crash
+    # dies silently and the owner falls back via the start guard below; a loop
+    # crash is caught by `run/1`'s try/rescue and finalized as a clean 502.
     pid =
-      spawn_link(fn ->
+      spawn(fn ->
         case H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
                connect_timeout_ms: connect_timeout
              ) do
@@ -205,16 +213,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
                   finalize_reason: nil
                 }
 
-                # If caller already buffered a body, feed it now before
-                # entering the receive loop.
-                state =
-                  if byte_size(request_body) > 0 do
-                    forward_request_body(state, request_body, request_end_stream?)
-                  else
-                    state
-                  end
-
-                run(state)
+                run(state, request_body, request_end_stream?)
 
               {:error, reason} ->
                 send(parent, {init_ref, {:error, {:open_stream_failed, reason}}})
@@ -229,12 +228,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {^init_ref, {:ok, handle}} -> {:ok, handle}
       {^init_ref, {:error, _} = err} -> err
     after
-      connect_timeout + 2_000 ->
-        # Unlink BEFORE killing: `spawn_link` is bidirectional, so a `:kill`
-        # would propagate an EXIT(:killed) back to the caller (H1PoolForwarder),
-        # which does not trap exits and would crash instead of receiving
-        # `{:error, :translator_start_timeout}`.
-        Process.unlink(pid)
+      # Must outlive a cold acquire (`connect_timeout`) PLUS the holder's
+      # `open_stream` GenServer.call (30s default) — a shorter guard would kill
+      # a slow-but-progressing start under a loaded holder and force a spurious
+      # `:translator_start_timeout` → H1 fallback. `spawn` (not linked), so the
+      # kill can't touch the caller.
+      connect_timeout + 32_000 ->
         Process.exit(pid, :kill)
         {:error, :translator_start_timeout}
     end
@@ -263,15 +262,33 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   ## ── translator loop ────────────────────────────────────────────────────
 
-  defp run(state) do
-    # NOTE: an unhandled crash here propagates EXIT to H1PoolForwarder via
-    # `spawn_link` (the forwarder does NOT trap exits), tearing down the
-    # inbound socket as a TCP RST. This fail-fast asymmetry vs `H2ToH1Translator`
-    # (which wraps the exchange in try/rescue and notifies the owner) is
-    # intentional: unlike the H2 owner there is no codec waiting for a specific
-    # message to RST an H2 stream, so a TCP reset is an acceptable substitute
-    # for a 502. All clean-exit paths flow through `finalize/2`.
-    loop(state)
+  defp run(state, request_body, request_end_stream?) do
+    # Feed any pre-read body, then run the loop — all under try/rescue so an
+    # unhandled crash becomes a well-formed 502 (via finalize/2) instead of a
+    # bare TCP RST. The process is unlinked (`spawn`), so a crash here can't
+    # touch H1PoolForwarder regardless; finalize notifies the owner so it can
+    # record the exchange and the inbound client gets an actual response.
+    try do
+      state =
+        if byte_size(request_body) > 0 do
+          forward_request_body(state, request_body, request_end_stream?)
+        else
+          state
+        end
+
+      loop(state)
+    rescue
+      e ->
+        Logger.error(
+          "[H1ToH2Translator] crash: " <> Exception.format(:error, e, __STACKTRACE__)
+        )
+
+        finalize(state, {:crash, Exception.message(e)})
+    catch
+      kind, reason ->
+        Logger.error("[H1ToH2Translator] crash: #{inspect({kind, reason})}")
+        finalize(state, {:crash, {kind, reason}})
+    end
   end
 
   defp loop(%{response_done?: true, request_done?: true} = state) do
@@ -1056,6 +1073,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp finalize(state, reason) do
+    # If we're finalizing before any response head reached the wire (upstream
+    # RST_STREAM before HEADERS, idle timeout, send error, or a crash), the
+    # inbound H1 client has received zero bytes — a bare FIN reads as
+    # ERR_EMPTY_RESPONSE. Write a best-effort 502 so the client gets an actual
+    # HTTP response. No-op when a head was already sent (`response_status` set)
+    # or the socket is already closed (the send just errors harmlessly).
+    if is_nil(state.response_status) and not state.inbound_closed? do
+      _ =
+        inbound_send(
+          state,
+          "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    end
+
     summary = %{
       # `response_status` is nil until upstream HEADERS are processed. If the
       # exchange aborts first (timeout, upstream reset, inbound close), default

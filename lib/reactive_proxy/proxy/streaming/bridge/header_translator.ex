@@ -116,7 +116,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         # text-heavy APIs. (The retired `MintHttp2Pool` H1→H2 path stripped it
         # because it decoded/re-encoded bodies end-to-end; that no longer
         # applies to the streaming bridge.)
-        lower in hop_set or lower == "host"
+        # Also drop any client-supplied colon-prefixed header (e.g. a literal
+        # `:method:` line). Left in, it would be lowercased into a second
+        # `:method`/`:path`/… pseudo-header on the H2 side; RFC 7540 §8.1.2.1
+        # forbids duplicate pseudo-headers, so a conformant upstream RSTs the
+        # stream — which on a shared holder can disrupt other tenants' streams.
+        lower in hop_set or lower == "host" or String.starts_with?(lower, ":")
       end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 

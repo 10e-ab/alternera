@@ -269,7 +269,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     settings_payload =
       <<0x4::16, @initial_window_size::32, 0x3::16, max_streams::32>>
 
-    settings_frame = [<<12::24, 0x4::8, 0::8, 0::1, 0::31>>, settings_payload]
+    settings_frame = [<<byte_size(settings_payload)::24, 0x4::8, 0::8, 0::1, 0::31>>, settings_payload]
     window_update_frame = [<<4::24, 0x8::8, 0::8, 0::1, 0::31>>, <<0::1, @initial_window_delta::31>>]
     [settings_frame, window_update_frame]
   end
@@ -526,6 +526,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     %{state | pending_rule_meta: Map.delete(state.pending_rule_meta, sid)}
   end
 
+  # Forward request DATA to the upstream holder, releasing the inbound stream if
+  # the send fails. The holder returns `{:error, :send_queue_overflow}` (and has
+  # already RST'd the upstream stream + freed its slot) when its 16 MiB per-
+  # stream buffer fills, or `{:error, :no_such_stream}` if the stream is gone.
+  # In both cases we must RST the inbound stream and `release_stream` so the
+  # codec's StreamBudget claim + stream entry + recording don't leak (a stale
+  # entry would also reject every further DATA frame). Returns `{:ok, state}` on
+  # success or `{:released, state}` after cleanup.
+  defp send_upstream_or_release(state, sid, handle, bytes, end_stream?) do
+    case H2ConnectionHolder.send_data(handle, bytes, end_stream?) do
+      :ok ->
+        {:ok, state}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H2HolderCodec] upstream send_data failed sid=#{sid}: #{inspect(reason)}; releasing stream"
+        )
+
+        state = send_inbound_rst(state, sid, h2_cancel())
+        {:released, release_stream(state, sid)}
+    end
+  end
+
   # Defensive: an orderly translator exit should already have removed its stream
   # entry (via :exchange_done/:exchange_failed). If the entry is still present,
   # the notification was lost — log so the leak is diagnosable instead of silent.
@@ -703,16 +726,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     case Map.fetch(state.streams, sid) do
       {:ok, %{handle: handle}} when not is_nil(handle) ->
-        if byte_size(buffered) > 0 do
-          _ = H2ConnectionHolder.send_data(handle, buffered, true)
-        else
-          _ = H2ConnectionHolder.send_data(handle, <<>>, true)
-        end
+        data = if byte_size(buffered) > 0, do: buffered, else: <<>>
 
-        # Record the request body bytes we'd have captured incrementally.
-        update_stream_rec(state, sid, fn rec ->
-          Recording.capture_request_data(rec, buffered)
-        end)
+        case send_upstream_or_release(state, sid, handle, data, true) do
+          {:ok, state} ->
+            # Record the request body bytes we'd have captured incrementally.
+            update_stream_rec(state, sid, fn rec ->
+              Recording.capture_request_data(rec, buffered)
+            end)
+
+          {:released, state} ->
+            state
+        end
 
       _ ->
         # open_upstream_stream already RST'd on failure; nothing to flush.
@@ -1719,9 +1744,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         end
 
       {:ok, %{handle: handle} = entry} when not is_nil(handle) ->
-        _ = H2ConnectionHolder.send_data(handle, payload, end_stream?)
-        new_rec = Recording.capture_request_data(entry.rec, payload)
-        %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+        case send_upstream_or_release(state, sid, handle, payload, end_stream?) do
+          {:ok, state} ->
+            new_rec = Recording.capture_request_data(entry.rec, payload)
+            %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+
+          {:released, state} ->
+            state
+        end
 
       _ ->
         # DATA on an unknown stream — likely already RST'd. Drop.
@@ -1879,17 +1909,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         case Map.fetch(state.streams, sid) do
           {:ok, %{handle: handle}} when not is_nil(handle) ->
-            if byte_size(buffered) > 0,
-              do: _ = H2ConnectionHolder.send_data(handle, buffered, end_stream?)
+            # Send the buffered body (or an empty END_STREAM so the upstream
+            # finalises its half) and release the stream if the holder's buffer
+            # overflowed.
+            data = if byte_size(buffered) > 0, do: buffered, else: <<>>
+            send_es? = end_stream? or byte_size(buffered) == 0
 
-            # Empty-body END_STREAM still has to land on the wire so
-            # the upstream finalises its half of the stream.
-            if end_stream? and byte_size(buffered) == 0,
-              do: _ = H2ConnectionHolder.send_data(handle, <<>>, true)
+            send_result =
+              if byte_size(buffered) > 0 or end_stream? do
+                send_upstream_or_release(state, sid, handle, data, send_es?)
+              else
+                {:ok, state}
+              end
 
-            update_stream_rec(state, sid, fn rec ->
-              Recording.capture_request_data(rec, buffered)
-            end)
+            case send_result do
+              {:released, state} ->
+                state
+
+              {:ok, state} ->
+                update_stream_rec(state, sid, fn rec ->
+                  Recording.capture_request_data(rec, buffered)
+                end)
+            end
 
           _ ->
             state
