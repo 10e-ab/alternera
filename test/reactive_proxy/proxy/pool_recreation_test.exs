@@ -125,7 +125,7 @@ defmodule ReactiveProxy.Proxy.PoolRecreationTest do
 
   describe "pool count changes" do
     test "increasing pool count adds new pools", %{tenant: tenant} do
-      # This is a conceptual test - actual pool creation is handled by MintPoolHttpClient
+      # This is a conceptual test - actual pool creation is handled by the H1 connection pool
       {:ok, updated} =
         tenant
         |> Ash.Changeset.for_update(:update_pool_settings, %{http1_pool_size: 50})
