@@ -1831,18 +1831,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] h2c upgrade failed: #{inspect(reason)}")
         # Record the failed upgrade so it's visible in the monitor, matching
-        # the other early-exit failure paths in forward/2. The socket is
-        # already closed by execute_upgrade; this only writes the exchange row.
+        # the other early-exit failure paths in forward/2.
         emit_failure_recording(state, parsed, start_recording(state, parsed), 502)
+        # `execute_upgrade` does NOT close inbound on failure, so return `:ok`
+        # and let `handle_connection/2`'s cleanup close it (mirrors the
+        # WebSocket sibling `handoff_to_legacy_for_ws/2`). Returning `:hijacked`
+        # here would skip the close — on the CONNECT-MITM TLS path that leaks
+        # the inbound SSL socket and the tenant connection slot.
+        :ok
 
       _ ->
-        :ok
+        # Success: socket ownership has transferred to the holder codec, so
+        # the H1 forwarder must NOT close it.
+        :hijacked
     end
-
-    # Either branch: socket ownership has transferred to the holder
-    # codec (success) or was closed (failure). Either way the H1
-    # forwarder is done with this inbound connection.
-    :hijacked
   end
 
   defp forward(state, parsed) do
@@ -2398,6 +2400,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     after
       120_000 ->
         Logger.warning("[H1PoolForwarder] H1→H2 bridge translator timeout")
+        # Abort the still-running translator so it finalizes and exits now,
+        # which triggers the holder's caller-down monitor to release its H2
+        # stream slot immediately — otherwise the orphaned translator holds
+        # the slot until its own idle timer (~recv_timeout_ms) fires. Mirrors
+        # the body-forwarding error path's abort/2 call.
+        ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.abort(handle, :owner_timeout)
         emit_bridge_failure_recording(state, parsed, rec_acc, 504)
         {:ok, :close, state}
     end

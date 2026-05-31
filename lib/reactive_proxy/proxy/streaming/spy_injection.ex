@@ -115,10 +115,22 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
         _ -> base
       end
 
-    case extract_failure_reasons(assertion_results) do
-      "" -> base
-      reasons -> base ++ [{"reactive-proxy-test-failure-reason", reasons}]
-    end
+    lines =
+      case extract_failure_reasons(assertion_results) do
+        "" -> base
+        reasons -> base ++ [{"reactive-proxy-test-failure-reason", reasons}]
+      end
+
+    # Strip CR/LF from every value: these pairs are spliced verbatim into the
+    # raw HTTP/1.1 head (`splice_into_raw/2` and the bridge head serializer).
+    # A failure `reason` can embed raw upstream response bytes (e.g. a failed
+    # body assertion's body preview), so an unsanitized CRLF would terminate
+    # the header line early and inject arbitrary headers/body into the
+    # client-visible response (HTTP response splitting). Sanitizing at this
+    # single choke point covers all downstream sinks.
+    Enum.map(lines, fn {k, v} ->
+      {k, v |> to_string() |> String.replace(["\r", "\n"], " ")}
+    end)
   end
 
   @doc """
