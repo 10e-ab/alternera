@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   @moduletag :streaming
 
   require Ash.Query
-  alias ReactiveProxy.SystemTest.{ByteFaithfulHelper, SystemTestHelper}
+  alias ReactiveProxy.SystemTest.{StreamingRawUpstreamHelper, SystemTestHelper}
 
   @proxy_host "127.0.0.1"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -152,7 +152,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
       test_id = "routing-https-h1-#{System.unique_integer([:positive])}"
 
       {:ok, ssl_sock} =
-        ByteFaithfulHelper.connect_https_proxy("localhost", port, from_ip: @client_ip)
+        StreamingRawUpstreamHelper.connect_https_proxy("localhost", port, from_ip: @client_ip)
 
       req =
         "GET /probe HTTP/1.1\r\n" <>
@@ -162,7 +162,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
           "Connection: close\r\n\r\n"
 
       :ok = :ssl.send(ssl_sock, req)
-      _ = ByteFaithfulHelper.recv_tls_response(ssl_sock, 3_000)
+      _ = StreamingRawUpstreamHelper.recv_tls_response(ssl_sock, 3_000)
       :ssl.close(ssl_sock)
 
       ex = wait_for_exchange(test_id)

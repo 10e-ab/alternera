@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -35,7 +35,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRuleHostRewriteTlsTest do
 
   @moduletag :system_test
 
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"

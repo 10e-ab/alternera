@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/websocket_echo_server.ex")
 Code.require_file("system_test/support/websocket_client.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.SystemTest.WebSocketClient
   alias ReactiveProxy.SystemTest.WebSocketEchoServer

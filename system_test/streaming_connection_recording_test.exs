@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/h2_capture_upstream.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.InboundConnection
   alias ReactiveProxy.Proxy.OutboundConnection
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.H2CaptureUpstream
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
