@@ -986,6 +986,32 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
+  Update tenant's H1→H2 streaming-bridge control (`:auto`, `:force_on`,
+  `:disabled`). `:disabled` makes an H2-only-outbound tenant refuse H1
+  inbound (403) instead of bridging.
+
+  Returns the updated tenant.
+  """
+  def update_tenant_streaming_bridge_h1_to_h2(tenant, value)
+      when value in [:auto, :force_on, :disabled] do
+    case update_tenant_via_api(tenant.id, %{streaming_bridge_h1_to_h2: value}) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info(
+          "Updated streaming_bridge_h1_to_h2 to #{inspect(value)} for tenant #{tenant.id}"
+        )
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update streaming_bridge_h1_to_h2: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
   Update tenant's masking settings.
 
   ## Options

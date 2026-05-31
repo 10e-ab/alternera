@@ -2007,14 +2007,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Mirrors `H2HolderCodec`'s auto-engage logic so operators don't need separate
   # flags per direction.
 
-  # T110: Returns :auto | :force_on | :disabled.
-  # :auto preserves legacy auto-engage behaviour.
-  # :force_on always routes through the H1→H2 bridge when protocols mismatch.
-  # :disabled refuses the bridge; for H1 inbound, bridge_refusal_action :retry_on_h1
-  # is asymmetric (no RST_STREAM on H1) and silently downgrades to :error (403 + close).
-  defp bridge_h1_to_h2_setting(nil), do: :auto
+  @doc """
+  Resolve the effective H1→H2 bridge control for a tenant: `:auto`,
+  `:force_on`, or `:disabled`.
 
-  defp bridge_h1_to_h2_setting(tenant_id) when is_binary(tenant_id) do
+  - `:auto` preserves legacy auto-engage behaviour.
+  - `:force_on` always routes through the H1→H2 bridge when protocols mismatch.
+  - `:disabled` refuses the bridge; for H1 inbound, `bridge_refusal_action
+    :retry_on_h1` is asymmetric (no RST_STREAM on H1) and silently downgrades
+    to `:error` (403 + close).
+
+  Legacy boolean DB values map `true → :force_on`, `false → :auto`; nil/unknown
+  fall back to app-env then `:auto`.
+
+  Public so the H1-inbound dispatch gate (`HttpProxyServer`) and this forwarder
+  share a single source of truth for whether the bridge is available — the gate
+  must not 403 H2-only-outbound H1 traffic that this module would otherwise
+  bridge (FR-020 / condition #3 in `forward/2`).
+  """
+  @spec bridge_h1_to_h2_setting(binary() | nil) :: :auto | :force_on | :disabled
+  def bridge_h1_to_h2_setting(nil), do: :auto
+
+  def bridge_h1_to_h2_setting(tenant_id) when is_binary(tenant_id) do
     case tenant_setting(tenant_id, :streaming_bridge_h1_to_h2) do
       v when v in [:auto, :force_on, :disabled] ->
         v
