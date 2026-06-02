@@ -1050,10 +1050,18 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp write_cert_config(config_file, san_entries) do
+    # basicConstraints/subjectKeyIdentifier/authorityKeyIdentifier are required for
+    # robust chain building by Apple's Security framework (and therefore .NET on
+    # macOS), which links leaf→CA by key ID. These extensions are only applied at
+    # signing time (openssl x509 -req -extfile -extensions v3_req), where the -CA
+    # cert is in context, so authorityKeyIdentifier=keyid resolves correctly.
     config_content = """
     [v3_req]
+    basicConstraints = critical, CA:FALSE
     keyUsage = critical, digitalSignature, keyEncipherment, dataEncipherment
     extendedKeyUsage = serverAuth
+    subjectKeyIdentifier = hash
+    authorityKeyIdentifier = keyid, issuer
     subjectAltName = #{san_entries}
     """
 
@@ -1240,7 +1248,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file, serial_args) do
-    validity_days = ca_remaining_validity_days(ca_cert)
+    # Cap leaf validity at @cert_validity_days. Apple's Security framework rejects
+    # TLS server certs valid for more than 398 days (CSSMERR_TP_CERT_SUSPENDED),
+    # and .NET on macOS — which delegates validation to that framework — surfaces
+    # the rejection as RemoteCertificateNameMismatch. Without the cap, leaves
+    # inherit the CA's multi-year remaining validity and break those clients.
+    validity_days = min(ca_remaining_validity_days(ca_cert), @cert_validity_days)
 
     [
       "x509",
