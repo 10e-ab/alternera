@@ -45,14 +45,25 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
   end
 
   @impl true
-  def handle_event("add_label", %{"key" => key, "value" => value}, socket)
-      when is_binary(key) and key != "" do
-    rule = socket.assigns.rule
+  def handle_event("update_new_label", %{"field" => "key", "value" => value}, socket) do
+    {:noreply, assign(socket, :new_label_key, value)}
+  end
+
+  def handle_event("update_new_label", %{"field" => "value", "value" => value}, socket) do
+    {:noreply, assign(socket, :new_label_value, value)}
+  end
+
+  def handle_event("add_label", params, socket) do
+    # Accept both the phx-click path (values tracked in assigns via
+    # update_new_label) and a legacy form-submit payload, if any.
+    key = params["key"] || socket.assigns.new_label_key || ""
+    value = params["value"] || socket.assigns.new_label_value || ""
     trimmed_key = String.trim(key)
 
     if trimmed_key == "" do
       {:noreply, socket}
     else
+      rule = socket.assigns.rule
       updated_labels = Map.put(rule.labels || %{}, trimmed_key, value || "")
       updated_rule = Map.put(rule, :labels, updated_labels)
 
@@ -63,8 +74,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
        |> assign(:new_label_value, "")}
     end
   end
-
-  def handle_event("add_label", _params, socket), do: {:noreply, socket}
 
   def handle_event("remove_label", %{"key" => key}, socket) do
     rule = socket.assigns.rule
@@ -974,15 +983,17 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                   </button>
                 </div>
 
-                <form
-                  phx-submit="add_label"
-                  phx-target={@myself}
-                  class="flex items-center gap-2"
-                >
+                <%!-- Not a <form>: nesting forms is invalid HTML and would break
+                      the parent rule form's submit. Track field values via phx-blur
+                      and add the label with a phx-click button. --%>
+                <div class="flex items-center gap-2">
                   <input
                     type="text"
                     name="key"
                     value={@new_label_key}
+                    phx-blur="update_new_label"
+                    phx-value-field="key"
+                    phx-target={@myself}
                     placeholder="Key (e.g., env)"
                     class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
@@ -990,16 +1001,21 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
                     type="text"
                     name="value"
                     value={@new_label_value}
+                    phx-blur="update_new_label"
+                    phx-value-field="value"
+                    phx-target={@myself}
                     placeholder="Value (e.g., prod)"
                     class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                   />
                   <button
-                    type="submit"
+                    type="button"
+                    phx-click="add_label"
+                    phx-target={@myself}
                     class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
                   </button>
-                </form>
+                </div>
               </div>
             </div>
 
