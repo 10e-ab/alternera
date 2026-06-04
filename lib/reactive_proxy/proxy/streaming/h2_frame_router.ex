@@ -67,6 +67,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   @spec new() :: t()
   def new, do: %__MODULE__{}
 
+  @doc "Bytes received but not yet parsed into a complete frame (partial-frame remainder)."
+  @spec pending(t()) :: binary()
+  def pending(%__MODULE__{buffer: buffer}), do: buffer
+
   @spec feed(t(), binary()) :: {:ok, [frame()], t()} | {:error, term()}
   def feed(%__MODULE__{} = state, bytes) when is_binary(bytes) do
     parse_loop(%__MODULE__{state | buffer: state.buffer <> bytes}, [])

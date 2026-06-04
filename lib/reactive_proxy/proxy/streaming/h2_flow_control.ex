@@ -72,6 +72,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
     end
   end
 
+  @doc """
+  Bytes that may be sent *right now* on `stream_id` — the lesser of the
+  per-stream and connection send windows, floored at 0. Callers send a partial
+  DATA frame of this size when a whole chunk doesn't fit (RFC 7540 §6.9), rather
+  than buffering the chunk and leaving the window unused.
+  """
+  @spec available_send(t(), pos_integer) :: non_neg_integer
+  def available_send(%__MODULE__{} = fc, stream_id) do
+    stream_window = Map.get(fc.stream_send, stream_id, 0)
+    max(0, min(stream_window, fc.connection_send))
+  end
+
   @spec apply_window_update(t(), non_neg_integer, pos_integer) ::
           {:ok, t()} | {:error, :overflow}
   def apply_window_update(%__MODULE__{} = fc, 0, increment)

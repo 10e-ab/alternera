@@ -439,4 +439,195 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       assert {:ok, %{open_streams: 0}} = H2ConnectionHolder.capacity(holder)
     end
   end
+
+  # ── activation / registration race ──────────────────────────────────────
+  #
+  # Reproduces the Salesforce `/aura` hang: an H2-inbound request burst that
+  # fans out to an H2 upstream stalls forever when it lands on a freshly
+  # spawned outbound holder. Root cause: the holder registers itself in the
+  # H2HolderRegistry during init/1 (before its upstream socket is activated),
+  # so a concurrent `acquire/5` caller can discover it via the registry fast
+  # path and `open_stream` on a socket that will never deliver response frames.
+
+  # Builds a holder exactly as spawn_new_holder does — registered (via
+  # :registry_key) and defer_activate: true — but stops BEFORE
+  # transfer_socket_and_activate, i.e. inside the race window.
+  defp unactivated_registered_holder(key, opts \\ []) do
+    {tenant, host, port, scheme} = key
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, lport} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, peer_sock} = :gen_tcp.connect({127, 0, 0, 1}, lport, [:binary, active: false])
+
+    holder_sock =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "loopback accept timeout"
+      end
+
+    holder_opts =
+      [
+        upstream_socket: holder_sock,
+        tenant_id: tenant,
+        host: host,
+        port: port,
+        scheme: scheme,
+        defer_activate: true,
+        registry_key: key,
+        idle_close_ms: 60_000
+      ] ++ opts
+
+    {:ok, holder} = H2ConnectionHolder.start_link(holder_opts)
+    # Deliberately NOT activated yet — this is the window between
+    # start_holder/1 (init → registers) and transfer_socket_and_activate/3.
+    {holder, holder_sock, peer_sock}
+  end
+
+  defp unique_key do
+    {"race-tenant", "race-#{System.unique_integer([:positive])}.example", 443, :https}
+  end
+
+  describe "activation / registration race (concurrent h2-in → h2-out burst)" do
+    test "a holder must NOT be discoverable in the registry until it is activated" do
+      key = unique_key()
+      {holder, holder_sock, _peer} = unactivated_registered_holder(key)
+
+      # REGRESSION GUARD: while the upstream socket is not yet armed, the
+      # holder must be invisible to the acquire/5 fast path. Today it
+      # registers in init/1 before activation, so this FAILS — proving the
+      # race that lets a concurrent acquirer grab an unready holder.
+      assert Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key) == [],
+             "holder registered before activation — a concurrent acquire/5 fast-path " <>
+               "caller can grab it and open_stream on a socket that never delivers responses"
+
+      :ok = :gen_tcp.controlling_process(holder_sock, holder)
+      :ok = H2ConnectionHolder.activate(holder)
+
+      assert [{^holder, _}] =
+               Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key)
+    end
+
+    test "request to a pre-activation holder reaches upstream but the response stalls until activate/1" do
+      key = unique_key()
+      {holder, holder_sock, peer} = unactivated_registered_holder(key)
+
+      # A caller that found this holder via the registry issues a POST.
+      {:ok, handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "POST"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/aura"}],
+          false
+        )
+
+      %{ref: ref, upstream_stream_id: sid} = handle
+      :ok = H2ConnectionHolder.send_data(handle, "body", true)
+
+      # Request side works pre-activation: HEADERS + DATA reach the upstream.
+      ps = peer_state()
+      {hframe, ps} = recv_one_frame(peer, ps)
+      assert {:headers, ^sid, false, true, _block} = hframe
+      {dframe, _ps} = recv_one_frame(peer, ps)
+      assert {:data, ^sid, true, "body"} = dframe
+
+      # Upstream replies 200 + body.
+      hpack = H2HpackCodecPair.new(4096, 4096)
+      _ = send_peer_headers(peer, hpack, sid, [{":status", "200"}], false)
+      send_peer_data(peer, sid, "ok", true)
+
+      # THE HANG: socket never armed → caller receives nothing (browser "pending").
+      refute_receive {:h2_stream, ^ref, {:headers, _, _}}, 400
+
+      # Arming the socket flushes the buffered response — confirming the stall
+      # was purely the missing activation, not a request-side problem.
+      :ok = :gen_tcp.controlling_process(holder_sock, holder)
+      :ok = H2ConnectionHolder.activate(holder)
+
+      assert_receive {:h2_stream, ^ref, {:headers, [{":status", "200"}], false}}, 1_000
+      assert_receive {:h2_stream, ^ref, {:data, "ok", true}}, 1_000
+    end
+  end
+
+  describe "connection-window expansion" do
+    test "grow_conn_window: true grows the connection window via WINDOW_UPDATE on activation" do
+      # Activation (inside the helper) should emit a connection-level
+      # WINDOW_UPDATE(0, target − default) so upstream's send-to-us window stays
+      # large and the bidirectional lazy-crediting deadlock can't form.
+      {_holder, peer} = loopback_pair_with_holder(grow_conn_window: true)
+
+      {frame, _ps} = recv_one_frame(peer, peer_state())
+      assert {:window_update, 0, increment} = frame
+      assert increment == 4_194_304 - 65_535
+    end
+
+    test "without the opt, activation emits no connection WINDOW_UPDATE (HEADERS is first)" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, _} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      # First frame on the wire must be the request HEADERS, not a WINDOW_UPDATE.
+      {frame, _ps} = recv_one_frame(peer, peer_state())
+      assert {:headers, _sid, _end_stream, _end_headers, _block} = frame
+    end
+  end
+
+  describe "handshake window recovery" do
+    test "init_conn_send_extra grows the connection send window at startup" do
+      # Simulates the connector having recovered a WINDOW_UPDATE(0, +1_000_000)
+      # that the peer batched with its SETTINGS frame.
+      {holder, _peer} = loopback_pair_with_holder(init_conn_send_extra: 1_000_000)
+
+      state = :sys.get_state(holder)
+      assert state.flow.connection_send == 65_535 + 1_000_000
+    end
+
+    test "no extra leaves the connection send window at the RFC default" do
+      {holder, _peer} = loopback_pair_with_holder()
+      state = :sys.get_state(holder)
+      assert state.flow.connection_send == 65_535
+    end
+  end
+
+  describe "partial sends under a constrained window" do
+    test "fills the available window with a partial DATA frame instead of buffering the whole chunk" do
+      # Peer advertises a tiny 100-byte initial stream window.
+      {holder, peer} = loopback_pair_with_holder(peer_settings: [initial_window_size: 100])
+
+      {:ok, handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "POST"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          false
+        )
+
+      %{upstream_stream_id: sid} = handle
+
+      ps = peer_state()
+      {hframe, ps} = recv_one_frame(peer, ps)
+      assert {:headers, ^sid, false, true, _block} = hframe
+
+      # 250 bytes offered, only 100 of window → expect a 100-byte PARTIAL frame
+      # (not END_STREAM), with the remaining 150 buffered.
+      :ok = H2ConnectionHolder.send_data(handle, String.duplicate("a", 250), true)
+
+      {dframe, _ps} = recv_one_frame(peer, ps)
+      assert {:data, ^sid, false, payload} = dframe
+      assert byte_size(payload) == 100
+    end
+  end
 end

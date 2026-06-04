@@ -20,7 +20,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   @default_handshake_timeout 5_000
 
   @spec open(binary(), pos_integer(), :http | :https, keyword()) ::
-          {:ok, :gen_tcp.socket() | :ssl.sslsocket(), keyword()} | {:error, term()}
+          {:ok, :gen_tcp.socket() | :ssl.sslsocket(), keyword(), non_neg_integer(), binary()}
+          | {:error, term()}
   def open(host, port, scheme, opts \\ []) do
     connect_timeout = Keyword.get(opts, :connect_timeout_ms, @default_connect_timeout)
     handshake_timeout = Keyword.get(opts, :handshake_timeout_ms, @default_handshake_timeout)
@@ -35,10 +36,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
          {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout),
          :ok <- verify_alpn_h2(socket, scheme),
          :ok <- send_preface_and_settings(socket, scheme),
-         {:ok, peer_settings} <- read_peer_settings(socket, scheme, handshake_timeout),
+         {:ok, peer_settings, extra_conn_send, leftover_bytes} <-
+           read_peer_settings(socket, scheme, handshake_timeout),
          :ok <- send_settings_ack(socket, scheme),
          :ok <- await_settings_ack(socket, scheme, handshake_timeout) do
-      {:ok, socket, peer_settings}
+      {:ok, socket, peer_settings, extra_conn_send, leftover_bytes}
     else
       {:error, _} = err -> err
     end
@@ -188,7 +190,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
           {:ok, frames, new_router} ->
             case Enum.find(frames, &match?({:settings, false, _}, &1)) do
               {:settings, false, kw} ->
-                {:ok, kw}
+                # Recover any connection-level WINDOW_UPDATE(0) the peer batched
+                # WITH its SETTINGS — CloudFront/Cloudflare grow the client's
+                # send window this way — plus any buffered partial-frame bytes.
+                # Both would otherwise be discarded here and never reach the
+                # holder, leaving the outbound connection send window pinned at
+                # the 65 535 default and deadlocking large request bodies.
+                extra_conn_send =
+                  Enum.reduce(frames, 0, fn
+                    {:window_update, 0, inc}, acc -> acc + inc
+                    _frame, acc -> acc
+                  end)
+
+                {:ok, kw, extra_conn_send, H2FrameRouter.pending(new_router)}
 
               nil ->
                 read_until_settings(socket, scheme, new_router, timeout)
