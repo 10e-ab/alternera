@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
 
   alias ReactiveProxy.Proxy.Streaming.{
     H2ConnectionHolder,
+    H2Connector,
     H2FrameRouter,
     H2HolderRegistry
   }
@@ -34,7 +35,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
     :ok
   end
 
-  defp start_minimal_h2_server do
+  defp start_minimal_h2_server(opts \\ []) do
     parent = self()
 
     {:ok, listener} =
@@ -53,7 +54,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
         case :gen_tcp.accept(listener, 2_000) do
           {:ok, sock} ->
             :gen_tcp.close(listener)
-            handle_one_h2_connection(sock, parent)
+            handle_one_h2_connection(sock, parent, opts)
 
           err ->
             send(parent, {:server_accept_failed, err})
@@ -63,7 +64,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
     {port, server_pid}
   end
 
-  defp handle_one_h2_connection(sock, parent) do
+  defp handle_one_h2_connection(sock, parent, opts) do
     # Read the preface (24 bytes, raw).
     {:ok, _preface} = recv_exactly(sock, byte_size(@h2_preface))
     # Read frames until we see the client's SETTINGS frame.
@@ -75,7 +76,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
           <<0x3::16, 50::32, 0x4::16, 65_535::32>>
 
         settings_frame = encode_frame(0x4, 0, 0, settings_payload)
-        :gen_tcp.send(sock, settings_frame)
+
+        # Optionally batch a connection-level WINDOW_UPDATE(0, grant) into the
+        # SAME write as SETTINGS — the CloudFront/Cloudflare behaviour that the
+        # connector must recover (otherwise the grant is discarded and the
+        # connection send window stays pinned at the 65 535 default).
+        first_write =
+          case Keyword.get(opts, :conn_window_grant, 0) do
+            grant when grant > 0 ->
+              settings_frame <> encode_frame(0x8, 0, 0, <<0::1, grant::31>>)
+
+            _ ->
+              settings_frame
+          end
+
+        :gen_tcp.send(sock, first_write)
 
         # ACK the client's SETTINGS.
         ack_frame = encode_frame(0x4, 0x1, 0, <<>>)
@@ -175,5 +190,54 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
       )
 
     assert h_a != h_b
+  end
+
+  ## ── handshake connection-window grant recovery ──────────────────────────
+  #
+  # CloudFront/Cloudflare grant a large connection send window by batching a
+  # connection-level WINDOW_UPDATE(0, N) into the same write as their SETTINGS
+  # frame. The connector must recover it; otherwise the send window stays at
+  # the 65 535 default and any request body larger than that deadlocks with its
+  # final END_STREAM frame buffered forever.
+
+  test "open/4 recovers a connection WINDOW_UPDATE the peer batches with SETTINGS" do
+    grant = 1_000_000
+    {port, _server} = start_minimal_h2_server(conn_window_grant: grant)
+
+    assert {:ok, socket, _peer_settings, ^grant, _leftover} =
+             H2Connector.open("127.0.0.1", port, :http,
+               connect_timeout_ms: 2_000,
+               handshake_timeout_ms: 2_000
+             )
+
+    :gen_tcp.close(socket)
+  end
+
+  test "open/4 reports no extra window when SETTINGS arrives without a WINDOW_UPDATE" do
+    {port, _server} = start_minimal_h2_server()
+
+    assert {:ok, socket, _peer_settings, 0, _leftover} =
+             H2Connector.open("127.0.0.1", port, :http,
+               connect_timeout_ms: 2_000,
+               handshake_timeout_ms: 2_000
+             )
+
+    :gen_tcp.close(socket)
+  end
+
+  test "acquire/5 applies the recovered grant to the connection send window" do
+    grant = 1_000_000
+    {port, _server} = start_minimal_h2_server(conn_window_grant: grant)
+
+    {:ok, holder} =
+      H2ConnectionHolder.acquire("test-tenant", "127.0.0.1", port, :http,
+        connect_timeout_ms: 2_000,
+        handshake_timeout_ms: 2_000
+      )
+
+    # Without recovery this would be the bare 65 535 default — the deadlock
+    # condition for any request body exceeding it.
+    state = :sys.get_state(holder)
+    assert state.flow.connection_send == 65_535 + grant
   end
 end
