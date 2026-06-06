@@ -60,6 +60,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   @recv_timeout_default 30_000
   @max_request_head_size 64 * 1024
 
+  # Proxy-control request headers that MUST NOT be forwarded to the upstream
+  # origin. The proxy is the sole consumer: `proxy-authorization` carries the
+  # client's proxy credentials (or an internal replay token), `proxy-connection`
+  # is a hop-control header. Names are compared lowercased (the parsed header
+  # list is already lowercased; the raw block is downcased per-line).
+  @upstream_strip_request_headers ~w(proxy-authorization proxy-connection)
+
   ## ── public API ─────────────────────────────────────────────────────────
 
   @spec handle_connection(:gen_tcp.socket() | :ssl.sslsocket(), keyword()) ::
@@ -1720,6 +1727,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       [request_line, rest] ->
         with {:ok, method, target, version} <- parse_request_line(request_line),
              headers when is_list(headers) <- parse_headers(rest) do
+          # Strip proxy-control headers BEFORE anything reads them so they
+          # never reach the upstream: the proxy hop is the consumer of
+          # `proxy-authorization` (carries the client's proxy credentials /
+          # an internal replay token) and `proxy-connection`. Forwarding the
+          # raw block verbatim (the H1 pool path's fast send) would otherwise
+          # leak the credential to the origin server. Both the parsed list and
+          # the raw `headers_block` are scrubbed so the rule-rebuild path
+          # (`rebuild_headers_block/1`) and the verbatim send agree.
+          {headers, rest} = scrub_upstream_request_headers(headers, rest)
+
           # Single-pass extraction: walk the headers list once and pluck
           # everything we need for routing (host, body framing, keep-alive,
           # upgrade detection). Avoids 5+ Enum.find passes per request.
@@ -1764,6 +1781,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       _ ->
         {:error, :invalid_request_head}
+    end
+  end
+
+  # Drop `@upstream_strip_request_headers` from both the parsed `{name, value}`
+  # list (names already lowercased) and the raw header block, keeping the two
+  # in sync. The block is filtered line-by-line so surviving headers retain
+  # their original wire casing and order.
+  defp scrub_upstream_request_headers(headers, headers_block) do
+    scrubbed_headers =
+      Enum.reject(headers, fn {name, _value} -> name in @upstream_strip_request_headers end)
+
+    scrubbed_block =
+      headers_block
+      |> :binary.split("\r\n", [:global])
+      |> Enum.reject(&stripped_request_header_line?/1)
+      |> Enum.join("\r\n")
+
+    {scrubbed_headers, scrubbed_block}
+  end
+
+  defp stripped_request_header_line?(line) do
+    case :binary.split(line, ":") do
+      [name, _rest] -> String.downcase(String.trim(name)) in @upstream_strip_request_headers
+      _ -> false
     end
   end
 
