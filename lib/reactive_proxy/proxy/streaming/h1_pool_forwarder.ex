@@ -901,7 +901,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # `spy_test_info`, so without this the exchange recorded
       # `test_executed: false`.
       executed_test_id: Map.get(parsed, :executed_test_id),
-      test_execution_id: Map.get(parsed, :mock_test_execution_id)
+      test_execution_id: Map.get(parsed, :mock_test_execution_id),
+      record_exchange: record_exchange?(state)
     }
 
     # Parity with do_emit_recording: thread rule_meta so a mock fired BY a
@@ -2748,7 +2749,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       inbound_connection_id: state.inbound_connection_id,
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id])
+      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      record_exchange: record_exchange?(state)
     }
   end
 
@@ -3856,11 +3858,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      record_exchange: record_exchange?(state),
       # Recording.emit reads this to bypass the rate-limit gate so
       # upstream-failure rows always reach the monitor, and so failed
       # requests don't deduct from the tenant's rate-limit budget.
       failure?: true
     }
+  end
+
+  # An internal-token replay can opt out of being recorded as a new exchange.
+  # The flag rides in `auth_info`; absent ⇒ record (normal traffic). Read by
+  # every recording ctx builder so `Recording.emit/2` can skip the row.
+  defp record_exchange?(state) do
+    get_in(state.auth_info || %{}, [:record_exchange]) != false
   end
 
   defp emit_recording(acc, state, parsed, conn) do
@@ -3940,7 +3950,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Threaded so the recorder records `auth_method`/`proxy_user_id`
       # for streaming exchanges with parity to the legacy path.
       auth_method: get_in(state.auth_info || %{}, [:method]),
-      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id])
+      proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      record_exchange: record_exchange?(state)
     }
 
     # Thread rule-engine bookkeeping (rules_applied / matching_rules) and,

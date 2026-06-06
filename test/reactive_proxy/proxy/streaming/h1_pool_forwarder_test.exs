@@ -271,6 +271,112 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  describe "chunked request body — keep-alive upstream connection stays clean" do
+    # Regression: the chunked request pump forwarded the client's raw wire
+    # stream (which already ends with the `0\r\n\r\n` terminator) and then
+    # ALSO called `send_body_eof/2`, which wrote a SECOND terminator. The
+    # stray bytes sat on the pooled keep-alive connection and were parsed by
+    # the upstream as the start of the next request's method
+    # (`405 HTTP Method : 0\r\n\r\npost is not allowed`). First request on a
+    # fresh connection succeeded; every subsequent one 405'd.
+    #
+    # The bug lived in the streaming pump (`do_pump_chunked`), which only
+    # runs when the tenant has no body inspection configured — body-matcher
+    # tenants prebuffer under-cap bodies and replay the raw stream verbatim
+    # (terminator-correct). Pin `body_inspection_required: false` so the
+    # request takes the pump path, matching the production tenant.
+    test "second chunked POST on the pooled connection is not prefixed by a stray terminator" do
+      parent = self()
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        chunked_upstream_loop(sock, parent, <<>>, 2)
+      end)
+
+      tenant_id = "h1pf-chunked-#{:rand.uniform(1_000_000)}"
+      :ok = ReactiveProxy.Settings.TenantFlags.put(tenant_id, %{body_inspection_required: false})
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: tenant_id,
+          upstream_scheme: :http
+        )
+
+      chunk = String.duplicate("x", 40 * 1024)
+      chunk_hex = Integer.to_string(byte_size(chunk), 16)
+
+      chunked_body =
+        "#{chunk_hex}\r\n#{chunk}\r\n#{chunk_hex}\r\n#{chunk}\r\n0\r\n\r\n"
+
+      for path <- ["/one", "/two"] do
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            "POST #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+              "Transfer-Encoding: chunked\r\n" <>
+              if(path == "/two", do: "Connection: close\r\n", else: "") <>
+              "\r\n" <> chunked_body
+          )
+
+        {:ok, response} = recv_response(client_sock)
+        assert String.starts_with?(response, "HTTP/1.1 201 Created")
+      end
+
+      # Each request head as seen ON THE UPSTREAM WIRE must start with the
+      # method — a leftover `0\r\n\r\n` from the previous body makes the
+      # second head start with the stray terminator instead.
+      assert_receive {:upstream_saw_head, head1}, 2_000
+      assert_receive {:upstream_saw_head, head2}, 2_000
+      assert String.starts_with?(head1, "POST /one HTTP/1.1\r\n")
+      assert String.starts_with?(head2, "POST /two HTTP/1.1\r\n"),
+             "stray bytes before second request head: #{inspect(head2)}"
+
+      Task.await(task, 3_000)
+    end
+  end
+
+  # Keep-alive upstream that precisely parses `count` chunked requests off
+  # one socket (head, then chunked body via H1ChunkedDecoder), reporting each
+  # raw head to the test. Any stray bytes left between requests (e.g. a
+  # duplicate chunked terminator) land at the front of the next head.
+  defp chunked_upstream_loop(sock, _parent, _buffer, 0), do: :gen_tcp.close(sock)
+
+  defp chunked_upstream_loop(sock, parent, buffer, count) do
+    {:ok, head, rest} = read_request_head(sock, buffer)
+    send(parent, {:upstream_saw_head, head})
+    {:ok, leftover} = consume_chunked_body(sock, ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(), rest)
+    :ok = :gen_tcp.send(sock, "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nOK")
+    chunked_upstream_loop(sock, parent, leftover, count - 1)
+  end
+
+  defp read_request_head(sock, buffer) do
+    case :binary.split(buffer, "\r\n\r\n") do
+      [head, rest] ->
+        {:ok, head <> "\r\n\r\n", rest}
+
+      [_incomplete] ->
+        case :gen_tcp.recv(sock, 0, 5_000) do
+          {:ok, bytes} -> read_request_head(sock, buffer <> bytes)
+          err -> err
+        end
+    end
+  end
+
+  defp consume_chunked_body(sock, decoder, buffer) do
+    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
+      {:done, _consumed, leftover, _trailers} ->
+        {:ok, leftover}
+
+      {:more, _consumed, new_decoder} ->
+        case :gen_tcp.recv(sock, 0, 5_000) do
+          {:ok, bytes} -> consume_chunked_body(sock, new_decoder, bytes)
+          err -> err
+        end
+    end
+  end
+
   describe "WebSocket upgrade detection" do
     test "Connection: upgrade routes via Streaming.WebSocketUpgrade (T104)" do
       # Feature 024 T104 (Phase G): WS upgrades no longer fall back to
@@ -534,6 +640,68 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
 
       {active, _budget} = StreamBudget.get_budget(tenant_id)
       assert active == 0, "budget slot leaked on upstream failure: #{active} still active"
+    end
+  end
+
+  describe "proxy-control header scrubbing" do
+    # An upstream that echoes the exact request head it received back to the
+    # test process, so we can assert on what actually crossed the wire.
+    defp start_capturing_upstream(response_bytes) do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      parent = self()
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        :gen_tcp.close(listener)
+
+        case read_until_request_end(sock) do
+          {:ok, request} -> send(parent, {:upstream_request, request})
+          _ -> :ok
+        end
+
+        :gen_tcp.send(sock, response_bytes)
+        :gen_tcp.close(sock)
+      end)
+
+      port
+    end
+
+    test "Proxy-Authorization and Proxy-Connection never reach the upstream" do
+      upstream_port =
+        start_capturing_upstream(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Proxy-Authorization: Internal secrettoken\r\n" <>
+            "Proxy-Connection: keep-alive\r\n" <>
+            "X-Keep: yes\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
+
+      assert_receive {:upstream_request, request}, 3_000
+      downcased = String.downcase(request)
+
+      refute String.contains?(downcased, "proxy-authorization")
+      refute String.contains?(downcased, "secrettoken")
+      refute String.contains?(downcased, "proxy-connection")
+      # Non-proxy headers survive untouched.
+      assert String.contains?(request, "X-Keep: yes")
+      assert String.contains?(downcased, "host:")
+
+      Task.await(task, 3_000)
     end
   end
 end

@@ -64,6 +64,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       >
         <div class="py-1">
           <button
+            :if={replayable_exchange?(@exchange)}
+            type="button"
+            phx-click={
+              push_event_with_target("replay_exchange", %{request_id: @exchange.id}, @target)
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+          >
+            <.icon
+              name="hero-arrow-path-rounded-square"
+              class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+            />
+            <span>Replay</span>
+          </button>
+
+          <button
             :if={Map.get(@exchange, :status_code)}
             type="button"
             phx-click={
@@ -249,6 +265,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </div>
     </div>
     """
+  end
+
+  # Replay is offered only for HTTP-family exchanges (HTTP/1.x and HTTP/2,
+  # over http or https). WebSocket upgrades (status 101) and CONNECT tunnels
+  # carry no replayable request/response shape, so they're excluded.
+  defp replayable_exchange?(exchange) do
+    method = exchange |> Map.get(:method) |> to_string() |> String.upcase()
+    status = Map.get(exchange, :status_code)
+
+    method != "CONNECT" and status != 101
   end
 
   # Helper to build JS.push with optional target

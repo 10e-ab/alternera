@@ -278,6 +278,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   @spec emit(Accumulator.t(), ctx()) :: {:ok, map()} | :noop
   def emit(%Accumulator{} = _acc, %{tenant_id: nil}), do: :noop
 
+  # Internal-token replays that opted out of recording: skip the row AND the
+  # throughput telemetry, so a throwaway replay is fully invisible. Normal
+  # traffic never sets this key (absent ⇒ record).
+  def emit(%Accumulator{} = _acc, %{record_exchange: false}), do: :noop
+
   def emit(%Accumulator{} = acc, ctx) when is_map(ctx) do
     # Per-exchange dashboard telemetry. Emitted for EVERY served
     # exchange — before the recording rate-limit gate below — because

@@ -2810,6 +2810,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       stream_id: inbound_sid,
       client_protocol: "HTTP/2",
       upstream_protocol: refusal.upstream_protocol,
+      record_exchange: record_exchange?(state),
       failure?: true
     })
   end
@@ -3435,7 +3436,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       alpn_protocol: alpn_for_entry(state.entry_point),
       stream_id: sid,
       multiplexed?: state.streams_total > 1,
-      client_protocol: "HTTP/2"
+      client_protocol: "HTTP/2",
+      record_exchange: record_exchange?(state)
     }
 
     # When the H2 stream was bridged to an H1 upstream (H2ToH1Translator,
@@ -3484,6 +3486,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       other ->
         other
     end
+  end
+
+  # An internal-token replay can opt out of being recorded as a new exchange.
+  # The flag rides in `auth_info`; absent ⇒ record (normal traffic). Read by
+  # the recording ctx builders so `Recording.emit/2` can skip the row.
+  defp record_exchange?(state) do
+    get_in(Map.get(state, :auth_info) || %{}, [:record_exchange]) != false
   end
 
   defp build_spy_test_info(%{spy_info: spy_info, spy_result: spy_result})

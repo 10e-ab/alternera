@@ -1001,6 +1001,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Handle create_mock - creates a test with type :mock
+  # Handle replay - opens the Postman-style Replay modal for an exchange
+  def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
+    send_update(ReactiveProxyWeb.Components.ReplayModal,
+      id: "monitor-replay-modal",
+      open_exchange: request_id,
+      current_user: socket.assigns[:current_user],
+      tenant_id: socket.assigns[:tenant_id],
+      # Pass masking config explicitly so the modal never falls back to
+      # "unmasked" defaults if the component hasn't retained these assigns.
+      masking_enabled: socket.assigns[:masking_enabled],
+      mask_headers: socket.assigns[:mask_headers],
+      mask_query_params: socket.assigns[:mask_query_params]
+    )
+
+    {:noreply, socket}
+  end
+
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do
     handle_create_test(request_id, :mock, socket)
   end

@@ -187,6 +187,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             _ -> port
           end
 
+        # Publish the actual bound port so in-process callers (the replay /
+        # probe executors that loop back through the proxy) can discover it
+        # without re-reading config — which would be wrong under `port: 0`
+        # ephemeral binding or a runtime override.
+        :persistent_term.put({__MODULE__, :bound_port}, actual_port)
+
         Logger.info(
           "🚀 HTTP Proxy server listening on port #{actual_port} (will accept connections shortly)"
         )
@@ -638,6 +644,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  @doc """
+  The proxy's actual bound listen port.
+
+  Published to `:persistent_term` at listener init, so it reflects the real
+  port even under `port: 0` ephemeral binding or a runtime override. Falls
+  back to the configured default when the server hasn't started yet (e.g.
+  called before init in a test). Used by in-process callers that loop back
+  through the proxy (replay / probe executors).
+  """
+  @spec bound_port() :: :inet.port_number()
+  def bound_port do
+    :persistent_term.get({__MODULE__, :bound_port}, Defaults.server_port())
+  end
+
   @doc false
   # Exposed for unit testing. Returns `{:ok, headers_map}` when the head is
   # complete in `initial_data`, or `:incomplete` when more bytes are needed.
@@ -782,7 +802,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # selection collapses to whatever the tenant has active.
             :rule_version,
             :mock_version,
-            :spy_version
+            :spy_version,
+            # Internal-token replays may opt out of being recorded; the flag
+            # rides into the codec's recording ctx.
+            :record_exchange
           ])
           |> Map.put(:proxy_user_id, user_id)
           |> Map.put(:inbound_connection_id, inbound_connection_id)
@@ -3617,7 +3640,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
                 # See plaintext path: BFF needs these for the rule engine.
                 :rule_version,
                 :mock_version,
-                :spy_version
+                :spy_version,
+                # Internal-token replays may opt out of being recorded.
+                :record_exchange
               ])
               |> Map.put(:proxy_user_id, user_id)
 

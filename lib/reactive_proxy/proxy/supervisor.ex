@@ -100,6 +100,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.Proxy.ConnectionAdmission,
           # Auth rate limiter for blocking IPs with too many failed auth attempts
           ReactiveProxy.Proxy.AuthRateLimiter,
+          # Single-use loopback auth tokens for the replay/probe executors.
+          # Must start before HttpProxyServer so the Authenticator can consume
+          # tokens on the first request.
+          ReactiveProxy.Proxy.InternalAuth,
           # Accept worker supervisor - manages the pool of accept workers
           # Must start before HttpProxyServer so it's ready to receive workers
           ReactiveProxy.Proxy.AcceptWorkerSupervisor,

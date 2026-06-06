@@ -1,0 +1,1184 @@
+defmodule ReactiveProxyWeb.Components.ReplayModal do
+  @moduledoc """
+  Postman-style modal for replaying a recorded HTTP exchange.
+
+  Opened via `send_update/3` with `:open_exchange` set to an exchange id:
+
+      send_update(ReactiveProxyWeb.Components.ReplayModal,
+        id: "replay-modal",
+        open_exchange: exchange_id
+      )
+
+  Fixed-size, two-column layout: the editable request on the left, the replay
+  response on the right. Body rendering reuses the shared
+  `ReactiveDetailsView.body_display` pipeline (masking, prettify controls,
+  hex preview) used by the exchange views.
+
+  Masking is respected throughout, mirroring the exchange views' rule
+  (built-in sensitive patterns always masked, the tenant's configured mask
+  lists when masking is enabled): masked header/query-param values render as
+  the mask token in disabled inputs — the real value never leaves the server
+  — and the replay sends the recorded value. A request body containing
+  maskable content is locked read-only (displayed masked) and replayed as
+  recorded.
+
+  "Send" replays the request through the local proxy (via
+  `ReactiveProxy.Proxy.ReplayExecutor`), so the replay is processed and
+  recorded like any other client request.
+
+  Only HTTP exchanges are replayable (HTTP/1.x and HTTP/2, over http or
+  https) — WebSocket upgrades and CONNECT tunnels are excluded at the
+  actions-dropdown level.
+  """
+  use ReactiveProxyWeb, :live_component
+
+  require Logger
+
+  import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
+
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.ReplayExecutor
+  alias ReactiveProxyWeb.JsonFormatter
+
+  # Headers not surfaced for editing: framing headers are recomputed by the
+  # transport (Mint sets content-length from the actual body), proxy-control
+  # headers are added by the proxy hop, and reactive-proxy-* are internal
+  # bookkeeping. Host and User-Agent ARE kept (recorded casing/value preserved).
+  @excluded_headers ~w(content-length transfer-encoding connection proxy-connection proxy-authorization keep-alive upgrade)
+
+  # Bodies larger than this are replayed as-is but not offered for editing.
+  @max_editable_body_bytes 1_048_576
+
+  # Cap the response body preview embedded in the modal (the full response is
+  # recorded as a new exchange).
+  @max_displayed_response_bytes 102_400
+
+  @impl true
+  def update(assigns, socket) do
+    socket =
+      socket
+      |> assign(Map.drop(assigns, [:open_exchange]))
+      |> init_defaults()
+
+    case Map.get(assigns, :open_exchange) do
+      nil ->
+        {:ok, socket}
+
+      exchange_id ->
+        {:ok,
+         socket
+         |> assign(open: true, exchange_id: exchange_id)
+         |> load_exchange(exchange_id)}
+    end
+  end
+
+  defp init_defaults(socket) do
+    socket
+    |> assign_new(:open, fn -> false end)
+    |> assign_new(:exchange_id, fn -> nil end)
+    |> assign_new(:exchange_record, fn -> nil end)
+    |> assign_new(:load_error, fn -> nil end)
+    |> assign_new(:method, fn -> "GET" end)
+    |> assign_new(:client_protocol, fn -> "HTTP/1.1" end)
+    |> assign_new(:url, fn -> "" end)
+    |> assign_new(:params, fn -> [] end)
+    |> assign_new(:headers, fn -> [] end)
+    |> assign_new(:body, fn -> "" end)
+    |> assign_new(:body_original, fn -> nil end)
+    |> assign_new(:body_lock, fn -> nil end)
+    |> assign_new(:body_size, fn -> 0 end)
+    |> assign_new(:body_truncated, fn -> false end)
+    |> assign_new(:active_tab, fn -> "params" end)
+    |> assign_new(:mode, fn -> "proxy" end)
+    |> assign_new(:record_exchange, fn -> true end)
+    |> assign_new(:replay_summary, fn -> nil end)
+    |> assign_new(:sending, fn -> false end)
+    |> assign_new(:response, fn -> nil end)
+    |> assign_new(:response_record, fn -> nil end)
+    |> assign_new(:response_headers, fn -> %{} end)
+    |> assign_new(:response_error, fn -> nil end)
+    |> assign_new(:masking_enabled, fn -> false end)
+    |> assign_new(:mask_headers, fn -> [] end)
+    |> assign_new(:mask_query_params, fn -> [] end)
+  end
+
+  defp load_exchange(socket, exchange_id) do
+    case Ash.get(HttpExchange, exchange_id,
+           actor: socket.assigns[:current_user],
+           tenant: socket.assigns[:tenant_id],
+           load: [
+             :request_headers,
+             :query_params,
+             :request_text_body,
+             :request_binary_body
+           ]
+         ) do
+      {:ok, exchange} ->
+        url = exchange.url || ""
+        {body, body_lock, body_size} = load_request_body(exchange, socket.assigns[:tenant_id])
+        # Rows hold the real (recorded) param values; the URL shown masks any
+        # masked param so the recorded secret never lands in the URL field.
+        params = derive_params(url, socket.assigns, [])
+
+        socket
+        |> assign(
+          load_error: nil,
+          exchange_record: exchange,
+          method: exchange.method || "GET",
+          client_protocol: exchange.client_protocol || "HTTP/1.1",
+          url: rebuild_url(url, params),
+          params: params,
+          headers: build_header_rows(exchange.request_headers, socket.assigns),
+          body: if(body_lock == nil, do: body || "", else: ""),
+          body_original: body,
+          body_lock: body_lock,
+          body_size: body_size,
+          body_truncated: exchange.request_is_truncated || false,
+          active_tab: "params",
+          mode: "proxy",
+          record_exchange: true,
+          replay_summary: nil,
+          sending: false,
+          response: nil,
+          response_record: nil,
+          response_headers: %{},
+          response_error: nil
+        )
+
+      {:error, error} ->
+        Logger.warning("[ReplayModal] Failed to load exchange #{exchange_id}: #{inspect(error)}")
+        assign(socket, load_error: "Failed to load the recorded request")
+    end
+  end
+
+  # Returns {body_binary_or_nil, lock_reason_or_nil, size}
+  defp load_request_body(exchange, tenant_id) do
+    storage_info = %{
+      storage_type: exchange.request_storage_type,
+      content: exchange.request_text_body || exchange.request_binary_body,
+      file_path: exchange.request_body_file_path
+    }
+
+    case BodyStorage.retrieve_body(storage_info) do
+      {:ok, body} when is_binary(body) and body != "" ->
+        {body, body_lock_reason(body, tenant_id), byte_size(body)}
+
+      _ ->
+        {nil, nil, 0}
+    end
+  end
+
+  # nil = freely editable; otherwise the reason the body is read-only.
+  # A body whose masked rendering differs from the raw body contains masked
+  # content — it must not be viewable or editable, so it's locked and the
+  # replay sends the recorded bytes.
+  defp body_lock_reason(body, tenant_id) do
+    cond do
+      not String.valid?(body) -> :binary
+      byte_size(body) > @max_editable_body_bytes -> :too_large
+      DataMasker.mask_body(body, tenant_id) != body -> :masked
+      true -> nil
+    end
+  end
+
+  defp body_lock_message(:masked),
+    do: "Body contains masked content — read-only; the replay sends the recorded body."
+
+  defp body_lock_message(:binary), do: "Binary body — replayed as recorded."
+  defp body_lock_message(:too_large), do: "Body too large to edit — replayed as recorded."
+
+  # Recorded headers are stored as JSONB, so the original wire order is already
+  # lost; we surface them in the stored map's enumeration order (best-effort)
+  # rather than re-sorting, and preserve name casing and duplicate values.
+  defp build_header_rows(headers, assigns) when is_map(headers) do
+    Enum.flat_map(headers, fn {name, value} ->
+      name = to_string(name)
+
+      if replayable_header?(name) do
+        masked = masked_key?(name, assigns.masking_enabled, assigns.mask_headers)
+
+        value
+        |> List.wrap()
+        |> Enum.map(
+          &%{
+            key: name,
+            value: to_string(&1),
+            enabled: true,
+            masked: masked,
+            # Masked values are read-only by default (the recorded value rides
+            # home server-side, never to the browser). `override: true` swaps in
+            # `override_value` — lets the user paste a fresh secret (e.g. a live
+            # session cookie) without ever exposing the recorded one.
+            override: false,
+            override_value: ""
+          }
+        )
+      else
+        []
+      end
+    end)
+  end
+
+  defp build_header_rows(_, _), do: []
+
+  defp replayable_header?(name) do
+    downcased = String.downcase(name)
+
+    downcased not in @excluded_headers and
+      not String.starts_with?(downcased, "reactive-proxy-")
+  end
+
+  # Masking follows the TENANT'S configured mask list only (shared rule in
+  # DataMasker.config_masked_key?/3) — the always-on built-in sensitive-key
+  # patterns are intentionally NOT applied here: replay needs to send/edit
+  # values like Cookie/Authorization, and a tenant that configures no masking
+  # should see them in the clear.
+  defp masked_key?(key, masking_enabled, mask_list),
+    do: DataMasker.config_masked_key?(key, masking_enabled, mask_list)
+
+  defp mask_token, do: DataMasker.mask_value()
+
+  @impl true
+  def handle_event("close_replay", _params, socket) do
+    {:noreply,
+     assign(socket,
+       open: false,
+       response: nil,
+       response_record: nil,
+       response_headers: %{},
+       response_error: nil,
+       sending: false
+     )}
+  end
+
+  def handle_event("set_tab", %{"tab" => tab}, socket)
+      when tab in ["params", "headers", "body"] do
+    {:noreply, assign(socket, active_tab: tab)}
+  end
+
+  def handle_event("form_changed", form_params, socket) do
+    target = form_params["_target"] || []
+
+    socket =
+      socket
+      |> assign(method: form_params["method"] || socket.assigns.method)
+      |> assign(body: Map.get(form_params, "body", socket.assigns.body))
+      |> assign(headers: parse_rows(form_params["headers"], socket.assigns.headers))
+      |> assign(mode: form_params["mode"] || socket.assigns.mode)
+      # An unchecked checkbox is absent from form params.
+      |> assign(record_exchange: form_params["record_exchange"] == "true")
+
+    socket =
+      case target do
+        ["url" | _] ->
+          # URL is the source of truth: re-derive the query-param rows, keeping
+          # the previous rows so masked params' real values survive (the URL
+          # shows them as the mask token).
+          url = form_params["url"] || ""
+          assign(socket, url: url, params: derive_params(url, socket.assigns, socket.assigns.params))
+
+        ["params" | _] ->
+          # Param rows changed: rebuild the URL's query string.
+          params = parse_rows(form_params["params"], socket.assigns.params)
+          assign(socket, params: params, url: rebuild_url(socket.assigns.url, params))
+
+        _ ->
+          socket
+          |> assign(url: form_params["url"] || socket.assigns.url)
+          |> assign(params: parse_rows(form_params["params"], socket.assigns.params))
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("add_param", _params, socket) do
+    {:noreply, assign(socket, params: socket.assigns.params ++ [empty_row()])}
+  end
+
+  def handle_event("add_header", _params, socket) do
+    {:noreply, assign(socket, headers: socket.assigns.headers ++ [empty_row()])}
+  end
+
+  def handle_event("remove_param", %{"index" => index}, socket) do
+    params = List.delete_at(socket.assigns.params, String.to_integer(index))
+    {:noreply, assign(socket, params: params, url: rebuild_url(socket.assigns.url, params))}
+  end
+
+  def handle_event("remove_header", %{"index" => index}, socket) do
+    {:noreply,
+     assign(socket, headers: List.delete_at(socket.assigns.headers, String.to_integer(index)))}
+  end
+
+  # Flip a masked header between read-only (send recorded value) and override
+  # (type a fresh value). Resets the typed value each flip so the recorded
+  # secret is never pre-filled into the editable input.
+  def handle_event("toggle_override", %{"index" => index}, socket) do
+    headers =
+      List.update_at(socket.assigns.headers, String.to_integer(index), fn row ->
+        if Map.get(row, :masked, false) do
+          %{row | override: not Map.get(row, :override, false), override_value: ""}
+        else
+          row
+        end
+      end)
+
+    {:noreply, assign(socket, headers: headers)}
+  end
+
+  def handle_event("send_replay", _params, socket) do
+    mode = mode_atom(socket.assigns.mode)
+
+    request = %{
+      method: socket.assigns.method,
+      url: outgoing_url(socket.assigns),
+      headers: enabled_header_tuples(socket.assigns.headers),
+      body: outgoing_body(socket.assigns),
+      client_protocol: socket.assigns.client_protocol,
+      mode: mode,
+      tenant_id: socket.assigns[:tenant_id],
+      record_exchange: socket.assigns.record_exchange
+    }
+
+    socket =
+      socket
+      |> assign(
+        sending: true,
+        response: nil,
+        response_record: nil,
+        response_headers: %{},
+        response_error: nil,
+        # Snapshot the routing/record choice now, so the response note can't
+        # drift if the user changes the selector while the result is shown.
+        replay_summary: %{mode: socket.assigns.mode, recorded: will_record?(socket.assigns)}
+      )
+      |> start_async(:send_replay, fn -> ReplayExecutor.replay(request) end)
+
+    {:noreply, socket}
+  end
+
+  def handle_event("cancel_replay", _params, socket) do
+    # Cancelling the async task kills its process, which closes the Mint
+    # connection it owns — aborting the in-flight upstream request. No
+    # handle_async fires for a cancelled task.
+    {:noreply,
+     socket
+     |> cancel_async(:send_replay)
+     |> assign(sending: false, response: nil, response_error: "Replay cancelled", replay_summary: nil)}
+  end
+
+  # Body-display control events (Prettify / Raw / Expand nested), targeted at
+  # this component by the shared `body_display` markup. The http_tab versions
+  # reload the record from the DB; here the response is in-memory, so the
+  # content comes from the synthesized records in assigns.
+  def handle_event("show_raw_body", params, socket) do
+    body_id = body_id_param(params)
+
+    {:noreply,
+     push_event(socket, "update_body_display", %{"body_id" => body_id, "is_prettified" => false})}
+  end
+
+  def handle_event("collapse_nested_json", params, socket) do
+    body_id = body_id_param(params)
+
+    {:noreply,
+     push_event(socket, "update_body_display", %{"body_id" => body_id, "is_collapsed" => true})}
+  end
+
+  def handle_event("prettify_body", params, socket) do
+    body_id = body_id_param(params)
+
+    payload =
+      case displayable_content(body_id, socket) do
+        {:ok, :text, text} ->
+          %{"body_id" => body_id, "is_prettified" => true, "has_nested" => json_has_nested?(text)}
+
+        _ ->
+          %{"body_id" => body_id, "is_prettified" => true}
+      end
+
+    {:noreply, push_event(socket, "update_body_display", payload)}
+  end
+
+  def handle_event("expand_nested_json", params, socket) do
+    body_id = body_id_param(params)
+
+    socket =
+      with {:ok, :text, text} <- displayable_content(body_id, socket),
+           {:ok, expanded} <- JsonFormatter.prettify_json_with_nested(text, true) do
+        push_event(socket, "update_body_display", %{
+          "body_id" => body_id,
+          "content" => expanded,
+          "is_expanded" => true,
+          "is_prettified" => true
+        })
+      else
+        _ -> socket
+      end
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_async(:send_replay, {:ok, {:ok, response}}, socket) do
+    {:noreply,
+     assign(socket,
+       sending: false,
+       response: response,
+       response_record: build_response_record(response),
+       response_headers: response_headers_for_display(response.headers, socket.assigns),
+       response_error: nil
+     )}
+  end
+
+  def handle_async(:send_replay, {:ok, {:error, message}}, socket) do
+    {:noreply, assign(socket, sending: false, response: nil, response_error: message)}
+  end
+
+  def handle_async(:send_replay, {:exit, reason}, socket) do
+    Logger.warning("[ReplayModal] Replay task crashed: #{inspect(reason)}")
+
+    {:noreply,
+     assign(socket, sending: false, response: nil, response_error: "Replay failed unexpectedly")}
+  end
+
+  defp body_id_param(params), do: params["body_id"] || params["body-id"]
+
+  defp displayable_content(body_id, socket) when is_binary(body_id) do
+    cond do
+      String.contains?(body_id, "probe") and socket.assigns.exchange_record != nil ->
+        DataMasker.get_displayable_body_content(
+          socket.assigns.exchange_record,
+          socket.assigns[:tenant_id],
+          "probe"
+        )
+
+      String.contains?(body_id, "response") and socket.assigns.response_record != nil ->
+        DataMasker.get_displayable_body_content(
+          socket.assigns.response_record,
+          socket.assigns[:tenant_id],
+          "response"
+        )
+
+      true ->
+        nil
+    end
+  end
+
+  defp displayable_content(_, _), do: nil
+
+  defp json_has_nested?(text) do
+    case Jason.decode(text) do
+      {:ok, json} -> JsonFormatter.has_nested_json?(json)
+      _ -> false
+    end
+  end
+
+  defp empty_row,
+    do: %{key: "", value: "", enabled: true, masked: false, override: false, override_value: ""}
+
+  # Merges indexed form rows (%{"0" => %{"key" => ..., ...}}) back into the
+  # ordered row list. The previous rows are the source of truth for anything
+  # rendered as a disabled (un-submitted) input:
+  #   * masked, not overridden — key+value disabled; only the checkbox submits.
+  #   * masked, overridden — key disabled; the value input submits the new secret
+  #     (into `override_value`; the recorded `value` is never touched).
+  #   * editable — key+value submit.
+  # Unchecked checkboxes are absent from form params; a fully absent index is a
+  # masked-not-overridden row with its checkbox unchecked.
+  defp parse_rows(rows, previous)
+  defp parse_rows(nil, previous), do: previous
+
+  defp parse_rows(rows, previous) when is_map(rows) do
+    previous
+    |> Enum.with_index()
+    |> Enum.map(fn {prev, index} ->
+      case Map.get(rows, Integer.to_string(index)) do
+        nil ->
+          %{prev | enabled: false}
+
+        row ->
+          cond do
+            Map.get(prev, :masked, false) and Map.get(prev, :override, false) ->
+              %{prev | override_value: row["value"] || "", enabled: row["enabled"] == "true"}
+
+            Map.get(prev, :masked, false) ->
+              %{prev | enabled: row["enabled"] == "true"}
+
+            true ->
+              %{
+                prev
+                | key: row["key"] || "",
+                  value: row["value"] || "",
+                  enabled: row["enabled"] == "true"
+              }
+          end
+      end
+    end)
+  end
+
+  defp enabled_header_tuples(rows) do
+    for row <- rows, row.enabled, String.trim(row.key) != "",
+        do: {String.trim(row.key), effective_value(row)}
+  end
+
+  # The value actually sent: an overridden masked row sends what the user typed;
+  # everything else sends its (recorded or edited) value.
+  defp effective_value(row) do
+    if Map.get(row, :masked, false) and Map.get(row, :override, false) do
+      Map.get(row, :override_value, "")
+    else
+      row.value
+    end
+  end
+
+  defp mode_atom("direct"), do: :direct
+  defp mode_atom(_), do: :proxy
+
+  # Whether THIS replay will be persisted as a new exchange: only proxy mode
+  # with the record checkbox on. Direct mode never records.
+  defp will_record?(%{mode: "proxy", record_exchange: true}), do: true
+  defp will_record?(_), do: false
+
+  defp replay_summary_label(%{mode: "direct"}), do: "sent directly to upstream — not recorded"
+  defp replay_summary_label(%{recorded: true}), do: "recorded as a new exchange"
+  defp replay_summary_label(_), do: "replayed through the proxy — not recorded"
+
+  defp outgoing_body(%{body_lock: nil, body: body}), do: body
+  defp outgoing_body(%{body_original: body}), do: body
+
+  # Derive query-param rows from the URL. The URL field DISPLAYS masked params
+  # as the mask token (see `rebuild_url/2`), never the recorded secret, so when
+  # the parsed value is still the mask token we restore the real value from the
+  # previous rows rather than overwriting it. A user who types a real value over
+  # the token in the URL overrides it (the parsed value is then used as-is).
+  defp derive_params(url, assigns, prev_params) do
+    case URI.parse(url).query do
+      nil ->
+        []
+
+      query ->
+        try do
+          query
+          |> URI.query_decoder()
+          |> Enum.map(fn {key, value} ->
+            value = value || ""
+            masked = masked_key?(key, assigns.masking_enabled, assigns.mask_query_params)
+
+            real_value =
+              if masked and value == mask_token() do
+                prev_param_value(prev_params, key) || ""
+              else
+                value
+              end
+
+            %{key: key, value: real_value, enabled: true, masked: masked}
+          end)
+        rescue
+          _ -> []
+        end
+    end
+  end
+
+  defp prev_param_value(prev_params, key) do
+    Enum.find_value(prev_params, fn p -> if p.key == key, do: p.value end)
+  end
+
+  # Builds the URL shown in the field: masked param values render as the literal
+  # mask token (not the recorded secret). Built by hand rather than via
+  # URI.encode_query so the token shows as "**********" instead of percent-
+  # encoded "%2A..."; the token round-trips cleanly through URI.query_decoder
+  # in `derive_params/3`. Real values live in the rows and are reconstructed for
+  # the wire by `outgoing_url/1`.
+  defp rebuild_url(url, params) do
+    uri = URI.parse(url)
+    rows = for %{key: key, enabled: true} = row <- params, key != "", do: row
+
+    query =
+      case rows do
+        [] -> nil
+        _ -> Enum.map_join(rows, "&", &display_param_pair/1)
+      end
+
+    URI.to_string(%{uri | query: query})
+  end
+
+  defp display_param_pair(%{key: key, masked: true}),
+    do: URI.encode_www_form(key) <> "=" <> mask_token()
+
+  defp display_param_pair(%{key: key, value: value}),
+    do: URI.encode_www_form(key) <> "=" <> URI.encode_www_form(value)
+
+  # The URL actually sent: real query-param values (including masked ones, which
+  # are masked only for display), spliced onto the edited scheme/host/path.
+  defp outgoing_url(%{url: url, params: params}) do
+    uri = URI.parse(url)
+
+    query =
+      case for %{key: key, value: value, enabled: true} <- params, key != "", do: {key, value} do
+        [] -> nil
+        pairs -> URI.encode_query(pairs)
+      end
+
+    URI.to_string(%{uri | query: query})
+  end
+
+  # Synthesizes an HttpExchange-shaped map so the shared body_display pipeline
+  # (masking, prettify controls, hex preview) renders the in-memory replay
+  # response. A fresh id per replay remounts the BodyDisplay hook so stale
+  # prettified state can't leak between sends.
+  defp build_response_record(%{body: body} = response) when is_binary(body) and body != "" do
+    text? = String.valid?(body)
+    {display_body, preview_truncated} = truncate_preview(body, text?)
+
+    %{
+      id: "replay-#{System.unique_integer([:positive])}",
+      response_storage_type: if(text?, do: :inline_text, else: :inline_binary),
+      response_text_body: if(text?, do: display_body),
+      response_binary_body: if(!text?, do: body),
+      response_content_type: HeaderUtils.get_header_case_insensitive(response.headers, "content-type"),
+      response_body_size: byte_size(body),
+      response_is_truncated: false,
+      response_body_decompressed: false,
+      preview_truncated: preview_truncated
+    }
+  end
+
+  defp build_response_record(_response), do: nil
+
+  defp truncate_preview(body, true) when byte_size(body) > @max_displayed_response_bytes do
+    {valid_utf8_prefix(binary_part(body, 0, @max_displayed_response_bytes)), true}
+  end
+
+  defp truncate_preview(body, _text?), do: {body, false}
+
+  # Drop up to 3 trailing bytes so a byte-boundary cut doesn't end mid-codepoint.
+  defp valid_utf8_prefix(bin) do
+    Enum.find_value(0..3, bin, fn drop ->
+      candidate = binary_part(bin, 0, byte_size(bin) - drop)
+      if String.valid?(candidate), do: candidate
+    end)
+  end
+
+  # Folds the response header tuples into a display map (original casing,
+  # Set-Cookie kept as a list, other duplicates comma-joined) and masks values
+  # the same way the exchange views do.
+  defp response_headers_for_display(headers, assigns) when is_list(headers) do
+    mask = mask_token()
+
+    headers
+    |> Enum.reduce(%{}, fn {k, v}, acc ->
+      lower = String.downcase(k)
+      existing = Enum.find(Map.keys(acc), fn ek -> String.downcase(ek) == lower end)
+
+      cond do
+        lower == "set-cookie" ->
+          key = existing || k
+
+          Map.update(acc, key, [v], fn
+            ex when is_list(ex) -> ex ++ [v]
+            ex -> [ex, v]
+          end)
+
+        existing ->
+          Map.update!(acc, existing, &(&1 <> ", " <> v))
+
+        true ->
+          Map.put(acc, k, v)
+      end
+    end)
+    |> Map.new(fn {key, value} ->
+      if masked_key?(key, assigns.masking_enabled, assigns.mask_headers) do
+        {key, if(is_list(value), do: Enum.map(value, fn _ -> mask end), else: mask)}
+      else
+        {key, value}
+      end
+    end)
+  end
+
+  defp response_headers_for_display(_, _), do: %{}
+
+  # Same styling the exchange views use for masked values (details_kv_list
+  # value_class_fn)
+  defp masked_value_class(value) do
+    if value == DataMasker.mask_value() do
+      "font-mono text-red-600 dark:text-red-400"
+    else
+      "text-gray-600 dark:text-gray-400"
+    end
+  end
+
+  defp enabled_count(rows), do: Enum.count(rows, & &1.enabled)
+
+  # Matches the standard text-input styling used across the app's filter bars.
+  defp input_class do
+    "h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  end
+
+  defp format_size(bytes) when is_integer(bytes) do
+    cond do
+      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
+      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
+      true -> "#{bytes} bytes"
+    end
+  end
+
+  defp format_size(_), do: "0 bytes"
+
+  defp format_time(us) when is_integer(us) do
+    cond do
+      us < 1000 -> "#{us}µs"
+      us < 1_000_000 -> "#{Float.round(us / 1000, 1)}ms"
+      true -> "#{Float.round(us / 1_000_000, 2)}s"
+    end
+  end
+
+  defp format_time(_), do: "-"
+
+  defp tab_class(tab, active_tab) do
+    base = "px-3 py-1.5 text-sm font-medium rounded-md focus:outline-none"
+
+    if tab == active_tab do
+      [base, "bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200"]
+    else
+      [
+        base,
+        "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+      ]
+    end
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div id={@id}>
+      <.reactive_modal
+        id={"#{@id}-dialog"}
+        title="Replay Request"
+        show={@open}
+        on_cancel="close_replay"
+        on_cancel_target={@myself}
+        size="full"
+      >
+        <:body>
+          <div :if={@load_error} class="text-sm text-red-600 dark:text-red-400">
+            {@load_error}
+          </div>
+
+          <div
+            :if={!@load_error}
+            class="grid grid-cols-2 divide-x divide-gray-200 dark:divide-gray-700 h-[72vh]"
+          >
+            <%!-- Request column --%>
+            <div class="pr-6 h-full overflow-y-auto">
+              <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
+                Request
+              </h4>
+
+              <form phx-change="form_changed" phx-submit="send_replay" phx-target={@myself}>
+                <%!-- Method + URL + Send --%>
+                <div class="flex items-stretch gap-2">
+                  <select name="method" class={[input_class(), "w-28 font-medium"]}>
+                    <option
+                      :for={method <- ReactiveProxy.Proxy.ReplayExecutor.known_methods()}
+                      value={method}
+                      selected={method == @method}
+                    >
+                      {method}
+                    </option>
+                  </select>
+
+                  <input
+                    type="text"
+                    name="url"
+                    value={@url}
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="https://example.com/path?key=value"
+                    class={[input_class(), "flex-1 min-w-0 font-mono"]}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={@sending || @url == ""}
+                    class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                  >
+                    <.icon :if={@sending} name="hero-arrow-path" class="w-4 h-4 mr-1.5 animate-spin" />
+                    <.icon :if={!@sending} name="hero-paper-airplane" class="w-4 h-4 mr-1.5" />
+                    {if @sending, do: "Sending…", else: "Send"}
+                  </button>
+
+                  <button
+                    :if={@sending}
+                    type="button"
+                    phx-click="cancel_replay"
+                    phx-target={@myself}
+                    class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-400"
+                  >
+                    <.icon name="hero-x-mark" class="w-4 h-4 mr-1.5" /> Cancel
+                  </button>
+                </div>
+
+                <%!-- Send-via mode + record toggle --%>
+                <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+                  <label class="flex items-center gap-2">
+                    <span class="text-gray-600 dark:text-gray-400">Send via</span>
+                    <select
+                      name="mode"
+                      class={[input_class(), "py-1.5 font-medium"]}
+                    >
+                      <option value="proxy" selected={@mode == "proxy"}>Through proxy</option>
+                      <option value="direct" selected={@mode == "direct"}>Direct to upstream</option>
+                    </select>
+                  </label>
+
+                  <label class={[
+                    "flex items-center gap-2",
+                    @mode == "direct" && "opacity-50 cursor-not-allowed"
+                  ]}>
+                    <input
+                      type="checkbox"
+                      name="record_exchange"
+                      value="true"
+                      checked={@mode == "proxy" && @record_exchange}
+                      disabled={@mode == "direct"}
+                      class="rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span class="text-gray-600 dark:text-gray-400">Record this replay</span>
+                  </label>
+
+                  <span :if={@mode == "direct"} class="text-xs text-gray-400 dark:text-gray-500">
+                    Bypasses the proxy — no rules, mocks, or recording.
+                  </span>
+                </div>
+
+                <%!-- Tabs --%>
+                <div class="mt-4 flex items-center gap-1 border-b border-gray-200 dark:border-gray-700 pb-2">
+                  <button
+                    type="button"
+                    phx-click="set_tab"
+                    phx-value-tab="params"
+                    phx-target={@myself}
+                    class={tab_class("params", @active_tab)}
+                  >
+                    Params
+                    <span :if={enabled_count(@params) > 0} class="ml-1 text-xs opacity-70">
+                      {enabled_count(@params)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="set_tab"
+                    phx-value-tab="headers"
+                    phx-target={@myself}
+                    class={tab_class("headers", @active_tab)}
+                  >
+                    Headers
+                    <span :if={enabled_count(@headers) > 0} class="ml-1 text-xs opacity-70">
+                      {enabled_count(@headers)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="set_tab"
+                    phx-value-tab="body"
+                    phx-target={@myself}
+                    class={tab_class("body", @active_tab)}
+                  >
+                    Body
+                    <span :if={@body_size > 0 || @body != ""} class="ml-1 text-xs opacity-70">
+                      ●
+                    </span>
+                  </button>
+                </div>
+
+                <%!-- All panes stay in the DOM (hidden via CSS) so phx-change
+                     always carries the full form state. --%>
+                <div class={["mt-3", @active_tab != "params" && "hidden"]}>
+                  <.kv_rows
+                    rows={@params}
+                    field="params"
+                    remove_event="remove_param"
+                    key_placeholder="key"
+                    value_placeholder="value"
+                    myself={@myself}
+                  />
+                  <button
+                    type="button"
+                    phx-click="add_param"
+                    phx-target={@myself}
+                    class="mt-2 inline-flex items-center text-sm text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add query param
+                  </button>
+                </div>
+
+                <div class={["mt-3", @active_tab != "headers" && "hidden"]}>
+                  <.kv_rows
+                    rows={@headers}
+                    field="headers"
+                    remove_event="remove_header"
+                    key_placeholder="Header-Name"
+                    value_placeholder="value"
+                    myself={@myself}
+                    allow_override={true}
+                  />
+                  <button
+                    type="button"
+                    phx-click="add_header"
+                    phx-target={@myself}
+                    class="mt-2 inline-flex items-center text-sm text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add header
+                  </button>
+                  <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                    Content-Length and connection/framing headers are set
+                    automatically. Masked values are sent as recorded — use the
+                    <.icon name="hero-pencil-square" class="w-3.5 h-3.5 inline align-text-bottom" />
+                    button to override one with a fresh value (e.g. a current
+                    session cookie). Header order isn't recorded, so it may
+                    differ from the original request.
+                  </p>
+                </div>
+
+                <div class={["mt-3", @active_tab != "body" && "hidden"]}>
+                  <div
+                    :if={@body_truncated}
+                    class="mb-2 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1"
+                  >
+                    <.icon name="hero-exclamation-triangle" class="w-4 h-4" />
+                    The recorded body was truncated — the replay sends only the stored prefix.
+                  </div>
+
+                  <textarea
+                    :if={@body_lock == nil}
+                    name="body"
+                    rows="14"
+                    spellcheck="false"
+                    placeholder="Request body (empty = no body)"
+                    class="w-full px-3 py-2 text-sm font-mono border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  >{@body}</textarea>
+                </div>
+              </form>
+
+              <%!-- Locked (masked/binary/oversized) request body: rendered via the
+                   shared exchange-view body pipeline, outside the form (its
+                   download button would otherwise submit the form). --%>
+              <div :if={@body_lock} class={["mt-3", @active_tab != "body" && "hidden"]}>
+                <div class="mb-2 text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                  <.icon name="hero-lock-closed" class="w-3.5 h-3.5" />
+                  {body_lock_message(@body_lock)}
+                </div>
+                <.body_display
+                  :if={@exchange_record}
+                  record={@exchange_record}
+                  tenant_id={@tenant_id}
+                  body_type="probe"
+                  id={"replay-request-body-#{@exchange_record.id}"}
+                  target={@myself}
+                  show_label={false}
+                />
+              </div>
+            </div>
+
+            <%!-- Response column --%>
+            <div class="pl-6 h-full overflow-y-auto">
+              <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
+                Response
+              </h4>
+
+              <div :if={@response_error} class="text-sm text-red-600 dark:text-red-400">
+                {@response_error}
+              </div>
+
+              <.details_loading :if={@sending} message="Sending request..." />
+
+              <div
+                :if={!@sending && !@response && !@response_error}
+                class="flex flex-col items-center justify-center h-64 text-gray-400 dark:text-gray-500"
+              >
+                <.icon name="hero-paper-airplane" class="w-8 h-8 mb-2" />
+                <p class="text-sm">Send the request to see the response here</p>
+              </div>
+
+              <div :if={@response} class="space-y-4">
+                <div class="flex items-center gap-3 text-sm">
+                  <.status_badge status_code={@response.status} />
+                  <span class="text-gray-500 dark:text-gray-400">
+                    {format_time(@response.time_us)}
+                  </span>
+                  <span class="text-gray-500 dark:text-gray-400">
+                    {format_size(byte_size(@response.body))}
+                  </span>
+                  <span :if={@replay_summary} class="text-xs text-gray-400 dark:text-gray-500">
+                    {replay_summary_label(@replay_summary)}
+                  </span>
+                </div>
+
+                <.details_kv_list
+                  :if={map_size(@response_headers) > 0}
+                  items={@response_headers}
+                  id={"replay-response-headers-#{@exchange_id}"}
+                  label="Headers"
+                  show_filter_buttons={false}
+                  value_class_fn={&masked_value_class/1}
+                />
+
+                <div :if={@response_record}>
+                  <.body_display
+                    record={@response_record}
+                    tenant_id={@tenant_id}
+                    body_type="response"
+                    id={"replay-response-body-#{@response_record.id}"}
+                    target={@myself}
+                  />
+                  <p
+                    :if={@response_record.preview_truncated}
+                    class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    Preview truncated — the full response is in the recorded exchange.
+                  </p>
+                </div>
+
+                <div :if={!@response_record} class="text-xs text-gray-500 dark:text-gray-400 italic">
+                  No body content
+                </div>
+              </div>
+            </div>
+          </div>
+        </:body>
+
+        <:actions>
+          <button
+            type="button"
+            phx-click="close_replay"
+            phx-target={@myself}
+            class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 rounded-md shadow-sm"
+          >
+            Close
+          </button>
+        </:actions>
+      </.reactive_modal>
+    </div>
+    """
+  end
+
+  attr :rows, :list, required: true
+  attr :field, :string, required: true
+  attr :remove_event, :string, required: true
+  attr :key_placeholder, :string, required: true
+  attr :value_placeholder, :string, required: true
+  attr :myself, :any, required: true
+  attr :allow_override, :boolean, default: false
+
+  defp kv_rows(assigns) do
+    ~H"""
+    <div class="space-y-1.5">
+      <p :if={@rows == []} class="text-sm text-gray-500 dark:text-gray-400 italic">
+        None
+      </p>
+      <div :for={{row, index} <- Enum.with_index(@rows)} class="flex items-center gap-2">
+        <input
+          type="checkbox"
+          name={"#{@field}[#{index}][enabled]"}
+          value="true"
+          checked={row.enabled}
+          class="rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500"
+        />
+        <%!-- Masked rows: disabled inputs (not submitted), key shown, value
+             rendered as the mask token — the real value stays server-side and
+             is sent as recorded on replay. --%>
+        <input
+          :if={!row.masked}
+          type="text"
+          name={"#{@field}[#{index}][key]"}
+          value={row.key}
+          placeholder={@key_placeholder}
+          autocomplete="off"
+          spellcheck="false"
+          class={[input_class(), "w-1/3 font-mono"]}
+        />
+        <input
+          :if={row.masked}
+          type="text"
+          value={row.key}
+          disabled
+          class={[input_class(), "w-1/3 font-mono opacity-60 cursor-not-allowed"]}
+        />
+        <input
+          :if={!row.masked}
+          type="text"
+          name={"#{@field}[#{index}][value]"}
+          value={row.value}
+          placeholder={@value_placeholder}
+          autocomplete="off"
+          spellcheck="false"
+          class={[input_class(), "flex-1 min-w-0 font-mono"]}
+        />
+        <%!-- Masked value: read-only mask token by default; when overridden,
+             an editable input the user can paste a fresh value into. The
+             recorded value never reaches the browser in either case. --%>
+        <input
+          :if={row.masked && !Map.get(row, :override, false)}
+          type="text"
+          value={mask_token()}
+          disabled
+          title="Masked value — the replay sends the recorded value"
+          class={[
+            input_class(),
+            "flex-1 min-w-0 font-mono text-red-600 dark:text-red-400 cursor-not-allowed"
+          ]}
+        />
+        <input
+          :if={row.masked && Map.get(row, :override, false)}
+          type="text"
+          name={"#{@field}[#{index}][value]"}
+          value={Map.get(row, :override_value, "")}
+          placeholder="Enter a new value (recorded value hidden)"
+          autocomplete="off"
+          spellcheck="false"
+          class={[input_class(), "flex-1 min-w-0 font-mono"]}
+        />
+        <%!-- Override toggle for masked rows (headers only). --%>
+        <button
+          :if={@allow_override && row.masked}
+          type="button"
+          phx-click="toggle_override"
+          phx-value-index={index}
+          phx-target={@myself}
+          class={[
+            "p-1.5",
+            if(Map.get(row, :override, false),
+              do: "text-blue-600 dark:text-blue-400 hover:text-blue-800",
+              else: "text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
+            )
+          ]}
+          title={
+            if(Map.get(row, :override, false),
+              do: "Discard override — send the recorded value",
+              else: "Override — send a new value instead of the recorded one"
+            )
+          }
+        >
+          <.icon
+            name={if(Map.get(row, :override, false), do: "hero-arrow-uturn-left", else: "hero-pencil-square")}
+            class="w-4 h-4"
+          />
+        </button>
+        <button
+          type="button"
+          phx-click={@remove_event}
+          phx-value-index={index}
+          phx-target={@myself}
+          class="p-1.5 text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+          title="Remove"
+        >
+          <.icon name="hero-trash" class="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+    """
+  end
+end

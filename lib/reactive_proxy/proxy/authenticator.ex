@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   require Logger
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Proxy.AuthRateLimiter
+  alias ReactiveProxy.Proxy.InternalAuth
   alias ReactiveProxy.Settings.Defaults
 
   defp cache_ttl_ms, do: Defaults.auth_cache_ttl_ms()
@@ -127,6 +128,22 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   defp do_authenticate(headers, client_ip) do
+    # An internal single-use token (Replay/Probe executor looping back through
+    # the proxy) wins over IP/basic auth: it names the exact tenant whose
+    # exchange is being replayed, which loopback IP attribution can't. Only
+    # honored on a loopback connection — the token must never let a remote
+    # client assume a tenant. A present-but-invalid token falls through to
+    # normal auth (which will reject the `Internal` scheme).
+    case maybe_internal_token_auth(headers, client_ip) do
+      {:ok, _proxy_user_id, _info} = ok ->
+        ok
+
+      :not_internal ->
+        do_ip_or_basic_authenticate(headers, client_ip)
+    end
+  end
+
+  defp do_ip_or_basic_authenticate(headers, client_ip) do
     ip_auth_result = if client_ip, do: authenticate_by_ip(client_ip), else: {:error, :no_ip}
     handle_ip_auth_result(ip_auth_result, headers)
   end
@@ -262,6 +279,64 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     # Headers can be a map with string keys
     Map.get(headers, "proxy-authorization") || Map.get(headers, "Proxy-Authorization")
   end
+
+  # Returns {:ok, proxy_user_id, auth_info} for a valid internal token on a
+  # loopback connection, or :not_internal otherwise (no token, not loopback,
+  # or the token is unknown/spent/expired — `InternalAuth.consume/1` is
+  # single-use, so this also enforces one-request-per-token).
+  defp maybe_internal_token_auth(headers, client_ip) do
+    with true <- loopback?(client_ip),
+         token when is_binary(token) <- internal_token(headers),
+         {:ok, %{tenant_id: tenant_id, record_exchange: record_exchange}} <-
+           InternalAuth.consume(token) do
+      {:ok, nil,
+       %{
+         method: "internal",
+         ip: client_ip,
+         tenant_id: tenant_id,
+         display_name: "Internal",
+         # Threaded into the recording ctx so the caller can opt the replay
+         # out of being persisted as a new exchange.
+         record_exchange: record_exchange,
+         mock_version: nil,
+         spy_version: nil,
+         rule_version: nil
+       }}
+    else
+      _ -> :not_internal
+    end
+  end
+
+  defp internal_token(headers) do
+    case get_proxy_authorization(headers) do
+      auth when is_binary(auth) ->
+        case String.split(auth, " ", parts: 2) do
+          [scheme, token] ->
+            if String.downcase(scheme) == "internal", do: String.trim(token), else: nil
+
+          _ ->
+            nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # Strictly anchored, with each octet bounded to 0–255 and no leading zeros, so
+  # a hostile/garbage client_ip string ("127.0.0.1.evil.com", "127.0.0.1 ",
+  # "127.999.0.1", or octal-looking "127.01.0.1") can never be treated as
+  # loopback. `client_ip` is produced by `:inet.ntoa/1` (the real socket peer),
+  # so it's always a clean dotted-quad in practice — this is defense in depth.
+  @loopback_v4 ~r/\A127(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\z/
+
+  defp loopback?(ip) when is_binary(ip) do
+    ip in ["::1", "::ffff:127.0.0.1"] or Regex.match?(@loopback_v4, ip)
+  end
+
+  defp loopback?({127, _, _, _}), do: true
+  defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  defp loopback?(_), do: false
 
   defp authenticate_with_header(auth_header) do
     with {:ok, credentials} <- parse_basic_auth(auth_header),
