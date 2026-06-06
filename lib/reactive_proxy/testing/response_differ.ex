@@ -313,10 +313,14 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     Enum.join(diff_lines, "\n")
   end
 
-  # Diff headers, excluding volatile ones
+  # Diff headers, excluding volatile ones. Header NAMES are case-insensitive
+  # (RFC 9110 §5.1) and stored keys preserve original casing, so entries are
+  # matched on the downcased name (otherwise "Content-Type" vs "content-type"
+  # would falsely diff as added+removed); one original casing is kept for the
+  # reported key.
   defp diff_headers(old_headers, new_headers) when is_map(old_headers) and is_map(new_headers) do
-    old_stable = filter_stable_headers(old_headers)
-    new_stable = filter_stable_headers(new_headers)
+    old_stable = old_headers |> filter_stable_headers() |> index_by_lower_name()
+    new_stable = new_headers |> filter_stable_headers() |> index_by_lower_name()
 
     all_keys =
       MapSet.union(
@@ -324,27 +328,35 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
         MapSet.new(Map.keys(new_stable))
       )
 
-    Enum.reduce(all_keys, %{}, fn key, acc ->
-      old_value = Map.get(old_stable, key)
-      new_value = Map.get(new_stable, key)
+    Enum.reduce(all_keys, %{}, fn lower, acc ->
+      old_entry = Map.get(old_stable, lower)
+      new_entry = Map.get(new_stable, lower)
+      {display_key, _} = new_entry || old_entry
+      old_value = old_entry && elem(old_entry, 1)
+      new_value = new_entry && elem(new_entry, 1)
 
       cond do
         old_value == new_value ->
           acc
 
         old_value == nil ->
-          Map.put(acc, key, %{change: "added", value: new_value})
+          Map.put(acc, display_key, %{change: "added", value: new_value})
 
         new_value == nil ->
-          Map.put(acc, key, %{change: "removed", value: old_value})
+          Map.put(acc, display_key, %{change: "removed", value: old_value})
 
         true ->
-          Map.put(acc, key, %{change: "changed", old: old_value, new: new_value})
+          Map.put(acc, display_key, %{change: "changed", old: old_value, new: new_value})
       end
     end)
   end
 
   defp diff_headers(_old, _new), do: %{}
+
+  # Index headers by downcased name, remembering one original casing for display.
+  defp index_by_lower_name(headers) do
+    Map.new(headers, fn {k, v} -> {String.downcase(to_string(k)), {to_string(k), v}} end)
+  end
 
   defp filter_stable_headers(headers) when is_map(headers) do
     headers

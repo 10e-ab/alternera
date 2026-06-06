@@ -413,7 +413,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         query_params: query_params,
         body: request_body,
         client_ip: client_ip,
-        user_agent: Map.get(request_headers_map, "user-agent"),
+        user_agent: header_value_ci(request_headers_map, "user-agent"),
         requested_at: acc.started_at,
         user_id: nil,
         proxy_user_id: Map.get(ctx, :proxy_user_id),
@@ -537,24 +537,48 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     end
   end
 
+  # Builds the stored header map preserving the ORIGINAL header-name casing
+  # (first-seen casing wins when the same name appears more than once with
+  # different case — rare in practice). All consumers that look these up
+  # (masking, matching, assertions, search) compare case-insensitively, so the
+  # stored casing is purely for faithful display/replay.
+  #
   # RFC 6265 §3: Set-Cookie MUST NOT be combined with comma folding (cookie
   # values legally contain commas — e.g. expires dates). For other headers,
   # RFC 7230 §3.2.2 allows comma-folding of duplicate field names.
   defp headers_to_map(headers) do
     Enum.reduce(headers, %{}, fn {k, v}, acc ->
-      key = String.downcase(k)
+      lower = String.downcase(k)
+      existing_key = ci_existing_key(acc, lower)
 
       cond do
-        key == "set-cookie" ->
+        lower == "set-cookie" ->
+          key = existing_key || k
+
           Map.update(acc, key, [v], fn
             existing when is_list(existing) -> existing ++ [v]
             existing -> [existing, v]
           end)
 
+        existing_key ->
+          Map.update!(acc, existing_key, fn existing -> existing <> ", " <> v end)
+
         true ->
-          Map.update(acc, key, v, fn existing -> existing <> ", " <> v end)
+          Map.put(acc, k, v)
       end
     end)
+  end
+
+  # Finds an existing map key matching `lower_key` case-insensitively, so
+  # duplicate header names fold under the first-seen casing.
+  defp ci_existing_key(map, lower_key) do
+    Enum.find(Map.keys(map), fn k -> String.downcase(k) == lower_key end)
+  end
+
+  # Case-insensitive header lookup over an original-cased header map.
+  defp header_value_ci(map, name) do
+    lower = String.downcase(name)
+    Enum.find_value(map, fn {k, v} -> if String.downcase(to_string(k)) == lower, do: v end)
   end
 
   defp build_url(scheme, authority, path), do: "#{scheme}://#{authority}#{path}"

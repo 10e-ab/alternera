@@ -663,18 +663,34 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp response_pmd_negotiated?(headers_map) do
-    case Map.get(headers_map, "sec-websocket-extensions") do
-      nil -> false
+    case header_value_ci(headers_map, "sec-websocket-extensions") do
       v when is_binary(v) -> String.contains?(String.downcase(v), "permessage-deflate")
       _ -> false
     end
   end
 
+  # Builds the stored header map preserving ORIGINAL header-name casing
+  # (first-seen casing wins for case-insensitive duplicates). Readers compare
+  # case-insensitively; the casing is preserved for faithful display/replay.
   defp headers_list_to_map(headers) do
     Enum.reduce(headers, %{}, fn {k, v}, acc ->
-      key = String.downcase(to_string(k))
-      Map.update(acc, key, v, fn existing -> existing <> ", " <> v end)
+      k = to_string(k)
+      lower = String.downcase(k)
+
+      case ci_existing_key(acc, lower) do
+        nil -> Map.put(acc, k, v)
+        existing -> Map.update!(acc, existing, fn cur -> cur <> ", " <> v end)
+      end
     end)
+  end
+
+  defp ci_existing_key(map, lower_key) do
+    Enum.find(Map.keys(map), fn k -> String.downcase(k) == lower_key end)
+  end
+
+  defp header_value_ci(map, name) do
+    lower = String.downcase(name)
+    Enum.find_value(map, fn {k, v} -> if String.downcase(to_string(k)) == lower, do: v end)
   end
 
   defp split_path_and_query(target) do
@@ -734,7 +750,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       query_params: query_params,
       body: <<>>,
       client_ip: Map.get(state, :client_ip),
-      user_agent: Map.get(request_headers_map, "user-agent"),
+      user_agent: header_value_ci(request_headers_map, "user-agent"),
       requested_at: requested_at,
       user_id: auth_info_field(state, :proxy_user_id),
       proxy_user_id: auth_info_field(state, :proxy_user_id),

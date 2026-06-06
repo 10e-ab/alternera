@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.HeaderUtils
 
   @type on_overflow :: :spill_to_file | :truncate | :discard
 
@@ -319,16 +320,18 @@ defmodule ReactiveProxy.Proxy.BodyTee do
       already has a complete `BodyStorage.storage_result()`
     * `content_type` — pulled from the headers map; `nil` if absent
 
-  `headers_map` is the request- or response-headers map (lower-cased
-  keys). Used for content-type and content-encoding hints. `nil` tee
-  shapes as zero-length empty inline.
+  `headers_map` is the request- or response-headers map. Keys preserve
+  original casing, so content-type / content-encoding hints are looked up
+  case-insensitively (RFC 9110 §5.1). `nil` tee shapes as zero-length empty
+  inline.
   """
   @spec to_recording_result(t() | nil, map()) ::
           {binary(), non_neg_integer(), {:ok, map()} | nil, String.t() | nil}
   def to_recording_result(nil, _headers_map), do: {<<>>, 0, nil, nil}
 
   def to_recording_result(%__MODULE__{} = tee, headers_map) do
-    content_type = Map.get(headers_map, "content-type")
+    content_type = HeaderUtils.get_header_case_insensitive(headers_map, "content-type")
+    content_encoding = HeaderUtils.get_header_case_insensitive(headers_map, "content-encoding")
 
     case finalize(tee) do
       {:inline, body, size, false} ->
@@ -343,7 +346,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           size: size,
           is_truncated: true,
           was_decompressed: false,
-          content_encoding: Map.get(headers_map, "content-encoding")
+          content_encoding: content_encoding
         }
 
         {body, size, {:ok, storage}, content_type}
@@ -357,7 +360,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           size: size,
           is_truncated: false,
           was_decompressed: false,
-          content_encoding: Map.get(headers_map, "content-encoding")
+          content_encoding: content_encoding
         }
 
         {<<>>, size, {:ok, storage}, content_type}
@@ -374,4 +377,5 @@ defmodule ReactiveProxy.Proxy.BodyTee do
       true -> :inline_binary
     end
   end
+
 end

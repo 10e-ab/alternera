@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.ExchangeBuffer
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
@@ -340,7 +341,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       request_text_body: request_text,
       request_binary_body: request_binary,
       request_body_file_path: nil,
-      request_content_type: Map.get(prepared_request.headers, "content-type"),
+      request_content_type:
+        HeaderUtils.get_header_case_insensitive(prepared_request.headers, "content-type"),
       request_body_size: request_size,
       request_storage_type: inline_storage_type(request_text, request_binary),
       request_is_truncated: false,
@@ -401,7 +403,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp split_text_binary(_, _), do: {nil, nil}
 
   defp text_content_type?(headers) when is_map(headers) do
-    case Map.get(headers, "content-type") || Map.get(headers, "Content-Type") do
+    case HeaderUtils.get_header_case_insensitive(headers, "content-type") do
       ct when is_binary(ct) ->
         ct = String.downcase(ct)
 
@@ -423,7 +425,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp text_content_type?(_), do: true
 
   defp extract_response_content_type(headers) when is_map(headers) do
-    Map.get(headers, "content-type") || Map.get(headers, "Content-Type")
+    HeaderUtils.get_header_case_insensitive(headers, "content-type")
   end
 
   defp extract_response_content_type(_), do: nil
@@ -1319,13 +1321,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp normalize_response_headers(headers) when is_map(headers) do
     Map.new(headers, fn
-      {"set-cookie", values} when is_list(values) ->
-        # For Set-Cookie, keep as list - each cookie must be a separate header
-        {"set-cookie", values}
-
-      {key, value} when is_list(value) ->
-        # For other headers, join with comma (standard HTTP header combining)
-        {key, Enum.join(value, ", ")}
+      {key, values} when is_list(values) ->
+        if String.downcase(to_string(key)) == "set-cookie" do
+          # Set-Cookie must stay a list — each cookie is a separate header
+          # (RFC 6265 §3; original key casing is preserved).
+          {key, values}
+        else
+          # Other multi-value headers: join with comma (RFC 7230 §3.2.2)
+          {key, Enum.join(values, ", ")}
+        end
 
       {key, value} ->
         {key, to_string(value)}
@@ -1342,8 +1346,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   def trailers_to_map(trailers) when is_list(trailers) do
     Enum.reduce(trailers, %{}, fn {k, v}, acc ->
-      key = String.downcase(to_string(k))
-      Map.update(acc, key, to_string(v), fn existing -> "#{existing}, #{v}" end)
+      k = to_string(k)
+      lower = String.downcase(k)
+
+      case Enum.find(Map.keys(acc), fn ek -> String.downcase(ek) == lower end) do
+        nil -> Map.put(acc, k, to_string(v))
+        existing -> Map.update!(acc, existing, fn cur -> "#{cur}, #{v}" end)
+      end
     end)
   end
 

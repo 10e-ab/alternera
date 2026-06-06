@@ -473,9 +473,11 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
     if map_size(test_headers) == 0 and map_size(exchange_headers) == 0 do
       1.0
     else
-      # Calculate similarity for important headers
-      test_keys = MapSet.new(Map.keys(test_headers))
-      exchange_keys = MapSet.new(Map.keys(exchange_headers))
+      # Calculate similarity for important headers. Header NAMES are
+      # case-insensitive (RFC 9110 §5.1) and stored keys preserve original
+      # casing, so compare on the downcased name.
+      test_keys = MapSet.new(Map.keys(test_headers), &String.downcase(to_string(&1)))
+      exchange_keys = MapSet.new(Map.keys(exchange_headers), &String.downcase(to_string(&1)))
 
       intersection = MapSet.intersection(test_keys, exchange_keys)
       union = MapSet.union(test_keys, exchange_keys)

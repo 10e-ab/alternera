@@ -6552,13 +6552,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp normalize_headers_to_map(headers) when is_list(headers), do: Map.new(headers)
   defp normalize_headers_to_map(headers), do: headers
 
-  # Normalize request headers to a lowercase-keyed map for consistent exchange recording.
-  # CONNECT and passthrough requests may have headers as a list of tuples with original case,
-  # but recorded exchanges expect a map with lowercase keys (matching HTTP/1.1 and HTTP/2 paths).
+  # Normalize request headers to a map for exchange recording, PRESERVING the
+  # original header-name casing (CONNECT and passthrough requests carry headers
+  # as tuples with original case). Same-name/different-case duplicates fold
+  # under the first-seen casing (last value wins, matching the prior
+  # map-collapse semantics). Recorded-exchange readers compare case-insensitively.
   defp normalize_request_headers(%{headers: headers} = request_data)
        when is_list(headers) or is_map(headers) do
     normalized =
-      Enum.into(headers, %{}, fn {k, v} -> {String.downcase(to_string(k)), v} end)
+      Enum.reduce(headers, %{}, fn {k, v}, acc ->
+        k = to_string(k)
+        lower = String.downcase(k)
+
+        case Enum.find(Map.keys(acc), fn ek -> String.downcase(ek) == lower end) do
+          nil -> Map.put(acc, k, v)
+          existing -> Map.put(acc, existing, v)
+        end
+      end)
 
     %{request_data | headers: normalized}
   end
