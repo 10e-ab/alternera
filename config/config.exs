@@ -475,7 +475,9 @@ config :reactive_proxy,
       "api-key",
       "access-token",
       "authentication",
-      "proxy-authorization"
+      "proxy-authorization",
+      "client-secret",
+      "client_secret"
     ],
     mask_query_params: [
       "token",
@@ -489,7 +491,8 @@ config :reactive_proxy,
       "auth",
       "session_id",
       "sid",
-      "client_secret"
+      "client_secret",
+      "client-secret"
     ],
     mask_body_patterns: [
       # JSON password patterns

@@ -1141,25 +1141,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_file_size(_), do: "0 bytes"
 
   defp mask_sensitive_data_with_list(data, masking_enabled, mask_list, _type) when is_map(data) do
-    # Always mask sensitive keys (secret, password, token, etc.) regardless of masking settings
-    # Additionally mask configured keys when masking is enabled
+    # Masking follows the TENANT'S configured mask list only — a key is masked
+    # iff the tenant listed it (case-insensitive). The built-in always-on
+    # sensitive-key patterns are intentionally NOT applied: a tenant that
+    # configures no masking sees its data in the clear (data is stored in full
+    # regardless). Matches the replay modal's `masked_key?/3`.
     mask_value = DataMasker.mask_value()
 
     Enum.reduce(data, %{}, fn {key, value}, acc ->
       key_str = to_string(key)
 
       masked_value =
-        cond do
-          # Always mask sensitive patterns (secret, password, token, auth, etc.)
-          DataMasker.sensitive_key?(key_str) ->
-            mask_value
-
-          # When masking enabled, also mask configured keys
-          masking_enabled and key_in_mask_list?(key_str, mask_list) ->
-            mask_value
-
-          true ->
-            value
+        if DataMasker.config_masked_key?(key_str, masking_enabled, mask_list) do
+          mask_value
+        else
+          value
         end
 
       Map.put(acc, key, masked_value)
@@ -1167,14 +1163,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp mask_sensitive_data_with_list(data, _, _, _), do: data
-
-  defp key_in_mask_list?(key, mask_list) when is_list(mask_list) do
-    normalized_key = String.downcase(key)
-    normalized_list = Enum.map(mask_list, &String.downcase/1)
-    normalized_key in normalized_list
-  end
-
-  defp key_in_mask_list?(_, _), do: false
 
   defp masked_value?(value) do
     value == DataMasker.mask_value()
