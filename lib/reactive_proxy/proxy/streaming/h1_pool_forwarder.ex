@@ -44,7 +44,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.Proxy.StreamBudget
-  alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Connection, H1ConnectionPool, InspectionBuffer, Recording, SpyInjection}
+
+  alias ReactiveProxy.Proxy.Streaming.{
+    H1ChunkedDecoder,
+    H1Connection,
+    H1ConnectionPool,
+    InspectionBuffer,
+    Recording,
+    SpyInjection
+  }
 
   # Process-dictionary key used by the response-body tee to accumulate
   # captured bytes for Recording. The tee runs in THIS process (the
@@ -110,9 +118,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # In all three cases, closing here would kill the downstream
       # handler / re-dispatch target.
       case result do
-        :hijacked -> :ok
-        {:fallback, _} -> :ok
-        {:ws_fallback, _} -> :ok
+        :hijacked ->
+          :ok
+
+        {:fallback, _} ->
+          :ok
+
+        {:ws_fallback, _} ->
+          :ok
+
         _ ->
           flush_inbound_close(state, close_reason_from(result))
           close_inbound(state)
@@ -693,7 +707,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     %{
       method: parsed.method,
-      url: "#{scheme}://#{parsed.host}:#{parsed.port}#{full_path_for_url(raw_target, clean_path, query_string)}",
+      url:
+        "#{scheme}://#{parsed.host}:#{parsed.port}#{full_path_for_url(raw_target, clean_path, query_string)}",
       headers: headers_map,
       host: parsed.host,
       path: clean_path,
@@ -791,7 +806,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # synthesized exchange view so AutoMockDispatch can run.
         acc =
           acc0
-          |> Recording.capture_response_headers(status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers))
+          |> Recording.capture_response_headers(
+            status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
+          )
           |> Recording.capture_response_data(body_bin)
 
         emit_mock_recording(acc, state, stash_mock_test_meta(parsed, mock_response))
@@ -1024,8 +1041,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # original-case name), pick up mutated values by lowercased key, skip
     # removed.
     {ordered_known, seen} =
-      Enum.reduce(parsed.headers, {[], MapSet.new()}, fn {orig_name, _orig_val},
-                                                         {acc, seen} ->
+      Enum.reduce(parsed.headers, {[], MapSet.new()}, fn {orig_name, _orig_val}, {acc, seen} ->
         key = String.downcase(orig_name)
 
         if MapSet.member?(seen, key) do
@@ -1420,7 +1436,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Shared shape-builder used by both the Process-dict-stashed H1→H1 path
   # and the bridge path where the translator carries the result back in the
   # `:exchange_done` summary (T103 bridge spy).
-  defp spy_test_info_from_result(%{spy_info: spy_info, status: status, assertion_results: results} = stashed) do
+  defp spy_test_info_from_result(
+         %{spy_info: spy_info, status: status, assertion_results: results} = stashed
+       ) do
     %{
       test_id: Map.get(spy_info, :test_id),
       assertion_status: status,
@@ -1747,6 +1765,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           body_mode = body_mode_from(extracted)
           content_length = parse_content_length(extracted.content_length)
           keep_alive? = keep_alive_from(version, extracted.connection)
+
           ws_upgrade? =
             upgrade_from(extracted.upgrade, extracted.connection) and
               has_ws_handshake_headers?(headers)
@@ -2600,8 +2619,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp wait_for_bridge_completion(state, parsed, handle, rec_acc) do
     ref = handle.ref
 
+    # The translator is unlinked (`spawn`), so a crash inside `finalize/2`
+    # itself (after its try/rescue already fired) would otherwise leave us
+    # blocking for the full backstop with the inbound connection + a
+    # StreamBudget slot held. Monitor it so death surfaces immediately.
+    mon = Process.monitor(handle.pid)
+
     receive do
       {:h1_to_h2_translator, ^ref, {:exchange_done, summary}} ->
+        Process.demonitor(mon, [:flush])
         # Translator already wrote the H1 response to the inbound
         # socket; finish recording with the response side it captured.
         # Without this the bridge produces a working response on the
@@ -2614,8 +2640,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         else
           {:ok, :close, state}
         end
+
+      {:DOWN, ^mon, :process, _pid, reason} ->
+        # Translator died without sending `:exchange_done` — a pure
+        # proxy-side failure. Recover now instead of degrading to a 504
+        # after the full backstop. Drain any `:exchange_done` that raced
+        # ahead of the DOWN before giving up on it.
+        receive do
+          {:h1_to_h2_translator, ^ref, {:exchange_done, summary}} ->
+            emit_bridge_recording(state, parsed, rec_acc, summary)
+            {:ok, :close, state}
+        after
+          0 ->
+            Logger.warning("[H1PoolForwarder] H1→H2 bridge translator died: #{inspect(reason)}")
+
+            emit_bridge_failure_recording(state, parsed, rec_acc, 502)
+            send_error_safe(state.inbound_socket, state.inbound_transport, 502)
+            {:ok, :close, state}
+        end
     after
       bridge_completion_backstop_ms(state) ->
+        Process.demonitor(mon, [:flush])
         Logger.warning("[H1PoolForwarder] H1→H2 bridge translator timeout")
         # Abort the still-running translator so it finalizes and exits now,
         # which triggers the holder's caller-down monitor to release its H2
@@ -3054,10 +3099,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # reserialize path uses the same simple-name set (no `alert_*` prefix
   # — those are for client→proxy direction). Keeping the vocabulary
   # consistent so monitor filters / alerts work across paths.
-  defp classify_upstream_tls_error({:tls_alert, {:unknown_ca, _}}),
+  #
+  # Public (`@doc false`) because `H2HolderCodec` records the same
+  # `certificate_errors` rows for TLS failures on the H2-inbound upstream
+  # connect path — one classifier keeps the vocabulary in sync.
+  @doc false
+  def classify_upstream_tls_error({:tls_alert, {:unknown_ca, _}}),
     do: {:unknown_ca, "Certificate signed by unknown authority"}
 
-  defp classify_upstream_tls_error({:tls_alert, {:bad_certificate, msg}}) do
+  def classify_upstream_tls_error({:tls_alert, {:bad_certificate, msg}}) do
     msg_str = to_string(msg)
 
     cond do
@@ -3072,10 +3122,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp classify_upstream_tls_error({:tls_alert, {:certificate_expired, _}}),
+  def classify_upstream_tls_error({:tls_alert, {:certificate_expired, _}}),
     do: {:expired, "Certificate has expired"}
 
-  defp classify_upstream_tls_error({:tls_alert, {:handshake_failure, msg}}) do
+  def classify_upstream_tls_error({:tls_alert, {:handshake_failure, msg}}) do
     msg_str = to_string(msg)
 
     cond do
@@ -3090,10 +3140,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp classify_upstream_tls_error({:tls_alert, alert}),
+  def classify_upstream_tls_error({:tls_alert, alert}),
     do: {:unknown, "TLS alert: #{inspect(alert)}"}
 
-  defp classify_upstream_tls_error(reason),
+  def classify_upstream_tls_error(reason),
     do: {:unknown, "TLS handshake failed: #{inspect(reason)}"}
 
   # Send a custom-body error response to the inbound client. Mirrors the
@@ -3236,7 +3286,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-
   defp recv_phase(state, conn, parsed, acc) do
     case H1Connection.recv_response_head(conn, response_recv_timeout(state)) do
       {:ok, status, resp_headers, raw_resp_head, conn} ->
@@ -3339,7 +3388,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp spy_needs_response_body?(parsed, conn, status, method) do
     case Map.get(parsed, :spy_info) do
       %{assertions: assertions} = spy_info when map_size(spy_info) > 0 ->
-        SpyInjection.assertions_touch_body?(assertions) and response_carries_body?(conn, status, method)
+        SpyInjection.assertions_touch_body?(assertions) and
+          response_carries_body?(conn, status, method)
 
       _ ->
         false
@@ -3417,9 +3467,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       s.size + byte_size(bytes) > cap ->
         new_size = s.size + byte_size(bytes)
         emit_spy_body_truncated(state, parsed, new_size)
-        {spy_status, results} = SpyInjection.evaluate(spy_info, status_pseudo(status) ++ resp_headers, 0, <<>>)
+
+        {spy_status, results} =
+          SpyInjection.evaluate(spy_info, status_pseudo(status) ++ resp_headers, 0, <<>>)
+
         stash_spy_result(spy_info, spy_status, results)
-        spy_lines = SpyInjection.build_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
+
+        spy_lines =
+          SpyInjection.build_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
+
         head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
         buffered = s.buf |> Enum.reverse() |> IO.iodata_to_binary()
         Process.put(key, %{s | head_sent?: true, size: new_size, buf: []})
@@ -3454,9 +3510,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
     else
       body = bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
-      {spy_status, results} = SpyInjection.evaluate(spy_info, status_pseudo(status) ++ resp_headers, 0, body)
+
+      {spy_status, results} =
+        SpyInjection.evaluate(spy_info, status_pseudo(status) ++ resp_headers, 0, body)
+
       stash_spy_result(spy_info, spy_status, results)
-      spy_lines = SpyInjection.build_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
+
+      spy_lines =
+        SpyInjection.build_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
+
       head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
 
       payload =
@@ -3483,7 +3545,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     filtered =
       Enum.reject(resp_headers, fn {k, _} ->
         dk = String.downcase(to_string(k))
-        dk in ["content-length", "transfer-encoding", "connection"] or String.starts_with?(dk, ":")
+
+        dk in ["content-length", "transfer-encoding", "connection"] or
+          String.starts_with?(dk, ":")
       end)
 
     conn_header = if keep_alive?, do: "keep-alive", else: "close"

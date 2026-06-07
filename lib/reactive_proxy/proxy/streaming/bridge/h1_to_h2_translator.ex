@@ -36,6 +36,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # RFC 7540 §7 error code — stream no longer needed.
   @h2_cancel 0x8
 
+  # Components of the `start/5` init backstop: the child's
+  # `H2ConnectionHolder.open_stream/3` is a GenServer.call with the OTP
+  # default 30s timeout, plus slack so a slow-but-progressing start under a
+  # loaded holder isn't killed spuriously. Update the first value if the
+  # holder's `open_stream` call ever passes an explicit timeout.
+  @h2_open_stream_call_timeout_ms 30_000
+  @start_backstop_slack_ms 2_000
+
   ## ── public API ─────────────────────────────────────────────────────────
 
   @type request_line :: {method :: String.t(), target :: String.t(), version :: String.t()}
@@ -233,7 +241,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # a slow-but-progressing start under a loaded holder and force a spurious
       # `:translator_start_timeout` → H1 fallback. `spawn` (not linked), so the
       # kill can't touch the caller.
-      connect_timeout + 32_000 ->
+      connect_timeout + @h2_open_stream_call_timeout_ms + @start_backstop_slack_ms ->
         Process.exit(pid, :kill)
         {:error, :translator_start_timeout}
     end
@@ -279,9 +287,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       loop(state)
     rescue
       e ->
-        Logger.error(
-          "[H1ToH2Translator] crash: " <> Exception.format(:error, e, __STACKTRACE__)
-        )
+        Logger.error("[H1ToH2Translator] crash: " <> Exception.format(:error, e, __STACKTRACE__))
 
         finalize(state, {:crash, Exception.message(e)})
     catch
@@ -305,6 +311,27 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
       {:h2_stream, ref, event} when ref == state.ref ->
         loop(handle_outbound_event(state, event))
+
+      # Holder-level broadcasts (`H2ConnectionHolder.broadcast_close/2` /
+      # `broadcast_goaway/3`). Without these clauses the messages sit
+      # unmatched in the mailbox and a dead upstream stalls the translator
+      # for the full `recv_timeout_ms`, holding the inbound socket and a
+      # StreamBudget slot. Finalize immediately instead — `finalize/2`
+      # writes a best-effort 502 when no response head went out yet.
+      {:h2_holder, _holder_pid, {:closed, reason}} ->
+        Logger.warning("[H1ToH2Translator] holder closed mid-exchange: #{inspect(reason)}")
+        finalize(state, {:upstream_closed, reason})
+
+      {:h2_holder, _holder_pid, {:goaway, _last_id, code}} ->
+        Logger.warning(
+          "[H1ToH2Translator] holder GOAWAY mid-exchange: 0x#{Integer.to_string(code, 16)}"
+        )
+
+        finalize(state, :upstream_goaway)
+
+      {:h2_holder, _holder_pid, {:settings_changed, _diff}} ->
+        # Informational — the holder already applied the new peer settings.
+        loop(state)
 
       {:abort, reason} ->
         finalize(state, {:aborted, reason})
@@ -499,7 +526,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       "[H1ToH2Translator] upstream RST_STREAM received: 0x#{Integer.to_string(code, 16)}"
     )
 
-    %{state | response_done?: true, request_done?: true}
+    # Carry the RST code into the finalize reason — otherwise the loop guard
+    # falls back to `:complete` and the recorded exchange shows a clean
+    # completion for what was actually an upstream abort.
+    %{
+      state
+      | response_done?: true,
+        request_done?: true,
+        finalize_reason: state.finalize_reason || {:rst_stream, code}
+    }
   end
 
   # T045: H2 holder backpressure events. Forward to the inbound-side
@@ -725,7 +760,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # function with a body-touching spy means the response has no body to
   # assert on (HEAD / 204 / 304 / end_stream-on-headers); eval against `<<>>`
   # is correct in that case.
-  defp maybe_inject_bridge_spy_headers(%{spy_info: nil} = state, _status, _h2_headers, h1_headers_out) do
+  defp maybe_inject_bridge_spy_headers(
+         %{spy_info: nil} = state,
+         _status,
+         _h2_headers,
+         h1_headers_out
+       ) do
     {h1_headers_out, state}
   end
 
@@ -744,7 +784,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       )
 
     emit_evaluated_telemetry(state, spy_info)
-    {h1_headers_out ++ spy_lines, stash_spy_result(state, spy_info, spy_status, assertion_results)}
+
+    {h1_headers_out ++ spy_lines,
+     stash_spy_result(state, spy_info, spy_status, assertion_results)}
   end
 
   # True when the spy needs the response body buffered before evaluation:
@@ -929,7 +971,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     filtered =
       Enum.reject(h1_headers, fn {k, _} ->
         dk = String.downcase(to_string(k))
-        dk in ["content-length", "transfer-encoding", "connection"] or String.starts_with?(dk, ":")
+
+        dk in ["content-length", "transfer-encoding", "connection"] or
+          String.starts_with?(dk, ":")
       end)
 
     block = Enum.map_join(filtered ++ spy_lines, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
@@ -969,7 +1013,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         state
 
       rb.size + byte_size(bytes) <= rb.cap ->
-        %{state | recording_buffer: %{rb | bytes: [bytes | rb.bytes], size: rb.size + byte_size(bytes)}}
+        %{
+          state
+          | recording_buffer: %{rb | bytes: [bytes | rb.bytes], size: rb.size + byte_size(bytes)}
+        }
 
       true ->
         take = rb.cap - rb.size

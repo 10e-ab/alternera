@@ -181,7 +181,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # into recorded exchanges so the UI can group streams by inbound
       # connection.
       inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
-      idle_timeout_ms: Keyword.get(opts, :idle_timeout_ms, @idle_timeout_ms),
+      idle_timeout_ms:
+        Keyword.get(opts, :idle_timeout_ms) ||
+          resolve_idle_timeout_ms(Keyword.get(opts, :tenant_id)),
       # Override for upstream resolution: when set, all streams on this
       # connection use this value as the effective `:authority` for
       # picking the upstream host:port. Set by Http2Handler when the
@@ -269,8 +271,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     settings_payload =
       <<0x4::16, @initial_window_size::32, 0x3::16, max_streams::32>>
 
-    settings_frame = [<<byte_size(settings_payload)::24, 0x4::8, 0::8, 0::1, 0::31>>, settings_payload]
-    window_update_frame = [<<4::24, 0x8::8, 0::8, 0::1, 0::31>>, <<0::1, @initial_window_delta::31>>]
+    settings_frame = [
+      <<byte_size(settings_payload)::24, 0x4::8, 0::8, 0::1, 0::31>>,
+      settings_payload
+    ]
+
+    window_update_frame = [
+      <<4::24, 0x8::8, 0::8, 0::1, 0::31>>,
+      <<0::1, @initial_window_delta::31>>
+    ]
+
     [settings_frame, window_update_frame]
   end
 
@@ -303,6 +313,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp send_initial_server_settings(state) do
     send_inbound(state, initial_server_settings_iodata(state.tenant_id))
+  end
+
+  # Connection idle timeout: at least the 30s default, raised to the tenant's
+  # `read_timeout_ms` when that is larger — a tenant configured for long-poll /
+  # sparse-SSE upstreams (e.g. 300s) must not have its H2 connection reaped at
+  # 30s mid-exchange. An explicit `:idle_timeout_ms` opt (tests) wins outright.
+  defp resolve_idle_timeout_ms(nil), do: @idle_timeout_ms
+
+  defp resolve_idle_timeout_ms(tenant_id) when is_binary(tenant_id) do
+    tenant_read_timeout =
+      try do
+        case ReactiveProxy.Settings.get_pool_setting(tenant_id, :read_timeout_ms) do
+          ms when is_integer(ms) and ms > 0 -> ms
+          _ -> 0
+        end
+      rescue
+        _ -> 0
+      end
+
+    max(@idle_timeout_ms, tenant_read_timeout)
   end
 
   ## ── main loop ──────────────────────────────────────────────────────────
@@ -417,6 +447,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           :exit, _ -> :ok
         end
       end
+
+      # Bridge-backed streams have `handle: nil` (no holder stream to RST) but
+      # may carry an in-flight `H2ToH1Translator`. Kill it so it releases its
+      # `H1ConnectionPool` checkout immediately — otherwise every translator
+      # alive at codec teardown holds an H1 worker until its own
+      # `recv_timeout_ms` fires, starving the pool under sustained bridged
+      # load. (`kill_bridge_translator` unlinks first; the codec is exiting
+      # anyway, so no `dying_translators` bookkeeping is needed.)
+      kill_bridge_translator(Map.get(stream, :bridge_translator))
 
       # FR-016a: release any outstanding StreamBudget claims so the
       # tenant's budget recovers when the codec terminates abnormally.
@@ -552,10 +591,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # Defensive: an orderly translator exit should already have removed its stream
   # entry (via :exchange_done/:exchange_failed). If the entry is still present,
   # the notification was lost — log so the leak is diagnosable instead of silent.
+  #
+  # Exception: when the inbound peer's flow-control window is exhausted,
+  # `:exchange_done` intentionally DEFERS `release_stream` until the queued
+  # `pending_send` bytes drain via WINDOW_UPDATE (see `stream_fully_drained?`).
+  # The translator exits `:normal` while its pid is still referenced — that is
+  # the expected mid-drain state, not a lost notification, so don't alarm.
   defp warn_if_translator_still_referenced(state, pid) do
     leaked? =
-      Enum.any?(state.streams, fn {_sid, entry} ->
-        match?(%{pid: ^pid}, Map.get(entry, :bridge_translator))
+      Enum.any?(state.streams, fn {sid, entry} ->
+        match?(%{pid: ^pid}, Map.get(entry, :bridge_translator)) and
+          stream_fully_drained?(state, sid)
       end)
 
     if leaked? do
@@ -763,9 +809,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     try do
       rule_request = build_rule_request(state, decoded_headers)
 
+      # Per-proxy-user rule-version override — parity with
+      # `H1PoolForwarder.run_rule_engine/2`: a proxy user with a pinned
+      # `rule_version` must resolve to that compiled version (or interpreted
+      # mode with `0`) on H2 inbound connections too, not just H1.
+      rule_opts =
+        case get_in(state.auth_info || %{}, [:rule_version]) do
+          nil -> []
+          override -> [rule_version_override: override]
+        end
+
       case ReactiveProxy.Proxy.RoutingRuleEngine.apply_with_decision(
              rule_request,
-             state.tenant_id
+             state.tenant_id,
+             rule_opts
            ) do
         {:unchanged, tracked, applied} ->
           {:unchanged, build_rule_meta(tracked, applied)}
@@ -1093,7 +1150,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # When `overflowed?` is false the buffer holds the complete
   # response body: evaluate with the real bytes and send HEADERS +
   # DATA + END_STREAM as one shot.
-  defp flush_spy_buffer(state, sid, entry, buffered_data_rev, buffered_size, overflowed?, end_stream?) do
+  defp flush_spy_buffer(
+         state,
+         sid,
+         entry,
+         buffered_data_rev,
+         buffered_size,
+         overflowed?,
+         end_stream?
+       ) do
     body_bin =
       if overflowed?,
         do: <<>>,
@@ -1538,7 +1603,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           pending_meta_for(state, sid)
 
         recorded_headers = restore_original_pseudos(request_headers, original_decoded)
-        url = build_request_url_from_headers(original_decoded || request_headers, state.upstream_scheme)
+
+        url =
+          build_request_url_from_headers(
+            original_decoded || request_headers,
+            state.upstream_scheme
+          )
+
         request_content_type = h2_header_value(request_headers, "content-type")
 
         rec =
@@ -2434,6 +2505,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               state
 
             _ ->
+              # Operator visibility — parity with `H1PoolForwarder`'s early-
+              # failure paths: emit an `http_exchanges` row for the 502 (the
+              # monitor is otherwise blind to upstream-unreachable failures on
+              # H2 inbound), and a `certificate_errors` row when the failure
+              # was a TLS handshake error (expired/self-signed/unknown-CA).
+              maybe_record_upstream_tls_error(state, host, port, reason)
+
+              emit_bridge_refusal_recording(state, inbound_sid, %{
+                scheme: scheme,
+                host: host,
+                port: port,
+                decoded_headers: decoded_headers,
+                error_status: 502,
+                # The failed connect was the holder path — it would have
+                # spoken H2 to the upstream.
+                upstream_protocol: "HTTP/2"
+              })
+
               send_bridge_refused(state, inbound_sid, 502, "upstream_unreachable\r\n")
           end
         end
@@ -2818,6 +2907,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp refusal_recording_body(403), do: "Forbidden"
   defp refusal_recording_body(502), do: "Bad Gateway"
   defp refusal_recording_body(_), do: "Bridge Refused"
+
+  # Upstream TLS handshake failure (expired cert, self-signed, unknown CA,
+  # hostname mismatch) on the H2-inbound connect path — record into
+  # `certificate_errors` so the Certificate Errors monitor sees it. Mirrors
+  # `H1PoolForwarder.handle_tls_failure/4`; uses the shared classifier so the
+  # `error_type` vocabulary stays consistent across paths. Non-TLS reasons
+  # (connect refused, SETTINGS timeout, …) are a no-op.
+  defp maybe_record_upstream_tls_error(state, host, port, {:tls_alert, _} = reason) do
+    if state.tenant_id do
+      {error_type, error_message} =
+        ReactiveProxy.Proxy.Streaming.H1PoolForwarder.classify_upstream_tls_error(reason)
+
+      _ =
+        ReactiveProxy.Proxy.CertificateErrorRecorder.create(%{
+          tenant_id: state.tenant_id,
+          host: host,
+          port: port,
+          error_direction: :upstream,
+          error_type: error_type,
+          error_message: error_message,
+          inbound_connection_id: state.inbound_connection_id,
+          occurred_at: DateTime.utc_now()
+        })
+    end
+
+    :ok
+  end
+
+  defp maybe_record_upstream_tls_error(_state, _host, _port, _reason), do: :ok
 
   defp upstream_protocol_for(atom) when atom in [:h2, :h2c], do: "HTTP/2"
   defp upstream_protocol_for(_), do: "HTTP/1.1"
@@ -3373,7 +3491,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # Release the decompressor backing a still-deferred stream's InspectionBuffer.
   # Only deferred entries that never reached `InspectionBuffer.complete/1` hold
   # a live decompressor here; everything else is a no-op.
-  defp release_inspection_buffer(%{deferred?: true, inspection_buffer: buf}) when not is_nil(buf) do
+  defp release_inspection_buffer(%{deferred?: true, inspection_buffer: buf})
+       when not is_nil(buf) do
     InspectionBuffer.release(buf)
     :ok
   end

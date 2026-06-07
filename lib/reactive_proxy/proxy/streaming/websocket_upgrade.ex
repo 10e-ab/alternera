@@ -114,9 +114,20 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
         # Record the 101 handshake exchange BEFORE the relay starts so the
         # row lands even if the relay process crashes mid-session.
-        safe_record_upgrade_exchange(state, parsed, 101, response_headers, requested_at, started_us)
+        safe_record_upgrade_exchange(
+          state,
+          parsed,
+          101,
+          response_headers,
+          requested_at,
+          started_us
+        )
 
-        case WebSocketRelay.relay(state.inbound_socket, normalize_upstream(upstream, transport), relay_opts) do
+        case WebSocketRelay.relay(
+               state.inbound_socket,
+               normalize_upstream(upstream, transport),
+               relay_opts
+             ) do
           {:ok, summary} ->
             finalize_session_recording(Keyword.get(relay_opts, :session_id), summary)
             # Relay has closed both sockets. Signal `:ok` so the caller
@@ -487,8 +498,21 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   defp normalize_upstream(sock, _transport), do: sock
 
-  defp close_upstream(sock, :tcp), do: (try do :gen_tcp.close(sock) catch _, _ -> :ok end)
-  defp close_upstream(sock, :tls), do: (try do :ssl.close(sock) catch _, _ -> :ok end)
+  defp close_upstream(sock, :tcp),
+    do:
+      (try do
+         :gen_tcp.close(sock)
+       catch
+         _, _ -> :ok
+       end)
+
+  defp close_upstream(sock, :tls),
+    do:
+      (try do
+         :ssl.close(sock)
+       catch
+         _, _ -> :ok
+       end)
 
   # ── send on inbound ───────────────────────────────────────────────────
 
@@ -587,10 +611,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
         [
           session_id: session_id,
-          c2u_recorder:
-            WebSocketFrameRecorder.new(session_id, :client_to_server, pmd: pmd?),
-          u2c_recorder:
-            WebSocketFrameRecorder.new(session_id, :server_to_client, pmd: pmd?)
+          c2u_recorder: WebSocketFrameRecorder.new(session_id, :client_to_server, pmd: pmd?),
+          u2c_recorder: WebSocketFrameRecorder.new(session_id, :server_to_client, pmd: pmd?)
         ]
 
       err ->
@@ -642,13 +664,16 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
             # than dropping it via the catch-all) so multi-line values like a
             # folded Sec-WebSocket-Extensions aren't silently truncated.
             last_key != nil and String.match?(line, ~r/^[ \t]/) ->
-              {Map.update!(acc, last_key, &(&1 <> " " <> String.trim(line))), last_key}
+              {fold_into_last(acc, last_key, String.trim(line)), last_key}
 
             true ->
               case String.split(line, ":", parts: 2) do
                 [k, v] ->
-                  key = String.downcase(String.trim(k))
-                  {Map.put(acc, key, String.trim(v)), key}
+                  # Preserve original key casing (first-seen casing wins),
+                  # matching `headers_list_to_map/1` on the request side.
+                  key = String.trim(k)
+                  stored_key = ci_existing_key(acc, String.downcase(key)) || key
+                  {put_response_header(acc, stored_key, String.trim(v)), stored_key}
 
                 _ ->
                   {acc, last_key}
@@ -660,6 +685,37 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       _ ->
         %{}
     end
+  end
+
+  # Duplicate headers combine per RFC 7230 §3.2.2 instead of last-wins —
+  # except Set-Cookie, which stays a list (cookies may contain commas;
+  # `HttpExchangeRecorder.normalize_response_headers/1` keeps list values
+  # intact for set-cookie and joins them for everything else).
+  defp put_response_header(acc, stored_key, value) do
+    set_cookie? = String.downcase(stored_key) == "set-cookie"
+
+    case {Map.fetch(acc, stored_key), set_cookie?} do
+      {:error, true} ->
+        Map.put(acc, stored_key, [value])
+
+      {:error, false} ->
+        Map.put(acc, stored_key, value)
+
+      {{:ok, existing}, true} when is_list(existing) ->
+        Map.put(acc, stored_key, existing ++ [value])
+
+      {{:ok, existing}, false} ->
+        Map.put(acc, stored_key, existing <> ", " <> value)
+    end
+  end
+
+  # Append an obs-fold continuation fragment to the most recent value of
+  # `last_key` (the tail element when the value is a Set-Cookie list).
+  defp fold_into_last(acc, last_key, fragment) do
+    Map.update!(acc, last_key, fn
+      values when is_list(values) -> List.update_at(values, -1, &(&1 <> " " <> fragment))
+      value when is_binary(value) -> value <> " " <> fragment
+    end)
   end
 
   defp response_pmd_negotiated?(headers_map) do
@@ -734,10 +790,24 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # session). Failure terminal arms emit 4xx/5xx rows so operators see
   # rejected upgrade attempts in the monitor.
 
-  defp safe_record_upgrade_exchange(%{tenant_id: nil}, _parsed, _status, _resp_headers, _req_at, _start_us),
-    do: :ok
+  defp safe_record_upgrade_exchange(
+         %{tenant_id: nil},
+         _parsed,
+         _status,
+         _resp_headers,
+         _req_at,
+         _start_us
+       ),
+       do: :ok
 
-  defp safe_record_upgrade_exchange(state, parsed, status, response_headers_list, requested_at, started_us) do
+  defp safe_record_upgrade_exchange(
+         state,
+         parsed,
+         status,
+         response_headers_list,
+         requested_at,
+         started_us
+       ) do
     response_time_us = System.monotonic_time(:microsecond) - started_us
     request_headers_map = headers_list_to_map(parsed.headers)
     {clean_path, query_params} = split_path_and_query(Map.get(parsed, :target, "/"))
@@ -771,7 +841,12 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       private: %{}
     }
 
-    HttpExchangeRecorder.record_exchange_async(prepared_request, response_struct, response_time_us)
+    HttpExchangeRecorder.record_exchange_async(
+      prepared_request,
+      response_struct,
+      response_time_us
+    )
+
     :ok
   rescue
     e ->

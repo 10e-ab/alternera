@@ -31,6 +31,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   The `ref` correlates response events back to the inbound stream the
   owner is multiplexing.
 
+  Upstream-death signalling differs between the two bridge translators:
+  this one is `spawn_link`ed to its `H1ConnectionPool` checkout, so a dead
+  pool surfaces as a process exit / `:noproc` retry in `run_transaction`.
+  The symmetric `H1ToH2Translator` instead receives holder-level
+  `{:h2_holder, _, {:closed | :goaway, …}}` broadcasts and handles them in
+  its `loop/1` — see that module for the message-handling contract on the
+  H2-outbound side.
+
   See `specs/024-streaming-bridging/contracts/h2-to-h1-translator.md`.
   """
 
@@ -176,7 +184,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     result =
       try do
         run_transaction(pool_pid, scheme, opts, fn conn ->
-          exchange(owner_pid, ref, conn, decoded_request_headers, scheme, end_stream?, recv_timeout)
+          exchange(
+            owner_pid,
+            ref,
+            conn,
+            decoded_request_headers,
+            scheme,
+            end_stream?,
+            recv_timeout
+          )
         end)
       rescue
         e -> {:error, {:translator_crash, Exception.message(e)}}
@@ -210,7 +226,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     raw_headers = serialize_headers([{"connection", "keep-alive"} | h1_headers]) <> "\r\n"
 
     with {:ok, conn} <- step_send_head(conn, request_line, raw_headers),
-         {:ok, conn} <- step_send_request_body(owner_pid, ref, conn, end_stream?, framing, recv_timeout),
+         {:ok, conn} <-
+           step_send_request_body(owner_pid, ref, conn, end_stream?, framing, recv_timeout),
          {:ok, status, h1_response_headers, conn} <- step_recv_response_head(conn, recv_timeout),
          conn = force_no_body_for_method(conn, method),
          no_body? = response_has_no_body?(status, conn),
@@ -278,6 +295,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     receive do
       {:feed_body, <<>>, true} ->
         finish_request_body(conn, framing, nil)
+
+      {:feed_body, <<>>, false} ->
+        # Zero-length DATA without END_STREAM is a valid H2 flow-control
+        # no-op (RFC 7540 §6.1). Skip it — falling through to the general
+        # arm would emit `encode_request_chunk(<<>>, :chunked)` =
+        # "0\r\n\r\n", the chunked terminator, mid-request, truncating the
+        # body and corrupting the H1 connection for the upstream.
+        loop_request_body(owner_pid, ref, conn, framing, recv_timeout)
 
       {:feed_body, bytes, end_stream?} ->
         chunk = encode_request_chunk(bytes, framing)
