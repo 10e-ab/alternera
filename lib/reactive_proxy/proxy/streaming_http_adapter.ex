@@ -614,10 +614,12 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     result =
       try do
         H1Connection.recv_body_to(conn, sink, timeout_ms: timeout)
-      after
-        # Captured iolist is consumed below; guard against leak if
-        # recv raises.
-        _ = Process.get(buffer_key)
+      rescue
+        e ->
+          # Drop the captured iolist so it can't leak in the process
+          # dict if recv raises and the caller survives the exception.
+          Process.delete(buffer_key)
+          reraise e, __STACKTRACE__
       end
 
     captured = Process.delete(buffer_key) || []
