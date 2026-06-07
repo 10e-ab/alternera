@@ -62,11 +62,31 @@ defmodule ReactiveProxyWeb.SystemController do
 
     json(conn, %{
       pool_count: pool_stats.pool_count,
-      pools: pool_stats.pools,
-      http2: http2_stats,
+      pools: Enum.map(pool_stats.pools, &stringify_pool_name/1),
+      http2: stringify_http2_pool_names(http2_stats),
       streaming: streaming
     })
   end
+
+  # `PoolStats` reports each pool's live pid as `:pool_name` (consumed as a real
+  # pid by PerformanceMetrics). Jason can't encode a pid, so render it as a
+  # string at the JSON boundary only.
+  defp stringify_pool_name(%{pool_name: pid} = pool) when is_pid(pid),
+    do: %{pool | pool_name: inspect(pid)}
+
+  defp stringify_pool_name(pool), do: pool
+
+  defp stringify_http2_pool_names(%{hosts: hosts} = http2_stats) do
+    %{http2_stats | hosts: Enum.map(hosts, &stringify_host_pools/1)}
+  end
+
+  defp stringify_http2_pool_names(http2_stats), do: http2_stats
+
+  defp stringify_host_pools(%{pools: pools} = host) do
+    %{host | pools: Enum.map(pools, &stringify_pool_name/1)}
+  end
+
+  defp stringify_host_pools(host), do: host
 
   @doc """
   Update tenant settings via API.

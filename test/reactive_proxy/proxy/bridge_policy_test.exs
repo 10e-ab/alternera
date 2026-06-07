@@ -120,6 +120,7 @@ defmodule ReactiveProxy.Proxy.BridgePolicyTest do
       # restrictions; the security control denies rather than silently granting
       # full protocol access (was a fail-open bypass before the 024 hardening).
       no_set = opts([]) |> Keyword.delete(:allowed_outbound_protocols_set)
+
       assert BridgePolicy.check_outbound_policy(:h2, no_set, @tenant_id) ==
                {:error, :protocol_not_allowed}
     end

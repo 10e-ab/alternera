@@ -208,7 +208,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       assert {:goaway, _last_id, 0x1, _debug} = frame
 
       # Caller is told the whole connection closed (not just one stream reset).
-      assert_receive {:h2_holder, ^holder, {:closed, {:protocol_error, :continuation_unsupported}}},
+      assert_receive {:h2_holder, ^holder,
+                      {:closed, {:protocol_error, :continuation_unsupported}}},
                      1_000
     end
   end

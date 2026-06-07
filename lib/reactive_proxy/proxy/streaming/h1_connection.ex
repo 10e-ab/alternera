@@ -319,6 +319,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   """
   @spec idle_ms(t()) :: non_neg_integer() | nil
   def idle_ms(%__MODULE__{idle_since_ms: nil}), do: nil
+
   def idle_ms(%__MODULE__{idle_since_ms: t}),
     do: max(0, System.monotonic_time(:millisecond) - t)
 

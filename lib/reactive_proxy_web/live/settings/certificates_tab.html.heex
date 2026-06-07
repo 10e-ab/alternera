@@ -157,12 +157,12 @@
                       This is the quick path — it trusts the CA for every use.
                       The proxy only intercepts HTTPS, so the minimal (and more
                       secure) alternative is to leave <em>When using this certificate</em>
-                      on <strong>Use Custom Settings</strong> and set
-                      <strong>Secure Sockets Layer (SSL)</strong> and
-                      <strong>X.509 Basic Policy</strong> to
-                      <strong>Always Trust</strong> — leave the rest
-                      (S/MIME, EAP, IPsec, Code Signing, Time Stamping) at
-                      <strong>Never Trust</strong>. SSL is the server-cert check
+                      on <strong>Use Custom Settings</strong>
+                      and set <strong>Secure Sockets Layer (SSL)</strong>
+                      and <strong>X.509 Basic Policy</strong>
+                      to <strong>Always Trust</strong>
+                      — leave the rest
+                      (S/MIME, EAP, IPsec, Code Signing, Time Stamping) at <strong>Never Trust</strong>. SSL is the server-cert check
                       and X.509 Basic Policy is the baseline chain validation;
                       together they're all that HTTPS interception needs.
                     </p>

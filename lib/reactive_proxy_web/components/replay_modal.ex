@@ -278,7 +278,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           # the previous rows so masked params' real values survive (the URL
           # shows them as the mask token).
           url = form_params["url"] || ""
-          assign(socket, url: url, params: derive_params(url, socket.assigns, socket.assigns.params))
+
+          assign(socket,
+            url: url,
+            params: derive_params(url, socket.assigns, socket.assigns.params)
+          )
 
         ["params" | _] ->
           # Param rows changed: rebuild the URL's query string.
@@ -366,7 +370,12 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     {:noreply,
      socket
      |> cancel_async(:send_replay)
-     |> assign(sending: false, response: nil, response_error: "Replay cancelled", replay_summary: nil)}
+     |> assign(
+       sending: false,
+       response: nil,
+       response_error: "Replay cancelled",
+       replay_summary: nil
+     )}
   end
 
   # Body-display control events (Prettify / Raw / Expand nested), targeted at
@@ -520,7 +529,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   end
 
   defp enabled_header_tuples(rows) do
-    for row <- rows, row.enabled, String.trim(row.key) != "",
+    for row <- rows,
+        row.enabled,
+        String.trim(row.key) != "",
         do: {String.trim(row.key), effective_value(row)}
   end
 
@@ -638,7 +649,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       response_storage_type: if(text?, do: :inline_text, else: :inline_binary),
       response_text_body: if(text?, do: display_body),
       response_binary_body: if(!text?, do: body),
-      response_content_type: HeaderUtils.get_header_case_insensitive(response.headers, "content-type"),
+      response_content_type:
+        HeaderUtils.get_header_case_insensitive(response.headers, "content-type"),
       response_body_size: byte_size(body),
       response_is_truncated: false,
       response_body_decompressed: false,
@@ -1163,7 +1175,12 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           }
         >
           <.icon
-            name={if(Map.get(row, :override, false), do: "hero-arrow-uturn-left", else: "hero-pencil-square")}
+            name={
+              if(Map.get(row, :override, false),
+                do: "hero-arrow-uturn-left",
+                else: "hero-pencil-square"
+              )
+            }
             class="w-4 h-4"
           />
         </button>

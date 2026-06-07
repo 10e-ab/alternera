@@ -377,5 +377,4 @@ defmodule ReactiveProxy.Proxy.BodyTee do
       true -> :inline_binary
     end
   end
-
 end

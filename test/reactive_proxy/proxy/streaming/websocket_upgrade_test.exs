@@ -28,7 +28,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
     setup :ws_loopback
 
     test "writes upstream's 101 head verbatim to inbound and relays frames", ctx do
-      parsed = make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+
       state = make_state(ctx.proxy_inbound)
 
       # Run upgrade_and_relay in a spawned process and transfer the
@@ -64,7 +66,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
       # arrive byte-equal.
       client_frame = <<0x81, 0x05, "hello"::binary>>
       :ok = :gen_tcp.send(ctx.client, client_frame)
-      assert {:ok, ^client_frame} = :gen_tcp.recv(upstream_server_sock, byte_size(client_frame), 2_000)
+
+      assert {:ok, ^client_frame} =
+               :gen_tcp.recv(upstream_server_sock, byte_size(client_frame), 2_000)
 
       server_frame = <<0x81, 0x04, "pong"::binary>>
       :ok = :gen_tcp.send(upstream_server_sock, server_frame)
@@ -119,7 +123,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
     setup :ws_loopback
 
     test "non-101 response → 500 inbound (reached upstream, upgrade failed)", ctx do
-      parsed = make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+
       state = make_state(ctx.proxy_inbound)
 
       task = run_upgrade_in_owner_task(state, parsed)

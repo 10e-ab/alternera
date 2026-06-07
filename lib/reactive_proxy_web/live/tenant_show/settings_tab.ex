@@ -284,12 +284,9 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
       "body_inspection_required" => to_string(tenant.body_inspection_required || false),
       # T112: Bridge operator controls (FR-013).
-      "streaming_bridge_h2_to_h1" =>
-        to_string(tenant.streaming_bridge_h2_to_h1 || :auto),
-      "streaming_bridge_h1_to_h2" =>
-        to_string(tenant.streaming_bridge_h1_to_h2 || :auto),
-      "bridge_refusal_action" =>
-        to_string(tenant.bridge_refusal_action || :error)
+      "streaming_bridge_h2_to_h1" => to_string(tenant.streaming_bridge_h2_to_h1 || :auto),
+      "streaming_bridge_h1_to_h2" => to_string(tenant.streaming_bridge_h1_to_h2 || :auto),
+      "bridge_refusal_action" => to_string(tenant.bridge_refusal_action || :error)
     }
   end
 

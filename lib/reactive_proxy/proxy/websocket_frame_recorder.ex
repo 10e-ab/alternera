@@ -295,9 +295,7 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
         Logger.error("WebSocketFrameRecorder.safe_record/3 failed: #{inspect(e)}")
     catch
       kind, reason ->
-        Logger.error(
-          "WebSocketFrameRecorder.safe_record/3 caught #{kind}: #{inspect(reason)}"
-        )
+        Logger.error("WebSocketFrameRecorder.safe_record/3 caught #{kind}: #{inspect(reason)}")
     end
 
     :ok

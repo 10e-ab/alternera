@@ -347,8 +347,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       # the default is 65,535. Record the effective value so the monitor
       # always shows a meaningful number for the outbound connection
       # row's window column.
-      initial_window_size:
-        peer_setting_value(peer_settings, :initial_window_size) || 65_535
+      initial_window_size: peer_setting_value(peer_settings, :initial_window_size) || 65_535
     })
   end
 

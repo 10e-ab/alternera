@@ -193,7 +193,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           id
 
         _ ->
-          record_inbound_h2_connection(inbound_sock, transport, tenant_id, client_ip, connection_id)
+          record_inbound_h2_connection(
+            inbound_sock,
+            transport,
+            tenant_id,
+            client_ip,
+            connection_id
+          )
       end
 
     # Send server SETTINGS up-front so the peek loop can answer PINGs
@@ -201,8 +207,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # server's SETTINGS during the handshake — Mint enforces this on the
     # client side). The holder codec is signalled via
     # `initial_settings_sent: true` so it doesn't re-send.
-    _ = do_send(inbound_sock, transport,
-      ReactiveProxy.Proxy.Streaming.H2HolderCodec.initial_server_settings_iodata(tenant_id))
+    _ =
+      do_send(
+        inbound_sock,
+        transport,
+        ReactiveProxy.Proxy.Streaming.H2HolderCodec.initial_server_settings_iodata(tenant_id)
+      )
 
     # Phase 1: consume inbound bytes until the first HEADERS frame so we can
     # peek at :authority.

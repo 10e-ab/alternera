@@ -330,6 +330,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       assert_receive {:upstream_saw_head, head1}, 2_000
       assert_receive {:upstream_saw_head, head2}, 2_000
       assert String.starts_with?(head1, "POST /one HTTP/1.1\r\n")
+
       assert String.starts_with?(head2, "POST /two HTTP/1.1\r\n"),
              "stray bytes before second request head: #{inspect(head2)}"
 
@@ -346,7 +347,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   defp chunked_upstream_loop(sock, parent, buffer, count) do
     {:ok, head, rest} = read_request_head(sock, buffer)
     send(parent, {:upstream_saw_head, head})
-    {:ok, leftover} = consume_chunked_body(sock, ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(), rest)
+
+    {:ok, leftover} =
+      consume_chunked_body(sock, ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(), rest)
+
     :ok = :gen_tcp.send(sock, "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nOK")
     chunked_upstream_loop(sock, parent, leftover, count - 1)
   end
