@@ -190,10 +190,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # An upstream H2 server can send a non-numeric/garbage `:status` (`""`,
   # `"200 OK"`, `"invalid"`). `String.to_integer/1` would raise and tear down
   # the translator, so parse defensively and default to 502 when unusable.
+  # Suffix leniency is deliberate (`"200 OK"` → 200 — the digits are more
+  # faithful than a synthesized 502), but the parsed code must be a valid
+  # HTTP status: an out-of-range prefix (`"9999"`) would otherwise be
+  # serialized verbatim into the H1 status line.
   defp parse_status(value) when is_binary(value) do
     case Integer.parse(value) do
-      {code, _} -> code
-      :error -> 502
+      {code, _} when code >= 100 and code <= 599 -> code
+      _ -> 502
     end
   end
 

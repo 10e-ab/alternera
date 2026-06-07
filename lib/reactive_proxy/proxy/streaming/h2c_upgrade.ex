@@ -212,26 +212,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
 
     hpack = H2HpackCodecPair.new(4096, 4096)
 
-    case H2HpackCodecPair.encode(hpack, decoded_h2) do
-      {:ok, header_block, _new_hpack} ->
-        has_body? = byte_size(pending_body_bytes) > 0
-        end_stream? = not has_body?
-        headers_flags = 0x4 ||| if(end_stream?, do: 0x1, else: 0)
-        headers_frame = encode_frame(0x1, headers_flags, 1, header_block)
+    # `H2HpackCodecPair.encode/2` has no error shape — it always returns
+    # `{:ok, …}` (HPAX raises rather than returning errors), so this match is
+    # exhaustive; the type checker rejects a defensive `{:error, _}` clause
+    # as dead code.
+    {:ok, header_block, _new_hpack} = H2HpackCodecPair.encode(hpack, decoded_h2)
 
-        bytes =
-          if has_body? do
-            data_frame = encode_frame(0x0, 0x1, 1, pending_body_bytes)
-            headers_frame <> data_frame
-          else
-            headers_frame
-          end
+    has_body? = byte_size(pending_body_bytes) > 0
+    end_stream? = not has_body?
+    headers_flags = 0x4 ||| if(end_stream?, do: 0x1, else: 0)
+    headers_frame = encode_frame(0x1, headers_flags, 1, header_block)
 
-        {:ok, bytes}
-    end
+    bytes =
+      if has_body? do
+        headers_frame <> encode_data_frames(pending_body_bytes)
+      else
+        headers_frame
+      end
+
+    {:ok, bytes}
   end
 
   ## ── frame encoding ────────────────────────────────────────────────────
+
+  # RFC 7540 §4.2: a frame may not exceed SETTINGS_MAX_FRAME_SIZE. The
+  # codec consuming these synthesized stream-1 frames starts at the RFC
+  # floor (16,384), so a pre-upgrade body larger than that must be split
+  # across DATA frames — END_STREAM rides only on the last one.
+  @max_frame_size 16_384
+
+  defp encode_data_frames(body) when byte_size(body) <= @max_frame_size do
+    encode_frame(0x0, 0x1, 1, body)
+  end
+
+  defp encode_data_frames(body) do
+    <<chunk::binary-size(@max_frame_size), rest::binary>> = body
+    encode_frame(0x0, 0x0, 1, chunk) <> encode_data_frames(rest)
+  end
 
   defp encode_frame(type, flags, stream_id, payload) when is_binary(payload) do
     length = byte_size(payload)

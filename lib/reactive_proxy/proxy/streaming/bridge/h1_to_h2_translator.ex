@@ -135,100 +135,120 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # crash is caught by `run/1`'s try/rescue and finalized as a clean 502.
     pid =
       spawn(fn ->
-        case H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
-               connect_timeout_ms: connect_timeout
-             ) do
-          {:ok, holder} ->
-            case H2ConnectionHolder.open_stream(
-                   holder,
-                   decoded_h2_headers,
-                   end_stream_on_headers?
-                 ) do
-              {:ok, stream_handle} ->
-                send(parent, {init_ref, {:ok, %{pid: self(), ref: stream_handle.ref}}})
-
-                state = %{
-                  ref: stream_handle.ref,
-                  owner_pid: owner_pid,
-                  inbound_socket: inbound_socket,
-                  transport: transport,
-                  stream_handle: stream_handle,
-                  request_line: request_line,
-                  h1_request_headers: h1_request_headers,
-                  response_framing: :unset,
-                  response_status: nil,
-                  recv_timeout_ms: recv_timeout_ms,
-                  # Captured upstream response info, signaled back to the
-                  # owner via `:exchange_done` so the forwarder can emit
-                  # an `http_exchanges` row with the correct
-                  # `protocol_version = HTTP/2` plus response headers and
-                  # body size. Without this the bridge produces a working
-                  # response on the wire but leaves no recorder row.
-                  response_h2_headers: [],
-                  response_h2_trailers: [],
-                  response_body_size: 0,
-                  response_done?: false,
-                  request_done?: end_stream_on_headers?,
-                  # Optional spy state (T103 bridge spy injection). When
-                  # `spy_info` is set, the headers-emit handler appends
-                  # `reactive-proxy-test-*` result lines onto the H1 head
-                  # before serializing, and stashes `spy_result` so it
-                  # rides home on the `:exchange_done` summary for
-                  # `test_executions` persistence in the owner.
-                  spy_info: spy_info,
-                  request_seq: request_seq,
-                  spy_result: nil,
-                  tenant_id: tenant_id,
-                  applied_rules: applied_rules,
-                  # Set on the `{:headers, ...}` event when
-                  # `applied_rules` carries response transformations;
-                  # ridden back to the owner via `:exchange_done` so the
-                  # recording reflects the transformed headers
-                  # (`emit_bridge_recording` prefers `response_h1_headers`
-                  # over `response_h2_headers` when present).
-                  response_h1_headers: nil,
-                  # Bounded in-memory capture of the response body bytes
-                  # for the recording side (FR-020 parity with the H1→H1
-                  # `response_body_tee` path). Cap = per-tenant
-                  # `body_inspect_max_bytes`. Bytes beyond the cap are
-                  # forwarded to inbound but not captured — exchange row
-                  # then stores the prefix with `response_body_size`
-                  # set to the full upstream count (the forwarder bumps
-                  # `tee.total_size` for the un-captured remainder).
-                  recording_buffer: %{
-                    bytes: [],
-                    size: 0,
-                    cap: SpyInjection.body_cap(tenant_id)
-                  },
-                  # Bridge body-assertion buffering (T103 post-T095 follow-up).
-                  # `nil` when not buffering; a `%{buf, size, cap, status,
-                  # h1_headers, decoded_h2_headers, head_sent?}` map while a
-                  # spy with `response_body`/`response_binary_body`
-                  # assertions is held pending its full upstream body.
-                  # Mirrors `H1PoolForwarder.recv_spy_buffered_body/6`'s
-                  # under-cap / over-cap legs.
-                  spy_buffer: nil,
-                  # Set true once an inbound write returns `{:error, _}` (client
-                  # closed the socket mid-exchange). We then stop forwarding,
-                  # RST the upstream stream, and drive to finalize with a
-                  # non-`:complete` reason instead of burying the failure and
-                  # recording the exchange as a success.
-                  inbound_closed?: false,
-                  # Drives the terminal `finalize/2` reason from the loop guard.
-                  # `nil` → `:complete`; set to `{:send_error, _}`,
-                  # `{:inbound_closed, _}`, etc. by the error paths so the
-                  # owner's recording reflects the real outcome.
-                  finalize_reason: nil
-                }
-
-                run(state, request_body, request_end_stream?)
-
-              {:error, reason} ->
-                send(parent, {init_ref, {:error, {:open_stream_failed, reason}}})
+        # The init phase must ALWAYS answer the parent's handshake: an
+        # exception raised inside acquire/open_stream (as opposed to a
+        # returned `{:error, _}`) would otherwise kill this unlinked process
+        # silently, leaving the parent blocking in the `receive` below for
+        # the full backstop (~42s at defaults) while holding the inbound
+        # socket and a StreamBudget slot. `run/3` has its own try/rescue
+        # once the handshake has succeeded.
+        init =
+          try do
+            with {:acquire, {:ok, holder}} <-
+                   {:acquire,
+                    H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
+                      connect_timeout_ms: connect_timeout
+                    )},
+                 {:open, {:ok, stream_handle}} <-
+                   {:open,
+                    H2ConnectionHolder.open_stream(
+                      holder,
+                      decoded_h2_headers,
+                      end_stream_on_headers?
+                    )} do
+              {:ok, stream_handle}
+            else
+              {:acquire, {:error, reason}} -> {:error, {:holder_acquire_failed, reason}}
+              {:open, {:error, reason}} -> {:error, {:open_stream_failed, reason}}
             end
+          rescue
+            e -> {:error, {:translator_init_crash, Exception.message(e)}}
+          catch
+            kind, reason -> {:error, {:translator_init_crash, {kind, reason}}}
+          end
 
-          {:error, reason} ->
-            send(parent, {init_ref, {:error, {:holder_acquire_failed, reason}}})
+        case init do
+          {:error, _} = err ->
+            send(parent, {init_ref, err})
+
+          {:ok, stream_handle} ->
+            send(parent, {init_ref, {:ok, %{pid: self(), ref: stream_handle.ref}}})
+
+            state = %{
+              ref: stream_handle.ref,
+              owner_pid: owner_pid,
+              inbound_socket: inbound_socket,
+              transport: transport,
+              stream_handle: stream_handle,
+              request_line: request_line,
+              h1_request_headers: h1_request_headers,
+              response_framing: :unset,
+              response_status: nil,
+              recv_timeout_ms: recv_timeout_ms,
+              # Captured upstream response info, signaled back to the
+              # owner via `:exchange_done` so the forwarder can emit
+              # an `http_exchanges` row with the correct
+              # `protocol_version = HTTP/2` plus response headers and
+              # body size. Without this the bridge produces a working
+              # response on the wire but leaves no recorder row.
+              response_h2_headers: [],
+              response_h2_trailers: [],
+              response_body_size: 0,
+              response_done?: false,
+              request_done?: end_stream_on_headers?,
+              # Optional spy state (T103 bridge spy injection). When
+              # `spy_info` is set, the headers-emit handler appends
+              # `reactive-proxy-test-*` result lines onto the H1 head
+              # before serializing, and stashes `spy_result` so it
+              # rides home on the `:exchange_done` summary for
+              # `test_executions` persistence in the owner.
+              spy_info: spy_info,
+              request_seq: request_seq,
+              spy_result: nil,
+              tenant_id: tenant_id,
+              applied_rules: applied_rules,
+              # Set on the `{:headers, ...}` event when
+              # `applied_rules` carries response transformations;
+              # ridden back to the owner via `:exchange_done` so the
+              # recording reflects the transformed headers
+              # (`emit_bridge_recording` prefers `response_h1_headers`
+              # over `response_h2_headers` when present).
+              response_h1_headers: nil,
+              # Bounded in-memory capture of the response body bytes
+              # for the recording side (FR-020 parity with the H1→H1
+              # `response_body_tee` path). Cap = per-tenant
+              # `body_inspect_max_bytes`. Bytes beyond the cap are
+              # forwarded to inbound but not captured — exchange row
+              # then stores the prefix with `response_body_size`
+              # set to the full upstream count (the forwarder bumps
+              # `tee.total_size` for the un-captured remainder).
+              recording_buffer: %{
+                bytes: [],
+                size: 0,
+                cap: SpyInjection.body_cap(tenant_id)
+              },
+              # Bridge body-assertion buffering (T103 post-T095 follow-up).
+              # `nil` when not buffering; a `%{buf, size, cap, status,
+              # h1_headers, decoded_h2_headers, head_sent?}` map while a
+              # spy with `response_body`/`response_binary_body`
+              # assertions is held pending its full upstream body.
+              # Mirrors `H1PoolForwarder.recv_spy_buffered_body/6`'s
+              # under-cap / over-cap legs.
+              spy_buffer: nil,
+              # Set true once an inbound write returns `{:error, _}` (client
+              # closed the socket mid-exchange). We then stop forwarding,
+              # RST the upstream stream, and drive to finalize with a
+              # non-`:complete` reason instead of burying the failure and
+              # recording the exchange as a success.
+              inbound_closed?: false,
+              # Drives the terminal `finalize/2` reason from the loop guard.
+              # `nil` → `:complete`; set to `{:send_error, _}`,
+              # `{:inbound_closed, _}`, etc. by the error paths so the
+              # owner's recording reflects the real outcome.
+              finalize_reason: nil
+            }
+
+            run(state, request_body, request_end_stream?)
         end
       end)
 
@@ -839,7 +859,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     cond do
       sb.head_sent? ->
-        _ = send_chunk_if_any(state, bytes)
+        send_chunk_or_abort(state, bytes)
 
         state =
           state
@@ -879,8 +899,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             throw({:inbound_closed, reason})
 
           _ok ->
-            _ = send_chunk_if_any(state, buffered)
-            _ = send_chunk_if_any(state, bytes)
+            send_chunk_or_abort(state, buffered)
+            send_chunk_or_abort(state, bytes)
         end
 
         # Reconcile `response_body_size`: during buffering this counter
@@ -993,9 +1013,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     [Integer.to_string(byte_size(bytes), 16), "\r\n", bytes, "\r\n"]
   end
 
-  defp send_chunk_if_any(_state, <<>>), do: :ok
+  # Send a chunked body frame; a write failure means the inbound client
+  # closed mid-response, so `throw` to the `handle_spy_buffer_data` catch
+  # which routes to `abort_inbound_closed/2` — matching the head-send and
+  # terminator failure handling. Silently discarding the error here would
+  # keep writing into a dead socket and record the exchange as `:complete`.
+  # No-op for empty chunks (an empty chunk frame would be the terminator).
+  defp send_chunk_or_abort(_state, <<>>), do: :ok
 
-  defp send_chunk_if_any(state, bytes), do: inbound_send(state, chunk_frame(bytes))
+  defp send_chunk_or_abort(state, bytes) do
+    case inbound_send(state, chunk_frame(bytes)) do
+      {:error, reason} -> throw({:inbound_closed, reason})
+      _ok -> :ok
+    end
+  end
 
   # Append `bytes` into `recording_buffer` up to the per-tenant cap.
   # Truncates without complaint when the cap is reached — the forwarder
