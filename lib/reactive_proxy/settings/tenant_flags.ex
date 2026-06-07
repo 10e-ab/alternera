@@ -113,7 +113,11 @@ defmodule ReactiveProxy.Settings.TenantFlags do
       Test
       |> Ash.read!(actor: actor, tenant: tenant_id)
 
-    compute(%{rules: rules, mocks: tests, tests: []})
+    # `Test` is the single Ash resource covering both mocks (tests with a
+    # mock response) and spies (tests with assertions) — there is no
+    # separate Mock resource, so the whole list rides in `:tests`. The
+    # buckets are unioned inside `compute/1` before any flag is derived.
+    compute(%{rules: rules, tests: tests})
   rescue
     error ->
       Logger.error(

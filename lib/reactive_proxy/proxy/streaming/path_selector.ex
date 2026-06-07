@@ -118,6 +118,12 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   defp codec_for(:http1), do: :h1
   defp codec_for(:http2), do: :h2
   defp codec_for(:websocket_upgrade), do: :ws_relay
+  # Unreachable today: `decide/1` short-circuits `:h2c_upgrade` to
+  # `{:legacy, :h2c_upgrade_deferred}` before `build_streaming_decision/3`
+  # runs — the upgrade is parsed on the H1 path and handed to `H2cUpgrade`,
+  # which starts an `H2HolderCodec` directly. Kept (with its
+  # `protocol_compatible?` sibling below) as the contract for a future
+  # fully-streaming-native h2c entry point.
   defp codec_for(:h2c_upgrade), do: :h2
 
   defp entry_point_for(:http1, :tcp), do: :h1_plain
@@ -236,9 +242,7 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   defp legacy_protocol_to_args(:tls_alpn_h2), do: {:http2, :tls, :h2_alpn}
 
   defp legacy_protocol_to_args(unknown) do
-    Logger.warning(
-      "[PathSelector] Unknown protocol #{inspect(unknown)}, defaulting to HTTP/1.1"
-    )
+    Logger.warning("[PathSelector] Unknown protocol #{inspect(unknown)}, defaulting to HTTP/1.1")
 
     {:http1, :tcp, :h1}
   end

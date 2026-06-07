@@ -16,25 +16,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   ## Status
 
-  This is the public-API skeleton plus dispatch glue. The byte-level
-  forwarding loops live in the codecs (`H1PoolForwarder`,
-  `H2HolderCodec`, `WebSocketRelay`). Outstanding integration is in
-  Phase 3.4:
-
-    * **T044** — wire `handle_connection/3` into `HttpProxyServer`'s
-      protocol dispatch, replacing the current `:streaming_forward` /
-      `:parse_reserialize` branch with a `PathSelector` call followed by
-      either this module (`:streaming`) or the existing legacy path
-      (`:legacy`).
-
-    * **T045** — verify `MintPoolHttpClient` checkout/return is invoked
-      correctly for upstream connections opened by the streaming codecs.
-
-    * **T046** — verify the recorder receives parsed views with
-      `forwarding_mode: :streaming` and connection ids linked.
-
-    * **T044/T046** — wire the InspectionBuffer feeder into the H1 and
-      H2 body-tee paths (TODO sites left by T040 / T041).
+  Dispatch glue: the byte-level forwarding loops live in the codecs
+  (`H1PoolForwarder`, `H2HolderCodec`, `WebSocketRelay`). The Phase 3.4
+  integration this module was scaffolded for is complete — protocol
+  dispatch is wired (T044), upstream connections run on the streaming
+  substrate (`H1ConnectionPool` / `H2ConnectionHolder`; the legacy Mint
+  pools were deleted in 024), and recording is wired through the codecs
+  with connection-id linkage (T046).
 
   ## Public API
 
@@ -76,7 +64,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   @doc """
   Dispatch an inbound connection to the appropriate streaming codec.
 
-  The caller (T044's wiring in `HttpProxyServer`) is responsible for:
+  The caller (the dispatch wiring in `HttpProxyServer`) is responsible for:
 
     * Calling `PathSelector.decide/1` to produce the decision.
     * Verifying the decision is `{:streaming, _}` before invoking this
