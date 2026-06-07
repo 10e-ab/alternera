@@ -177,6 +177,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   def send_body_eof(%__MODULE__{} = conn, _trailers), do: {:ok, %{conn | phase: :request_done}}
 
+  # Mark the request body complete WITHOUT writing a chunked terminator.
+  #
+  # For callers that forward a chunked body verbatim (raw passthrough mode —
+  # the client's `0\r\n\r\n` terminator is already part of the forwarded
+  # bytes). `send_body_eof/2` would write a second terminator, which poisons
+  # the keep-alive connection: the upstream parses the stray `0\r\n\r\n` as
+  # the start of the next request's method (`405 HTTP Method : 0\r\n\r\npost
+  # is not allowed`).
+  @spec finish_raw_body(t()) :: {:ok, t()}
+  def finish_raw_body(%__MODULE__{} = conn), do: {:ok, %{conn | phase: :request_done}}
+
   ## ── recv: response head ──────────────────────────────────────────────
 
   @spec recv_response_head(t(), pos_integer()) ::

@@ -4179,8 +4179,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp do_pump_chunked_with_buf(state, conn, decoder, buffer, acc, buf) do
     case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
       {:done, consumed, leftover, _request_trailers} ->
+        # `consumed` is the raw chunked wire stream INCLUDING the final
+        # `0\r\n\r\n` terminator (raw passthrough decoder) — do not send a
+        # second terminator via `send_body_eof/2` or the stray bytes poison
+        # the pooled keep-alive connection for the next request.
         with {:ok, conn} <- H1Connection.send_body_chunk(conn, consumed),
-             {:ok, conn} <- H1Connection.send_body_eof(conn, nil) do
+             {:ok, conn} <- H1Connection.finish_raw_body(conn) do
           {_tag, buf} = InspectionBuffer.feed(buf, consumed)
 
           {:ok, %{state | recv_buffer: leftover}, conn,
@@ -4279,8 +4283,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp do_pump_chunked(state, conn, decoder, buffer, acc) do
     case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
       {:done, consumed, leftover, _request_trailers} ->
+        # `consumed` already ends with the client's `0\r\n\r\n` terminator
+        # (raw passthrough decoder) — see `do_pump_chunked_with_buf/6`.
         with {:ok, conn} <- H1Connection.send_body_chunk(conn, consumed),
-             {:ok, conn} <- H1Connection.send_body_eof(conn, nil) do
+             {:ok, conn} <- H1Connection.finish_raw_body(conn) do
           {:ok, %{state | recv_buffer: leftover}, conn,
            Recording.capture_request_data(acc, consumed)}
         end
