@@ -442,7 +442,12 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
       {:ok, pool_pid} ->
         run_h1_transaction(pool_pid, host, port, path, method, headers, body, opts, timeout)
 
-      {:error, _} = error ->
+      {:error, reason} = error ->
+        Logger.warning(
+          "[StreamingHttpAdapter] H1ConnectionPool.acquire failed for " <>
+            "#{host}:#{port} tenant=#{inspect(tenant_id)}: #{inspect(reason)}"
+        )
+
         error
     end
   end
@@ -586,48 +591,24 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
     end
   end
 
-  # H1Connection.recv_body_to/3 writes body bytes to an "inbound" sink
-  # (socket OR 1-arity function). For the adapter we want the bytes in
-  # memory as a binary AND, when streaming, emit each chunk through
-  # `response_callback` as it arrives so the client sees bytes flowing
-  # instead of waiting for the full body. The sink closure runs in
-  # the SAME process as the adapter (H1Connection does not spawn), so
-  # appending to a process-dict buffer is safe.
+  # H1Connection.recv_body_to/4 folds body bytes through a 2-arity sink.
+  # For the adapter we want the bytes in memory as a binary AND, when
+  # streaming, emit each chunk through `response_callback` as it arrives
+  # so the client sees bytes flowing instead of waiting for the full body.
   defp recv_h1_body_to_buffer(conn, timeout, stream_callback) do
-    buffer_key = make_ref()
-    Process.put(buffer_key, [])
-
     sink =
       if is_function(stream_callback, 1) do
-        fn bytes ->
-          Process.put(buffer_key, [Process.get(buffer_key), bytes])
+        fn bytes, buf ->
           safe_callback(stream_callback, {:data, bytes})
-          :ok
+          {:ok, [buf | bytes]}
         end
       else
-        fn bytes ->
-          Process.put(buffer_key, [Process.get(buffer_key), bytes])
-          :ok
-        end
+        fn bytes, buf -> {:ok, [buf | bytes]} end
       end
 
-    result =
-      try do
-        H1Connection.recv_body_to(conn, sink, timeout_ms: timeout)
-      rescue
-        e ->
-          # Drop the captured iolist so it can't leak in the process
-          # dict if recv raises and the caller survives the exception.
-          Process.delete(buffer_key)
-          reraise e, __STACKTRACE__
-      end
-
-    captured = Process.delete(buffer_key) || []
-    body_bin = IO.iodata_to_binary(captured)
-
-    case result do
-      {:ok, _bytes, new_conn} -> {:ok, body_bin, new_conn}
-      {:error, reason, new_conn} -> {:error, reason, new_conn}
+    case H1Connection.recv_body_to(conn, sink, [], timeout_ms: timeout) do
+      {:ok, _bytes, captured, new_conn} -> {:ok, IO.iodata_to_binary(captured), new_conn}
+      {:error, reason, _captured, new_conn} -> {:error, reason, new_conn}
     end
   end
 

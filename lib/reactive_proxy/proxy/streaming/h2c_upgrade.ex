@@ -62,13 +62,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
 
   ## ── decode HTTP2-Settings ─────────────────────────────────────────────
 
-  @doc """
-  Decode the `HTTP2-Settings` header value into a list of `{id, value}`
-  settings entries. base64url-decoded payload is a sequence of 6-byte
-  SETTINGS entries (2-byte id + 4-byte value) per RFC 7540 §6.5.
-
-  Returns `{:ok, settings}` or `{:error, reason}`.
-  """
+  # Decode the `HTTP2-Settings` header value into a list of `{id, value}`
+  # settings entries. base64url-decoded payload is a sequence of 6-byte
+  # SETTINGS entries (2-byte id + 4-byte value) per RFC 7540 §6.5.
+  #
+  # Returns `{:ok, settings}` or `{:error, reason}`.
+  #
+  # `@doc false`: no production caller — RFC 7540 §3.2 doesn't require the
+  # server to apply the client's settings hint (`detect_upgrade?/1` only
+  # checks the header's presence). Public for the unit tests that pin the
+  # payload parsing.
+  @doc false
   @spec decode_http2_settings(String.t()) :: {:ok, list()} | {:error, atom()}
   def decode_http2_settings(header_value) when is_binary(header_value) do
     case Base.url_decode64(header_value, padding: false) do

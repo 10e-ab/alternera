@@ -1266,5 +1266,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp reason_phrase(505), do: "HTTP Version Not Supported"
   defp reason_phrase(507), do: "Insufficient Storage"
   defp reason_phrase(511), do: "Network Authentication Required"
-  defp reason_phrase(_), do: "Status"
+  # Conventional fallback for unregistered codes (nginx/Cowboy use the same).
+  defp reason_phrase(_), do: "Unknown"
 end

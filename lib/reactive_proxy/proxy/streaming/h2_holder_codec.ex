@@ -2594,7 +2594,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       try do
         ReactiveProxy.SettingsCache.get_settings(tenant_id) |> Map.get(key)
       rescue
-        _ -> nil
+        e ->
+          # A swallowed cache crash degrades the setting to `nil`, which the
+          # bridge logic promotes to `:auto` — i.e. an operator's explicit
+          # `:disabled` would be silently overridden. Surface it.
+          Logger.error(
+            "[H2HolderCodec] SettingsCache lookup failed for tenant=#{tenant_id} " <>
+              "key=#{inspect(key)} (falling back to default): #{Exception.message(e)}"
+          )
+
+          nil
       end
     end
   end
