@@ -54,15 +54,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     SpyInjection
   }
 
-  # Process-dictionary key used by the response-body tee to accumulate
-  # captured bytes for Recording. The tee runs in THIS process (the
-  # codec), not a worker process — so process dict is safe.
-  @rec_chunks_key :h1_pool_forwarder_rec_chunks
-
   # Process-dictionary key for the spy assertion result evaluated this
   # request. Read by `do_emit_recording` to thread `spy_test_info` into the
-  # recording (T098 → `test_executions` row). Same single-process safety as
-  # `@rec_chunks_key`; reset per request in `do_proxy_exchange`.
+  # recording (T098 → `test_executions` row). Single-process safe (the
+  # spy runs in the codec process); reset per request in `do_proxy_exchange`.
   @spy_result_key :h1_pool_forwarder_spy_result
 
   @recv_timeout_default 30_000
@@ -3021,57 +3016,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #   {:error, reason}                         — drop conn, codec sends 502
   defp do_proxy_exchange(state, conn, parsed) do
     acc = start_recording(state, parsed)
-    Process.put(@rec_chunks_key, [])
     Process.delete(@spy_result_key)
 
-    try do
-      # The first `send_request_head` is the canonical "is this socket
-      # still alive?" probe. If it fails with a transient transport
-      # error (mostly :closed / :tls_closed from a stale keep-alive
-      # connection that the upstream silently dropped), we haven't
-      # consumed any inbound bytes yet — safe to ask the pool to retry
-      # with a fresh worker. Mirrors legacy `:retry_with_fresh_upstream`.
-      case H1Connection.send_request_head(conn, parsed.request_line, parsed.headers_block) do
-        {:ok, conn} ->
-          continue_exchange(state, conn, parsed, acc)
+    # The first `send_request_head` is the canonical "is this socket
+    # still alive?" probe. If it fails with a transient transport
+    # error (mostly :closed / :tls_closed from a stale keep-alive
+    # connection that the upstream silently dropped), we haven't
+    # consumed any inbound bytes yet — safe to ask the pool to retry
+    # with a fresh worker. Mirrors legacy `:retry_with_fresh_upstream`.
+    case H1Connection.send_request_head(conn, parsed.request_line, parsed.headers_block) do
+      {:ok, conn} ->
+        continue_exchange(state, conn, parsed, acc)
 
-        {:error, reason, _conn}
-        when reason in [:closed, :tls_closed, :enotconn, :ehostunreach, :epipe, :econnreset] ->
-          # T105: :epipe / :econnreset close the BFF parity gap — a stale
-          # pooled socket whose first write surfaces these (rather than
-          # :closed) must retry on a fresh worker, not 502. No inbound
-          # bytes consumed yet, so the retry is safe.
-          {:retry, reason}
+      {:error, reason, _conn}
+      when reason in [:closed, :tls_closed, :enotconn, :ehostunreach, :epipe, :econnreset] ->
+        # T105: :epipe / :econnreset close the BFF parity gap — a stale
+        # pooled socket whose first write surfaces these (rather than
+        # :closed) must retry on a fresh worker, not 502. No inbound
+        # bytes consumed yet, so the retry is safe.
+        {:retry, reason}
 
-        {:error, {:tls_alert, _} = reason, _conn} ->
-          {:retry, reason}
+      {:error, {:tls_alert, _} = reason, _conn} ->
+        {:retry, reason}
 
-        {:error, {:tls_connect_failed, _} = reason, _conn} ->
-          handle_tls_failure(state, parsed, acc, reason)
+      {:error, {:tls_connect_failed, _} = reason, _conn} ->
+        handle_tls_failure(state, parsed, acc, reason)
 
-        {:error, reason, _conn} ->
-          # Drain the request body before recording so `request_body_size`
-          # reflects what the client uploaded — early-failure paths
-          # (connect refused, etc.) otherwise record body_size=0 even
-          # when the client streamed megabytes. For the prebuffer path the
-          # body is already in `parsed.prebuffered_body` (NOT on the socket
-          # anymore) — draining would consume the next pipelined request, so
-          # capture the buffered bytes directly instead.
-          acc =
-            case parsed do
-              %{prebuffered_body: raw_body} ->
-                Recording.capture_request_data(acc, raw_body)
+      {:error, reason, _conn} ->
+        # Drain the request body before recording so `request_body_size`
+        # reflects what the client uploaded — early-failure paths
+        # (connect refused, etc.) otherwise record body_size=0 even
+        # when the client streamed megabytes. For the prebuffer path the
+        # body is already in `parsed.prebuffered_body` (NOT on the socket
+        # anymore) — draining would consume the next pipelined request, so
+        # capture the buffered bytes directly instead.
+        acc =
+          case parsed do
+            %{prebuffered_body: raw_body} ->
+              Recording.capture_request_data(acc, raw_body)
 
-              _ ->
-                {acc, _state} = drain_request_body_to_acc(state, parsed, acc)
-                acc
-            end
+            _ ->
+              {acc, _state} = drain_request_body_to_acc(state, parsed, acc)
+              acc
+          end
 
-          emit_failure_recording(state, parsed, acc, 502)
-          {:error, reason}
-      end
-    after
-      Process.delete(@rec_chunks_key)
+        emit_failure_recording(state, parsed, acc, 502)
+        {:error, reason}
     end
   end
 
@@ -3425,56 +3415,57 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp recv_spy_buffered_body(state, conn, parsed, acc, status, resp_headers) do
     spy_info = Map.fetch!(parsed, :spy_info)
     cap = SpyInjection.body_cap(state.tenant_id)
-    key = {:h1_spy_eval_buf, make_ref()}
-    Process.put(key, %{buf: [], size: 0, head_sent?: false})
 
-    collector = fn bytes ->
-      spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, key, bytes)
+    # One fold accumulator for both callbacks: the sink maintains the
+    # eval buffer (`buf`/`size`/`head_sent?`), the tee collects the
+    # decoded bytes for the recording (`rec`).
+    fold0 = %{buf: [], size: 0, head_sent?: false, rec: []}
+
+    collector = fn bytes, fold ->
+      spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, bytes, fold)
     end
 
+    rec_tee = fn bytes, fold -> %{fold | rec: [bytes | fold.rec]} end
+
     recv =
-      H1Connection.recv_body_to(conn, collector,
-        tee: response_body_tee(),
+      H1Connection.recv_body_to(conn, collector, fold0,
+        tee: rec_tee,
         unwrap_chunked: true,
         timeout_ms: response_recv_timeout(state)
       )
 
-    bufstate = Process.get(key)
-    Process.delete(key)
-
     case recv do
-      {:ok, _total, conn} ->
+      {:ok, _total, fold, conn} ->
         acc =
           acc
-          |> drain_captured_body([])
+          |> drain_captured_body(fold.rec, [])
           |> append_response_trailers(conn.response_trailers)
 
-        finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, spy_info, bufstate)
+        finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, spy_info, fold)
 
-      {:error, reason, _conn} ->
-        _ = drain_captured_body(acc, [])
+      {:error, reason, _fold, _conn} ->
         emit_failure_recording_with_status(state, parsed, acc)
         {:error, reason}
     end
   end
 
-  # Per-chunk collector for the spy body-buffering path. Accumulates into
+  # Per-chunk fold sink for the spy body-buffering path. Accumulates into
   # the eval buffer until the cap is crossed; on overflow it switches to
   # pass-through (the H1 analogue of H2's overflow leg): evaluate with
   # `<<>>`, emit the truncation telemetry, send the chunked head plus the
   # buffered-and-current bytes, and stream every subsequent chunk straight
   # through so no upstream bytes are dropped.
-  defp spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, key, bytes) do
-    s = Process.get(key)
-
+  defp spy_collect_chunk(state, parsed, resp_headers, status, spy_info, cap, bytes, fold) do
     cond do
-      s.head_sent? ->
+      fold.head_sent? ->
         # Already overflowed and emitted the head — stream the tail.
-        Process.put(key, %{s | size: s.size + byte_size(bytes)})
-        send_chunk_if_any(state, bytes)
+        case send_chunk_if_any(state, bytes) do
+          :ok -> {:ok, %{fold | size: fold.size + byte_size(bytes)}}
+          {:error, _} = err -> err
+        end
 
-      s.size + byte_size(bytes) > cap ->
-        new_size = s.size + byte_size(bytes)
+      fold.size + byte_size(bytes) > cap ->
+        new_size = fold.size + byte_size(bytes)
         emit_spy_body_truncated(state, parsed, new_size)
 
         {spy_status, results} =
@@ -3486,18 +3477,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           SpyInjection.build_header_lines(spy_info, spy_status, results, request_test_seq(parsed))
 
         head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
-        buffered = s.buf |> Enum.reverse() |> IO.iodata_to_binary()
-        Process.put(key, %{s | head_sent?: true, size: new_size, buf: []})
+        buffered = fold.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
         with :ok <- send_inbound(state, head),
              :ok <- send_chunk_if_any(state, buffered),
              :ok <- send_chunk_if_any(state, bytes) do
-          :ok
+          {:ok, %{fold | head_sent?: true, size: new_size, buf: []}}
         end
 
       true ->
-        Process.put(key, %{s | buf: [bytes | s.buf], size: s.size + byte_size(bytes)})
-        :ok
+        {:ok, %{fold | buf: [bytes | fold.buf], size: fold.size + byte_size(bytes)}}
     end
   end
 
@@ -3610,19 +3599,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp recv_body_phase(state, conn, parsed, acc, status, resp_headers) do
     case recv_response_body_with_capture(conn, state, status, parsed.method) do
-      {:ok, _bytes, conn} ->
+      {:ok, _bytes, chunks, conn} ->
         acc =
           acc
-          |> drain_captured_body(resp_headers)
+          |> drain_captured_body(chunks, resp_headers)
           |> append_response_trailers(conn.response_trailers)
 
         finalize_exchange(state, conn, parsed, resp_headers, acc, status)
 
-      {:error, reason, _conn} ->
+      {:error, reason, chunks, _conn} ->
         # Response body streaming failed mid-flight. The upstream status
         # and headers were captured in `recv_phase`; record with the
         # original status so the monitor reflects what actually happened.
-        acc = drain_captured_body(acc, resp_headers)
+        acc = drain_captured_body(acc, chunks, resp_headers)
         emit_failure_recording_with_status(state, parsed, acc)
         {:error, reason}
     end
@@ -3797,18 +3786,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp status_pseudo(status), do: [{":status", Integer.to_string(status)}]
 
-  # Tee callback for response body bytes. Cut #2: runs IN THIS PROCESS
-  # (we own the H1Connection now, no GenServer hop), so we accumulate
-  # into a process-dictionary list. Cheap — no allocation per byte
-  # beyond the cons cell.
-  defp response_body_tee do
-    fn bytes ->
-      Process.put(@rec_chunks_key, [bytes | Process.get(@rec_chunks_key, [])])
-    end
-  end
-
-  # Take the accumulated chunks, fold them into the Recording acc as one
-  # capture call, and reset the process dict slot.
+  # Fold the captured chunk list (newest-first, from the fold tee) into
+  # the Recording acc as one capture call.
   #
   # When the response is `Transfer-Encoding: chunked` we strip the chunked
   # framing before handing bytes to the Recording layer. The tee captured
@@ -3826,16 +3805,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # If de-chunking errors out for any reason we fall back to the raw bytes
   # so the recording still lands; the recorder will store the wire form
   # exactly as before this fix.
-  defp drain_captured_body(acc, resp_headers) do
-    case Process.get(@rec_chunks_key, []) do
-      [] ->
-        acc
+  defp drain_captured_body(acc, [], _resp_headers), do: acc
 
-      chunks ->
-        body = chunks |> Enum.reverse() |> IO.iodata_to_binary()
-        Process.put(@rec_chunks_key, [])
-        Recording.capture_response_data(acc, maybe_unwrap_chunked(body, resp_headers))
-    end
+  defp drain_captured_body(acc, chunks, resp_headers) do
+    body = chunks |> Enum.reverse() |> IO.iodata_to_binary()
+    Recording.capture_response_data(acc, maybe_unwrap_chunked(body, resp_headers))
   end
 
   defp maybe_unwrap_chunked(body, resp_headers) do
@@ -4398,15 +4372,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # HEAD responses MUST NOT have a body even if Content-Length says
         # otherwise. The conn doesn't know the request method, so we
         # short-circuit here.
-        {:ok, 0, conn}
+        {:ok, 0, [], conn}
 
       status in [204, 304] ->
-        {:ok, 0, conn}
+        {:ok, 0, [], conn}
 
       true ->
-        H1Connection.recv_body_to(conn, state.inbound_socket, tee: response_body_tee())
+        # The fold tee accumulates the raw wire bytes for the recording;
+        # the chunk list rides back on both the ok and error shapes so
+        # mid-stream failures still record what the client received.
+        H1Connection.recv_body_to(conn, state.inbound_socket, [], tee: &collect_rec_chunk/2)
     end
   end
+
+  # Fold tee for response body bytes: runs IN THIS PROCESS (we own the
+  # H1Connection, no GenServer hop). Cheap — one cons cell per chunk.
+  defp collect_rec_chunk(bytes, chunks), do: [bytes | chunks]
 
   ## ── inbound transport helpers ─────────────────────────────────────────
 

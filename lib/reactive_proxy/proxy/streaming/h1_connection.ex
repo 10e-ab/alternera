@@ -223,27 +223,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   @spec recv_body_to(t(), term(), keyword()) ::
           {:ok, non_neg_integer(), t()} | {:error, term(), t()}
-  def recv_body_to(%__MODULE__{response_body_mode: :none} = conn, _inbound, _opts) do
-    {:ok, 0, %{conn | phase: :response_done, drained?: true}}
+  def recv_body_to(%__MODULE__{} = conn, inbound, opts) do
+    case recv_body_to(conn, inbound, nil, opts) do
+      {:ok, total, _acc, conn} -> {:ok, total, conn}
+      {:error, reason, _acc, conn} -> {:error, reason, conn}
+    end
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :content_length} = conn, inbound, opts) do
+  @doc """
+  Fold variant of `recv_body_to/3` — threads an accumulator through the
+  sink and tee so callers collect bytes in local state instead of a
+  process-dictionary side channel.
+
+    * `inbound` additionally accepts a 2-arity fold sink:
+      `fn bytes, acc -> {:ok, acc} | {:error, term()} end`. Sockets and
+      1-arity sinks still work (the acc passes through them untouched).
+    * `opts[:tee]` additionally accepts a 2-arity fold tee:
+      `fn bytes, acc -> acc end` — infallible, runs after a successful
+      sink write, shares the same accumulator.
+
+  Returns `{:ok, total, acc, conn} | {:error, reason, acc, conn}` — the
+  acc rides back on the error shape too, so callers can record what was
+  captured before the failure. When the sink itself errors, the acc is
+  the value from before the failing call (the sink's error shape does
+  not carry one).
+  """
+  @spec recv_body_to(t(), term(), acc, keyword()) ::
+          {:ok, non_neg_integer(), acc, t()} | {:error, term(), acc, t()}
+        when acc: term()
+  def recv_body_to(%__MODULE__{response_body_mode: :none} = conn, _inbound, acc, _opts) do
+    {:ok, 0, acc, %{conn | phase: :response_done, drained?: true}}
+  end
+
+  def recv_body_to(%__MODULE__{response_body_mode: :content_length} = conn, inbound, acc, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
-    do_recv_content_length(conn, inbound, tee, timeout)
+    do_recv_content_length(conn, inbound, tee, acc, timeout)
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :chunked} = conn, inbound, opts) do
+  def recv_body_to(%__MODULE__{response_body_mode: :chunked} = conn, inbound, acc, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
     unwrap? = Keyword.get(opts, :unwrap_chunked, false)
-    do_recv_chunked(conn, inbound, tee, timeout, unwrap?)
+    do_recv_chunked(conn, inbound, tee, acc, timeout, unwrap?)
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :close_delimited} = conn, inbound, opts) do
+  def recv_body_to(%__MODULE__{response_body_mode: :close_delimited} = conn, inbound, acc, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
-    do_recv_close_delimited(conn, inbound, tee, timeout)
+    do_recv_close_delimited(conn, inbound, tee, acc, timeout)
   end
 
   ## ── drain semantics ──────────────────────────────────────────────────
@@ -648,52 +676,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── content-length recv loop ─────────────────────────────────────────
 
-  defp do_recv_content_length(conn, inbound, tee, timeout) do
-    {forwarded_from_buf, conn} =
-      forward_buffer_capped(conn, inbound, tee, conn.response_body_remaining)
+  defp do_recv_content_length(conn, inbound, tee, acc, timeout) do
+    {forwarded_from_buf, conn, acc} =
+      forward_buffer_capped(conn, inbound, tee, acc, conn.response_body_remaining)
 
     remaining = conn.response_body_remaining - forwarded_from_buf
 
-    case do_recv_cl_loop(conn, inbound, tee, remaining, forwarded_from_buf, timeout) do
-      {:ok, total, conn} ->
-        {:ok, total, %{conn | phase: :response_done, drained?: true, response_body_remaining: 0}}
+    case do_recv_cl_loop(conn, inbound, tee, acc, remaining, forwarded_from_buf, timeout) do
+      {:ok, total, acc, conn} ->
+        {:ok, total, acc,
+         %{conn | phase: :response_done, drained?: true, response_body_remaining: 0}}
 
-      {:error, reason, conn} ->
-        {:error, reason, %{conn | discard?: true, drained?: false}}
+      {:error, reason, acc, conn} ->
+        {:error, reason, acc, %{conn | discard?: true, drained?: false}}
     end
   end
 
-  defp do_recv_cl_loop(conn, _inbound, _tee, 0, total, _timeout), do: {:ok, total, conn}
+  defp do_recv_cl_loop(conn, _inbound, _tee, acc, 0, total, _timeout), do: {:ok, total, acc, conn}
 
-  defp do_recv_cl_loop(conn, inbound, tee, remaining, total, timeout) do
+  defp do_recv_cl_loop(conn, inbound, tee, acc, remaining, total, timeout) do
     chunk_size = min(remaining, @cl_chunk_size)
 
     case do_recv_raw(conn, chunk_size, timeout) do
       {:ok, bytes} ->
-        case forward(inbound, bytes, tee) do
-          :ok ->
+        case forward(inbound, bytes, tee, acc) do
+          {:ok, acc} ->
             n = byte_size(bytes)
-            do_recv_cl_loop(conn, inbound, tee, remaining - n, total + n, timeout)
+            do_recv_cl_loop(conn, inbound, tee, acc, remaining - n, total + n, timeout)
 
           {:error, reason} ->
-            {:error, {:inbound_send_failed, reason}, conn}
+            {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:error, reason} ->
-        {:error, reason, conn}
+        {:error, reason, acc, conn}
     end
   end
 
   ## ── chunked recv loop ────────────────────────────────────────────────
 
-  defp do_recv_chunked(conn, inbound, tee, timeout, unwrap?) do
+  defp do_recv_chunked(conn, inbound, tee, acc, timeout, unwrap?) do
     decoder = H1ChunkedDecoder.new(unwrap: unwrap?)
     initial = conn.recv_buffer
     conn = %{conn | recv_buffer: <<>>, response_trailers: []}
 
-    case feed_chunked(conn, inbound, tee, decoder, initial, 0, timeout) do
-      {:done, total, leftover, trailers, conn} ->
-        {:ok, total,
+    case feed_chunked(conn, inbound, tee, acc, decoder, initial, 0, timeout) do
+      {:done, total, acc, leftover, trailers, conn} ->
+        {:ok, total, acc,
          %{
            conn
            | phase: :response_done,
@@ -702,28 +731,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
              response_trailers: trailers
          }}
 
-      {:error, reason, conn} ->
-        {:error, reason, %{conn | discard?: true, drained?: false}}
+      {:error, reason, acc, conn} ->
+        {:error, reason, acc, %{conn | discard?: true, drained?: false}}
     end
   end
 
-  defp feed_chunked(conn, inbound, tee, decoder, bytes, total, timeout) do
+  defp feed_chunked(conn, inbound, tee, acc, decoder, bytes, total, timeout) do
     case H1ChunkedDecoder.feed(decoder, bytes) do
       {:done, consumed, leftover, trailers} ->
-        case forward(inbound, consumed, tee) do
-          :ok -> {:done, total + byte_size(consumed), leftover, trailers, conn}
-          {:error, reason} -> {:error, {:inbound_send_failed, reason}, conn}
+        case forward(inbound, consumed, tee, acc) do
+          {:ok, acc} -> {:done, total + byte_size(consumed), acc, leftover, trailers, conn}
+          {:error, reason} -> {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:more, consumed, new_decoder} ->
-        case forward(inbound, consumed, tee) do
-          :ok ->
+        case forward(inbound, consumed, tee, acc) do
+          {:ok, acc} ->
             case do_recv_raw(conn, 0, timeout) do
               {:ok, more_bytes} ->
                 feed_chunked(
                   conn,
                   inbound,
                   tee,
+                  acc,
                   new_decoder,
                   more_bytes,
                   total + byte_size(consumed),
@@ -731,100 +761,125 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                 )
 
               {:error, reason} ->
-                {:error, reason, conn}
+                {:error, reason, acc, conn}
             end
 
           {:error, reason} ->
-            {:error, {:inbound_send_failed, reason}, conn}
+            {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:error, reason} ->
-        {:error, reason, conn}
+        {:error, reason, acc, conn}
     end
   end
 
   ## ── close-delimited recv loop ────────────────────────────────────────
 
-  defp do_recv_close_delimited(conn, inbound, tee, timeout) do
-    {bytes_from_buf, conn} =
+  defp do_recv_close_delimited(conn, inbound, tee, acc, timeout) do
+    {bytes_from_buf, conn, acc} =
       case conn.recv_buffer do
         <<>> ->
-          {0, conn}
+          {0, conn, acc}
 
         buf ->
-          case forward(inbound, buf, tee) do
-            :ok -> {byte_size(buf), %{conn | recv_buffer: <<>>}}
-            {:error, _} -> {0, conn}
+          case forward(inbound, buf, tee, acc) do
+            {:ok, acc} -> {byte_size(buf), %{conn | recv_buffer: <<>>}, acc}
+            {:error, _} -> {0, conn, acc}
           end
       end
 
-    case do_recv_close_loop(conn, inbound, tee, bytes_from_buf, timeout) do
-      {:ok, total, conn} ->
-        {:ok, total, %{conn | phase: :response_done, drained?: true, discard?: true}}
+    case do_recv_close_loop(conn, inbound, tee, acc, bytes_from_buf, timeout) do
+      {:ok, total, acc, conn} ->
+        {:ok, total, acc, %{conn | phase: :response_done, drained?: true, discard?: true}}
 
-      {:error, reason, conn} ->
-        {:error, reason, %{conn | discard?: true, drained?: false}}
+      {:error, reason, acc, conn} ->
+        {:error, reason, acc, %{conn | discard?: true, drained?: false}}
     end
   end
 
-  defp do_recv_close_loop(conn, inbound, tee, total, timeout) do
+  defp do_recv_close_loop(conn, inbound, tee, acc, total, timeout) do
     case do_recv_raw(conn, 0, timeout) do
       {:ok, bytes} ->
-        case forward(inbound, bytes, tee) do
-          :ok -> do_recv_close_loop(conn, inbound, tee, total + byte_size(bytes), timeout)
-          {:error, reason} -> {:error, {:inbound_send_failed, reason}, conn}
+        case forward(inbound, bytes, tee, acc) do
+          {:ok, acc} -> do_recv_close_loop(conn, inbound, tee, acc, total + byte_size(bytes), timeout)
+          {:error, reason} -> {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:error, :closed} ->
-        {:ok, total, conn}
+        {:ok, total, acc, conn}
 
       {:error, reason} ->
-        {:error, reason, conn}
+        {:error, reason, acc, conn}
     end
   end
 
   ## ── shared inbound forwarding ────────────────────────────────────────
 
-  defp forward_buffer_capped(%__MODULE__{recv_buffer: <<>>} = conn, _inbound, _tee, _cap),
-    do: {0, conn}
+  defp forward_buffer_capped(%__MODULE__{recv_buffer: <<>>} = conn, _inbound, _tee, acc, _cap),
+    do: {0, conn, acc}
 
-  defp forward_buffer_capped(conn, inbound, tee, cap) do
+  defp forward_buffer_capped(conn, inbound, tee, acc, cap) do
     take = min(byte_size(conn.recv_buffer), cap)
     to_forward = binary_part(conn.recv_buffer, 0, take)
     rest = binary_part(conn.recv_buffer, take, byte_size(conn.recv_buffer) - take)
 
-    case forward(inbound, to_forward, tee) do
-      :ok -> {take, %{conn | recv_buffer: rest}}
-      {:error, _} -> {0, conn}
+    case forward(inbound, to_forward, tee, acc) do
+      {:ok, acc} -> {take, %{conn | recv_buffer: rest}, acc}
+      {:error, _} -> {0, conn, acc}
     end
   end
 
-  defp forward(_inbound, <<>>, _tee), do: :ok
+  defp forward(_inbound, <<>>, _tee, acc), do: {:ok, acc}
 
-  defp forward(inbound, bytes, tee) do
-    case do_inbound_send(inbound, bytes) do
-      :ok ->
-        if tee, do: tee.(bytes)
-        :ok
-
-      err ->
-        err
+  defp forward(inbound, bytes, tee, acc) do
+    case do_inbound_send(inbound, bytes, acc) do
+      {:ok, acc} -> {:ok, run_tee(tee, bytes, acc)}
+      err -> err
     end
   end
+
+  # The tee is a side-channel observer of forwarded bytes; it runs only
+  # after a successful sink write. 1-arity tees are fire-and-forget;
+  # 2-arity tees fold over the same accumulator as the sink.
+  defp run_tee(nil, _bytes, acc), do: acc
+
+  defp run_tee(tee, bytes, acc) when is_function(tee, 1) do
+    tee.(bytes)
+    acc
+  end
+
+  defp run_tee(tee, bytes, acc) when is_function(tee, 2), do: tee.(bytes, acc)
 
   # Inbound socket may be `:gen_tcp` (plaintext), `:ssl` (CONNECT-MITM
   # tunnel), or — for cross-protocol bridging — a 1-arity function that
   # consumes each body chunk and returns `:ok | {:error, term()}`. The
   # function shape lets the H2-to-H1 bridge translator intercept response
   # chunks and frame them as H2 DATA without H1Connection knowing about H2.
-  defp do_inbound_send(fun, bytes) when is_function(fun, 1) do
-    fun.(bytes)
+  # A 2-arity function is a fold sink: it receives the accumulator and
+  # returns `{:ok, acc} | {:error, term()}`.
+  defp do_inbound_send(fun, bytes, acc) when is_function(fun, 2) do
+    fun.(bytes, acc)
   end
 
-  defp do_inbound_send(socket, bytes)
+  defp do_inbound_send(fun, bytes, acc) when is_function(fun, 1) do
+    case fun.(bytes) do
+      :ok -> {:ok, acc}
+      err -> err
+    end
+  end
+
+  defp do_inbound_send(socket, bytes, acc)
        when is_tuple(socket) and elem(socket, 0) == :sslsocket do
-    :ssl.send(socket, bytes)
+    case :ssl.send(socket, bytes) do
+      :ok -> {:ok, acc}
+      err -> err
+    end
   end
 
-  defp do_inbound_send(socket, bytes), do: :gen_tcp.send(socket, bytes)
+  defp do_inbound_send(socket, bytes, acc) do
+    case :gen_tcp.send(socket, bytes) do
+      :ok -> {:ok, acc}
+      err -> err
+    end
+  end
 end

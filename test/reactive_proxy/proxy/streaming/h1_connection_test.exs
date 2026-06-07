@@ -346,6 +346,87 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
     end
   end
 
+  describe "recv_body_to/4 — fold sink and fold tee" do
+    test "2-arity sink threads the accumulator; acc rides back on :ok" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello world")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      sink = fn bytes, acc -> {:ok, [acc | bytes]} end
+
+      assert {:ok, 11, captured, conn} = H1Connection.recv_body_to(conn, sink, [], [])
+      assert IO.iodata_to_binary(captured) == "hello world"
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+
+    test "2-arity tee folds over the same acc as a socket sink" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      tee = fn bytes, chunks -> [bytes | chunks] end
+
+      assert {:ok, 5, chunks, _conn} =
+               H1Connection.recv_body_to(conn, inbound_server, [], tee: tee)
+
+      assert chunks |> Enum.reverse() |> IO.iodata_to_binary() == "hello"
+      assert {:ok, "hello"} = read_n(inbound_client, 5)
+    end
+
+    test "chunked + unwrap_chunked: sink sees decoded bytes, acc accumulates" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      response =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" <>
+          "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+
+      :ok = :gen_tcp.send(peer, response)
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      sink = fn bytes, acc -> {:ok, [acc | bytes]} end
+
+      assert {:ok, _bytes, captured, conn} =
+               H1Connection.recv_body_to(conn, sink, [], unwrap_chunked: true)
+
+      assert IO.iodata_to_binary(captured) == "hello world"
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+
+    test "acc rides back on the error shape with bytes captured pre-failure" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      :ok = :gen_tcp.close(peer)
+
+      sink = fn bytes, acc -> {:ok, [acc | bytes]} end
+
+      assert {:error, _, captured, conn} = H1Connection.recv_body_to(conn, sink, [], [])
+      assert IO.iodata_to_binary(captured) == "hello"
+      assert {:error, :not_drained} = H1Connection.confirm_drain(conn)
+    end
+
+    test "sink error aborts the recv and surfaces as :inbound_send_failed" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      # Body bytes are sent AFTER the head is consumed so they flow
+      # through the recv loop's forward (which propagates sink errors)
+      # rather than forward_buffer_capped (which swallows them for
+      # already-buffered bytes).
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      :ok = :gen_tcp.send(peer, "hello")
+
+      sink = fn _bytes, _acc -> {:error, :sink_says_no} end
+
+      assert {:error, {:inbound_send_failed, :sink_says_no}, [], _conn} =
+               H1Connection.recv_body_to(conn, sink, [], timeout_ms: 1_000)
+    end
+  end
+
   describe "no-body responses" do
     test "204 No Content" do
       {conn, peer} = loopback_pair_with_conn()
