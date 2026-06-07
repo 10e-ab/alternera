@@ -355,7 +355,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         sortable
       >
       </:col>
-      <:col :let={exchange} label="URL" class="flex-[4] min-w-0" field={:url} sortable>
+      <%!-- max-w caps the URL column on wide screens — as the only flex-grow
+            column it would otherwise swallow all leftover width, pushing the
+            trailing columns to the far edge and truncating Size/Rules/Test.
+            Long URLs truncate (hover shows the full value); drag-resize can
+            still widen it past the cap. --%>
+      <:col :let={exchange} label="URL" class="flex-[4] min-w-0 max-w-3xl" field={:url} sortable>
         <div class="truncate font-mono">
           <span class="cursor-help" title={exchange.url}>
             {exchange.url}
@@ -949,7 +954,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:websocket?, websocket?)
       |> assign(:show_upstream_badge?, not websocket? and has_upstream?)
       |> assign(:show_no_upstream?, not websocket? and not has_upstream?)
-      |> assign(:bridge?, not websocket? and is_binary(client) and has_upstream? and client != upstream)
+      |> assign(
+        :bridge?,
+        not websocket? and is_binary(client) and has_upstream? and client != upstream
+      )
 
     ~H"""
     <div :if={@client || @upstream || @websocket?}>
