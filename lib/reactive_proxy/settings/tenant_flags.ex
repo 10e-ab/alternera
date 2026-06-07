@@ -172,10 +172,10 @@ defmodule ReactiveProxy.Settings.TenantFlags do
 
   defp persist_flags(tenant_id, flags, actor) do
     with {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: actor),
-         basic_attrs = %{body_inspection_required: flags.body_inspection_required},
+         derived_attrs = %{body_inspection_required: flags.body_inspection_required},
          {:ok, updated} <-
            tenant
-           |> Ash.Changeset.for_update(:update_basic, basic_attrs)
+           |> Ash.Changeset.for_update(:set_derived_flags, derived_attrs)
            |> Ash.update(actor: actor) do
       # Refresh the settings cache so PathSelector / Settings.* read the
       # newly-persisted derived flags on the next request. Without this

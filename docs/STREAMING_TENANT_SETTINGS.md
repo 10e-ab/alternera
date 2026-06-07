@@ -93,6 +93,25 @@ When this flag is true, the rule compiler also sets
 the legacy parse-and-reserialize path. Removing all body-mutating rules
 re-clears the flag and lets the tenant migrate back to streaming.
 
+## `streaming_bridge_h1_to_h2` — compression trade-off
+
+**Type:** `:auto | :force_on | :disabled`
+**Default:** `:auto` (bridge engages on ALPN/protocol mismatch)
+
+Responses crossing the H1→H2 bridge are always **uncompressed**: the request
+translator strips `accept-encoding` before forwarding upstream
+(`HeaderTranslator.h1_to_h2/3`). The bridge forwards response DATA frames
+verbatim and cannot decompress on the fly, so allowing the upstream to
+compress would (a) break body-matching rules/spies that inspect the response
+and (b) hand the inbound H1 client a `content-encoding` it never asked for.
+
+Operator consequence: tenants pushing high-throughput compressible payloads
+(JSON/HTML APIs) through bridged exchanges see higher upstream bandwidth than
+on the direct H1→H1 or H2→H2 paths. If that cost matters more than bridging,
+set `streaming_bridge_h1_to_h2: :disabled` (protocol-mismatched requests then
+follow `bridge_refusal_action`) or ensure the upstream is reachable over
+HTTP/1.1 so the bridge never engages.
+
 ## Relationship to `force_parse_reserialize`
 
 `force_parse_reserialize` (an operator-settable flag, pre-existing) is the

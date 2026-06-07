@@ -241,13 +241,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   # across DATA frames — END_STREAM rides only on the last one.
   @max_frame_size 16_384
 
-  defp encode_data_frames(body) when byte_size(body) <= @max_frame_size do
-    encode_frame(0x0, 0x1, 1, body)
+  # Iodata accumulator (not `<>` recursion): a pathological client can
+  # stream a large body before the upgrade fires, and per-step binary
+  # concatenation would be O(n²) allocations over it.
+  defp encode_data_frames(body), do: encode_data_frames(body, [])
+
+  defp encode_data_frames(<<chunk::binary-size(@max_frame_size), rest::binary>>, acc)
+       when byte_size(rest) > 0 do
+    encode_data_frames(rest, [encode_frame(0x0, 0x0, 1, chunk) | acc])
   end
 
-  defp encode_data_frames(body) do
-    <<chunk::binary-size(@max_frame_size), rest::binary>> = body
-    encode_frame(0x0, 0x0, 1, chunk) <> encode_data_frames(rest)
+  defp encode_data_frames(last, acc) do
+    IO.iodata_to_binary(Enum.reverse([encode_frame(0x0, 0x1, 1, last) | acc]))
   end
 
   defp encode_frame(type, flags, stream_id, payload) when is_binary(payload) do

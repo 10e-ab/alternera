@@ -613,7 +613,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         abort_inbound_closed(state, reason)
 
       _ok ->
-        state = %{state | response_framing: framing, response_status: status}
+        # 1xx interim responses keep `response_status` nil: a head was sent,
+        # but not the FINAL one. If the upstream drops between the 1xx and
+        # the real response, `finalize/2`'s `is_nil(response_status)` guard
+        # must still fire so the client gets a `502` after its
+        # `100 Continue` instead of a bare FIN, and the recorded exchange
+        # shows 502 rather than a misleading interim 100.
+        final_status = if status in 100..199, do: state.response_status, else: status
+        state = %{state | response_framing: framing, response_status: final_status}
 
         if end_stream? do
           finalize_after_terminator(state, maybe_send_chunked_terminator(state, nil))

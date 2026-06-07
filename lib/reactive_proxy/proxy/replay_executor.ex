@@ -91,7 +91,19 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
 
       start_time = System.monotonic_time(:microsecond)
 
-      case run(mode, scheme, host, port, protocols, attrs.method, path, headers, body, proxy_headers, timeout) do
+      case run(
+             mode,
+             scheme,
+             host,
+             port,
+             protocols,
+             attrs.method,
+             path,
+             headers,
+             body,
+             proxy_headers,
+             timeout
+           ) do
         {:ok, result} ->
           {:ok, Map.put(result, :time_us, System.monotonic_time(:microsecond) - start_time)}
 
@@ -121,7 +133,19 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
     end
   end
 
-  defp run(mode, scheme, host, port, protocols, method, path, headers, body, proxy_headers, timeout) do
+  defp run(
+         mode,
+         scheme,
+         host,
+         port,
+         protocols,
+         method,
+         path,
+         headers,
+         body,
+         proxy_headers,
+         timeout
+       ) do
     connect_opts = connect_opts(mode, scheme, protocols, proxy_headers, timeout)
 
     case Mint.HTTP.connect(scheme, host, port, connect_opts) do
@@ -219,6 +243,11 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
         apply_responses(rest, ref, %{acc | headers: acc.headers ++ headers})
 
       {:data, ^ref, data} ->
+        # O(1) iodata APPEND that preserves chunk order: `[acc.body | data]`
+        # nests the existing iodata as the head with the new binary as the
+        # (improper) tail — valid iodata, flattened once in `finalize/1`.
+        # NOT the same as `[data | acc.body]`, which would prepend and
+        # yield the body reversed since finalize never re-reverses.
         apply_responses(rest, ref, %{acc | body: [acc.body | data]})
 
       {:done, ^ref} ->
@@ -303,10 +332,10 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   defp stripped_header?(name, http2?) do
     downcased = String.downcase(to_string(name))
 
+    # In HTTP/2 the host is carried by the :authority pseudo-header (Mint
+    # sets it from the connection); a redundant "host" header is dropped.
     downcased in @stripped_headers or
       String.starts_with?(downcased, "reactive-proxy-") or
-      # In HTTP/2 the host is carried by the :authority pseudo-header (Mint
-      # sets it from the connection); a redundant "host" header is dropped.
       (http2? and downcased == "host")
   end
 

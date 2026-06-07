@@ -16,11 +16,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
   # Focused field groups for specific update actions
   # This allows more granular updates with better validation
 
+  # `:body_inspection_required` deliberately does NOT appear here (or in any
+  # other operator-facing field group): it is a system-derived flag written
+  # exclusively through the `:set_derived_flags` action by
+  # `ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1`. Accepting it on
+  # `update_basic` would let a tenant admin flip it to `false` and bypass
+  # body-matching rules until the next rule-compiler run.
   @basic_fields [
     :name,
-    :disabled,
-    # Streaming derived flag — written by `ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1`.
-    :body_inspection_required
+    :disabled
   ]
 
   @masking_fields [
@@ -286,6 +290,16 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Update basic tenant settings (name, disabled)"
     end
 
+    # Internal-only: persists the system-derived streaming flag computed by
+    # `TenantFlags.refresh_for_tenant/1`. No JSON:API route, MCP tool, or
+    # LiveView calls this action, and the policy below forbids any
+    # non-system actor outright.
+    update :set_derived_flags do
+      accept [:body_inspection_required]
+      require_atomic? false
+      description "Internal: persist system-derived streaming flags (TenantFlags)"
+    end
+
     update :update_masking do
       accept @masking_fields
       require_atomic? false
@@ -360,6 +374,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # Super admins can do anything
     bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
+    end
+
+    # System-derived flags are written only by TenantFlags.refresh_for_tenant/1,
+    # which runs as the system actor (bypass above). Everyone else — including
+    # tenant admins — is forbidden, so the derived flag can't be flipped to
+    # bypass body-matching rules.
+    policy action(:set_derived_flags) do
+      forbid_if always()
     end
 
     # Tenant admins can read and update their tenant

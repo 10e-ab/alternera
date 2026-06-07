@@ -191,5 +191,15 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   def bridge_key("HTTP/2", :https1), do: :h2_https1
   def bridge_key("HTTP/2", :h2c), do: :h2c_h2c
   def bridge_key("HTTP/2", :h2), do: :h2_h2
-  def bridge_key(_, _), do: :unknown_bridge
+
+  def bridge_key(inbound, outbound) do
+    # Log the raw pair — the `:unknown_bridge` atom alone surfaces in the
+    # `:explicit` denial warning with no hint of what combination failed,
+    # which makes a misconfigured allowlist hard to diagnose.
+    Logger.warning(
+      "Unrecognized bridge combination: inbound=#{inspect(inbound)} outbound=#{inspect(outbound)}"
+    )
+
+    :unknown_bridge
+  end
 end
