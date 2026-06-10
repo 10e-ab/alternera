@@ -57,7 +57,10 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorderTest do
       frame = <<0x81, 0x85>> <> mask <> <<0x7F, 0x9F, 0x4D, 0x51, 0x58>>
 
       state =
-        WebSocketFrameRecorder.new("session-#{System.unique_integer([:positive])}", :client_to_server)
+        WebSocketFrameRecorder.new(
+          "session-#{System.unique_integer([:positive])}",
+          :client_to_server
+        )
         |> WebSocketFrameRecorder.feed(frame)
 
       refute state.dead

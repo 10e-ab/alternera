@@ -37,7 +37,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     setup :sockets
 
     test "text + binary + fragmented frames byte-equal at upstream", ctx do
-      {relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
+      {_relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
 
       # A small WebSocket-like frame: 0x81 = FIN + text, 0x05 = len 5 (no mask
       # for simplicity in the byte-copy test). The relay must NOT interpret.
@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     end
 
     test "server → client frames are NOT re-masked", ctx do
-      {relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
+      {_relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
 
       # Servers MUST NOT mask per RFC 6455 §5.1. Send an unmasked frame from
       # server (FIN+text, len 4, payload "pong"). The bytes the client sees

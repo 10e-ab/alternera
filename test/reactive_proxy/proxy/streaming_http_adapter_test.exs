@@ -586,7 +586,10 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapterTest do
 
       assert_receive {:http2_completion, ^caller_ref, {:ok, %Response{} = resp}}, 2_000
       assert resp.status == 200
-      assert resp.body == "alphabeta"
+      # The callback already delivered every chunk; the completion struct
+      # carries an empty body so the finalize path doesn't feed the same
+      # bytes into the recording collector a second time.
+      assert resp.body == ""
       assert resp.headers["content-type"] == ["text/plain"]
     end
 

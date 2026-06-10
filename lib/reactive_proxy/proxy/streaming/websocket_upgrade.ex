@@ -268,9 +268,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp find_header(headers, name) do
-    Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(to_string(k)) == name, do: v, else: nil
-    end)
+    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(headers, name)
   end
 
   # Rebuild the request head with an ORIGIN-form request line before
@@ -745,8 +743,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp header_value_ci(map, name) do
-    lower = String.downcase(name)
-    Enum.find_value(map, fn {k, v} -> if String.downcase(to_string(k)) == lower, do: v end)
+    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(map, name)
   end
 
   defp split_path_and_query(target) do
@@ -755,17 +752,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         {p, %{}}
 
       [p, q] ->
-        params =
-          q
-          |> String.split("&", trim: true)
-          |> Enum.reduce(%{}, fn pair, acc ->
-            case String.split(pair, "=", parts: 2) do
-              [k, v] -> Map.put(acc, k, v)
-              [k] -> Map.put(acc, k, "")
-            end
-          end)
-
-        {p, params}
+        {p, ReactiveProxy.Proxy.HttpUtils.parse_query_string(q)}
     end
   end
 

@@ -589,8 +589,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   # Case-insensitive header lookup over an original-cased header map.
   defp header_value_ci(map, name) do
-    lower = String.downcase(name)
-    Enum.find_value(map, fn {k, v} -> if String.downcase(to_string(k)) == lower, do: v end)
+    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(map, name)
   end
 
   defp build_url(scheme, authority, path), do: "#{scheme}://#{authority}#{path}"
@@ -602,13 +601,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     end
   end
 
-  defp parse_query_string(""), do: %{}
-
-  defp parse_query_string(q) do
-    URI.decode_query(q)
-  rescue
-    _ -> %{}
-  end
+  # Delegates to the shared parser so streaming-recorded query_params match
+  # the legacy recorder path (tolerant of bare keys / malformed pairs, which
+  # `URI.decode_query` + blanket rescue dropped wholesale).
+  defp parse_query_string(q), do: ReactiveProxy.Proxy.HttpUtils.parse_query_string(q)
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

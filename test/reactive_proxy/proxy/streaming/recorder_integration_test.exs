@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
     IO.iodata_to_binary(compressed)
   end
 
-  defp build_prepared_request(tenant_id, overrides \\ %{}) do
+  defp build_prepared_request(tenant_id, overrides) do
     base = %{
       record_id: Ecto.UUID.generate(),
       method: "GET",

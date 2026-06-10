@@ -199,6 +199,25 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
     end
   end
 
+  @doc """
+  Emits the shared `[:reactive_proxy, :streaming, :spy, :body_truncated]`
+  telemetry event — the single payload shape for all paths (H1 pool, H2
+  holder, H1→H2 bridge). `inbound_stream_id` is the numeric H2 stream id
+  where one exists, else the request target/path.
+  """
+  @spec emit_body_truncated(binary() | nil, term(), non_neg_integer(), pos_integer()) :: :ok
+  def emit_body_truncated(tenant_id, inbound_stream_id, buffered_bytes, cap_bytes) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :spy, :body_truncated],
+      %{system_time: System.system_time(), buffered_bytes: buffered_bytes},
+      %{
+        tenant_id: tenant_id,
+        inbound_stream_id: inbound_stream_id,
+        cap_bytes: cap_bytes
+      }
+    )
+  end
+
   ## ── internal helpers ─────────────────────────────────────────────────────
 
   defp do_assertions_touch_body?(%{} = node) do

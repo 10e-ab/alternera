@@ -56,10 +56,6 @@ defmodule ReactiveProxy.Application do
     # instead of being created lazily by short-lived proxy workers.
     ReactiveProxy.Settings.TenantFlags.init_cache()
 
-    # Initialize per-stream writer ETS table for async socket writes
-    alias ReactiveProxy.Proxy.StreamWriter
-    StreamWriter.init()
-
     # Initialize Observatory live output ETS table for streaming test output
     LiveOutput.init()
 

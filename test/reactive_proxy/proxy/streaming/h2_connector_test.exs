@@ -92,10 +92,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
 
       assert_receive {:client_settings, settings}, 2_000
 
-      assert Keyword.get(settings, :initial_window_size) ==
-               H2Connector.initial_stream_recv_window()
+      advertised = Keyword.get(settings, :initial_window_size)
 
-      assert H2Connector.initial_stream_recv_window() == 4_194_304
+      # The window now tracks MemoryPressure's effective_window_bytes tier,
+      # clamped to [65_535, 4 MiB] — assert the clamp, not a fixed value.
+      assert advertised >= 65_535
+      assert advertised <= 4_194_304
+      assert H2Connector.initial_stream_recv_window() in 65_535..4_194_304
 
       :gen_tcp.close(socket)
     end

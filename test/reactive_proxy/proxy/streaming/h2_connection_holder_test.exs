@@ -884,8 +884,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       {frame, _ps} = recv_one_frame(peer, ps)
       assert {:goaway, _last_id, 0x1, _debug} = frame
 
-      assert_receive {:h2_holder, ^holder,
-                      {:closed, {:protocol_error, :zero_window_increment}}},
+      assert_receive {:h2_holder, ^holder, {:closed, {:protocol_error, :zero_window_increment}}},
                      1_000
 
       # Exactly one close notification (terminate/2 must not double-notify).

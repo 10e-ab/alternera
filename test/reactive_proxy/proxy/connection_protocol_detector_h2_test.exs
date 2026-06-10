@@ -20,28 +20,40 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetectorH2Test do
     end
   end
 
-  describe "partial input handling (new behavior — needs H2PrefaceDetector integration)" do
-    # Pending T043: H2PrefaceDetector exists but is NOT wired into
-    # ConnectionProtocolDetector.identify_protocol/1, which still falls through
-    # to :http1 on partial input. Wiring it in is a production protocol-detection
-    # change (callers must handle :need_more_bytes) — out of scope here. These
-    # are red TDD specs for that future integration; skip until it lands.
-    @describetag skip: "pending T043: H2PrefaceDetector not yet wired into identify_protocol/1"
-
+  describe "partial input handling (H2PrefaceDetector integration, T043)" do
     test "a 1-byte 'P' MUST NOT be classified as :http1 prematurely" do
-      # Today identify_protocol/1 falls through to :http1 for any input that
-      # doesn't fully match. After T043 wires H2PrefaceDetector in, partial
-      # preface bytes MUST be classified as :need_more_bytes (or whatever
-      # symbol the detector returns) so the caller can read more before
-      # deciding.
-      result = ConnectionProtocolDetector.identify_protocol("P")
-      refute result == :http1
+      # Partial preface bytes classify as :need_more_bytes so the caller
+      # (detect_protocol/2) reads more before deciding.
+      assert ConnectionProtocolDetector.identify_protocol("P") == :need_more_bytes
     end
 
     test "a 16-byte prefix 'PRI * HTTP/2.0\\r\\n' MUST NOT be classified as :http1" do
       prefix = binary_part(@preface, 0, 16)
-      result = ConnectionProtocolDetector.identify_protocol(prefix)
-      refute result == :http1
+      assert ConnectionProtocolDetector.identify_protocol(prefix) == :need_more_bytes
+    end
+
+    test "detect_protocol/2 reads on until a preface split across TCP segments resolves" do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false])
+      {:ok, port} = :inet.port(listener)
+
+      spawn(fn ->
+        {:ok, client} = :gen_tcp.connect(~c"localhost", port, [:binary, active: false])
+        :ok = :gen_tcp.send(client, binary_part(@preface, 0, 16))
+        :timer.sleep(50)
+        :ok = :gen_tcp.send(client, binary_part(@preface, 16, byte_size(@preface) - 16))
+        :timer.sleep(200)
+        :gen_tcp.close(client)
+      end)
+
+      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+
+      assert {:ok, :http2_cleartext, data} =
+               ConnectionProtocolDetector.detect_protocol(sock, "test-split-preface")
+
+      assert data == @preface
+
+      :gen_tcp.close(sock)
+      :gen_tcp.close(listener)
     end
   end
 end

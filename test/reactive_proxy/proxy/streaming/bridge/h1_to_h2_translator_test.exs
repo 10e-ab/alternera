@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   end
 
   # Recv response bytes until end-of-headers or chunked terminator detected.
-  defp recv_until(sock, terminator, timeout_ms \\ 5_000) do
+  defp recv_until(sock, terminator, timeout_ms) do
     recv_until_loop(sock, terminator, <<>>, timeout_ms)
   end
 

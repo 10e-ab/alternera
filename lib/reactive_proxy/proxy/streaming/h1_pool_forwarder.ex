@@ -1378,18 +1378,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The request's REACTIVE-PROXY-TEST-SEQ value, if present (case-insensitive).
   defp request_test_seq(parsed), do: header_value(parsed.headers, "reactive-proxy-test-seq")
 
-  # Overflow telemetry — mirrors `H2HolderCodec.emit_spy_body_truncated/3`.
-  # Uses `parsed.target` as the stream identifier (H1 has no numeric stream
-  # id; target/path gives the same diagnostic context).
+  # Overflow telemetry. Uses `parsed.target` as the stream identifier (H1
+  # has no numeric stream id; target/path gives the same diagnostic context).
   defp emit_spy_body_truncated(state, parsed, buffered_size) do
-    :telemetry.execute(
-      [:reactive_proxy, :streaming, :spy, :body_truncated],
-      %{system_time: System.system_time(), buffered_bytes: buffered_size},
-      %{
-        tenant_id: state.tenant_id,
-        inbound_stream_id: parsed.target,
-        cap_bytes: SpyInjection.body_cap(state.tenant_id)
-      }
+    SpyInjection.emit_body_truncated(
+      state.tenant_id,
+      parsed.target,
+      buffered_size,
+      SpyInjection.body_cap(state.tenant_id)
     )
   end
 
@@ -2239,30 +2235,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   bridge (FR-020 / condition #3 in `forward/2`).
   """
   @spec bridge_h1_to_h2_setting(binary() | nil) :: :auto | :force_on | :disabled
-  def bridge_h1_to_h2_setting(nil), do: :auto
-
-  def bridge_h1_to_h2_setting(tenant_id) when is_binary(tenant_id) do
-    case tenant_setting(tenant_id, :streaming_bridge_h1_to_h2) do
-      v when v in [:auto, :force_on, :disabled] ->
-        v
-
-      true ->
-        # Legacy boolean true (pre-T109 DB value) → treat as :force_on
-        :force_on
-
-      false ->
-        # Legacy boolean false → treat as :auto (preserve old opt-in semantics)
-        :auto
-
-      _ ->
-        # nil or unknown → fall back to app-env for backwards compat, then :auto
-        case Application.get_env(:reactive_proxy, :streaming_bridge_h1_to_h2, :auto) do
-          true -> :force_on
-          false -> :auto
-          v when v in [:auto, :force_on, :disabled] -> v
-          _ -> :auto
-        end
-    end
+  def bridge_h1_to_h2_setting(tenant_id) do
+    ReactiveProxy.Settings.get_bridge_setting(tenant_id, :h1_to_h2)
   end
 
   defp h2_outbound_preferred?(tenant_id) when is_binary(tenant_id) do
@@ -2423,16 +2397,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # interleaved with H2 holder events, so reading bytes here doesn't
   # block its response-side handling.
   defp stream_request_body_via_bridge(state, parsed, handle, rec_acc) do
-    feed_init =
-      case parsed.body_mode do
-        :content_length ->
-          {:content_length, parsed.content_length}
+    feed_result =
+      case parsed do
+        %{prebuffered_body: raw_body} ->
+          # Body inspection already consumed the body off the socket into
+          # `prebuffered_body` (exact wire bytes) — the socket holds only
+          # pipelined bytes now, so draining it would stall waiting for a
+          # body that was already read. Feed the buffered bytes instead,
+          # the same way `continue_exchange/4` replays them on H1→H1.
+          feed_prebuffered_body_to_translator(state, parsed, handle, rec_acc, raw_body)
 
-        :chunked ->
-          {:chunked, ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)}
+        _ ->
+          feed_init =
+            case parsed.body_mode do
+              :content_length ->
+                {:content_length, parsed.content_length}
+
+              :chunked ->
+                {:chunked, ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)}
+            end
+
+          drain_inbound_body_to_translator(state, handle, rec_acc, feed_init, %{paused?: false})
       end
 
-    case drain_inbound_body_to_translator(state, handle, rec_acc, feed_init, %{paused?: false}) do
+    case feed_result do
       {:ok, state, rec_acc} ->
         wait_for_bridge_completion(state, parsed, handle, rec_acc)
 
@@ -2454,8 +2442,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.abort(handle, reason)
         # A backpressure timeout is a proxy-side gateway stall (translator never
         # resumed flow) → 504, not 400 which would wrongly blame the client.
-        # Inbound read/parse errors (client closed / malformed body) stay 400.
-        status = if reason == :backpressure_timeout, do: 504, else: 400
+        # A translator crash mid-drain is a pure proxy-side failure → 502, same
+        # as `wait_for_bridge_completion/4`'s DOWN path. Inbound read/parse
+        # errors (client closed / malformed body) stay 400.
+        status =
+          case reason do
+            :backpressure_timeout -> 504
+            {:translator_down, _} -> 502
+            _ -> 400
+          end
+
         emit_bridge_failure_recording(state, parsed, rec_acc, status)
         send_error_safe(state, status)
         {:ok, :close, state}
@@ -2531,6 +2527,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp wait_for_resume_or_done(handle, timeout_ms) do
+    # The translator is unlinked (plain `spawn`), so a crash while we're
+    # flow-paused would otherwise leave us blocking for the full read
+    # timeout and misreporting `:backpressure_timeout` (a 504) for what is
+    # really a translator death (a 502). Monitor it for the duration of the
+    # wait — mirrors `wait_for_bridge_completion/4`.
+    mon = Process.monitor(handle.pid)
+
+    try do
+      do_wait_for_resume_or_done(handle, mon, timeout_ms)
+    after
+      Process.demonitor(mon, [:flush])
+    end
+  end
+
+  defp do_wait_for_resume_or_done(handle, mon, timeout_ms) do
     ref = handle.ref
 
     receive do
@@ -2539,10 +2550,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:h1_to_h2_translator, ^ref, :flow_paused} ->
         # Spurious — already paused. Keep waiting.
-        wait_for_resume_or_done(handle, timeout_ms)
+        do_wait_for_resume_or_done(handle, mon, timeout_ms)
 
       {:h1_to_h2_translator, ^ref, {:exchange_done, summary}} ->
         {:done_early, summary}
+
+      {:DOWN, ^mon, :process, _pid, reason} ->
+        # Translator died while flow was paused. Drain an `:exchange_done`
+        # that raced ahead of the DOWN before treating this as a crash —
+        # same race handling as `wait_for_bridge_completion/4`.
+        receive do
+          {:h1_to_h2_translator, ^ref, {:exchange_done, summary}} ->
+            {:done_early, summary}
+        after
+          0 ->
+            Logger.error(
+              "[H1PoolForwarder] H1→H2 bridge translator died while flow-paused: " <>
+                inspect(reason)
+            )
+
+            {:error, {:translator_down, reason}}
+        end
     after
       # Honour the tenant's read timeout (was a hardcoded 60s) — the rest of the
       # bridge drain already passes `state.read_timeout_ms` everywhere.
@@ -2644,6 +2672,66 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # The whole body was prebuffered for inspection. Content-length bytes carry
+  # no transfer framing and feed straight through; chunked wire bytes are
+  # re-decoded (the translator expects entity bytes — H2 DATA has no chunked
+  # framing) with trailers riding via `feed_trailers/2` exactly like the
+  # socket-drain path.
+  defp feed_prebuffered_body_to_translator(
+         state,
+         %{body_mode: :content_length},
+         handle,
+         rec_acc,
+         raw_body
+       ) do
+    :ok = feed_body(handle, raw_body, true)
+
+    rec_acc =
+      if byte_size(raw_body) > 0,
+        do: Recording.capture_request_data(rec_acc, raw_body),
+        else: rec_acc
+
+    {:ok, state, rec_acc}
+  end
+
+  defp feed_prebuffered_body_to_translator(
+         state,
+         %{body_mode: :chunked},
+         handle,
+         rec_acc,
+         raw_body
+       ) do
+    decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)
+
+    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, raw_body) do
+      {:done, body, _leftover, request_trailers} ->
+        rec_acc =
+          if byte_size(body) > 0 do
+            :ok = feed_body(handle, body, false)
+            Recording.capture_request_data(rec_acc, body)
+          else
+            rec_acc
+          end
+
+        case request_trailers do
+          [] -> :ok = feed_body(handle, <<>>, true)
+          trailers -> :ok = feed_trailers(handle, trailers)
+        end
+
+        {:ok, state, rec_acc}
+
+      other ->
+        # `prebuffer_request_body/3` only returns complete chunked bodies, so
+        # a non-`:done` re-decode means the buffer was corrupted in flight.
+        Logger.error(
+          "[H1PoolForwarder] prebuffered chunked body failed to re-decode " <>
+            "for bridge: #{inspect(other)}"
+        )
+
+        {:error, :invalid_prebuffered_body, state, rec_acc}
+    end
+  end
+
   defp feed_body(handle, bytes, end_stream?) do
     ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.feed_body(handle, bytes, end_stream?)
   end
@@ -2682,7 +2770,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # tests to consult.
         emit_bridge_recording(state, parsed, rec_acc, summary)
 
-        if parsed.keep_alive? do
+        # The translator can veto reuse (e.g. it wrote a best-effort 502
+        # with `Connection: close` after an aborted spy-buffered exchange).
+        if parsed.keep_alive? and Map.get(summary, :keep_alive?, true) do
           {:ok, :keep_alive, state}
         else
           {:ok, :close, state}
@@ -2723,6 +2813,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp emit_bridge_recording(state, parsed, rec_acc, summary) do
     status = summary.status || 0
 
+    # The translator's `finalize/2` reason is `:complete` only when the
+    # exchange ran to a clean end (`finalize_reason || :complete`); every
+    # other value ({:crash, _}, :idle_timeout, {:upstream_closed, _},
+    # {:goaway_refused, _}, {:aborted, _}, {:send_error, _},
+    # {:inbound_closed, _}, {:rst_stream, _}) marks a failed exchange whose
+    # status the translator defaulted to 502. Flag those so
+    # `Recording.emit/2` bypasses the rate-limit/pause gate — failure rows
+    # must always reach the monitor (same contract as `failure_ctx/2` on
+    # the H1→H1 path).
+    failure? = summary.reason != :complete
+    passthrough? = passthrough_host?(state, parsed)
+
+    if passthrough? and not failure? do
+      # Same `ignored_hosts` gate as the H1→H1 `emit_recording/4`: no
+      # `http_exchanges` row for passthrough hosts, aggregate stats only.
+      emit_passthrough_stats(state, parsed, rec_acc, status)
+    else
+      do_emit_bridge_recording(state, parsed, rec_acc, summary, status, failure?, passthrough?)
+    end
+  end
+
+  defp do_emit_bridge_recording(state, parsed, rec_acc, summary, status, failure?, passthrough?) do
     # FR-020 bridge parity: when the translator applied response-header
     # rule transformations, prefer the post-transformation H1 list so
     # the recording reflects what the client actually saw. Prepend
@@ -2767,6 +2879,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         result -> Map.put(ctx, :spy_test_info, spy_test_info_from_result(result))
       end
 
+    ctx = if failure?, do: Map.put(ctx, :failure?, true), else: ctx
+
     # FR-020 bridge parity: feed the translator-captured body prefix into
     # the recording tee. When the upstream body exceeded
     # `body_inspect_max_bytes`, `response_body_recorded` is a strict
@@ -2787,6 +2901,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> append_response_trailers(summary.response_h2_trailers)
       |> Recording.emit(ctx)
 
+    # Failure rows are recorded even for `ignored_hosts` passthrough (the
+    # gate above only short-circuits successes) — operators need to
+    # diagnose bridge failures from the monitor regardless of routine-
+    # recording opt-out. Aggregate passthrough stats still fire for the
+    # rollup view, same as `emit_failure_recording/4` on the H1→H1 path.
+    if failure? and passthrough? do
+      emit_passthrough_stats(state, parsed, rec_acc, status)
+    end
+
     dispatch_auto_mock(result, state, parsed)
     result
   end
@@ -2805,17 +2928,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> Recording.capture_response_headers(synthesized)
       |> Recording.capture_response_data(body)
 
-    Recording.emit(acc, Map.put(bridge_ctx(state, parsed), :failure?, true))
+    # Always record a row on failure, even for `ignored_hosts` passthrough
+    # — mirrors `emit_failure_recording/4` on the H1→H1 path: operators
+    # need upstream/bridge failures in the monitor regardless of routine-
+    # recording opt-out, and the aggregate passthrough stats still fire
+    # for the rollup view.
+    result = Recording.emit(acc, Map.put(bridge_ctx(state, parsed), :failure?, true))
+
+    if passthrough_host?(state, parsed) do
+      emit_passthrough_stats(state, parsed, acc, status)
+    end
+
+    result
   end
 
   defp append_response_size(acc, size) when is_integer(size) and size > 0 do
     # The translator already forwarded body bytes to the inbound socket;
     # we don't have them buffered, but we do have the total count, which
-    # is all the recorder needs for `response_body_size`. Synthesize a
-    # zero-content capture call doesn't help (Recording short-circuits
-    # on `<<>>`), so write directly through the accumulator's tee.
+    # is all the recorder needs for `response_body_size`. A zero-content
+    # capture call doesn't help (Recording short-circuits on `<<>>`), so
+    # route through `BodyTee.add_uncaptured_size/2`, which owns the
+    # invariant: bump `total_size` AND mark the inline capture truncated
+    # so the row carries the same `is_truncated` marker as a capture that
+    # crossed the tee threshold.
     tee = acc.response_body_tee || init_zero_tee(acc)
-    bumped = %{tee | total_size: tee.total_size + size}
+    bumped = ReactiveProxy.Proxy.BodyTee.add_uncaptured_size(tee, size)
     %{acc | response_body_tee: bumped}
   end
 

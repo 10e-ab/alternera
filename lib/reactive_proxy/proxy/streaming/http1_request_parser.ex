@@ -220,9 +220,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   defp default_port_for(_), do: 80
 
   defp find_header(headers, lower_name) do
-    Enum.find_value(headers, fn {name, value} ->
-      if String.downcase(name) == lower_name, do: value
-    end)
+    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(headers, lower_name)
   end
 
   defp parse_content_length(nil), do: nil

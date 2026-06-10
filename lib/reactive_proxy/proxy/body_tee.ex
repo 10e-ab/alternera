@@ -299,6 +299,32 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   end
 
   @doc """
+  Account for bytes that crossed the wire but were never fed through
+  `capture/2` — for bridge paths that forward bytes directly to the peer
+  socket and only hand the recorder a bounded prefix (e.g. the H1→H2
+  translator's `response_body_recorded` capped at `body_inspect_max_bytes`).
+
+  Bumps `total_size` by `size`. When the tee holds inline content
+  (`:memory` mode), the captured bytes are now a strict prefix of the real
+  body, so the capture is also marked truncated — `finalize/1` then
+  returns `{:inline, body, total, true}` and `to_recording_result/2`
+  emits the `is_truncated` storage marker, exactly as if the extra bytes
+  had overflowed a `:truncate` capture. `:discard` and `:file` modes only
+  count the bytes (their results carry no inline-truncation marker).
+  """
+  @spec add_uncaptured_size(t(), non_neg_integer()) :: t()
+  def add_uncaptured_size(%__MODULE__{} = tee, 0), do: tee
+
+  def add_uncaptured_size(%__MODULE__{} = tee, size) when is_integer(size) and size > 0 do
+    tee = %{tee | total_size: tee.total_size + size}
+
+    case tee.mode do
+      :memory -> %{tee | truncated?: true}
+      _ -> tee
+    end
+  end
+
+  @doc """
   Finalize the capture. Closes the file descriptor if one was opened.
   Returns one of:
 

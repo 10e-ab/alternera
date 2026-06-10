@@ -107,7 +107,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
     {client_sock, task}
   end
 
-  defp recv_until(sock, terminator, timeout_ms \\ 5_000) do
+  defp recv_until(sock, terminator, timeout_ms) do
     recv_until_loop(sock, terminator, <<>>, timeout_ms)
   end
 
@@ -160,13 +160,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH1ToH2E2ETest do
     Task.await(task, 5_000)
   end
 
-  # Pending Phase C H1→H2 request-body forwarding. The H1 inbound request body
-  # is consumed by the inspection/prebuffer path before the bridge runs, so
-  # `stream_request_body_via_bridge` finds nothing left on the socket to feed as
-  # H2 DATA — the echo upstream receives an empty body and the bridged response
-  # never materializes. Unskip once the bridge forwards the prebuffered body to
-  # the translator (feed_body) instead of re-reading the socket.
-  @tag :skip
   test "POST request body forwarded through bridge to H2 upstream" do
     {bandit_sup, upstream_port} = start_bandit()
 

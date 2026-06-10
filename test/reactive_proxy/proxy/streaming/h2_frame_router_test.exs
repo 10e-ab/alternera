@@ -179,7 +179,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
 
     test "splits an oversized block into HEADERS + CONTINUATION, none above max_frame_size" do
       block = :crypto.strong_rand_bytes(40_000)
-      bin = IO.iodata_to_binary(H2FrameRouter.encode_headers_with_continuation(7, block, true, 16_384))
+
+      bin =
+        IO.iodata_to_binary(
+          H2FrameRouter.encode_headers_with_continuation(7, block, true, 16_384)
+        )
 
       # Raw wire check: 3 frames (16_384 + 16_384 + 7_232), END_HEADERS only
       # on the last, END_STREAM only on the first.
@@ -196,7 +200,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
 
     test "round-trips an exact multiple of max_frame_size" do
       block = :binary.copy(<<0xAB>>, 32_768)
-      bin = IO.iodata_to_binary(H2FrameRouter.encode_headers_with_continuation(9, block, false, 16_384))
+
+      bin =
+        IO.iodata_to_binary(
+          H2FrameRouter.encode_headers_with_continuation(9, block, false, 16_384)
+        )
 
       assert [{:headers, 9, false, true, ^block}] = feed_all(bin)
     end

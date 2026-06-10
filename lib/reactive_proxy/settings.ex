@@ -201,6 +201,70 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Resolve a streaming bridge tri-state setting for a tenant.
+
+  `direction` is `:h1_to_h2` or `:h2_to_h1`. Returns `:auto | :force_on |
+  :disabled`:
+
+  - `:auto` — bridge auto-engages only when ALPN/policy says so.
+  - `:force_on` — always bridge on protocol mismatch.
+  - `:disabled` — refuse bridge-needed traffic (bridge_refusal_action path).
+
+  Owns the full resolution cascade in one place (previously duplicated in
+  `H1PoolForwarder` and `H2HolderCodec`): tenant setting → legacy boolean
+  mapping (`true → :force_on`, `false → :auto`, pre-T109 DB values) →
+  app-env fallback (uncached tenants only; `SettingsCache` coalesces nil to
+  `:auto` for cached ones) → `:auto`.
+  """
+  @spec get_bridge_setting(binary() | nil, :h1_to_h2 | :h2_to_h1) ::
+          :auto | :force_on | :disabled
+  def get_bridge_setting(tenant_id, direction) when direction in [:h1_to_h2, :h2_to_h1] do
+    key =
+      case direction do
+        :h1_to_h2 -> :streaming_bridge_h1_to_h2
+        :h2_to_h1 -> :streaming_bridge_h2_to_h1
+      end
+
+    case bridge_tenant_setting(tenant_id, key) do
+      v when v in [:auto, :force_on, :disabled] ->
+        v
+
+      true ->
+        :force_on
+
+      false ->
+        :auto
+
+      _ ->
+        case Application.get_env(:reactive_proxy, key, :auto) do
+          true -> :force_on
+          false -> :auto
+          v when v in [:auto, :force_on, :disabled] -> v
+          _ -> :auto
+        end
+    end
+  end
+
+  defp bridge_tenant_setting(nil, _key), do: nil
+
+  defp bridge_tenant_setting(tenant_id, key) when is_binary(tenant_id) do
+    get_settings(tenant_id) |> Map.get(key)
+  rescue
+    e ->
+      # A swallowed cache crash degrades the setting to `nil`, which the
+      # cascade promotes to `:auto` — i.e. an operator's explicit
+      # `:disabled` would be silently overridden. Surface it.
+      require Logger
+
+      Logger.error(
+        "[Settings] bridge setting lookup failed for tenant=#{tenant_id} " <>
+          "key=#{inspect(key)} (falling back to default): #{Exception.message(e)}"
+      )
+
+      nil
+  end
+
+  @doc """
   Get allowed protocol bridges list for a tenant.
   Only relevant when protocol_bridging is :explicit.
   Returns list of bridge atoms (e.g. [:http1_http1, :http1_h2c]).

@@ -19,6 +19,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
                           upgrade proxy-connection proxy-authenticate
                           proxy-authorization)
 
+  # Headers scrubbed from H2 requests forwarded H2→H2 (the holder path):
+  # proxy-internal credentials plus the RFC 9113 §8.2.2 connection-specific
+  # set. `te` is handled separately — it survives when its value is exactly
+  # "trailers".
+  @h2_request_scrub ~w(proxy-authorization proxy-connection connection
+                       keep-alive transfer-encoding upgrade)
+
   ## ── H2 → H1 ───────────────────────────────────────────────────────────
 
   @doc """
@@ -78,6 +85,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
         List.insert_at(others, first_cookie_index, {"cookie", merged})
     end
+  end
+
+  ## ── H2 → H2 request scrub (holder path) ──────────────────────────────
+
+  @doc """
+  Scrub a decoded H2 request header list for direct H2→H2 forwarding
+  (the `H2ConnectionHolder` path — no bridge translation runs there).
+
+  Drops `proxy-authorization` / `proxy-connection` and the RFC 9113
+  §8.2.2 connection-specific headers (`connection`, `keep-alive`,
+  `transfer-encoding`, `upgrade`); `te` is dropped unless its value is
+  exactly `"trailers"` (case-insensitively). Name matching is
+  case-insensitive (post-HPACK-decode names are lowercase on the wire,
+  but don't rely on it). Survivors keep their arrival order and original
+  casing; pseudo-headers (`:method`, …) are never touched.
+  """
+  @spec scrub_h2_request_headers([h2_header_pair()]) :: [h2_header_pair()]
+  def scrub_h2_request_headers(decoded) do
+    Enum.reject(decoded, fn {k, v} ->
+      lower = String.downcase(k)
+
+      cond do
+        String.starts_with?(lower, ":") -> false
+        lower in @h2_request_scrub -> true
+        lower == "te" -> String.downcase(String.trim(v)) != "trailers"
+        true -> false
+      end
+    end)
   end
 
   ## ── H1 → H2 ───────────────────────────────────────────────────────────

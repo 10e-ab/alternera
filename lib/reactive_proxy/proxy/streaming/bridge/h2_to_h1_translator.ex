@@ -233,7 +233,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
          no_body? = response_has_no_body?(status, conn),
          :ok <- send_response_headers(owner_pid, ref, status, h1_response_headers, conn),
          {:ok, total_resp_bytes, conn} <-
-           maybe_recv_response_body(owner_pid, ref, conn, recv_timeout, no_body?),
+           maybe_recv_response_body(owner_pid, ref, conn, status, recv_timeout, no_body?),
          {:ok, summary, conn_result} <-
            step_finalize(owner_pid, ref, conn, status, total_resp_bytes) do
       # Return the exact `fun_result` shapes `H1ConnectionPool.transaction/3`
@@ -340,9 +340,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # HEADERS event; calling step_recv_response_body here would emit a second
   # `{:response_data, <<>>, true}` — a duplicate END_STREAM the owner forwards
   # as a redundant empty DATA frame (which strict H2 clients may RST).
-  defp maybe_recv_response_body(_owner_pid, _ref, conn, _recv_timeout, true), do: {:ok, 0, conn}
+  #
+  # Skipping the recv means `H1Connection.recv_body_to`'s `:none` clause (the
+  # thing that sets `drained?: true`) never runs, so per its module contract we
+  # must mark the conn drained ourselves — `send_request_head/3` set
+  # `drained?: false`, and an undrained conn makes `confirm_drain/1` return
+  # `{:error, :not_drained}`, which `step_finalize/5` maps to `:close`,
+  # dropping a healthy keep-alive worker after every HEAD/204/304 exchange.
+  #
+  # 101 Switching Protocols is the exception: the upstream has left HTTP/1.1,
+  # so the worker must NOT be checked back in. Leave it undrained — the
+  # existing `:not_drained` → `:close` path in `step_finalize/5` retires it.
+  defp maybe_recv_response_body(_owner_pid, _ref, conn, 101, _recv_timeout, true),
+    do: {:ok, 0, conn}
 
-  defp maybe_recv_response_body(owner_pid, ref, conn, recv_timeout, false) do
+  defp maybe_recv_response_body(_owner_pid, _ref, conn, _status, _recv_timeout, true),
+    do: {:ok, 0, H1Connection.mark_response_bodyless(conn)}
+
+  defp maybe_recv_response_body(owner_pid, ref, conn, _status, recv_timeout, false) do
     step_recv_response_body(owner_pid, ref, conn, recv_timeout)
   end
 

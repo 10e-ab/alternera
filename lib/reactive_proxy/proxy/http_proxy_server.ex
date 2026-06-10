@@ -7513,8 +7513,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp make_upstream_request(request_data, url, tenant_id, opts) do
     # When a spy test is pending, we need to buffer the response (not stream)
     # so that spy assertion headers can be added before sending to client.
-    # Always explicitly set the flag per-request to avoid stale state on keep-alive connections.
-    Process.put(:spy_test_pending, Map.get(request_data, :spy_test_info) != nil)
+    spy_pending = Map.get(request_data, :spy_test_info) != nil
 
     client_socket = Keyword.get(opts, :client_socket)
     is_streaming = is_tuple(request_data.body) and elem(request_data.body, 0) == :stream
@@ -7537,7 +7536,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     request_opts = build_upstream_request_opts(request_data, tenant_id)
 
     {request_opts, streaming_state} =
-      setup_response_streaming(request_opts, client_socket, url, tenant_id)
+      setup_response_streaming(request_opts, client_socket, url, tenant_id, spy_pending)
 
     execute_upstream_request(method, url, headers, body, request_opts, streaming_state)
   end
@@ -7677,9 +7676,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     |> maybe_add_override(:protocol_preference, rule_overrides[:protocol_preference])
   end
 
-  defp setup_response_streaming(opts, nil, _url, _tenant_id), do: {opts, nil}
+  defp setup_response_streaming(opts, nil, _url, _tenant_id, _spy_pending), do: {opts, nil}
 
-  defp setup_response_streaming(opts, client_socket, url, tenant_id) do
+  defp setup_response_streaming(opts, client_socket, url, tenant_id, spy_pending) do
     request_host = extract_host_from_url(url)
     record_id = Uniq.UUID.uuid7()
     save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
@@ -7701,17 +7700,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # when HTTP/2 falls back to HTTP/1.1 or HTTP/1.1 retries on :closed errors
     streaming_request_id = make_ref()
 
-    # Create atomics for coordination between callback and http_proxy_server
-    # Index 1: streaming_enabled (0 = no, 1 = yes)
-    # This allows the callback to know when it's safe to write directly to client socket
-    streaming_atomics = :atomics.new(1, signed: false)
-
     # Determine socket type for direct writes
     socket_type = get_socket_type(client_socket)
 
     # Create callback with direct write capability for backpressure
-    # When streaming is enabled (atomics flag = 1), the callback writes directly
-    # to the client socket, providing natural backpressure via blocking ssl.send
     #
     # For HTTP/1.1 INLINE MODE: The callback runs in the same process as http_proxy_server
     # (because NimblePool transfers connection ownership). In this case, we detect
@@ -7723,8 +7715,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         streaming_request_id,
         client_socket,
         socket_type,
-        streaming_atomics,
-        collector
+        collector,
+        spy_pending
       )
 
     streaming_state = %{
@@ -7737,7 +7729,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       collector: collector,
       result_pid: result_pid,
       streaming_request_id: streaming_request_id,
-      streaming_atomics: streaming_atomics
+      spy_pending: spy_pending
     }
 
     {Keyword.put(opts, :response_callback, callback), streaming_state}
@@ -7752,8 +7744,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp get_socket_type(_socket), do: :ssl
 
   # Create streaming callback with async write support
-  # When streaming is enabled, chunks are sent to a per-stream writer task
-  # This prevents blocking the MintHttp2Pool when ssl.send blocks
   #
   # For HTTP/1.1, the callback runs in http_proxy_server's own process (inline mode).
   # In this case, we write directly to the socket instead of using message passing,
@@ -7763,16 +7753,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          streaming_request_id,
          client_socket,
          socket_type,
-         streaming_atomics,
-         collector
+         collector,
+         spy_pending
        ) do
-    # Alias StreamWriter for use in the closure
-    alias ReactiveProxy.Proxy.StreamWriter
-
-    # Store initial collector in process dictionary for inline mode
-    # This will be used if callback runs in http_proxy_server's process (HTTP/1.1)
-    Process.put({:inline_collector, streaming_request_id}, collector)
-
     fn message ->
       # Detect inline mode: if callback runs in target process, we're HTTP/1.1
       # and can write directly to socket instead of piling up messages
@@ -7781,8 +7764,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       case message do
         {:status, status} ->
           if inline_mode do
-            # Store status in process dictionary for inline mode
-            Process.put({:inline_status, streaming_request_id}, status)
+            # Store status in inline state for use when headers arrive
+            state = get_inline_streaming(streaming_request_id)
+            put_inline_streaming(streaming_request_id, %{state | status: status})
           else
             send(target_pid, {:streaming_response, streaming_request_id, {:status, status}})
           end
@@ -7797,7 +7781,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               streaming_request_id,
               client_socket,
               socket_type,
-              headers
+              headers,
+              collector,
+              spy_pending
             )
           else
             Logger.debug(
@@ -7814,12 +7800,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # HTTP/1.1 INLINE MODE - write directly to client socket
             handle_inline_data(streaming_request_id, client_socket, socket_type, chunk)
           else
-            dispatch_h2_data_chunk(
-              target_pid,
-              streaming_request_id,
-              streaming_atomics,
-              chunk
-            )
+            dispatch_h2_data_chunk(target_pid, streaming_request_id, chunk)
           end
 
         {:trailers, trailers} ->
@@ -7829,8 +7810,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp dispatch_trailers(true, streaming_request_id, _target_pid, trailers) do
-    existing = Process.get({:inline_trailers, streaming_request_id}, [])
-    Process.put({:inline_trailers, streaming_request_id}, existing ++ trailers)
+    state = get_inline_streaming(streaming_request_id)
+    put_inline_streaming(streaming_request_id, %{state | trailers: state.trailers ++ trailers})
     :ok
   end
 
@@ -7839,27 +7820,52 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :ok
   end
 
-  defp dispatch_h2_data_chunk(target_pid, streaming_request_id, streaming_atomics, chunk) do
-    alias ReactiveProxy.Proxy.StreamWriter
-
-    if :atomics.get(streaming_atomics, 1) == 1 do
-      send(target_pid, {:streaming_chunk, streaming_request_id, chunk})
-      StreamWriter.write_chunk(streaming_request_id, chunk)
-    else
-      send(target_pid, {:streaming_response, streaming_request_id, {:data, chunk}})
-    end
-
+  defp dispatch_h2_data_chunk(target_pid, streaming_request_id, chunk) do
+    send(target_pid, {:streaming_response, streaming_request_id, {:data, chunk}})
     :ok
   end
 
+  # All HTTP/1.1 inline-mode state lives under a single process-dictionary key
+  # {:inline_streaming, streaming_request_id}. The pdict is justified here: the
+  # 1-arity response callback is invoked in-process via NimblePool.checkout!
+  # with no other channel back to the request flow.
+  #
+  # phase: :awaiting_headers (only status/trailers may be set)
+  #        :streaming        (headers sent to client, data written through)
+  #        :buffering        (headers held back, data accumulated in buffer)
+  @inline_streaming_initial %{
+    phase: :awaiting_headers,
+    status: nil,
+    socket: nil,
+    socket_type: nil,
+    collector: nil,
+    response_headers: [],
+    bytes_written: 0,
+    buffer: [],
+    trailers: []
+  }
+
+  defp get_inline_streaming(streaming_request_id) do
+    Process.get({:inline_streaming, streaming_request_id}, @inline_streaming_initial)
+  end
+
+  defp put_inline_streaming(streaming_request_id, state) do
+    Process.put({:inline_streaming, streaming_request_id}, state)
+  end
+
   # Handle headers in HTTP/1.1 inline mode
-  defp handle_inline_headers(streaming_request_id, socket, socket_type, headers) do
-    # Get current inline state
-    collector = Process.get({:inline_collector, streaming_request_id})
-    raw_status = Process.get({:inline_status, streaming_request_id})
+  defp handle_inline_headers(
+         streaming_request_id,
+         socket,
+         socket_type,
+         headers,
+         collector,
+         spy_pending
+       ) do
+    state = get_inline_streaming(streaming_request_id)
 
     # Use raw status directly, defaulting to 200 only when truly nil
-    status = raw_status || 200
+    status = state.status || 200
 
     # Extract content info for collector
     content_type = get_content_type(headers)
@@ -7876,54 +7882,48 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # Decide whether to stream to client immediately
     # When a spy test is pending, force buffer mode so assertion headers
     # can be added before sending headers to the client
-    spy_pending = Process.get(:spy_test_pending, false)
+    phase =
+      if should_stream_response?(headers) and not spy_pending do
+        Logger.debug(
+          "[HTTP/1.1 Inline] Streaming response (chunked or large), sending headers immediately"
+        )
 
-    if should_stream_response?(headers) and not spy_pending do
-      Logger.debug(
-        "[HTTP/1.1 Inline] Streaming response (chunked or large), sending headers immediately"
-      )
+        # Send headers to client NOW - this is the key for low TTFB
+        send_streaming_response_headers(socket, status, headers)
+        :streaming
+      else
+        # Buffer mode - don't send headers yet
+        :buffering
+      end
 
-      # Send headers to client NOW - this is the key for low TTFB
-      send_streaming_response_headers(socket, status, headers)
-
-      # Store inline state
-      Process.put({:inline_state, streaming_request_id}, %{
+    put_inline_streaming(streaming_request_id, %{
+      state
+      | phase: phase,
+        status: status,
         socket: socket,
         socket_type: socket_type,
-        headers_sent: true,
-        bytes_written: 0,
         collector: updated_collector,
-        response_headers: headers,
-        status: status
-      })
-    else
-      # Buffer mode - store state but don't send headers yet
-      Process.put({:inline_state, streaming_request_id}, %{
-        socket: socket,
-        socket_type: socket_type,
-        headers_sent: false,
-        bytes_written: 0,
-        buffer: [],
-        collector: updated_collector,
-        response_headers: headers,
-        status: status
-      })
-    end
+        response_headers: headers
+    })
 
     :ok
   end
 
   # Handle data chunks in HTTP/1.1 inline mode
   defp handle_inline_data(streaming_request_id, socket, socket_type, chunk) do
-    state = Process.get({:inline_state, streaming_request_id})
+    case Process.get({:inline_streaming, streaming_request_id}) do
+      state when state == nil or state.phase == :awaiting_headers ->
+        # Data before headers cannot happen on this path: run_h1_transaction
+        # always emits status/headers before any data. Log loudly and drop
+        # rather than silently buffering bytes that nothing would drain.
+        Logger.error(
+          "[HTTP/1.1 Inline] Dropping #{byte_size(chunk)} data bytes received before headers " <>
+            "(request_id=#{inspect(streaming_request_id)})"
+        )
 
-    if state == nil do
-      # Headers haven't arrived yet - shouldn't happen, but buffer just in case
-      buffer = Process.get({:inline_buffer, streaming_request_id}, [])
-      Process.put({:inline_buffer, streaming_request_id}, [chunk | buffer])
-      :ok
-    else
-      if state.headers_sent do
+        :ok
+
+      %{phase: :streaming} = state ->
         # STREAMING MODE: Write directly to client socket (BLOCKING = backpressure!)
         case send_chunked_data_inline(socket, socket_type, chunk) do
           :ok ->
@@ -7932,7 +7932,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # Update collector for recording
             {updated_collector, _stopped} = update_inline_collector(state.collector, chunk)
 
-            Process.put({:inline_state, streaming_request_id}, %{
+            put_inline_streaming(streaming_request_id, %{
               state
               | bytes_written: state.bytes_written + chunk_size,
                 collector: updated_collector
@@ -7944,21 +7944,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             Logger.error("[HTTP/1.1 Inline] Write failed: #{inspect(reason)}")
             {:error, reason}
         end
-      else
-        # BUFFER MODE: Accumulate chunks until response complete
-        buffer = Map.get(state, :buffer, [])
 
+      %{phase: :buffering} = state ->
+        # BUFFER MODE: Accumulate chunks until response complete
         # Update collector for recording
         {updated_collector, _stopped} = update_inline_collector(state.collector, chunk)
 
-        Process.put({:inline_state, streaming_request_id}, %{
+        put_inline_streaming(streaming_request_id, %{
           state
-          | buffer: [chunk | buffer],
+          | buffer: [chunk | state.buffer],
             collector: updated_collector
         })
 
         :ok
-      end
     end
   end
 
@@ -8071,13 +8069,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     tenant_id = Keyword.get(opts, :tenant_id, "default")
     timeout = ReactiveProxy.Settings.get_pool_config(tenant_id).read_timeout_ms
 
-    # Retrieve pool PID and monitor ref set by do_http2_request_async.
-    # If the pool dies mid-request, we detect it via {:DOWN, ...} instead of
-    # waiting for the full read timeout (60s). We demonitor after the loop exits
-    # (with [:flush] to drain any pending {:DOWN, ...} from the mailbox) so the
-    # BEAM monitor table doesn't grow unbounded on successful requests.
-    pool_pid = Process.delete(:http2_pool_pid)
-    pool_monitor_ref = Process.delete(:http2_pool_monitor_ref)
+    # Upstream death is detected via H2ConnectionHolder.terminate broadcasting
+    # :closed, which the drainer converts to {:http2_completion, {:error, ...}}.
 
     # Initialize loop state - track collector separately so we can update it
     loop_state = %{
@@ -8090,17 +8083,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       bytes_received: 0,
       chunks_count: 0,
       error: nil,
-      pool_pid: pool_pid,
       trailers: []
     }
 
-    result = do_realtime_streaming_loop(loop_state, timeout)
-
-    # Cancel the pool monitor now that the loop is done. [:flush] removes any
-    # pending {:DOWN, ...} message so it doesn't linger in the process mailbox.
-    if pool_monitor_ref, do: Process.demonitor(pool_monitor_ref, [:flush])
-
-    result
+    do_realtime_streaming_loop(loop_state, timeout)
   end
 
   # Main real-time streaming receive loop
@@ -8133,7 +8119,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Check if we should stream (chunked or large content-length)
         # When a spy test is pending, force buffer mode so assertion headers
         # can be added before sending headers to the client
-        spy_pending = Process.get(:spy_test_pending, false)
+        spy_pending = state.spy_pending
 
         new_loop_state =
           if should_stream_response?(headers) and not loop_state.headers_sent and not spy_pending do
@@ -8465,14 +8451,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       "[finalize_streaming_response] Called with response headers: #{inspect(Map.keys(response.headers || %{}))}"
     )
 
-    # Check if HTTP/1.1 inline mode was used
-    inline_state = Process.get({:inline_state, streaming_state.streaming_request_id})
-    Logger.debug("[finalize_streaming_response] inline_state present: #{inline_state != nil}")
+    # Check if HTTP/1.1 inline mode was used (headers processed inline)
+    inline_state = Process.get({:inline_streaming, streaming_state.streaming_request_id})
+    inline_mode? = inline_state != nil and inline_state.phase != :awaiting_headers
+    Logger.debug("[finalize_streaming_response] inline_state present: #{inline_mode?}")
 
-    if inline_state != nil do
+    if inline_mode? do
       # HTTP/1.1 INLINE MODE - data was written directly to socket
       finalize_inline_streaming(response, streaming_state, inline_state)
     else
+      # Drop any stray inline state (e.g. status arrived but headers never did)
+      cleanup_inline_state(streaming_state.streaming_request_id)
+
       # HTTP/2 or buffered mode - process messages from mailbox
       # CRITICAL: Update collector with content_encoding from response headers BEFORE processing messages
       # This ensures decompression happens correctly for HTTP/2 responses
@@ -8507,24 +8497,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Finalize HTTP/1.1 inline streaming
   defp finalize_inline_streaming(response, streaming_state, inline_state) do
+    headers_sent = inline_state.phase == :streaming
+
     # Send chunked terminator if headers were sent (streaming mode), including any trailers
-    if inline_state.headers_sent do
-      trailers = Process.get({:inline_trailers, streaming_state.streaming_request_id}, [])
-      send_chunked_terminator(inline_state.socket, trailers)
+    if headers_sent do
+      send_chunked_terminator(inline_state.socket, inline_state.trailers)
     end
 
     # Calculate total bytes
     total_bytes =
-      if inline_state.headers_sent do
+      if headers_sent do
         inline_state.bytes_written
       else
         # Buffer mode - sum up buffered chunks
-        buffer = Map.get(inline_state, :buffer, [])
-        Enum.reduce(buffer, 0, fn chunk, acc -> acc + byte_size(chunk) end)
+        Enum.reduce(inline_state.buffer, 0, fn chunk, acc -> acc + byte_size(chunk) end)
       end
 
     Logger.debug(
-      "[HTTP/1.1 Inline] Streaming complete: #{total_bytes} bytes, headers_sent=#{inline_state.headers_sent}"
+      "[HTTP/1.1 Inline] Streaming complete: #{total_bytes} bytes, headers_sent=#{headers_sent}"
     )
 
     # Update collector with total size and finalize
@@ -8536,17 +8526,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     # Build final response
     # Use status from inline_state if available (set during header sending)
-    final_status = Map.get(inline_state, :status) || response.status || 200
+    final_status = inline_state.status || response.status || 200
 
     # For buffer mode (headers not sent), reconstruct the body from the raw buffer.
     # The body_capture_result contains redacted content (DataRedactor applied for storage),
     # but we must send the original un-redacted body to the client.
     response =
-      if inline_state.headers_sent do
+      if headers_sent do
         response
       else
-        buffer = Map.get(inline_state, :buffer, [])
-        body = buffer |> Enum.reverse() |> IO.iodata_to_binary()
+        body = inline_state.buffer |> Enum.reverse() |> IO.iodata_to_binary()
         Map.put(response, :body, body)
       end
 
@@ -8554,16 +8543,16 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     |> Map.put(:status, final_status)
     |> Map.put(:streamed_bytes, total_bytes)
     |> Map.put(:body_capture_result_pid, streaming_state.result_pid)
-    |> Map.put(:headers_sent, inline_state.headers_sent)
+    |> Map.put(:headers_sent, headers_sent)
   end
 
   # Cleanup inline state and send chunked terminator on error
   # This ensures clients receive proper chunked encoding even when streaming fails
   defp cleanup_inline_state_with_terminator(streaming_request_id) do
-    inline_state = Process.get({:inline_state, streaming_request_id})
+    inline_state = Process.get({:inline_streaming, streaming_request_id})
 
     # Send chunked terminator if headers were sent (we're mid-stream)
-    if inline_state && inline_state.headers_sent do
+    if inline_state && inline_state.phase == :streaming do
       try do
         send_chunked_terminator(inline_state.socket)
       rescue
@@ -8581,11 +8570,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # (e.g., finalize_inline_streaming or cleanup_inline_state_with_terminator).
   # We only clean up process dictionary state here.
   defp cleanup_inline_state(streaming_request_id) do
-    Process.delete({:inline_state, streaming_request_id})
-    Process.delete({:inline_status, streaming_request_id})
-    Process.delete({:inline_collector, streaming_request_id})
-    Process.delete({:inline_buffer, streaming_request_id})
-    Process.delete({:inline_trailers, streaming_request_id})
+    Process.delete({:inline_streaming, streaming_request_id})
   end
 
   defp reconstruct_response_body(response, %{headers_sent: true}), do: response

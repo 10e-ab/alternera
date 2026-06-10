@@ -882,8 +882,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     case do_recv_raw(conn, 0, timeout) do
       {:ok, bytes} ->
         case forward(inbound, bytes, tee, acc) do
-          {:ok, acc} -> do_recv_close_loop(conn, inbound, tee, acc, total + byte_size(bytes), timeout)
-          {:error, reason} -> {:error, {:inbound_send_failed, reason}, acc, conn}
+          {:ok, acc} ->
+            do_recv_close_loop(conn, inbound, tee, acc, total + byte_size(bytes), timeout)
+
+          {:error, reason} ->
+            {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:error, :closed} ->

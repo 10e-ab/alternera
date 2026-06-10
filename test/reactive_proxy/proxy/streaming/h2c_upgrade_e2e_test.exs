@@ -11,7 +11,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
   """
 
   use ExUnit.Case, async: false
-  import Bitwise
 
   alias ReactiveProxy.Proxy.Streaming.{
     H2cUpgrade,

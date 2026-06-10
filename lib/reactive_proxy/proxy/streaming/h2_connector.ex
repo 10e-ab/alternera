@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
 
@@ -22,23 +23,83 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   # SETTINGS identifiers we advertise (RFC 7540 §6.5.2).
   @settings_initial_window_size 0x4
 
-  # Our advertised SETTINGS_INITIAL_WINDOW_SIZE — the per-stream receive
-  # window the peer may fill before waiting for our WINDOW_UPDATEs. The RFC
-  # default (65,535) caps single-stream download throughput at roughly
-  # 65_535/RTT (~3.3 MB/s at 20 ms RTT). 4 MiB matches
-  # `H2ConnectionHolder.@conn_window_target` (the holder grows the
-  # CONNECTION-level window to the same value at activation) and the inbound
-  # `max_inbound_window_bytes` expansion — well below the 16 MiB buffer alarm.
-  @initial_stream_recv_window 4_194_304
+  # Cap (and error-path default) for our advertised
+  # SETTINGS_INITIAL_WINDOW_SIZE — the per-stream receive window the peer may
+  # fill before waiting for our WINDOW_UPDATEs. The RFC default (65,535) caps
+  # single-stream download throughput at roughly 65_535/RTT (~3.3 MB/s at
+  # 20 ms RTT). 4 MiB matches the holder's connection-window growth target
+  # (see `H2ConnectionHolder` — it grows the CONNECTION-level window to the
+  # same value at activation) — well below the 16 MiB buffer alarm. The
+  # actual advertised value is adaptive: see `initial_stream_recv_window/0`.
+  @max_stream_recv_window 4_194_304
+  # Floor: never advertise below the RFC default. The lazy WINDOW_UPDATE
+  # crediting threshold (half the RFC default, see
+  # `H2FlowControl.window_update_to_send/2`) must stay below the advertised
+  # window or the peer's send window can drain to zero before we ever owe a
+  # credit (deadlock). MemoryPressure's lowest tier is exactly this value.
+  @rfc_default_window 65_535
 
   @doc """
   The SETTINGS_INITIAL_WINDOW_SIZE we advertise in the initial SETTINGS
   frame. The holder threads this into `H2FlowControl.new/2` as the
   local (our-side) initial stream receive window so recv bookkeeping
   matches what's on the wire.
+
+  Adaptive: sampled from `FlowControlConfig.effective_window_bytes/0` (the
+  `MemoryPressure` tier) at CONNECTION ESTABLISHMENT time and clamped to
+  `[65_535, 4 MiB]`. Window targets are fixed for a connection's lifetime —
+  live connections are never shrunk (retroactive window shrinking is not
+  possible in HTTP/2, RFC 7540 §6.9.2); under RAM pressure only NEW
+  connections come up with smaller windows. Callers that need the holder's
+  bookkeeping to match the advertised value must sample this ONCE and thread
+  the same value through `:stream_recv_window` (see
+  `H2ConnectionHolder.spawn_new_holder/5`).
   """
   @spec initial_stream_recv_window() :: pos_integer()
-  def initial_stream_recv_window, do: @initial_stream_recv_window
+  def initial_stream_recv_window do
+    effective =
+      try do
+        FlowControlConfig.effective_window_bytes()
+      rescue
+        e ->
+          Logger.warning(
+            "[H2Connector] effective_window_bytes/0 raised #{inspect(e)} — " <>
+              "falling back to #{@max_stream_recv_window}"
+          )
+
+          @max_stream_recv_window
+      end
+
+    cond do
+      not is_integer(effective) ->
+        Logger.warning(
+          "[H2Connector] effective_window_bytes returned non-integer " <>
+            "#{inspect(effective)} — using #{@max_stream_recv_window}"
+        )
+
+        @max_stream_recv_window
+
+      effective > @max_stream_recv_window ->
+        Logger.warning(
+          "[H2Connector] effective_window_bytes #{effective} exceeds the " <>
+            "#{@max_stream_recv_window} cap — clamping"
+        )
+
+        @max_stream_recv_window
+
+      effective < @rfc_default_window ->
+        Logger.warning(
+          "[H2Connector] effective_window_bytes #{effective} below the RFC " <>
+            "default #{@rfc_default_window} — clamping (WINDOW_UPDATE " <>
+            "threshold must stay under the advertised window)"
+        )
+
+        @rfc_default_window
+
+      true ->
+        effective
+    end
+  end
 
   @spec open(binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, :gen_tcp.socket() | :ssl.sslsocket(), keyword(), non_neg_integer(), binary()}
@@ -53,10 +114,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # metadata) or any private/loopback address would be forwarded unchecked.
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
+    # Adaptive receive window, sampled once per connection (fixed for the
+    # connection's lifetime). `H2ConnectionHolder.spawn_new_holder/5` passes
+    # the value it sampled so its flow-control bookkeeping matches what we
+    # advertise on the wire; direct callers (tests) get a fresh sample.
+    stream_recv_window =
+      Keyword.get_lazy(opts, :stream_recv_window, &initial_stream_recv_window/0)
+
     with :ok <- ssrf_check(host, port, ssrf_allowlist),
          {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout),
          :ok <- verify_alpn_h2(socket, scheme),
-         :ok <- send_preface_and_settings(socket, scheme),
+         :ok <- send_preface_and_settings(socket, scheme, stream_recv_window),
          {:ok, peer_settings, extra_conn_send, leftover_bytes} <-
            read_peer_settings(socket, scheme, handshake_timeout),
          :ok <- send_settings_ack(socket, scheme),
@@ -187,13 +255,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   ## ── preface + initial SETTINGS ──────────────────────────────────────────
 
-  defp send_preface_and_settings(socket, scheme) do
-    # Our SETTINGS frame: advertise SETTINGS_INITIAL_WINDOW_SIZE = 4 MiB so
-    # per-stream downloads aren't throttled to 65_535/RTT (see
-    # @initial_stream_recv_window). The holder's lazy WINDOW_UPDATE
+  defp send_preface_and_settings(socket, scheme, stream_recv_window) do
+    # Our SETTINGS frame: advertise SETTINGS_INITIAL_WINDOW_SIZE (adaptive,
+    # up to 4 MiB — see initial_stream_recv_window/0) so per-stream downloads
+    # aren't throttled to 65_535/RTT. The holder's lazy WINDOW_UPDATE
     # crediting (every ~32 KB drained) keeps the window replenished; the
     # larger initial value just stops the window from being the bottleneck.
-    settings_payload = <<@settings_initial_window_size::16, @initial_stream_recv_window::32>>
+    settings_payload = <<@settings_initial_window_size::16, stream_recv_window::32>>
     settings_frame = encode_frame(0x4, 0, 0, settings_payload)
 
     do_send(socket, scheme, [@h2_preface, settings_frame])

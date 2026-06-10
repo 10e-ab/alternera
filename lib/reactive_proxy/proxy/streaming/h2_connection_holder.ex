@@ -32,15 +32,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   @default_max_frame_size 16_384
   @default_max_concurrent_streams 100
   @default_idle_close_ms 30_000
-  # Target outbound *connection-level* receive window. The bare RFC default
-  # (65_535) plus lazy half-window WINDOW_UPDATE crediting deadlocks under
-  # bidirectional load: upstream parks its send-to-us window, its connection
-  # loop stalls, and it stops crediting OUR connection send window — leaving a
-  # request's final END_STREAM frame unsendable (observed `connection_send` ≈ 0
-  # with the END_STREAM buffered). Growing our receive window to 4 MiB at
-  # activation keeps upstream's send path unblocked so it keeps crediting us.
-  # Mirrors the inbound `max_inbound_window_bytes` expansion (4 MiB << 16 MiB
-  # buffer alarm).
+  # Default target outbound *connection-level* receive window. The bare RFC
+  # default (65_535) plus lazy half-window WINDOW_UPDATE crediting deadlocks
+  # under bidirectional load: upstream parks its send-to-us window, its
+  # connection loop stalls, and it stops crediting OUR connection send window
+  # — leaving a request's final END_STREAM frame unsendable (observed
+  # `connection_send` ≈ 0 with the END_STREAM buffered). Growing our receive
+  # window at activation keeps upstream's send path unblocked so it keeps
+  # crediting us. Mirrors the inbound `max_inbound_window_bytes` expansion
+  # (4 MiB << 16 MiB buffer alarm).
+  #
+  # The production acquire path overrides this with the adaptive
+  # (MemoryPressure-tiered) value sampled once per connection in
+  # `spawn_new_holder/5` — see `H2Connector.initial_stream_recv_window/0`.
+  # This constant remains the default for holders started directly via
+  # `start_link/1` (tests) and the defensive upper bound.
   #
   # RECEIVE-SIDE BACKPRESSURE INVARIANT: WINDOW_UPDATE crediting only advances
   # over bytes the consumer has ACKED via `ack_recv/2` (`handle_frame({:data,
@@ -62,6 +68,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   # call always replies :ok, so the caller applies no backpressure). Mirrors
   # `H2HolderCodec.@max_pending_send_per_stream` on the inbound direction.
   @max_pending_send_per_stream 16 * 1024 * 1024
+  # Boundary-slice retention bound for partially drained `pending` backlogs:
+  # remainders at or below this size are :binary.copy'd out of their parent
+  # chunk (see maybe_copy_boundary/1); larger ones stay as sub-binary refs.
+  @boundary_copy_max 256
   # NO_ERROR, REFUSED_STREAM, CANCEL — RFC 7540 §7
   @h2_no_error 0x0
   @h2_refused_stream 0x7
@@ -281,6 +291,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # a self-signed upstream sneak past a `verify_peer` tenant.
     connector_opts = Keyword.put_new(opts, :tenant_id, tenant_id)
 
+    # Sample the adaptive (MemoryPressure-tiered) receive-window target ONCE
+    # per connection and thread the SAME value to (a) the connector's
+    # SETTINGS_INITIAL_WINDOW_SIZE, (b) the holder's local recv bookkeeping,
+    # and (c) the holder's connection-window growth target. Window targets
+    # are fixed for the connection's lifetime — live connections are never
+    # shrunk (matches the legacy pool's expansion-time snapshot); under RAM
+    # pressure only NEW connections come up with smaller windows.
+    window_target = ReactiveProxy.Proxy.Streaming.H2Connector.initial_stream_recv_window()
+    connector_opts = Keyword.put_new(connector_opts, :stream_recv_window, window_target)
+
     case ReactiveProxy.Proxy.Streaming.H2Connector.open(host, port, scheme, connector_opts) do
       {:ok, socket, peer_settings, extra_conn_send, leftover_bytes} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
@@ -304,10 +324,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             defer_activate: true,
             grow_conn_window: true,
             # The connector advertised this SETTINGS_INITIAL_WINDOW_SIZE on
-            # our behalf — thread it through so the flow-control recv
-            # bookkeeping matches what's on the wire.
-            local_initial_window_size:
-              ReactiveProxy.Proxy.Streaming.H2Connector.initial_stream_recv_window(),
+            # our behalf (the `:stream_recv_window` we sampled above) —
+            # thread the same value through so the flow-control recv
+            # bookkeeping matches what's on the wire, and use it as the
+            # connection-level growth target for consistency.
+            local_initial_window_size: window_target,
+            conn_window_target: window_target,
             idle_close_ms: Keyword.get(opts, :idle_close_ms, @default_idle_close_ms),
             outbound_record_id: record_id
           ]
@@ -640,7 +662,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           close_broadcast?: false,
           # Whether to grow the connection-level receive window at activation
           # (production acquire path sets this; loopback/test callers don't).
-          grow_conn_window?: Keyword.get(opts, :grow_conn_window, false)
+          grow_conn_window?: Keyword.get(opts, :grow_conn_window, false),
+          # Connection-level receive-window growth target. The acquire path
+          # passes the adaptive value it sampled at connection establishment;
+          # fixed for the holder's lifetime. Defaults to 4 MiB for direct
+          # start_link callers (tests); clamped defensively to the same cap.
+          conn_window_target: normalize_conn_window_target(Keyword.get(opts, :conn_window_target))
         }
 
         # Apply initial-window-size from peer's SETTINGS, then add any
@@ -743,10 +770,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  # Grow the connection-level receive window to @conn_window_target by sending a
-  # connection WINDOW_UPDATE(0, …) right after activation. See @conn_window_target.
+  # Grow the connection-level receive window to the per-connection target by
+  # sending a connection WINDOW_UPDATE(0, …) right after activation. See
+  # @conn_window_target (default/cap) and `:conn_window_target` in init/1.
   defp maybe_grow_conn_window(%{grow_conn_window?: true} = state) do
-    increment = @conn_window_target - state.flow.connection_recv
+    increment = state.conn_window_target - state.flow.connection_recv
 
     if increment > 0 do
       send_frame(state, encode_window_update(0, increment))
@@ -757,6 +785,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   defp maybe_grow_conn_window(state), do: state
+
+  # Defensive normalization of the `:conn_window_target` opt — the connector
+  # already clamps the adaptive value to [65_535, 4 MiB], so anything outside
+  # that here is a programming error on a direct start_link path. Never
+  # exceed @conn_window_target (4 MiB << the 16 MiB buffer alarm).
+  defp normalize_conn_window_target(nil), do: @conn_window_target
+
+  defp normalize_conn_window_target(target)
+       when is_integer(target) and target > 0 and target <= @conn_window_target,
+       do: target
+
+  defp normalize_conn_window_target(target) do
+    Logger.warning(
+      "[H2ConnectionHolder] unexpected conn_window_target #{inspect(target)} — " <>
+        "using default #{@conn_window_target}"
+    )
+
+    @conn_window_target
+  end
 
   # Publish this holder in the H2 holder registry. Returns true once
   # registered, false when there is no key (holders started directly via
@@ -1195,9 +1242,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           request_done?: end_stream?,
           # Backpressure: bytes the caller queued via send_data that
           # we couldn't send because flow-control windows were
-          # insufficient. Drained on WINDOW_UPDATE. Held as an iolist
+          # insufficient. Drained on WINDOW_UPDATE. Held as iodata
           # (O(1) append); `pending_size` tracks the byte count so the
-          # guards stay O(1) and we only flatten to a binary at drain.
+          # guards stay O(1). Never flattened wholesale — drains peel
+          # frames off the front via take_from_iodata/2, so per-drain
+          # cost is O(bytes sent), not O(backlog).
           pending: [],
           pending_size: 0,
           pending_end_stream?: false,
@@ -1279,7 +1328,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:ok, %{pending_size: psize}} when psize > 0 ->
         state =
           update_in(state, [:streams, sid], fn s ->
-            %{s | pending_end_stream?: end_stream?}
+            # INVARIANT: an END_STREAM once accepted cannot be revoked. The
+            # flag is sticky-true — a later zero-byte DATA(end_stream: false)
+            # (e.g. a misbehaving client sending empty DATA after its final
+            # frame while the backlog is window-blocked) must not clear a
+            # queued END_STREAM, or the final drained frame goes out without
+            # it and the upstream waits forever.
+            %{s | pending_end_stream?: s.pending_end_stream? or end_stream?}
           end)
 
         {:ok, state}
@@ -1350,78 +1405,128 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   # Try sending `bytes` on `sid`, buffering anything we can't fit in
   # the current windows. Emits :flow_paused exactly once when we
-  # transition from "not paused" to "paused".
-  defp send_or_buffer(state, sid, bytes, end_stream?) do
-    chunks = split_bytes(bytes, state.peer_max_frame_size)
-    {state, leftover, leftover_end_stream?} = drain_chunks(state, sid, chunks, end_stream?)
-
-    cond do
-      byte_size(leftover) == 0 ->
-        # Fully sent — nothing to buffer.
-        {:ok, state}
-
-      true ->
-        # Some bytes are stuck on flow control. Buffer them and emit
-        # :flow_paused if we weren't already paused.
-        {was_paused?, state} =
-          get_and_update_in(state, [:streams, sid], fn s ->
-            new = %{
-              s
-              | pending: leftover,
-                pending_size: byte_size(leftover),
-                pending_end_stream?: leftover_end_stream?,
-                paused?: true
-            }
-
-            {s.paused?, new}
-          end)
-
-        unless was_paused?, do: notify_flow_paused(state, sid)
-        {:ok, state}
-    end
-  end
-
-  # Send as much as the flow-control window allows; return the unsent remainder
-  # as a single binary plus the end_stream? flag. When a whole chunk doesn't fit
-  # but the window is partially open, send a PARTIAL DATA frame filling the
-  # available window (RFC 7540 §6.9) instead of buffering the whole chunk —
+  # transition from "not paused" to "paused". When a whole frame doesn't fit
+  # but the window is partially open, a PARTIAL DATA frame fills the
+  # available window (RFC 7540 §6.9) instead of buffering everything —
   # otherwise the residual window sits unused, byte flow stops, and upstream
   # stops advancing its WINDOW_UPDATE crediting (the connection-send deadlock).
-  defp drain_chunks(state, _sid, [], _end_stream?), do: {state, <<>>, false}
+  defp send_or_buffer(state, sid, bytes, end_stream?) do
+    size = byte_size(bytes)
+    budget = min(H2FlowControl.available_send(state.flow, sid), size)
+    {state, rest, sent} = send_pending_frames(state, sid, bytes, size, budget, end_stream?)
+    leftover_size = size - sent
 
-  defp drain_chunks(state, sid, [chunk | rest], end_stream?) do
-    avail = H2FlowControl.available_send(state.flow, sid)
-    chunk_size = byte_size(chunk)
-    last? = rest == []
+    if leftover_size == 0 do
+      # Fully sent — nothing to buffer.
+      {:ok, state}
+    else
+      # Some bytes are stuck on flow control. Buffer them and emit
+      # :flow_paused if we weren't already paused.
+      {was_paused?, state} =
+        get_and_update_in(state, [:streams, sid], fn s ->
+          new = %{
+            s
+            | pending: maybe_copy_boundary(rest),
+              pending_size: leftover_size,
+              pending_end_stream?: end_stream?,
+              paused?: true
+          }
 
-    cond do
-      avail <= 0 ->
-        # No window at all — buffer everything that remains.
-        {state, IO.iodata_to_binary([chunk | rest]), end_stream?}
+          {s.paused?, new}
+        end)
 
-      avail >= chunk_size ->
-        # Whole chunk fits.
-        {:ok, new_flow} = H2FlowControl.consume_send(state.flow, sid, chunk_size)
-        end_flag? = last? and end_stream?
-        send_frame(%{state | flow: new_flow}, encode_data(sid, chunk, end_flag?))
-        new_state = %{state | flow: new_flow}
-
-        if last? do
-          {new_state, <<>>, false}
-        else
-          drain_chunks(new_state, sid, rest, end_stream?)
-        end
-
-      true ->
-        # Partial send: fill the available window; never set END_STREAM on a
-        # partial frame. Buffer the chunk's tail plus any remaining chunks.
-        <<head::binary-size(avail), tail::binary>> = chunk
-        {:ok, new_flow} = H2FlowControl.consume_send(state.flow, sid, avail)
-        send_frame(%{state | flow: new_flow}, encode_data(sid, head, false))
-        leftover = IO.iodata_to_binary([tail | rest])
-        {%{state | flow: new_flow}, leftover, end_stream?}
+      unless was_paused?, do: notify_flow_paused(state, sid)
+      {:ok, state}
     end
   end
+
+  # Emit up to `budget` bytes of `pending` as DATA frames cut at the peer's
+  # MAX_FRAME_SIZE, consuming send window per frame. `budget` MUST be
+  # <= H2FlowControl.available_send/2 (so every consume_send below succeeds)
+  # and <= `psize` (the exact byte count of `pending`). Returns
+  # {state, rest_pending, sent_bytes} — `rest_pending` is the untouched tail
+  # iodata, never re-flattened; per-frame cost is O(bytes sent). END_STREAM
+  # rides the final frame only when the backlog fully empties AND
+  # `end_stream?` is set — a partial drain never carries the flag.
+  defp send_pending_frames(state, sid, pending, psize, budget, end_stream?) do
+    do_send_pending_frames(state, sid, pending, psize, budget, end_stream?, 0)
+  end
+
+  defp do_send_pending_frames(state, _sid, pending, _psize, budget, _end_stream?, sent)
+       when budget <= 0 do
+    {state, pending, sent}
+  end
+
+  defp do_send_pending_frames(state, sid, pending, psize, budget, end_stream?, sent) do
+    frame_len = min(budget, state.peer_max_frame_size)
+    {frame_io, rest, taken} = take_from_iodata(pending, frame_len)
+
+    if taken == 0 do
+      # pending_size disagrees with the actual iodata — never expected (the
+      # pending_size bookkeeping is exact). Bail rather than loop forever.
+      Logger.error(
+        "[H2ConnectionHolder] pending buffer underrun on stream #{sid}: " <>
+          "wanted #{frame_len} bytes, iodata exhausted (sent=#{sent}, psize=#{psize})"
+      )
+
+      {state, rest, sent}
+    else
+      {:ok, new_flow} = H2FlowControl.consume_send(state.flow, sid, taken)
+      state = %{state | flow: new_flow}
+      last? = sent + taken == psize
+      send_frame(state, encode_data(sid, IO.iodata_to_binary(frame_io), last? and end_stream?))
+      do_send_pending_frames(state, sid, rest, psize, budget - taken, end_stream?, sent + taken)
+    end
+  end
+
+  # Take up to `n` bytes off the front of `iodata` (binaries and nested lists
+  # of binaries — the only shapes `pending` ever holds) WITHOUT flattening
+  # the remainder. Whole binaries are taken by reference; at most ONE binary
+  # is sliced at the boundary via binary_part/3. Returns
+  # {taken :: [binary()], rest :: iodata(), taken_bytes :: non_neg_integer()}.
+  defp take_from_iodata(iodata, n) do
+    {acc, rest, n_left} = do_take_iodata(iodata, n, [])
+    {Enum.reverse(acc), rest, n - n_left}
+  end
+
+  defp do_take_iodata(rest, 0, acc), do: {acc, rest, 0}
+  defp do_take_iodata(<<>>, n, acc), do: {acc, [], n}
+  defp do_take_iodata([], n, acc), do: {acc, [], n}
+
+  defp do_take_iodata(bin, n, acc) when is_binary(bin) do
+    size = byte_size(bin)
+
+    if size <= n do
+      {[bin | acc], [], n - size}
+    else
+      # Boundary slice: the head goes out on the wire now (transient
+      # sub-binary); the tail sub-binary stays in pending — see
+      # maybe_copy_boundary/1 for the parent-retention policy.
+      {[binary_part(bin, 0, n) | acc], binary_part(bin, n, size - n), 0}
+    end
+  end
+
+  defp do_take_iodata([h | t], n, acc) do
+    case do_take_iodata(h, n, acc) do
+      {acc2, [], n_left} when n_left > 0 -> do_take_iodata(t, n_left, acc2)
+      {acc2, [], 0} -> {acc2, t, 0}
+      {acc2, rest_h, 0} -> {acc2, [rest_h | t], 0}
+    end
+  end
+
+  # The retained head of a partially drained backlog may be a boundary
+  # sub-binary referencing a large parent chunk. Copy SMALL remainders out
+  # (:binary.copy) so a tiny tail can't pin a multi-megabyte parent alive
+  # for as long as the stream sits window-blocked. Large tails keep the
+  # sub-binary reference — they cover most of the parent anyway, and copying
+  # them on every drain would reintroduce the O(n²) memcpy this path removed.
+  defp maybe_copy_boundary(bin) when is_binary(bin) and byte_size(bin) <= @boundary_copy_max,
+    do: :binary.copy(bin)
+
+  defp maybe_copy_boundary([h | t]) when is_binary(h) and byte_size(h) <= @boundary_copy_max,
+    do: [:binary.copy(h) | t]
+
+  defp maybe_copy_boundary(rest), do: rest
 
   defp notify_flow_paused(state, sid) do
     case Map.fetch(state.streams, sid) do
@@ -1487,45 +1592,74 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   defp drain_pending(state, sid) do
     case Map.fetch(state.streams, sid) do
-      {:ok, %{pending: pending, pending_size: psize} = stream} when psize > 0 ->
-        # Flatten the iolist to a binary exactly once, here at drain time.
-        chunks = split_bytes(IO.iodata_to_binary(pending), state.peer_max_frame_size)
-        end_stream? = stream.pending_end_stream?
-        {state, leftover, leftover_end_stream?} = drain_chunks(state, sid, chunks, end_stream?)
+      {:ok, %{pending_size: psize} = stream} when psize > 0 ->
+        # Early-skip fully window-blocked streams BEFORE touching the
+        # backlog: connection-level WINDOW_UPDATEs visit every stream with a
+        # backlog, and one whose available send window is 0 can't emit a
+        # single byte — any work here would be wasted.
+        avail = H2FlowControl.available_send(state.flow, sid)
 
-        state =
-          update_in(state, [:streams, sid], fn s ->
-            %{
-              s
-              | pending: leftover,
-                pending_size: byte_size(leftover),
-                pending_end_stream?: leftover_end_stream?
-            }
-          end)
-
-        cond do
-          byte_size(leftover) > 0 ->
-            # Still blocked — stay paused.
-            state
-
-          stream.paused? ->
-            # Drained completely — flush any queued trailers, then emit resume.
-            state = send_queued_trailers(state, sid)
-
-            state =
-              update_in(state, [:streams, sid], fn s ->
-                %{s | paused?: false}
-              end)
-
-            notify_flow_resumed(state, sid)
-            state
-
-          true ->
-            send_queued_trailers(state, sid)
+        if avail <= 0 do
+          state
+        else
+          drain_pending_window(state, sid, stream, min(avail, psize))
         end
 
       _ ->
         state
+    end
+  end
+
+  # Drain up to `budget` bytes (= min(available send window, backlog)) off
+  # the front of the stream's pending iodata. Cost is O(bytes sent) per
+  # drain — the unsent remainder stays as iodata and is never re-flattened
+  # (a 64 KiB credit against a full 16 MiB backlog used to re-binarize the
+  # whole backlog on every WINDOW_UPDATE).
+  defp drain_pending_window(state, sid, stream, budget) do
+    {state, rest, sent} =
+      send_pending_frames(
+        state,
+        sid,
+        stream.pending,
+        stream.pending_size,
+        budget,
+        stream.pending_end_stream?
+      )
+
+    leftover_size = stream.pending_size - sent
+    fully_drained? = leftover_size == 0
+
+    state =
+      update_in(state, [:streams, sid], fn s ->
+        %{
+          s
+          | pending: if(fully_drained?, do: [], else: maybe_copy_boundary(rest)),
+            pending_size: leftover_size,
+            # Cleared only once the END_STREAM has gone out on the final
+            # frame; preserved while any bytes remain queued.
+            pending_end_stream?: not fully_drained? and s.pending_end_stream?
+        }
+      end)
+
+    cond do
+      not fully_drained? ->
+        # Still blocked — stay paused.
+        state
+
+      stream.paused? ->
+        # Drained completely — flush any queued trailers, then emit resume.
+        state = send_queued_trailers(state, sid)
+
+        state =
+          update_in(state, [:streams, sid], fn s ->
+            %{s | paused?: false}
+          end)
+
+        notify_flow_resumed(state, sid)
+        state
+
+      true ->
+        send_queued_trailers(state, sid)
     end
   end
 
@@ -1578,13 +1712,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       _ ->
         state
     end
-  end
-
-  defp split_bytes(bin, chunk_size) when byte_size(bin) <= chunk_size, do: [bin]
-
-  defp split_bytes(bin, chunk_size) do
-    <<head::binary-size(chunk_size), tail::binary>> = bin
-    [head | split_bytes(tail, chunk_size)]
   end
 
   ## ── caller dispatch / lifecycle ─────────────────────────────────────────

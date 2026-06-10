@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
     {pid, port}
   end
 
-  defp drain_events(ref, timeout_ms \\ 2_000) do
+  defp drain_events(ref, timeout_ms) do
     drain_events_loop(ref, [], timeout_ms)
   end
 

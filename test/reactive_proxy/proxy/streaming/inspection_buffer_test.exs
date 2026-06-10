@@ -94,7 +94,8 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
       # Skip if no brotli decompressor is wired in. Implementation may use
       # a NIF (e.g. :brotli) or any other supporting library.
       unless Code.ensure_loaded?(:brotli) do
-        ExUnit.assert(true, "brotli decompressor not available; test pending wiring")
+        # brotli decompressor not available; test pending wiring
+        :ok
       else
         plain = "brotli payload"
         {:ok, compressed} = :brotli.encode(plain)
@@ -108,7 +109,8 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
     @tag :zstd
     test "zstd body within cap decompresses to plaintext" do
       unless Code.ensure_loaded?(:ezstd) or Code.ensure_loaded?(:zstd) do
-        ExUnit.assert(true, "zstd decompressor not available; test pending wiring")
+        # zstd decompressor not available; test pending wiring
+        :ok
       else
         plain = "zstd payload"
 

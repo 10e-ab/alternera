@@ -146,19 +146,15 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               allowed_protocol_bridges: [],
               http2_fallback_to_http1: !disable_fallback,
               outbound_protocol_preference: derive_outbound_preference(allowed_outbound),
-              inbound_protocol_preference: derive_inbound_preference(allowed_inbound)
+              inbound_protocol_preference: derive_inbound_preference(allowed_inbound),
+              # Phase B (feature 024): force the H2→H1 bridge via the
+              # tenant-level setting. The app-env fallback is unreachable for
+              # cached tenants (SettingsCache coalesces nil to :auto), so an
+              # Application.put_env here would be a silent no-op.
+              streaming_bridge_h2_to_h1: bridge_h2_to_h1_from_env()
             },
             authorize?: false
           )
-
-        # Phase B (feature 024): set the application-level streaming bridge
-        # flag based on the env var. H2HolderCodec falls back to this when
-        # there's no tenant-level override.
-        if System.get_env("LOAD_TEST_BRIDGE_H2_TO_H1") == "true" do
-          Application.put_env(:reactive_proxy, :streaming_bridge_h2_to_h1, true)
-        else
-          Application.delete_env(:reactive_proxy, :streaming_bridge_h2_to_h1)
-        end
 
         # Refresh the settings cache so proxy uses new settings immediately
         case result do
@@ -401,6 +397,10 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   # Derive outbound_protocol_preference from allowed_outbound_protocols.
   # The proxy code still reads this field for protocol selection and pool sizing.
+  defp bridge_h2_to_h1_from_env do
+    if System.get_env("LOAD_TEST_BRIDGE_H2_TO_H1") == "true", do: :force_on, else: :auto
+  end
+
   defp derive_outbound_preference(allowed_outbound) do
     has_h2 = :h2 in allowed_outbound or :h2c in allowed_outbound
 

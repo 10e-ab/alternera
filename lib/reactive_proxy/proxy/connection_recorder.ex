@@ -363,9 +363,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
           run_writer_with_retry(fun, rest)
 
         [] ->
-          Logger.error(
-            "[ConnectionRecorder] Async write failed after retries: #{inspect(error)}"
-          )
+          Logger.error("[ConnectionRecorder] Async write failed after retries: #{inspect(error)}")
       end
   end
 

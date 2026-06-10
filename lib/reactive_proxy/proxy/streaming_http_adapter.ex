@@ -37,7 +37,14 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
   require Logger
 
   alias ReactiveProxy.Proxy.Response
-  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, H2ConnectionHolder}
+
+  alias ReactiveProxy.Proxy.Streaming.{
+    H1Connection,
+    H1ConnectionPool,
+    H1OnlyCache,
+    H2ConnectionHolder
+  }
+
   alias ReactiveProxy.Settings
 
   @default_timeout_ms 60_000
@@ -81,9 +88,28 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
       proto_pref in [:http2, :auto] ->
         # `:auto` resolves to h2 first; the h2_request fallback handles
-        # ALPN no_application_protocol by falling back to H1, matching
+        # ALPN no_application_protocol (TLS) and h2c handshake failures
+        # (cleartext) by falling back to H1, matching
         # MintPoolHttpClient's `:auto` semantics.
-        h2_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
+        #
+        # Negative cache: when this upstream recently failed the H2
+        # handshake, skip the doomed TLS/h2c probe entirely and go
+        # straight to the H1 pool. The H1-only entry expires after its
+        # TTL, so the upstream gets re-probed periodically. Consulted
+        # for explicit `:http2` too — the streaming fallback on this
+        # path is unconditional (no `http2_fallback_to_http1` gating,
+        # same as the ALPN-fallback branch in h2_request/10), so an
+        # explicit-:http2 request would have downgraded anyway.
+        if H1OnlyCache.h1_only?(host, port) do
+          Logger.debug(
+            "[StreamingHttpAdapter] #{host}:#{port} cached as H1-only — " <>
+              "skipping H2 handshake, using HTTP/1.1 outbound"
+          )
+
+          h1_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
+        else
+          h2_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
+        end
 
       true ->
         {:error, {:unknown_protocol_preference, proto_pref}}
@@ -160,6 +186,12 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
       not is_function(response_callback, 1) ->
         {:fallback_to_sync, :no_callback}
 
+      H1OnlyCache.h1_only?(host, port) ->
+        # Upstream recently failed the H2 handshake (ALPN mismatch /
+        # h2c). Skip the doomed handshake here — the sync path's own
+        # cache check routes the retry straight to the H1 pool.
+        {:fallback_to_sync, :h1_only_cached}
+
       true ->
         spawn_h2_async_drainer(
           tenant_id,
@@ -215,10 +247,20 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         )
 
       {:error, reason} ->
-        if h2_alpn_failure?(reason) do
-          {:fallback_to_sync, :alpn_no_match}
-        else
-          {:error, reason}
+        cond do
+          h2_alpn_failure?(reason) ->
+            H1OnlyCache.mark_h1_only(host, port)
+            {:fallback_to_sync, :alpn_no_match}
+
+          scheme == :http and h2c_handshake_failure?(reason) ->
+            # Cleartext upstream rejected the H2 preface/SETTINGS
+            # exchange — same downgrade as the ALPN case; the sync
+            # re-entry hits the H1-only cache and goes straight to H1.
+            H1OnlyCache.mark_h1_only(host, port)
+            {:fallback_to_sync, :h2c_handshake_failed}
+
+          true ->
+            {:error, reason}
         end
     end
   end
@@ -337,14 +379,23 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
 
       {:h2_stream, ^ref, {:data, bytes, end_stream?}} ->
         # Receive-side backpressure ack: this loop consumes DATA as fast as
-        # it arrives (callback + accumulate), so confirm consumption right
+        # it arrives (callback delivery), so confirm consumption right
         # away — the holder only credits the upstream over acked bytes.
         H2ConnectionHolder.ack_recv(handle, byte_size(bytes))
         safe_callback(callback, {:data, bytes})
-        new_body = [body_acc, bytes]
 
+        # Deliberately NOT accumulated into body_acc: the async path
+        # requires a response_callback (request_async/5 falls back to
+        # sync without one), and the realtime streaming loop in
+        # http_proxy_server already feeds every {:data, _} chunk into
+        # the StreamingBodyCollector (handle_streaming_data_chunk).
+        # finalize_realtime_streaming then re-adds response.body to that
+        # SAME collector (add_body_to_collector_if_present), so a
+        # buffered copy here would both hold the full body in memory for
+        # nothing and double-add the recorded response body. Keeping
+        # response.body empty matches the sync-path zeroing (240c681d).
         if end_stream? do
-          {:ok, build_h2_response_struct(status, hdrs, new_body, trailers)}
+          {:ok, build_h2_response_struct(status, hdrs, body_acc, trailers)}
         else
           drain_h2_async_loop(
             ref,
@@ -353,7 +404,7 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
             phase,
             status,
             hdrs,
-            new_body,
+            body_acc,
             trailers,
             deadline
           )
@@ -596,15 +647,21 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
   end
 
   # H1Connection.recv_body_to/4 folds body bytes through a 2-arity sink.
-  # For the adapter we want the bytes in memory as a binary AND, when
-  # streaming, emit each chunk through `response_callback` as it arrives
-  # so the client sees bytes flowing instead of waiting for the full body.
+  # Two modes:
+  #   * no callback (buffered, or chunked-with-callback where framing
+  #     must be stripped before emit) — accumulate iodata so the caller
+  #     can decode / return the full body;
+  #   * streaming callback — the callback is the SOLE consumer: each
+  #     chunk is emitted as it arrives so the client sees bytes flowing,
+  #     and run_h1_transaction discards the buffered body anyway
+  #     (`response_body = if is_function(callback, 1), do: ""`). Don't
+  #     accumulate a second, never-read copy of the full body in memory.
   defp recv_h1_body_to_buffer(conn, timeout, stream_callback) do
     sink =
       if is_function(stream_callback, 1) do
         fn bytes, buf ->
           safe_callback(stream_callback, {:data, bytes})
-          {:ok, [buf | bytes]}
+          {:ok, buf}
         end
       else
         fn bytes, buf -> {:ok, [buf | bytes]} end
@@ -734,11 +791,23 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         )
 
       {:error, reason} ->
-        if h2_alpn_failure?(reason) do
-          # Upstream doesn't speak h2 over ALPN — transparently downgrade
-          # to HTTP/1.1 outbound, matching MintPoolHttpClient's
+        if h2_fallback_eligible?(scheme, reason) do
+          # Upstream doesn't speak h2 — either ALPN didn't negotiate it
+          # (TLS) or the h2c preface/SETTINGS exchange failed
+          # (cleartext). Both surface from acquire BEFORE any request
+          # bytes are sent, so transparently downgrading to HTTP/1.1
+          # outbound is replay-safe — matching MintPoolHttpClient's
           # `{:http1_fallback_final, _}` contract that the legacy sync
           # call sites (http_proxy_server.ex:7929+) already handle.
+          # Remember the negative result so subsequent requests skip
+          # the doomed H2 handshake until the cache entry expires.
+          Logger.info(
+            "[StreamingHttpAdapter] H2 unavailable for #{host}:#{port} " <>
+              "(#{inspect(reason)}); falling back to HTTP/1.1 outbound"
+          )
+
+          H1OnlyCache.mark_h1_only(host, port)
+
           h1_result =
             h1_request(tenant_id, scheme, host, port, path, method, headers, body, opts, timeout)
 
@@ -747,6 +816,14 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
           {:error, reason}
         end
     end
+  end
+
+  # H1 fallback is only safe for CONNECT/handshake-phase failures —
+  # nothing has been sent on a stream yet, so no replay/idempotency
+  # concern. Post-handshake request failures must surface as errors.
+  # Both predicates below match acquire-phase shapes exclusively.
+  defp h2_fallback_eligible?(scheme, reason) do
+    h2_alpn_failure?(reason) or (scheme == :http and h2c_handshake_failure?(reason))
   end
 
   defp do_h2_request_on_holder(
@@ -805,6 +882,44 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
   def h2_alpn_failure?({:alpn_negotiated_other, _}), do: true
 
   def h2_alpn_failure?(_), do: false
+
+  @doc false
+  # h2c (cleartext prior-knowledge) handshake failure shapes.
+  # `H2Connector.open/4` on an `http://` target has no ALPN gate
+  # (`verify_alpn_h2(_, :http)` is a no-op) — it sends the H2 preface +
+  # SETTINGS and then reads until the peer's SETTINGS frame arrives. An
+  # HTTP/1.1-only upstream at that point either:
+  #   * answers with HTTP/1.1 bytes, which the H2FrameRouter rejects —
+  #     `:frame_size_error` (a status line parses as an oversized
+  #     frame) or one of the CONTINUATION/header-block shapes,
+  #   * closes the socket — `:closed` / `:econnreset` / `:enotconn` /
+  #     `:epipe` from the `gen_tcp` send/recv, or
+  #   * keeps waiting for a complete HTTP/1.1 request — `:timeout` on
+  #     the SETTINGS read.
+  # All of these surface from `H2ConnectionHolder.acquire/5` BEFORE any
+  # request bytes are sent on a stream, so an H1 retry is replay-safe.
+  # CRITICAL boundary: this predicate must only ever be applied to
+  # acquire/5 errors (h2_fallback_eligible?/2 call sites do exactly
+  # that) — post-handshake request failures (`{:upstream_rst, _}`,
+  # `{:upstream_goaway, _}`, `{:upstream_closed, _}`, and drain-loop
+  # `:timeout`s, which share the `:timeout` atom matched here) must
+  # surface as errors, never silently retry on H1. Public so the test
+  # suite can verify the predicate without a real upstream.
+  def h2c_handshake_failure?(reason)
+      when reason in [
+             :frame_size_error,
+             :unexpected_continuation,
+             :header_block_too_large,
+             :continuation_interleaved,
+             :timeout,
+             :closed,
+             :econnreset,
+             :enotconn,
+             :epipe
+           ],
+      do: true
+
+  def h2c_handshake_failure?(_), do: false
 
   defp body_present?(nil), do: false
   defp body_present?(""), do: false
@@ -935,7 +1050,12 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         # accumulate) — the holder only credits the upstream over acked bytes.
         H2ConnectionHolder.ack_recv(handle, byte_size(bytes))
         emit_data(callback, bytes)
-        new_body = [body_acc, bytes]
+
+        # Only buffer when there is no streaming callback: with one, the
+        # body already rode to the inbound writer via emit_data and
+        # response_body_acc/2 zeroes response.body at build time anyway —
+        # accumulating would hold a redundant full copy in memory.
+        new_body = if is_function(callback, 1), do: body_acc, else: [body_acc, bytes]
 
         if end_stream? do
           {:ok,

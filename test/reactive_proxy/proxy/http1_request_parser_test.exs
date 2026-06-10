@@ -100,7 +100,9 @@ defmodule ReactiveProxy.Proxy.Http1RequestParserTest do
     test "unknown Connection tokens do NOT create atoms" do
       # Unique-per-run token: if the parser ever calls String.to_atom on it,
       # the to_existing_atom probe below would succeed instead of raising.
-      token = "x-no-such-atom-#{System.unique_integer([:positive])}-#{:erlang.unique_integer([:positive])}"
+      token =
+        "x-no-such-atom-#{System.unique_integer([:positive])}-#{:erlang.unique_integer([:positive])}"
+
       raw = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close, #{String.upcase(token)}\r\n\r\n"
 
       assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)

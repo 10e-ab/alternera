@@ -729,16 +729,6 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     "h-[38px] px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
   end
 
-  defp format_size(bytes) when is_integer(bytes) do
-    cond do
-      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
-      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
-      true -> "#{bytes} bytes"
-    end
-  end
-
-  defp format_size(_), do: "0 bytes"
-
   defp format_time(us) when is_integer(us) do
     cond do
       us < 1000 -> "#{us}µs"
@@ -1022,7 +1012,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     {format_time(@response.time_us)}
                   </span>
                   <span class="text-gray-500 dark:text-gray-400">
-                    {format_size(byte_size(@response.body))}
+                    {ReactiveProxyWeb.CoreComponents.format_bytes(byte_size(@response.body))}
                   </span>
                   <span :if={@replay_summary} class="text-xs text-gray-400 dark:text-gray-500">
                     {replay_summary_label(@replay_summary)}

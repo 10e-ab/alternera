@@ -392,10 +392,32 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp forward_request_body(%{request_done?: true} = state, _bytes, _end?), do: state
 
-  defp forward_request_body(state, bytes, end_stream?) do
-    case H2ConnectionHolder.send_data(state.stream_handle, bytes, end_stream?) do
+  defp forward_request_body(state, bytes, false = _end_stream?) do
+    # Non-final chunks ride the async cast: the sync call buys nothing — the
+    # holder never blocks it either (window-blocked bytes buffer into
+    # `pending`, bounded by its `@max_pending_send_per_stream`, identically
+    # for both variants), so the round-trip only head-of-line blocks this
+    # loop. Failures surface on the event channel as
+    # `{:h2_stream, ref, {:send_error, reason}}` — handled in
+    # `handle_outbound_event/2` with the same RST-and-finalize semantics as
+    # the sync error leg below. Backpressure signaling is unchanged:
+    # `:flow_paused` / `:flow_resumed` already arrive as holder events, never
+    # via the sync reply.
+    H2ConnectionHolder.send_data_async(state.stream_handle, bytes, false)
+    state
+  end
+
+  defp forward_request_body(state, bytes, true = _end_stream?) do
+    # The FINAL frame stays on the synchronous call: the holder has no
+    # request-side completion event, so the sync `:ok` is the only positive
+    # confirmation END_STREAM was accepted before `request_done?` flips —
+    # and its error return is the only immediate signal when the stream
+    # vanished before the body completed. Ordering with the async chunks
+    # above is safe: casts and calls from one process to one GenServer are
+    # delivered in order.
+    case H2ConnectionHolder.send_data(state.stream_handle, bytes, true) do
       :ok ->
-        %{state | request_done?: end_stream?}
+        %{state | request_done?: true}
 
       {:error, reason} ->
         Logger.warning("[H1ToH2Translator] outbound send_data failed: #{inspect(reason)}")
@@ -587,6 +609,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       | response_done?: true,
         request_done?: true,
         finalize_reason: state.finalize_reason || {:rst_stream, code}
+    }
+  end
+
+  # Async request-DATA send failure (`send_data_async/3` in
+  # `forward_request_body/3`). The holder has ALREADY sent RST_STREAM and
+  # released the stream slot before emitting this event (see its
+  # `send_data_async` doc), so no `reset_stream/2` here — otherwise mirror
+  # the sync error leg: log and drive both directions to finalize so the
+  # failure surfaces now. Without this clause the catch-all below would
+  # swallow the event and the failure would degrade to a `recv_timeout_ms`
+  # (default 60s) idle timeout while holding the inbound socket.
+  defp handle_outbound_event(state, {:send_error, reason}) do
+    Logger.error("[H1ToH2Translator] outbound async send_data failed: #{inspect(reason)}")
+
+    %{
+      state
+      | request_done?: true,
+        response_done?: true,
+        finalize_reason: state.finalize_reason || {:send_error, reason}
     }
   end
 
@@ -1088,14 +1129,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp emit_body_truncated_telemetry(state, buffered_bytes) do
     {_method, target, _version} = state.request_line
 
-    :telemetry.execute(
-      [:reactive_proxy, :streaming, :spy, :body_truncated],
-      %{system_time: System.system_time(), buffered_bytes: buffered_bytes},
-      %{
-        tenant_id: state.tenant_id,
-        inbound_stream_id: target,
-        cap_bytes: SpyInjection.body_cap(state.tenant_id)
-      }
+    SpyInjection.emit_body_truncated(
+      state.tenant_id,
+      target,
+      buffered_bytes,
+      SpyInjection.body_cap(state.tenant_id)
     )
   end
 
@@ -1159,6 +1197,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp finalize(state, reason) do
+    {state, reason, summary_extra} = fail_unflushed_spy_buffer(state, reason)
+
     # If we're finalizing before any response head reached the wire (upstream
     # RST_STREAM before HEADERS, idle timeout, send error, or a crash), the
     # inbound H1 client has received zero bytes — a bare FIN reads as
@@ -1206,11 +1246,61 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     send(
       state.owner_pid,
-      {:h1_to_h2_translator, state.ref, {:exchange_done, summary}}
+      {:h1_to_h2_translator, state.ref, {:exchange_done, Map.merge(summary, summary_extra)}}
     )
 
     :ok
   end
+
+  # Exchange aborted while a body-assertion spy was still buffering the
+  # response head + body (`spy_buffer` set, `head_sent?: false`): the head and
+  # every body byte sit unsent in `spy_buffer`, so the inbound client has
+  # received ZERO bytes even though `response_status` carries the buffered
+  # upstream status — without this step, finalize/2's `is_nil(response_status)`
+  # guard skips the best-effort 502 (bare FIN → ERR_EMPTY_RESPONSE) while the
+  # summary reports the buffered 200 and the owner even honors keep-alive.
+  # Reaches here from every abort path that can leave the buffer unflushed:
+  # upstream `{:rst_stream, _}`, holder `{:closed, _}` / `{:goaway_refused, _}`,
+  # idle timeout, owner `{:abort, _}`, and request-side send errors. The
+  # completed paths are untouched: every flush leg clears `spy_buffer`, and a
+  # flush whose inbound write failed routed through `abort_inbound_closed/2`
+  # (clears `spy_buffer` and sets `inbound_closed?`).
+  #
+  # Convention follows the `is_nil(response_status)` 502 path: write the same
+  # best-effort 502, summary reflects what the CLIENT saw (502, no headers, no
+  # body) — the upstream status survives in the failure reason for the
+  # recording. `keep_alive?: false` rides the summary so the owner closes the
+  # inbound connection (the 502 already announced `Connection: close`).
+  defp fail_unflushed_spy_buffer(
+         %{spy_buffer: %{head_sent?: false} = sb, inbound_closed?: false} = state,
+         reason
+       ) do
+    Logger.warning(
+      "[H1ToH2Translator] exchange aborted while spy body-buffering " <>
+        "(upstream status #{sb.status}, #{sb.size} bytes buffered, none delivered): " <>
+        "#{inspect(reason)}; responding 502"
+    )
+
+    _ =
+      inbound_send(
+        state,
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+      )
+
+    state = %{
+      state
+      | spy_buffer: nil,
+        response_status: 502,
+        response_h2_headers: [],
+        response_h1_headers: nil,
+        response_body_size: 0,
+        recording_buffer: %{state.recording_buffer | bytes: [], size: 0}
+    }
+
+    {state, {:spy_buffer_aborted, reason, [upstream_status: sb.status]}, %{keep_alive?: false}}
+  end
+
+  defp fail_unflushed_spy_buffer(state, reason), do: {state, reason, %{}}
 
   ## ── reason phrase mapping ──────────────────────────────────────────────
 

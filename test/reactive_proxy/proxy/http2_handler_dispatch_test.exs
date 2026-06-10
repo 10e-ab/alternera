@@ -3,21 +3,6 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
 
   alias ReactiveProxy.Proxy.Http2Handler
 
-  defp loopback_socket do
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
-    {:ok, port} = :inet.port(listener)
-
-    server_task =
-      Task.async(fn ->
-        {:ok, sock} = :gen_tcp.accept(listener, 1_000)
-        :gen_tcp.close(listener)
-        sock
-      end)
-
-    {:ok, _client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
-    Task.await(server_task)
-  end
-
   defp attach(events) do
     parent = self()
     handler_id = {:http2_dispatch_test, System.unique_integer()}
@@ -69,13 +54,5 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
       # this test owns the dispatcher's view of it.
       assert metadata[:entry_point] == :h2_alpn
     end
-  end
-
-  # Suppress "function not used" warnings from the helpers above when only the
-  # @tag :pending tests reference them.
-  @compile {:no_warn_undefined, []}
-  defp _silence_unused do
-    _ = &loopback_socket/0
-    :ok
   end
 end
