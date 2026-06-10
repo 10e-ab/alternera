@@ -21,14 +21,24 @@ defmodule ReactiveProxy.Accounts.Changes.RefreshSettingsCache do
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn _changeset, tenant ->
-      try do
-        ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-      catch
-        kind, reason ->
-          Logger.error(
-            "[RefreshSettingsCache] failed to refresh cache for tenant #{inspect(tenant.id)}: " <>
-              "#{inspect(kind)} #{inspect(reason)}"
-          )
+      case GenServer.whereis(ReactiveProxy.SettingsCache.server_name()) do
+        nil ->
+          # Expected: this node isn't running the proxy supervision tree
+          # (system-test bootstrap, mix tasks, codegen), or the cache is mid-restart.
+          # The DB write is authoritative; the live proxy node reconciles via its
+          # periodic :scheduled_refresh. Nothing to do here.
+          :ok
+
+        _pid ->
+          try do
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+          catch
+            kind, reason ->
+              Logger.error(
+                "[RefreshSettingsCache] cache refresh failed for tenant #{inspect(tenant.id)}: " <>
+                  "#{inspect(kind)} #{inspect(reason)}"
+              )
+          end
       end
 
       {:ok, tenant}
