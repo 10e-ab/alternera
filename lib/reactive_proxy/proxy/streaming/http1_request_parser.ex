@@ -29,7 +29,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   @type parsed_request :: %{
           raw_request_line: binary,
           raw_headers: binary,
-          method: atom,
+          # Well-known methods arrive as atoms from `:erlang.decode_packet`
+          # (`:GET`, `:POST`, ...); any other method stays a binary — we never
+          # mint atoms from wire data.
+          method: atom | binary,
           path: binary,
           request_target_authority: {String.t(), :inet.port_number()} | nil,
           # When the request line is in absolute-URI form, the URL's
@@ -42,7 +45,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
           content_length: non_neg_integer | nil,
           transfer_encoding: :chunked | :identity,
           upgrade: binary | nil,
-          connection_tokens: [atom]
+          # Well-known Connection tokens map to atoms (`:close`,
+          # `:"keep-alive"`, `:upgrade`, ...); unrecognized tokens are kept
+          # as downcased binaries — we never mint atoms from wire data.
+          connection_tokens: [atom | binary]
         }
 
   @spec new() :: t
@@ -246,15 +252,35 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   defp parse_connection(value) do
     value
     |> String.split(",")
-    |> Enum.map(fn token -> token |> String.trim() |> String.downcase() |> safe_to_atom() end)
+    |> Enum.map(fn token -> token |> String.trim() |> String.downcase() |> connection_token() end)
     |> Enum.reject(&is_nil/1)
   end
 
-  defp safe_to_atom(""), do: nil
-  defp safe_to_atom(s), do: String.to_atom(s)
+  # NEVER use String.to_atom/1 on a client-controlled header value — the
+  # Connection header runs through here PRE-AUTH on every inbound H1
+  # request, and atoms are never garbage collected, so unique wire tokens
+  # would exhaust the atom table and crash the BEAM. Only the well-known
+  # tokens consumers actually match on become atoms; anything else stays
+  # a downcased binary (consumers do membership checks, so strings are
+  # safe and preserve the token for diagnostics).
+  defp connection_token(""), do: nil
+  defp connection_token("close"), do: :close
+  defp connection_token("keep-alive"), do: :"keep-alive"
+  defp connection_token("upgrade"), do: :upgrade
+  defp connection_token("te"), do: :te
+  defp connection_token("trailers"), do: :trailers
+  defp connection_token("http2-settings"), do: :"http2-settings"
+  defp connection_token("proxy-connection"), do: :"proxy-connection"
+  defp connection_token("transfer-encoding"), do: :"transfer-encoding"
+  defp connection_token("proxy-authenticate"), do: :"proxy-authenticate"
+  defp connection_token("proxy-authorization"), do: :"proxy-authorization"
+  defp connection_token(other), do: other
 
   defp normalize_method(method) when is_atom(method), do: method
-  defp normalize_method(method) when is_binary(method), do: String.to_atom(method)
+  # Unknown methods come off the wire as binaries from `:erlang.decode_packet`
+  # — keep them as binaries; minting atoms from client-controlled method
+  # names is the same atom-exhaustion vector as the Connection header.
+  defp normalize_method(method) when is_binary(method), do: method
 
   defp normalize_path({:abs_path, path}), do: path
   defp normalize_path({:absoluteURI, _scheme, _host, _port, path}), do: path

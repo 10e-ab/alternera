@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
 
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Proxy.Streaming.H2Connector
+  alias ReactiveProxy.Proxy.Streaming.{H2Connector, H2FrameRouter}
 
   describe "tcp_connect_options/0" do
     test "includes nodelay: true so the kernel disables Nagle on the upstream socket" do
@@ -54,5 +54,69 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
 
       assert Keyword.get(opts, :alpn_advertised_protocols) == [<<"h2">>]
     end
+  end
+
+  describe "initial SETTINGS frame" do
+    # Without an advertised SETTINGS_INITIAL_WINDOW_SIZE, the peer assumes
+    # the RFC default of 65,535 for every stream it sends us — capping
+    # single-stream download throughput at ~65_535/RTT (~3.3 MB/s at 20 ms)
+    # no matter how large the holder grows the CONNECTION-level window.
+    test "advertises SETTINGS_INITIAL_WINDOW_SIZE = 4 MiB (mirrors the holder's connection-window target)" do
+      parent = self()
+
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+      {:ok, port} = :inet.port(listener)
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 2_000)
+        :gen_tcp.close(listener)
+
+        # Preface is exactly 24 bytes; the client SETTINGS frame follows.
+        {:ok, _preface} = :gen_tcp.recv(sock, 24, 2_000)
+        {:ok, settings} = read_client_settings(sock, H2FrameRouter.new())
+        send(parent, {:client_settings, settings})
+
+        # Complete the handshake so open/4 returns: server SETTINGS + ACK.
+        :ok = :gen_tcp.send(sock, encode_frame(0x4, 0, 0, <<>>))
+        :ok = :gen_tcp.send(sock, encode_frame(0x4, 0x1, 0, <<>>))
+        Process.sleep(2_000)
+      end)
+
+      assert {:ok, socket, _peer_settings, _extra, _leftover} =
+               H2Connector.open("127.0.0.1", port, :http,
+                 connect_timeout_ms: 2_000,
+                 handshake_timeout_ms: 2_000
+               )
+
+      assert_receive {:client_settings, settings}, 2_000
+
+      assert Keyword.get(settings, :initial_window_size) ==
+               H2Connector.initial_stream_recv_window()
+
+      assert H2Connector.initial_stream_recv_window() == 4_194_304
+
+      :gen_tcp.close(socket)
+    end
+  end
+
+  defp read_client_settings(sock, router) do
+    case :gen_tcp.recv(sock, 0, 2_000) do
+      {:ok, bytes} ->
+        {:ok, frames, new_router} = H2FrameRouter.feed(router, bytes)
+
+        case Enum.find(frames, &match?({:settings, false, _}, &1)) do
+          {:settings, false, kw} -> {:ok, kw}
+          nil -> read_client_settings(sock, new_router)
+        end
+
+      err ->
+        err
+    end
+  end
+
+  defp encode_frame(type, flags, stream_id, payload) do
+    <<byte_size(payload)::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
   end
 end

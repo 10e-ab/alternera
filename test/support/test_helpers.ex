@@ -41,8 +41,14 @@ defmodule ReactiveProxy.TestHelpers do
   def assert_eventually(fun, opts \\ [])
 
   def assert_eventually(fun, opts) when is_function(fun, 0) do
-    timeout = Keyword.get(opts, :timeout, 50)
-    interval = Keyword.get(opts, :interval, 2)
+    # Defaults: a 2ms poll loop monopolizes the shared sandbox DB
+    # connection — async writers (Task.start inserts via $callers, e.g.
+    # ConnectionRecorder) get their checkout dropped from the DBConnection
+    # queue and the awaited row never appears. 100ms leaves the connection
+    # idle between polls; 3s covers writer checkout + retries under
+    # contention.
+    timeout = Keyword.get(opts, :timeout, 3_000)
+    interval = Keyword.get(opts, :interval, 100)
     do_assert_eventually(fun, timeout, interval, nil)
   end
 

@@ -86,13 +86,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     Keyword.get(proxy_config, key, Keyword.get(proxy_defaults, key, default))
   end
 
-  # Process-dict key used to hand off the inbound_connection_id from the
-  # streaming dispatch path to the parse-reserialize handler when the
-  # streaming forwarder returns `{:fallback, raw_bytes}`. Without this
-  # the parse handler's `maybe_record_plain_http_connection/3` would
-  # record a SECOND inbound row for the same TCP connection.
-  @streaming_inbound_id_key :__streaming_inbound_connection_id__
-
   # Client API
 
   def start_link(opts \\ []) do
@@ -591,11 +584,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       :continue ->
         do_handle_http1_connection_parse(socket, initial_data, connection_id, real_client_ip)
 
-      {:fallback, raw_bytes} ->
-        # FR-014: byte-faithful path detected a rule transformation and
+      {:fallback, raw_bytes, inbound_connection_id} ->
+        # FR-014: the streaming path detected a rule transformation and
         # handed the connection back. Re-feed the raw request bytes to the
-        # parse-reserialize handler.
-        do_handle_http1_connection_parse(socket, raw_bytes, connection_id, real_client_ip)
+        # parse-reserialize handler, carrying along the inbound connection
+        # id the streaming dispatch already recorded so
+        # `maybe_record_plain_http_connection/3` doesn't record a duplicate
+        # row for the same TCP connection.
+        do_handle_http1_connection_parse(
+          socket,
+          raw_bytes,
+          connection_id,
+          real_client_ip,
+          inbound_connection_id
+        )
     end
   end
 
@@ -701,15 +703,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :handled
 
           not h1_outbound_reachable?(tenant_id) ->
-            # Tenant's `allowed_outbound_protocols` doesn't permit any H1
-            # outbound (:http1 / :https1). HTTP/1.1 inbound can't bridge to
-            # H2-only outbound here: a cleartext request would need :h2c and a
-            # TLS one :h2, so "any H2 allowed" is NOT sufficient (e.g. cleartext
-            # + :h2-only must still 403, not connect). Reject 403 here so callers
-            # get a clear policy refusal instead of a 502/404 from a forced
-            # upstream attempt. Mirrors `BridgePolicy.check_outbound_policy/3`
-            # (`:protocol_not_allowed`) which
-            # `HttpProxyServer.determine_error_status/1` maps to 403.
+            # Tenant's `allowed_outbound_protocols` permits neither an H1
+            # outbound (:http1 / :https1) nor an H2 outbound the H1→H2 bridge
+            # could serve (:h2c / :h2 with `bridge_h1_to_h2_setting/1` not
+            # :disabled). Symmetric with `compute_alpn_protocols/2` on the TLS
+            # side, which advertises http/1.1 for h2-only outbound because the
+            # bridge serves it. Fine-grained scheme matching (cleartext → :h2c,
+            # TLS → :h2) is the forwarder's job: `H1PoolForwarder.forward/2`
+            # runs `BridgePolicy.check_outbound_policy/3` per request and 403s
+            # mismatches there. Reject 403 here only when NO outbound could
+            # ever serve, so callers get a clear policy refusal instead of a
+            # 502/404 from a forced upstream attempt. Mirrors
+            # `BridgePolicy.check_outbound_policy/3` (`:protocol_not_allowed`)
+            # which `HttpProxyServer.determine_error_status/1` maps to 403.
             outbound = Settings.get_allowed_outbound_protocols_set(tenant_id)
 
             Logger.warning(
@@ -739,9 +745,23 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
+  # H1 inbound traffic is dispatchable when EITHER an H1 outbound variant is
+  # allowed OR the H1→H2 bridge could serve it (an H2 outbound variant is
+  # allowed and the tenant hasn't disabled the bridge). `bridge_h1_to_h2_setting/1`
+  # is the forwarder's own resolution of the tenant flag — call it rather than
+  # re-deriving so the gate and `H1PoolForwarder.forward/2`'s auto-engage
+  # condition #3 (h1_outbound_disallowed? → bridge) share one source of truth.
   defp h1_outbound_reachable?(tenant_id) do
     set = Settings.get_allowed_outbound_protocols_set(tenant_id)
-    MapSet.member?(set, :http1) or MapSet.member?(set, :https1)
+
+    h1_allowed? = MapSet.member?(set, :http1) or MapSet.member?(set, :https1)
+
+    bridgeable? =
+      (MapSet.member?(set, :h2c) or MapSet.member?(set, :h2)) and
+        ReactiveProxy.Proxy.Streaming.H1PoolForwarder.bridge_h1_to_h2_setting(tenant_id) !=
+          :disabled
+
+    h1_allowed? or bridgeable?
   end
 
   # Send an empty SETTINGS frame, then GOAWAY with HTTP_1_1_REQUIRED
@@ -828,8 +848,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         case result do
           {:fallback, raw_bytes} ->
             # Don't close the inbound — the parse-reserialize handler takes
-            # over ownership.
-            {:fallback, raw_bytes}
+            # over ownership. Attach the inbound_connection_id recorded above
+            # so the parse handler reuses it instead of recording a duplicate
+            # inbound row for the same TCP connection.
+            {:fallback, raw_bytes, inbound_connection_id}
 
           _ ->
             close_socket(socket)
@@ -841,7 +863,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp do_handle_http1_connection_parse(socket, initial_data, connection_id, real_client_ip) do
+  # `inbound_connection_id` is non-nil only on the `{:fallback, raw_bytes, id}`
+  # handoff from the streaming dispatch path, which has already recorded the
+  # inbound connection. It's threaded into `request_data.auth_info` so
+  # `maybe_record_plain_http_connection/3` reuses the existing row instead of
+  # recording a duplicate for the same TCP connection.
+  defp do_handle_http1_connection_parse(
+         socket,
+         initial_data,
+         connection_id,
+         real_client_ip,
+         inbound_connection_id \\ nil
+       ) do
     # First, set to http_bin for HTTP parsing
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
     :ok = :inet.setopts(socket, [{:packet, :http_bin}, {:packet_size, 65_536}, {:active, false}])
@@ -857,6 +890,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # tenant context when reading the body for file storage decisions
     case parse_request_from_data(initial_data, socket, connection_id, real_client_ip) do
       {:ok, request_data} ->
+        # Thread the streaming-recorded inbound id (fallback handoff only) so
+        # `maybe_record_plain_http_connection/3` finds it under
+        # `auth_info.inbound_connection_id` and doesn't record a second row.
+        request_data =
+          if inbound_connection_id do
+            Map.update(
+              request_data,
+              :auth_info,
+              %{inbound_connection_id: inbound_connection_id},
+              &Map.put(&1, :inbound_connection_id, inbound_connection_id)
+            )
+          else
+            request_data
+          end
+
         # Add client_protocol to request data
         request_data_with_protocol = Map.put(request_data, :client_protocol, "HTTP/1.1")
 
@@ -7338,38 +7386,29 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     inbound_id
   end
 
-  # Record an inbound TCP connection from the byte-faithful / streaming
-  # dispatch path. The parse-reserialize handler records inbound from
+  # Record an inbound TCP connection from the streaming dispatch path.
+  # The parse-reserialize handler records inbound from
   # `handle_http_request`, but the streaming codec path bypasses that
   # handler entirely — so without this call the http_exchange row's
   # `inbound_connection_id` stays nil for every streaming-path exchange
-  # (FR-033a).
-  #
-  # Also stashes the recorded id on the process dict under
-  # `@streaming_inbound_id_key` so that if the streaming forwarder
-  # later returns `{:fallback, raw_bytes}` and control passes back into
-  # `do_handle_http1_connection_parse`, the parse-reserialize handler's
-  # `maybe_record_plain_http_connection/3` can read it instead of
-  # recording a duplicate row for the same TCP connection.
+  # (FR-033a). If the streaming forwarder later hands the connection back,
+  # the dispatch site carries this id in the `{:fallback, raw_bytes, id}`
+  # tuple so the parse-reserialize handler reuses it.
   defp record_inbound_for_streaming(socket, client_ip, tenant_id, auth_info) do
     connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
     {client_port, _} = get_socket_peername_port(socket)
     auth_method = Map.get(auth_info, :method)
 
-    id =
-      ConnectionRecorder.record_inbound_open(%{
-        connection_id: connection_id,
-        connection_type: :http,
-        client_ip: client_ip,
-        client_port: client_port,
-        target_host: nil,
-        target_port: nil,
-        tenant_id: tenant_id,
-        auth_method: auth_method_to_string(auth_method)
-      })
-
-    Process.put(@streaming_inbound_id_key, id)
-    id
+    ConnectionRecorder.record_inbound_open(%{
+      connection_id: connection_id,
+      connection_type: :http,
+      client_ip: client_ip,
+      client_port: client_port,
+      target_host: nil,
+      target_port: nil,
+      tenant_id: tenant_id,
+      auth_method: auth_method_to_string(auth_method)
+    })
   rescue
     e ->
       Logger.error("[streaming] failed to record inbound connection: #{inspect(e)}")
@@ -7378,19 +7417,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Record a plain HTTP inbound connection (no TLS info).
   # Only records once per connection (skips if already recorded via previous call).
-  # Uses auth_info to check for existing inbound_connection_id (set on first auth).
+  # Uses auth_info to check for existing inbound_connection_id (set on first
+  # auth, or threaded in by `do_handle_http1_connection_parse/5` on the
+  # streaming `{:fallback, raw_bytes, id}` handoff).
   # Returns the inbound_connection_id (newly recorded or existing).
-  #
-  # Also consumes any id stashed on the process dict by the streaming
-  # dispatch path (`record_inbound_for_streaming/4`). This handles the
-  # `{:fallback, raw_bytes}` flow where the streaming codec recorded
-  # the inbound, then handed back to the parse-reserialize handler —
-  # without this lookup, this function would create a duplicate row
-  # for the same TCP connection.
   defp maybe_record_plain_http_connection(socket, request_data, tenant_id) do
-    stashed_id = Process.delete(@streaming_inbound_id_key)
-
-    case stashed_id || get_in(request_data, [:auth_info, :inbound_connection_id]) do
+    case get_in(request_data, [:auth_info, :inbound_connection_id]) do
       nil ->
         connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
         {client_port, _} = get_socket_peername_port(socket)

@@ -72,6 +72,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               # this. Filtered through `DataRedactor` like regular
               # response headers at emit time.
               response_trailers: [],
+              # Spy assertion result evaluated during the exchange
+              # (H1 pool path). Carried on the accumulator — not a
+              # process-dict side channel — so the codec's emit site
+              # can thread `spy_test_info` into the recorder ctx
+              # (T098). Opaque to Recording itself: `emit/2` never
+              # reads it; the owning codec does.
+              spy_result: nil,
               # Lazy body-tee config used by `capture_request_data/2` and
               # `capture_response_data/2` when the caller hasn't pre-
               # allocated tees. `nil` → legacy `BodyTee :discard` default

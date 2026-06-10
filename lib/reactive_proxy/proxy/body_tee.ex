@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         {:inline, body, size, true}  -> ...      # in-memory, truncated
         {:file, path, size}          -> ...      # spilled to disk
         {:discarded, size}           -> ...      # nothing captured
+        {:capture_failed, size}      -> ...      # file write failed mid-stream
       end
 
   On crash paths where `finalize/1` is not reached, call `discard/1` to
@@ -66,6 +67,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           {:inline, binary(), non_neg_integer(), boolean()}
           | {:file, String.t(), non_neg_integer()}
           | {:discarded, non_neg_integer()}
+          | {:capture_failed, non_neg_integer()}
 
   defstruct [
     :mode,
@@ -80,7 +82,8 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     acc: [],
     acc_size: 0,
     total_size: 0,
-    truncated?: false
+    truncated?: false,
+    capture_failed?: false
   ]
 
   @type t :: %__MODULE__{
@@ -96,7 +99,8 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           acc: iodata(),
           acc_size: non_neg_integer(),
           total_size: non_neg_integer(),
-          truncated?: boolean()
+          truncated?: boolean(),
+          capture_failed?: boolean()
         }
 
   @doc """
@@ -160,21 +164,42 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   end
 
   defp capture_binary(%__MODULE__{mode: :file, fd: fd, total_size: total} = tee, bytes) do
-    case IO.binwrite(fd, bytes) do
+    # :file.write/2 (not IO.binwrite/2): the fd is a :raw device, and
+    # IO.binwrite raises ErlangError on write failure instead of
+    # returning an error tuple — which would crash the capture instead
+    # of degrading it.
+    case :file.write(fd, bytes) do
       :ok ->
         %{tee | total_size: total + byte_size(bytes)}
 
       {:error, reason} ->
         Logger.error(
-          "[BodyTee] file write failed for #{tee.file_path}: #{inspect(reason)} — falling back to truncate"
+          "[BodyTee] file write failed for #{tee.file_path}: #{inspect(reason)} — " <>
+            "body capture failed; removing partial file"
         )
 
-        # Close the broken FD and degrade to truncate mode so we don't keep
-        # trying to write. The bytes already on disk are preserved as a
-        # partial recording — we don't unlink, since the caller may want
-        # whatever managed to land. total_size still reflects true size.
+        # Close the broken FD and remove the partial file. The in-memory
+        # accumulator was cleared when file mode opened, so there is no
+        # retrievable prefix left — keeping the partial file would only
+        # orphan it on disk, and reporting it as a truncated-inline body
+        # would fabricate a plausible-looking empty capture. Mark the tee
+        # as capture-failed: subsequent bytes are only counted
+        # (`truncated?` short-circuits the memory path), and `finalize/1`
+        # reports `{:capture_failed, total_size}` so recorders store an
+        # honest "no content captured" result. total_size still reflects
+        # true size.
         _ = File.close(fd)
-        %{tee | mode: :memory, fd: nil, truncated?: true, total_size: total + byte_size(bytes)}
+        _ = File.rm(tee.file_path)
+
+        %{
+          tee
+          | mode: :memory,
+            fd: nil,
+            file_path: nil,
+            truncated?: true,
+            capture_failed?: true,
+            total_size: total + byte_size(bytes)
+        }
     end
   end
 
@@ -227,8 +252,9 @@ defmodule ReactiveProxy.Proxy.BodyTee do
       {:ok, fd, path} ->
         # Flush the in-memory accumulator (which is now exactly `threshold`
         # bytes) to the file, then write the suffix that triggered overflow.
-        with :ok <- IO.binwrite(fd, tee.acc),
-             :ok <- IO.binwrite(fd, suffix) do
+        # :file.write/2 rather than IO.binwrite/2 — see capture_binary/2.
+        with :ok <- :file.write(fd, tee.acc),
+             :ok <- :file.write(fd, suffix) do
           %{tee | mode: :file, fd: fd, file_path: path, acc: [], acc_size: 0}
         else
           {:error, reason} ->
@@ -279,8 +305,15 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     * `{:inline, body, total_size, truncated?}`
     * `{:file, path, total_size}`
     * `{:discarded, total_size}`
+    * `{:capture_failed, total_size}` — a mid-stream file write failed;
+      no captured bytes are retrievable, but `total_size` is the true
+      byte count that crossed the wire
   """
   @spec finalize(t()) :: result()
+  def finalize(%__MODULE__{capture_failed?: true, total_size: total}) do
+    {:capture_failed, total}
+  end
+
   def finalize(%__MODULE__{mode: :discard, total_size: total}) do
     {:discarded, total}
   end
@@ -366,6 +399,19 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         {<<>>, size, {:ok, storage}, content_type}
 
       {:discarded, size} ->
+        {<<>>, size, nil, content_type}
+
+      {:capture_failed, size} ->
+        # A mid-stream file write failure lost the captured bytes. Shape
+        # this like the discard tee (empty body, no pre-baked storage) so
+        # the recorder stores an empty body with the honest
+        # `original_body_size` — NOT a truncated-inline storage map that
+        # claims an empty prefix was captured.
+        Logger.warning(
+          "[BodyTee] body capture failed mid-stream — recording #{size} byte(s) " <>
+            "with no stored content"
+        )
+
         {<<>>, size, nil, content_type}
     end
   end

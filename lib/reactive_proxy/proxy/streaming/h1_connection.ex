@@ -219,6 +219,63 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
+  # A drip-feeding upstream could emit interim 1xx responses indefinitely;
+  # cap the skip loop so a misbehaving/malicious upstream can't drive
+  # unbounded recursion (stack growth) or unbounded wall-clock (each
+  # iteration resets the recv timeout). Same cap as the bridge's
+  # `H2ToH1Translator.@max_interim_responses`.
+  @max_interim_responses 8
+
+  @doc """
+  Like `recv_response_head/2`, but skips interim (1xx) response heads and
+  returns the first FINAL (status >= 200) response.
+
+  RFC 7231 §6.2: 1xx is interim — the final response follows on the same
+  connection. Treating an unsolicited `100 Continue` or a `103 Early
+  Hints` as the final response would leave the REAL response sitting in
+  `recv_buffer`: the connection looks drained, gets checked back into the
+  pool, and the next request on this worker reads the previous exchange's
+  response as its own (cross-request response smuggling).
+
+  Interim responses are DROPPED, not forwarded to the inbound client:
+
+    * `Expect: 100-continue` is handled locally at the proxy's inbound
+      boundary and the header is stripped before the request goes
+      upstream, so any 1xx arriving here is unsolicited.
+    * `103 Early Hints` is a pure optimization that RFC 8297 explicitly
+      allows recipients to ignore, and RFC 9110 §15.2 permits a proxy to
+      drop 1xx responses it does not forward.
+
+  `101 Switching Protocols` is NOT skipped: it is terminal (the upstream
+  switches protocols and never sends a >= 200 response), so looping on it
+  would block until `timeout_ms`. Callers see the 101 as-is.
+
+  After `@max_interim_responses` interim heads the connection is marked
+  `discard?` and `{:error, :too_many_interim_responses, conn}` is
+  returned.
+  """
+  @spec recv_response_head_skipping_interim(t(), pos_integer()) ::
+          {:ok, status :: pos_integer(), headers :: [{binary(), binary()}], raw :: binary(), t()}
+          | {:error, term(), t()}
+  def recv_response_head_skipping_interim(%__MODULE__{} = conn, timeout_ms \\ 30_000) do
+    do_recv_head_skipping_interim(conn, timeout_ms, 0)
+  end
+
+  defp do_recv_head_skipping_interim(conn, _timeout_ms, attempts)
+       when attempts >= @max_interim_responses do
+    {:error, :too_many_interim_responses, %{conn | discard?: true}}
+  end
+
+  defp do_recv_head_skipping_interim(conn, timeout_ms, attempts) do
+    case recv_response_head(conn, timeout_ms) do
+      {:ok, status, _headers, _raw, conn} when status in 100..199 and status != 101 ->
+        do_recv_head_skipping_interim(conn, timeout_ms, attempts + 1)
+
+      other ->
+        other
+    end
+  end
+
   ## ── recv: response body → inbound socket ─────────────────────────────
 
   @spec recv_body_to(t(), term(), keyword()) ::
@@ -272,6 +329,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
     do_recv_close_delimited(conn, inbound, tee, acc, timeout)
+  end
+
+  @doc """
+  Mark the current response as bodyless regardless of what the framing
+  headers said, completing the exchange without any body recv.
+
+  Needed for `HEAD` responses: RFC 9110 §9.3.2 — the response MUST NOT
+  carry a body even when `Content-Length` / `Transfer-Encoding` describe
+  the body the corresponding `GET` would have had, and the connection
+  doesn't know the request method, so `response_body_mode` may say
+  `:content_length`/`:chunked` while zero body bytes will ever arrive.
+  Callers that skip the body recv for such responses must still mark the
+  conn drained (`send_request_head/3` set `drained?: false`) or
+  `confirm_drain/1` refuses the pool check-in.
+  """
+  @spec mark_response_bodyless(t()) :: t()
+  def mark_response_bodyless(%__MODULE__{} = conn) do
+    %{
+      conn
+      | phase: :response_done,
+        drained?: true,
+        response_body_mode: :none,
+        response_body_remaining: 0
+    }
   end
 
   ## ── drain semantics ──────────────────────────────────────────────────

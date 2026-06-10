@@ -52,9 +52,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Codec do
   - `:trailers`        → write trailer bytes verbatim to upstream
   - `:done`            → optionally return inbound socket to listener pool
 
-  The body-tee module (`Streaming.Http1BodyTee`) is the lower-level
-  helper used by the forwarder for the I/O loop; this codec only deals
-  with parsing-as-side-effect and event emission.
+  The forwarder owns the I/O loop (prebuffering and tee live in
+  `H1PoolForwarder` / `BodyTee`); this codec only deals with
+  parsing-as-side-effect and event emission.
   """
 
   alias ReactiveProxy.Proxy.Streaming.Http1RequestParser

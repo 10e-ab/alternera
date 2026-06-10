@@ -601,6 +601,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   rescue
     error ->
       Logger.error("Failed to record HTTP exchange: #{inspect(error)}")
+      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
       {:error, error}
   end
 
@@ -825,7 +826,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       _ ->
         do_store_request_body(
-          prepared_request.body,
+          prepared_request[:body],
           prepared_request,
           record_id,
           tenant_id,
@@ -1164,7 +1165,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       client_ip: prepared_request.client_ip,
       user_agent: prepared_request.user_agent,
       requested_at: prepared_request.requested_at,
-      auth_method: prepared_request.auth_method,
+      auth_method: stringify_auth_method(prepared_request.auth_method),
       auth_ip: prepared_request.auth_ip,
       # Protocol information
       client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
@@ -1227,7 +1228,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       client_ip: prepared_request.client_ip,
       user_agent: prepared_request.user_agent,
       requested_at: prepared_request.requested_at,
-      auth_method: prepared_request.auth_method,
+      auth_method: stringify_auth_method(prepared_request.auth_method),
       auth_ip: prepared_request.auth_ip,
       # Protocol information
       client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
@@ -1483,10 +1484,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     []
   end
 
+  # Same vocabulary as Streaming.Recording.stringify_auth_method/1 —
+  # the column is varchar, so atom auth methods must not reach the insert.
+  defp stringify_auth_method(nil), do: nil
+  defp stringify_auth_method("unknown"), do: nil
+  defp stringify_auth_method(value) when is_atom(value), do: Atom.to_string(value)
+  defp stringify_auth_method(value) when is_binary(value), do: value
+  defp stringify_auth_method(_), do: nil
+
   # Extract protocol information from response
   defp extract_protocol_info(%Response{} = response) do
-    # Check if response has private data with protocol info
-    private = Map.get(response, :private, %{})
+    # Check if response has private data with protocol info.
+    # Map.get/3 returns the stored nil when the struct field is unset,
+    # so the default must come from || instead.
+    private = Map.get(response, :private) || %{}
 
     # Use || to handle both missing keys AND nil values
     %{

@@ -502,6 +502,124 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
     end
   end
 
+  describe "recv_response_head_skipping_interim/2" do
+    test "interim 103 before the final 200 is skipped; conn stays reusable" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      # Exchange 1: upstream emits an unsolicited 103 Early Hints before
+      # the real 200.
+      {:ok, conn} =
+        H1Connection.send_request_head(conn, "GET /a HTTP/1.1\r\n", "Host: x\r\n\r\n")
+
+      {:ok, _} = read_n(peer, byte_size("GET /a HTTP/1.1\r\nHost: x\r\n\r\n"))
+
+      :ok =
+        :gen_tcp.send(
+          peer,
+          "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n" <>
+            "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nONE"
+        )
+
+      assert {:ok, 200, _headers, raw, conn} =
+               H1Connection.recv_response_head_skipping_interim(conn, 1_000)
+
+      assert String.starts_with?(raw, "HTTP/1.1 200 OK")
+      {:ok, 3, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+      {:ok, "ONE"} = read_n(inbound_client, 3)
+      assert :ok = H1Connection.confirm_drain(conn)
+
+      # Exchange 2 on the SAME conn — pre-fix the 200 head would have been
+      # left in recv_buffer and smuggled into this response.
+      {inbound_server_2, inbound_client_2} = inbound_pair()
+
+      {:ok, conn} =
+        H1Connection.send_request_head(conn, "GET /b HTTP/1.1\r\n", "Host: x\r\n\r\n")
+
+      {:ok, _} = read_n(peer, byte_size("GET /b HTTP/1.1\r\nHost: x\r\n\r\n"))
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nTWO")
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head_skipping_interim(conn, 1_000)
+      {:ok, 3, conn} = H1Connection.recv_body_to(conn, inbound_server_2, [])
+      {:ok, "TWO"} = read_n(inbound_client_2, 3)
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+
+    test "unsolicited 100 Continue is skipped" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      :ok =
+        :gen_tcp.send(
+          peer,
+          "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n"
+        )
+
+      assert {:ok, 204, _, _, conn} =
+               H1Connection.recv_response_head_skipping_interim(conn, 1_000)
+
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+
+    test "101 Switching Protocols is terminal — returned, not skipped" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\n\r\n")
+
+      assert {:ok, 101, _, _, _conn} =
+               H1Connection.recv_response_head_skipping_interim(conn, 1_000)
+    end
+
+    test "a drip-feed of interim responses is capped and discards the conn" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      interim = "HTTP/1.1 100 Continue\r\n\r\n"
+      :ok = :gen_tcp.send(peer, String.duplicate(interim, 8))
+
+      assert {:error, :too_many_interim_responses, conn} =
+               H1Connection.recv_response_head_skipping_interim(conn, 1_000)
+
+      assert :discard = H1Connection.confirm_drain(conn)
+    end
+  end
+
+  describe "mark_response_bodyless/1 — HEAD-style exchanges" do
+    test "HEAD response with Content-Length finalizes drained; conn reusable" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      {:ok, conn} =
+        H1Connection.send_request_head(conn, "HEAD /a HTTP/1.1\r\n", "Host: x\r\n\r\n")
+
+      {:ok, _} = read_n(peer, byte_size("HEAD /a HTTP/1.1\r\nHost: x\r\n\r\n"))
+      # HEAD: framing headers describe the body a GET would have had —
+      # zero body bytes follow.
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n")
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      # send_request_head set drained?: false — without the bodyless mark
+      # the pool check-in is refused.
+      assert {:error, :not_drained} = H1Connection.confirm_drain(conn)
+
+      conn = H1Connection.mark_response_bodyless(conn)
+      assert :ok = H1Connection.confirm_drain(conn)
+
+      # Second exchange on the same conn works (nothing left unread, no
+      # stray state from the bodyless response).
+      {inbound_server, inbound_client} = inbound_pair()
+
+      {:ok, conn} =
+        H1Connection.send_request_head(conn, "GET /b HTTP/1.1\r\n", "Host: x\r\n\r\n")
+
+      {:ok, _} = read_n(peer, byte_size("GET /b HTTP/1.1\r\nHost: x\r\n\r\n"))
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      {:ok, 2, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+      {:ok, "OK"} = read_n(inbound_client, 2)
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+  end
+
   describe "idle-reuse tracking (stale keep-alive guard)" do
     test "a fresh (never-pooled) connection is not reused and has no idle age" do
       conn = H1Connection.new(host: "127.0.0.1", port: 80, scheme: :http)

@@ -453,9 +453,38 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
            unwrap_chunked: true
          ) do
       {:ok, total, conn} ->
-        # Final end_stream marker on the response: a zero-length DATA
-        # with end_stream:true.
-        send(owner_pid, {:translator, ref, {:response_data, <<>>, true}})
+        # End-of-stream signalling: exactly ONE of the two events below.
+        #
+        # When the upstream chunked body carried trailing headers
+        # (`conn.response_trailers`, captured by `recv_body_to` with
+        # `unwrap_chunked: true`), emit them as a `{:response_trailers, _}`
+        # event — the owner (H2HolderCodec) encodes them as a trailing
+        # HEADERS frame with END_STREAM set, mirroring how the holder path
+        # delivers upstream H2 trailers as its final headers event. Emitting
+        # the zero-length end_stream DATA as well would be a protocol error
+        # (frames after END_STREAM). Connection-specific headers are dropped
+        # by `TrailerTranslator.chunked_trailers_to_h2/1` (hop-by-hop set),
+        # which can leave the list empty — fall back to the plain
+        # end-of-stream DATA marker in that case. Guard on `:chunked`:
+        # `response_trailers` is only reset/captured by the chunked recv
+        # path, so on a pooled connection a content-length response could
+        # otherwise replay stale trailers from a previous exchange.
+        h2_trailers =
+          case conn.response_body_mode do
+            :chunked -> TrailerTranslator.chunked_trailers_to_h2(conn.response_trailers)
+            _ -> []
+          end
+
+        case h2_trailers do
+          [] ->
+            # Final end_stream marker on the response: a zero-length DATA
+            # with end_stream:true.
+            send(owner_pid, {:translator, ref, {:response_data, <<>>, true}})
+
+          trailers ->
+            send(owner_pid, {:translator, ref, {:response_trailers, trailers}})
+        end
+
         {:ok, total, conn}
 
       {:error, reason, conn} ->

@@ -336,6 +336,10 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         end
 
       {:h2_stream, ^ref, {:data, bytes, end_stream?}} ->
+        # Receive-side backpressure ack: this loop consumes DATA as fast as
+        # it arrives (callback + accumulate), so confirm consumption right
+        # away — the holder only credits the upstream over acked bytes.
+        H2ConnectionHolder.ack_recv(handle, byte_size(bytes))
         safe_callback(callback, {:data, bytes})
         new_body = [body_acc, bytes]
 
@@ -927,6 +931,9 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         end
 
       {:h2_stream, ^ref, {:data, bytes, end_stream?}} ->
+        # Receive-side backpressure ack: consumed immediately (emit +
+        # accumulate) — the holder only credits the upstream over acked bytes.
+        H2ConnectionHolder.ack_recv(handle, byte_size(bytes))
         emit_data(callback, bytes)
         new_body = [body_acc, bytes]
 

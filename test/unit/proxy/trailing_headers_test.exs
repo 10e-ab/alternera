@@ -14,11 +14,11 @@ defmodule ReactiveProxy.Proxy.TrailingHeadersTest do
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
 
   describe "trailers_to_map/1" do
-    test "converts list of {key, value} tuples to lowercase-keyed map" do
+    test "converts list of {key, value} tuples to a map preserving original key case" do
       trailers = [{"X-Checksum", "abc123"}, {"x-timing", "45ms"}]
       result = HttpExchangeRecorder.trailers_to_map(trailers)
 
-      assert result == %{"x-checksum" => "abc123", "x-timing" => "45ms"}
+      assert result == %{"X-Checksum" => "abc123", "x-timing" => "45ms"}
     end
 
     test "returns empty map for empty list" do
@@ -37,11 +37,18 @@ defmodule ReactiveProxy.Proxy.TrailingHeadersTest do
       assert result == %{"x-tag" => "first, second"}
     end
 
-    test "normalises keys to lowercase" do
+    test "preserves original key case (header keys are stored original-case)" do
       trailers = [{"X-GRPC-STATUS", "0"}, {"Content-MD5", "deadbeef"}]
       result = HttpExchangeRecorder.trailers_to_map(trailers)
 
-      assert result == %{"x-grpc-status" => "0", "content-md5" => "deadbeef"}
+      assert result == %{"X-GRPC-STATUS" => "0", "Content-MD5" => "deadbeef"}
+    end
+
+    test "combines duplicates case-insensitively under the first-seen key" do
+      trailers = [{"X-Tag", "first"}, {"x-tag", "second"}]
+      result = HttpExchangeRecorder.trailers_to_map(trailers)
+
+      assert result == %{"X-Tag" => "first, second"}
     end
   end
 
@@ -91,8 +98,8 @@ defmodule ReactiveProxy.Proxy.TrailingHeadersTest do
     end
 
     test "case-insensitive: redacts regardless of stored key case", %{tenant: tenant} do
-      # trailers_to_map normalises to lowercase, but test that redaction
-      # still works even if a non-normalised map is passed
+      # trailers_to_map preserves original key case, so redaction must
+      # match configured (lowercase) names case-insensitively
       trailer_map = %{"X-Secret-Token" => "value", "X-AUTH" => "bearer"}
 
       result = DataRedactor.redact_headers(trailer_map, tenant.id)

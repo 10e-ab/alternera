@@ -183,9 +183,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       assert {:ok, %{open_streams: 0}} = H2ConnectionHolder.capacity(holder)
     end
 
-    test "upstream HEADERS without END_HEADERS is a connection-level GOAWAY(PROTOCOL_ERROR)" do
+    test "upstream header block split across HEADERS + CONTINUATION is reassembled and delivered" do
       {holder, peer} = loopback_pair_with_holder()
       peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      # Drain the HEADERS the holder sent on open.
+      {_, _} = recv_one_frame(peer, peer_state())
+
+      # Peer sends the response header block split across HEADERS (no
+      # END_HEADERS) + CONTINUATION (END_HEADERS) — must reach the caller
+      # as ONE logical headers event, not kill the shared connection.
+      {:ok, block, _} =
+        H2HpackCodecPair.encode(peer_hpack, [{":status", "200"}, {"x-extra", "v"}])
+
+      split = div(byte_size(block), 2)
+      <<frag1::binary-size(split), frag2::binary>> = block
+      :ok = :gen_tcp.send(peer, encode_frame(0x1, 0x0, sid, frag1))
+      :ok = :gen_tcp.send(peer, encode_frame(0x9, 0x4, sid, frag2))
+
+      assert_receive {:h2_stream, ^ref, {:headers, decoded, false}}, 1_000
+      assert {":status", "200"} in decoded
+      assert {"x-extra", "v"} in decoded
+
+      # Connection survives — no GOAWAY, holder still serving.
+      assert {:ok, %{open_streams: 1, draining?: false}} = H2ConnectionHolder.capacity(holder)
+    end
+
+    test "bare CONTINUATION from upstream is a connection-level GOAWAY(PROTOCOL_ERROR)" do
+      {holder, peer} = loopback_pair_with_holder()
 
       {:ok, %{upstream_stream_id: sid, ref: _ref}} =
         H2ConnectionHolder.open_stream(
@@ -197,20 +229,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       # Drain the HEADERS the holder sent on open.
       {_, _} = recv_one_frame(peer, peer_state())
 
-      # Peer sends response HEADERS WITHOUT END_HEADERS (flags = 0) — the
-      # start of a CONTINUATION sequence the holder doesn't support. Per
-      # RFC 7540 §6.10 this is a connection error, NOT a stream error: the
-      # holder must answer with GOAWAY(PROTOCOL_ERROR), not RST_STREAM.
-      {:ok, block, _} = H2HpackCodecPair.encode(peer_hpack, [{":status", "200"}])
-      :ok = :gen_tcp.send(peer, encode_frame(0x1, 0x0, sid, block))
+      # CONTINUATION with no preceding END_HEADERS-less HEADERS — connection
+      # error per RFC 7540 §6.10: GOAWAY(PROTOCOL_ERROR) + closed broadcast.
+      :ok = :gen_tcp.send(peer, encode_frame(0x9, 0x4, sid, <<0x82>>))
 
       {frame, _ps} = recv_one_frame(peer, peer_state())
       assert {:goaway, _last_id, 0x1, _debug} = frame
 
       # Caller is told the whole connection closed (not just one stream reset).
+      # The router rejects the bare CONTINUATION with :unexpected_continuation,
+      # which the holder surfaces verbatim as {:protocol_error, reason}.
       assert_receive {:h2_holder, ^holder,
-                      {:closed, {:protocol_error, :continuation_unsupported}}},
+                      {:closed, {:protocol_error, :unexpected_continuation}}},
                      1_000
+    end
+
+    test "header blocks larger than the peer's MAX_FRAME_SIZE open via HEADERS + CONTINUATION" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      # ~40 KB of incompressible header value — the HPACK-encoded block
+      # exceeds the default 16_384 MAX_FRAME_SIZE, so the holder must split
+      # it instead of returning {:error, :header_block_too_large}.
+      big = Base.encode64(:crypto.strong_rand_bytes(30_000))
+
+      headers = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "x"},
+        {":path", "/"},
+        {"x-big", big}
+      ]
+
+      assert {:ok, %{upstream_stream_id: sid}} =
+               H2ConnectionHolder.open_stream(holder, headers, true)
+
+      # The peer-side router reassembles the HEADERS + CONTINUATION sequence
+      # into one logical frame whose decoded field set matches what was sent.
+      {frame, _ps} = recv_one_frame(peer, peer_state())
+      assert {:headers, ^sid, true, true, header_block} = frame
+      assert byte_size(header_block) > 16_384
+
+      {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), header_block)
+      assert decoded == headers
     end
   end
 
@@ -401,6 +461,150 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       {:error, :timeout} ->
         {acc, ps, sid}
+    end
+  end
+
+  describe "receive-side backpressure (credit-on-ack)" do
+    test "no WINDOW_UPDATE for dispatched-but-unacked DATA; ack triggers the crediting" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid, ref: ref} = handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      _ = send_peer_headers(peer, peer_hpack, sid, [{":status", "200"}], false)
+
+      # 3 × 16_000 = 48_000 bytes — well past the 32 KiB crediting threshold.
+      chunk = String.duplicate("a", 16_000)
+      send_peer_data(peer, sid, chunk, false)
+      send_peer_data(peer, sid, chunk, false)
+      send_peer_data(peer, sid, chunk, false)
+
+      assert_receive {:h2_stream, ^ref, {:headers, _, false}}, 1_000
+      for _ <- 1..3, do: assert_receive({:h2_stream, ^ref, {:data, ^chunk, false}}, 1_000)
+
+      # The consumer (us) has NOT acked — the holder must not credit the
+      # upstream for dispatched-but-unacked bytes. (Credit-on-receipt is the
+      # OOM hole: it decouples upstream send rate from consumer consumption.)
+      assert {:error, :timeout} = :gen_tcp.recv(peer, 0, 300)
+
+      # Ack the bytes — the holder now owes WINDOW_UPDATE on both scopes.
+      :ok = H2ConnectionHolder.ack_recv(handle, 48_000)
+
+      {f1, ps} = recv_one_frame(peer, ps)
+      assert {:window_update, 0, 48_000} = f1
+      {f2, _ps} = recv_one_frame(peer, ps)
+      assert {:window_update, ^sid, 48_000} = f2
+    end
+
+    test "a stream released with unacked bytes credits the CONNECTION accounting" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      # Stream A: 20_000 unacked bytes (below the 32 KiB threshold), then the
+      # caller resets it. The stream-level window dies with the stream, but
+      # the bytes must fold into the shared CONNECTION accounting — otherwise
+      # the connection window leaks and the whole holder starves.
+      {:ok, %{upstream_stream_id: sid_a, ref: ref_a} = handle_a} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/a"}],
+          true
+        )
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      peer_hpack = send_peer_headers(peer, peer_hpack, sid_a, [{":status", "200"}], false)
+      send_peer_data(peer, sid_a, String.duplicate("a", 16_000), false)
+      send_peer_data(peer, sid_a, String.duplicate("a", 4_000), false)
+      assert_receive {:h2_stream, ^ref_a, {:data, _, false}}, 1_000
+
+      :ok = H2ConnectionHolder.reset_stream(handle_a, 8)
+      {frame, ps} = recv_one_frame(peer, ps)
+      assert {:rst_stream, ^sid_a, 8} = frame
+
+      # Credited 20_000 < threshold — still no WINDOW_UPDATE.
+      assert {:error, :timeout} = :gen_tcp.recv(peer, 0, 300)
+
+      # Stream B: 15_000 ACKED bytes push the connection drained count to
+      # 35_000 (> 32_767) → the connection-level WINDOW_UPDATE fires, carrying
+      # BOTH streams' bytes. Stream B's own drained count (15_000) stays under
+      # the threshold — no stream-level update.
+      {:ok, %{upstream_stream_id: sid_b, ref: ref_b} = handle_b} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/b"}],
+          true
+        )
+
+      {_, ps} = recv_one_frame(peer, ps)
+      _ = send_peer_headers(peer, peer_hpack, sid_b, [{":status", "200"}], false)
+      send_peer_data(peer, sid_b, String.duplicate("b", 15_000), false)
+      assert_receive {:h2_stream, ^ref_b, {:data, _, false}}, 1_000
+
+      :ok = H2ConnectionHolder.ack_recv(handle_b, 15_000)
+
+      {wu, ps} = recv_one_frame(peer, ps)
+      assert {:window_update, 0, 35_000} = wu
+
+      # No stream-level update for B (under threshold), nothing else queued.
+      assert {:error, :timeout} = :gen_tcp.recv(peer, 0, 200)
+      _ = ps
+    end
+
+    test "send_data_async frames bytes to upstream (happy path)" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "POST"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          false
+        )
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      assert :ok = H2ConnectionHolder.send_data_async(handle, "async body", true)
+
+      sid = handle.upstream_stream_id
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:data, ^sid, true, "async body"} = frame
+    end
+
+    test "send_data_async overflow pushes {:send_error, :send_queue_overflow} on the event channel" do
+      # Stream window 0: every async byte buffers in `pending`. Pushing past
+      # the 16 MiB per-stream cap must RST the upstream stream, release the
+      # slot, and surface the failure as an event (a cast has no reply).
+      {holder, peer} = loopback_pair_with_holder(peer_settings: [initial_window_size: 0])
+
+      {:ok, %{upstream_stream_id: sid, ref: ref} = handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "POST"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          false
+        )
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      :ok =
+        H2ConnectionHolder.send_data_async(handle, :binary.copy("a", 16 * 1024 * 1024 + 1), true)
+
+      assert_receive {:h2_stream, ^ref, {:send_error, :send_queue_overflow}}, 2_000
+
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:rst_stream, ^sid, 0x8} = frame
+
+      assert {:ok, %{open_streams: 0}} = H2ConnectionHolder.capacity(holder)
     end
   end
 
@@ -629,6 +833,197 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       {dframe, _ps} = recv_one_frame(peer, ps)
       assert {:data, ^sid, false, payload} = dframe
       assert byte_size(payload) == 100
+    end
+  end
+
+  describe "zero-increment WINDOW_UPDATE (RFC 7540 §6.9)" do
+    test "on a stream: RST_STREAM(PROTOCOL_ERROR), slot released, connection survives" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      # WINDOW_UPDATE with increment = 0 on the stream — must NOT crash the
+      # holder; it answers RST_STREAM(PROTOCOL_ERROR) and releases the slot.
+      :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, sid, <<0::1, 0::31>>))
+
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:rst_stream, ^sid, 0x1} = frame
+
+      # Caller is told the stream was reset so it can finalize.
+      assert_receive {:h2_stream, ^ref, {:rst_stream, 0x1}}, 1_000
+
+      # Holder survives with the slot released.
+      assert {:ok, %{open_streams: 0, draining?: false}} = H2ConnectionHolder.capacity(holder)
+    end
+
+    test "on the connection (stream 0): GOAWAY(PROTOCOL_ERROR) + closed broadcast, no crash" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, _handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      # Connection-level WINDOW_UPDATE with increment = 0 — orderly
+      # GOAWAY(PROTOCOL_ERROR) + close, with live callers notified.
+      :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, 0, <<0::1, 0::31>>))
+
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:goaway, _last_id, 0x1, _debug} = frame
+
+      assert_receive {:h2_holder, ^holder,
+                      {:closed, {:protocol_error, :zero_window_increment}}},
+                     1_000
+
+      # Exactly one close notification (terminate/2 must not double-notify).
+      refute_receive {:h2_holder, ^holder, {:closed, _}}, 200
+    end
+  end
+
+  describe "terminate/2 close broadcast" do
+    test "stopping the holder notifies live stream callers instead of letting them stall" do
+      {holder, _peer} = loopback_pair_with_holder()
+
+      {:ok, _handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      :ok = GenServer.stop(holder, :normal)
+
+      assert_receive {:h2_holder, ^holder, {:closed, :holder_terminated}}, 1_000
+    end
+
+    test "an already-broadcast close path is not double-notified from terminate/2" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, _handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      ps = peer_state()
+      {_, _ps} = recv_one_frame(peer, ps)
+
+      # Peer closes the socket — handle_info broadcasts :upstream_closed,
+      # then the holder stops and terminate/2 runs. The guard must keep the
+      # second broadcast from firing.
+      :ok = :gen_tcp.close(peer)
+
+      assert_receive {:h2_holder, ^holder, {:closed, :upstream_closed}}, 1_000
+      refute_receive {:h2_holder, ^holder, {:closed, _}}, 200
+    end
+  end
+
+  describe "trailers behind window-blocked DATA" do
+    test "trailing HEADERS is deferred until pending DATA drains — no DATA after END_STREAM" do
+      # initial_window_size 256 + max_frame_size 128: a 1024-byte send puts
+      # 256 bytes on the wire and buffers 768 in `pending`.
+      {holder, peer} =
+        loopback_pair_with_holder(peer_settings: [initial_window_size: 256, max_frame_size: 128])
+
+      {:ok, handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "POST"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          false
+        )
+
+      %{upstream_stream_id: sid, ref: ref} = handle
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      :ok = H2ConnectionHolder.send_data(handle, String.duplicate("a", 1024), false)
+      assert_receive {:h2_stream, ^ref, :flow_paused}, 500
+
+      # Trailers sent while 768 bytes are still window-blocked. The holder
+      # must queue them, NOT emit HEADERS+END_STREAM ahead of the DATA.
+      assert :ok = H2ConnectionHolder.send_trailers(handle, [{"x-checksum", "abc"}])
+
+      # Everything currently on the wire is DATA (256 bytes) — no HEADERS.
+      {pre_frames, ps} = recv_frames_until_quiet(peer, ps)
+      assert Enum.all?(pre_frames, &match?({:data, ^sid, false, _}, &1))
+      assert pre_frames |> Enum.map(fn {:data, _, _, d} -> byte_size(d) end) |> Enum.sum() == 256
+
+      # Open the window; the remaining 768 DATA bytes must arrive BEFORE the
+      # trailing HEADERS(+END_STREAM).
+      :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, sid, <<0::1, 2048::31>>))
+      assert_receive {:h2_stream, ^ref, :flow_resumed}, 500
+
+      {post_frames, _ps} = recv_frames_until_quiet(peer, ps)
+
+      data_bytes =
+        post_frames
+        |> Enum.filter(&match?({:data, ^sid, _, _}, &1))
+        |> Enum.map(fn {:data, _, _, d} -> byte_size(d) end)
+        |> Enum.sum()
+
+      assert data_bytes == 768
+
+      # The trailing HEADERS must be the LAST frame and carry END_STREAM.
+      assert {:headers, ^sid, true, true, block} = List.last(post_frames)
+      {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
+      assert decoded == [{"x-checksum", "abc"}]
+    end
+
+    test "trailers with no pending DATA are sent immediately" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      {:ok, handle} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "POST"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          false
+        )
+
+      %{upstream_stream_id: sid} = handle
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      :ok = H2ConnectionHolder.send_data(handle, "body", false)
+      assert :ok = H2ConnectionHolder.send_trailers(handle, [{"x-done", "1"}])
+
+      {dframe, ps} = recv_one_frame(peer, ps)
+      assert {:data, ^sid, false, "body"} = dframe
+
+      {hframe, _ps} = recv_one_frame(peer, ps)
+      assert {:headers, ^sid, true, true, _block} = hframe
+    end
+  end
+
+  # Read and parse frames until the socket goes quiet for 200 ms. Frames
+  # already parsed-but-unconsumed (ps.pending) come first to preserve order.
+  defp recv_frames_until_quiet(sock, ps) do
+    do_recv_quiet(sock, %{ps | pending: []}, ps.pending)
+  end
+
+  defp do_recv_quiet(sock, ps, acc) do
+    case :gen_tcp.recv(sock, 0, 200) do
+      {:ok, bytes} ->
+        {:ok, frames, router} = H2FrameRouter.feed(ps.router, bytes)
+        do_recv_quiet(sock, %{ps | router: router}, acc ++ frames)
+
+      {:error, :timeout} ->
+        {acc, ps}
     end
   end
 end

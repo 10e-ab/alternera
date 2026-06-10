@@ -185,22 +185,26 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
     end
   end
 
-  defp unmask(data, <<m1, m2, m3, m4>>),
-    do: do_unmask(data, {m1, m2, m3, m4}, 0, [])
+  # XOR the payload against the 4-byte mask key repeated to payload
+  # length (RFC 6455 §5.3). Runs on the relay's hot path (client→server
+  # frames are always masked), so this is a single `:crypto.exor` over
+  # the whole payload rather than a per-byte recursion.
+  #
+  # Public (`@doc false`) so the unit test can pin byte-identical output
+  # against a reference implementation.
+  @doc false
+  @spec unmask(binary(), <<_::32>>) :: binary()
+  def unmask(<<>>, <<_::binary-size(4)>>), do: <<>>
 
-  defp do_unmask(<<>>, _mask, _i, acc),
-    do: IO.iodata_to_binary(Enum.reverse(acc))
+  def unmask(data, <<_::binary-size(4)>> = mask) do
+    size = byte_size(data)
 
-  defp do_unmask(<<b, rest::binary>>, {m1, m2, m3, m4} = mask, i, acc) do
-    m =
-      case rem(i, 4) do
-        0 -> m1
-        1 -> m2
-        2 -> m3
-        3 -> m4
-      end
+    repeated =
+      mask
+      |> :binary.copy(div(size, 4) + 1)
+      |> binary_part(0, size)
 
-    do_unmask(rest, mask, i + 1, [Bitwise.bxor(b, m) | acc])
+    :crypto.exor(data, repeated)
   end
 
   defp bool_to_bit(true), do: 1

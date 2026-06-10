@@ -12,9 +12,9 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
 
   Tenant has a mock with a `request_body_json` matcher. The proxy:
 
-    1. Pre-buffers the chunked body via `Http1BodyTee.pre_buffer/4`,
-       capturing the byte-faithful chunk-encoded bytes and feeding
-       decoded body bytes to the inspection buffer.
+    1. Pre-buffers the chunked body (forwarder prebuffer), capturing
+       the chunk-encoded bytes verbatim and feeding decoded body bytes
+       to the inspection buffer.
     2. Under-cap: hands the *decoded* view (via
        `InspectionBuffer.peek_decoded/1`) to the matcher engine — the
        byte-faithful body carries chunk framing matchers can't parse —

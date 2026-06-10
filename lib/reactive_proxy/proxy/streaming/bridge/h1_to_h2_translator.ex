@@ -29,8 +29,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   require Logger
 
-  alias ReactiveProxy.Proxy.RoutingRuleTransformer
-  alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, SpyInjection}
+  alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, ResponseRuleTransforms, SpyInjection}
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
 
   # RFC 7540 §7 error code — stream no longer needed.
@@ -342,12 +341,37 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         Logger.warning("[H1ToH2Translator] holder closed mid-exchange: #{inspect(reason)}")
         finalize(state, {:upstream_closed, reason})
 
-      {:h2_holder, _holder_pid, {:goaway, _last_id, code}} ->
-        Logger.warning(
-          "[H1ToH2Translator] holder GOAWAY mid-exchange: 0x#{Integer.to_string(code, 16)}"
-        )
+      {:h2_holder, _holder_pid, {:goaway, last_id, code}} ->
+        # GOAWAY is a broadcast to ALL of the holder's callers, but per
+        # RFC 7540 §6.8 the upstream still completes streams with id <=
+        # last_stream_id — only streams ABOVE it were refused. The holder
+        # mirrors that: it keeps serving streams <= last_id and delivers a
+        # synthetic `{:rst_stream, REFUSED_STREAM}` to streams > last_id.
+        # Finalizing indiscriminately here turned every in-flight bridged
+        # exchange into a 502 (pre-headers) or a truncated body (mid-body)
+        # the moment the upstream began a graceful drain.
+        if state.stream_handle.upstream_stream_id <= last_id do
+          Logger.debug(
+            "[H1ToH2Translator] holder GOAWAY (last_id=#{last_id}, " <>
+              "code=0x#{Integer.to_string(code, 16)}) does not refuse our stream " <>
+              "#{state.stream_handle.upstream_stream_id}; continuing"
+          )
 
-        finalize(state, :upstream_goaway)
+          loop(state)
+        else
+          Logger.warning(
+            "[H1ToH2Translator] holder GOAWAY refused our stream " <>
+              "#{state.stream_handle.upstream_stream_id} (last_id=#{last_id}, " <>
+              "code=0x#{Integer.to_string(code, 16)})"
+          )
+
+          # Our stream id > last_id: the upstream provably never processed
+          # the request, so use a REFUSED-style (retry-safe) reason. The
+          # holder's synthetic `{:rst_stream, REFUSED_STREAM}` for this
+          # stream is moot — finalize exits the process and the message is
+          # dropped.
+          finalize(state, {:goaway_refused, code})
+        end
 
       {:h2_holder, _holder_pid, {:settings_changed, _diff}} ->
         # Informational — the holder already applied the new peer settings.
@@ -485,10 +509,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     case send_result do
       {:error, reason} ->
         # Client closed mid-download: stop forwarding the rest of the body and
-        # finalize now rather than streaming megabytes into a dead socket.
+        # finalize now rather than streaming megabytes into a dead socket. No
+        # ack — abort_inbound_closed RSTs the stream and the holder folds the
+        # unacked bytes into its connection accounting on release.
         abort_inbound_closed(state, reason)
 
       _ok ->
+        # The chunk is on the inbound wire (or deliberately dropped on the
+        # `:unset` protocol-violation leg — consumed either way): confirm
+        # consumption so the holder's WINDOW_UPDATE crediting advances.
+        # The write above is a synchronous gen_tcp/ssl send, so acking here
+        # ties the upstream's send rate to the inbound client's drain rate.
+        ack_upstream_recv(state, byte_size(bytes))
+
         state =
           state
           |> capture_for_recording(bytes)
@@ -691,7 +724,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {h1_headers, state}
   end
 
-  defp maybe_apply_response_transformations(state, status, h1_headers) do
+  defp maybe_apply_response_transformations(state, _status, h1_headers) do
     rules_with_resp =
       Enum.filter(state.applied_rules, fn rule ->
         case Map.get(rule, :response_transformations) do
@@ -705,80 +738,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     if rules_with_resp == [] do
       {h1_headers, state}
     else
-      # `RoutingRuleTransformer` operates on a scalar header MAP, which can't
-      # represent duplicate header names. Collapsing the list into a map and
-      # back would silently drop every repeated header after the first —
-      # `Set-Cookie` being the common victim (a session-handling bug). To
-      # avoid that, we feed the transformer a (first-wins) scalar map but only
-      # ADOPT its output for keys it actually changed or added; every original
-      # header the rules left alone is preserved verbatim (duplicates included).
-      # Keys the transform removed are dropped.
-      orig_pairs =
-        Enum.map(h1_headers, fn {k, v} ->
-          {String.downcase(to_string(k)), header_value_to_string(v)}
-        end)
-
-      orig_map = Enum.reduce(orig_pairs, %{}, fn {k, v}, acc -> Map.put_new(acc, k, v) end)
-      response_map = %{headers: orig_map, status: status, body: <<>>}
-
-      transformed =
-        try do
-          RoutingRuleTransformer.apply_response_transformations(response_map, rules_with_resp)
-        rescue
-          e ->
-            Logger.warning(
-              "[H1ToH2Translator] response transformation error: " <>
-                Exception.format(:error, e, __STACKTRACE__)
-            )
-
-            response_map
-        end
-
-      tmap =
-        Enum.reduce(transformed.headers || %{}, %{}, fn {k, v}, acc ->
-          Map.put(acc, String.downcase(to_string(k)), header_value_to_string(v))
-        end)
-
-      # Keys the transform added or whose value it changed (vs the first-wins
-      # `orig_map` value).
-      changed = tmap |> Enum.filter(fn {k, v} -> Map.get(orig_map, k) != v end) |> Map.new()
-      # Keys present originally but removed by the transform.
-      removed_keys = Map.keys(orig_map) -- Map.keys(tmap)
-      # Changed keys that did NOT exist originally — pure additions.
-      added_keys = Map.keys(changed) -- Map.keys(orig_map)
-
-      # Walk the original pairs once, preserving order and duplicates. For a
-      # CHANGED key we apply the new value to the FIRST occurrence only (the
-      # transformer saw the first-wins value) and keep any further duplicate
-      # instances verbatim — otherwise a rule touching a repeated header like
-      # `Set-Cookie` would collapse all of its values to one, breaking session
-      # management. Removed keys drop all instances; untouched keys pass through.
-      {rebuilt, _applied} =
-        Enum.flat_map_reduce(orig_pairs, MapSet.new(), fn {k, v}, applied ->
-          cond do
-            k in removed_keys ->
-              {[], applied}
-
-            Map.has_key?(changed, k) and not MapSet.member?(applied, k) ->
-              {[{k, Map.fetch!(changed, k)}], MapSet.put(applied, k)}
-
-            true ->
-              {[{k, v}], applied}
-          end
-        end)
-
-      added_pairs = Enum.map(added_keys, fn k -> {k, Map.fetch!(changed, k)} end)
-      new_headers = rebuilt ++ added_pairs
-
+      # Duplicate- and casing-preserving application lives in
+      # `ResponseRuleTransforms` (extracted from here) so the H1→H1 path
+      # and the holder codec share the exact same semantics — see that
+      # module for the first-wins map + adopt-only-changed-keys rationale
+      # (`Set-Cookie` is the victim of a naive list→map→list collapse).
+      new_headers = ResponseRuleTransforms.apply(h1_headers, rules_with_resp)
       {new_headers, %{state | response_h1_headers: new_headers}}
     end
   end
-
-  defp header_value_to_string([v]) when is_binary(v), do: v
-  defp header_value_to_string([v]), do: to_string(v)
-  defp header_value_to_string(v) when is_binary(v), do: v
-  defp header_value_to_string(vs) when is_list(vs), do: Enum.map_join(vs, ", ", &to_string/1)
-  defp header_value_to_string(v), do: to_string(v)
 
   ## ── spy injection (T103 bridge parity with H1→H1) ──────────────────────
 
@@ -867,6 +835,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     cond do
       sb.head_sent? ->
         send_chunk_or_abort(state, bytes)
+        # Written to the inbound socket — ack so the holder keeps crediting.
+        ack_upstream_recv(state, byte_size(bytes))
 
         state =
           state
@@ -909,6 +879,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             send_chunk_or_abort(state, buffered)
             send_chunk_or_abort(state, bytes)
         end
+
+        # The buffered prefix was acked chunk-by-chunk as it accumulated;
+        # only the current chunk (consumed directly by this leg) is
+        # outstanding.
+        ack_upstream_recv(state, byte_size(bytes))
 
         # Reconcile `response_body_size`: during buffering this counter
         # stayed at 0 (totals lived in `sb.size`); now that we've flushed
@@ -965,6 +940,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           _ok -> :ok
         end
 
+        # Prior `sb.buf` chunks were acked as they accumulated; only the
+        # final chunk is outstanding. Usually a holder-side no-op anyway —
+        # END_STREAM already released the upstream stream and folded its
+        # unacked bytes into the connection accounting — but harmless
+        # (acks are clamped) and correct if the release raced us.
+        ack_upstream_recv(state, byte_size(bytes))
+
         # Capture the current chunk for recording — `recording_buffer`
         # already mirrors the prior `sb.buf` chunks via the under-cap
         # accumulate leg.
@@ -983,6 +965,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # re-walk `sb.buf` for recording — adds duplication, and overflow
         # bytes that arrived during buffering would be lost since `sb.buf`
         # is reset to `[]` on overflow.
+        #
+        # Ack on accumulation: the chunk is consumed into a buffer bounded
+        # by `sb.cap`, so withholding credit buys no backpressure — and a
+        # tenant `body_inspect_max_bytes` at or above the holder's 4 MiB
+        # advertised windows would stall the upstream before the buffer
+        # could ever fill/flush. Memory stays bounded by the cap.
+        ack_upstream_recv(state, byte_size(bytes))
         state = capture_for_recording(state, bytes)
         %{state | spy_buffer: %{sb | buf: [bytes | sb.buf], size: new_size}}
     end
@@ -1139,6 +1128,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp inbound_send(%{inbound_socket: socket}, bytes), do: :gen_tcp.send(socket, bytes)
 
+  # Receive-side backpressure ack (see `H2ConnectionHolder.ack_recv/2`):
+  # confirm that dispatched response DATA bytes were actually written to the
+  # inbound socket so the holder's WINDOW_UPDATE crediting advances. The
+  # holder no longer credits on receipt — without these acks a slow inbound
+  # client would stall the upstream at the advertised windows; WITH them, the
+  # upstream's send rate is chained to our synchronous inbound writes.
+  defp ack_upstream_recv(_state, 0), do: :ok
+
+  defp ack_upstream_recv(state, nbytes) when is_integer(nbytes) and nbytes > 0 do
+    H2ConnectionHolder.ack_recv(state.stream_handle, nbytes)
+  end
+
   # Like inbound_send/2 but logs a send failure instead of silently dropping
   # it — a failed terminator leaves the inbound client with a truncated body,
   # which operators need to see when diagnosing half-closed connections.
@@ -1213,59 +1214,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   ## ── reason phrase mapping ──────────────────────────────────────────────
 
-  defp reason_phrase(100), do: "Continue"
-  defp reason_phrase(101), do: "Switching Protocols"
-  defp reason_phrase(103), do: "Early Hints"
-  defp reason_phrase(200), do: "OK"
-  defp reason_phrase(201), do: "Created"
-  defp reason_phrase(202), do: "Accepted"
-  defp reason_phrase(203), do: "Non-Authoritative Information"
-  defp reason_phrase(204), do: "No Content"
-  defp reason_phrase(205), do: "Reset Content"
-  defp reason_phrase(206), do: "Partial Content"
-  defp reason_phrase(300), do: "Multiple Choices"
-  defp reason_phrase(301), do: "Moved Permanently"
-  defp reason_phrase(302), do: "Found"
-  defp reason_phrase(303), do: "See Other"
-  defp reason_phrase(304), do: "Not Modified"
-  defp reason_phrase(307), do: "Temporary Redirect"
-  defp reason_phrase(308), do: "Permanent Redirect"
-  defp reason_phrase(400), do: "Bad Request"
-  defp reason_phrase(401), do: "Unauthorized"
-  defp reason_phrase(402), do: "Payment Required"
-  defp reason_phrase(403), do: "Forbidden"
-  defp reason_phrase(404), do: "Not Found"
-  defp reason_phrase(405), do: "Method Not Allowed"
-  defp reason_phrase(406), do: "Not Acceptable"
-  defp reason_phrase(407), do: "Proxy Authentication Required"
-  defp reason_phrase(408), do: "Request Timeout"
-  defp reason_phrase(409), do: "Conflict"
-  defp reason_phrase(410), do: "Gone"
-  defp reason_phrase(411), do: "Length Required"
-  defp reason_phrase(412), do: "Precondition Failed"
-  defp reason_phrase(413), do: "Content Too Large"
-  defp reason_phrase(414), do: "URI Too Long"
-  defp reason_phrase(415), do: "Unsupported Media Type"
-  defp reason_phrase(416), do: "Range Not Satisfiable"
-  defp reason_phrase(417), do: "Expectation Failed"
-  defp reason_phrase(421), do: "Misdirected Request"
-  defp reason_phrase(422), do: "Unprocessable Content"
-  defp reason_phrase(423), do: "Locked"
-  defp reason_phrase(424), do: "Failed Dependency"
-  defp reason_phrase(425), do: "Too Early"
-  defp reason_phrase(426), do: "Upgrade Required"
-  defp reason_phrase(428), do: "Precondition Required"
-  defp reason_phrase(429), do: "Too Many Requests"
-  defp reason_phrase(431), do: "Request Header Fields Too Large"
-  defp reason_phrase(451), do: "Unavailable For Legal Reasons"
-  defp reason_phrase(500), do: "Internal Server Error"
-  defp reason_phrase(501), do: "Not Implemented"
-  defp reason_phrase(502), do: "Bad Gateway"
-  defp reason_phrase(503), do: "Service Unavailable"
-  defp reason_phrase(504), do: "Gateway Timeout"
-  defp reason_phrase(505), do: "HTTP Version Not Supported"
-  defp reason_phrase(507), do: "Insufficient Storage"
-  defp reason_phrase(511), do: "Network Authentication Required"
-  # Conventional fallback for unregistered codes (nginx/Cowboy use the same).
-  defp reason_phrase(_), do: "Unknown"
+  # Delegate to Plug's status table (the project's single source for reason
+  # phrases) instead of carrying a local ~55-clause copy — the local table
+  # and `H1PoolForwarder`'s had already drifted on 422 ("Unprocessable
+  # Content" vs "Unprocessable Entity"). `Plug.Conn.Status.reason_phrase/1`
+  # raises for unregistered codes; keep the prior conventional fallback
+  # (nginx/Cowboy use the same).
+  defp reason_phrase(status) do
+    Plug.Conn.Status.reason_phrase(status)
+  rescue
+    _ -> "Unknown"
+  end
 end

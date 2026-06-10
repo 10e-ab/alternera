@@ -45,10 +45,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     end
   end
 
-  defp start_bandit do
+  defmodule SlowPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      # Slow enough that the inbound stream is still open (entry in
+      # `state.streams`, StreamBudget claim held) when the test fires
+      # GOAWAY + RST_STREAM at the codec.
+      Process.sleep(1_500)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "slow hello")
+    end
+  end
+
+  defmodule EchoPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      {:ok, body, conn} = Plug.Conn.read_body(conn, length: 1_000_000)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "echo:" <> body)
+    end
+  end
+
+  defp start_bandit(plug \\ HelloPlug) do
     {:ok, pid} =
       Bandit.start_link(
-        plug: HelloPlug,
+        plug: plug,
         scheme: :http,
         port: 0,
         ip: {127, 0, 0, 1},
@@ -471,6 +506,277 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
     :gen_tcp.close(test_sock)
     assert_receive {:codec_done, {:ok, _summary}}, 3_000
+  end
+
+  # Pin the app-env bridge tri-state for one test, restoring afterwards.
+  # The tenant ids used are random/unknown, so `SettingsCache.get_settings/1`
+  # returns `%{}` and the codec falls back to this app-env value.
+  defp put_bridge_setting(value) do
+    prev = Application.fetch_env(:reactive_proxy, :streaming_bridge_h2_to_h1)
+    Application.put_env(:reactive_proxy, :streaming_bridge_h2_to_h1, value)
+
+    on_exit(fn ->
+      case prev do
+        {:ok, v} -> Application.put_env(:reactive_proxy, :streaming_bridge_h2_to_h1, v)
+        :error -> Application.delete_env(:reactive_proxy, :streaming_bridge_h2_to_h1)
+      end
+    end)
+  end
+
+  defp start_codec(upstream_scheme, tenant_id) do
+    {test_sock, codec_sock} = loopback_pair()
+    parent = self()
+
+    codec_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            result =
+              H2HolderCodec.handle_connection(codec_sock,
+                tenant_id: tenant_id,
+                client_ip: "127.0.0.1",
+                upstream_scheme: upstream_scheme,
+                idle_timeout_ms: 10_000
+              )
+
+            send(parent, {:codec_done, result})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(codec_sock, codec_pid)
+    send(codec_pid, :start)
+
+    # Standard handshake.
+    ps = peer_state()
+    {{:settings, false, _}, ps} = recv_one_frame(test_sock, ps)
+    {{:window_update, 0, _}, ps} = recv_one_frame(test_sock, ps)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, <<>>))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x1, 0, <<>>))
+    {{:settings, true, _}, ps} = recv_one_frame(test_sock, ps)
+
+    {test_sock, ps}
+  end
+
+  defp response_status(block) do
+    {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
+
+    Enum.find_value(decoded, fn
+      {":status", v} -> v
+      _ -> false
+    end)
+  end
+
+  test "BUG 1: request trailers on a bridged stream forward to the translator (no connection crash)" do
+    # :force_on routes the stream through the H2→H1 bridge translator —
+    # the stream entry carries `handle: nil` + `bridge_translator`. Before
+    # the fix, trailing HEADERS hit `H2ConnectionHolder.send_trailers(nil, _)`
+    # → FunctionClauseError → the WHOLE inbound connection died.
+    put_bridge_setting(:force_on)
+
+    {bandit_sup, upstream_port} = start_bandit()
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Process.flag(:trap_exit, true)
+
+    tenant_id = "bridge-trailers-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+    {:ok, hb, client_hpack} =
+      H2HpackCodecPair.encode(client_hpack, [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/"},
+        {"content-type", "text/plain"},
+        {"trailer", "x-checksum"}
+      ])
+
+    # HEADERS without END_STREAM, then DATA without END_STREAM, then
+    # trailing HEADERS with END_STREAM.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x4, 1, hb))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x0, 1, "ping"))
+
+    {:ok, trailer_block, _client_hpack} =
+      H2HpackCodecPair.encode(client_hpack, [{"x-checksum", "abc123"}])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, trailer_block))
+
+    # The bridged exchange must complete: 200 + body from the H1 upstream.
+    {{:headers, 1, _es?, true, block}, ps} = recv_one_frame(test_sock, ps)
+    assert response_status(block) == "200"
+    assert drain_body(test_sock, ps, 1, "") == "hello from upstream"
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, summary}}, 5_000
+    assert summary.streams_total == 1
+  end
+
+  test "BUG 2: :disabled bridge setting does not refuse the H2→H2 holder path" do
+    # `:disabled` is a bridge kill-switch — it must only refuse streams for
+    # which the bridge would actually be the selected path. With H2 outbound
+    # allowed (tenant defaults), the holder path is viable and the request
+    # must succeed. Before the fix every inbound H2 stream got a 502
+    # "bridge_not_allowed".
+    put_bridge_setting(:disabled)
+
+    {bandit_sup, upstream_port} = start_bandit()
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Process.flag(:trap_exit, true)
+
+    tenant_id = "disabled-holder-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
+
+    {{:headers, 1, _es?, true, block}, ps} = recv_one_frame(test_sock, ps)
+    assert response_status(block) == "200"
+    assert drain_body(test_sock, ps, 1, "") == "hello from upstream"
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, _summary}}, 5_000
+  end
+
+  test "BUG 5: RST_STREAM after GOAWAY in the same batch does not double-release the stream budget" do
+    alias ReactiveProxy.Proxy.StreamBudget
+
+    {bandit_sup, upstream_port} = start_bandit(SlowPlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Process.flag(:trap_exit, true)
+
+    tenant_id = "goaway-rst-#{System.unique_integer([:positive])}"
+
+    # Sentinel claim: with one extra claim held by the test, a double release
+    # (close/2 cleanup + the stale-entry RST_STREAM release) drops the active
+    # count to 0; a single release leaves it at exactly 1. (The ETS counter
+    # floors at 0, so without the sentinel a double release is invisible.)
+    :ok = StreamBudget.claim_stream(tenant_id)
+    on_exit(fn -> StreamBudget.release_stream(tenant_id) end)
+
+    {test_sock, _ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
+
+    # Wait until the codec has opened the upstream stream (claimed budget:
+    # sentinel + stream = 2). SlowPlug keeps the response pending so the
+    # stream entry stays in `state.streams`.
+    wait_for_active = fn expected ->
+      Enum.reduce_while(1..100, :timeout, fn _, _ ->
+        case StreamBudget.get_budget(tenant_id) do
+          {^expected, _limit} -> {:halt, :ok}
+          _ -> Process.sleep(20) && {:cont, :timeout}
+        end
+      end)
+    end
+
+    assert wait_for_active.(2) == :ok
+
+    # GOAWAY(NO_ERROR) + RST_STREAM(CANCEL) for the open stream in ONE send →
+    # one feed batch. close/2 (GOAWAY) cleans up + releases the claim; the
+    # RST_STREAM that follows must be a no-op, not a second release / a
+    # duplicate exchange recording.
+    goaway = encode_frame(0x7, 0, 0, <<0::1, 0::31, 0::32>>)
+    rst = encode_frame(0x3, 0, 1, <<0x8::32>>)
+    :ok = :gen_tcp.send(test_sock, goaway <> rst)
+
+    assert_receive {:codec_done, {:ok, summary}}, 5_000
+    assert summary.close_reason == :inbound_goaway
+
+    # Exactly ONE release happened: only the sentinel claim remains.
+    assert {1, _limit} = StreamBudget.get_budget(tenant_id)
+
+    :gen_tcp.close(test_sock)
+  end
+
+  test "request DATA forwards upstream via the async send path (POST echo e2e)" do
+    # FIX 2 pin: per-DATA-frame request-body forwarding now uses
+    # `H2ConnectionHolder.send_data_async/3` (cast) instead of a synchronous
+    # call. The body must still arrive at the upstream intact and ordered
+    # across multiple DATA frames, with the END_STREAM on the last.
+    {bandit_sup, upstream_port} = start_bandit(EchoPlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Process.flag(:trap_exit, true)
+
+    tenant_id = "async-echo-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/"},
+        {"content-type", "text/plain"}
+      ])
+
+    # HEADERS (no END_STREAM), then two DATA frames; END_STREAM on the last.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x4, 1, hb))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x0, 1, "ping-"))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x1, 1, "pong"))
+
+    {{:headers, 1, _es?, true, block}, ps} = recv_one_frame(test_sock, ps)
+    assert response_status(block) == "200"
+    assert drain_body(test_sock, ps, 1, "") == "echo:ping-pong"
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, summary}}, 5_000
+    assert summary.streams_total == 1
   end
 
   test "different tenants targeting the same upstream get different holders" do

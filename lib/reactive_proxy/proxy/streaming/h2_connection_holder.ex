@@ -24,7 +24,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   """
 
   use GenServer
-  import Bitwise, only: [|||: 2]
   require Logger
 
   alias ReactiveProxy.Proxy.Streaming.{H2FlowControl, H2FrameRouter, H2HpackCodecPair}
@@ -42,6 +41,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   # activation keeps upstream's send path unblocked so it keeps crediting us.
   # Mirrors the inbound `max_inbound_window_bytes` expansion (4 MiB << 16 MiB
   # buffer alarm).
+  #
+  # RECEIVE-SIDE BACKPRESSURE INVARIANT: WINDOW_UPDATE crediting only advances
+  # over bytes the consumer has ACKED via `ack_recv/2` (`handle_frame({:data,
+  # …})` records receipt as dispatched-but-unacked; `handle_cast({:ack_recv,
+  # …})` moves acked bytes into the credit accounting). Dispatched-but-unacked
+  # DATA — including frames sitting unread in a consumer's mailbox or queued
+  # in a codec's `pending_send` — is therefore bounded by this connection
+  # window (and per-stream by the connector's matching 4 MiB
+  # SETTINGS_INITIAL_WINDOW_SIZE, see `H2Connector.initial_stream_recv_window/0`):
+  # a fast upstream feeding a slow inbound client stalls at ~4 MiB in flight
+  # instead of growing the consumer's mailbox without bound (OOM). Consumers
+  # that buffer before writing (spy body buffering) must keep their buffer
+  # caps below this window or the upstream stalls before the buffer can fill
+  # (`body_inspect_max_bytes` defaults to 1 MiB — comfortably below).
   @conn_window_target 4_194_304
   # Upper bound on outbound DATA bytes buffered per stream when the upstream's
   # flow-control window is exhausted. Without this, a stalled upstream that
@@ -290,6 +303,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             init_router_bytes: leftover_bytes,
             defer_activate: true,
             grow_conn_window: true,
+            # The connector advertised this SETTINGS_INITIAL_WINDOW_SIZE on
+            # our behalf — thread it through so the flow-control recv
+            # bookkeeping matches what's on the wire.
+            local_initial_window_size:
+              ReactiveProxy.Proxy.Streaming.H2Connector.initial_stream_recv_window(),
             idle_close_ms: Keyword.get(opts, :idle_close_ms, @default_idle_close_ms),
             outbound_record_id: record_id
           ]
@@ -458,6 +476,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   @doc """
+  Async variant of `send_data/3` (cast — never blocks the caller). The holder
+  never blocks in the synchronous call either (it buffers window-blocked bytes
+  into `pending` and replies immediately), so per-DATA-frame callers like
+  `H2HolderCodec` gain nothing from the round-trip except head-of-line
+  blocking their own event loop. Errors the call used to return are pushed to
+  the stream's owner via the event channel instead:
+
+      {:h2_stream, ref, {:send_error, :send_queue_overflow}}
+
+  (the holder has already RST'd the upstream stream and released the slot when
+  that fires). Sends for an already-released stream are dropped silently — the
+  release was itself announced via `{:rst_stream, _}` / END_STREAM events.
+  """
+  @spec send_data_async(stream_handle(), iodata(), boolean()) :: :ok
+  def send_data_async(%{holder: holder, upstream_stream_id: sid}, bytes, end_stream? \\ false) do
+    GenServer.cast(holder, {:send_data_async, sid, IO.iodata_to_binary(bytes), end_stream?})
+  end
+
+  @doc """
+  Acknowledge that `nbytes` of previously dispatched DATA on this stream have
+  been written (or queued under a hard bound) toward the inbound side.
+
+  Receive-side backpressure: `handle_frame({:data, …})` no longer credits the
+  upstream on receipt — WINDOW_UPDATE crediting only advances over ACKED
+  bytes, so a slow inbound consumer stalls the upstream at the advertised
+  windows (~4 MiB connection/stream, see `@conn_window_target`) instead of
+  growing the consumer's mailbox without bound. Consumers MUST call this after
+  each successful inbound write of dispatched bytes; bytes still unacked when
+  a stream is released are folded into the connection-level accounting by
+  `release_stream/3`. Cast — never blocks the consumer.
+  """
+  @spec ack_recv(stream_handle(), non_neg_integer()) :: :ok
+  def ack_recv(handle, nbytes)
+
+  def ack_recv(_handle, 0), do: :ok
+
+  def ack_recv(%{holder: holder, upstream_stream_id: sid}, nbytes)
+      when is_integer(nbytes) and nbytes > 0 do
+    GenServer.cast(holder, {:ack_recv, sid, nbytes})
+  end
+
+  @doc """
   Send trailers on a stream as a HEADERS frame with END_STREAM. The
   request side closes; no further `send_data` permitted.
   """
@@ -498,6 +558,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     idle_close_ms = Keyword.get(opts, :idle_close_ms, @default_idle_close_ms)
     peer_settings = Keyword.get(opts, :peer_settings, [])
 
+    # Trap exits so terminate/2 runs (and broadcasts {:closed, _} to live
+    # stream callers) when the supervisor shuts us down (stop_tenant /
+    # pool recreation) — otherwise callers stall until their recv timeouts.
+    Process.flag(:trap_exit, true)
+
     defer_activate = Keyword.get(opts, :defer_activate, false)
     transport = socket_transport(upstream_socket)
 
@@ -530,7 +595,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           port: port,
           scheme: scheme,
           codec: H2HpackCodecPair.new(4096, 4096),
-          flow: H2FlowControl.new(@rfc_default_window),
+          # 1st arg: peer's initial window (overwritten by its SETTINGS via
+          # apply_settings below). 2nd arg: OUR advertised initial stream
+          # recv window — RFC default unless the production acquire path
+          # threads the connector's advertised value through.
+          flow:
+            H2FlowControl.new(
+              @rfc_default_window,
+              Keyword.get(opts, :local_initial_window_size, @rfc_default_window)
+            ),
           router: seed_router(Keyword.get(opts, :init_router_bytes, <<>>)),
           # upstream id allocator: odd ids per RFC 7540 §5.1.1
           next_upstream_id: 1,
@@ -562,6 +635,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           # after the socket is armed (see handle_call(:activate)).
           registry_key: registry_key,
           registered?: registered?,
+          # Set once broadcast_close/2 has notified live stream callers, so
+          # orderly close paths followed by terminate/2 don't double-notify.
+          close_broadcast?: false,
           # Whether to grow the connection-level receive window at activation
           # (production acquire path sets this; loopback/test callers don't).
           grow_conn_window?: Keyword.get(opts, :grow_conn_window, false)
@@ -605,10 +681,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         {:reply, {:error, :no_capacity}, state}
 
       true ->
-        case do_open_stream(state, caller, headers, end_stream?) do
-          {:ok, handle, new_state} -> {:reply, {:ok, handle}, new_state |> cancel_idle_timer()}
-          {:error, reason, new_state} -> {:reply, {:error, reason}, new_state}
-        end
+        # do_open_stream cannot fail: oversized header blocks are split into
+        # HEADERS + CONTINUATION instead of erroring (RFC 7540 §6.10).
+        {:ok, handle, new_state} = do_open_stream(state, caller, headers, end_stream?)
+        {:reply, {:ok, handle}, cancel_idle_timer(new_state)}
     end
   end
 
@@ -628,10 +704,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def handle_call({:send_trailers, sid, trailers}, _from, state) do
     case Map.fetch(state.streams, sid) do
       {:ok, _stream} ->
-        case do_send_trailers(state, sid, trailers) do
-          {:ok, new_state} -> {:reply, :ok, new_state}
-          {:error, reason, new_state} -> {:reply, {:error, reason}, new_state}
-        end
+        # do_send_trailers cannot fail: oversized blocks split into
+        # CONTINUATION frames; window-blocked streams queue the trailers.
+        {:ok, new_state} = do_send_trailers(state, sid, trailers)
+        {:reply, :ok, new_state}
 
       :error ->
         {:reply, {:error, :no_such_stream}, state}
@@ -726,6 +802,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
+  def handle_cast({:send_data_async, sid, bytes, end_stream?}, state) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{caller: caller, ref: ref}} ->
+        case do_send_data(state, sid, bytes, end_stream?) do
+          {:ok, new_state} ->
+            {:noreply, new_state}
+
+          {:error, reason, new_state} ->
+            # do_send_data already RST'd upstream and released the slot; a
+            # cast has no reply channel, so push the failure on the stream's
+            # event channel (caller/ref captured before the release).
+            send(caller, {:h2_stream, ref, {:send_error, reason}})
+            {:noreply, new_state}
+        end
+
+      :error ->
+        # Stream already released (END_STREAM / RST / GOAWAY) — the release
+        # was announced to the owner via its own event; drop the bytes.
+        {:noreply, state}
+    end
+  end
+
+  def handle_cast({:ack_recv, sid, nbytes}, state) do
+    # Consumer confirmed `nbytes` were written toward the inbound side —
+    # advance the credit accounting and flush any WINDOW_UPDATE the threshold
+    # logic now owes (connection scope first, then the stream's). Acks for a
+    # released stream no-op inside H2FlowControl (its unacked count was
+    # folded into the connection accounting by release_stream/3).
+    state = %{state | flow: H2FlowControl.ack_recv(state.flow, sid, nbytes)}
+    {:noreply, state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)}
+  end
+
   ## ── socket data ─────────────────────────────────────────────────────────
 
   @impl true
@@ -751,7 +859,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] frame parse error: #{inspect(reason)}")
         send_frame(state, encode_goaway(0, protocol_error_code()))
-        broadcast_close(state, {:protocol_error, reason})
+        state = broadcast_close(state, {:protocol_error, reason})
         {:stop, :normal, state}
     end
   end
@@ -759,14 +867,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def handle_info({tag, sock}, %{upstream_socket: sock} = state)
       when tag in [:tcp_closed, :ssl_closed] do
     Logger.debug("[H2ConnectionHolder] upstream closed")
-    broadcast_close(state, :upstream_closed)
+    state = broadcast_close(state, :upstream_closed)
     {:stop, :normal, state}
   end
 
   def handle_info({tag, sock, reason}, %{upstream_socket: sock} = state)
       when tag in [:tcp_error, :ssl_error] do
     Logger.warning("[H2ConnectionHolder] upstream transport error: #{inspect(reason)}")
-    broadcast_close(state, {:transport_error, reason})
+    state = broadcast_close(state, {:transport_error, reason})
     {:stop, :normal, state}
   end
 
@@ -815,6 +923,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   @impl true
   def terminate(reason, state) do
+    # Tell live stream callers the connection is gone so they fail fast
+    # instead of stalling until their recv timeouts. broadcast_close/2 is
+    # idempotent — close paths that already broadcast (parse error, upstream
+    # closed, transport error, fatal frame) are not double-notified.
+    state = broadcast_close(state, :holder_terminated)
+
     close_socket(state)
 
     record_outbound_close(
@@ -847,65 +961,56 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   ## ── frame handling ──────────────────────────────────────────────────────
 
-  defp handle_frame({:headers, sid, end_stream?, end_headers?, header_block}, state) do
-    if end_headers? do
-      case H2HpackCodecPair.decode(state.codec, header_block) do
-        {:ok, decoded, new_codec} ->
-          state = %{state | codec: new_codec}
-          dispatch_to_caller(state, sid, {:headers, decoded, end_stream?})
+  # The router reassembles CONTINUATION sequences internally, so every
+  # :headers frame it emits carries a complete header block (end_headers
+  # always true); bare/interleaved CONTINUATION surfaces as a feed/2 error
+  # handled by the socket-data clause (GOAWAY + broadcast_close).
+  defp handle_frame({:headers, sid, end_stream?, _end_headers?, header_block}, state) do
+    case H2HpackCodecPair.decode(state.codec, header_block) do
+      {:ok, decoded, new_codec} ->
+        state = %{state | codec: new_codec}
+        dispatch_to_caller(state, sid, {:headers, decoded, end_stream?})
 
-          if end_stream? do
-            release_stream_after_end(state, sid)
-          else
-            state
-          end
+        if end_stream? do
+          release_stream_after_end(state, sid)
+        else
+          state
+        end
 
-        {:error, reason} ->
-          Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
-          send_frame(state, encode_goaway(0, protocol_error_code()))
-          broadcast_close(state, {:hpack_decode_error, reason})
-          Map.put(state, :closing?, true)
-      end
-    else
-      # HEADERS without END_HEADERS must be followed by a CONTINUATION
-      # sequence we don't support. Per RFC 7540 §6.10 a malformed or
-      # unsupported HEADERS/CONTINUATION sequence is a CONNECTION-level
-      # error (PROTOCOL_ERROR), NOT a stream error: emit GOAWAY and tear
-      # the connection down. RST_STREAM would leave the connection open
-      # while the peer keeps sending CONTINUATION frames for this stream,
-      # which we'd misroute. Mirrors the HPACK-decode-error path above.
-      Logger.warning(
-        "[H2ConnectionHolder] HEADERS without END_HEADERS (CONTINUATION unsupported) — GOAWAY(PROTOCOL_ERROR)"
-      )
+      {:error, reason} ->
+        Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
+        send_frame(state, encode_goaway(0, protocol_error_code()))
 
-      send_frame(state, encode_goaway(0, protocol_error_code()))
-      broadcast_close(state, {:protocol_error, :continuation_unsupported})
-      Map.put(state, :closing?, true)
+        state
+        |> broadcast_close({:hpack_decode_error, reason})
+        |> Map.put(:closing?, true)
     end
-  end
-
-  defp handle_frame({:continuation, _sid, _end_headers?, _block}, state) do
-    # A CONTINUATION not preceded by an END_HEADERS-less HEADERS is itself
-    # a connection error per RFC 7540 §6.10. Same treatment as above.
-    Logger.warning(
-      "[H2ConnectionHolder] CONTINUATION frame received (unsupported) — GOAWAY(PROTOCOL_ERROR)"
-    )
-
-    send_frame(state, encode_goaway(0, protocol_error_code()))
-    broadcast_close(state, {:protocol_error, :continuation_unsupported})
-    Map.put(state, :closing?, true)
   end
 
   defp handle_frame({:data, sid, end_stream?, payload}, state) do
     bytes = byte_size(payload)
 
     state =
-      if bytes > 0 do
-        flow = H2FlowControl.record_recv(state.flow, sid, bytes)
-        state = %{state | flow: flow}
-        state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)
-      else
-        state
+      cond do
+        bytes == 0 ->
+          state
+
+        Map.has_key?(state.streams, sid) ->
+          # Receive-side backpressure: record the bytes as dispatched-but-
+          # unacked. WINDOW_UPDATE crediting happens in
+          # `handle_cast({:ack_recv, …})` once the consumer confirms the
+          # bytes were written (or bounded-queued) toward the inbound side.
+          # Crediting on receipt decoupled the upstream's send rate from
+          # consumer consumption — a fast upstream + slow inbound client
+          # grew the consumer's mailbox/queues without bound (OOM risk).
+          %{state | flow: H2FlowControl.record_recv_unacked(state.flow, sid, bytes)}
+
+        true ->
+          # DATA racing our own RST_STREAM: the stream is gone, no consumer
+          # will ever ack these bytes — credit the shared connection window
+          # immediately so it can't leak (stream-level accounting is moot).
+          flow = H2FlowControl.record_recv_orphan(state.flow, bytes)
+          maybe_send_window_update(%{state | flow: flow}, 0)
       end
 
     state = dispatch_to_caller(state, sid, {:data, payload, end_stream?})
@@ -969,6 +1074,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         # connection-level — every stream may have new headroom.
         state = %{state | flow: new_flow}
         drain_pending_for_window_update(state, sid)
+
+      {:error, :zero_increment} when sid == 0 ->
+        # RFC 7540 §6.9: a zero increment on the connection window is a
+        # CONNECTION error — orderly GOAWAY(PROTOCOL_ERROR) + close.
+        Logger.warning(
+          "[H2ConnectionHolder] zero-increment connection WINDOW_UPDATE — GOAWAY(PROTOCOL_ERROR)"
+        )
+
+        send_frame(state, encode_goaway(0, protocol_error_code()))
+
+        state
+        |> broadcast_close({:protocol_error, :zero_window_increment})
+        |> Map.put(:closing?, true)
+
+      {:error, :zero_increment} ->
+        # RFC 7540 §6.9: a zero increment on a stream is a STREAM error —
+        # RST_STREAM(PROTOCOL_ERROR), release the slot, keep the connection.
+        Logger.warning(
+          "[H2ConnectionHolder] zero-increment WINDOW_UPDATE on stream #{sid} — RST_STREAM(PROTOCOL_ERROR)"
+        )
+
+        send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+        state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
+        release_stream(state, sid, {:protocol_error, :zero_window_increment})
 
       {:error, :overflow} ->
         Logger.warning("[H2ConnectionHolder] WINDOW_UPDATE overflow on stream #{sid}")
@@ -1056,70 +1185,79 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
     case H2HpackCodecPair.encode(state.codec, headers) do
       {:ok, header_block, new_codec} ->
-        if byte_size(header_block) > state.peer_max_frame_size do
-          # First-pass: split via CONTINUATION not yet supported on send side.
-          {:error, :header_block_too_large, state}
-        else
-          ref = make_ref()
-          monitor_ref = Process.monitor(caller)
+        ref = make_ref()
+        monitor_ref = Process.monitor(caller)
 
-          stream_record = %{
-            caller: caller,
-            ref: ref,
-            monitor_ref: monitor_ref,
-            request_done?: end_stream?,
-            # Backpressure: bytes the caller queued via send_data that
-            # we couldn't send because flow-control windows were
-            # insufficient. Drained on WINDOW_UPDATE. Held as an iolist
-            # (O(1) append); `pending_size` tracks the byte count so the
-            # guards stay O(1) and we only flatten to a binary at drain.
-            pending: [],
-            pending_size: 0,
-            pending_end_stream?: false,
-            paused?: false
-          }
+        stream_record = %{
+          caller: caller,
+          ref: ref,
+          monitor_ref: monitor_ref,
+          request_done?: end_stream?,
+          # Backpressure: bytes the caller queued via send_data that
+          # we couldn't send because flow-control windows were
+          # insufficient. Drained on WINDOW_UPDATE. Held as an iolist
+          # (O(1) append); `pending_size` tracks the byte count so the
+          # guards stay O(1) and we only flatten to a binary at drain.
+          pending: [],
+          pending_size: 0,
+          pending_end_stream?: false,
+          # Trailers handed to send_trailers while window-blocked DATA was
+          # still queued in `pending` — held UN-encoded (HPACK encode order
+          # must match wire order) and emitted by drain_pending/2 after the
+          # DATA fully drains, so no DATA-after-END_STREAM corruption.
+          pending_trailers: nil,
+          paused?: false
+        }
 
-          # Allocate a stream send window so consume_send/3 can decrement it.
-          flow = put_stream_send_window(new_codec_to_flow(state, new_codec), sid)
+        # Allocate a stream send window so consume_send/3 can decrement it.
+        flow = put_stream_send_window(new_codec_to_flow(state, new_codec), sid)
 
-          new_state = %{
-            state
-            | codec: new_codec,
-              flow: flow,
-              streams: Map.put(state.streams, sid, stream_record),
-              caller_monitors: Map.put(state.caller_monitors, monitor_ref, sid),
-              next_upstream_id: sid + 2,
-              streams_total: state.streams_total + 1
-          }
+        new_state = %{
+          state
+          | codec: new_codec,
+            flow: flow,
+            streams: Map.put(state.streams, sid, stream_record),
+            caller_monitors: Map.put(state.caller_monitors, monitor_ref, sid),
+            next_upstream_id: sid + 2,
+            streams_total: state.streams_total + 1
+        }
 
-          frame = encode_headers(sid, header_block, end_stream?)
-          send_frame(new_state, frame)
-
-          handle = %{
-            holder: self(),
-            upstream_stream_id: sid,
-            ref: ref,
-            monitor_ref: monitor_ref,
-            outbound_record_id: state.outbound_record_id
-          }
-
-          :telemetry.execute(
-            [:reactive_proxy, :streaming, :h2_holder, :stream, :open],
-            %{system_time: System.system_time()},
-            %{
-              tenant_id: state.tenant_id,
-              host: state.host,
-              port: state.port,
-              scheme: state.scheme,
-              holder_pid: self(),
-              upstream_stream_id: sid,
-              caller_pid: caller,
-              ref: ref
-            }
+        # Header blocks larger than the peer's MAX_FRAME_SIZE are split into
+        # HEADERS + CONTINUATION frames (RFC 7540 §6.10).
+        frames =
+          H2FrameRouter.encode_headers_with_continuation(
+            sid,
+            header_block,
+            end_stream?,
+            state.peer_max_frame_size
           )
 
-          {:ok, handle, new_state}
-        end
+        send_frame(new_state, frames)
+
+        handle = %{
+          holder: self(),
+          upstream_stream_id: sid,
+          ref: ref,
+          monitor_ref: monitor_ref,
+          outbound_record_id: state.outbound_record_id
+        }
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2_holder, :stream, :open],
+          %{system_time: System.system_time()},
+          %{
+            tenant_id: state.tenant_id,
+            host: state.host,
+            port: state.port,
+            scheme: state.scheme,
+            holder_pid: self(),
+            upstream_stream_id: sid,
+            caller_pid: caller,
+            ref: ref
+          }
+        )
+
+        {:ok, handle, new_state}
     end
   end
 
@@ -1163,7 +1301,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     if current_pending + byte_size(bytes) > @max_pending_send_per_stream do
       # Upstream stalled with the send window exhausted and the buffer is full —
       # tear the stream down rather than accumulate unbounded memory. The caller
-      # gets {:error, :send_queue_overflow} (vs the usual :ok) so it can finalize.
+      # gets {:error, :send_queue_overflow} (vs the usual :ok) so it can finalize;
+      # on the send_data_async path the same reason rides the event channel as
+      # {:h2_stream, ref, {:send_error, :send_queue_overflow}}.
       Logger.warning(
         "[H2ConnectionHolder] outbound pending_send overflow sid=#{sid} " <>
           "queued=#{current_pending + byte_size(bytes)}; aborting stream"
@@ -1369,7 +1509,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             state
 
           stream.paused? ->
-            # Drained completely — emit resume.
+            # Drained completely — flush any queued trailers, then emit resume.
+            state = send_queued_trailers(state, sid)
+
             state =
               update_in(state, [:streams, sid], fn s ->
                 %{s | paused?: false}
@@ -1379,7 +1521,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             state
 
           true ->
-            state
+            send_queued_trailers(state, sid)
         end
 
       _ ->
@@ -1388,15 +1530,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   defp do_send_trailers(state, sid, trailers) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending_size: psize}} when psize > 0 ->
+        # Window-blocked DATA is still queued — emitting the trailing
+        # HEADERS(+END_STREAM) now would put DATA after END_STREAM once
+        # drain_pending flushes. Queue the trailers UN-encoded (HPACK
+        # dynamic-table state must be mutated in wire order, so encoding
+        # happens at emit time in send_queued_trailers/2) and let
+        # drain_pending emit them after the DATA fully drains.
+        state =
+          update_in(state, [:streams, sid], fn s -> %{s | pending_trailers: trailers} end)
+
+        {:ok, state}
+
+      _ ->
+        {:ok, encode_and_send_trailers(state, sid, trailers)}
+    end
+  end
+
+  defp encode_and_send_trailers(state, sid, trailers) do
     case H2HpackCodecPair.encode(state.codec, trailers) do
       {:ok, header_block, new_codec} ->
-        if byte_size(header_block) > state.peer_max_frame_size do
-          {:error, :header_block_too_large, state}
-        else
-          frame = encode_headers(sid, header_block, true)
-          send_frame(%{state | codec: new_codec}, frame)
-          {:ok, %{state | codec: new_codec}}
-        end
+        # Oversized trailer blocks split into HEADERS + CONTINUATION
+        # (RFC 7540 §6.10) instead of failing with :header_block_too_large.
+        frames =
+          H2FrameRouter.encode_headers_with_continuation(
+            sid,
+            header_block,
+            true,
+            state.peer_max_frame_size
+          )
+
+        state = %{state | codec: new_codec}
+        send_frame(state, frames)
+        state
+    end
+  end
+
+  # Emit trailers queued behind window-blocked DATA once the DATA backlog
+  # for `sid` has fully drained.
+  defp send_queued_trailers(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending_trailers: trailers}} when is_list(trailers) ->
+        state = encode_and_send_trailers(state, sid, trailers)
+        update_in(state, [:streams, sid], fn s -> %{s | pending_trailers: nil} end)
+
+      _ ->
+        state
     end
   end
 
@@ -1437,12 +1617,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {%{monitor_ref: mref, caller: caller, ref: ref}, streams} ->
         Process.demonitor(mref, [:flush])
 
+        # Credit the connection-level accounting for any dispatched-but-
+        # unacked bytes BEFORE dropping the stream's flow bookkeeping: no
+        # consumer will ack them now (the stream-level window dies with the
+        # stream), and without the credit the shared connection window leaks
+        # on every stream torn down mid-flight, starving every other stream
+        # on this holder. Late acks for this sid become no-ops.
+        flow = H2FlowControl.credit_unacked_on_release(state.flow, sid)
+
         # Remove flow-control bookkeeping for this stream.
         flow = %{
-          state.flow
-          | stream_send: Map.delete(state.flow.stream_send, sid),
-            stream_recv: Map.delete(state.flow.stream_recv, sid),
-            stream_drained: Map.delete(state.flow.stream_drained, sid)
+          flow
+          | stream_send: Map.delete(flow.stream_send, sid),
+            stream_recv: Map.delete(flow.stream_recv, sid),
+            stream_drained: Map.delete(flow.stream_drained, sid)
         }
 
         :telemetry.execute(
@@ -1468,14 +1656,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             flow: flow
         }
 
+        # The release credit may have pushed the connection's drained count
+        # past the WINDOW_UPDATE threshold — flush it now so the upstream
+        # isn't left waiting on acks that will never arrive.
+        new_state = maybe_send_window_update(new_state, 0)
+
         if map_size(new_state.streams) == 0, do: arm_idle_timer(new_state), else: new_state
     end
   end
 
+  # Notify every live stream caller that the connection is gone. Idempotent:
+  # the first call wins (flagged via :close_broadcast?) so close paths that
+  # broadcast before stopping don't double-notify from terminate/2.
   defp broadcast_close(state, reason) do
-    Enum.each(state.streams, fn {_sid, %{caller: caller}} ->
-      send(caller, {:h2_holder, self(), {:closed, reason}})
-    end)
+    if Map.get(state, :close_broadcast?, false) do
+      state
+    else
+      Enum.each(state.streams, fn {_sid, %{caller: caller}} ->
+        send(caller, {:h2_holder, self(), {:closed, reason}})
+      end)
+
+      Map.put(state, :close_broadcast?, true)
+    end
   end
 
   defp broadcast_goaway(state, last_id, code) do
@@ -1514,10 +1716,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   ## ── frame encoders ──────────────────────────────────────────────────────
 
-  defp encode_headers(sid, header_block, end_stream?) do
-    flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
-    encode_frame(0x1, flags, sid, header_block)
-  end
+  # HEADERS frames (request open + trailers) are encoded via
+  # H2FrameRouter.encode_headers_with_continuation/4 — see do_open_stream
+  # and encode_and_send_trailers.
 
   defp encode_data(sid, payload, end_stream?) do
     flags = if end_stream?, do: end_stream_flag(), else: 0
@@ -1550,7 +1751,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   defp end_stream_flag, do: 0x1
-  defp end_headers_flag, do: 0x4
 
   defp protocol_error_code, do: 0x1
 

@@ -56,6 +56,9 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       try do
         TrafficRepo.insert_all("inbound_connections", [db_record])
       rescue
+        error in DBConnection.ConnectionError ->
+          reraise error, __STACKTRACE__
+
         error ->
           Logger.error(
             "[ConnectionRecorder] Failed to insert inbound connection: #{inspect(error)}"
@@ -158,6 +161,9 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
           )
         end
       rescue
+        error in DBConnection.ConnectionError ->
+          reraise error, __STACKTRACE__
+
         error ->
           Logger.error("[ConnectionRecorder] Failed to record inbound close: #{inspect(error)}")
       end
@@ -207,6 +213,9 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       try do
         TrafficRepo.insert_all("outbound_connections", [db_record])
       rescue
+        error in DBConnection.ConnectionError ->
+          reraise error, __STACKTRACE__
+
         error ->
           Logger.error(
             "[ConnectionRecorder] Failed to insert outbound connection: #{inspect(error)}"
@@ -306,6 +315,9 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
           )
         end
       rescue
+        error in DBConnection.ConnectionError ->
+          reraise error, __STACKTRACE__
+
         error ->
           Logger.error("[ConnectionRecorder] Failed to record outbound close: #{inspect(error)}")
       end
@@ -324,15 +336,37 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   # refactor of the previous `Task.start` writers — a single named helper that
   # makes the sandbox-visibility contract explicit at every write site, not a
   # behavior change.
+  # Connection rows must not be silently lost to transient pool pressure
+  # (checkout queue drops under load, sandbox owner contention in tests).
+  # A fresh checkout attempt after a short backoff usually lands; anything
+  # still failing after the backoff schedule is logged here.
+  @writer_backoffs_ms [50, 150, 400, 1000]
+
   defp spawn_writer(fun) when is_function(fun, 0) do
     callers = [self() | Process.get(:"$callers", [])]
 
     spawn(fn ->
       Process.put(:"$callers", callers)
-      fun.()
+      run_writer_with_retry(fun, @writer_backoffs_ms)
     end)
 
     :ok
+  end
+
+  defp run_writer_with_retry(fun, backoffs) do
+    fun.()
+  rescue
+    error in DBConnection.ConnectionError ->
+      case backoffs do
+        [delay | rest] ->
+          Process.sleep(delay)
+          run_writer_with_retry(fun, rest)
+
+        [] ->
+          Logger.error(
+            "[ConnectionRecorder] Async write failed after retries: #{inspect(error)}"
+          )
+      end
   end
 
   defp dump_uuid(nil), do: nil

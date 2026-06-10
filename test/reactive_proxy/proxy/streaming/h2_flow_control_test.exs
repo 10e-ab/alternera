@@ -81,6 +81,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControlTest do
       fc = H2FlowControl.new(@default_init) |> wup!(1, @max_window - 1)
       assert {:error, :overflow} = H2FlowControl.apply_window_update(fc, 1, 2)
     end
+
+    test "increment of 0 on a stream returns {:error, :zero_increment} instead of raising" do
+      fc = H2FlowControl.new(@default_init) |> wup!(1, 100)
+      assert {:error, :zero_increment} = H2FlowControl.apply_window_update(fc, 1, 0)
+    end
+
+    test "increment of 0 on the connection (stream_id 0) returns {:error, :zero_increment}" do
+      fc = H2FlowControl.new(@default_init)
+      assert {:error, :zero_increment} = H2FlowControl.apply_window_update(fc, 0, 0)
+    end
+
+    test "increment of 0 on an unknown stream still returns {:error, :zero_increment}" do
+      fc = H2FlowControl.new(@default_init)
+      assert {:error, :zero_increment} = H2FlowControl.apply_window_update(fc, 999, 0)
+    end
   end
 
   describe "record_recv/3" do
@@ -113,6 +128,106 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControlTest do
       fc = H2FlowControl.new(@default_init)
       fc = H2FlowControl.record_recv(fc, 1, div(@default_init, 2) + 1)
       assert {:ok, _increment} = H2FlowControl.window_update_to_send(fc, 0)
+    end
+  end
+
+  describe "new/2 — local (our-side advertised) initial window" do
+    test "stream recv bookkeeping starts from OUR advertised value, not the peer's" do
+      # Peer advertised 100 (sizes our SEND windows); we advertised 4 MiB
+      # (sizes our per-stream RECV windows).
+      fc = H2FlowControl.new(100, 4_194_304)
+      fc = H2FlowControl.record_recv(fc, 1, 1_000)
+
+      assert fc.stream_recv[1] == 4_194_304 - 1_000
+    end
+
+    test "defaults the local initial window to the RFC default when omitted" do
+      fc = H2FlowControl.new(1_048_576)
+      fc = H2FlowControl.record_recv(fc, 1, 1_000)
+
+      # NOT 1_048_576 - 1_000 — the peer's value must not leak into our side.
+      assert fc.stream_recv[1] == 65_535 - 1_000
+    end
+
+    test "WINDOW_UPDATE crediting threshold is unaffected by a large local window" do
+      fc = H2FlowControl.new(65_535, 4_194_304)
+      fc = H2FlowControl.record_recv(fc, 1, div(65_535, 2) + 1)
+
+      # Crediting still fires at half the RFC default drained — a 4 MiB
+      # advertised window must not push the threshold out to 2 MiB.
+      assert {:ok, _inc} = H2FlowControl.window_update_to_send(fc, 1)
+      assert {:ok, _inc} = H2FlowControl.window_update_to_send(fc, 0)
+    end
+  end
+
+  describe "credit-on-ack (record_recv_unacked/3 + ack_recv/3 + credit_unacked_on_release/2)" do
+    test "unacked bytes shrink the recv windows but do NOT advance WINDOW_UPDATE accounting" do
+      fc = H2FlowControl.new(@default_init)
+      fc = H2FlowControl.record_recv_unacked(fc, 1, @default_init)
+
+      # Recv windows consumed…
+      assert fc.connection_recv == 0
+      assert fc.stream_recv[1] == 0
+
+      # …but no credit owed until the consumer acks.
+      assert H2FlowControl.window_update_to_send(fc, 0) == :no_update_needed
+      assert H2FlowControl.window_update_to_send(fc, 1) == :no_update_needed
+    end
+
+    test "ack moves bytes into the drained accounting (stream + connection)" do
+      fc = H2FlowControl.new(@default_init)
+      fc = H2FlowControl.record_recv_unacked(fc, 1, 40_000)
+      fc = H2FlowControl.ack_recv(fc, 1, 40_000)
+
+      assert {:ok, 40_000} = H2FlowControl.window_update_to_send(fc, 0)
+      assert {:ok, 40_000} = H2FlowControl.window_update_to_send(fc, 1)
+    end
+
+    test "ack is clamped to the stream's outstanding unacked count" do
+      fc = H2FlowControl.new(@default_init)
+      fc = H2FlowControl.record_recv_unacked(fc, 1, 10_000)
+      fc = H2FlowControl.ack_recv(fc, 1, 50_000)
+
+      # Only 10_000 were outstanding — a duplicate/over-ack cannot inflate
+      # the credit.
+      assert fc.connection_drained == 10_000
+      assert fc.connection_unacked == 0
+    end
+
+    test "ack for an unknown (released) stream is a no-op" do
+      fc = H2FlowControl.new(@default_init)
+      fc = H2FlowControl.ack_recv(fc, 99, 1_000)
+
+      assert fc.connection_drained == 0
+    end
+
+    test "release credits the connection accounting for unacked bytes; late ack no-ops" do
+      fc = H2FlowControl.new(@default_init)
+      fc = H2FlowControl.record_recv_unacked(fc, 1, 20_000)
+      fc = H2FlowControl.credit_unacked_on_release(fc, 1)
+
+      # 20_000 < threshold (32_767) — no update owed yet…
+      assert H2FlowControl.window_update_to_send(fc, 0) == :no_update_needed
+
+      # …but acked traffic on ANOTHER stream tops the connection past it,
+      # carrying the released stream's credited bytes with it.
+      fc = H2FlowControl.record_recv_unacked(fc, 3, 15_000)
+      fc = H2FlowControl.ack_recv(fc, 3, 15_000)
+      assert {:ok, 35_000} = H2FlowControl.window_update_to_send(fc, 0)
+      assert H2FlowControl.window_update_to_send(fc, 3) == :no_update_needed
+
+      # A late ack for the released stream cannot double-credit.
+      fc2 = H2FlowControl.ack_recv(fc, 1, 20_000)
+      assert fc2.connection_drained == fc.connection_drained
+    end
+
+    test "record_recv_orphan/2 credits the connection without stream bookkeeping" do
+      fc = H2FlowControl.new(@default_init)
+      fc = H2FlowControl.record_recv_orphan(fc, 40_000)
+
+      assert {:ok, 40_000} = H2FlowControl.window_update_to_send(fc, 0)
+      assert fc.stream_recv == %{}
+      assert fc.stream_drained == %{}
     end
   end
 

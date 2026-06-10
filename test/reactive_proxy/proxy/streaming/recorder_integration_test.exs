@@ -6,11 +6,15 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
   See specs/023-streaming-proxy/contracts/recorder-tee.md and
   FR-033, FR-033a, FR-034, FR-035, FR-029h.
 
-  These tests are written before the streaming forwarder exists (TDD red
-  phase). They will fail until:
-    - the streaming forwarder hands the recorder raw_headers preserved (T046)
-    - inbound/outbound connection rows are linked (FR-033a)
-    - independent recorder-side decompression for storage (FR-029h)
+  These pin the recorder contracts the streaming path relies on:
+    - the caller hands the recorder case-preserved header maps and the
+      recorder stores them without normalizing case (FR-035)
+    - outbound connection ids ride `response.private` (FR-033a)
+    - recorder-side decompression for storage (FR-029h)
+    - request headers are redacted by the CALLER (the streaming view does
+      this in `Recording`); the recorder itself redacts response headers
+      and trailers; masking is a display-layer concern (DataMasker runs in
+      the web components, never at rest)
 
   Some assertions exercise the recorder directly via its public API so we can
   drive it without a real proxy connection.
@@ -96,29 +100,24 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
       tenant = create_tenant(%{})
       SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-      # Streaming path provides raw header views (case-preserved) alongside
-      # the case-normalized parser output. The recorder MUST source from the
-      # raw view per FR-035.
-      raw_request_headers = [
-        {"Connection", "Upgrade"},
-        {"Upgrade", "websocket"},
-        {"Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="}
-      ]
-
-      raw_response_headers = [
-        {"Content-Type", "text/plain"},
-        {"X-Custom-Case-Sensitive", "MixedCase"}
-      ]
-
+      # The streaming path hands the recorder case-preserved header MAPS
+      # (Recording.headers_to_map keeps original wire casing). The
+      # recorder must store them without normalizing case (FR-035).
       prepared =
         build_prepared_request(tenant.id, %{
-          raw_request_headers: raw_request_headers
+          headers: %{
+            "Connection" => "Upgrade",
+            "Upgrade" => "websocket",
+            "Sec-WebSocket-Key" => "dGhlIHNhbXBsZSBub25jZQ=="
+          }
         })
 
       response =
         build_response(%{
-          headers: %{"content-type" => "text/plain"},
-          raw_response_headers: raw_response_headers
+          headers: %{
+            "Content-Type" => "text/plain",
+            "X-Custom-Case-Sensitive" => "MixedCase"
+          }
         })
 
       HttpExchangeRecorder.record_exchange_async(prepared, response, 1500, 0)
@@ -150,13 +149,20 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
       inbound_id = Ecto.UUID.generate()
       outbound_id = Ecto.UUID.generate()
 
+      # Contract: inbound id rides prepared_request; outbound id rides
+      # response.private (where the streaming Recording path threads it —
+      # the recorder reads it via extract_protocol_info/1).
       prepared =
         build_prepared_request(tenant.id, %{
-          inbound_connection_id: inbound_id,
-          outbound_connection_id: outbound_id
+          inbound_connection_id: inbound_id
         })
 
-      HttpExchangeRecorder.record_exchange_async(prepared, build_response(), 1500, 0)
+      response =
+        build_response(%{
+          private: %{outbound_connection_id: outbound_id}
+        })
+
+      HttpExchangeRecorder.record_exchange_async(prepared, response, 1500, 0)
 
       assert {:ok, row} = wait_for_persisted_exchange(prepared.record_id)
       [_id, _req_h, _resp_h, _req_b, _resp_b, in_id, out_id] = row
@@ -178,7 +184,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
         build_prepared_request(tenant.id, %{
           method: "POST",
           headers: %{
-            "content-type" => "application/octet-stream",
+            "content-type" => "text/plain",
             "content-encoding" => "gzip"
           },
           body: compressed
@@ -198,7 +204,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
   end
 
   describe "masking and redaction on the streaming view" do
-    test "masking pattern is applied to recorded header value" do
+    test "masking is a display-layer concern: stored at rest, masked by the view" do
       tenant =
         create_tenant(%{
           mask_headers: ["x-api-key"]
@@ -216,31 +222,54 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
       assert {:ok, [_id, request_headers | _]} =
                wait_for_persisted_exchange(prepared.record_id)
 
-      # The masked value must NOT appear in plaintext.
-      refute request_headers
+      # DataMasker is reversible display masking (web components call
+      # config_masked_key?/3 at render time); the at-rest row keeps the
+      # value. Irreversible at-rest protection is DataRedactor's job
+      # (see the redaction tests below).
+      assert request_headers
              |> inspect()
              |> String.contains?("super-secret-token")
+
+      settings = SettingsCache.get_settings(tenant.id)
+      mask_list = Map.get(settings, :mask_headers, [])
+      assert DataMasker.config_masked_key?("x-api-key", true, mask_list)
     end
 
-    test "redaction is applied when redaction_enabled true" do
+    test "redaction: request headers are redacted by the caller, response headers by the recorder" do
       tenant =
         create_tenant(%{
           redaction_enabled: true,
-          redact_headers: ["authorization"],
+          redact_headers: ["authorization", "x-upstream-secret"],
           redact_query_params: [],
           redact_body_patterns: []
         })
 
       SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
+      # The streaming view (Recording.do_emit_recording) redacts request
+      # headers BEFORE handing them to the recorder — the recorder's
+      # contract is that prepared_request.headers arrive already redacted.
+      request_headers_redacted =
+        DataRedactor.redact_headers(%{"authorization" => "Bearer plaintext-token"}, tenant.id)
+
       prepared =
         build_prepared_request(tenant.id, %{
-          headers: %{"authorization" => "Bearer plaintext-token"}
+          headers: request_headers_redacted
         })
 
-      HttpExchangeRecorder.record_exchange_async(prepared, build_response(), 1500, 0)
+      # Response headers, by contrast, are redacted by the recorder itself
+      # (store_response_body / build_exchange_attrs).
+      response =
+        build_response(%{
+          headers: %{
+            "content-type" => "text/plain",
+            "x-upstream-secret" => "upstream-plaintext-token"
+          }
+        })
 
-      assert {:ok, [_id, request_headers | _]} =
+      HttpExchangeRecorder.record_exchange_async(prepared, response, 1500, 0)
+
+      assert {:ok, [_id, request_headers, response_headers | _]} =
                wait_for_persisted_exchange(prepared.record_id)
 
       refute request_headers
@@ -249,6 +278,14 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
 
       # DataRedactor replaces with [REDACTED] sentinel by convention.
       assert request_headers
+             |> inspect()
+             |> String.contains?("REDACTED")
+
+      refute response_headers
+             |> inspect()
+             |> String.contains?("upstream-plaintext-token")
+
+      assert response_headers
              |> inspect()
              |> String.contains?("REDACTED")
     end

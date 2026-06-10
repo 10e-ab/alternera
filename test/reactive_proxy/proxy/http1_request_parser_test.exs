@@ -78,6 +78,57 @@ defmodule ReactiveProxy.Proxy.Http1RequestParserTest do
     end
   end
 
+  describe "feed/2 — Connection token safety (no atom creation from wire data)" do
+    test "known Connection tokens map to atoms" do
+      raw = "GET / HTTP/1.1\r\nHost: x\r\nConnection: Close\r\n\r\n"
+      assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
+      assert parsed.connection_tokens == [:close]
+
+      raw = "GET / HTTP/1.0\r\nHost: x\r\nConnection: Keep-Alive\r\n\r\n"
+      assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
+      assert parsed.connection_tokens == [:"keep-alive"]
+
+      raw = "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade, HTTP2-Settings\r\n\r\n"
+      assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
+      assert parsed.connection_tokens == [:upgrade, :"http2-settings"]
+
+      raw = "GET / HTTP/1.1\r\nHost: x\r\nConnection: TE, trailers\r\n\r\n"
+      assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
+      assert parsed.connection_tokens == [:te, :trailers]
+    end
+
+    test "unknown Connection tokens do NOT create atoms" do
+      # Unique-per-run token: if the parser ever calls String.to_atom on it,
+      # the to_existing_atom probe below would succeed instead of raising.
+      token = "x-no-such-atom-#{System.unique_integer([:positive])}-#{:erlang.unique_integer([:positive])}"
+      raw = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close, #{String.upcase(token)}\r\n\r\n"
+
+      assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
+
+      # Known token still detected; unknown token kept as a downcased binary.
+      assert :close in parsed.connection_tokens
+      assert token in parsed.connection_tokens
+
+      assert_raise ArgumentError, fn -> String.to_existing_atom(token) end
+    end
+
+    test "unknown HTTP methods do NOT create atoms" do
+      method = "XNOATOM#{System.unique_integer([:positive])}"
+      raw = "#{method} / HTTP/1.1\r\nHost: x\r\n\r\n"
+
+      assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
+      assert parsed.method == method
+
+      assert_raise ArgumentError, fn -> String.to_existing_atom(method) end
+    end
+
+    test "empty Connection tokens are dropped" do
+      raw = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close,, ,keep-alive\r\n\r\n"
+      assert {:complete, parsed, ""} = Http1RequestParser.feed(Http1RequestParser.new(), raw)
+      assert parsed.connection_tokens == [:close, :"keep-alive"]
+    end
+  end
+
   describe "feed/2 — error handling" do
     test "errors gracefully on malformed input" do
       assert {:error, _reason} =

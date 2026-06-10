@@ -1,7 +1,10 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   use ExUnit.Case, async: false
 
+  alias ReactiveProxy.Proxy.BodyTee
+  alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
+  alias ReactiveProxy.Proxy.Streaming.Recording
 
   # ── helpers ────────────────────────────────────────────────────────────
 
@@ -171,6 +174,91 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       _ ->
         false
     end
+  end
+
+  # Read until the end of a response HEAD ("\r\n\r\n"). Used for bodyless
+  # responses (HEAD / 204) where recv_response/1's completion check would
+  # wait for body bytes that never arrive.
+  defp recv_head_only(sock, timeout \\ 2_000, acc \\ <<>>) do
+    if String.contains?(acc, "\r\n\r\n") do
+      {:ok, acc}
+    else
+      case :gen_tcp.recv(sock, 0, timeout) do
+        {:ok, bytes} -> recv_head_only(sock, timeout, acc <> bytes)
+        err -> err
+      end
+    end
+  end
+
+  # Connected loopback TCP pair: {server_side, client_side}. The server
+  # side stands in for the forwarder's inbound socket in drain unit tests.
+  defp tcp_pair do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    parent = self()
+    ref = make_ref()
+
+    spawn_link(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 2_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    server =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "tcp_pair accept timeout"
+      end
+
+    {server, client}
+  end
+
+  # Minimal forwarder-state map for the drain helpers (they touch only
+  # these keys).
+  defp drain_state(recv_buffer, sock) do
+    %{
+      inbound_socket: sock,
+      inbound_transport: :tcp,
+      recv_buffer: recv_buffer,
+      read_timeout_ms: 1_000
+    }
+  end
+
+  defp drain_acc do
+    ReactiveProxy.Proxy.Streaming.Recording.start_stream(
+      request_headers: [],
+      url: "http://example.test/drain",
+      on_overflow: :truncate,
+      threshold: 1024
+    )
+  end
+
+  # Recording acc with a tiny inline threshold so the capture-fold tests
+  # exercise the truncation path without megabyte-sized inline buffers.
+  defp capture_acc(threshold) do
+    ReactiveProxy.Proxy.Streaming.Recording.start_stream(
+      request_headers: [],
+      url: "http://example.test/capture",
+      on_overflow: :truncate,
+      threshold: threshold
+    )
+  end
+
+  # Frame `body` as a chunked-encoding wire stream in `chunk_size`d chunks,
+  # terminator included.
+  defp chunk_wire(body, chunk_size) do
+    body
+    |> :binary.bin_to_list()
+    |> Enum.chunk_every(chunk_size)
+    |> Enum.map_join("", fn c ->
+      bin = :binary.list_to_bin(c)
+      Integer.to_string(byte_size(bin), 16) <> "\r\n" <> bin <> "\r\n"
+    end)
+    |> Kernel.<>("0\r\n\r\n")
   end
 
   # ── tests ──────────────────────────────────────────────────────────────
@@ -706,6 +794,376 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       assert String.contains?(downcased, "host:")
 
       Task.await(task, 3_000)
+    end
+  end
+
+  describe "unsolicited interim 1xx from upstream (cross-request smuggling guard)" do
+    test "103 before each 200 — both keep-alive exchanges see their own 200" do
+      # Upstream emits an unsolicited 103 Early Hints before every final
+      # response. Pre-fix, the 103 was treated as the FINAL response: the
+      # real 200 stayed in the pooled conn's recv buffer and was served as
+      # the NEXT request's response (cross-request response smuggling).
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 103 Early Hints\r\nLink: </s.css>; rel=preload\r\n\r\n" <>
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-1xx-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      # Request 1 (keep-alive): the interim 103 is dropped — the client
+      # sees only the final 200.
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /a HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n"
+        )
+
+      {:ok, resp1} = recv_response(client_sock)
+      assert String.starts_with?(resp1, "HTTP/1.1 200 OK")
+      refute resp1 =~ "103"
+      assert String.ends_with?(resp1, "OK")
+
+      # Request 2 reuses the pooled upstream conn — must get ITS OWN 200,
+      # not the previous exchange's leftover bytes.
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /b HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, resp2} = recv_response(client_sock)
+      assert String.starts_with?(resp2, "HTTP/1.1 200 OK")
+      refute resp2 =~ "103"
+      assert String.ends_with?(resp2, "OK")
+
+      Task.await(task, 3_000)
+    end
+  end
+
+  describe "bodyless responses — HEAD and 204 finalize cleanly" do
+    test "HEAD: no stray 502 after the response; keep-alive serves a second request" do
+      # HEAD framing headers describe the body the corresponding GET would
+      # have had — zero body bytes follow. Pre-fix the conn was never
+      # marked drained, so finalize sent a stray "HTTP/1.1 502" AFTER the
+      # complete response and dropped the healthy pooled worker.
+      {upstream_port, _} =
+        start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 11\r\nETag: \"abc\"\r\n\r\n")
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-head-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "HEAD /a HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n"
+        )
+
+      {:ok, head1} = recv_head_only(client_sock)
+      assert String.starts_with?(head1, "HTTP/1.1 200 OK")
+      refute head1 =~ "HTTP/1.1 502"
+      # Nothing may follow the head — pre-fix a stray 502 arrived here.
+      assert {:error, :timeout} = :gen_tcp.recv(client_sock, 0, 400)
+
+      # Keep-alive must survive: second HEAD on the same inbound socket.
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "HEAD /b HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, head2} = recv_head_only(client_sock)
+      assert String.starts_with?(head2, "HTTP/1.1 200 OK")
+      refute head2 =~ "502"
+
+      Task.await(task, 3_000)
+    end
+
+    test "204: no stray 502 after the response; keep-alive serves a second request" do
+      {upstream_port, _} = start_upstream_server("HTTP/1.1 204 No Content\r\n\r\n")
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-204-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /a HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n"
+        )
+
+      {:ok, head1} = recv_head_only(client_sock)
+      assert String.starts_with?(head1, "HTTP/1.1 204")
+      refute head1 =~ "502"
+      assert {:error, :timeout} = :gen_tcp.recv(client_sock, 0, 400)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /b HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, head2} = recv_head_only(client_sock)
+      assert String.starts_with?(head2, "HTTP/1.1 204")
+      refute head2 =~ "502"
+
+      Task.await(task, 3_000)
+    end
+  end
+
+  describe "streaming_bridge_h1_to_h2 :disabled" do
+    test "plain H1→H1 traffic is served normally, not refused with 403" do
+      # :disabled refuses the BRIDGE — it must not refuse traffic that
+      # never needed the bridge. Pre-fix every H1 request for a :disabled
+      # tenant got 403 + close before the H1→H1 pool path even ran.
+      Application.put_env(:reactive_proxy, :streaming_bridge_h1_to_h2, :disabled)
+      on_exit(fn -> Application.delete_env(:reactive_proxy, :streaming_bridge_h1_to_h2) end)
+
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-dis-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+
+      assert String.starts_with?(response, "HTTP/1.1 200 OK"),
+             "plain H1→H1 must not be bridge-refused, got: #{inspect(response)}"
+
+      Task.await(task, 3_000)
+    end
+  end
+
+  describe "drain_request_body_to_acc/3 — explicit outcome (no buffer-state heuristic)" do
+    test "content-length body + pipelined next request → :complete, pipelined bytes kept" do
+      pipelined = "GET /next HTTP/1.1\r\nHost: x\r\n\r\n"
+      state = drain_state("hello" <> pipelined, nil)
+      parsed = %{body_mode: :content_length, content_length: 5}
+
+      assert {:complete, _acc, state} =
+               H1PoolForwarder.drain_request_body_to_acc(state, parsed, drain_acc())
+
+      # Pipelined bytes are NOT body residue — they must stay buffered for
+      # the next loop iteration (pre-fix this was treated as drain failure
+      # and killed legal pipelining).
+      assert state.recv_buffer == pipelined
+    end
+
+    test "chunked body + pipelined next request → :complete, pipelined bytes kept" do
+      pipelined = "GET /next HTTP/1.1\r\nHost: x\r\n\r\n"
+      state = drain_state("5\r\nhello\r\n0\r\n\r\n" <> pipelined, nil)
+      parsed = %{body_mode: :chunked}
+
+      assert {:complete, _acc, state} =
+               H1PoolForwarder.drain_request_body_to_acc(state, parsed, drain_acc())
+
+      assert state.recv_buffer == pipelined
+    end
+
+    test "client closes mid-body → :incomplete" do
+      {server, client} = tcp_pair()
+      :ok = :gen_tcp.close(client)
+
+      state = drain_state("hel", server)
+      parsed = %{body_mode: :content_length, content_length: 100}
+
+      assert {:incomplete, _acc, _state} =
+               H1PoolForwarder.drain_request_body_to_acc(state, parsed, drain_acc())
+    end
+
+    @tag timeout: 10_000
+    test "drain budget expires mid-body (stalled client) → :incomplete" do
+      # 3 of 100 declared bytes arrive; the client then stalls. Pre-fix
+      # the budget-expired partial drain left recv_buffer empty and was
+      # inferred as SUCCESS — the mock path kept the connection alive and
+      # the remaining body bytes were parsed as the next request line
+      # (request smuggling on slow uploads).
+      {server, _client} = tcp_pair()
+
+      state = drain_state("hel", server)
+      parsed = %{body_mode: :content_length, content_length: 100}
+
+      assert {:incomplete, _acc, _state} =
+               H1PoolForwarder.drain_request_body_to_acc(state, parsed, drain_acc())
+    end
+  end
+
+  describe "bridged chunked request trailers (H1→H2 drain dispatch)" do
+    test "trailers are forwarded via feed_trailers — no duplicate end-stream feed_body" do
+      handle = %{pid: self(), ref: make_ref()}
+      decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)
+      state = drain_state("5\r\nhello\r\n0\r\nX-Checksum: abc123\r\n\r\n", nil)
+
+      assert {:ok, state, _acc} =
+               H1PoolForwarder.drain_inbound_body_to_translator(
+                 state,
+                 handle,
+                 drain_acc(),
+                 {:chunked, decoder},
+                 %{paused?: false}
+               )
+
+      assert state.recv_buffer == <<>>
+      assert_received {:feed_body, "hello", false}
+      # Trailers carry END_STREAM via the translator's trailing HEADERS —
+      # the empty end-stream feed_body must NOT also be sent (that would
+      # double-END_STREAM the upstream H2 stream).
+      assert_received {:feed_trailers, [{"x-checksum", "abc123"}]}
+      refute_received {:feed_body, <<>>, true}
+    end
+
+    test "no trailers → stream ends with feed_body(<<>>, true) as before" do
+      handle = %{pid: self(), ref: make_ref()}
+      decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)
+      state = drain_state("5\r\nhello\r\n0\r\n\r\n", nil)
+
+      assert {:ok, _state, _acc} =
+               H1PoolForwarder.drain_inbound_body_to_translator(
+                 state,
+                 handle,
+                 drain_acc(),
+                 {:chunked, decoder},
+                 %{paused?: false}
+               )
+
+      assert_received {:feed_body, "hello", false}
+      assert_received {:feed_body, <<>>, true}
+      refute_received {:feed_trailers, _}
+    end
+  end
+
+  describe "incremental response-body recording capture (no full-body buffering)" do
+    test "1MB chunked body, small tee threshold: decoded prefix + full decoded size" do
+      decoded_body = :binary.copy("a", 1_048_576)
+      wire = chunk_wire(decoded_body, 4096)
+      threshold = 1024
+
+      fold0 = %{rec: capture_acc(threshold), decoder: H1ChunkedDecoder.new(unwrap: true)}
+
+      # Feed the RAW wire bytes in odd-sized slices (split mid-frame) the
+      # way the recv loop would — the fold decoder must reassemble.
+      fold =
+        wire
+        |> :binary.bin_to_list()
+        |> Enum.chunk_every(1000)
+        |> Enum.map(&:binary.list_to_bin/1)
+        |> Enum.reduce(fold0, &H1PoolForwarder.capture_response_chunk/2)
+
+      assert fold.decoder == :done
+
+      tee = fold.rec.response_body_tee
+      # Full DECODED size (not the wire size with hex lines + CRLFs)…
+      assert tee.total_size == byte_size(decoded_body)
+      # …with only the threshold-capped decoded prefix held in memory.
+      assert {:inline, prefix, total, true} = BodyTee.finalize(tee)
+      assert total == byte_size(decoded_body)
+      assert prefix == binary_part(decoded_body, 0, threshold)
+    end
+
+    test "non-chunked body (decoder nil): bytes captured as-is, size exact" do
+      fold0 = %{rec: capture_acc(8), decoder: nil}
+
+      fold =
+        ["hello ", "world", "!"]
+        |> Enum.reduce(fold0, &H1PoolForwarder.capture_response_chunk/2)
+
+      tee = fold.rec.response_body_tee
+      assert tee.total_size == byte_size("hello world!")
+      assert {:inline, "hello wo", 12, true} = BodyTee.finalize(tee)
+    end
+
+    test "recording_possible?/1 gates the capture fold" do
+      # nil tenant → Recording.emit/2 would :noop unconditionally.
+      refute H1PoolForwarder.recording_possible?(%{tenant_id: nil, auth_info: nil})
+
+      # Internal replay opted out of recording (`record_exchange: false`).
+      refute H1PoolForwarder.recording_possible?(%{
+               tenant_id: "t1",
+               auth_info: %{record_exchange: false}
+             })
+
+      # Normal traffic records.
+      assert H1PoolForwarder.recording_possible?(%{tenant_id: "t1", auth_info: nil})
+      assert H1PoolForwarder.recording_possible?(%{tenant_id: "t1", auth_info: %{method: :ip}})
+    end
+  end
+
+  describe "large chunked response — forwarded verbatim while capture stays incremental" do
+    test "client receives the exact chunked wire stream (1MB in 4KB chunks)" do
+      decoded_body = :binary.copy("z", 1_048_576)
+      wire = chunk_wire(decoded_body, 4096)
+
+      head =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+
+      {upstream_port, _} = start_upstream_server(head <> wire)
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-big-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /big HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock, 10_000)
+
+      [resp_head, resp_body] = :binary.split(response, "\r\n\r\n")
+      assert String.starts_with?(resp_head, "HTTP/1.1 200 OK")
+      # Verbatim: the client sees the upstream's raw chunked framing,
+      # byte-identical — the recording tee must not perturb the wire.
+      assert resp_body == wire
+
+      Task.await(task, 10_000)
+    end
+  end
+
+  describe "spy_result rides the recording accumulator (no process-dict)" do
+    test "stash → build_spy_test_info round-trip keeps the T098 shape" do
+      acc = Recording.start_stream(request_headers: [])
+
+      spy_info = %{test_id: "test-123", request_snapshot: %{"method" => "GET"}}
+      results = %{passed: 1, failed: 0, evaluation_duration_us: 42}
+
+      acc = H1PoolForwarder.stash_spy_result(acc, spy_info, :passed, results)
+
+      assert %{
+               test_id: "test-123",
+               assertion_status: :passed,
+               assertion_results: ^results,
+               evaluation_duration: 42,
+               request_snapshot: %{"method" => "GET"},
+               response_snapshot: %{}
+             } = H1PoolForwarder.build_spy_test_info(acc)
+    end
+
+    test "fresh accumulator carries no spy result" do
+      acc = Recording.start_stream(request_headers: [])
+      assert H1PoolForwarder.build_spy_test_info(acc) == nil
     end
   end
 end

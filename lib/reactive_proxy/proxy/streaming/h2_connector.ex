@@ -19,6 +19,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   @default_connect_timeout 10_000
   @default_handshake_timeout 5_000
 
+  # SETTINGS identifiers we advertise (RFC 7540 §6.5.2).
+  @settings_initial_window_size 0x4
+
+  # Our advertised SETTINGS_INITIAL_WINDOW_SIZE — the per-stream receive
+  # window the peer may fill before waiting for our WINDOW_UPDATEs. The RFC
+  # default (65,535) caps single-stream download throughput at roughly
+  # 65_535/RTT (~3.3 MB/s at 20 ms RTT). 4 MiB matches
+  # `H2ConnectionHolder.@conn_window_target` (the holder grows the
+  # CONNECTION-level window to the same value at activation) and the inbound
+  # `max_inbound_window_bytes` expansion — well below the 16 MiB buffer alarm.
+  @initial_stream_recv_window 4_194_304
+
+  @doc """
+  The SETTINGS_INITIAL_WINDOW_SIZE we advertise in the initial SETTINGS
+  frame. The holder threads this into `H2FlowControl.new/2` as the
+  local (our-side) initial stream receive window so recv bookkeeping
+  matches what's on the wire.
+  """
+  @spec initial_stream_recv_window() :: pos_integer()
+  def initial_stream_recv_window, do: @initial_stream_recv_window
+
   @spec open(binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, :gen_tcp.socket() | :ssl.sslsocket(), keyword(), non_neg_integer(), binary()}
           | {:error, term()}
@@ -167,11 +188,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   ## ── preface + initial SETTINGS ──────────────────────────────────────────
 
   defp send_preface_and_settings(socket, scheme) do
-    # Our SETTINGS frame: empty payload (use H2 defaults). The holder
-    # sends WINDOW_UPDATEs lazily based on consumed bytes — so the
-    # default INITIAL_WINDOW_SIZE of 65,535 is fine for the holder's
-    # bookkeeping. The peer's SETTINGS may set higher values.
-    settings_frame = encode_frame(0x4, 0, 0, <<>>)
+    # Our SETTINGS frame: advertise SETTINGS_INITIAL_WINDOW_SIZE = 4 MiB so
+    # per-stream downloads aren't throttled to 65_535/RTT (see
+    # @initial_stream_recv_window). The holder's lazy WINDOW_UPDATE
+    # crediting (every ~32 KB drained) keeps the window replenished; the
+    # larger initial value just stops the window from being the bottleneck.
+    settings_payload = <<@settings_initial_window_size::16, @initial_stream_recv_window::32>>
+    settings_frame = encode_frame(0x4, 0, 0, settings_payload)
 
     do_send(socket, scheme, [@h2_preface, settings_frame])
   end

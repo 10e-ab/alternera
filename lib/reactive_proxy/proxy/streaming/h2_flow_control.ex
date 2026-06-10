@@ -12,6 +12,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
   `apply_settings/2` applies INITIAL_WINDOW_SIZE deltas to existing streams
   per RFC 7540 §6.5.2.
 
+  Receive-side backpressure (credit-on-ack, used by `H2ConnectionHolder`):
+  `record_recv_unacked/3` records received bytes as dispatched-but-unacked —
+  the recv windows shrink but the drained counters that drive
+  `window_update_to_send/2` do NOT advance until `ack_recv/3` confirms the
+  consumer actually wrote (or bounded-queued) the bytes toward the inbound
+  side. `credit_unacked_on_release/2` folds a closing stream's outstanding
+  unacked bytes into the connection-level accounting so the shared
+  connection window can't leak when a stream dies mid-flight.
+
   Used by `Streaming.H2Codec` (one instance per side).
 
   See `specs/022-byte-faithful-http/contracts/internal-modules.md`.
@@ -26,25 +35,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
             stream_recv: %{},
             connection_drained: 0,
             stream_drained: %{},
-            initial_window_size: @rfc_default_window
+            connection_unacked: 0,
+            stream_unacked: %{},
+            initial_window_size: @rfc_default_window,
+            local_initial_window_size: @rfc_default_window
 
   @opaque t :: %__MODULE__{
             connection_send: integer,
             connection_recv: non_neg_integer,
             stream_send: %{pos_integer => integer},
-            stream_recv: %{pos_integer => non_neg_integer},
+            stream_recv: %{pos_integer => integer},
             connection_drained: non_neg_integer,
             stream_drained: %{pos_integer => non_neg_integer},
-            initial_window_size: non_neg_integer
+            connection_unacked: non_neg_integer,
+            stream_unacked: %{pos_integer => non_neg_integer},
+            initial_window_size: non_neg_integer,
+            local_initial_window_size: non_neg_integer
           }
 
-  @spec new(pos_integer) :: t()
-  def new(initial_window_size)
-      when is_integer(initial_window_size) and initial_window_size >= 0 do
+  @doc """
+  `initial_window_size` is the PEER's advertised SETTINGS_INITIAL_WINDOW_SIZE
+  (sizes OUR per-stream send windows; later overwritten by `apply_settings/2`).
+  `local_initial_window_size` is the value WE advertised in our own SETTINGS
+  frame — it sizes OUR per-stream receive-window bookkeeping in
+  `record_recv/3`. Never derive our-side values from `initial_window_size`.
+  """
+  @spec new(non_neg_integer, non_neg_integer) :: t()
+  def new(initial_window_size, local_initial_window_size \\ @rfc_default_window)
+      when is_integer(initial_window_size) and initial_window_size >= 0 and
+             is_integer(local_initial_window_size) and local_initial_window_size >= 0 do
     %__MODULE__{
       connection_send: @rfc_default_window,
       connection_recv: @rfc_default_window,
-      initial_window_size: initial_window_size
+      initial_window_size: initial_window_size,
+      local_initial_window_size: local_initial_window_size
     }
   end
 
@@ -84,8 +108,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
     max(0, min(stream_window, fc.connection_send))
   end
 
-  @spec apply_window_update(t(), non_neg_integer, pos_integer) ::
-          {:ok, t()} | {:error, :overflow}
+  @spec apply_window_update(t(), non_neg_integer, non_neg_integer) ::
+          {:ok, t()} | {:error, :overflow | :zero_increment}
+  def apply_window_update(%__MODULE__{}, stream_id, 0)
+      when is_integer(stream_id) and stream_id >= 0 do
+    # RFC 7540 §6.9: a WINDOW_UPDATE increment of 0 is a PROTOCOL_ERROR —
+    # stream error when stream_id > 0, connection error when stream_id == 0.
+    # Surfaced as an error tuple (alongside :overflow) so callers can RST
+    # the stream / GOAWAY the connection instead of crashing on a
+    # FunctionClauseError.
+    {:error, :zero_increment}
+  end
+
   def apply_window_update(%__MODULE__{} = fc, 0, increment)
       when is_integer(increment) and increment > 0 do
     new_value = fc.connection_send + increment
@@ -113,7 +147,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
   @spec record_recv(t(), pos_integer, pos_integer) :: t()
   def record_recv(%__MODULE__{} = fc, stream_id, bytes)
       when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 do
-    stream_recv = Map.get(fc.stream_recv, stream_id, fc.initial_window_size)
+    # OUR-side recv window starts from the value WE advertised
+    # (local_initial_window_size), NOT `fc.initial_window_size` — that field
+    # tracks the PEER's advertised value (see new/2 doc + apply_settings/2).
+    stream_recv = Map.get(fc.stream_recv, stream_id, fc.local_initial_window_size)
     stream_drained = Map.get(fc.stream_drained, stream_id, 0)
 
     %__MODULE__{
@@ -122,6 +159,97 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
         connection_drained: fc.connection_drained + bytes,
         stream_recv: Map.put(fc.stream_recv, stream_id, stream_recv - bytes),
         stream_drained: Map.put(fc.stream_drained, stream_id, stream_drained + bytes)
+    }
+  end
+
+  @doc """
+  Record bytes received on `stream_id` as dispatched-but-unacked. The recv
+  windows shrink immediately (the bytes ARE on our side of the wire) but —
+  unlike `record_recv/3` — the drained counters that drive
+  `window_update_to_send/2` only advance once `ack_recv/3` confirms the
+  consumer wrote (or bounded-queued) the bytes toward the inbound side.
+  This chains WINDOW_UPDATE crediting to the slowest consumer instead of
+  decoupling it from consumption (the unbounded-mailbox OOM).
+  """
+  @spec record_recv_unacked(t(), pos_integer, pos_integer) :: t()
+  def record_recv_unacked(%__MODULE__{} = fc, stream_id, bytes)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 do
+    stream_recv = Map.get(fc.stream_recv, stream_id, fc.local_initial_window_size)
+
+    %__MODULE__{
+      fc
+      | connection_recv: fc.connection_recv - bytes,
+        connection_unacked: fc.connection_unacked + bytes,
+        stream_recv: Map.put(fc.stream_recv, stream_id, stream_recv - bytes),
+        stream_unacked: Map.update(fc.stream_unacked, stream_id, bytes, &(&1 + bytes))
+    }
+  end
+
+  @doc """
+  Connection-level-only variant of `record_recv/3` for DATA arriving on a
+  stream we have already released (e.g. racing our own RST_STREAM). The bytes
+  still count against — and must be credited back to — the shared connection
+  window, but no consumer will ever ack them and the stream-level
+  bookkeeping is gone; resurrecting it would leak map entries per stream.
+  """
+  @spec record_recv_orphan(t(), pos_integer) :: t()
+  def record_recv_orphan(%__MODULE__{} = fc, bytes) when is_integer(bytes) and bytes > 0 do
+    %__MODULE__{
+      fc
+      | connection_recv: fc.connection_recv - bytes,
+        connection_drained: fc.connection_drained + bytes
+    }
+  end
+
+  @doc """
+  Acknowledge that `bytes` previously recorded via `record_recv_unacked/3`
+  have been consumed (written / bounded-queued toward the inbound side):
+  moves them from the unacked to the drained accounting so
+  `window_update_to_send/2` can credit the peer. Clamped to the stream's
+  outstanding unacked count — a late or duplicate ack can never inflate the
+  window. No-op when the stream has no unacked entry (it was already
+  credited by `credit_unacked_on_release/2`).
+  """
+  @spec ack_recv(t(), pos_integer, pos_integer) :: t()
+  def ack_recv(%__MODULE__{} = fc, stream_id, bytes)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 do
+    case Map.get(fc.stream_unacked, stream_id, 0) do
+      0 ->
+        fc
+
+      unacked ->
+        take = min(unacked, bytes)
+        stream_drained = Map.get(fc.stream_drained, stream_id, 0)
+
+        %__MODULE__{
+          fc
+          | connection_unacked: max(fc.connection_unacked - take, 0),
+            connection_drained: fc.connection_drained + take,
+            stream_unacked: Map.put(fc.stream_unacked, stream_id, unacked - take),
+            stream_drained: Map.put(fc.stream_drained, stream_id, stream_drained + take)
+        }
+    end
+  end
+
+  @doc """
+  Credit the CONNECTION-level accounting for a closing stream's
+  dispatched-but-unacked bytes and drop its unacked entry. The stream-level
+  window dies with the stream (no stream WINDOW_UPDATE can be sent for it),
+  but the bytes still occupy the shared connection window — without this
+  credit the connection window leaks on every stream torn down mid-flight
+  and the whole holder starves. Late `ack_recv/3` calls for the released
+  stream become no-ops.
+  """
+  @spec credit_unacked_on_release(t(), pos_integer) :: t()
+  def credit_unacked_on_release(%__MODULE__{} = fc, stream_id)
+      when is_integer(stream_id) and stream_id > 0 do
+    {unacked, stream_unacked} = Map.pop(fc.stream_unacked, stream_id, 0)
+
+    %__MODULE__{
+      fc
+      | stream_unacked: stream_unacked,
+        connection_unacked: max(fc.connection_unacked - unacked, 0),
+        connection_drained: fc.connection_drained + unacked
     }
   end
 
