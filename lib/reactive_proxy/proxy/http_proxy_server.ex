@@ -2670,7 +2670,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           url = "https://#{host}:#{port}"
           connect_duration = System.monotonic_time(:microsecond) - connect_start
           # Normalize headers to lowercase for consistency with other exchange recordings
-          normalized_request_data = normalize_request_headers(request_data)
+          normalized_request_data = downcase_request_headers(request_data)
 
           prepared_request =
             HttpExchangeRecorder.broadcast_request(
@@ -3204,7 +3204,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           url = "https://#{host}:#{port}"
           response_time = System.monotonic_time(:microsecond) - request_start_time
           # Normalize headers to lowercase for consistency with other exchange recordings
-          normalized_request_data = normalize_request_headers(request_data)
+          normalized_request_data = downcase_request_headers(request_data)
 
           prepared_request =
             HttpExchangeRecorder.broadcast_request(
@@ -6647,6 +6647,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp normalize_request_headers(request_data), do: request_data
+
+  # Like normalize_request_headers/1 but also lowercases header NAMES.
+  #
+  # Every other recording path stores lowercase keys (the intercepted H1 path
+  # downcases header names while parsing), and consumers — including the system
+  # tests — look headers up by lowercase key via case-sensitive
+  # `request_headers->>'x-...'`. The CONNECT failure path, however, reads raw
+  # wire-cased names via the `:http_bin` parser, so without this an exchange
+  # recorded for a failed CONNECT (e.g. connection refused) is keyed with
+  # wire-case names (`X-Test-Id`) and can't be found by those lookups.
+  defp downcase_request_headers(%{headers: headers} = request_data)
+       when is_list(headers) or is_map(headers) do
+    normalized =
+      Enum.reduce(headers, %{}, fn {k, v}, acc ->
+        Map.put_new(acc, String.downcase(to_string(k)), v)
+      end)
+
+    %{request_data | headers: normalized}
+  end
+
+  defp downcase_request_headers(request_data), do: request_data
 
   defp parse_url_query_params(url) do
     case URI.parse(url) do

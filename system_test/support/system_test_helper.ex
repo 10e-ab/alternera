@@ -1441,6 +1441,36 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
+  @doc """
+  Runs `make_proxy_request/1` with a wall-clock budget.
+
+  Returns `{:ok, response, test_id}` on success, or `:unreachable` if the
+  request raises or does not complete within `timeout_ms`. This lets the
+  `:external_network` tests degrade to a graceful skip when the proxy
+  environment can't reach the external host: there the upstream TCP connect
+  just hangs, and the inner `make_proxy_request/1` recv timeout (180s) far
+  exceeds the 60s ExUnit per-test timeout — so without a bound the test trips
+  an unrescuable `ExUnit.TimeoutError` instead of taking its documented skip.
+  """
+  def make_proxy_request_bounded(opts, timeout_ms \\ 20_000) do
+    task =
+      Task.async(fn ->
+        try do
+          {response, test_id} = make_proxy_request(opts)
+          {:ok, response, test_id}
+        rescue
+          _ -> :unreachable
+        catch
+          _, _ -> :unreachable
+        end
+      end)
+
+    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, response, test_id}} -> {:ok, response, test_id}
+      _ -> :unreachable
+    end
+  end
+
   defp normalize_request_body(nil), do: nil
   defp normalize_request_body(""), do: nil
   defp normalize_request_body(b), do: b

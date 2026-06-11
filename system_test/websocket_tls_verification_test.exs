@@ -135,17 +135,18 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
       # rather than a hard fail when the network is unreachable; the
       # verify_peer code path is also exercised in the self-signed
       # sibling test below (no external network).
-      try do
-        {response, test_id} =
-          SystemTestHelper.make_proxy_request(to: "https://www.google.com/")
+      # Bounded so a proxy environment that can't reach the external host
+      # (the connect hangs) degrades to a skip instead of tripping the 60s
+      # ExUnit timeout.
+      case SystemTestHelper.make_proxy_request_bounded([to: "https://www.google.com/"], 20_000) do
+        {:ok, response, test_id} ->
+          assert response.status in 200..399,
+                 "Expected success for valid CA cert, got #{response.status}"
 
-        assert response.status in 200..399,
-               "Expected success for valid CA cert, got #{response.status}"
+          exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+          assert exchange != nil, "Exchange should be recorded"
 
-        exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
-        assert exchange != nil, "Exchange should be recorded"
-      rescue
-        _ ->
+        :unreachable ->
           Logger.info(
             "[websocket_tls_verification] external network unreachable — skipping CA-cert check"
           )

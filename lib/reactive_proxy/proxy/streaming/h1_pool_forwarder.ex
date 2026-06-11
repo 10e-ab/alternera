@@ -854,18 +854,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # The recorded request headers, with the Host header restored to the value
   # the client sent (pre-rewrite). The rewritten Host goes to the upstream;
-  # the recording should reflect the original request. No-op when nothing was
-  # stashed or the request had no Host header.
+  # the recording should reflect the original request. No-op (value-wise) when
+  # nothing was stashed or the request had no Host header.
+  #
+  # Header NAMES are normalized to lowercase here so the recording is identical
+  # regardless of whether a routing rule fired. On the non-mutated path
+  # `parsed.headers` is already lowercased by `parse_headers/1`, but the
+  # rule-mutation rebuild (`rule_request_to_h1_parsed/2`) restores the original
+  # wire case for the bytes sent UPSTREAM. Without this normalization the same
+  # client request would be recorded with different header-key casing depending
+  # on whether a rule matched, breaking case-sensitive JSONB lookups against the
+  # stored `request_headers`. Upstream byte-faithfulness is unaffected — that
+  # uses the separately rebuilt `headers_block`.
   defp recorded_request_headers(parsed) do
-    case Map.get(parsed, :original_host_header) do
-      nil ->
-        parsed.headers
+    original_host = Map.get(parsed, :original_host_header)
 
-      original ->
-        Enum.map(parsed.headers, fn
-          {k, _v} = pair -> if String.downcase(k) == "host", do: {k, original}, else: pair
-        end)
-    end
+    Enum.map(parsed.headers, fn {k, v} ->
+      lower = String.downcase(k)
+      if original_host && lower == "host", do: {lower, original_host}, else: {lower, v}
+    end)
   end
 
   defp start_mock_recording(state, parsed) do

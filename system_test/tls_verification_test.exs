@@ -98,10 +98,10 @@ defmodule ReactiveProxy.SystemTest.TLSVerificationTest do
     end
 
     defp try_external_request(url) do
-      {response, test_id} = SystemTestHelper.make_proxy_request(to: url)
-      {:ok, response, test_id}
-    rescue
-      _ -> :unreachable
+      # Bounded so a proxy environment that can't reach the external host
+      # (the connect hangs) degrades to a skip instead of tripping the 60s
+      # ExUnit timeout. Returns `{:ok, response, test_id}` or `:unreachable`.
+      SystemTestHelper.make_proxy_request_bounded([to: url], 20_000)
     end
 
     test "HTTPS request returns 502 for self-signed cert (TestServer)", %{tenant: _tenant} do

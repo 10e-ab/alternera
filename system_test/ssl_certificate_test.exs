@@ -295,7 +295,7 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
         [newest_error | _] = new_errors
         # Error message should be non-empty and informative
         assert newest_error.error_message != nil
-        assert String.newest_error.error_message != []
+        assert newest_error.error_message != ""
         Logger.info("Error message: #{newest_error.error_message}")
       else
         Logger.warning("No certificate error recorded for error message test")
