@@ -253,15 +253,27 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp check_ws_inbound_allowed(%{tenant_id: tenant_id, inbound_transport: transport}) do
     needed = if transport == :tls, do: :wss, else: :ws
 
+    # `get_allowed_inbound_protocols_set/1` always returns a MapSet (it falls
+    # back to the tenant defaults), so the only way `allowed` is not a MapSet
+    # is a settings-cache crash. Fail CLOSED there: a security policy check that
+    # silently turns into "allow everything" when the settings system hiccups is
+    # worse than refusing the upgrade. Log so a persistently failing cache
+    # surfaces rather than silently disabling protocol enforcement.
     allowed =
       try do
         ReactiveProxy.Settings.get_allowed_inbound_protocols_set(tenant_id)
       rescue
-        _ -> nil
+        e ->
+          Logger.warning(
+            "[WebSocketUpgrade] inbound-protocol settings lookup failed for " <>
+              "tenant #{tenant_id}: #{Exception.message(e)} — denying upgrade"
+          )
+
+          :error
       end
 
     cond do
-      is_nil(allowed) -> :ok
+      allowed == :error -> {:error, :ws_not_allowed}
       MapSet.member?(allowed, needed) -> :ok
       true -> {:error, :ws_not_allowed}
     end

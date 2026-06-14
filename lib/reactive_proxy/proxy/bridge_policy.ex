@@ -162,7 +162,12 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   @doc "Map inbound protocol string to version number (1 = HTTP/1.x, 2 = HTTP/2)."
   @spec inbound_protocol_version(inbound_protocol_str()) :: 1 | 2
   def inbound_protocol_version("HTTP/1.1"), do: 1
+  def inbound_protocol_version("HTTP/1.0"), do: 1
   def inbound_protocol_version("HTTP/2"), do: 2
+  # Some H2 (esp. h2c) clients/intermediaries emit "HTTP/2.0" as the version
+  # string. Treat it as H2 rather than falling through to the unknown clause,
+  # which would misclassify it as version 1 for bridge-direction decisions.
+  def inbound_protocol_version("HTTP/2.0"), do: 2
 
   def inbound_protocol_version(unknown) do
     Logger.warning("Unknown inbound protocol version: #{inspect(unknown)}, defaulting to 1")
@@ -179,8 +184,15 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   @doc """
   Build bridge key atom from inbound protocol string + outbound protocol atom.
 
-  For TLS context: if outbound is TLS (`:https1` / `:h2`), inbound is TLS too.
-  For cleartext context: if outbound is cleartext (`:http1` / `:h2c`), inbound is cleartext.
+  The key encodes only the HTTP *version* on each side plus the outbound
+  TLS-ness (which the outbound atom already carries: `:https1`/`:h2` are TLS,
+  `:http1`/`:h2c` cleartext). The inbound `:inbound_protocol` string carries
+  only the HTTP version (`"HTTP/1.1"` / `"HTTP/2"`), NOT whether the inbound
+  connection itself was TLS — so the key cannot distinguish e.g. a
+  cleartext-H1-in→TLS-H1-out tunnel from a TLS-H1-in→TLS-H1-out forward; both
+  map to `:https1_https1`. This is intentional: bridge policy keys on protocol
+  translation, not inbound transport. If per-inbound-transport policy is ever
+  needed, the inbound transport must be threaded in separately.
   """
   @spec bridge_key(inbound_protocol_str(), outbound_protocol()) :: bridge_key()
   def bridge_key("HTTP/1.1", :http1), do: :http1_http1
@@ -191,6 +203,9 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   def bridge_key("HTTP/2", :https1), do: :h2_https1
   def bridge_key("HTTP/2", :h2c), do: :h2c_h2c
   def bridge_key("HTTP/2", :h2), do: :h2_h2
+  # "HTTP/2.0" is an accepted spelling of the H2 version string (see
+  # `inbound_protocol_version/1`); map it the same as "HTTP/2".
+  def bridge_key("HTTP/2.0", outbound), do: bridge_key("HTTP/2", outbound)
 
   def bridge_key(inbound, outbound) do
     # Log the raw pair — the `:unknown_bridge` atom alone surfaces in the

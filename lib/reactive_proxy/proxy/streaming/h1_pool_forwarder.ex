@@ -4,17 +4,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   inbound HTTP/1.1 requests through `H1ConnectionPool` for upstream
   connection reuse across inbound connections.
 
-  ## First-pass scope (intentionally narrow)
+  ## Scope (current)
 
-    * Plain forwarding only — no rule, mock, or spy interception.
-      Tenants that need those routes stay on the legacy
-      `ByteFaithfulForward` path.
-    * No WebSocket handoff — `Connection: upgrade` requests are refused
-      (inbound closed; client can retry on a tenant without the flag).
-    * No recording — wired in a follow-up; legacy path's recording is
-      unaffected.
-    * Activated behind a feature flag in `Streaming.Forwarder`; the
-      legacy path remains the default until canary validation finishes.
+    * Full interception: routing rules, mocks, and spies all run on this path
+      (Phase G / T101–T103). The legacy `ByteFaithfulForward` path it replaced
+      was deleted in feature 024 (T107) — this is the sole H1 forwarding path.
+    * WebSocket handoff: `Connection: upgrade` requests run the streaming WS
+      upgrade via `Streaming.WebSocketUpgrade` (T104).
+    * Cross-protocol bridging: H1→H2 exchanges dispatch through
+      `Bridge.H1ToH2Translator`; the `BridgePolicy` gate runs at connect time.
+    * Recording is wired (request/response capture + Observatory emit).
 
   ## Lifecycle (per inbound connection)
 
@@ -649,6 +648,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] body-mock send_inbound failed: #{inspect(reason)}")
+
+        # The mock matched and `acc` already carries the request data; without
+        # emitting here the exchange would vanish from the Observatory entirely.
+        # Record it with the response we intended to send (mirrors the success
+        # path) so the failed delivery is still diagnosable.
+        acc
+        |> Recording.capture_response_headers(
+          status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
+        )
+        |> Recording.capture_response_data(body_bin)
+        |> emit_mock_recording(state, stash_mock_test_meta(parsed, mock_response))
+
         :close
     end
   end
@@ -824,6 +835,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] mock send_inbound failed: #{inspect(reason)}")
+
+        # Same gap as the body-mock path: emit the matched mock as a recording
+        # so a failed delivery still appears in the Observatory rather than
+        # silently disappearing.
+        acc0
+        |> Recording.capture_response_headers(
+          status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
+        )
+        |> Recording.capture_response_data(body_bin)
+        |> emit_mock_recording(state, stash_mock_test_meta(parsed, mock_response))
+
         {:served, :close, state}
     end
   end
@@ -1282,7 +1304,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           TenantFlags.put(tenant_id, flags)
           Map.get(flags, :body_inspection_required, false)
         rescue
-          _ -> false
+          e ->
+            Logger.warning(
+              "[H1PoolForwarder] TenantFlags.compute failed for tenant=#{tenant_id} " <>
+                "(defaulting body_inspection_required=false): #{Exception.message(e)}"
+            )
+
+            false
         end
     end
   end
@@ -1622,7 +1650,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         probe_tenant_has_tests?(tenant_id)
     end
   rescue
-    _ -> false
+    e ->
+      Logger.warning(
+        "[H1PoolForwarder] tenant_has_tests? cache lookup failed for " <>
+          "tenant=#{tenant_id} (defaulting to false): #{Exception.message(e)}"
+      )
+
+      false
   end
 
   defp probe_tenant_has_tests?(tenant_id) do
@@ -1635,7 +1669,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       _ -> false
     end
   rescue
-    _ -> false
+    e ->
+      Logger.warning(
+        "[H1PoolForwarder] tenant_has_tests? DB probe failed for " <>
+          "tenant=#{tenant_id} (defaulting to false): #{Exception.message(e)}"
+      )
+
+      false
   end
 
   # Skip the gate without a tenant — the request is going to fall

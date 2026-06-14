@@ -951,7 +951,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:show_no_upstream?, not websocket? and not has_upstream?)
       |> assign(
         :bridge?,
-        not websocket? and is_binary(client) and has_upstream? and client != upstream
+        not websocket? and is_binary(client) and has_upstream? and
+          protocol_family(client) != protocol_family(upstream)
       )
 
     ~H"""
@@ -997,6 +998,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </.badge>
     """
   end
+
+  # Compare protocol *family*, not the raw string, so a same-family forward
+  # isn't mislabelled a bridge. e.g. an h2c (cleartext H2) inbound forwarded to
+  # a TLS H2 upstream is `"h2c"` vs `"HTTP/2"` — different strings, same H2
+  # family, no H1↔H2 translation. Unknown strings fall back to themselves so a
+  # genuine version difference still reads as a bridge.
+  defp protocol_family(p) when is_binary(p) do
+    cond do
+      p in ["HTTP/2", "h2", "h2c"] -> :h2
+      p in ["HTTP/1.1", "HTTP/1.0", "http/1.1"] -> :h1
+      true -> p
+    end
+  end
+
+  defp protocol_family(p), do: p
 
   # Helper functions
   defp method_color("CONNECT"), do: "purple"

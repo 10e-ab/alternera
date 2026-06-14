@@ -36,10 +36,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   @h2_cancel 0x8
 
   # Components of the `start/5` init backstop: the child's
-  # `H2ConnectionHolder.open_stream/3` is a GenServer.call with the OTP
-  # default 30s timeout, plus slack so a slow-but-progressing start under a
-  # loaded holder isn't killed spuriously. Update the first value if the
-  # holder's `open_stream` call ever passes an explicit timeout.
+  # `H2ConnectionHolder.open_stream/3` is a GenServer.call with an EXPLICIT
+  # 30s timeout (`h2_connection_holder.ex` — not the OTP 5s default), plus
+  # slack so a slow-but-progressing start under a loaded holder isn't killed
+  # spuriously. Keep this in sync with `open_stream`'s call timeout.
   @h2_open_stream_call_timeout_ms 30_000
   @start_backstop_slack_ms 2_000
 

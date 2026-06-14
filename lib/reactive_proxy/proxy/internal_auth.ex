@@ -16,9 +16,13 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
   resolving the tenant and recording preference for that one request. The
   token is then spent, so it can't be replayed.
 
-  Backed by a public ETS table owned by this GenServer. `consume/1` uses
-  `:ets.take/2` for atomic single-use semantics; a periodic sweep evicts
-  tokens that were issued but never consumed before their TTL elapsed.
+  Backed by a `:private` ETS table owned by this GenServer. Both `issue/2`
+  and `consume/1` route through the GenServer so the table needs no shared
+  access — a `:public` table would let any process in the VM forge a token
+  (`:ets.insert`) or consume one out from under the legitimate caller
+  (`:ets.take`). `consume/1` uses `:ets.take/2` for atomic single-use
+  semantics; a periodic sweep evicts tokens that were issued but never
+  consumed before their TTL elapsed.
   """
 
   use GenServer
@@ -55,6 +59,37 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
   """
   @spec issue(String.t(), keyword()) :: String.t()
   def issue(tenant_id, opts \\ []) when is_binary(tenant_id) do
+    GenServer.call(__MODULE__, {:issue, tenant_id, opts})
+  end
+
+  @doc """
+  Atomically consume a token. Returns `{:ok, payload}` exactly once for a
+  valid, unexpired token; `:error` if it's unknown, already spent, or expired.
+  """
+  @spec consume(String.t()) :: {:ok, payload()} | :error
+  def consume(token) when is_binary(token) do
+    GenServer.call(__MODULE__, {:consume, token})
+  end
+
+  def consume(_), do: :error
+
+  ## ── GenServer ──────────────────────────────────────────────────────────
+
+  @impl true
+  def init(_opts) do
+    # Guard against a stale table from a prior crash-restart cycle (or a
+    # duplicate start in parallel test runs): `:ets.new/2` with `:named_table`
+    # raises `ArgumentError` if the table already exists.
+    if :ets.whereis(@table) == :undefined do
+      :ets.new(@table, [:named_table, :set, :private])
+    end
+
+    schedule_sweep()
+    {:ok, %{}}
+  end
+
+  @impl true
+  def handle_call({:issue, tenant_id, opts}, _from, state) do
     token = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
     ttl = Keyword.get(opts, :ttl_ms, @default_ttl_ms)
     expires_at = System.monotonic_time(:millisecond) + ttl
@@ -65,44 +100,24 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
     }
 
     :ets.insert(@table, {token, payload, expires_at})
-    token
+    {:reply, token, state}
   end
 
-  @doc """
-  Atomically consume a token. Returns `{:ok, payload}` exactly once for a
-  valid, unexpired token; `:error` if it's unknown, already spent, or expired.
-  """
-  @spec consume(String.t()) :: {:ok, payload()} | :error
-  def consume(token) when is_binary(token) do
-    case :ets.take(@table, token) do
-      [{^token, payload, expires_at}] ->
-        if System.monotonic_time(:millisecond) <= expires_at do
-          {:ok, payload}
-        else
+  def handle_call({:consume, token}, _from, state) do
+    result =
+      case :ets.take(@table, token) do
+        [{^token, payload, expires_at}] ->
+          if System.monotonic_time(:millisecond) <= expires_at do
+            {:ok, payload}
+          else
+            :error
+          end
+
+        _ ->
           :error
-        end
+      end
 
-      _ ->
-        :error
-    end
-  end
-
-  def consume(_), do: :error
-
-  ## ── GenServer ──────────────────────────────────────────────────────────
-
-  @impl true
-  def init(_opts) do
-    :ets.new(@table, [
-      :named_table,
-      :set,
-      :public,
-      read_concurrency: true,
-      write_concurrency: true
-    ])
-
-    schedule_sweep()
-    {:ok, %{}}
+    {:reply, result, state}
   end
 
   @impl true

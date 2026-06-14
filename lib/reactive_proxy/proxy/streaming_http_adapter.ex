@@ -710,6 +710,12 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
         is_binary(body) and byte_size(body) > 0 ->
           [["Content-Length: ", Integer.to_string(byte_size(body)), "\r\n"]]
 
+        # `body` may be iodata (a list); `maybe_send_h1_body/2` forwards lists
+        # verbatim, so without a length header the request would have a body
+        # with no framing — many H1 servers reject or hang on that.
+        is_list(body) and body != [] ->
+          [["Content-Length: ", Integer.to_string(IO.iodata_length(body)), "\r\n"]]
+
         true ->
           []
       end

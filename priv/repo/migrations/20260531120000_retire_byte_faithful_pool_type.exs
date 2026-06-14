@@ -25,7 +25,12 @@ defmodule ReactiveProxy.Repo.Migrations.RetireByteFaithfulPoolType do
 
   def down do
     # Irreversible: the original byte_faithful rows are indistinguishable from
-    # genuine streaming_h1_pool rows after the backfill. No-op on rollback.
-    :ok
+    # genuine streaming_h1_pool rows after the backfill. Raise (Ecto's
+    # convention for an irreversible migration) so `mix ecto.rollback` fails
+    # loudly rather than silently reporting success while doing nothing.
+    raise Ecto.MigrationError,
+      message:
+        "Irreversible: byte_faithful rows are indistinguishable from " <>
+          "streaming_h1_pool rows after backfill."
   end
 end

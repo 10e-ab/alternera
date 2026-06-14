@@ -812,8 +812,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp register_holder(nil), do: false
 
   defp register_holder(key) do
-    {:ok, _} = Registry.register(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key, nil)
-    true
+    # Don't crash an already-established holder if registration loses a race
+    # (two holders briefly racing for the same key): a bare `{:ok, _} =` match
+    # would raise MatchError and tear down a live upstream connection, inviting
+    # a restart loop. On a duplicate we simply run unregistered — this holder
+    # still serves the inbound connection it was started for and idle-closes;
+    # future callers discover the winner.
+    case Registry.register(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key, nil) do
+      {:ok, _} ->
+        true
+
+      {:error, {:already_registered, _}} ->
+        Logger.warning(
+          "[H2ConnectionHolder] registry key #{inspect(key)} already registered — " <>
+            "running unregistered"
+        )
+
+        false
+
+      {:error, reason} ->
+        Logger.error(
+          "[H2ConnectionHolder] registry registration failed for #{inspect(key)}: #{inspect(reason)}"
+        )
+
+        false
+    end
   end
 
   # Seed the frame router with partial-frame bytes the connector over-read past
@@ -1146,9 +1169,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
         release_stream(state, sid, {:protocol_error, :zero_window_increment})
 
-      {:error, :overflow} ->
-        Logger.warning("[H2ConnectionHolder] WINDOW_UPDATE overflow on stream #{sid}")
+      {:error, :overflow} when sid == 0 ->
+        # RFC 7540 §6.9.1: a flow-control window that exceeds 2^31-1 is a
+        # CONNECTION error of type FLOW_CONTROL_ERROR. Leaving the (now
+        # invalid) window in place would let subsequent sends exceed the
+        # peer's grant on every multiplexed stream — orderly GOAWAY + close.
+        Logger.error(
+          "[H2ConnectionHolder] connection WINDOW_UPDATE overflow — GOAWAY(FLOW_CONTROL_ERROR)"
+        )
+
+        send_frame(state, encode_goaway(0, flow_control_error_code()))
+
         state
+        |> broadcast_close({:protocol_error, :window_overflow})
+        |> Map.put(:closing?, true)
+
+      {:error, :overflow} ->
+        # RFC 7540 §6.9.1: a stream window overflow is a STREAM error of type
+        # FLOW_CONTROL_ERROR — RST_STREAM, release the slot, keep the
+        # connection (the corrupted window value dies with the stream).
+        Logger.error(
+          "[H2ConnectionHolder] WINDOW_UPDATE overflow on stream #{sid} — RST_STREAM(FLOW_CONTROL_ERROR)"
+        )
+
+        send_frame(state, encode_rst_stream(sid, flow_control_error_code()))
+        state = dispatch_to_caller(state, sid, {:rst_stream, flow_control_error_code()})
+        release_stream(state, sid, {:protocol_error, :window_overflow})
     end
   end
 
@@ -1880,6 +1926,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp end_stream_flag, do: 0x1
 
   defp protocol_error_code, do: 0x1
+
+  defp flow_control_error_code, do: 0x3
 
   ## ── socket helpers ──────────────────────────────────────────────────────
 

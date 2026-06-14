@@ -1,31 +1,26 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @moduledoc """
-  Lean alternative to `Streaming.H2Codec` that uses
-  `H2ConnectionHolder` for upstream connections. One instance per
-  inbound H2 connection. Closes the FR-017b gap end-to-end.
+  The inbound HTTP/2 codec. One instance per inbound H2 connection. Owns the
+  inbound side (inbound socket, inbound HPACK pair, inbound flow control,
+  inbound stream map) and uses `H2ConnectionHolder` to multiplex outbound
+  streams onto a shared upstream connection. The sole streaming H2 path after
+  the legacy `Streaming.H2Codec` was deleted in feature 024 (T076).
 
-  This is the streaming H2 path's intended shape post-T045h: the codec
-  owns only the inbound side (inbound socket, inbound HPACK pair,
-  inbound flow control, inbound stream map) and uses the holder to
-  multiplex outbound streams onto a shared upstream connection.
+  ## Scope (current)
 
-  **First-pass scope** (intentionally narrow):
+    * Full interception: routing rules, mocks, and spies all run on this path
+      (Phase G / T101–T103) — there is no separate legacy fallback for them.
+    * Cross-protocol bridging: H2→H1 exchanges dispatch through
+      `Bridge.H2ToH1Translator`; same-protocol H2→H2 forwards through the
+      holder directly. The `BridgePolicy` gate is evaluated at connect time.
+    * StreamBudget is integrated (claim/release per stream + teardown sweep;
+      RST_STREAM(REFUSED_STREAM) on exhaustion).
+    * CONTINUATION frames: a bad/oversized CONTINUATION sequence is rejected
+      with GOAWAY rather than silently mis-parsed.
+    * Idle timeout 30s.
 
-    * Plain forwarding only — no mock or rule fallback. Tenants that
-      need those routes are handled by the legacy parse-and-reserialize
-      H1 path (the H1-side dispatcher applies rules/mocks before falling
-      back to the streaming codec).
-    * Single-frame HEADERS only on both sides; CONTINUATION not
-      handled.
-    * No StreamBudget integration yet (the existing H2Codec covers it
-      at the inbound side; we'll wire it back in once this path
-      proves out).
-    * Idle timeout 30s (matches existing H2Codec).
-    * Activated behind a feature flag in `Streaming.Forwarder`; the
-      existing `H2Codec` remains the default until canary validation
-      finishes.
-
-  See `specs/023-streaming-proxy/contracts/h2-connection-holder.md`.
+  See `specs/023-streaming-proxy/contracts/h2-connection-holder.md` and
+  `specs/024-streaming-bridging/`.
   """
 
   require Logger

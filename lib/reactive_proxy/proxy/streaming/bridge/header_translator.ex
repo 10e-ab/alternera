@@ -26,6 +26,37 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   @h2_request_scrub ~w(proxy-authorization proxy-connection connection
                        keep-alive transfer-encoding upgrade)
 
+  # RFC 7230 §3.2.6 token: the set of characters allowed in an HTTP method.
+  # Notably excludes SP, CR, LF and other separators — the chars that would
+  # let a `:method` value break out of the request line.
+  @method_token ~r/\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z/
+
+  @doc """
+  Validate the request pseudo-headers of a decoded H2 request before it is
+  translated to an outbound H1 request line.
+
+  Returns `:ok`, or `{:error, reason}` where reason is
+  `:missing_pseudo_header` (RFC 7540 §8.1.2.3 requires `:method` and `:path`),
+  `:invalid_method` (not an RFC 7230 token — would inject into the request
+  line), or `:invalid_path` (contains CR/LF/SP — request-line injection /
+  HTTP/1.1 request smuggling). Callers should RST the inbound H2 stream on
+  error rather than forwarding a forged request to the upstream.
+  """
+  @spec validate_request_pseudo([h2_header_pair()]) ::
+          :ok | {:error, :missing_pseudo_header | :invalid_method | :invalid_path}
+  def validate_request_pseudo(decoded) do
+    {pseudo, _regular} = split_pseudo(decoded)
+    method = pseudo_value(pseudo, ":method")
+    path = pseudo_value(pseudo, ":path")
+
+    cond do
+      is_nil(method) or is_nil(path) -> {:error, :missing_pseudo_header}
+      not Regex.match?(@method_token, method) -> {:error, :invalid_method}
+      String.contains?(path, ["\r", "\n", " "]) -> {:error, :invalid_path}
+      true -> :ok
+    end
+  end
+
   ## ── H2 → H1 ───────────────────────────────────────────────────────────
 
   @doc """

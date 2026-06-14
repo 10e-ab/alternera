@@ -181,23 +181,35 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     # dead pid (silently dropped) and the inbound H2 stream would stall until
     # timeout. try/rescue converts a crash into an `:exchange_failed` so the
     # owner can RST the stream promptly.
+    #
+    # Validate the inbound H2 request target BEFORE checking out a pool worker.
+    # RFC 7540 §8.1.2.3 requires `:method`/`:path`; a missing one, a non-token
+    # method, or CR/LF in either is a malformed (or adversarial — request-line
+    # injection) request. Reject it as `:exchange_failed` so the owner RSTs the
+    # inbound stream instead of forging a plausible request to the H1 upstream.
     result =
-      try do
-        run_transaction(pool_pid, scheme, opts, fn conn ->
-          exchange(
-            owner_pid,
-            ref,
-            conn,
-            decoded_request_headers,
-            scheme,
-            end_stream?,
-            recv_timeout
-          )
-        end)
-      rescue
-        e -> {:error, {:translator_crash, Exception.message(e)}}
-      catch
-        kind, reason -> {:error, {:translator_crash, {kind, reason}}}
+      case HeaderTranslator.validate_request_pseudo(decoded_request_headers) do
+        :ok ->
+          try do
+            run_transaction(pool_pid, scheme, opts, fn conn ->
+              exchange(
+                owner_pid,
+                ref,
+                conn,
+                decoded_request_headers,
+                scheme,
+                end_stream?,
+                recv_timeout
+              )
+            end)
+          rescue
+            e -> {:error, {:translator_crash, Exception.message(e)}}
+          catch
+            kind, reason -> {:error, {:translator_crash, {kind, reason}}}
+          end
+
+        {:error, reason} ->
+          {:error, {:malformed_request, reason}}
       end
 
     case result do
@@ -205,7 +217,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         send(owner_pid, {:translator, ref, {:exchange_done, summary.status, summary}})
 
       {:error, reason} ->
-        Logger.warning(
+        Logger.error(
           "[H2ToH1Translator] exchange failed (ref #{inspect(ref)}): #{inspect(reason)}"
         )
 

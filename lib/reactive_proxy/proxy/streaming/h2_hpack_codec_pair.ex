@@ -43,8 +43,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
     end
   end
 
-  @spec encode(t(), [{binary(), binary()}]) ::
-          {:ok, binary(), t()} | {:error, term()}
+  # `HPAX.encode/3` returns `{iodata, encoder}` — it never returns an error
+  # tuple (it raises on truly unencodable input rather than returning one), so
+  # `encode/2` is total on the `{:ok, ...}` shape. The spec reflects that: a
+  # `{:error, _}` clause at a call site would be dead code (and the type
+  # checker flags it as such).
+  @spec encode(t(), [{binary(), binary()}]) :: {:ok, binary(), t()}
   def encode(%__MODULE__{} = state, headers) when is_list(headers) do
     {iodata, new_encoder} = HPAX.encode(:store, headers, state.encoder)
     {:ok, IO.iodata_to_binary(iodata), %{state | encoder: new_encoder}}

@@ -24,6 +24,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
 
   @http2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
+  # Floor for how long we wait for the client's 24-byte HTTP/2 connection
+  # preface after sending `101 Switching Protocols`. The client has already
+  # committed to the upgrade, so the preface should follow immediately; 5s
+  # absorbs scheduling/RTT jitter without holding the socket indefinitely on a
+  # client that sent `Upgrade: h2c` and then stalled. Overridable per call via
+  # the `:preface_timeout_ms` opt for high-latency links.
+  @default_preface_timeout_ms 5_000
+
   ## ── detection ─────────────────────────────────────────────────────────
 
   @doc """
@@ -68,10 +76,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   #
   # Returns `{:ok, settings}` or `{:error, reason}`.
   #
-  # `@doc false`: no production caller — RFC 7540 §3.2 doesn't require the
-  # server to apply the client's settings hint (`detect_upgrade?/1` only
-  # checks the header's presence). Public for the unit tests that pin the
-  # payload parsing.
+  # `@doc false`: no production caller. RFC 7540 §3.2 does say the server
+  # SHOULD treat the `HTTP2-Settings` payload as the client's initial SETTINGS,
+  # but in this architecture it isn't needed: the synthesized stream-1 HEADERS
+  # are consumed by THIS proxy's `H2HolderCodec` (its own HPACK decoder, sized
+  # 4096 — see `build_stream1_frames/3`), not by the client's decoder, and the
+  # codec negotiates SETTINGS with the client independently when it sends its
+  # own SETTINGS frame. Clients also re-send the same values in their first
+  # post-preface SETTINGS frame, so applying the hint here would be redundant.
+  # `detect_upgrade?/1` only checks the header's presence. Public for the unit
+  # tests that pin the payload parsing.
   @doc false
   @spec decode_http2_settings(String.t()) :: {:ok, list()} | {:error, atom()}
   def decode_http2_settings(header_value) when is_binary(header_value) do
@@ -115,8 +129,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   def execute_upgrade(inbound_socket, parsed_request, pending_body_bytes, tenant_id, opts) do
     started_us = System.monotonic_time(:microsecond)
 
+    preface_timeout_ms = Keyword.get(opts, :preface_timeout_ms, @default_preface_timeout_ms)
+
     with :ok <- send_101(inbound_socket),
-         :ok <- read_client_preface(inbound_socket),
+         :ok <- read_client_preface(inbound_socket, preface_timeout_ms),
          {:ok, stream1_bytes} <-
            build_stream1_frames(
              parsed_request,
@@ -179,8 +195,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
     end
   end
 
-  defp read_client_preface(socket) do
-    case do_recv(socket, 24, 5_000) do
+  defp read_client_preface(socket, timeout_ms) do
+    case do_recv(socket, 24, timeout_ms) do
       {:ok, @http2_preface} ->
         :ok
 
