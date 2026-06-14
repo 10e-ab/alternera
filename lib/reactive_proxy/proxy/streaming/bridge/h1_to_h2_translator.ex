@@ -583,7 +583,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         finalize_after_terminator(state, maybe_send_chunked_terminator(state, h1_trailers))
 
       _ ->
-        Logger.debug(
+        # The response head is already on the wire framed as content-length/
+        # no-body, so we can't retroactively switch to chunked to carry these.
+        # They survive in `response_h2_trailers` for the recording, but the H1
+        # client never sees them — warn so a missing `grpc-status`/`grpc-message`
+        # (or other semantic trailer) is diagnosable rather than silent.
+        Logger.warning(
           "[H1ToH2Translator] H2 response trailers received but framing is " <>
             "#{inspect(state.response_framing)}; trailers dropped (HTTP/1.1 " <>
             "cannot convey trailers without chunked encoding)"
@@ -653,7 +658,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # when a spy matched but body assertions aren't present (or the response
   # has no body to assert on, e.g. 204/304/HEAD).
   defp emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?) do
-    framing = decide_response_framing(status, h1_headers, end_stream?)
+    {method, _target, _version} = state.request_line
+    # Upcase to match `spy_needs_body_buffering?/3`'s HEAD check — keep the two
+    # HEAD gates consistent so a lowercase `head` can't buffer-exclude on one
+    # path while framing as chunked on the other.
+    framing = decide_response_framing(status, String.upcase(method), h1_headers, end_stream?)
     response_line = "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n"
 
     h1_headers_out =
@@ -1025,15 +1034,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp build_buffered_response_head(status, h1_headers, decoded_h2_headers, spy_lines) do
     _ = decoded_h2_headers
 
+    # We re-own framing (chunked, below), so drop the upstream's framing +
+    # hop-by-hop headers. `compute_hop_set/1` is the single source of truth for
+    # the hop-by-hop set (transfer-encoding, connection, the Connection
+    # value-list, …); content-length is framing, not hop-by-hop, so add it.
+    hop_set = HeaderTranslator.compute_hop_set(h1_headers)
+
     filtered =
       Enum.reject(h1_headers, fn {k, _} ->
         dk = String.downcase(to_string(k))
 
-        dk in ["content-length", "transfer-encoding", "connection"] or
-          String.starts_with?(dk, ":")
+        dk == "content-length" or dk in hop_set or String.starts_with?(dk, ":")
       end)
 
-    block = Enum.map_join(filtered ++ spy_lines, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
+    block = IO.iodata_to_binary(HeaderTranslator.serialize(filtered ++ spy_lines))
 
     IO.iodata_to_binary([
       "HTTP/1.1 ",
@@ -1088,7 +1102,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
       true ->
         take = rb.cap - rb.size
-        prefix = binary_part(bytes, 0, take)
+        # `:binary.copy/1` so the cap-sized prefix doesn't retain the whole
+        # parent DATA frame (a sub-binary from `binary_part/3` keeps its parent
+        # alive) for the stream's lifetime when `take` is small but the frame
+        # is large.
+        prefix = :binary.copy(binary_part(bytes, 0, take))
         %{state | recording_buffer: %{rb | bytes: [prefix | rb.bytes], size: rb.cap}}
     end
   end
@@ -1145,15 +1163,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # in which case keying on `end_stream? == true` would fall through to the
   # catch-all and frame a bodyless response as chunked — corrupting the H1
   # wire (spurious Transfer-Encoding + a 0-chunk the client waits on).
-  defp decide_response_framing(status, _h1_headers, _end?) when status in [204, 304], do: :no_body
+  # A response to HEAD never carries a message body (RFC 7231 §4.3.2),
+  # whatever the status or any Content-Length the upstream advertises. Checked
+  # before the chunked/content-length default: otherwise a HEAD response with
+  # no Content-Length would be framed chunked, emitting a spurious
+  # `Transfer-Encoding: chunked` + `0\r\n\r\n` that strict clients reject.
+  defp decide_response_framing(_status, "HEAD", _h1_headers, _end?), do: :no_body
+
+  defp decide_response_framing(status, _method, _h1_headers, _end?) when status in [204, 304],
+    do: :no_body
 
   # 1xx informational responses are interim and carry no body. They normally
   # arrive with `end_stream? == false` (the final response follows), so this
   # must NOT depend on `end_stream?` — otherwise a 1xx falls through to the
   # catch-all and gets framed as chunked/content-length, corrupting the head.
-  defp decide_response_framing(status, _h1_headers, _end?) when status in 100..199, do: :no_body
+  defp decide_response_framing(status, _method, _h1_headers, _end?) when status in 100..199,
+    do: :no_body
 
-  defp decide_response_framing(_status, h1_headers, _end?) do
+  defp decide_response_framing(_status, _method, h1_headers, _end?) do
     if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
       :content_length
     else
@@ -1192,9 +1219,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
-  defp serialize_h1_headers(headers) do
-    Enum.map(headers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
-  end
+  defp serialize_h1_headers(headers), do: HeaderTranslator.serialize(headers)
 
   defp finalize(state, reason) do
     {state, reason, summary_extra} = fail_unflushed_spy_buffer(state, reason)

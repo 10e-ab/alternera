@@ -554,11 +554,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   defp decide_request_framing(h1_headers, end_stream_on_headers?) do
     cond do
       end_stream_on_headers? ->
-        # Zero-body request: keep CL=0 if provided, else add it.
-        cleaned = Enum.reject(h1_headers, fn {k, _} -> k == "content-length" end)
+        # Zero-body request: keep CL=0 if provided, else add it. Match the key
+        # case-insensitively: although `HeaderTranslator.h2_to_h1` lowercases,
+        # a request-header rule on the bridge path can inject a mixed-case
+        # `Content-Length`. A case-sensitive miss would leave it in alongside the
+        # synthesized one (and below, alongside `transfer-encoding: chunked`) —
+        # an RFC 7230 §3.3.3 framing conflict / request-smuggling vector.
+        cleaned = Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end)
         {:content_length, [{"content-length", "0"} | cleaned]}
 
-      Enum.any?(h1_headers, fn {k, _} -> k == "content-length" end) ->
+      Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) ->
         {:content_length, h1_headers}
 
       true ->
@@ -567,7 +572,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   end
 
   defp serialize_headers(headers) do
-    Enum.map(headers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
-    |> IO.iodata_to_binary()
+    headers |> HeaderTranslator.serialize() |> IO.iodata_to_binary()
   end
 end

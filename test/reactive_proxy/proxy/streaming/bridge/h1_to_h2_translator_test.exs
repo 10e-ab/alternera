@@ -48,10 +48,32 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
     end
   end
 
-  defp start_bandit do
+  # Streams the response (no Content-Length). For a HEAD request the H2
+  # upstream emits response HEADERS with END_STREAM and no body — the exact
+  # "HEAD response without Content-Length" case the framing fix targets.
+  defmodule HeadNoCLPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      conn = Plug.Conn.put_resp_content_type(conn, "text/plain")
+      conn = Plug.Conn.send_chunked(conn, 200)
+      # Actually emit a chunk so Bandit keeps the response in chunked mode
+      # (an empty send_chunked is optimized to `content-length: 0`). The H2
+      # response then carries NO content-length; for a HEAD request the body
+      # is suppressed, yielding the no-Content-Length HEAD case under test.
+      {:ok, conn} = Plug.Conn.chunk(conn, "would-be-body")
+      conn
+    end
+  end
+
+  defp start_bandit(plug \\ EchoPlug) do
     {:ok, pid} =
       Bandit.start_link(
-        plug: EchoPlug,
+        plug: plug,
         scheme: :http,
         port: 0,
         ip: {127, 0, 0, 1},
@@ -211,6 +233,54 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       assert String.starts_with?(raw, "HTTP/1.1 200")
       assert raw =~ "h2-upstream-echoed:bridge-data!"
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{status: 200, reason: :complete}}},
+                     5_000
+
+      :gen_tcp.close(test_sock)
+    end
+
+    test "HEAD response without Content-Length is framed bodyless, not chunked" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit(HeadNoCLPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+
+      request_line = {"HEAD", "/bridge-h1-head", "HTTP/1.1"}
+      h1_headers = [{"host", "127.0.0.1:#{upstream_port}"}]
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          request_line,
+          h1_headers,
+          {"127.0.0.1", upstream_port, :http},
+          tenant_id: "tenant-h1-to-h2-head",
+          request_end_stream?: true,
+          owner_pid: self()
+        )
+
+      ref = handle.ref
+
+      # A HEAD response has no body, so the bytes end at the head terminator.
+      raw = recv_until(test_sock, "\r\n\r\n", 5_000)
+
+      assert String.starts_with?(raw, "HTTP/1.1 200")
+      # The fix: a HEAD response is bodyless regardless of missing
+      # Content-Length — no spurious Transfer-Encoding: chunked + 0\r\n\r\n.
+      refute raw =~ ~r/transfer-encoding/i
 
       assert_receive {:h1_to_h2_translator, ^ref,
                       {:exchange_done, %{status: 200, reason: :complete}}},

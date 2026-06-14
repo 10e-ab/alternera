@@ -250,6 +250,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   end
 
   @doc """
+  Serialize an H1 header list into `name: value\\r\\n` iodata (one entry per
+  pair, no terminating blank line). Shared by `H1ToH2Translator` and
+  `H2ToH1Translator` so the wire format lives in exactly one place. Returns
+  iodata; wrap in `IO.iodata_to_binary/1` if a binary is needed.
+  """
+  @spec serialize([h1_header_pair()]) :: iodata()
+  def serialize(headers) do
+    Enum.map(headers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
+  end
+
+  @doc """
   Computes the hop-by-hop header set for a request/response: the standard
   list plus any header named in the inbound `Connection` value list
   (RFC 7230 §6.1). Public because `Bridge.TrailerTranslator` calls it.

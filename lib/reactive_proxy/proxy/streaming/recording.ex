@@ -559,32 +559,36 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # values legally contain commas — e.g. expires dates). For other headers,
   # RFC 7230 §3.2.2 allows comma-folding of duplicate field names.
   defp headers_to_map(headers) do
-    Enum.reduce(headers, %{}, fn {k, v}, acc ->
-      lower = String.downcase(k)
-      existing_key = ci_existing_key(acc, lower)
+    # Thread a `lowercased-name => first-seen original key` index alongside the
+    # accumulator so duplicate-name folding is O(1) per header. The previous
+    # `Enum.find(Map.keys(...))` rescanned + re-downcased every prior key on
+    # each header — O(n²) on the per-exchange recording path.
+    {map, _index} =
+      Enum.reduce(headers, {%{}, %{}}, fn {k, v}, {acc, index} ->
+        lower = String.downcase(k)
+        existing_key = Map.get(index, lower)
 
-      cond do
-        lower == "set-cookie" ->
-          key = existing_key || k
+        cond do
+          lower == "set-cookie" ->
+            key = existing_key || k
 
-          Map.update(acc, key, [v], fn
-            existing when is_list(existing) -> existing ++ [v]
-            existing -> [existing, v]
-          end)
+            acc =
+              Map.update(acc, key, [v], fn
+                existing when is_list(existing) -> existing ++ [v]
+                existing -> [existing, v]
+              end)
 
-        existing_key ->
-          Map.update!(acc, existing_key, fn existing -> existing <> ", " <> v end)
+            {acc, Map.put_new(index, lower, key)}
 
-        true ->
-          Map.put(acc, k, v)
-      end
-    end)
-  end
+          existing_key ->
+            {Map.update!(acc, existing_key, fn existing -> existing <> ", " <> v end), index}
 
-  # Finds an existing map key matching `lower_key` case-insensitively, so
-  # duplicate header names fold under the first-seen casing.
-  defp ci_existing_key(map, lower_key) do
-    Enum.find(Map.keys(map), fn k -> String.downcase(k) == lower_key end)
+          true ->
+            {Map.put(acc, k, v), Map.put(index, lower, k)}
+        end
+      end)
+
+    map
   end
 
   # Case-insensitive header lookup over an original-cased header map.
