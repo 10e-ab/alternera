@@ -265,8 +265,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {pid, _ratio} -> {:ok, pid}
     end
   rescue
-    _ -> :spawn_new
+    # A raised exception here is NOT an expected condition (a dead/stuck holder
+    # surfaces as an `:exit` in the catch below) — it means `capacity/1`,
+    # `choose_best/4`, or the reduce pipeline hit a programming error (e.g. an
+    # unexpected capacity shape from a future holder change). Failing safe to
+    # `:spawn_new` is correct, but log it per the project's error-logging rule:
+    # silently swallowing it would let a bug drive uncontrolled holder
+    # proliferation with no trace.
+    e ->
+      Logger.warning(
+        "[H2ConnectionHolder] pick_holder/1 crashed selecting a holder for " <>
+          "#{inspect(key)}: #{Exception.message(e)} — spawning a fresh holder"
+      )
+
+      :spawn_new
   catch
+    # Expected: `capacity/1` is a GenServer.call to a holder that may have died
+    # or be mid-teardown. Fail over to a fresh holder quietly (logging every
+    # dead-holder exit would be teardown spam).
     :exit, _ -> :spawn_new
   end
 
