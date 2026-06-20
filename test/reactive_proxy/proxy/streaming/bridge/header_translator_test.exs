@@ -311,4 +311,75 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       assert {200, _} = HeaderTranslator.response_h2_to_h1([{":status", "200 OK"}])
     end
   end
+
+  describe "validate_request_pseudo/1 — H2→H1 request-head injection guard" do
+    @valid [
+      {":method", "GET"},
+      {":scheme", "https"},
+      {":authority", "api.example.com:8443"},
+      {":path", "/v1/items"},
+      {"accept", "application/json"}
+    ]
+
+    test "accepts a well-formed request" do
+      assert HeaderTranslator.validate_request_pseudo(@valid) == :ok
+    end
+
+    test "rejects a missing :method or :path" do
+      assert HeaderTranslator.validate_request_pseudo([{":path", "/"}]) ==
+               {:error, :missing_pseudo_header}
+
+      assert HeaderTranslator.validate_request_pseudo([{":method", "GET"}]) ==
+               {:error, :missing_pseudo_header}
+    end
+
+    test "rejects a non-token :method (request-line injection)" do
+      decoded = [{":method", "GET /admin HTTP/1.1\r\nX: y"}, {":path", "/"}]
+      assert HeaderTranslator.validate_request_pseudo(decoded) == {:error, :invalid_method}
+    end
+
+    test "rejects CR/LF/SP/NUL in :path" do
+      for bad <- ["/a\r\nX: y", "/a b", "/a" <> <<0>>] do
+        decoded = [{":method", "GET"}, {":path", bad}]
+        assert HeaderTranslator.validate_request_pseudo(decoded) == {:error, :invalid_path}
+      end
+    end
+
+    test "rejects CR/LF/NUL in :authority (Host header injection)" do
+      # :authority becomes the synthesized Host header. A CR/LF here would
+      # inject extra header lines into the outbound H1 request head.
+      for bad <- ["evil.test\r\nX-Injected: 1", "evil.test\nX: y", "evil" <> <<0>> <> ".test"] do
+        decoded = [{":method", "GET"}, {":path", "/"}, {":authority", bad}]
+
+        assert HeaderTranslator.validate_request_pseudo(decoded) ==
+                 {:error, :invalid_authority}
+      end
+    end
+
+    test "rejects CR/LF/NUL in a regular header value (smuggling vector)" do
+      # HPACK carries values as opaque octets; a CR/LF lets the value smuggle
+      # a second request onto the shared pooled H1 connection.
+      decoded = [
+        {":method", "POST"},
+        {":path", "/"},
+        {":authority", "h.test"},
+        {"x-trace", "abc\r\nContent-Length: 0\r\n\r\nGET /admin HTTP/1.1"}
+      ]
+
+      assert HeaderTranslator.validate_request_pseudo(decoded) ==
+               {:error, :invalid_header_value}
+    end
+
+    test "rejects CR/LF/NUL in a regular header NAME" do
+      decoded = [
+        {":method", "GET"},
+        {":path", "/"},
+        {":authority", "h.test"},
+        {"x-evil\r\nInjected", "1"}
+      ]
+
+      assert HeaderTranslator.validate_request_pseudo(decoded) ==
+               {:error, :invalid_header_value}
+    end
+  end
 end

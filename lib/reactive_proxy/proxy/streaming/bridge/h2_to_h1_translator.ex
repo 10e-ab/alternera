@@ -184,9 +184,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     #
     # Validate the inbound H2 request target BEFORE checking out a pool worker.
     # RFC 7540 §8.1.2.3 requires `:method`/`:path`; a missing one, a non-token
-    # method, or CR/LF in either is a malformed (or adversarial — request-line
-    # injection) request. Reject it as `:exchange_failed` so the owner RSTs the
-    # inbound stream instead of forging a plausible request to the H1 upstream.
+    # method, CR/LF in the path, or CR/LF/NUL in `:authority` or any regular
+    # field name/value is a malformed (or adversarial — header / request-line
+    # injection that would poison the shared pooled H1 connection) request.
+    # Reject it as `:exchange_failed` so the owner RSTs the inbound stream
+    # instead of forging a plausible request to the H1 upstream.
     result =
       case HeaderTranslator.validate_request_pseudo(decoded_request_headers) do
         :ok ->
