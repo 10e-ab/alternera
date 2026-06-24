@@ -384,7 +384,10 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     state = %{
       max_pending_handshakes: max_pending,
       max_total_connections: max_total,
-      pending_handshakes: MapSet.new(),
+      # token => {monitored_pid, monitor_ref}. The ref is kept so we can
+      # demonitor on transfer/release — otherwise the monitor on the
+      # long-lived AcceptWorker (the original caller) leaks forever.
+      pending_handshakes: %{},
       total_admitted: 0,
       total_rejected: 0,
       total_released: 0,
@@ -396,7 +399,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @impl true
   def handle_call(:request_admission, {from_pid, _}, state) do
-    current_pending = MapSet.size(state.pending_handshakes)
+    current_pending = map_size(state.pending_handshakes)
     total_connections = ConnectionTracker.count()
 
     cond do
@@ -425,12 +428,14 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       true ->
         # Admit the connection
         token = make_ref()
-        # Monitor the caller to auto-release if it crashes
-        Process.monitor(from_pid)
+        # Monitor the caller to auto-release if it crashes. Keep the ref so
+        # transfer_to_handler/release can demonitor it — otherwise this
+        # monitor on the long-lived AcceptWorker leaks (one per connection).
+        ref = Process.monitor(from_pid)
 
         emit_admission_telemetry(current_pending + 1, state.max_pending_handshakes)
 
-        new_pending = MapSet.put(state.pending_handshakes, {token, from_pid})
+        new_pending = Map.put(state.pending_handshakes, token, {from_pid, ref})
 
         {:reply, {:ok, token},
          %{state | pending_handshakes: new_pending, total_admitted: state.total_admitted + 1}}
@@ -440,7 +445,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @impl true
   def handle_call(:stats, _from, state) do
     stats = %{
-      pending_handshakes: MapSet.size(state.pending_handshakes),
+      pending_handshakes: map_size(state.pending_handshakes),
       max_pending_handshakes: state.max_pending_handshakes,
       max_total_connections: state.max_total_connections,
       total_admitted: state.total_admitted,
@@ -459,13 +464,17 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @impl true
   def handle_cast({:release_handshake, token}, state) do
-    new_pending =
-      Enum.reduce(state.pending_handshakes, MapSet.new(), fn
-        {^token, _pid}, acc -> acc
-        entry, acc -> MapSet.put(acc, entry)
-      end)
+    {popped, new_pending} = Map.pop(state.pending_handshakes, token)
 
-    released = MapSet.size(state.pending_handshakes) - MapSet.size(new_pending)
+    released =
+      case popped do
+        {_pid, ref} ->
+          Process.demonitor(ref, [:flush])
+          1
+
+        nil ->
+          0
+      end
 
     {:noreply,
      %{state | pending_handshakes: new_pending, total_released: state.total_released + released}}
@@ -473,34 +482,31 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @impl true
   def handle_cast({:transfer_to_handler, token, handler_pid}, state) do
-    # Find and replace the entry for this token with the handler PID
-    {found, new_pending} =
-      Enum.reduce(state.pending_handshakes, {false, MapSet.new()}, fn
-        {^token, _old_pid}, {_found, acc} ->
-          {true, MapSet.put(acc, {token, handler_pid})}
+    new_pending =
+      case Map.fetch(state.pending_handshakes, token) do
+        {:ok, {_old_pid, old_ref}} ->
+          # Stop monitoring the original caller (the AcceptWorker) — it never
+          # dies, so leaving that monitor in place leaks one ref per connection.
+          # Monitor the handler instead so its DOWN auto-releases the token.
+          Process.demonitor(old_ref, [:flush])
+          new_ref = Process.monitor(handler_pid)
+          Map.put(state.pending_handshakes, token, {handler_pid, new_ref})
 
-        entry, {found, acc} ->
-          {found, MapSet.put(acc, entry)}
-      end)
-
-    if found do
-      # Monitor the handler process so DOWN auto-releases the token
-      Process.monitor(handler_pid)
-    end
+        :error ->
+          state.pending_handshakes
+      end
 
     {:noreply, %{state | pending_handshakes: new_pending}}
   end
 
   @impl true
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
-    # Remove any pending handshakes for this process
+    # Remove any pending handshakes for this process. The monitor that fired
+    # is already gone, so no demonitor is needed here.
     new_pending =
-      Enum.reduce(state.pending_handshakes, MapSet.new(), fn
-        {_token, ^pid}, acc -> acc
-        entry, acc -> MapSet.put(acc, entry)
-      end)
+      :maps.filter(fn _token, {entry_pid, _ref} -> entry_pid != pid end, state.pending_handshakes)
 
-    released = MapSet.size(state.pending_handshakes) - MapSet.size(new_pending)
+    released = map_size(state.pending_handshakes) - map_size(new_pending)
 
     # Also check if this was a tenant slot monitor
     release_tenant_slot_by_monitor(ref, pid)

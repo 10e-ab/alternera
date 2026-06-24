@@ -104,6 +104,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # Must start before HttpProxyServer so the Authenticator can consume
           # tokens on the first request.
           ReactiveProxy.Proxy.InternalAuth,
+          # Reaps per-connection handler processes for ConnectionTracker cleanup.
+          # Must start before AcceptWorkerSupervisor so workers can hand off
+          # handler monitoring to it instead of blocking their own accept loops.
+          ReactiveProxy.Proxy.ConnectionReaper,
           # Accept worker supervisor - manages the pool of accept workers
           # Must start before HttpProxyServer so it's ready to receive workers
           ReactiveProxy.Proxy.AcceptWorkerSupervisor,
