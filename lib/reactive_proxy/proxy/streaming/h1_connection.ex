@@ -758,18 +758,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   ## ── content-length recv loop ─────────────────────────────────────────
 
   defp do_recv_content_length(conn, inbound, tee, acc, timeout) do
-    {forwarded_from_buf, conn, acc} =
-      forward_buffer_capped(conn, inbound, tee, acc, conn.response_body_remaining)
+    case forward_buffer_capped(conn, inbound, tee, acc, conn.response_body_remaining) do
+      # Inbound client write failed (e.g. the client disconnected mid-exchange,
+      # common when a slow/cold proxy makes load clients time out and close).
+      # The buffered body is now undeliverable — abort and discard the conn
+      # immediately. Previously `forward_buffer_capped` swallowed this as
+      # `{0, conn, acc}`, so the caller computed `remaining = content_length`
+      # and blocked on an upstream `recv` for body bytes that were ALREADY in
+      # `recv_buffer` (and that the dead client could never receive anyway),
+      # holding the StreamBudget claim + H1 pool worker for the full read
+      # timeout. Under load those stuck exchanges piled up and starved
+      # subsequent requests into timeouts.
+      {:error, reason, acc} ->
+        {:error, {:inbound_send_failed, reason}, acc, %{conn | discard?: true, drained?: false}}
 
-    remaining = conn.response_body_remaining - forwarded_from_buf
+      {forwarded_from_buf, conn, acc} ->
+        remaining = conn.response_body_remaining - forwarded_from_buf
 
-    case do_recv_cl_loop(conn, inbound, tee, acc, remaining, forwarded_from_buf, timeout) do
-      {:ok, total, acc, conn} ->
-        {:ok, total, acc,
-         %{conn | phase: :response_done, drained?: true, response_body_remaining: 0}}
+        case do_recv_cl_loop(conn, inbound, tee, acc, remaining, forwarded_from_buf, timeout) do
+          {:ok, total, acc, conn} ->
+            {:ok, total, acc,
+             %{conn | phase: :response_done, drained?: true, response_body_remaining: 0}}
 
-      {:error, reason, acc, conn} ->
-        {:error, reason, acc, %{conn | discard?: true, drained?: false}}
+          {:error, reason, acc, conn} ->
+            {:error, reason, acc, %{conn | discard?: true, drained?: false}}
+        end
     end
   end
 
@@ -857,24 +870,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   ## ── close-delimited recv loop ────────────────────────────────────────
 
   defp do_recv_close_delimited(conn, inbound, tee, acc, timeout) do
-    {bytes_from_buf, conn, acc} =
+    forwarded =
       case conn.recv_buffer do
         <<>> ->
-          {0, conn, acc}
+          {:ok, 0, conn, acc}
 
         buf ->
           case forward(inbound, buf, tee, acc) do
-            {:ok, acc} -> {byte_size(buf), %{conn | recv_buffer: <<>>}, acc}
-            {:error, _} -> {0, conn, acc}
+            {:ok, acc} -> {:ok, byte_size(buf), %{conn | recv_buffer: <<>>}, acc}
+            # Same abort-on-dead-client fix as the content-length path: don't
+            # swallow the inbound failure and keep reading from upstream.
+            {:error, reason} -> {:error, reason}
           end
       end
 
-    case do_recv_close_loop(conn, inbound, tee, acc, bytes_from_buf, timeout) do
-      {:ok, total, acc, conn} ->
-        {:ok, total, acc, %{conn | phase: :response_done, drained?: true, discard?: true}}
+    case forwarded do
+      {:error, reason} ->
+        {:error, {:inbound_send_failed, reason}, acc, %{conn | discard?: true, drained?: false}}
 
-      {:error, reason, acc, conn} ->
-        {:error, reason, acc, %{conn | discard?: true, drained?: false}}
+      {:ok, bytes_from_buf, conn, acc} ->
+        case do_recv_close_loop(conn, inbound, tee, acc, bytes_from_buf, timeout) do
+          {:ok, total, acc, conn} ->
+            {:ok, total, acc, %{conn | phase: :response_done, drained?: true, discard?: true}}
+
+          {:error, reason, acc, conn} ->
+            {:error, reason, acc, %{conn | discard?: true, drained?: false}}
+        end
     end
   end
 
@@ -909,7 +930,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
     case forward(inbound, to_forward, tee, acc) do
       {:ok, acc} -> {take, %{conn | recv_buffer: rest}, acc}
-      {:error, _} -> {0, conn, acc}
+      # Propagate inbound-send failure instead of swallowing it as `{0, ...}`.
+      # The caller (`do_recv_content_length`) treats this as a hard abort —
+      # see the comment there for the stall this prevents.
+      {:error, reason} -> {:error, reason, acc}
     end
   end
 
