@@ -1999,6 +1999,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp host_from_value(nil, _default_port), do: {"", 0}
 
+  # IPv6 literal Host (RFC 7230 §5.4 / RFC 3986 §3.2.2): `[::1]` or `[::1]:8080`.
+  # Split on the closing bracket so the colons inside the address aren't read as
+  # the host:port separator (the old `:binary.split(_, ":")` turned `[::1]:8080`
+  # into `{"[", ":1]:8080"}`). The brackets are stripped because `host` is fed to
+  # `:gen_tcp.connect(String.to_charlist(host), ...)`, which resolves the bare
+  # literal `~c"::1"` but not `~c"[::1]"`.
+  defp host_from_value("[" <> _ = host_value, default_port) do
+    case :binary.split(host_value, "]") do
+      [bracketed, rest] ->
+        host = String.trim_leading(bracketed, "[")
+        {host, port_from_suffix(rest, default_port)}
+
+      _ ->
+        # Unterminated bracket — malformed; fall back to the raw value.
+        {host_value, default_port}
+    end
+  end
+
   defp host_from_value(host_value, default_port) do
     case :binary.split(host_value, ":") do
       [h, p] ->
@@ -2011,6 +2029,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {h, default_port}
     end
   end
+
+  # Parse the part after the IPv6 `]`: either empty (no port) or `:<port>`.
+  defp port_from_suffix(":" <> port_str, default_port) do
+    case Integer.parse(port_str) do
+      {n, _} -> n
+      _ -> default_port
+    end
+  end
+
+  defp port_from_suffix(_, default_port), do: default_port
 
   defp default_port_for_transport(:tls), do: 443
   defp default_port_for_transport(_), do: 80

@@ -517,12 +517,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           inbound_send(state, bytes)
 
         :unset when byte_size(bytes) > 0 ->
-          # DATA before HEADERS — an upstream H2 protocol violation. We drop the
-          # bytes (no framing decided yet) but log it; recording counters below
-          # still advance, so a recorded size > 0 here flags the anomaly.
+          # DATA before HEADERS — an upstream H2 protocol violation. The bytes
+          # cannot be framed (no response head decided yet), so they can never
+          # reach the inbound client. Abort the stream rather than dropping the
+          # bytes and crediting flow control for them: acking undeliverable
+          # bytes inflates the shared holder's connection window, letting the
+          # upstream outrun the inbound drain across all streams on the holder.
           Logger.warning(
-            "[H1ToH2Translator] DATA before HEADERS; dropping #{byte_size(bytes)} bytes"
+            "[H1ToH2Translator] DATA before HEADERS; aborting stream " <>
+              "(#{byte_size(bytes)} bytes undeliverable)"
           )
+
+          :protocol_violation
 
         _ ->
           :ok
@@ -535,6 +541,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # ack — abort_inbound_closed RSTs the stream and the holder folds the
         # unacked bytes into its connection accounting on release.
         abort_inbound_closed(state, reason)
+
+      :protocol_violation ->
+        # Do NOT ack: the bytes were never delivered to the inbound client.
+        do_abort_stream(state, {:protocol_violation, :data_before_headers})
 
       _ok ->
         # The chunk is on the inbound wire (or deliberately dropped on the
@@ -686,7 +696,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
 
-    case inbound_send(state, IO.iodata_to_binary(head_iodata)) do
+    # `inbound_send/2` → `:gen_tcp.send/2` / `:ssl.send/2` accept iodata
+    # natively; flattening to a binary here would copy the whole head for no
+    # reason (cf. the chunked-data path which sends iodata directly).
+    case inbound_send(state, head_iodata) do
       {:error, reason} ->
         # Client closed before we could deliver the response head — it
         # received nothing. Abort instead of forwarding body bytes into a
@@ -721,6 +734,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       "[H1ToH2Translator] inbound send failed (#{inspect(reason)}); aborting exchange"
     )
 
+    do_abort_stream(state, {:inbound_closed, reason})
+  end
+
+  # Reset the outbound H2 stream and drive the loop to a non-`:complete`
+  # finalize. Shared by the inbound-closed and protocol-violation abort paths.
+  defp do_abort_stream(state, finalize_reason) do
     _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
 
     %{
@@ -729,7 +748,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         response_done?: true,
         request_done?: true,
         spy_buffer: nil,
-        finalize_reason: {:inbound_closed, reason}
+        finalize_reason: finalize_reason
     }
   end
 
@@ -917,7 +936,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         emit_evaluated_telemetry(state, state.spy_info)
 
         head =
-          build_buffered_response_head(sb.status, sb.h1_headers, sb.decoded_h2_headers, spy_lines)
+          build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
 
         buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
@@ -978,7 +997,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         emit_evaluated_telemetry(state, state.spy_info)
 
         head =
-          build_buffered_response_head(sb.status, sb.h1_headers, sb.decoded_h2_headers, spy_lines)
+          build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
 
         payload =
           [head] ++
@@ -1031,9 +1050,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # result headers appended. Mirrors
   # `H1PoolForwarder.build_buffered_response_head/4`. Strips upstream
   # framing/connection/pseudo headers — we own the framing now.
-  defp build_buffered_response_head(status, h1_headers, decoded_h2_headers, spy_lines) do
-    _ = decoded_h2_headers
-
+  defp build_buffered_response_head(status, h1_headers, spy_lines) do
     # We re-own framing (chunked, below), so drop the upstream's framing +
     # hop-by-hop headers. `compute_hop_set/1` is the single source of truth for
     # the hop-by-hop set (transfer-encoding, connection, the Connection

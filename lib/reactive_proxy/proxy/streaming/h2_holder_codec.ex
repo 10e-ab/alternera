@@ -142,8 +142,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             err
         end
 
-      final = loop(state)
-      {:ok, summary(final)}
+      case loop(state) do
+        {:exit, live_state, reason} ->
+          # `loop/1` surfaced an unexpected linked-process exit and handed back
+          # the live state (see the `{:EXIT, _, _}` arm). Run the same cleanup
+          # the `catch` path would, but against the real stream map so budget
+          # slots and recordings aren't leaked, then report the failure.
+          Logger.error(
+            "[H2HolderCodec] terminating on unexpected linked-process exit: #{inspect(reason)}"
+          )
+
+          cleanup_streams(live_state, {:exit, reason})
+          {:error, reason}
+
+        final ->
+          {:ok, summary(final)}
+      end
     catch
       kind, reason ->
         Logger.error(
@@ -411,7 +425,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             loop(close(state, :stale_timeout))
 
           true ->
-            exit(reason)
+            # An unexpected linked-process death (translator crash, holder link
+            # death). Return the LIVE state up through the tail-recursive loop so
+            # `handle_connection/2` releases StreamBudget + emits recordings for
+            # every in-flight stream. Calling `exit/1` here would unwind to the
+            # `catch` block, which only sees the pre-loop state (`streams: %{}`)
+            # and would leak a budget slot per crash.
+            {:exit, state, reason}
         end
 
       {:translator, ref, event} ->

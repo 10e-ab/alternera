@@ -206,6 +206,12 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   # "HTTP/2.0" is an accepted spelling of the H2 version string (see
   # `inbound_protocol_version/1`); map it the same as "HTTP/2".
   def bridge_key("HTTP/2.0", outbound), do: bridge_key("HTTP/2", outbound)
+  # "HTTP/1.0" shares HTTP/1.1's forwarding semantics here (cf.
+  # `inbound_protocol_version/1`, which maps it to version 1). Without this
+  # clause an HTTP/1.0 inbound request falls to `:unknown_bridge` and is
+  # silently denied under `:explicit` policy even for tenants that allow the
+  # equivalent HTTP/1.1 bridge — a mode-dependent divergence and migration trap.
+  def bridge_key("HTTP/1.0", outbound), do: bridge_key("HTTP/1.1", outbound)
 
   def bridge_key(inbound, outbound) do
     # Log the raw pair — the `:unknown_bridge` atom alone surfaces in the

@@ -226,6 +226,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         lower in hop_set or lower == "host" or lower == "accept-encoding" or
           String.starts_with?(lower, ":")
       end)
+      # Drop any field whose name/value carries CR/LF/NUL before it reaches
+      # HPACK. RFC 9113 §8.2.1 forbids these octets in H2 field values; a strict
+      # upstream (or validating intermediary) answers with a connection-level
+      # GOAWAY(PROTOCOL_ERROR), and because the holder is shared across streams
+      # (and tenants) a single poisoned request would tear down every in-flight
+      # stream. Mirrors `validate_request_pseudo/1`'s request-direction guard.
+      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
     pseudo = [
@@ -283,6 +290,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     h1 =
       regular
       |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      # Drop any upstream response field whose name/value embeds CR/LF/NUL.
+      # `serialize/1` emits `[k, ": ", v, "\r\n"]` verbatim, so an unvalidated
+      # `\r\n` in a value would inject additional header lines (response
+      # splitting) into the H1 head delivered to the inbound client. Mirrors the
+      # request-direction `validate_request_pseudo/1` guard.
+      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
     {status, h1}

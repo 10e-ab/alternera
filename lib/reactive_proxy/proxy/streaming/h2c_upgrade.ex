@@ -219,10 +219,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   def build_stream1_frames(parsed_request, pending_body_bytes, upstream_scheme \\ :http) do
     request_line = {parsed_request.method, parsed_request.path, "HTTP/1.1"}
 
-    # Strip upgrade-specific headers before translation (per contract).
+    # Compute the hop-by-hop set from the ORIGINAL headers, before stripping
+    # `Connection`. `compute_hop_set/1` expands `Connection`'s value-list (e.g.
+    # `Connection: upgrade, x-internal-token`), so any custom hop-by-hop field
+    # named there is captured here. Once `Connection` is stripped below,
+    # `h1_to_h2`'s own `compute_hop_set/1` can no longer see it, so those custom
+    # fields would otherwise leak into the synthesized stream-1 H2 HEADERS.
+    hop_set = HeaderTranslator.compute_hop_set(parsed_request.headers)
+
+    # Strip upgrade-specific headers + the connection-scoped hop-by-hop set
+    # before translation (per contract).
     filtered_headers =
       Enum.reject(parsed_request.headers, fn {k, _} ->
-        String.downcase(k) in ["upgrade", "http2-settings", "connection"]
+        lower = String.downcase(k)
+        lower in ["upgrade", "http2-settings", "connection"] or lower in hop_set
       end)
 
     # `:scheme` must reflect the UPSTREAM connection scheme (RFC 7540 §8.1.2.3):

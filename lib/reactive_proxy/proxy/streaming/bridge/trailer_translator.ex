@@ -4,8 +4,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
   chunked trailing headers. Pure functions, no I/O.
 
   Hop-by-hop headers (RFC 7230 §6.1) are dropped on the boundary in both
-  directions, matching `HeaderTranslator`'s semantics. Names are lowercased
-  on the H2 side per HPACK convention.
+  directions, matching `HeaderTranslator`'s semantics. Pseudo-headers (names
+  starting with `:`) are also dropped: RFC 7540 §8.1.3 forbids them in trailing
+  HEADERS, so a buggy/adversarial upstream emitting e.g. `:status` in a trailer
+  must not surface as a literal `":status"` H1 trailer line. Names are
+  lowercased on the H2 side per HPACK convention.
 
   See `specs/024-streaming-bridging/contracts/h2-to-h1-translator.md`.
   """
@@ -22,7 +25,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
     hop_set = HeaderTranslator.compute_hop_set(h2_trailers)
 
     h2_trailers
-    |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+    |> Enum.reject(fn {k, _} ->
+      lower = String.downcase(k)
+      String.starts_with?(lower, ":") or lower in hop_set
+    end)
     |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
   end
 
@@ -34,7 +40,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
     hop_set = HeaderTranslator.compute_hop_set(h1_trailers)
 
     h1_trailers
-    |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+    |> Enum.reject(fn {k, _} ->
+      lower = String.downcase(k)
+      String.starts_with?(lower, ":") or lower in hop_set
+    end)
     |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
   end
 end

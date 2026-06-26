@@ -77,9 +77,11 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
 
   @impl true
   def init(_opts) do
-    # Guard against a stale table from a prior crash-restart cycle (or a
-    # duplicate start in parallel test runs): `:ets.new/2` with `:named_table`
-    # raises `ArgumentError` if the table already exists.
+    # Guard against a duplicate start (e.g. two parallel test runs starting this
+    # GenServer concurrently): `:ets.new/2` with `:named_table` raises
+    # `ArgumentError` if the table already exists. A `:private` table is owned by
+    # this process and destroyed when it terminates, so a normal crash-restart
+    # always finds `:undefined` here — there is no stale-table case to clean up.
     if :ets.whereis(@table) == :undefined do
       :ets.new(@table, [:named_table, :set, :private])
     end

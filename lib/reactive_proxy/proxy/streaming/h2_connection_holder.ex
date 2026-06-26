@@ -928,13 +928,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     case H2FrameRouter.feed(state.router, data) do
       {:ok, frames, new_router} ->
         state = %{state | router: new_router}
-        state = Enum.reduce(frames, state, &handle_frame/2)
 
-        # A fatal frame (HPACK decode error / unsupported CONTINUATION) already
-        # sent GOAWAY + broadcast_close and set `closing?`. Stop the holder
-        # instead of re-arming the socket — otherwise it would zombie, keep
-        # reading a connection every caller was already told is gone, and hold
-        # stream slots until the idle timer.
+        # Stop processing the batch as soon as a fatal frame sets `closing?`.
+        # A HPACK decode error / unsupported CONTINUATION already sent GOAWAY,
+        # broadcast_close'd every caller, and may have left the HPACK codec in a
+        # corrupted state — running the remaining frames in the same TCP batch
+        # through handle_frame/2 would dispatch to callers already told the
+        # connection is gone (double-RST) or decode against the poisoned codec.
+        state =
+          Enum.reduce_while(frames, state, fn frame, acc ->
+            if Map.get(acc, :closing?, false) do
+              {:halt, acc}
+            else
+              {:cont, handle_frame(frame, acc)}
+            end
+          end)
+
+        # A fatal frame already sent GOAWAY + broadcast_close and set `closing?`.
+        # Stop the holder instead of re-arming the socket — otherwise it would
+        # zombie, keep reading a connection every caller was already told is
+        # gone, and hold stream slots until the idle timer.
         if Map.get(state, :closing?, false) do
           {:stop, :normal, state}
         else
@@ -1452,7 +1465,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
               s
               | pending: [s.pending, bytes],
                 pending_size: s.pending_size + byte_size(bytes),
-                pending_end_stream?: end_stream?
+                # Sticky: once END_STREAM is queued it must never be cleared by a
+                # later append (a `send_data(_, _, false)` after the END_STREAM
+                # marker would otherwise drop it and the stream never closes).
+                pending_end_stream?: s.pending_end_stream? or end_stream?
             }
           end)
 
@@ -1490,7 +1506,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             s
             | pending: maybe_copy_boundary(rest),
               pending_size: leftover_size,
-              pending_end_stream?: end_stream?,
+              # Sticky (see do_send_data_buffered): preserve a previously-queued
+              # END_STREAM if one was set while pending_size was 0.
+              pending_end_stream?: s.pending_end_stream? or end_stream?,
               paused?: true
           }
 

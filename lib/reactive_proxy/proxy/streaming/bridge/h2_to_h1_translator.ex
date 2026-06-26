@@ -77,12 +77,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         ) :: {:ok, handle()} | {:error, term()}
   def start(owner_pid, decoded_request_headers, {host, port, scheme}, opts) do
     ref = make_ref()
-
-    acquire_opts =
-      case Keyword.get(opts, :connect_timeout_ms) do
-        nil -> []
-        ms -> [connect_timeout_ms: ms]
-      end
+    acquire_opts = acquire_opts_from(opts)
 
     case H1ConnectionPool.acquire(Keyword.get(opts, :tenant_id), host, port, scheme, acquire_opts) do
       {:ok, pool_pid} ->
@@ -149,18 +144,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       {:error, :noproc} ->
         Logger.warning("[H2ToH1Translator] pool gone before checkout; re-acquiring once")
 
-        acquire_opts =
-          case Keyword.get(opts, :connect_timeout_ms) do
-            nil -> []
-            ms -> [connect_timeout_ms: ms]
-          end
-
         case H1ConnectionPool.acquire(
                Keyword.get(opts, :tenant_id),
                Keyword.fetch!(opts, :host),
                Keyword.fetch!(opts, :port),
                scheme,
-               acquire_opts
+               acquire_opts_from(opts)
              ) do
           {:ok, fresh_pool} -> H1ConnectionPool.transaction(fresh_pool, fun)
           {:error, _} = err -> err
@@ -168,6 +157,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
       other ->
         other
+    end
+  end
+
+  # Single source of truth for the `H1ConnectionPool.acquire` options so the
+  # initial checkout (`start/4`) and the `:noproc` re-acquire stay in lockstep
+  # as new acquire options are added.
+  defp acquire_opts_from(opts) do
+    case Keyword.get(opts, :connect_timeout_ms) do
+      nil -> []
+      ms -> [connect_timeout_ms: ms]
     end
   end
 
@@ -272,13 +271,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       {:error, reason} ->
         {:error, reason}
 
+      # An aborted request body (inbound H2 stream reset mid-upload) is a
+      # failure, not a completed exchange. Returning `{:error, :aborted}` makes
+      # `transaction/3` drop the (dirty) worker and propagate the error to
+      # `run/6`, which sends `:exchange_failed` so the codec runs failure
+      # cleanup (StreamBudget release, `failure?` recording row). Previously
+      # this returned `{:close, %{status: 0}}`, which `transaction/3` wrapped as
+      # `{:ok, _}` → the codec recorded a bogus status-0 "success".
       :aborted ->
-        {:close, %{status: 0, aborted?: true}}
+        {:error, :aborted}
     end
     |> normalize_exchange_result()
   end
 
-  defp normalize_exchange_result({:close, summary, _conn}), do: {:close, summary}
+  # `exchange/7` only ever returns `{:ok, summary, conn}` or the 2-tuple
+  # `{:close, summary}` / `{:error, reason}`; the 2-tuple shapes pass through
+  # unchanged via the catch-all below.
   defp normalize_exchange_result({:ok, summary, conn}), do: {:ok, summary, conn}
   defp normalize_exchange_result(other), do: other
 
