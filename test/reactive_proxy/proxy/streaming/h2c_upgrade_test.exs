@@ -8,8 +8,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeTest do
   """
 
   use ExUnit.Case, async: true
+  import Bitwise
 
   alias ReactiveProxy.Proxy.Streaming.H2cUpgrade
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
+
+  # Split a raw H2 frame stream into {type, flags, payload} tuples.
+  defp parse_frames(<<>>), do: []
+
+  defp parse_frames(<<len::24, type::8, flags::8, _r::1, _sid::31, rest::binary>>) do
+    <<payload::binary-size(len), tail::binary>> = rest
+    [{type, flags, payload} | parse_frames(tail)]
+  end
 
   describe "detect_upgrade?/1" do
     test "returns true for compliant h2c upgrade headers" do
@@ -159,6 +169,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeTest do
       assert dflags == 0x1
       assert data_len == byte_size(body)
       assert payload == body
+    end
+
+    test "splits an oversized stream-1 HEADERS block into HEADERS + CONTINUATION" do
+      # A ~20 KiB unique cookie value produces a header block above the 16 KiB
+      # SETTINGS_MAX_FRAME_SIZE floor, which would be a FRAME_SIZE_ERROR if
+      # emitted as one HEADERS frame.
+      big = String.duplicate("x", 20_000)
+
+      parsed = %{
+        method: "GET",
+        path: "/big",
+        headers: [{"host", "example.test"}, {"cookie", big}]
+      }
+
+      {:ok, bytes} = H2cUpgrade.build_stream1_frames(parsed, <<>>)
+      frames = parse_frames(bytes)
+
+      assert length(frames) > 1, "oversized block should split across frames"
+
+      [{first_type, first_flags, _} | conts] = frames
+      assert first_type == 0x1, "first frame must be HEADERS"
+      assert (first_flags &&& 0x4) == 0, "first HEADERS frame must NOT set END_HEADERS"
+      assert (first_flags &&& 0x1) == 0x1, "bodyless request → END_STREAM on the HEADERS frame"
+
+      assert Enum.all?(conts, fn {t, _, _} -> t == 0x9 end),
+             "trailing frames must be CONTINUATION"
+
+      {_last_type, last_flags, _} = List.last(frames)
+      assert (last_flags &&& 0x4) == 0x4, "only the last frame sets END_HEADERS"
+
+      assert Enum.all?(frames, fn {_, _, p} -> byte_size(p) <= 16_384 end),
+             "no frame may exceed SETTINGS_MAX_FRAME_SIZE"
+
+      # Reassembled block decodes and preserves the large cookie verbatim.
+      block = frames |> Enum.map(fn {_, _, p} -> p end) |> IO.iodata_to_binary()
+      {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
+      assert {"cookie", big} in decoded
+      assert {":path", "/big"} in decoded
     end
 
     test "drops upgrade-specific headers from translated stream 1" do

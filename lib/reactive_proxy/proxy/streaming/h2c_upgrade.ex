@@ -254,14 +254,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
 
     has_body? = byte_size(pending_body_bytes) > 0
     end_stream? = not has_body?
-    headers_flags = 0x4 ||| if(end_stream?, do: 0x1, else: 0)
-    headers_frame = encode_frame(0x1, headers_flags, 1, header_block)
+    header_frames = encode_header_frames(header_block, end_stream?)
 
     bytes =
       if has_body? do
-        headers_frame <> encode_data_frames(pending_body_bytes)
+        header_frames <> encode_data_frames(pending_body_bytes)
       else
-        headers_frame
+        header_frames
       end
 
     {:ok, bytes}
@@ -274,6 +273,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   # floor (16,384), so a pre-upgrade body larger than that must be split
   # across DATA frames — END_STREAM rides only on the last one.
   @max_frame_size 16_384
+
+  # Encode the stream-1 header block as a HEADERS frame plus CONTINUATION
+  # frame(s) when it exceeds @max_frame_size (RFC 7540 §4.3 / §6.2): a single
+  # oversized HEADERS frame would be a FRAME_SIZE_ERROR at the consuming codec.
+  # Large H1 request headers (big cookies / auth tokens) can exceed 16 KiB.
+  # END_STREAM (when bodyless) rides the first HEADERS frame; END_HEADERS rides
+  # only the last frame in the sequence.
+  defp encode_header_frames(header_block, end_stream?) do
+    end_stream_flag = if end_stream?, do: 0x1, else: 0
+    encode_header_frames(header_block, end_stream_flag, _first? = true, [])
+  end
+
+  defp encode_header_frames(
+         <<chunk::binary-size(@max_frame_size), rest::binary>>,
+         end_stream_flag,
+         first?,
+         acc
+       )
+       when byte_size(rest) > 0 do
+    # Not the last fragment → no END_HEADERS. First fragment is HEADERS (0x1)
+    # and carries END_STREAM; subsequent fragments are CONTINUATION (0x9).
+    {type, flags} = if first?, do: {0x1, end_stream_flag}, else: {0x9, 0x0}
+    frame = encode_frame(type, flags, 1, chunk)
+    encode_header_frames(rest, end_stream_flag, false, [frame | acc])
+  end
+
+  defp encode_header_frames(last, end_stream_flag, first?, acc) do
+    # Final (or only) fragment carries END_HEADERS (0x4).
+    {type, flags} =
+      if first?, do: {0x1, 0x4 ||| end_stream_flag}, else: {0x9, 0x4}
+
+    IO.iodata_to_binary(Enum.reverse([encode_frame(type, flags, 1, last) | acc]))
+  end
 
   # Iodata accumulator (not `<>` recursion): a pathological client can
   # stream a large body before the upgrade fires, and per-step binary

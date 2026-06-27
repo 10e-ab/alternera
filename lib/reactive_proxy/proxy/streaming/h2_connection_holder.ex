@@ -1068,7 +1068,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     case H2HpackCodecPair.decode(state.codec, header_block) do
       {:ok, decoded, new_codec} ->
         state = %{state | codec: new_codec}
-        dispatch_to_caller(state, sid, {:headers, decoded, end_stream?})
+        # Capture the return for consistency with the other dispatch_to_caller
+        # call sites. It currently returns state unchanged (so this is a no-op
+        # today), but pinning the convention guards against a future version
+        # that mutates state silently dropping the update only here.
+        state = dispatch_to_caller(state, sid, {:headers, decoded, end_stream?})
 
         if end_stream? do
           release_stream_after_end(state, sid)

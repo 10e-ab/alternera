@@ -343,15 +343,31 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp loop(state) do
+    # The recursive `loop/1` call MUST stay here, outside `step/1`'s try, so a
+    # large streaming response (many `{:h2_stream, …}` events) doesn't grow the
+    # stack per chunk.
+    case step(state) do
+      {:cont, state} -> loop(state)
+      {:done, result} -> result
+    end
+  end
+
+  # One receive+dispatch cycle, wrapped in try/catch. A handler crash
+  # (`handle_outbound_event` mid-response, etc.) is finalized here with the LIVE
+  # `state` — `run/3`'s outer rescue would see the pre-loop binding (Elixir
+  # doesn't expose try-rebound vars to rescue/catch), and `finalize/2` keys its
+  # best-effort 502 on `response_status`: a stale `nil` would inject a spurious
+  # 502 on top of an already-started response and record the wrong status.
+  defp step(state) do
     receive do
       {:feed_body, bytes, end_stream?} ->
-        loop(forward_request_body(state, bytes, end_stream?))
+        {:cont, forward_request_body(state, bytes, end_stream?)}
 
       {:feed_trailers, h1_trailers} ->
-        loop(forward_request_trailers(state, h1_trailers))
+        {:cont, forward_request_trailers(state, h1_trailers)}
 
       {:h2_stream, ref, event} when ref == state.ref ->
-        loop(handle_outbound_event(state, event))
+        {:cont, handle_outbound_event(state, event)}
 
       # Holder-level broadcasts (`H2ConnectionHolder.broadcast_close/2` /
       # `broadcast_goaway/3`). Without these clauses the messages sit
@@ -361,7 +377,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # writes a best-effort 502 when no response head went out yet.
       {:h2_holder, _holder_pid, {:closed, reason}} ->
         Logger.warning("[H1ToH2Translator] holder closed mid-exchange: #{inspect(reason)}")
-        finalize(state, {:upstream_closed, reason})
+        {:done, finalize(state, {:upstream_closed, reason})}
 
       {:h2_holder, _holder_pid, {:goaway, last_id, code}} ->
         # GOAWAY is a broadcast to ALL of the holder's callers, but per
@@ -379,7 +395,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               "#{state.stream_handle.upstream_stream_id}; continuing"
           )
 
-          loop(state)
+          {:cont, state}
         else
           Logger.warning(
             "[H1ToH2Translator] holder GOAWAY refused our stream " <>
@@ -392,15 +408,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           # holder's synthetic `{:rst_stream, REFUSED_STREAM}` for this
           # stream is moot — finalize exits the process and the message is
           # dropped.
-          finalize(state, {:goaway_refused, code})
+          {:done, finalize(state, {:goaway_refused, code})}
         end
 
       {:h2_holder, _holder_pid, {:settings_changed, _diff}} ->
         # Informational — the holder already applied the new peer settings.
-        loop(state)
+        {:cont, state}
 
       {:abort, reason} ->
-        finalize(state, {:aborted, reason})
+        {:done, finalize(state, {:aborted, reason})}
     after
       state.recv_timeout_ms ->
         Logger.warning(
@@ -408,8 +424,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             "request_done?=#{state.request_done?}"
         )
 
-        finalize(state, :idle_timeout)
+        {:done, finalize(state, :idle_timeout)}
     end
+  rescue
+    e ->
+      Logger.error("[H1ToH2Translator] crash: " <> Exception.format(:error, e, __STACKTRACE__))
+      {:done, finalize(state, {:crash, Exception.message(e)})}
+  catch
+    kind, reason ->
+      Logger.error("[H1ToH2Translator] crash: #{inspect({kind, reason})}")
+      {:done, finalize(state, {:crash, {kind, reason}})}
   end
 
   defp forward_request_body(%{request_done?: true} = state, _bytes, _end?), do: state
