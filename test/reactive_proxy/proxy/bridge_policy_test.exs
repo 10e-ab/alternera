@@ -250,18 +250,19 @@ defmodule ReactiveProxy.Proxy.BridgePolicyTest do
   end
 
   describe "check_bridge_policy/3 — missing :inbound_protocol" do
-    test "defaults to HTTP/1.1 under non-:any modes" do
-      # No :inbound_protocol provided; resolver should fall back to "HTTP/1.1".
-      # Under :same_only, that means outbound :http1/:https1 is accepted and
-      # :h2c/:h2 is rejected as a bridge.
+    test "fails closed (assumes HTTP/2) under non-:any modes" do
+      # No :inbound_protocol provided; resolver fails closed to "HTTP/2" so a
+      # caller that forgets to inject it can never silently permit an H2→H1
+      # downgrade. Under :same_only, that means outbound :h2c/:h2 is accepted
+      # and :http1/:https1 is rejected as a bridge.
       o = opts(protocol_bridging: :same_only) |> Keyword.delete(:inbound_protocol)
-      assert BridgePolicy.check_bridge_policy(:http1, o, @tenant_id) == :ok
-      assert BridgePolicy.check_bridge_policy(:https1, o, @tenant_id) == :ok
+      assert BridgePolicy.check_bridge_policy(:h2, o, @tenant_id) == :ok
+      assert BridgePolicy.check_bridge_policy(:h2c, o, @tenant_id) == :ok
 
-      assert BridgePolicy.check_bridge_policy(:h2c, o, @tenant_id) ==
+      assert BridgePolicy.check_bridge_policy(:http1, o, @tenant_id) ==
                {:error, :bridge_not_allowed}
 
-      assert BridgePolicy.check_bridge_policy(:h2, o, @tenant_id) ==
+      assert BridgePolicy.check_bridge_policy(:https1, o, @tenant_id) ==
                {:error, :bridge_not_allowed}
     end
   end

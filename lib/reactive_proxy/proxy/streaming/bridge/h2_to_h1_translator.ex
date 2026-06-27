@@ -570,20 +570,36 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   # A drip-feeding upstream could emit interim 1xx responses indefinitely; cap
   # the drain so a misbehaving/malicious upstream can't drive unbounded
-  # recursion (stack growth) or unbounded wall-clock (each recursion resets
-  # `recv_timeout`).
+  # recursion (stack growth) or unbounded wall-clock. The recursion-depth cap
+  # alone is not enough: 8 × `recv_timeout` (240 s at the 30 s default) would
+  # let an upstream that dribbles one valid 1xx just before each per-call
+  # deadline pin the translator, its NimblePool H1 checkout, and its
+  # StreamBudget slot. A cumulative deadline bounds the whole interim drain to
+  # a single `recv_timeout` window regardless of how many 1xx arrive.
   @max_interim_responses 8
 
-  defp step_recv_response_head(owner_pid, ref, conn, recv_timeout),
-    do: step_recv_response_head(owner_pid, ref, conn, recv_timeout, 0)
+  defp step_recv_response_head(owner_pid, ref, conn, recv_timeout) do
+    deadline = System.monotonic_time(:millisecond) + recv_timeout
+    step_recv_response_head(owner_pid, ref, conn, deadline, 0)
+  end
 
-  defp step_recv_response_head(_owner_pid, _ref, conn, _recv_timeout, attempts)
+  defp step_recv_response_head(_owner_pid, _ref, conn, _deadline, attempts)
        when attempts >= @max_interim_responses do
     {:error, :too_many_interim_responses, conn}
   end
 
-  defp step_recv_response_head(owner_pid, ref, conn, recv_timeout, attempts) do
-    case H1Connection.recv_response_head(conn, recv_timeout) do
+  defp step_recv_response_head(owner_pid, ref, conn, deadline, attempts) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, :recv_timeout, conn}
+    else
+      do_step_recv_response_head(owner_pid, ref, conn, deadline, remaining, attempts)
+    end
+  end
+
+  defp do_step_recv_response_head(owner_pid, ref, conn, deadline, remaining, attempts) do
+    case H1Connection.recv_response_head(conn, remaining) do
       # RFC 7231 §6.2: 1xx is interim — the FINAL response follows on the same
       # connection. Keep reading until status >= 200; otherwise the real
       # response stays in the socket buffer and leaks into the next request
@@ -597,7 +613,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       # so we forward the 101 as a bodyless response (see `response_has_no_body?`).
       {:ok, status, headers, _raw, conn} when status in 100..199 and status != 101 ->
         maybe_forward_interim(owner_pid, ref, status, headers)
-        step_recv_response_head(owner_pid, ref, conn, recv_timeout, attempts + 1)
+        step_recv_response_head(owner_pid, ref, conn, deadline, attempts + 1)
 
       {:ok, status, headers, _raw, conn} ->
         {:ok, status, headers, conn}

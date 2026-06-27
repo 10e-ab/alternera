@@ -169,29 +169,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           }
         ]
   def list_holders do
-    Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
-      {{{:"$1", :"$2", :"$3", :"$4"}, :"$5", :_}, [],
-       [
-         {{:"$1", :"$2", :"$3", :"$4", :"$5"}}
-       ]}
-    ])
-    |> Enum.map(fn {tenant_id, host, port, scheme, pid} ->
-      # `capacity/1` is a GenServer.call — it raises `:exit` if the
-      # holder is mid-restart or otherwise unreachable. Treat any
-      # failure as "no capacity data right now" so observability
-      # callers don't crash and so `min_upstream_max_streams/3`
-      # cleanly falls back to `:not_found`.
-      cap =
-        try do
-          case capacity(pid) do
-            {:ok, c} -> c
-            _ -> nil
-          end
-        catch
-          :exit, _ -> nil
-        end
+    entries =
+      Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
+        {{{:"$1", :"$2", :"$3", :"$4"}, :"$5", :_}, [],
+         [
+           {{:"$1", :"$2", :"$3", :"$4", :"$5"}}
+         ]}
+      ])
 
-      %{tenant_id: tenant_id, host: host, port: port, scheme: scheme, pid: pid, capacity: cap}
+    # `capacity/1` is a per-holder GenServer.call (5 s timeout). Fan them out
+    # with Task.async_stream so one mid-restart/stalled holder can't serialize
+    # the whole pass — wall-clock is bounded by a single timeout window rather
+    # than N × 5 s. A failure (exit or timeout) yields capacity: nil, so
+    # observability callers don't crash and `min_upstream_max_streams/3`
+    # cleanly falls back to `:not_found`.
+    entries
+    |> Task.async_stream(
+      fn {tenant_id, host, port, scheme, pid} ->
+        cap =
+          try do
+            case capacity(pid) do
+              {:ok, c} -> c
+              _ -> nil
+            end
+          catch
+            :exit, _ -> nil
+          end
+
+        %{tenant_id: tenant_id, host: host, port: port, scheme: scheme, pid: pid, capacity: cap}
+      end,
+      timeout: 6_000,
+      on_timeout: :kill_task,
+      ordered: false
+    )
+    |> Enum.flat_map(fn
+      {:ok, entry} -> [entry]
+      {:exit, _} -> []
     end)
   end
 
@@ -286,16 +299,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     :exit, _ -> :spawn_new
   end
 
-  defp choose_best(nil, pid, _open, :infinity), do: {pid, 0.0}
+  # Sort key per holder: finite holders use their load ratio (0.0..1.0);
+  # `:infinity` holders (upstream advertises no MAX_CONCURRENT_STREAMS) use
+  # `{:inf, open_streams}` so the least-loaded one wins among them — a flat
+  # 0.0 made the first holder unbeatable, concentrating all traffic on it.
+  # Holders for a given key share the same upstream, so finite and infinity
+  # holders never actually mix; the cross-type comparisons below only need to
+  # not crash (numbers sort before tuples in Elixir term order).
+  defp choose_best(nil, pid, open, :infinity), do: {pid, {:inf, open}}
   defp choose_best(nil, pid, open, max), do: {pid, open / max}
 
-  defp choose_best({_, current_ratio} = current, pid, _open, :infinity) do
-    if 0.0 < current_ratio, do: {pid, 0.0}, else: current
+  defp choose_best({_, current_key} = current, pid, open, :infinity) do
+    case current_key do
+      {:inf, current_open} ->
+        if open < current_open, do: {pid, {:inf, open}}, else: current
+
+      _finite_ratio ->
+        current
+    end
   end
 
-  defp choose_best({_, current_ratio} = current, pid, open, max) do
+  defp choose_best({_, current_key} = current, pid, open, max) do
     new_ratio = open / max
-    if new_ratio < current_ratio, do: {pid, new_ratio}, else: current
+    if new_ratio < current_key, do: {pid, new_ratio}, else: current
   end
 
   defp spawn_new_holder(tenant_id, host, port, scheme, opts) do

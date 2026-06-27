@@ -571,6 +571,11 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
               response_body = if is_function(callback, 1), do: "", else: decoded
               response = build_response(status, resp_headers, response_body)
 
+              # `recv_h1_body_to_buffer` only returns `{:ok, ...}` once the body
+              # is fully consumed, which marks the conn `drained?: true`; so
+              # here `confirm_drain/1` provably returns `:ok | :discard` (the
+              # compiler's type checker confirms the `{:error, :not_drained}`
+              # clause is unreachable at this call site).
               case H1Connection.confirm_drain(conn) do
                 :ok -> {:ok, response, conn}
                 :discard -> {:close, response}

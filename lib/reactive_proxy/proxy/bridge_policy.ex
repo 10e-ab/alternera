@@ -112,11 +112,15 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
         value
 
       :error ->
-        Logger.warning(
-          "Missing :inbound_protocol in opts for bridge policy check (tenant=#{tenant_id}), defaulting to HTTP/1.1"
+        # Fail closed: if a caller forgets to inject :inbound_protocol, assume
+        # H2 inbound. Under :upgrade_only/:same_only this can only over-deny
+        # (e.g. block a same-version H2→H2 bridge), never over-permit an
+        # H2→H1 downgrade — which defaulting to "HTTP/1.1" would silently allow.
+        Logger.error(
+          "Missing :inbound_protocol in opts for bridge policy check (tenant=#{tenant_id}), assuming HTTP/2 (fail closed)"
         )
 
-        "HTTP/1.1"
+        "HTTP/2"
     end
   end
 
