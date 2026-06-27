@@ -322,6 +322,60 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  describe "malformed framing rejected before forwarding (smuggling guards)" do
+    test "comma-list Content-Length → 400 (CL:CL desync guard)" do
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      # `5, 10` parses to 5 but the real body is 10 bytes — forwarding it would
+      # desync the pooled connection. Rejected before any upstream contact.
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+            "Content-Length: 5, 10\r\nConnection: close\r\n\r\nhelloworld"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+
+      Task.await(task, 3_000)
+    end
+
+    test "duplicate Content-Length headers → 400" do
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+            "Content-Length: 5\r\nContent-Length: 6\r\nConnection: close\r\n\r\nhello!"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+
+      Task.await(task, 3_000)
+    end
+
+    test "NUL in the request target → 400 (would poison H1->H2 pseudo-headers)" do
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x" <> <<0>> <> " HTTP/1.1\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+
+      Task.await(task, 3_000)
+    end
+  end
+
   describe "keep-alive — back-to-back requests share the pool worker" do
     test "two sequential requests on one inbound connection succeed" do
       {upstream_port, _} =

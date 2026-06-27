@@ -78,6 +78,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       String.contains?(path, ["\r", "\n", " ", <<0>>]) ->
         {:error, :invalid_path}
 
+      # RFC 9113 §8.3.1: for non-CONNECT requests `:path` MUST be origin-form
+      # (begins with `/`) or the asterisk-form `*` (OPTIONS). Without this an
+      # absolute-form `:path` (e.g. `http://evil.example.com/x`) would be
+      # injected verbatim into the H1 request line — a request-line/SSRF vector
+      # against forward-proxy-aware upstreams. (CONNECT is already rejected
+      # above: it carries no `:path`, so `is_nil(path)` fires.)
+      not (String.starts_with?(path, "/") or path == "*") ->
+        {:error, :invalid_path}
+
       is_binary(authority) and forbidden_octet?(authority) ->
         {:error, :invalid_authority}
 

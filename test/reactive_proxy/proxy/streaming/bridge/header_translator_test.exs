@@ -405,6 +405,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       end
     end
 
+    test "rejects absolute-form / non-origin :path (RFC 9113 §8.3.1, SSRF guard)" do
+      # An absolute-URI :path would be injected into the H1 request line as
+      # `GET http://evil/... HTTP/1.1` — a request-line/SSRF vector against
+      # forward-proxy-aware upstreams. Only origin-form (`/…`) or `*` are valid.
+      for bad <- ["http://evil.example.com/steal", "https://evil/x", "evil", ""] do
+        decoded = [{":method", "GET"}, {":path", bad}, {":authority", "h.test"}]
+        assert HeaderTranslator.validate_request_pseudo(decoded) == {:error, :invalid_path}
+      end
+    end
+
+    test "accepts asterisk-form :path (OPTIONS *)" do
+      decoded = [{":method", "OPTIONS"}, {":path", "*"}, {":authority", "h.test"}]
+      assert HeaderTranslator.validate_request_pseudo(decoded) == :ok
+    end
+
     test "rejects CR/LF/NUL in :authority (Host header injection)" do
       # :authority becomes the synthesized Host header. A CR/LF here would
       # inject extra header lines into the outbound H1 request head.

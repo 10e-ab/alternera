@@ -1802,47 +1802,87 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # upgrade detection). Avoids 5+ Enum.find passes per request.
           extracted = extract_routing_headers(headers)
 
-          {host, port} = upstream_target(target, extracted.host, inbound_transport)
-          body_mode = body_mode_from(extracted)
-          content_length = parse_content_length(extracted.content_length)
-          keep_alive? = keep_alive_from(version, extracted.connection)
+          cond do
+            # CL:CL request smuggling: a duplicate Content-Length, or a single
+            # but malformed value ("5, 10", non-numeric, negative), would let a
+            # lenient H1 upstream read a different byte count than we stream,
+            # desyncing the pooled keep-alive connection. Reject (→ 400 + close)
+            # rather than guess a count.
+            invalid_content_length?(headers) ->
+              {:error, :invalid_content_length}
 
-          ws_upgrade? =
-            upgrade_from(extracted.upgrade, extracted.connection) and
-              has_ws_handshake_headers?(headers)
+            # NUL in the Host value reaches the `:authority` pseudo on the
+            # H1->H2 bridge (CR/LF are already excluded by line parsing).
+            is_binary(extracted.host) and String.contains?(extracted.host, <<0>>) ->
+              {:error, :invalid_host}
 
-          parsed = %{
-            raw: raw,
-            request_line: request_line <> "\r\n",
-            headers_block: rest,
-            method: method,
-            target: target,
-            version: version,
-            headers: headers,
-            host: host,
-            port: port,
-            body_mode: body_mode,
-            content_length: content_length,
-            keep_alive?: keep_alive?,
-            ws_upgrade?: ws_upgrade?,
-            # Original client-facing identity, captured BEFORE any
-            # rewrite_host/rewrite_url rule mutates host/port/scheme/headers.
-            # Recording and auto-mock use these so the exchange and the
-            # generated mock reflect what the CLIENT requested
-            # (https://mule.local:443/…), not the rewritten upstream target
-            # (localhost:8110) the proxy actually dials.
-            original_host: host,
-            original_port: port,
-            original_scheme: if(inbound_transport == :tls, do: "https", else: "http"),
-            original_host_header: extracted.host
-          }
-
-          {:ok, parsed}
+            true ->
+              build_parsed_request(
+                raw,
+                request_line,
+                rest,
+                method,
+                target,
+                version,
+                headers,
+                extracted,
+                inbound_transport
+              )
+          end
         end
 
       _ ->
         {:error, :invalid_request_head}
     end
+  end
+
+  defp build_parsed_request(
+         raw,
+         request_line,
+         rest,
+         method,
+         target,
+         version,
+         headers,
+         extracted,
+         inbound_transport
+       ) do
+    {host, port} = upstream_target(target, extracted.host, inbound_transport)
+    body_mode = body_mode_from(extracted)
+    content_length = parse_content_length(extracted.content_length)
+    keep_alive? = keep_alive_from(version, extracted.connection)
+
+    ws_upgrade? =
+      upgrade_from(extracted.upgrade, extracted.connection) and
+        has_ws_handshake_headers?(headers)
+
+    parsed = %{
+      raw: raw,
+      request_line: request_line <> "\r\n",
+      headers_block: rest,
+      method: method,
+      target: target,
+      version: version,
+      headers: headers,
+      host: host,
+      port: port,
+      body_mode: body_mode,
+      content_length: content_length,
+      keep_alive?: keep_alive?,
+      ws_upgrade?: ws_upgrade?,
+      # Original client-facing identity, captured BEFORE any
+      # rewrite_host/rewrite_url rule mutates host/port/scheme/headers.
+      # Recording and auto-mock use these so the exchange and the
+      # generated mock reflect what the CLIENT requested
+      # (https://mule.local:443/…), not the rewritten upstream target
+      # (localhost:8110) the proxy actually dials.
+      original_host: host,
+      original_port: port,
+      original_scheme: if(inbound_transport == :tls, do: "https", else: "http"),
+      original_host_header: extracted.host
+    }
+
+    {:ok, parsed}
   end
 
   # Drop `@upstream_strip_request_headers` from both the parsed `{name, value}`
@@ -1908,6 +1948,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # True when the request's Content-Length is ambiguous or malformed: more than
+  # one Content-Length header (RFC 7230 §3.3.3), or a single value that isn't a
+  # clean non-negative decimal integer (e.g. the comma-list "5, 10", which
+  # `Integer.parse/1` happily reads as 5). Either lets a lenient H1 upstream read
+  # a different byte count than we stream → CL:CL request smuggling on the pooled
+  # keep-alive connection. The caller rejects such requests (400 + close).
+  defp invalid_content_length?(headers) do
+    case for {k, v} <- headers, String.downcase(k) == "content-length", do: v do
+      [] -> false
+      [v] -> not clean_content_length?(v)
+      _ -> true
+    end
+  end
+
+  defp clean_content_length?(v) do
+    case Integer.parse(String.trim(v)) do
+      {n, ""} when n >= 0 -> true
+      _ -> false
+    end
+  end
+
   defp keep_alive_from("HTTP/1.0", "keep-alive"), do: true
 
   defp keep_alive_from("HTTP/1.0", v) when is_binary(v) do
@@ -1955,8 +2016,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp parse_request_line(line) do
     case String.split(line, " ", parts: 3) do
-      [method, target, "HTTP/" <> v] -> {:ok, method, target, "HTTP/" <> v}
-      _ -> {:error, :invalid_request_line}
+      [method, target, "HTTP/" <> v] ->
+        # CR/LF can't appear here (the line was already split on CRLF), but a
+        # NUL survives line parsing into method/target and — on the H1->H2
+        # bridge — into the `:method`/`:path` pseudo-headers → HPACK → a strict
+        # upstream answers GOAWAY(PROTOCOL_ERROR), tearing down the shared
+        # holder for every tenant. Reject it at the boundary (→ 400 + close).
+        if String.contains?(method, <<0>>) or String.contains?(target, <<0>>) do
+          {:error, :invalid_request_line}
+        else
+          {:ok, method, target, "HTTP/" <> v}
+        end
+
+      _ ->
+        {:error, :invalid_request_line}
     end
   end
 
