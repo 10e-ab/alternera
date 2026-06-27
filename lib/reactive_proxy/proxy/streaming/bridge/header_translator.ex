@@ -90,6 +90,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       is_binary(authority) and forbidden_octet?(authority) ->
         {:error, :invalid_authority}
 
+      # RFC 9113 §8.3.1: `:authority` MUST NOT include a userinfo (`user@host`)
+      # component for non-CONNECT requests. `:authority` becomes the synthesized
+      # `Host` header, so `attacker@internal.local` would reach the H1 upstream
+      # as `Host: attacker@internal.local` — a host-confusion / routing vector.
+      is_binary(authority) and String.contains?(authority, "@") ->
+        {:error, :invalid_authority}
+
       Enum.any?(regular, fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end) ->
         {:error, :invalid_header_value}
 

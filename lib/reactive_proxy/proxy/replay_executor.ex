@@ -102,7 +102,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
              headers,
              body,
              proxy_headers,
-             timeout
+             timeout,
+             Map.get(attrs, :tenant_id)
            ) do
         {:ok, result} ->
           {:ok, Map.put(result, :time_us, System.monotonic_time(:microsecond) - start_time)}
@@ -144,9 +145,10 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
          headers,
          body,
          proxy_headers,
-         timeout
+         timeout,
+         tenant_id
        ) do
-    connect_opts = connect_opts(mode, scheme, protocols, proxy_headers, timeout)
+    connect_opts = connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host)
 
     case Mint.HTTP.connect(scheme, host, port, connect_opts) do
       {:ok, conn} ->
@@ -165,7 +167,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   defp unreachable_message(:proxy, reason), do: "Could not reach proxy: #{reason}"
   defp unreachable_message(:direct, reason), do: "Could not reach upstream: #{reason}"
 
-  defp connect_opts(mode, scheme, protocols, proxy_headers, timeout) do
+  defp connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host) do
     base = [
       case_sensitive_headers: true,
       skip_target_validation: true,
@@ -186,15 +188,36 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
           base
       end
 
-    # `transport_opts` here apply to the inner/target connection. For https
-    # that is a TLS handshake (the proxy's forged leaf in `:proxy` mode, or the
-    # real upstream in `:direct` mode); skip verification either way. For http
-    # the transport is plain TCP, and passing TLS-only options to :gen_tcp
-    # would error — so add them only for https.
+    # `transport_opts` here apply to the inner/target connection. For http the
+    # transport is plain TCP and passing TLS-only options to :gen_tcp would
+    # error — so add them only for https.
     if scheme == :https do
-      Keyword.put(base, :transport_opts, verify: :verify_none)
+      Keyword.put(base, :transport_opts, tls_transport_opts(mode, tenant_id, host))
     else
       base
+    end
+  end
+
+  # `:proxy` mode terminates the inner TLS at the proxy's forged leaf, so peer
+  # verification can't succeed — skip it. `:direct` mode hits the REAL origin, so
+  # match the proxy's normal upstream posture (per-tenant verification via
+  # `CertificateVerifier`, defaulting to `:verify_peer`) instead of blindly
+  # accepting any certificate, which would make a direct-vs-proxy comparison
+  # meaningless and mask a bad/forged origin cert.
+  defp tls_transport_opts(:proxy, _tenant_id, _host), do: [verify: :verify_none]
+
+  defp tls_transport_opts(:direct, tenant_id, host) do
+    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+      {:ok, ssl_opts} ->
+        ssl_opts
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ReplayExecutor] TLS verification options unavailable for #{host} " <>
+            "(#{inspect(reason)}); falling back to verify_none for this direct replay"
+        )
+
+        [verify: :verify_none]
     end
   end
 

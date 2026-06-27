@@ -295,7 +295,15 @@ defmodule ReactiveProxy.Proxy.StreamingHttpAdapter do
                :ok <- maybe_send_h2_body(stream_handle, body) do
             drain_h2_response_async(stream_handle, response_callback, timeout)
           else
-            {:error, _} = error -> error
+            {:error, reason} = error ->
+              # Log before returning — `open_stream`/`maybe_send_h2_body` failed
+              # (e.g. holder gone, flow-control/send error). Project rule: every
+              # error is logged; this one was previously invisible in error.log.
+              Logger.warning(
+                "[StreamingHttpAdapter] H2 drainer failed before response: #{inspect(reason)}"
+              )
+
+              error
           end
         rescue
           e -> {:error, {:drainer_crashed, Exception.message(e)}}

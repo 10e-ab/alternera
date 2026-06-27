@@ -446,6 +446,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       assert HeaderTranslator.validate_request_pseudo(decoded) == :ok
     end
 
+    test "rejects userinfo in :authority (RFC 9113 §8.3.1, host-confusion guard)" do
+      # `:authority` becomes the synthesized Host header; userinfo must not leak.
+      for bad <- ["attacker@internal.local", "user:pass@h.test:80", "h.test@evil"] do
+        decoded = [{":method", "GET"}, {":path", "/"}, {":authority", bad}]
+        assert HeaderTranslator.validate_request_pseudo(decoded) == {:error, :invalid_authority}
+      end
+    end
+
     test "rejects CR/LF/NUL in :authority (Host header injection)" do
       # :authority becomes the synthesized Host header. A CR/LF here would
       # inject extra header lines into the outbound H1 request head.

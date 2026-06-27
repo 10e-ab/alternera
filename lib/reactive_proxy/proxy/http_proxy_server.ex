@@ -8012,6 +8012,38 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp execute_upstream_request(method, url, headers, body, opts, streaming_state) do
     Logger.debug("[execute_upstream_request] Called for #{method} #{url}")
+    tenant_id = Keyword.get(opts, :tenant_id)
+
+    # Claim a per-tenant StreamBudget slot for the duration of the upstream
+    # exchange — this `StreamingHttpAdapter` call site bypassed the cap that
+    # `H1PoolForwarder` / `H2HolderCodec` enforce on the other upstream paths,
+    # so a tenant could exhaust their H2 budget and then push uncapped traffic
+    # through here. Both branches below block until the exchange completes
+    # (`execute_realtime_streaming_loop` / the sync path), so `after` releases at
+    # the right time. `claim_stream(nil)` is a no-op for tenant-less requests.
+    case ReactiveProxy.Proxy.StreamBudget.claim_stream(tenant_id) do
+      :ok ->
+        try do
+          do_execute_upstream_request(method, url, headers, body, opts, streaming_state)
+        after
+          ReactiveProxy.Proxy.StreamBudget.release_stream(tenant_id)
+        end
+
+      {:error, :budget_exhausted} ->
+        Logger.warning(
+          "[execute_upstream_request] StreamBudget exhausted for tenant=#{inspect(tenant_id)}; " <>
+            "refusing upstream request"
+        )
+
+        if streaming_state do
+          cleanup_inline_state_with_terminator(streaming_state.streaming_request_id)
+        end
+
+        {:error, :budget_exhausted}
+    end
+  end
+
+  defp do_execute_upstream_request(method, url, headers, body, opts, streaming_state) do
     method_atom = HttpMethod.method_to_atom(method)
 
     # Try async path first for HTTP/2 (enables true streaming)
