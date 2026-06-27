@@ -123,11 +123,34 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp handle_new_code(project_root, test_type, trigger, _git_info, ssh_env, load_config, dirty?) do
+  defp handle_new_code(project_root, test_type, trigger, git_info, ssh_env, load_config, dirty?) do
     Logger.info("Observatory: new commits detected, pulling changes")
 
-    with {:ok, _} <- git_pull(project_root, ssh_env),
-         {:ok, _} <- run_deps_get(project_root),
+    case git_pull(project_root, ssh_env) do
+      {:ok, _} ->
+        # Pull succeeded — finish the update (deps + compile) and restart the
+        # app onto the new code before running the tests.
+        finish_update_and_run(project_root, test_type, trigger, load_config, dirty?)
+
+      {:error, reason} ->
+        # We detected new commits but could NOT pull them (dirty working tree,
+        # a wedged rebase, fetch/auth trouble, etc.). Rather than discard the
+        # job and go dark — leaving the Observatory with no runs for hours/days
+        # while the repo is stuck — fall back to running the tests against the
+        # CURRENT checked-out code, and flag the run STALE so the branch shown
+        # in the UI makes the stuck/old-code state obvious to the user.
+        Logger.warning(
+          "Observatory: git pull failed (#{inspect(reason)}); running #{test_type} tests " <>
+            "against current code and marking the run STALE"
+        )
+
+        handle_no_changes(test_type, trigger, mark_git_info_stale(git_info), load_config)
+    end
+  end
+
+  # Post-pull path: bring deps + build current, then restart onto the new code.
+  defp finish_update_and_run(project_root, test_type, trigger, load_config, dirty?) do
+    with {:ok, _} <- run_deps_get(project_root),
          {:ok, _} <- run_compile(project_root),
          {:ok, updated_git_info} <- get_git_info(project_root, dirty?),
          {:ok, run} <- create_test_run(test_type, trigger, updated_git_info) do
@@ -156,6 +179,17 @@ defmodule ReactiveProxy.Observatory.PullWorker do
       {:error, reason} ->
         Logger.error("Observatory PullWorker: failed after git pull: #{inspect(reason)}")
         {:error, reason}
+    end
+  end
+
+  # Annotate the branch label so a run executed on stale code (because the pull
+  # failed) is unmistakable in the Observatory UI. Mirrors the existing
+  # "(dirty)" convention from `get_git_info/2`. Idempotent.
+  defp mark_git_info_stale(%{branch: branch} = git_info) do
+    if String.contains?(branch, "STALE") do
+      git_info
+    else
+      %{git_info | branch: "#{branch} — STALE (pull failed)"}
     end
   end
 
