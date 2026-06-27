@@ -315,7 +315,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       end)
 
     if expects? do
-      {true, Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "expect" end)}
+      # Strip only the Expect field(s) carrying 100-continue — leave any other
+      # expectation intact so the H1 upstream can 417 it (matches the comment
+      # above; the previous key-only reject dropped unrelated Expect values too).
+      {true,
+       Enum.reject(h1_headers, fn {k, v} ->
+         String.downcase(k) == "expect" and
+           v |> String.downcase() |> String.contains?("100-continue")
+       end)}
     else
       {false, h1_headers}
     end
@@ -628,12 +635,48 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         cleaned = Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end)
         {:content_length, [{"content-length", "0"} | cleaned]}
 
-      Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) ->
-        {:content_length, h1_headers}
-
       true ->
-        {:chunked, [{"transfer-encoding", "chunked"} | h1_headers]}
+        case content_length_values(h1_headers) do
+          [single] ->
+            if valid_content_length?(single) do
+              {:content_length, h1_headers}
+            else
+              # A single but malformed Content-Length value (comma-list like
+              # `5, 10`, non-numeric, or negative) passes `validate_request_pseudo/1`
+              # (no CR/LF/NUL) yet desyncs a lenient H1 upstream that reads one
+              # value while we stream a different byte count — a CL:CL
+              # request-smuggling vector. Re-frame the body as self-delimiting
+              # chunked instead (the bridge re-frames from H2 DATA anyway).
+              reframe_as_chunked(h1_headers)
+            end
+
+          [] ->
+            {:chunked, [{"transfer-encoding", "chunked"} | h1_headers]}
+
+          _multiple ->
+            # Duplicate Content-Length headers are ambiguous framing (RFC 7230
+            # §3.3.3) and a smuggling vector — re-frame as chunked.
+            reframe_as_chunked(h1_headers)
+        end
     end
+  end
+
+  defp content_length_values(h1_headers) do
+    for {k, v} <- h1_headers, String.downcase(k) == "content-length", do: v
+  end
+
+  # A valid Content-Length is a single non-negative decimal integer with no
+  # extra tokens (rejects `5, 10`, `0x10`, `-1`, `"" `, trailing junk).
+  defp valid_content_length?(value) do
+    case Integer.parse(String.trim(value)) do
+      {n, ""} when n >= 0 -> true
+      _ -> false
+    end
+  end
+
+  defp reframe_as_chunked(h1_headers) do
+    cleaned = Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end)
+    {:chunked, [{"transfer-encoding", "chunked"} | cleaned]}
   end
 
   defp serialize_headers(headers) do

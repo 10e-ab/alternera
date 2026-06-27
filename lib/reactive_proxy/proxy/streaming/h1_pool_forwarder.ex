@@ -2071,17 +2071,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `handle_connection` doesn't double-close the socket.
 
   defp handoff_to_h2c_upgrade(state, parsed) do
-    pending_body =
-      case parsed.body_mode do
-        :none -> <<>>
-        # Any pre-upgrade body bytes already in our recv_buffer get
-        # replayed as stream 1 DATA. Chunked-source pre-upgrade bodies
-        # are unusual; if encountered they'd need decoding before
-        # framing — left as a follow-up like the H1->H2 bridge chunked
-        # source.
-        _ -> state.recv_buffer
-      end
+    case gather_h2c_upgrade_body(state, parsed) do
+      {:ok, state, pending_body} ->
+        do_handoff_to_h2c_upgrade(state, parsed, pending_body)
 
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] h2c upgrade body gather failed: #{inspect(reason)}")
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 502)
+        :ok
+    end
+  end
+
+  # The ENTIRE request body must be drained off the inbound socket and framed as
+  # stream-1 DATA before handoff: after `execute_upgrade` hands the socket to
+  # `H2HolderCodec`, any leftover body bytes are read as H2 frames → a
+  # connection-corrupting PROTOCOL_ERROR. A body-bearing h2c upgrade is legal
+  # (RFC 7540 §3.2), and the body need not have fully arrived in `recv_buffer`.
+  defp gather_h2c_upgrade_body(state, %{body_mode: :none}), do: {:ok, state, <<>>}
+
+  defp gather_h2c_upgrade_body(state, %{body_mode: :content_length, content_length: n}) do
+    # `read_n_raw` reads exactly `n` bytes (recv_buffer first, then socket) and
+    # leaves any pipelined bytes after the body untouched in recv_buffer.
+    case read_n_raw(state, n, []) do
+      {:ok, state, raw} -> {:ok, state, raw}
+      {:error, _} = err -> err
+    end
+  end
+
+  defp gather_h2c_upgrade_body(_state, %{body_mode: :chunked}) do
+    # Chunked pre-upgrade bodies need decode → re-frame before they can become
+    # stream-1 DATA (a deferred follow-up). Refuse rather than leave undrained
+    # chunked bytes in the socket for the codec to misparse.
+    {:error, :h2c_chunked_body_unsupported}
+  end
+
+  defp do_handoff_to_h2c_upgrade(state, parsed, pending_body) do
     parsed_for_upgrade = %{
       method: parsed.method,
       path: parsed.target,

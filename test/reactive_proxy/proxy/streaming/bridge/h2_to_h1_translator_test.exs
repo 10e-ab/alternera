@@ -192,6 +192,45 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       done_event = Enum.find(events, fn e -> match?({:exchange_done, _, _}, e) end)
       assert {:exchange_done, 200, _} = done_event
     end
+
+    test "malformed content-length value is re-framed as chunked (no CL:CL desync)" do
+      {_bandit, port} = start_bandit()
+
+      # `5, 10` passes validate_request_pseudo (no CR/LF/NUL) but would desync a
+      # lenient H1 upstream if forwarded verbatim. The bridge must re-frame the
+      # body as chunked instead, so the full body reaches the upstream cleanly.
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-cl-smuggle"},
+        {"content-type", "text/plain"},
+        {"content-length", "5, 10"}
+      ]
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          decoded,
+          {"127.0.0.1", port, :http},
+          tenant_id: "tenant-bridge",
+          request_end_stream?: false
+        )
+
+      H2ToH1Translator.feed_body(handle, "abcdefghij", true)
+
+      events = wait_for_done(handle.ref)
+      done_event = Enum.find(events, fn e -> match?({:exchange_done, _, _}, e) end)
+      assert {:exchange_done, 200, _} = done_event
+
+      body =
+        events
+        |> Enum.filter(&match?({:response_data, _, _}, &1))
+        |> Enum.map(fn {:response_data, b, _} -> b end)
+        |> IO.iodata_to_binary()
+
+      assert body == "echo:abcdefghij"
+    end
   end
 
   describe "Expect: 100-continue" do

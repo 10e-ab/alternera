@@ -301,6 +301,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       refute Enum.any?(decoded, fn {k, _} -> k == "transfer-encoding" end)
       assert {"content-type", "text/plain"} in decoded
     end
+
+    test "drops upstream H1 response values/names with CR/LF/NUL before HPACK" do
+      decoded =
+        HeaderTranslator.response_h1_to_h2(200, [
+          {"x-evil", "a\r\nx-injected: 1"},
+          {"x-evil2\r\ninjected", "v"},
+          {"content-type", "text/plain"}
+        ])
+
+      refute Enum.any?(decoded, fn {k, _} -> k == "x-evil" end)
+      refute Enum.any?(decoded, fn {k, _} -> String.starts_with?(k, "x-evil2") end)
+      assert {"content-type", "text/plain"} in decoded
+    end
   end
 
   describe "response_h2_to_h1/1 — H2 response headers → H1 status + headers" do

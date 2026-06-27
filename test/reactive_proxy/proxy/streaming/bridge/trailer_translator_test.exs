@@ -45,6 +45,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslatorTest do
       refute Enum.any?(out, fn {k, _} -> String.starts_with?(k, ":") end)
       assert out == [{"grpc-status", "0"}]
     end
+
+    test "drops trailer values/names with CR/LF/NUL (chunked-trailer injection)" do
+      h2_trailers = [
+        {"x-timing", "42\r\nX-Injected: evil"},
+        {"x-bad\r\nname", "v"},
+        {"grpc-status", "0"}
+      ]
+
+      out = TrailerTranslator.h2_trailers_to_chunked(h2_trailers)
+      assert out == [{"grpc-status", "0"}]
+    end
   end
 
   describe "chunked_trailers_to_h2/1" do
@@ -73,6 +84,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslatorTest do
 
     test "drops pseudo-headers from H1 trailers (symmetry with the H2→H1 path)" do
       h1_trailers = [{":status", "200"}, {"x-keep", "yes"}]
+      out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
+      assert out == [{"x-keep", "yes"}]
+    end
+
+    test "drops H1 trailer values/names with CR/LF/NUL before HPACK" do
+      h1_trailers = [{"x-evil", "a\r\nx: y"}, {"x-bad\nname", "v"}, {"x-keep", "yes"}]
       out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
       assert out == [{"x-keep", "yes"}]
     end

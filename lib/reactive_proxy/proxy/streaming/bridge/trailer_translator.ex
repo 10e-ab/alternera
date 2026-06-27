@@ -29,6 +29,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
       lower = String.downcase(k)
       String.starts_with?(lower, ":") or lower in hop_set
     end)
+    # Drop any pair with CR/LF/NUL in name or value: serialize/1 emits these
+    # verbatim as `[k, ": ", v, "\r\n"]`, so an upstream value containing `\r\n`
+    # would inject an extra line into the H1 chunked trailer block.
+    |> Enum.reject(fn {k, v} ->
+      HeaderTranslator.forbidden_octet?(k) or HeaderTranslator.forbidden_octet?(v)
+    end)
     |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
   end
 
@@ -43,6 +49,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
     |> Enum.reject(fn {k, _} ->
       lower = String.downcase(k)
       String.starts_with?(lower, ":") or lower in hop_set
+    end)
+    # Reject CR/LF/NUL before the values reach HPACK on the H2 side (RFC 9113
+    # §8.2.1); a strict upstream would GOAWAY(PROTOCOL_ERROR) the shared holder.
+    |> Enum.reject(fn {k, v} ->
+      HeaderTranslator.forbidden_octet?(k) or HeaderTranslator.forbidden_octet?(v)
     end)
     |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
   end

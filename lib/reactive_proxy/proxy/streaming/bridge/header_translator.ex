@@ -89,10 +89,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     end
   end
 
-  defp forbidden_octet?(value) when is_binary(value),
+  @doc """
+  True when `value` contains a CR, LF, or NUL octet — forbidden in H2 field
+  values (RFC 9113 §8.2.1) and an H1 header/trailer injection vector. Public so
+  the trailer translator can reuse the single source of truth.
+  """
+  @spec forbidden_octet?(term()) :: boolean()
+  def forbidden_octet?(value) when is_binary(value),
     do: String.contains?(value, @forbidden_octets)
 
-  defp forbidden_octet?(_), do: false
+  def forbidden_octet?(_), do: false
 
   ## ── H2 → H1 ───────────────────────────────────────────────────────────
 
@@ -258,6 +264,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     regular =
       h1_headers
       |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      # Reject CR/LF/NUL before the values reach HPACK on the downstream H2
+      # connection. A misbehaving H1 upstream can emit obs-folded / non-RFC 7230
+      # values; RFC 9113 §8.2.1 forbids these octets and a strict H2 client
+      # answers with a connection-level PROTOCOL_ERROR. Mirrors response_h2_to_h1.
+      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
     [{":status", Integer.to_string(status_code)} | regular]
