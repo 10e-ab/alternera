@@ -137,7 +137,21 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   #   :http1 / :https1  — HTTP/1.1 plaintext / TLS
   #   :h2c   / :h2      — HTTP/2 cleartext / TLS
   # (Plus :http2 / :https2 in some older fixtures.) Accept both.
-  defp protocol_compatible?(:http1, allowed), do: has_any?(allowed, [:http1, :https1])
+  # H1 inbound is compatible whenever ANY HTTP outbound is allowed — H2-only
+  # cases are served by the H1→H2 bridge (auto-engaged in `H1PoolForwarder`
+  # when `h1_outbound_disallowed?` makes `bridge_required?` true). This mirrors
+  # the `:http2` clause below: the forwarder makes the per-request bridge/policy
+  # call, and PathSelector only blocks when no outbound at all could serve the
+  # request. Without the H2 atoms here, H1-in/h2-only-out short-circuits to
+  # legacy parse-reserialize before the (already-built) streaming bridge can
+  # engage — the documented "auto-engage, no flag required" path
+  # (`docs/CANARY_024_BRIDGING.md`) would be unreachable for that subcase.
+  defp protocol_compatible?(:http1, allowed),
+    do: has_any?(allowed, [:http1, :https1, :h2, :h2c, :http2, :https2])
+
+  # WebSocket stays H1-only — there is no WS-over-H2 bridge, so a WS upgrade to
+  # an H2-only-outbound tenant must NOT be treated as bridgeable (it falls
+  # through to legacy / refusal rather than a non-existent bridge).
   defp protocol_compatible?(:websocket_upgrade, allowed), do: has_any?(allowed, [:http1, :https1])
 
   # H2 inbound is compatible whenever ANY HTTP outbound is allowed — H1 cases
