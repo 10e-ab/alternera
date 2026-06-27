@@ -31,6 +31,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       assert {"accept", "application/json"} in h1_headers
     end
 
+    test "falls back to the connection target as Host when :authority is absent" do
+      {_rl, h1} =
+        HeaderTranslator.h2_to_h1(
+          [{":method", "GET"}, {":path", "/"}],
+          "upstream.test:8080"
+        )
+
+      assert {"host", "upstream.test:8080"} in h1
+    end
+
+    test "omits Host (not empty) when :authority and the fallback are both absent" do
+      {_rl, h1} = HeaderTranslator.h2_to_h1([{":method", "GET"}, {":path", "/"}])
+      refute Enum.any?(h1, fn {k, _} -> k == "host" end)
+    end
+
     test "drops :scheme pseudo-header from outbound H1 headers" do
       decoded = [
         {":method", "POST"},
@@ -262,6 +277,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
         )
 
       refute Enum.any?(dropped, fn {k, _} -> k == "te" end)
+    end
+
+    test "omits :authority (not empty string) when no Host header (RFC 7540 §8.1.2.3)" do
+      # A `{":authority", ""}` makes strict H2 upstreams GOAWAY, tearing down the
+      # shared holder for every tenant — omit it instead.
+      decoded = HeaderTranslator.h1_to_h2({"GET", "/", "HTTP/1.1"}, [{"x-a", "1"}], :https)
+      refute Enum.any?(decoded, fn {k, _} -> k == ":authority" end)
     end
 
     test "pseudo-headers appear before regular headers (RFC 7540 §8.1.2.1)" do

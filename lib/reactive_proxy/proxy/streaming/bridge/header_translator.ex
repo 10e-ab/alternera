@@ -127,12 +127,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   - Non-hop-by-hop headers preserved in arrival order, names lowercased
   - Host header synthesized from `:authority` (overrides any inbound Host)
   """
-  @spec h2_to_h1([h2_header_pair()]) :: {request_line(), [h1_header_pair()]}
-  def h2_to_h1(decoded) do
+  @spec h2_to_h1([h2_header_pair()], String.t()) :: {request_line(), [h1_header_pair()]}
+  def h2_to_h1(decoded, authority_fallback \\ "") do
     {pseudo, regular} = split_pseudo(decoded)
     method = pseudo_value(pseudo, ":method") || "GET"
     path = pseudo_value(pseudo, ":path") || "/"
-    authority = pseudo_value(pseudo, ":authority") || ""
+
+    # A valid H2 request MAY omit `:authority` (e.g. gRPC over TLS, host via SNI),
+    # but an H1/1.1 upstream MUST have a non-empty `Host` (RFC 7230 §5.4) or it
+    # 400s. Fall back to the upstream connection target the bridge is dialing.
+    authority =
+      case pseudo_value(pseudo, ":authority") do
+        a when is_binary(a) and a != "" -> a
+        _ -> authority_fallback
+      end
 
     hop_set = compute_hop_set(regular)
 
@@ -145,7 +153,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
       |> coalesce_cookies()
 
-    h1_headers = [{"host", authority} | filtered]
+    # Only emit a Host when we have one (an `:authority` or the target fallback).
+    # An empty `Host:` is invalid (RFC 7230 §5.4) — prefer omitting it so the
+    # failure is unambiguous rather than synthesizing a blank header.
+    h1_headers =
+      case authority do
+        a when is_binary(a) and a != "" -> [{"host", a} | filtered]
+        _ -> filtered
+      end
 
     {{method, path, "HTTP/1.1"}, h1_headers}
   end
@@ -270,15 +285,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
-    pseudo = [
-      {":method", method},
-      {":path", path},
-      {":scheme", Atom.to_string(scheme)},
-      {":authority", host_value}
-    ]
+    pseudo =
+      [
+        {":method", method},
+        {":path", path},
+        {":scheme", Atom.to_string(scheme)}
+      ] ++ authority_pseudo(host_value)
 
     pseudo ++ regular
   end
+
+  # RFC 7540 §8.1.2.3: `:authority` SHOULD be OMITTED when unknown, not sent as
+  # an empty string. A `{":authority", ""}` (no inbound Host header) makes strict
+  # H2 upstreams answer GOAWAY(PROTOCOL_ERROR), tearing down the shared holder
+  # for every tenant on it.
+  defp authority_pseudo(host) when is_binary(host) and host != "", do: [{":authority", host}]
+  defp authority_pseudo(_), do: []
 
   ## ── H1 response → H2 response ────────────────────────────────────────
 

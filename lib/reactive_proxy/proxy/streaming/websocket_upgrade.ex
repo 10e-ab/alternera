@@ -240,7 +240,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       is_nil(key) or byte_size(key) == 0 ->
         {:error, :invalid_ws_request}
 
-      is_nil(version) or String.trim(version) == "" ->
+      # RFC 6455 §4.2.1: `Sec-WebSocket-Version` MUST be `13` — the only version
+      # defined. Accepting another value (e.g. `8`) just forwards a doomed
+      # handshake the upstream answers with `426 Upgrade Required`.
+      is_nil(version) or String.trim(version) != "13" ->
         {:error, :invalid_ws_request}
 
       true ->

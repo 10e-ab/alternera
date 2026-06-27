@@ -282,7 +282,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   #                                   or close-delimited response)
   #   {:error, reason}             → worker dropped, error surfaced
   defp exchange(owner_pid, ref, conn, decoded_request_headers, _scheme, end_stream?, recv_timeout) do
-    {{method, path, _ver}, h1_headers} = HeaderTranslator.h2_to_h1(decoded_request_headers)
+    {{method, path, _ver}, h1_headers} =
+      HeaderTranslator.h2_to_h1(decoded_request_headers, authority_fallback(conn))
+
     # RFC 7231 §5.1.1: an inbound `Expect: 100-continue` client MAY withhold the
     # request body until it sees a `100`. On the bridge the request body is sent
     # to the H1 upstream BEFORE we read the response, so a withholding client
@@ -492,6 +494,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   end
 
   defp declared_content_length(_framing, _h1_headers), do: nil
+
+  # The upstream connection target, used as the H1 `Host` when the inbound H2
+  # request omitted `:authority` (valid in H2 — host via SNI — but H1/1.1 needs
+  # a non-empty Host). Default ports are elided.
+  defp authority_fallback(%H1Connection{host: host, port: port})
+       when is_binary(host) and host != "" do
+    if is_nil(port) or port in [80, 443], do: host, else: "#{host}:#{port}"
+  end
+
+  defp authority_fallback(_), do: ""
 
   # For `:content_length` framing the upstream expects EXACTLY `declared_cl`
   # bytes. A short body (fewer than declared, then END_STREAM) leaves the
