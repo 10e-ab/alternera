@@ -2095,7 +2095,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            state.tenant_id,
            upstream_scheme: state.upstream_scheme,
            client_ip: state.client_ip,
-           inbound_connection_id: state.inbound_connection_id
+           inbound_connection_id: state.inbound_connection_id,
+           auth_info: state.auth_info
          ) do
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] h2c upgrade failed: #{inspect(reason)}")

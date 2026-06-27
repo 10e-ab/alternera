@@ -257,7 +257,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               scheme,
               prefix_bytes,
               client_ip,
-              inbound_connection_id
+              inbound_connection_id,
+              auth_info
             )
 
           authority_points_to_self?(authority) ->
@@ -287,6 +288,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
                   prefix_bytes,
                   client_ip,
                   inbound_connection_id,
+                  auth_info,
                   override
                 )
             end
@@ -301,7 +303,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
               scheme,
               prefix_bytes,
               client_ip,
-              inbound_connection_id
+              inbound_connection_id,
+              auth_info
             )
         end
 
@@ -365,6 +368,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          prefix_bytes,
          client_ip,
          inbound_connection_id,
+         auth_info,
          upstream_authority_override \\ nil
        ) do
     # T076: H2 inbound always goes through the holder. The holder codec
@@ -386,6 +390,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       prefix_bytes,
       client_ip,
       inbound_connection_id,
+      auth_info,
       upstream_authority_override
     )
   end
@@ -398,6 +403,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          prefix_bytes,
          client_ip,
          inbound_connection_id,
+         auth_info,
          upstream_authority_override
        ) do
     # T011: thread the PathSelector streaming decision so H2HolderCodec can
@@ -421,6 +427,10 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       inbound_connection_id: inbound_connection_id || Uniq.UUID.uuid7(),
       prefix_bytes: prefix_bytes,
       streaming_decision: streaming_decision,
+      # Per-proxy-user auth context — the codec reads it for mock/spy version
+      # pinning, record opt-out, and auth_method / proxy_user_id on recordings.
+      # Without threading it here every H2 exchange saw `auth_info: nil`.
+      auth_info: auth_info,
       # SETTINGS was sent up-front in `attempt_streaming_forward` so the
       # HEADERS-peek loop could answer inline PINGs (RFC 7540 §3.5).
       initial_settings_sent: true

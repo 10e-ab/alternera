@@ -161,9 +161,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               {:open, {:error, reason}} -> {:error, {:open_stream_failed, reason}}
             end
           rescue
-            e -> {:error, {:translator_init_crash, Exception.message(e)}}
+            e ->
+              # Log with the stacktrace while it's still in scope — by the time
+              # this surfaces in H2HolderCodec only Exception.message survives,
+              # making init crashes hard to diagnose (mirrors run/3's rescue).
+              Logger.error(
+                "[H1ToH2Translator] init crash: " <>
+                  Exception.format(:error, e, __STACKTRACE__)
+              )
+
+              {:error, {:translator_init_crash, Exception.message(e)}}
           catch
-            kind, reason -> {:error, {:translator_init_crash, {kind, reason}}}
+            kind, reason ->
+              Logger.error("[H1ToH2Translator] init crash: #{inspect({kind, reason})}")
+              {:error, {:translator_init_crash, {kind, reason}}}
           end
 
         case init do
@@ -528,7 +539,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               "(#{byte_size(bytes)} bytes undeliverable)"
           )
 
-          :protocol_violation
+          {:protocol_violation, :data_before_headers}
+
+        :no_body when byte_size(bytes) > 0 ->
+          # DATA on a stream we framed as bodyless (HEAD / 204 / 304 / 1xx). A
+          # conformant upstream sets END_STREAM on such HEADERS; a non-conformant
+          # one sending DATA here would otherwise hit the `_ -> :ok` ack path,
+          # crediting flow control for bytes never written to the inbound socket
+          # (same window-inflation pathology as the `:unset` leg).
+          Logger.warning(
+            "[H1ToH2Translator] DATA on :no_body stream; aborting " <>
+              "(#{byte_size(bytes)} bytes undeliverable)"
+          )
+
+          {:protocol_violation, :data_on_no_body_stream}
 
         _ ->
           :ok
@@ -542,9 +566,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # unacked bytes into its connection accounting on release.
         abort_inbound_closed(state, reason)
 
-      :protocol_violation ->
+      {:protocol_violation, reason} ->
         # Do NOT ack: the bytes were never delivered to the inbound client.
-        do_abort_stream(state, {:protocol_violation, :data_before_headers})
+        do_abort_stream(state, {:protocol_violation, reason})
 
       _ok ->
         # The chunk is on the inbound wire (or deliberately dropped on the

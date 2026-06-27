@@ -161,7 +161,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
           entry_point: :h2c,
           inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
           prefix_bytes: stream1_bytes,
-          bridge_opts: Keyword.get(opts, :bridge_opts, [])
+          bridge_opts: Keyword.get(opts, :bridge_opts, []),
+          # Thread per-proxy-user auth context so the upgraded H2 connection
+          # keeps mock/spy version pinning, record opt-out, and auth_method /
+          # proxy_user_id on its http_exchanges rows (parity with the ALPN path).
+          auth_info: Keyword.get(opts, :auth_info)
         ]
         |> Enum.reject(fn {_, v} -> is_nil(v) end)
 

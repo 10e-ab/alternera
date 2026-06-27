@@ -322,7 +322,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           _ -> ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
         end
       rescue
-        _ -> ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+        e ->
+          Logger.error(
+            "[H2HolderCodec] resolve_inbound_max_concurrent_streams failed: #{Exception.message(e)}"
+          )
+
+          ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
       end
     else
       ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
@@ -358,26 +363,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp loop(%{open?: false} = state), do: state
 
   defp loop(state) do
+    # The recursive `loop/1` call MUST stay here, outside `step/1`'s `try`, so
+    # tail-call optimization holds — a long-lived H2 connection processes
+    # thousands of frames and must not grow the stack per frame.
+    case step(state) do
+      {:cont, state} -> loop(state)
+      {:halt, value} -> value
+    end
+  end
+
+  # Run one receive+dispatch cycle. The whole body is wrapped in `try/catch` so
+  # an exception raised inside a handler (HPACK decode error, pattern-match
+  # failure, …) is converted to the same `{:exit, state, reason}` shape the
+  # unexpected-linked-exit path uses — carrying the LIVE state. Without this the
+  # exception would unwind to `handle_connection/2`'s `catch`, which only sees
+  # the pre-loop state (`streams: %{}`) and would leak every in-flight
+  # StreamBudget claim.
+  defp step(state) do
     receive do
       {tag, sock, data} when sock == state.inbound_socket and tag in [:tcp, :ssl] ->
         state = feed_inbound(state, data)
         _ = set_active(state.inbound_socket, state.inbound_transport, :once)
-        loop(state)
+        {:cont, state}
 
       {tag, sock} when sock == state.inbound_socket and tag in [:tcp_closed, :ssl_closed] ->
         Logger.debug("[H2HolderCodec] inbound closed")
-        loop(close(state, :inbound_closed))
+        {:cont, close(state, :inbound_closed)}
 
       {tag, sock, reason}
       when sock == state.inbound_socket and tag in [:tcp_error, :ssl_error] ->
         Logger.debug("[H2HolderCodec] inbound transport error: #{inspect(reason)}")
-        loop(close(state, {:inbound_error, reason}))
+        {:cont, close(state, {:inbound_error, reason})}
 
       {:h2_stream, ref, event} ->
-        loop(handle_holder_stream_event(state, ref, event))
+        {:cont, handle_holder_stream_event(state, ref, event)}
 
       {:h2_holder, _holder_pid, holder_event} ->
-        loop(handle_holder_event(state, holder_event))
+        {:cont, handle_holder_event(state, holder_event)}
 
       {:EXIT, pid, reason} ->
         # We trap exits so we can kill bridge translators on inbound
@@ -397,7 +419,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # subsequent `send_data` on this connection.
         cond do
           MapSet.member?(state.dying_translators, pid) ->
-            loop(%{state | dying_translators: MapSet.delete(state.dying_translators, pid)})
+            {:cont, %{state | dying_translators: MapSet.delete(state.dying_translators, pid)}}
 
           orderly_exit?(reason) ->
             # The translator should have sent `:exchange_done`/`:exchange_failed`
@@ -405,7 +427,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # is still referenced in `state.streams`, that notification was lost
             # and the entry would leak — surface it rather than failing silently.
             warn_if_translator_still_referenced(state, pid)
-            loop(state)
+            {:cont, state}
 
           reason == :timeout ->
             # `ConnectionTracker.cleanup_stale/0` reaps idle connections with
@@ -422,25 +444,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # connection-tracked — so `{:EXIT, _, :timeout}` is exclusively the
             # reaper.
             Logger.info("[H2HolderCodec] inbound connection reaped by stale-connection sweep")
-            loop(close(state, :stale_timeout))
+            {:cont, close(state, :stale_timeout)}
 
           true ->
             # An unexpected linked-process death (translator crash, holder link
-            # death). Return the LIVE state up through the tail-recursive loop so
-            # `handle_connection/2` releases StreamBudget + emits recordings for
-            # every in-flight stream. Calling `exit/1` here would unwind to the
-            # `catch` block, which only sees the pre-loop state (`streams: %{}`)
-            # and would leak a budget slot per crash.
-            {:exit, state, reason}
+            # death). Halt with the LIVE state so `handle_connection/2` releases
+            # StreamBudget + emits recordings for every in-flight stream.
+            {:halt, {:exit, state, reason}}
         end
 
       {:translator, ref, event} ->
-        loop(handle_translator_event(state, ref, event))
+        {:cont, handle_translator_event(state, ref, event)}
     after
       state.idle_timeout_ms ->
         Logger.warning("[H2HolderCodec] idle timeout — no traffic for #{state.idle_timeout_ms}ms")
-        close(state, :idle_timeout)
+        {:cont, close(state, :idle_timeout)}
     end
+  catch
+    kind, reason ->
+      # Exception raised inside a handler (HPACK decode error, pattern-match
+      # failure, …). Halt with the LIVE state so budget/recordings are released;
+      # log the stacktrace here since `handle_connection/2` won't have it.
+      Logger.error(
+        "[H2HolderCodec] loop handler crashed: " <>
+          Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      {:halt, {:exit, state, {kind, reason}}}
   end
 
   defp close(state, reason) do
@@ -2237,7 +2267,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     allowed = ReactiveProxy.Settings.get_allowed_outbound_protocols(tenant_id)
     h1_atom in allowed
   rescue
-    _ -> false
+    e ->
+      Logger.error(
+        "[H2HolderCodec] h1_in_allowed_outbound? settings lookup failed " <>
+          "(tenant=#{tenant_id}): #{Exception.message(e)}"
+      )
+
+      false
   end
 
   defp dispatch_to_bridge_or_holder(
@@ -2409,7 +2445,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     allowed = ReactiveProxy.Settings.get_allowed_outbound_protocols(tenant_id)
     not Enum.any?([:h2, :h2c, :http2, :https2], &(&1 in allowed))
   rescue
-    _ -> false
+    e ->
+      Logger.error(
+        "[H2HolderCodec] h2_outbound_disallowed? settings lookup failed " <>
+          "(tenant=#{tenant_id}): #{Exception.message(e)}"
+      )
+
+      false
   end
 
   defp explicit_cross_protocol_allowed?(nil, _inbound, _outbound), do: false
@@ -2426,12 +2468,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         false
 
       true ->
+        # Key on OUTBOUND only, to match `BridgePolicy.bridge_key("HTTP/2", _)`
+        # and the two persisted/UI keys (`h2c_http1`, `h2_https1`). The inbound
+        # h2/h2c distinction is deliberately NOT in the key: the version string
+        # `BridgePolicy` keys on is "HTTP/2" for both. Producing `:h2_http1` /
+        # `:h2c_https1` here (the inbound-aware names) could never match a stored
+        # key, so `bridge_will_fire?` and `check_h2_outbound_policy` disagreed —
+        # greenlighting a bridge one check then 403-ing it in the other.
         key =
-          case {inbound, outbound} do
-            {:h2, :http1} -> :h2_http1
-            {:h2, :https1} -> :h2_https1
-            {:h2c, :http1} -> :h2c_http1
-            {:h2c, :https1} -> :h2c_https1
+          case outbound do
+            :http1 -> :h2c_http1
+            :https1 -> :h2_https1
             _ -> nil
           end
 
