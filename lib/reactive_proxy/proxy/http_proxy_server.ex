@@ -721,15 +721,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         :handled
 
       :incomplete ->
-        # Request head not fully present, so a Proxy-Authorization tenant can't
-        # be resolved yet. `:continue` routes to the shared parse front door.
-        # Since legacy parse-reserialize forwarding was removed (feature 024),
-        # that path serves only CONNECT; a non-CONNECT fragmented head is refused
-        # there. Route 2a (completing the head inline on the streaming path so
-        # such requests forward instead of 502) is the follow-up that closes
-        # this — measured zero in the legacy-removal soak.
-        emit_legacy_dispatch(:auth_undetermined_incomplete, nil, :tcp)
-        :continue
+        # Route 2a: the request head wasn't fully present in `initial_data`, so a
+        # Proxy-Authorization tenant couldn't be resolved (IP auth also missed).
+        # Read more of the head from the socket and retry on the streaming path,
+        # rather than dropping to a (now-removed) legacy handler. Bounded by the
+        # head-size cap so a slow or oversized head can't stall or DoS.
+        case read_more_request_head(socket, initial_data) do
+          {:ok, more_data} ->
+            :telemetry.execute(
+              [:reactive_proxy, :streaming, :head_completion],
+              %{bytes: byte_size(more_data)},
+              %{transport: :tcp}
+            )
+
+            do_maybe_dispatch_streaming(socket, more_data, real_client_ip)
+
+          {:error, :head_too_large} ->
+            send_error_response(socket, 431, "Request Header Fields Too Large")
+            close_socket(socket)
+            :handled
+
+          {:error, _reason} ->
+            # Client closed or timed out before completing the head.
+            close_socket(socket)
+            :handled
+        end
 
       {tenant_id, user_id, auth_info} ->
         cond do
@@ -827,20 +843,28 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :gen_tcp.close(socket)
   end
 
-  # Stage-0 (legacy-removal) instrumentation: count connections that bypass the
-  # streaming forwarder and drop to the legacy parse-reserialize handler, split
-  # by reason. Confirms the fallback routes trend to ~0 before the legacy
-  # forwarding path is deleted (see docs/LEGACY_CODE_REMOVAL_PLAN.md, Stage 1).
-  # Emitted only on the cold fallback path — never on the streaming hot path.
-  # NOTE: the test-id `{:fallback}` route (Route 1) is already covered by the
-  # Forwarder's `[:reactive_proxy, :streaming, :connection, :stop]` reason=:fallback;
-  # this event covers the `:continue` routes that bypass the Forwarder entirely.
-  defp emit_legacy_dispatch(reason, tenant_id, transport) do
-    :telemetry.execute(
-      [:reactive_proxy, :streaming, :legacy_dispatch],
-      %{count: 1},
-      %{reason: reason, tenant_id: tenant_id, transport: transport}
-    )
+  # Upper bound on the request head we will buffer while completing a
+  # fragmented head for auth (Route 2a). Matches the parse front door's cap; a
+  # head that exceeds it without completing is refused with 431.
+  @max_request_head_bytes 65_536
+
+  # Route 2a: read one more chunk of the request head from the socket so auth can
+  # resolve a Proxy-Authorization tenant whose header spanned multiple TCP
+  # segments. Bounded by `@max_request_head_bytes`. Mirrors the parse front
+  # door's raw recv; `:gen_tcp.recv(socket, 0, _)` blocks for at least one byte
+  # or a timeout, so the caller's retry loop always makes progress or terminates.
+  defp read_more_request_head(socket, buffer) do
+    if byte_size(buffer) >= @max_request_head_bytes do
+      {:error, :head_too_large}
+    else
+      :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
+      timeout = get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+
+      case :gen_tcp.recv(socket, 0, timeout) do
+        {:ok, more} -> {:ok, buffer <> more}
+        {:error, _reason} = error -> error
+      end
+    end
   end
 
   defp dispatch_after_inbound_check(
