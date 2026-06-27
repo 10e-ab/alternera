@@ -22,6 +22,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   The translator answers the owner with response events:
 
+    * `{:translator, ref, {:interim_response, decoded_h2_headers}}` — an
+      informational 1xx response (e.g. a synthesized `100 Continue` for an
+      `Expect: 100-continue` client). Forwarded as a bare HEADERS frame; the
+      stream stays open for the final response.
     * `{:translator, ref, {:response_headers, decoded_h2_headers, end_stream?}}`
     * `{:translator, ref, {:response_data, bytes, end_stream?}}`
     * `{:translator, ref, {:response_trailers, decoded_h2_trailers}}`
@@ -234,11 +238,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   #   {:error, reason}             → worker dropped, error surfaced
   defp exchange(owner_pid, ref, conn, decoded_request_headers, _scheme, end_stream?, recv_timeout) do
     {{method, path, _ver}, h1_headers} = HeaderTranslator.h2_to_h1(decoded_request_headers)
+    # RFC 7231 §5.1.1: an inbound `Expect: 100-continue` client MAY withhold the
+    # request body until it sees a `100`. On the bridge the request body is sent
+    # to the H1 upstream BEFORE we read the response, so a withholding client
+    # would deadlock `step_send_request_body` (no DATA → no `:feed_body`) while
+    # it waits for a `100` we never forward. We act as the proxy that answers
+    # `100` on the upstream's behalf: strip `Expect` from the H1 head (so the
+    # upstream doesn't also stall waiting to emit its own `100`) and synthesize a
+    # `100` back to the H2 client once the head is on the wire.
+    {expects_continue?, h1_headers} = take_expect_continue(h1_headers)
     {framing, h1_headers} = decide_request_framing(h1_headers, end_stream?)
     request_line = "#{method} #{path} HTTP/1.1\r\n"
     raw_headers = serialize_headers([{"connection", "keep-alive"} | h1_headers]) <> "\r\n"
 
     with {:ok, conn} <- step_send_head(conn, request_line, raw_headers),
+         :ok <- maybe_send_interim_continue(owner_pid, ref, expects_continue?, end_stream?),
          {:ok, conn} <-
            step_send_request_body(owner_pid, ref, conn, end_stream?, framing, recv_timeout),
          {:ok, status, h1_response_headers, conn} <- step_recv_response_head(conn, recv_timeout),
@@ -289,6 +303,36 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # unchanged via the catch-all below.
   defp normalize_exchange_result({:ok, summary, conn}), do: {:ok, summary, conn}
   defp normalize_exchange_result(other), do: other
+
+  # Split a leading `Expect: 100-continue` out of the H1 request headers.
+  # Returns `{client_expects_continue?, headers_without_expect}`. Only touches
+  # the headers when 100-continue is actually present (any other/unknown
+  # expectation is left intact so the H1 upstream can 417 it per RFC 7231).
+  defp take_expect_continue(h1_headers) do
+    expects? =
+      Enum.any?(h1_headers, fn {k, v} ->
+        String.downcase(k) == "expect" and
+          v |> String.downcase() |> String.contains?("100-continue")
+      end)
+
+    if expects? do
+      {true, Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "expect" end)}
+    else
+      {false, h1_headers}
+    end
+  end
+
+  # Synthesize the interim `100 Continue` back to the H2 client so a withholding
+  # `Expect: 100-continue` client releases its request body. Only when a body is
+  # actually coming (`end_stream?` false) — a bodyless request can't deadlock.
+  # The codec forwards this as an informational 1xx HEADERS frame and keeps the
+  # stream open for the real response.
+  defp maybe_send_interim_continue(owner_pid, ref, true, false) do
+    send(owner_pid, {:translator, ref, {:interim_response, [{":status", "100"}]}})
+    :ok
+  end
+
+  defp maybe_send_interim_continue(_owner_pid, _ref, _expects_continue?, _end_stream?), do: :ok
 
   defp step_send_head(conn, request_line, raw_headers) do
     case H1Connection.send_request_head(conn, request_line, raw_headers) do

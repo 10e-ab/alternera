@@ -260,6 +260,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       assert last_pseudo_idx < first_regular_idx,
              "pseudo-headers must precede regular headers; got #{inspect(decoded)}"
     end
+
+    test "drops request header values/names containing CR/LF/NUL before HPACK" do
+      # RFC 9113 §8.2.1 forbids CR/LF/NUL in H2 field values; a strict upstream
+      # answers a poisoned request with a connection-level GOAWAY, and because
+      # the holder is shared that would tear down every in-flight stream.
+      request_line = {"GET", "/", "HTTP/1.1"}
+
+      h1_headers = [
+        {"host", "h.test"},
+        {"x-evil", "a\r\nx-injected: 1"},
+        {"x-evil2\r\ninjected", "v"},
+        {"x-ok", "fine"}
+      ]
+
+      decoded = HeaderTranslator.h1_to_h2(request_line, h1_headers, :https)
+
+      refute Enum.any?(decoded, fn {k, _} -> k == "x-evil" end)
+      refute Enum.any?(decoded, fn {k, _} -> String.starts_with?(k, "x-evil2") end)
+      assert {"x-ok", "fine"} in decoded
+    end
   end
 
   describe "response_h1_to_h2/2 — H1 status + headers → H2 response headers" do
@@ -309,6 +329,33 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
 
     test "leniently takes the leading integer of a noisy :status without crashing" do
       assert {200, _} = HeaderTranslator.response_h2_to_h1([{":status", "200 OK"}])
+    end
+
+    test "drops upstream response header values containing CR/LF/NUL (response splitting)" do
+      # serialize/1 emits `[k, ": ", v, "\r\n"]` verbatim, so an unvalidated
+      # CR/LF in an upstream value would inject extra header lines into the H1
+      # response head delivered to the inbound client.
+      {status, h1} =
+        HeaderTranslator.response_h2_to_h1([
+          {":status", "200"},
+          {"x-evil", "bar\r\nSet-Cookie: pwned=1"},
+          {"x-ok", "fine"}
+        ])
+
+      assert status == 200
+      refute Enum.any?(h1, fn {k, _} -> k == "x-evil" end)
+      assert {"x-ok", "fine"} in h1
+    end
+
+    test "drops response header NAMES containing CR/LF/NUL" do
+      {200, h1} =
+        HeaderTranslator.response_h2_to_h1([
+          {":status", "200"},
+          {"x-evil\r\ninjected", "1"},
+          {"x-ok", "fine"}
+        ])
+
+      assert h1 == [{"x-ok", "fine"}]
     end
   end
 

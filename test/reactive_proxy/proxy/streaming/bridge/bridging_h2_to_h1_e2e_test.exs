@@ -880,4 +880,72 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       assert_receive {:codec_done, _}, 5_000
     end
   end
+
+  describe "Expect: 100-continue — synthesized interim 1xx over H2" do
+    test "client gets a 100 HEADERS before sending body, then the final 200" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit()
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, _codec_pid, ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: "tenant-bridge-expect",
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 10_000
+        )
+
+      client_hpack = H2HpackCodecPair.new(4096, 4096)
+      # One decoder threaded through both response HEADERS frames (interim +
+      # final) so any HPACK dynamic-table references resolve correctly.
+      client_decoder = H2HpackCodecPair.new(4096, 4096)
+
+      request_headers = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/bridged-expect"},
+        {"content-type", "text/plain"},
+        {"expect", "100-continue"}
+      ]
+
+      {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
+
+      # HEADERS without END_STREAM, then WITHHOLD the body — mimicking a strict
+      # Expect: 100-continue client that waits for a 100 before sending DATA.
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x4, 1, header_block))
+
+      # The interim 100 HEADERS must arrive before we send any DATA — otherwise
+      # the bridge would deadlock (it sends the body to H1 before reading the
+      # response).
+      {{:headers, 1, false, true, interim_block}, ps} = recv_one_frame(test_sock, ps)
+
+      {:ok, interim_decoded, client_decoder} =
+        H2HpackCodecPair.decode(client_decoder, interim_block)
+
+      assert {":status", "100"} in interim_decoded
+
+      # Now release the body, as a 100-continue client would after seeing 100.
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x1, 1, "payload"))
+
+      {{:headers, 1, _end?, true, final_block}, ps} = recv_one_frame(test_sock, ps)
+      {:ok, final_decoded, _} = H2HpackCodecPair.decode(client_decoder, final_block)
+      assert {":status", "200"} in final_decoded
+
+      body = drain_body(test_sock, ps, 1, "")
+      assert body == "h1-upstream-echoed:payload"
+
+      :gen_tcp.close(test_sock)
+      assert_receive {:codec_done, {:ok, _summary}}, 5_000
+    end
+  end
 end

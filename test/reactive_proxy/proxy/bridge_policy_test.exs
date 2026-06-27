@@ -91,6 +91,18 @@ defmodule ReactiveProxy.Proxy.BridgePolicyTest do
       assert BridgePolicy.bridge_key("HTTP/2", :h2) == :h2_h2
     end
 
+    test "HTTP/1.0 inbound maps the same as HTTP/1.1 (not :unknown_bridge)" do
+      # Without a dedicated clause, H1.0 inbound fell to :unknown_bridge and was
+      # silently denied under :explicit policy even for tenants allowing the
+      # equivalent H1.1 bridge.
+      for outbound <- [:http1, :https1, :h2c, :h2] do
+        assert BridgePolicy.bridge_key("HTTP/1.0", outbound) ==
+                 BridgePolicy.bridge_key("HTTP/1.1", outbound)
+      end
+
+      refute BridgePolicy.bridge_key("HTTP/1.0", :http1) == :unknown_bridge
+    end
+
     test "unknown inbound or outbound returns :unknown_bridge" do
       assert BridgePolicy.bridge_key("HTTP/3", :h2) == :unknown_bridge
       assert BridgePolicy.bridge_key("HTTP/1.1", :grpc) == :unknown_bridge

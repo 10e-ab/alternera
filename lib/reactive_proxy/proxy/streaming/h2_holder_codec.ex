@@ -1164,6 +1164,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # Emit an informational (1xx) response HEADERS frame verbatim — RFC 7540 §8.1
+  # allows zero or more 1xx HEADERS before the final response. No recording
+  # capture, no spy/transform evaluation, no END_STREAM, no stream release: this
+  # is interim and the final response follows on the same stream. Only emitted
+  # before any response DATA, so there's no `pending_send` drain to respect.
+  # Silently skips if the stream is already gone (raced with RST/close).
+  defp emit_interim_response_headers(state, sid, decoded) do
+    if Map.has_key?(state.streams, sid) do
+      case H2HpackCodecPair.encode(state.hpack, decoded) do
+        {:ok, header_block, hpack} ->
+          frame = encode_frame(0x1, end_headers_flag(), sid, header_block)
+          send_inbound(%{state | hpack: hpack}, frame)
+      end
+    else
+      state
+    end
+  end
+
   defp begin_spy_buffering(state, sid, decoded) do
     case Map.fetch(state.streams, sid) do
       {:ok, entry} ->
@@ -3291,6 +3309,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:ok, sid} -> dispatch_translator_event_to_inbound(state, sid, event)
       :error -> state
     end
+  end
+
+  defp dispatch_translator_event_to_inbound(state, sid, {:interim_response, decoded}) do
+    emit_interim_response_headers(state, sid, decoded)
   end
 
   defp dispatch_translator_event_to_inbound(state, sid, {:response_headers, decoded, end_stream?}) do

@@ -21,12 +21,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
     def call(conn, _opts) do
       {:ok, body, conn} = Plug.Conn.read_body(conn, length: 1_000_000)
       hdr = Plug.Conn.get_req_header(conn, "x-echo") |> List.first() || ""
+      saw_expect = Plug.Conn.get_req_header(conn, "expect") |> Enum.join(",")
 
       conn
       |> Plug.Conn.put_resp_content_type("text/plain")
       |> Plug.Conn.put_resp_header("x-method", conn.method)
       |> Plug.Conn.put_resp_header("x-path", conn.request_path)
       |> Plug.Conn.put_resp_header("x-echo-reply", hdr)
+      |> Plug.Conn.put_resp_header("x-saw-expect", saw_expect)
       |> Plug.Conn.send_resp(200, "echo:" <> body)
     end
   end
@@ -189,6 +191,148 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       events = wait_for_done(handle.ref)
       done_event = Enum.find(events, fn e -> match?({:exchange_done, _, _}, e) end)
       assert {:exchange_done, 200, _} = done_event
+    end
+  end
+
+  describe "Expect: 100-continue" do
+    test "synthesizes 100 BEFORE the body and strips Expect from the H1 head" do
+      {_bandit, port} = start_bandit()
+
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-expect"},
+        {"content-type", "text/plain"},
+        {"expect", "100-continue"}
+      ]
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          decoded,
+          {"127.0.0.1", port, :http},
+          tenant_id: "tenant-bridge",
+          request_end_stream?: false
+        )
+
+      # The interim 100 MUST arrive before we feed any body — a withholding
+      # client would otherwise deadlock waiting for it.
+      assert_receive {:translator, ref, {:interim_response, [{":status", "100"}]}}, 2_000
+      assert ref == handle.ref
+
+      # Now release the body, as a 100-continue client would after seeing 100.
+      H2ToH1Translator.feed_body(handle, "payload", true)
+
+      events = wait_for_done(handle.ref)
+
+      headers =
+        Enum.find_value(events, fn
+          {:response_headers, h, _} -> h
+          _ -> nil
+        end)
+
+      assert {":status", "200"} in headers
+      # Expect was stripped: the upstream echoes back an empty x-saw-expect.
+      assert {"x-saw-expect", ""} in headers
+
+      body =
+        events
+        |> Enum.filter(&match?({:response_data, _, _}, &1))
+        |> Enum.map(fn {:response_data, b, _} -> b end)
+        |> IO.iodata_to_binary()
+
+      assert body == "echo:payload"
+    end
+
+    test "no interim 100 when the request carries no Expect header" do
+      {_bandit, port} = start_bandit()
+
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-no-expect"},
+        {"content-type", "text/plain"}
+      ]
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          decoded,
+          {"127.0.0.1", port, :http},
+          tenant_id: "tenant-bridge",
+          request_end_stream?: false
+        )
+
+      H2ToH1Translator.feed_body(handle, "x", true)
+      events = wait_for_done(handle.ref)
+
+      refute Enum.any?(events, &match?({:interim_response, _}, &1))
+    end
+
+    test "no interim 100 for a bodyless (end_stream) request even with Expect" do
+      {_bandit, port} = start_bandit()
+
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-expect-nobody"},
+        {"expect", "100-continue"}
+      ]
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          decoded,
+          {"127.0.0.1", port, :http},
+          tenant_id: "tenant-bridge",
+          request_end_stream?: true
+        )
+
+      events = wait_for_done(handle.ref)
+
+      refute Enum.any?(events, &match?({:interim_response, _}, &1))
+      # Expect is still stripped from the bodyless request.
+      headers =
+        Enum.find_value(events, fn
+          {:response_headers, h, _} -> h
+          _ -> nil
+        end)
+
+      assert {"x-saw-expect", ""} in headers
+    end
+  end
+
+  describe "abort" do
+    test "RST_STREAM mid-upload surfaces as :exchange_failed (not a status-0 success)" do
+      {_bandit, port} = start_bandit()
+
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-abort"},
+        {"content-type", "text/plain"}
+      ]
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          decoded,
+          {"127.0.0.1", port, :http},
+          tenant_id: "tenant-bridge",
+          request_end_stream?: false
+        )
+
+      # Abort before sending any body (inbound H2 stream reset mid-upload).
+      H2ToH1Translator.abort(handle)
+
+      events = wait_for_done(handle.ref)
+
+      assert Enum.any?(events, &match?({:exchange_failed, :aborted}, &1))
+      refute Enum.any?(events, &match?({:exchange_done, _, _}, &1))
     end
   end
 end

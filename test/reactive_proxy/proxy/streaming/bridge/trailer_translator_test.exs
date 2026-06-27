@@ -35,6 +35,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslatorTest do
       assert {"grpc-status", "0"} in out
       assert {"x-keep", "yes"} in out
     end
+
+    test "drops pseudo-headers (RFC 7540 §8.1.3 forbids them in trailers)" do
+      # A buggy/adversarial upstream emitting `:status` in a trailing HEADERS
+      # frame must not surface as a literal `":status"` H1 trailer line.
+      h2_trailers = [{":status", "200"}, {":method", "GET"}, {"grpc-status", "0"}]
+      out = TrailerTranslator.h2_trailers_to_chunked(h2_trailers)
+
+      refute Enum.any?(out, fn {k, _} -> String.starts_with?(k, ":") end)
+      assert out == [{"grpc-status", "0"}]
+    end
   end
 
   describe "chunked_trailers_to_h2/1" do
@@ -59,6 +69,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslatorTest do
       out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
       assert {"x-mixed-case", "value"} in out
       assert {"grpc-status", "0"} in out
+    end
+
+    test "drops pseudo-headers from H1 trailers (symmetry with the H2→H1 path)" do
+      h1_trailers = [{":status", "200"}, {"x-keep", "yes"}]
+      out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
+      assert out == [{"x-keep", "yes"}]
     end
   end
 end
