@@ -629,6 +629,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           _ ->
             :incomplete
         end
+
+      {:error, _reason} = error ->
+        # Head exceeded the security limits (too many / oversized headers) —
+        # surface it so the dispatcher can refuse with 431 before auth.
+        error
     end
   end
 
@@ -648,15 +653,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   @doc false
   # Exposed for unit testing. Returns `{:ok, headers_map}` when the head is
-  # complete in `initial_data`, or `:incomplete` when more bytes are needed.
-  # Header keys are downcased so callers can do `Map.get(headers, "proxy-authorization")`
+  # complete in `initial_data`, `:incomplete` when more bytes are needed, or
+  # `{:error, :too_many_headers | :header_too_large}` when the head exceeds the
+  # configured security limits (header-bomb protection — the streaming front
+  # door's analog of the legacy `read_headers_acc` cap, restored so an oversized
+  # head is refused with 431 rather than parsed and auth-rejected). Header keys
+  # are downcased so callers can do `Map.get(headers, "proxy-authorization")`
   # regardless of how the client cased the original header.
   def peek_request_headers(initial_data) do
     parser = ReactiveProxy.Proxy.Streaming.Http1RequestParser.new()
 
     case ReactiveProxy.Proxy.Streaming.Http1RequestParser.feed(parser, initial_data) do
       {:complete, %{headers: headers}, _rest} ->
-        {:ok, Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)}
+        max_count = get_security_config(:max_header_count, 100)
+        max_size = get_security_config(:max_header_size_bytes, 8192)
+
+        cond do
+          length(headers) > max_count ->
+            {:error, :too_many_headers}
+
+          Enum.any?(headers, fn {k, v} -> byte_size(k) + byte_size(v) > max_size end) ->
+            {:error, :header_too_large}
+
+          true ->
+            {:ok, Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)}
+        end
 
       _ ->
         :incomplete
@@ -669,15 +690,33 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # tenants identified by Proxy-Authorization without forcing every IP-auth
     # connection to parse a request head.
     case authenticate_for_streaming(initial_data, real_client_ip) do
+      {:error, reason} when reason in [:too_many_headers, :header_too_large] ->
+        # Header-bomb protection: the request head exceeded the configured
+        # header count/size limits. Refuse with 431 before doing any auth or
+        # forwarding work (restores the legacy `read_headers_acc` cap).
+        send_error_response(
+          socket,
+          431,
+          "Request Header Fields Too Large"
+        )
+
+        close_socket(socket)
+        :handled
+
       :unauthenticated ->
         # Full request head present and no tenant resolves — definitively
-        # unauthenticated. Reject at the streaming front door with 407
-        # (mirroring the legacy `process_request_with_auth` behaviour:
-        # rate-limit the source + `build_auth_required_response/0`) instead of
-        # dropping the connection to the legacy parse-reserialize handler.
-        # (Stage 1, Route 2b — see docs/LEGACY_CODE_REMOVAL_PLAN.md.)
-        AuthRateLimiter.record_failure(real_client_ip)
-        send_to_socket(socket, Authenticator.build_auth_required_response())
+        # unauthenticated. Mirror `process_request`'s auth-rate-limit handling:
+        # an IP already over the failure threshold is refused with 429, all
+        # other unauthenticated requests record a failure and get 407. Without
+        # the `blocked?/1` check the front door could only ever return 407, so a
+        # brute-force source was never rate-limited (Stage 1, Route 2b).
+        if AuthRateLimiter.blocked?(real_client_ip) do
+          send_error_response(socket, 429, "Too Many Requests - Please try again later")
+        else
+          AuthRateLimiter.record_failure(real_client_ip)
+          send_to_socket(socket, Authenticator.build_auth_required_response())
+        end
+
         close_socket(socket)
         :handled
 
