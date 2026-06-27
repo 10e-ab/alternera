@@ -192,10 +192,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     # injection that would poison the shared pooled H1 connection) request.
     # Reject it as `:exchange_failed` so the owner RSTs the inbound stream
     # instead of forging a plausible request to the H1 upstream.
+    # The validate + transaction are BOTH inside the try: this process is
+    # `spawn_link`'d from H2HolderCodec, so an uncaught raise here (e.g. a
+    # `FunctionClauseError` from `validate_request_pseudo/1` on an unexpected
+    # header shape) would land as a linked exit on the codec and tear down the
+    # whole multiplexed H2 connection. Converting it to `:exchange_failed`
+    # confines the failure to this one stream.
     result =
-      case HeaderTranslator.validate_request_pseudo(decoded_request_headers) do
-        :ok ->
-          try do
+      try do
+        case HeaderTranslator.validate_request_pseudo(decoded_request_headers) do
+          :ok ->
             run_transaction(pool_pid, scheme, opts, fn conn ->
               exchange(
                 owner_pid,
@@ -207,14 +213,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
                 recv_timeout
               )
             end)
-          rescue
-            e -> {:error, {:translator_crash, Exception.message(e)}}
-          catch
-            kind, reason -> {:error, {:translator_crash, {kind, reason}}}
-          end
 
-        {:error, reason} ->
-          {:error, {:malformed_request, reason}}
+          {:error, reason} ->
+            {:error, {:malformed_request, reason}}
+        end
+      rescue
+        e -> {:error, {:translator_crash, Exception.message(e)}}
+      catch
+        kind, reason -> {:error, {:translator_crash, {kind, reason}}}
       end
 
     case result do

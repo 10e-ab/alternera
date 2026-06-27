@@ -273,6 +273,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # kill can't touch the caller.
       connect_timeout + @h2_open_stream_call_timeout_ms + @start_backstop_slack_ms ->
         Process.exit(pid, :kill)
+
+        # `Process.exit/2` is async — the child may have already enqueued its
+        # `{init_ref, _}` reply before the kill lands. Drain it (non-blocking) so
+        # the orphan doesn't sit unmatched in the caller's mailbox forever, one
+        # leaked message per timeout race.
+        receive do
+          {^init_ref, _} -> :ok
+        after
+          0 -> :ok
+        end
+
         {:error, :translator_start_timeout}
     end
   end
