@@ -261,7 +261,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
          :ok <- maybe_send_interim_continue(owner_pid, ref, expects_continue?, end_stream?),
          {:ok, conn} <-
            step_send_request_body(owner_pid, ref, conn, end_stream?, framing, recv_timeout),
-         {:ok, status, h1_response_headers, conn} <- step_recv_response_head(conn, recv_timeout),
+         {:ok, status, h1_response_headers, conn} <-
+           step_recv_response_head(owner_pid, ref, conn, recv_timeout),
          conn = force_no_body_for_method(conn, method),
          no_body? = response_has_no_body?(status, conn),
          :ok <- send_response_headers(owner_pid, ref, status, h1_response_headers, conn),
@@ -463,29 +464,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # `recv_timeout`).
   @max_interim_responses 8
 
-  defp step_recv_response_head(conn, recv_timeout),
-    do: step_recv_response_head(conn, recv_timeout, 0)
+  defp step_recv_response_head(owner_pid, ref, conn, recv_timeout),
+    do: step_recv_response_head(owner_pid, ref, conn, recv_timeout, 0)
 
-  defp step_recv_response_head(conn, _recv_timeout, attempts)
+  defp step_recv_response_head(_owner_pid, _ref, conn, _recv_timeout, attempts)
        when attempts >= @max_interim_responses do
     {:error, :too_many_interim_responses, conn}
   end
 
-  defp step_recv_response_head(conn, recv_timeout, attempts) do
+  defp step_recv_response_head(owner_pid, ref, conn, recv_timeout, attempts) do
     case H1Connection.recv_response_head(conn, recv_timeout) do
       # RFC 7231 §6.2: 1xx is interim — the FINAL response follows on the same
       # connection. Keep reading until status >= 200; otherwise the real
       # response stays in the socket buffer and leaks into the next request
-      # that reuses this pooled H1 connection (response mixing). We drop the
-      # interim 1xx (a proxy is not required to forward it) and forward only
-      # the final response.
+      # that reuses this pooled H1 connection (response mixing). We still drain
+      # the interim, but now also forward it to the H2 client as an
+      # informational HEADERS frame (see `maybe_forward_interim/4`).
       #
       # 101 Switching Protocols is NOT drained: it's terminal (the upstream
       # switches protocols and never sends a >= 200 response), so recursing
       # would block until `recv_timeout`. The bridge doesn't support upgrades,
       # so we forward the 101 as a bodyless response (see `response_has_no_body?`).
-      {:ok, status, _headers, _raw, conn} when status in 100..199 and status != 101 ->
-        step_recv_response_head(conn, recv_timeout, attempts + 1)
+      {:ok, status, headers, _raw, conn} when status in 100..199 and status != 101 ->
+        maybe_forward_interim(owner_pid, ref, status, headers)
+        step_recv_response_head(owner_pid, ref, conn, recv_timeout, attempts + 1)
 
       {:ok, status, headers, _raw, conn} ->
         {:ok, status, headers, conn}
@@ -493,6 +495,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       {:error, reason, conn} ->
         {:error, reason, conn}
     end
+  end
+
+  # Forward an upstream informational 1xx (e.g. 103 Early Hints, RFC 8297) to
+  # the H2 client as a bare interim HEADERS frame so preload hints survive the
+  # bridge. Skip 100 Continue: we synthesize that ourselves for
+  # `Expect: 100-continue` (and strip `Expect` from the H1 head), so forwarding
+  # an upstream 100 would just send the client a redundant second 100.
+  defp maybe_forward_interim(_owner_pid, _ref, 100, _headers), do: :ok
+
+  defp maybe_forward_interim(owner_pid, ref, status, headers) do
+    decoded = HeaderTranslator.response_h1_to_h2(status, headers)
+    send(owner_pid, {:translator, ref, {:interim_response, decoded}})
+    :ok
   end
 
   defp send_response_headers(owner_pid, ref, status, h1_headers, conn) do

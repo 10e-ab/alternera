@@ -948,4 +948,79 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       assert_receive {:codec_done, {:ok, _summary}}, 5_000
     end
   end
+
+  defmodule EarlyHintsPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      # RFC 8297: emit a 103 Early Hints interim response before the final 200.
+      conn = Plug.Conn.inform(conn, 103, [{"link", "</app.css>; rel=preload"}])
+      Plug.Conn.send_resp(conn, 200, "final-body")
+    end
+  end
+
+  describe "RFC 8297 — upstream 103 Early Hints forwarded over the bridge" do
+    test "client receives a 103 interim HEADERS before the final 200" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit_with(EarlyHintsPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, _codec_pid, ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: "tenant-bridge-103",
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 10_000
+        )
+
+      client_hpack = H2HpackCodecPair.new(4096, 4096)
+      # One decoder threaded through both the interim 103 and the final 200
+      # HEADERS frames so HPACK dynamic-table state resolves correctly.
+      client_decoder = H2HpackCodecPair.new(4096, 4096)
+
+      request_headers = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/early-hints"}
+      ]
+
+      {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
+
+      # First response HEADERS on stream 1 = the forwarded 103 interim (no
+      # END_STREAM — the final response still follows).
+      {{:headers, 1, false, true, interim_block}, ps} = recv_one_frame(test_sock, ps)
+
+      {:ok, interim_decoded, client_decoder} =
+        H2HpackCodecPair.decode(client_decoder, interim_block)
+
+      assert {":status", "103"} in interim_decoded
+      assert Enum.any?(interim_decoded, fn {k, v} -> k == "link" and v =~ "rel=preload" end)
+
+      # Then the final 200.
+      {{:headers, 1, _end?, true, final_block}, ps} = recv_one_frame(test_sock, ps)
+      {:ok, final_decoded, _} = H2HpackCodecPair.decode(client_decoder, final_block)
+      assert {":status", "200"} in final_decoded
+
+      body = drain_body(test_sock, ps, 1, "")
+      assert body == "final-body"
+
+      :gen_tcp.close(test_sock)
+      assert_receive {:codec_done, {:ok, _summary}}, 5_000
+    end
+  end
 end
