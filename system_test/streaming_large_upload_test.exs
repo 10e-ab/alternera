@@ -136,8 +136,15 @@ defmodule ReactiveProxy.SystemTest.StreamingLargeUploadTest do
             end
           end
 
-        # Stop once we've received at least all the body bytes plus some headers.
-        if new_count >= body_size + 100 do
+        # Stop once the FULL body has arrived (head + body_size body bytes).
+        # The head size is only known after the CRLFCRLF terminator, so we
+        # keep draining until then. A previous "body_size + 100" guess for the
+        # head was wrong — the proxy's forwarded head is ~142 bytes, so the
+        # loop could return one read early (before the body's tail arrived),
+        # depending on TCP segmentation, yielding an intermittent short count.
+        body_received = if headers_done, do: new_count - (byte_size(head_acc) + 4), else: 0
+
+        if headers_done and body_received >= body_size do
           {new_count, head_acc}
         else
           drain_count_request(sock, new_count, timeout, body_size, head_acc, headers_done)
