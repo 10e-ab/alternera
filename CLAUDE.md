@@ -124,6 +124,7 @@ DO NOT:
 
 # Development Guidelines
 * You are allowed to run `mix compile` when needed (e.g., to verify changes compile correctly). Avoid `mix compile --force` unless necessary for a clean rebuild.
+* **Elixir style & idioms:** see `docs/ELIXIR_CODING_GUIDELINES.md` for project guidance on no-silent-errors/logging, tagged tuples vs. let-it-crash, when to use `with` vs `case`, pipe usage, assertive pattern matching, and the process dictionary.
 
 ## ⚠️ CRITICAL: Error Logging Requirements ⚠️
 
