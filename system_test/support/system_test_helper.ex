@@ -1490,13 +1490,18 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp maybe_add_proxy_auth(headers, auth), do: [{"proxy-authorization", auth} | headers]
 
   defp maybe_add_content_length(headers, body) when is_binary(body) and byte_size(body) > 0 do
-    # Don't add Content-Length when transfer-encoding is already present
-    # (per RFC 7230 §3.3.3, these headers are mutually exclusive).
-    if Enum.any?(headers, fn {k, _v} -> String.downcase(k) == "transfer-encoding" end) do
-      headers
-    else
-      [{"content-length", to_string(byte_size(body))} | headers]
-    end
+    # Only add Content-Length when the body isn't already framed. Skip if the
+    # caller set its own Content-Length (otherwise we'd append a SECOND one —
+    # a duplicate-CL request-smuggling vector the proxy now rejects with 400),
+    # or if a Transfer-Encoding is present (RFC 7230 §3.3.3 — mutually exclusive).
+    already_framed? =
+      Enum.any?(headers, fn {k, _v} ->
+        String.downcase(k) in ["transfer-encoding", "content-length"]
+      end)
+
+    if already_framed?,
+      do: headers,
+      else: [{"content-length", to_string(byte_size(body))} | headers]
   end
 
   defp maybe_add_content_length(headers, _body), do: headers
