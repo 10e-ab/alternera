@@ -252,17 +252,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             # HTTP/1.1 request.
             handoff_to_h2c_upgrade(state, parsed)
 
-          auto_mock_request?(parsed.headers, state.tenant_id) ->
-            # The streaming forwarder handles `REACTIVE-PROXY-TEST-CREATE/UPDATE/DELETE`
-            # inline (post-response hook in `do_emit_recording`), so the
-            # only remaining reason to fall back is a bare `REACTIVE-PROXY-TEST-ID`
-            # request that needs the legacy `TestExecutor` mock/spy matching.
-            Logger.debug(
-              "[H1PoolForwarder] mock/spy match candidate, falling back to parse-reserialize"
-            )
-
-            {:fallback, parsed.raw <> state.recv_buffer}
-
           true ->
             # RFC 7231 §5.1.1: `Expect: 100-continue` makes the client
             # wait for an interim 100 before sending the body. We handle
@@ -1598,84 +1587,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp chunk_binary(bin, size, acc) do
     <<chunk::binary-size(size), rest::binary>> = bin
     chunk_binary(rest, size, [chunk | acc])
-  end
-
-  # Returns true ⇔ this request needs the legacy parse-reserialize
-  # path to handle some test-related behavior the streaming forwarder
-  # doesn't (yet) implement inline.
-  #
-  # We DON'T fall back for:
-  #   * `:auto_create` / `:auto_update` / `:auto_delete` — these only
-  #     need a post-response hook to invoke `AutoMockCreator`. The
-  #     streaming forwarder does this directly in `do_emit_recording`
-  #     so we keep the byte-faithful response path. (The legacy
-  #     fallback double-wrote 47-byte bodies as 94 bytes for these
-  #     requests — see proxy_header_passthrough_test.exs.)
-  #
-  # We DO fall back for:
-  #   * Bare `{:test_id, _}` when the tenant has any tests defined —
-  #     the legacy `TestExecutor` path runs mock + spy matching, which
-  #     the streaming path hasn't ported. With no tests in the tenant
-  #     there's nothing to match, so we forward through directly.
-  defp auto_mock_request?(headers_list, tenant_id) do
-    headers_map = Map.new(headers_list, fn {k, v} -> {k, v} end)
-
-    case ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) do
-      :no_header -> false
-      {:auto_create, _, _} -> false
-      {:auto_update, _, _} -> false
-      {:auto_delete, _, _} -> false
-      {:test_id, _} -> tenant_has_tests?(tenant_id)
-      _ -> false
-    end
-  end
-
-  # Cheap ETS-cache lookup. The cache is invalidated on every
-  # Test create/update/destroy (see `TestMatcher.invalidate_test_list_cache/1`)
-  # so a `[]` entry reliably means "no tests for this tenant".
-  #
-  # On cold cache (just after invalidation, or first request after boot)
-  # we hit the DB with a `LIMIT 1` probe — exactly one row of overhead,
-  # not a full mock evaluation. Returning `true` conservatively would
-  # send the request through the buggy legacy fallback even when there
-  # really are no mocks to match.
-  defp tenant_has_tests?(nil), do: false
-
-  defp tenant_has_tests?(tenant_id) do
-    case :ets.lookup(:test_list_cache, tenant_id) do
-      [{^tenant_id, tests}] when is_list(tests) ->
-        tests != []
-
-      _ ->
-        probe_tenant_has_tests?(tenant_id)
-    end
-  rescue
-    e ->
-      Logger.warning(
-        "[H1PoolForwarder] tenant_has_tests? cache lookup failed for " <>
-          "tenant=#{tenant_id} (defaulting to false): #{Exception.message(e)}"
-      )
-
-      false
-  end
-
-  defp probe_tenant_has_tests?(tenant_id) do
-    ReactiveProxy.Testing.Test
-    |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
-    |> Ash.Query.limit(1)
-    |> Ash.read(tenant: tenant_id)
-    |> case do
-      {:ok, [_ | _]} -> true
-      _ -> false
-    end
-  rescue
-    e ->
-      Logger.warning(
-        "[H1PoolForwarder] tenant_has_tests? DB probe failed for " <>
-          "tenant=#{tenant_id} (defaulting to false): #{Exception.message(e)}"
-      )
-
-      false
   end
 
   # Skip the gate without a tenant — the request is going to fall

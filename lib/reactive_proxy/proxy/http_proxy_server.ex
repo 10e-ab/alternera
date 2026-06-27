@@ -618,7 +618,18 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # yields nothing, parse the request head from `initial_data` and retry
   # with headers (covers Proxy-Authorization tenants). Any partial-head
   # case falls through to parse-reserialize.
-  defp authenticate_for_streaming(initial_data, real_client_ip) do
+  @doc false
+  # Resolve the tenant for streaming dispatch and classify the outcome. Three
+  # results:
+  #   * `{tenant_id, user_id, info}` — authenticated.
+  #   * `:unauthenticated` — the FULL request head was present and no tenant
+  #     resolved. Definitive: safe to reject with 407 at the front door.
+  #   * `:incomplete` — the head wasn't fully present in `initial_data`, so a
+  #     `Proxy-Authorization` tenant could not be read yet (IP-only auth also
+  #     missed). NOT definitive — a valid header-authed tenant may still be in
+  #     the unread bytes, so callers MUST NOT 407 this case.
+  # Exposed for unit testing.
+  def authenticate_for_streaming(initial_data, real_client_ip) do
     # Try IP-only first; on miss, peek headers from `initial_data` and retry.
     # `Authenticator.authenticate/2` expects a header map (not a list), and
     # `verify_both_auth` is invoked even on IP hits to validate any present
@@ -632,7 +643,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             {tenant_id, user_id, info}
 
           _ ->
-            nil
+            :unauthenticated
         end
 
       :incomplete ->
@@ -641,7 +652,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             {tenant_id, user_id, info}
 
           _ ->
-            nil
+            :incomplete
         end
     end
   end
@@ -683,9 +694,25 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # tenants identified by Proxy-Authorization without forcing every IP-auth
     # connection to parse a request head.
     case authenticate_for_streaming(initial_data, real_client_ip) do
-      nil ->
-        # Cannot decide path without a tenant — fall through.
+      :unauthenticated ->
+        # Full request head present and no tenant resolves — definitively
+        # unauthenticated. Reject at the streaming front door with 407
+        # (mirroring the legacy `process_request_with_auth` behaviour:
+        # rate-limit the source + `build_auth_required_response/0`) instead of
+        # dropping the connection to the legacy parse-reserialize handler.
+        # (Stage 1, Route 2b — see docs/LEGACY_CODE_REMOVAL_PLAN.md.)
+        AuthRateLimiter.record_failure(real_client_ip)
+        send_to_socket(socket, Authenticator.build_auth_required_response())
+        close_socket(socket)
+        :handled
+
+      :incomplete ->
+        # Request head not fully present, so a Proxy-Authorization tenant can't
+        # be resolved yet. Fall through to the legacy parse-reserialize handler,
+        # which reads the full head from the socket. (Route 2a — completing the
+        # head inline on the streaming path — is the follow-up that closes this.)
         _ = ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, nil, [])
+        emit_legacy_dispatch(:auth_undetermined_incomplete, nil, :tcp)
         :continue
 
       {tenant_id, user_id, auth_info} ->
@@ -784,6 +811,22 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     :gen_tcp.close(socket)
   end
 
+  # Stage-0 (legacy-removal) instrumentation: count connections that bypass the
+  # streaming forwarder and drop to the legacy parse-reserialize handler, split
+  # by reason. Confirms the fallback routes trend to ~0 before the legacy
+  # forwarding path is deleted (see docs/LEGACY_CODE_REMOVAL_PLAN.md, Stage 1).
+  # Emitted only on the cold fallback path — never on the streaming hot path.
+  # NOTE: the test-id `{:fallback}` route (Route 1) is already covered by the
+  # Forwarder's `[:reactive_proxy, :streaming, :connection, :stop]` reason=:fallback;
+  # this event covers the `:continue` routes that bypass the Forwarder entirely.
+  defp emit_legacy_dispatch(reason, tenant_id, transport) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :legacy_dispatch],
+      %{count: 1},
+      %{reason: reason, tenant_id: tenant_id, transport: transport}
+    )
+  end
+
   defp dispatch_after_inbound_check(
          socket,
          initial_data,
@@ -859,6 +902,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
 
       :legacy ->
+        emit_legacy_dispatch(:path_selector_legacy, tenant_id, :tcp)
         :continue
     end
   end
@@ -3652,6 +3696,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          _port
        ) do
     # No tenant context — cannot make a path decision. Fall through.
+    emit_legacy_dispatch(:auth_undetermined, nil, :tls)
     :continue
   end
 
@@ -3666,6 +3711,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
        ) do
     case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, tenant_id, []) do
       :legacy ->
+        emit_legacy_dispatch(:path_selector_legacy, tenant_id, :tls)
         :continue
 
       {:streaming, %{codec: :h1} = decision} ->
