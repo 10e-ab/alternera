@@ -562,11 +562,11 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
-    # IP-authenticated HTTP/1.1 traffic is dispatched to PathSelector, which
-    # routes the request either through the streaming substrate or to the
-    # parse-reserialize fall-back (h2c_upgrade / protocol_mismatch). Tenants
-    # that authenticate per-request via Proxy-Authorization headers fall
-    # through to the parse-reserialize path (no tenant context yet).
+    # Plain HTTP/1.1 is served by the streaming substrate. `:continue` routes to
+    # the shared parse front door, which after feature 024 handles only CONNECT/
+    # MITM tunnel establishment (legacy parse-reserialize forwarding is gone). A
+    # non-CONNECT request that still reaches it — e.g. a fragmented
+    # Proxy-Authorization head that auth couldn't resolve yet — is refused there.
     case maybe_dispatch_streaming(socket, initial_data, real_client_ip) do
       :handled ->
         :ok
@@ -589,10 +589,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp connect_request?(<<"CONNECT ", _::binary>>), do: true
   defp connect_request?(_), do: false
 
-  # Resolve tenant_id for byte-faithful dispatch. IP-only first; if that
-  # yields nothing, parse the request head from `initial_data` and retry
-  # with headers (covers Proxy-Authorization tenants). Any partial-head
-  # case falls through to parse-reserialize.
+  # Resolve tenant_id for streaming dispatch. IP-only first; if that yields
+  # nothing, parse the request head from `initial_data` and retry with headers
+  # (covers Proxy-Authorization tenants). A partial-head case returns
+  # `:incomplete` (the full head wasn't present yet).
   @doc false
   # Resolve the tenant for streaming dispatch and classify the outcome. Three
   # results:
@@ -722,10 +722,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
       :incomplete ->
         # Request head not fully present, so a Proxy-Authorization tenant can't
-        # be resolved yet. Fall through to the legacy parse-reserialize handler,
-        # which reads the full head from the socket. (Route 2a — completing the
-        # head inline on the streaming path — is the follow-up that closes this.)
-        _ = ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, nil, [])
+        # be resolved yet. `:continue` routes to the shared parse front door.
+        # Since legacy parse-reserialize forwarding was removed (feature 024),
+        # that path serves only CONNECT; a non-CONNECT fragmented head is refused
+        # there. Route 2a (completing the head inline on the streaming path so
+        # such requests forward instead of 502) is the follow-up that closes
+        # this — measured zero in the legacy-removal soak.
         emit_legacy_dispatch(:auth_undetermined_incomplete, nil, :tcp)
         :continue
 
