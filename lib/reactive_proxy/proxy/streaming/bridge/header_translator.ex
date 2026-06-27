@@ -293,6 +293,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     regular =
       h1_headers
       |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      # RFC 7540 §8.1.2.4: an informational (1xx) response MUST NOT carry
+      # `content-length` (nor transfer-encoding) — a strict H2 client GOAWAYs
+      # the whole connection. An H1 upstream can emit `Content-Length: 0` on a
+      # 100/103, and since this function is now used to forward interim 1xx
+      # (103 Early Hints), strip body-framing on 1xx.
+      |> reject_informational_body_framing(status_code)
       # Reject CR/LF/NUL before the values reach HPACK on the downstream H2
       # connection. A misbehaving H1 upstream can emit obs-folded / non-RFC 7230
       # values; RFC 9113 §8.2.1 forbids these octets and a strict H2 client
@@ -302,6 +308,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
     [{":status", Integer.to_string(status_code)} | regular]
   end
+
+  defp reject_informational_body_framing(headers, status) when status in 100..199 do
+    Enum.reject(headers, fn {k, _} ->
+      String.downcase(k) in ["content-length", "transfer-encoding"]
+    end)
+  end
+
+  defp reject_informational_body_framing(headers, _status), do: headers
 
   ## ── H2 response → H1 response ────────────────────────────────────────
 

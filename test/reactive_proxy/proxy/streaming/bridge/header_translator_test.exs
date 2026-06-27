@@ -340,6 +340,27 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       refute Enum.any?(decoded, fn {k, _} -> String.starts_with?(k, "x-evil2") end)
       assert {"content-type", "text/plain"} in decoded
     end
+
+    test "strips body-framing from 1xx informational responses (RFC 7540 §8.1.2.4)" do
+      for status <- [100, 103] do
+        decoded =
+          HeaderTranslator.response_h1_to_h2(status, [
+            {"content-length", "0"},
+            {"transfer-encoding", "chunked"},
+            {"link", "</a.css>; rel=preload"}
+          ])
+
+        refute Enum.any?(decoded, fn {k, _} -> k == "content-length" end)
+        refute Enum.any?(decoded, fn {k, _} -> k == "transfer-encoding" end)
+        assert {":status", Integer.to_string(status)} in decoded
+        assert {"link", "</a.css>; rel=preload"} in decoded
+      end
+
+      # …but a final response keeps its Content-Length.
+      assert {"content-length", "5"} in HeaderTranslator.response_h1_to_h2(200, [
+               {"content-length", "5"}
+             ])
+    end
   end
 
   describe "response_h2_to_h1/1 — H2 response headers → H1 status + headers" do
