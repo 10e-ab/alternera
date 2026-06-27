@@ -1707,7 +1707,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         stream.pending,
         stream.pending_size,
         budget,
-        stream.pending_end_stream?
+        # END_STREAM may ride the final DATA frame ONLY when no trailers are
+        # queued. With queued trailers, END_STREAM belongs on the trailing
+        # HEADERS frame (send_queued_trailers/2) — setting it here too would put
+        # two END_STREAM flags on the stream (RFC 7540 §5.1 → upstream
+        # RST_STREAM(STREAM_CLOSED)) when DATA + trailers drain together after a
+        # WINDOW_UPDATE.
+        stream.pending_end_stream? and is_nil(stream.pending_trailers)
       )
 
     leftover_size = stream.pending_size - sent

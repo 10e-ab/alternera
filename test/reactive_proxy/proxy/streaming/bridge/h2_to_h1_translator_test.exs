@@ -374,4 +374,75 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       refute Enum.any?(events, &match?({:exchange_done, _, _}, &1))
     end
   end
+
+  describe "Content-Length body-size validation" do
+    test "body shorter than Content-Length → exchange_failed (no upstream desync)" do
+      {_bandit, port} = start_bandit()
+
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-cl-short"},
+        {"content-type", "text/plain"},
+        {"content-length", "10"}
+      ]
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          decoded,
+          {"127.0.0.1", port, :http},
+          tenant_id: "tenant-bridge",
+          request_end_stream?: false
+        )
+
+      # Declared 10 bytes, send only 5 then END_STREAM.
+      H2ToH1Translator.feed_body(handle, "short", true)
+
+      events = wait_for_done(handle.ref)
+
+      assert Enum.any?(
+               events,
+               &match?({:exchange_failed, {:content_length_underflow, 10, 5}}, &1)
+             )
+
+      refute Enum.any?(events, &match?({:exchange_done, _, _}, &1))
+    end
+
+    test "body longer than Content-Length → exchange_failed (smuggling guard)" do
+      {_bandit, port} = start_bandit()
+
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-cl-long"},
+        {"content-type", "text/plain"},
+        {"content-length", "5"}
+      ]
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          decoded,
+          {"127.0.0.1", port, :http},
+          tenant_id: "tenant-bridge",
+          request_end_stream?: false
+        )
+
+      # Declared 5 bytes, stream 10 — the overflow must be refused before it
+      # reaches the upstream.
+      H2ToH1Translator.feed_body(handle, "0123456789", false)
+
+      events = wait_for_done(handle.ref)
+
+      assert Enum.any?(
+               events,
+               &match?({:exchange_failed, {:content_length_overflow, 5, 10}}, &1)
+             )
+
+      refute Enum.any?(events, &match?({:exchange_done, _, _}, &1))
+    end
+  end
 end

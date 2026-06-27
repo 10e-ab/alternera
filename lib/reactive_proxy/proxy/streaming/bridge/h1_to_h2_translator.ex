@@ -919,6 +919,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp spy_needs_body_buffering?(_state, _status, true), do: false
 
+  # 1xx interim responses (e.g. 103 Early Hints) carry no body and arrive with
+  # end_stream?: false. Without this guard a spy with body assertions would
+  # buffer the 1xx head instead of emitting it — silently swallowing the interim
+  # response. They flow straight to `emit_response_head_immediately/5`, which
+  # already forwards 1xx correctly and keeps `response_status` nil.
+  defp spy_needs_body_buffering?(_state, status, _end?) when status in 100..199, do: false
+
   defp spy_needs_body_buffering?(_state, status, _end?) when status in [204, 304], do: false
 
   defp spy_needs_body_buffering?(state, _status, _end?) do
@@ -1123,15 +1130,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         dk == "content-length" or dk in hop_set or String.starts_with?(dk, ":")
       end)
 
-    block = IO.iodata_to_binary(HeaderTranslator.serialize(filtered ++ spy_lines))
-
+    # `serialize/1` already returns iodata; let the single outer
+    # `IO.iodata_to_binary/1` flatten the whole nested structure once rather
+    # than flattening the header block separately first.
     IO.iodata_to_binary([
       "HTTP/1.1 ",
       Integer.to_string(status),
       " ",
       reason_phrase(status),
       "\r\nTransfer-Encoding: chunked\r\n",
-      block,
+      HeaderTranslator.serialize(filtered ++ spy_lines),
       "\r\n"
     ])
   end

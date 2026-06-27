@@ -223,23 +223,36 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
     regular =
       h1_headers
-      |> Enum.reject(fn {k, _} ->
+      |> Enum.reject(fn {k, v} ->
         lower = String.downcase(k)
-        # Drop hop-by-hop, the Host header (replaced by :authority above), and
-        # Accept-Encoding. Stripping Accept-Encoding is intentional: the bridge
-        # forwards response DATA frames verbatim without decompressing, so the
-        # upstream MUST return an uncompressed body — otherwise a client that
-        # can't decompress the forwarded bytes gets garbage, and body inspection
-        # (mock/spy matchers) needs plaintext. (Pinned by
-        # `header_translation_http2_to_http1_test` "Accept-Encoding request
-        # header preserved" + docs/HEADER_TRANSLATION_ISSUES_ROOT_CAUSE.md.)
-        # Also drop any client-supplied colon-prefixed header (e.g. a literal
-        # `:method:` line). Left in, it would be lowercased into a second
-        # `:method`/`:path`/… pseudo-header on the H2 side; RFC 7540 §8.1.2.1
-        # forbids duplicate pseudo-headers, so a conformant upstream RSTs the
-        # stream — which on a shared holder can disrupt other tenants' streams.
-        lower in hop_set or lower == "host" or lower == "accept-encoding" or
-          String.starts_with?(lower, ":")
+
+        cond do
+          # RFC 7540 §8.1.2.2: `te` is hop-by-hop EXCEPT the value `trailers` —
+          # the only TE value permitted in an H2 request. Preserve `TE: trailers`
+          # so the client's trailer intent survives the bridge (matching the
+          # H2→H2 carve-out); drop any other TE value (which H2 forbids).
+          lower == "te" ->
+            String.downcase(String.trim(v)) != "trailers"
+
+          # Drop any client-supplied colon-prefixed header (e.g. a literal
+          # `:method:` line). Left in, it would be lowercased into a second
+          # `:method`/`:path`/… pseudo-header on the H2 side; RFC 7540 §8.1.2.1
+          # forbids duplicate pseudo-headers, so a conformant upstream RSTs the
+          # stream — which on a shared holder can disrupt other tenants' streams.
+          String.starts_with?(lower, ":") ->
+            true
+
+          # Drop hop-by-hop, the Host header (replaced by :authority above), and
+          # Accept-Encoding. Stripping Accept-Encoding is intentional: the bridge
+          # forwards response DATA frames verbatim without decompressing, so the
+          # upstream MUST return an uncompressed body — otherwise a client that
+          # can't decompress the forwarded bytes gets garbage, and body inspection
+          # (mock/spy matchers) needs plaintext. (Pinned by
+          # `header_translation_http2_to_http1_test` "Accept-Encoding request
+          # header preserved" + docs/HEADER_TRANSLATION_ISSUES_ROOT_CAUSE.md.)
+          true ->
+            lower in hop_set or lower == "host" or lower == "accept-encoding"
+        end
       end)
       # Drop any field whose name/value carries CR/LF/NUL before it reaches
       # HPACK. RFC 9113 §8.2.1 forbids these octets in H2 field values; a strict

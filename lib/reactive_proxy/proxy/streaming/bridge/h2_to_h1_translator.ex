@@ -138,14 +138,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   ## ── translator loop ────────────────────────────────────────────────────
 
-  # Run the exchange transaction, retrying once on `:noproc` — the pool can be
-  # stopped (e.g. a tenant settings save calls `stop_tenant/1`) in the window
-  # between `start/4`'s acquire and the child's checkout. `:noproc` means
-  # `NimblePool.checkout!` exited before ever invoking `fun`, so re-acquiring
-  # (which respawns the pool) and retrying is safe — the exchange had no effect.
-  defp run_transaction(pool_pid, scheme, opts, fun) do
+  # Run the exchange transaction. The pool can be stopped (e.g. a tenant
+  # settings save calls `stop_tenant/1`) mid-flight, surfacing as `:noproc`.
+  # That can mean checkout exited BEFORE invoking `fun` (no effect, safe to
+  # retry) or the pool died AFTER `fun` began sending to the upstream (a retry
+  # would re-send). The two are indistinguishable, so we retry only for
+  # idempotent methods; non-idempotent requests fail the exchange instead.
+  defp run_transaction(pool_pid, scheme, opts, idempotent?, fun) do
     case H1ConnectionPool.transaction(pool_pid, fun) do
-      {:error, :noproc} ->
+      {:error, :noproc} when idempotent? ->
+        # `:noproc` can mean the pool was stopped (e.g. tenant settings save →
+        # stop_tenant/1) BEFORE checkout invoked `fun` (safe to retry) OR AFTER
+        # `fun` started sending to the upstream (a retry would re-send). The two
+        # are indistinguishable, so we only retry for idempotent methods, where
+        # a duplicate send is by definition harmless.
         Logger.warning("[H2ToH1Translator] pool gone before checkout; re-acquiring once")
 
         case H1ConnectionPool.acquire(
@@ -158,6 +164,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
           {:ok, fresh_pool} -> H1ConnectionPool.transaction(fresh_pool, fun)
           {:error, _} = err -> err
         end
+
+      {:error, :noproc} ->
+        # Non-idempotent request (POST/PATCH/…): the exchange may have already
+        # hit the upstream, so retrying risks a duplicate side-effect. Fail the
+        # exchange instead — the H2 client decides whether to retry.
+        Logger.warning(
+          "[H2ToH1Translator] pool gone for non-idempotent request; not retrying " <>
+            "(exchange state unknown)"
+        )
+
+        {:error, {:noproc, :exchange_state_unknown}}
 
       other ->
         other
@@ -172,6 +189,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       nil -> []
       ms -> [connect_timeout_ms: ms]
     end
+  end
+
+  # RFC 7231 §4.2.2: GET/HEAD/PUT/DELETE/OPTIONS/TRACE are idempotent and safe to
+  # re-send. POST/PATCH/CONNECT — and an unknown/missing method — are treated as
+  # non-idempotent (fail-safe: don't retry on `:noproc`).
+  @idempotent_methods ~w(GET HEAD PUT DELETE OPTIONS TRACE)
+
+  defp idempotent_request?(decoded_request_headers) do
+    method =
+      Enum.find_value(decoded_request_headers, fn
+        {":method", v} -> v
+        _ -> nil
+      end)
+
+    is_binary(method) and String.upcase(method) in @idempotent_methods
   end
 
   defp run(owner_pid, ref, pool_pid, decoded_request_headers, scheme, opts) do
@@ -202,17 +234,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       try do
         case HeaderTranslator.validate_request_pseudo(decoded_request_headers) do
           :ok ->
-            run_transaction(pool_pid, scheme, opts, fn conn ->
-              exchange(
-                owner_pid,
-                ref,
-                conn,
-                decoded_request_headers,
-                scheme,
-                end_stream?,
-                recv_timeout
-              )
-            end)
+            run_transaction(
+              pool_pid,
+              scheme,
+              opts,
+              idempotent_request?(decoded_request_headers),
+              fn
+                conn ->
+                  exchange(
+                    owner_pid,
+                    ref,
+                    conn,
+                    decoded_request_headers,
+                    scheme,
+                    end_stream?,
+                    recv_timeout
+                  )
+              end
+            )
 
           {:error, reason} ->
             {:error, {:malformed_request, reason}}
@@ -254,13 +293,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     # `100` back to the H2 client once the head is on the wire.
     {expects_continue?, h1_headers} = take_expect_continue(h1_headers)
     {framing, h1_headers} = decide_request_framing(h1_headers, end_stream?)
+    declared_cl = declared_content_length(framing, h1_headers)
     request_line = "#{method} #{path} HTTP/1.1\r\n"
     raw_headers = serialize_headers([{"connection", "keep-alive"} | h1_headers]) <> "\r\n"
 
     with {:ok, conn} <- step_send_head(conn, request_line, raw_headers),
          :ok <- maybe_send_interim_continue(owner_pid, ref, expects_continue?, end_stream?),
          {:ok, conn} <-
-           step_send_request_body(owner_pid, ref, conn, end_stream?, framing, recv_timeout),
+           step_send_request_body(
+             owner_pid,
+             ref,
+             conn,
+             end_stream?,
+             framing,
+             declared_cl,
+             recv_timeout
+           ),
          {:ok, status, h1_response_headers, conn} <-
            step_recv_response_head(owner_pid, ref, conn, recv_timeout),
          conn = force_no_body_for_method(conn, method),
@@ -352,7 +400,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # messages. Each chunk is sent to the H1 worker via `send_body_chunk/2`
   # (or eof when end_stream? is set). Returns when the request body is
   # done (or aborted).
-  defp step_send_request_body(_owner_pid, _ref, conn, true, _framing, _recv_timeout) do
+  defp step_send_request_body(_owner_pid, _ref, conn, true, _framing, _declared_cl, _recv_timeout) do
     # Inbound HEADERS already carried END_STREAM → zero-body request.
     case H1Connection.send_body_eof(conn, nil) do
       {:ok, conn} -> {:ok, conn}
@@ -360,14 +408,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end
   end
 
-  defp step_send_request_body(owner_pid, ref, conn, false, framing, recv_timeout) do
-    loop_request_body(owner_pid, ref, conn, framing, recv_timeout)
+  defp step_send_request_body(owner_pid, ref, conn, false, framing, declared_cl, recv_timeout) do
+    loop_request_body(owner_pid, ref, conn, framing, declared_cl, 0, recv_timeout)
   end
 
-  defp loop_request_body(owner_pid, ref, conn, framing, recv_timeout) do
+  defp loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, recv_timeout) do
     receive do
       {:feed_body, <<>>, true} ->
-        finish_request_body(conn, framing, nil)
+        finish_request_body_checked(conn, framing, nil, declared_cl, sent)
 
       {:feed_body, <<>>, false} ->
         # Zero-length DATA without END_STREAM is a valid H2 flow-control
@@ -375,17 +423,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         # arm would emit `encode_request_chunk(<<>>, :chunked)` =
         # "0\r\n\r\n", the chunked terminator, mid-request, truncating the
         # body and corrupting the H1 connection for the upstream.
-        loop_request_body(owner_pid, ref, conn, framing, recv_timeout)
+        loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, recv_timeout)
+
+      {:feed_body, bytes, _end_stream?}
+      when framing == :content_length and is_integer(declared_cl) and
+             sent + byte_size(bytes) > declared_cl ->
+        # The H2 client is streaming MORE than its declared Content-Length. We
+        # already forwarded `Content-Length: declared_cl` to the H1 upstream, so
+        # the overflow bytes would be read as the start of the next request on
+        # the pooled keep-alive connection (request smuggling). Refuse them and
+        # drop the (now-dirty) worker.
+        {:error, {:content_length_overflow, declared_cl, sent + byte_size(bytes)}, conn}
 
       {:feed_body, bytes, end_stream?} ->
         chunk = encode_request_chunk(bytes, framing)
 
         case H1Connection.send_body_chunk(conn, chunk) do
           {:ok, conn} ->
+            sent = sent + byte_size(bytes)
+
             if end_stream? do
-              finish_request_body(conn, framing, nil)
+              finish_request_body_checked(conn, framing, nil, declared_cl, sent)
             else
-              loop_request_body(owner_pid, ref, conn, framing, recv_timeout)
+              loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, recv_timeout)
             end
 
           {:error, reason, conn} ->
@@ -394,7 +454,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
       {:feed_trailers, h2_trailers} ->
         trailers = TrailerTranslator.h2_trailers_to_chunked(h2_trailers)
-        finish_request_body(conn, framing, serialize_trailers(trailers))
+
+        finish_request_body_checked(
+          conn,
+          framing,
+          serialize_trailers(trailers),
+          declared_cl,
+          sent
+        )
 
       :abort ->
         Logger.debug("[H2ToH1Translator] inbound abort received (RST_STREAM mid-upload)")
@@ -406,6 +473,37 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       recv_timeout ->
         {:error, :inbound_body_timeout, conn}
     end
+  end
+
+  # The declared Content-Length the H1 upstream was told to expect (nil for
+  # chunked / no body). Only set when `decide_request_framing/2` chose
+  # `:content_length`, where the value is already a clean single integer.
+  defp declared_content_length(:content_length, h1_headers) do
+    case Enum.find(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
+      {_, v} ->
+        case Integer.parse(String.trim(v)) do
+          {n, ""} -> n
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp declared_content_length(_framing, _h1_headers), do: nil
+
+  # For `:content_length` framing the upstream expects EXACTLY `declared_cl`
+  # bytes. A short body (fewer than declared, then END_STREAM) leaves the
+  # upstream waiting and the pooled connection half-consumed — drop it rather
+  # than mark the request done. (Over-send is refused earlier, mid-stream.)
+  defp finish_request_body_checked(conn, :content_length, _trailers, declared_cl, sent)
+       when is_integer(declared_cl) and sent != declared_cl do
+    {:error, {:content_length_underflow, declared_cl, sent}, conn}
+  end
+
+  defp finish_request_body_checked(conn, framing, trailers, _declared_cl, _sent) do
+    finish_request_body(conn, framing, trailers)
   end
 
   # Skip reading an H1 response body for responses that have none (204/304/

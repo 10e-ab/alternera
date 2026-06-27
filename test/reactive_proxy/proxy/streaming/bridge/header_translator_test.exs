@@ -210,7 +210,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
         {"host", "h.test"},
         {"connection", "keep-alive, x-hop"},
         {"transfer-encoding", "chunked"},
-        {"te", "trailers"},
+        # Non-`trailers` TE value: hop-by-hop, dropped (H2 forbids it).
+        {"te", "gzip"},
         {"upgrade", "websocket"},
         {"keep-alive", "timeout=5"},
         {"trailer", "x"},
@@ -236,6 +237,31 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       end
 
       assert {"x-keep", "preserved"} in decoded
+    end
+
+    test "preserves TE: trailers (RFC 7540 §8.1.2.2) but drops other TE values" do
+      request_line = {"GET", "/", "HTTP/1.1"}
+
+      kept =
+        HeaderTranslator.h1_to_h2(request_line, [{"host", "h.test"}, {"te", "trailers"}], :http)
+
+      assert {"te", "trailers"} in kept
+
+      # Case/whitespace-insensitive on the carve-out…
+      kept2 =
+        HeaderTranslator.h1_to_h2(request_line, [{"host", "h.test"}, {"TE", " Trailers "}], :http)
+
+      assert Enum.any?(kept2, fn {k, _} -> k == "te" end)
+
+      # …but a compound/other TE value is still dropped.
+      dropped =
+        HeaderTranslator.h1_to_h2(
+          request_line,
+          [{"host", "h.test"}, {"te", "trailers, gzip"}],
+          :http
+        )
+
+      refute Enum.any?(dropped, fn {k, _} -> k == "te" end)
     end
 
     test "pseudo-headers appear before regular headers (RFC 7540 §8.1.2.1)" do
