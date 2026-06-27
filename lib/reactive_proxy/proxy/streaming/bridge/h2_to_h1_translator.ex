@@ -295,14 +295,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       :aborted ->
         {:error, :aborted}
     end
-    |> normalize_exchange_result()
   end
-
-  # `exchange/7` only ever returns `{:ok, summary, conn}` or the 2-tuple
-  # `{:close, summary}` / `{:error, reason}`; the 2-tuple shapes pass through
-  # unchanged via the catch-all below.
-  defp normalize_exchange_result({:ok, summary, conn}), do: {:ok, summary, conn}
-  defp normalize_exchange_result(other), do: other
 
   # Split a leading `Expect: 100-continue` out of the H1 request headers.
   # Returns `{client_expects_continue?, headers_without_expect}`. Only touches
