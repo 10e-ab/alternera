@@ -64,9 +64,13 @@ defmodule ReactiveProxy.Proxy.BridgePolicyTest do
       assert BridgePolicy.inbound_protocol_version("HTTP/2") == 2
     end
 
-    test "unknown defaults to 1" do
-      assert BridgePolicy.inbound_protocol_version("HTTP/0.9") == 1
-      assert BridgePolicy.inbound_protocol_version("garbage") == 1
+    test "unknown defaults to 2 (fail-closed)" do
+      # An unrecognized inbound protocol fails closed to version 2 (the
+      # restrictive direction), mirroring resolve_inbound_protocol/2's missing-key
+      # default. Returning 1 would let `:upgrade_only` (inbound <= outbound) pass
+      # for any H2 outbound, bypassing downgrade protection.
+      assert BridgePolicy.inbound_protocol_version("HTTP/0.9") == 2
+      assert BridgePolicy.inbound_protocol_version("garbage") == 2
     end
   end
 

@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
           :ok
           | {:error,
              :missing_pseudo_header
+             | :duplicate_pseudo_header
              | :invalid_method
              | :invalid_path
              | :invalid_authority
@@ -69,6 +70,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     authority = pseudo_value(pseudo, ":authority")
 
     cond do
+      # RFC 9113 §8.3: each pseudo-header field may appear at most once; a request
+      # carrying two `:method`/`:path`/`:scheme`/`:authority` MUST be treated as
+      # malformed. `pseudo_value/2` only returns the first match, so without this
+      # a duplicate would pass validation and any later code that reads the
+      # pseudo-headers differently could see the other value.
+      duplicate_pseudo?(pseudo) ->
+        {:error, :duplicate_pseudo_header}
+
       is_nil(method) or is_nil(path) ->
         {:error, :missing_pseudo_header}
 
@@ -78,13 +87,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       String.contains?(path, ["\r", "\n", " ", <<0>>]) ->
         {:error, :invalid_path}
 
-      # RFC 9113 §8.3.1: for non-CONNECT requests `:path` MUST be origin-form
-      # (begins with `/`) or the asterisk-form `*` (OPTIONS). Without this an
-      # absolute-form `:path` (e.g. `http://evil.example.com/x`) would be
-      # injected verbatim into the H1 request line — a request-line/SSRF vector
-      # against forward-proxy-aware upstreams. (CONNECT is already rejected
-      # above: it carries no `:path`, so `is_nil(path)` fires.)
-      not (String.starts_with?(path, "/") or path == "*") ->
+      # RFC 9113 §8.3.1 / RFC 7230 §5.3: for non-CONNECT requests `:path` MUST be
+      # origin-form (begins with `/`); the asterisk-form `*` is valid only for
+      # `OPTIONS`. Without this an absolute-form `:path` (e.g.
+      # `http://evil.example.com/x`) would be injected verbatim into the H1
+      # request line — a request-line/SSRF vector against forward-proxy-aware
+      # upstreams — and a bare `*` on a non-OPTIONS method (`GET *`) would
+      # serialize to an invalid request line. (CONNECT is already rejected above:
+      # it carries no `:path`, so `is_nil(path)` fires.)
+      not (String.starts_with?(path, "/") or (path == "*" and method == "OPTIONS")) ->
         {:error, :invalid_path}
 
       is_binary(authority) and forbidden_octet?(authority) ->
@@ -97,12 +108,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       is_binary(authority) and String.contains?(authority, "@") ->
         {:error, :invalid_authority}
 
-      Enum.any?(regular, fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end) ->
+      # Reject CR/LF/NUL in names/values, and a colon embedded in a regular
+      # field name. RFC 9113 §8.2.1 forbids colons in non-pseudo field names but
+      # HPACK decode doesn't enforce it; `serialize/1` would emit `x-foo:bar: v`,
+      # which an H1 parser splits at the first colon into a different field — a
+      # header-injection vector.
+      Enum.any?(regular, fn {k, v} ->
+        forbidden_octet?(k) or String.contains?(k, ":") or forbidden_octet?(v)
+      end) ->
         {:error, :invalid_header_value}
 
       true ->
         :ok
     end
+  end
+
+  # RFC 9113 §8.3: detect a repeated pseudo-header name (`:method`, `:path`,
+  # `:scheme`, `:authority`).
+  defp duplicate_pseudo?(pseudo) do
+    names = Enum.map(pseudo, fn {k, _} -> k end)
+    names != Enum.uniq(names)
   end
 
   @doc """
@@ -151,6 +176,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         lower in hop_set or lower == "host"
       end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+      # Strip CR/LF/NUL-bearing names/values here too. `h2_to_h1/2` is a public
+      # exported function that (unlike the request validator) is safe to call
+      # without a prior `validate_request_pseudo/1`; this mirrors the inline guard
+      # in `response_h1_to_h2`/`response_h2_to_h1`/`h1_to_h2`.
+      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
       |> coalesce_cookies()
 
     # Only emit a Host when we have one (an `:authority` or the target fallback).

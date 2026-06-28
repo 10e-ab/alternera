@@ -185,9 +185,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # initial checkout (`start/4`) and the `:noproc` re-acquire stay in lockstep
   # as new acquire options are added.
   defp acquire_opts_from(opts) do
+    # Mirror H1PoolForwarder.pool_acquire_opts/1 so the H2->H1 bridge pool honors
+    # the tenant's streaming_h1_pool_size instead of always spawning at the
+    # H1ConnectionPool default size (4).
+    size_opts =
+      case ReactiveProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do
+        %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> [size: size]
+        _ -> []
+      end
+
     case Keyword.get(opts, :connect_timeout_ms) do
-      nil -> []
-      ms -> [connect_timeout_ms: ms]
+      nil -> size_opts
+      ms -> [{:connect_timeout_ms, ms} | size_opts]
     end
   end
 
@@ -773,22 +782,41 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         # `Content-Length`. A case-sensitive miss would leave it in alongside the
         # synthesized one (and below, alongside `transfer-encoding: chunked`) —
         # an RFC 7230 §3.3.3 framing conflict / request-smuggling vector.
-        cleaned = Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end)
+        cleaned =
+          Enum.reject(h1_headers, fn {k, _} ->
+            String.downcase(k) in ["content-length", "transfer-encoding"]
+          end)
+
         {:content_length, [{"content-length", "0"} | cleaned]}
 
       true ->
         case content_length_values(h1_headers) do
           [single] ->
-            if valid_content_length?(single) do
-              {:content_length, h1_headers}
-            else
-              # A single but malformed Content-Length value (comma-list like
-              # `5, 10`, non-numeric, or negative) passes `validate_request_pseudo/1`
-              # (no CR/LF/NUL) yet desyncs a lenient H1 upstream that reads one
-              # value while we stream a different byte count — a CL:CL
-              # request-smuggling vector. Re-frame the body as self-delimiting
-              # chunked instead (the bridge re-frames from H2 DATA anyway).
-              reframe_as_chunked(h1_headers)
+            case canonical_content_length(single) do
+              {:ok, n} ->
+                # Rewrite the surviving Content-Length to its canonical decimal so
+                # the exact bytes on the wire match our own byte accounting. A
+                # valid-but-non-canonical value (e.g. the Unicode-whitespace-padded
+                # "\xC2\xA05", which String.trim accepts) would otherwise be
+                # forwarded verbatim and desync a lenient upstream — a CL smuggling
+                # vector.
+                rewritten =
+                  Enum.map(h1_headers, fn {k, _v} = pair ->
+                    if String.downcase(k) == "content-length",
+                      do: {k, Integer.to_string(n)},
+                      else: pair
+                  end)
+
+                {:content_length, rewritten}
+
+              :error ->
+                # A single but malformed Content-Length value (comma-list like
+                # `5, 10`, non-numeric, or negative) passes `validate_request_pseudo/1`
+                # (no CR/LF/NUL) yet desyncs a lenient H1 upstream that reads one
+                # value while we stream a different byte count — a CL:CL
+                # request-smuggling vector. Re-frame the body as self-delimiting
+                # chunked instead (the bridge re-frames from H2 DATA anyway).
+                reframe_as_chunked(h1_headers)
             end
 
           [] ->
@@ -806,12 +834,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     for {k, v} <- h1_headers, String.downcase(k) == "content-length", do: v
   end
 
-  # A valid Content-Length is a single non-negative decimal integer with no
-  # extra tokens (rejects `5, 10`, `0x10`, `-1`, `"" `, trailing junk).
-  defp valid_content_length?(value) do
+  # Parse a Content-Length to its canonical non-negative integer, or :error.
+  # Accepts a single decimal integer with optional surrounding whitespace;
+  # rejects `5, 10`, `0x10`, `-1`, `""`, trailing junk. The caller rewrites the
+  # header to `Integer.to_string(n)` so non-canonical-but-parseable values (e.g.
+  # Unicode-whitespace padding that `String.trim` strips) never reach the wire.
+  defp canonical_content_length(value) do
     case Integer.parse(String.trim(value)) do
-      {n, ""} when n >= 0 -> true
-      _ -> false
+      {n, ""} when n >= 0 -> {:ok, n}
+      _ -> :error
     end
   end
 

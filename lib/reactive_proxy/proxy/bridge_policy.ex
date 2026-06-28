@@ -88,8 +88,11 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   Evaluate the per-tenant bridge policy against the (inbound, outbound) pair.
 
   Mode `:any` always returns `:ok`. Modes `:same_only`, `:upgrade_only`, and
-  `:explicit` resolve `:inbound_protocol` from `opts` (defaulting to `"HTTP/1.1"`
-  with a warning if absent) and apply the corresponding rule.
+  `:explicit` resolve `:inbound_protocol` from `opts` and apply the
+  corresponding rule. When `:inbound_protocol` is absent it defaults
+  **fail-closed** to `"HTTP/2"` (version 2, the most restrictive direction) with
+  a warning — never `"HTTP/1.1"` — so a missing key cannot silently permit an
+  H2→H1 downgrade under `:upgrade_only`/`:same_only`.
   """
   @spec check_bridge_policy(outbound_protocol(), keyword(), String.t()) ::
           :ok | {:error, :bridge_not_allowed}
@@ -174,8 +177,12 @@ defmodule ReactiveProxy.Proxy.BridgePolicy do
   def inbound_protocol_version("HTTP/2.0"), do: 2
 
   def inbound_protocol_version(unknown) do
-    Logger.warning("Unknown inbound protocol version: #{inspect(unknown)}, defaulting to 1")
-    1
+    # Fail closed: an unrecognized string defaults to version 2 (the restrictive
+    # direction), mirroring resolve_inbound_protocol/2's missing-key default.
+    # Returning 1 here would let `:upgrade_only` (inbound <= outbound) pass for
+    # any H2 outbound, silently bypassing downgrade protection.
+    Logger.warning("Unknown inbound protocol version: #{inspect(unknown)}, defaulting to 2")
+    2
   end
 
   @doc "Map outbound protocol atom to version number."

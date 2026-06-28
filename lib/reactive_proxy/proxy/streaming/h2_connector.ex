@@ -122,18 +122,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       Keyword.get_lazy(opts, :stream_recv_window, &initial_stream_recv_window/0)
 
     with :ok <- ssrf_check(host, port, ssrf_allowlist),
-         {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout),
-         :ok <- verify_alpn_h2(socket, scheme),
+         {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout) do
+      case finish_h2_handshake(socket, scheme, stream_recv_window, handshake_timeout) do
+        {:ok, peer_settings, extra_conn_send, leftover_bytes} ->
+          {:ok, socket, peer_settings, extra_conn_send, leftover_bytes}
+
+        {:error, _} = err ->
+          # Close the connected socket on any post-connect handshake failure
+          # (preface/SETTINGS exchange) so a failed preface doesn't leak the FD.
+          # verify_alpn_h2 also self-closes on its own failures; a second close
+          # here is harmless/idempotent.
+          _ = close_socket(socket, scheme)
+          err
+      end
+    else
+      {:error, _} = err -> err
+    end
+  end
+
+  # Post-connect H2 preface/SETTINGS handshake. Kept separate from `open/4` so a
+  # failure in any step returns to a context that still holds the socket and can
+  # close it.
+  defp finish_h2_handshake(socket, scheme, stream_recv_window, handshake_timeout) do
+    with :ok <- verify_alpn_h2(socket, scheme),
          :ok <- send_preface_and_settings(socket, scheme, stream_recv_window),
          {:ok, peer_settings, extra_conn_send, leftover_bytes} <-
            read_peer_settings(socket, scheme, handshake_timeout),
          :ok <- send_settings_ack(socket, scheme),
          :ok <- await_settings_ack(socket, scheme, handshake_timeout) do
-      {:ok, socket, peer_settings, extra_conn_send, leftover_bytes}
-    else
-      {:error, _} = err -> err
+      {:ok, peer_settings, extra_conn_send, leftover_bytes}
     end
   end
+
+  defp close_socket(socket, :https), do: :ssl.close(socket)
+  defp close_socket(socket, :http), do: :gen_tcp.close(socket)
 
   defp ssrf_check(host, port, allowlist) do
     case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do

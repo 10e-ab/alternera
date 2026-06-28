@@ -251,17 +251,19 @@ defmodule ReactiveProxy.Settings do
     get_settings(tenant_id) |> Map.get(key)
   rescue
     e ->
-      # A swallowed cache crash degrades the setting to `nil`, which the
-      # cascade promotes to `:auto` — i.e. an operator's explicit
-      # `:disabled` would be silently overridden. Surface it.
+      # Fail CLOSED on a cache crash: returning `nil` would let the cascade
+      # promote the setting to `:auto`, silently re-enabling a bridge an
+      # operator explicitly set to `:disabled`. Return `:disabled` so a lookup
+      # failure can never weaken the kill-switch. (The no-tenant clause above
+      # still returns `nil` → app default, which is the correct behavior there.)
       require Logger
 
       Logger.error(
         "[Settings] bridge setting lookup failed for tenant=#{tenant_id} " <>
-          "key=#{inspect(key)} (falling back to default): #{Exception.message(e)}"
+          "key=#{inspect(key)} (failing closed to :disabled): #{Exception.message(e)}"
       )
 
-      nil
+      :disabled
   end
 
   @doc """
