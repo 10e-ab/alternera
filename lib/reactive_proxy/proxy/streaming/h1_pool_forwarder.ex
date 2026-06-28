@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   require Logger
 
   alias ReactiveProxy.BodyStorage
-  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
@@ -4194,7 +4194,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `passthrough_stats` so operators get the usual host/byte/count
   # rollups in the monitor.
   defp passthrough_host?(state, parsed) do
-    HttpProxyServer.should_ignore_host?(parsed.host, state.tenant_id)
+    ProxyHelpers.should_ignore_host?(parsed.host, state.tenant_id)
   end
 
   defp status_from_acc(%{response_status: nil}), do: 0

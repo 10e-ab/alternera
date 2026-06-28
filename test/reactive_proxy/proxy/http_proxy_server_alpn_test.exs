@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.HttpProxyServerAlpnTest do
   @moduledoc """
-  Unit coverage for `HttpProxyServer.compute_alpn_protocols/2` — the pure MITM
+  Unit coverage for `Connect.compute_alpn_protocols/2` — the pure MITM
   ALPN advertise mapping. Pins the streaming-holder bridge cases so the two
   symmetric bridge regressions can't reappear:
 
@@ -11,10 +11,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerAlpnTest do
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.Connect
 
   defp alpn(inbound, outbound) do
-    HttpProxyServer.compute_alpn_protocols(MapSet.new(inbound), MapSet.new(outbound))
+    Connect.compute_alpn_protocols(MapSet.new(inbound), MapSet.new(outbound))
   end
 
   describe "compute_alpn_protocols/2 — bridge regression pins" do
