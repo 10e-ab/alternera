@@ -40,6 +40,9 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
   alias ReactiveProxy.Testing.Test
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # IP-authenticated source for the system-test tenant (matches SystemTestHelper).
+  @system_test_ip {127, 0, 0, 3}
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -250,6 +253,109 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
       # explicit pairs alongside the auto-generated host/method labels.
       assert mock.labels["env"] == "staging"
       assert mock.labels["suite"] == "smoke"
+    end
+  end
+
+  describe "serve mock by CONNECT test-id (fully-mocked SSL island)" do
+    test "REACTIVE-PROXY-TEST-ID on the CONNECT line serves the mock over TLS with no upstream", %{
+      tenant: tenant,
+      https_instance: https_instance
+    } do
+      test_id = "https-island-#{System.unique_integer([:positive])}"
+
+      # 1) Seed a mock from a real exchange (auto-create over HTTPS).
+      TestServer.add(https_instance, "/island-seed",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "ISLAND-MOCK-OK") end
+      )
+
+      url = TestServer.url(https_instance, "/island-seed")
+
+      {seed_response, _req_id} =
+        SystemTestHelper.make_proxy_request(
+          to: url,
+          headers: [
+            {"REACTIVE-PROXY-TEST-ID", test_id},
+            {"REACTIVE-PROXY-TEST-CREATE", "true"}
+          ]
+        )
+
+      assert seed_response.status == 200
+
+      wait_for_auto_mock()
+
+      [mock] = find_tests_by_test_id_header(tenant.id, test_id)
+      assert mock.type == :mock
+      mock_uuid = mock.id
+
+      # 2) Serve it via the fully-mocked-SSL island: the CONNECT itself carries the
+      #    test row's UUID, so route_connect_request -> handle_mocked_connect ->
+      #    handle_mocked_ssl_request_with_id terminates TLS and replays the mock
+      #    WITHOUT contacting any upstream.
+      {sock, connect_resp} = open_mock_connect(mock_uuid)
+      assert connect_resp =~ "200", "CONNECT should return 200 Connection established"
+
+      {:ok, ssl} =
+        :ssl.connect(
+          sock,
+          [
+            {:active, false},
+            {:verify, :verify_none},
+            {:server_name_indication, ~c"localhost"}
+          ],
+          5_000
+        )
+
+      :ok =
+        :ssl.send(ssl, "GET /island-served HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+
+      served = recv_tls(ssl, "")
+      :ssl.close(ssl)
+
+      assert served =~ "200", "mock island should serve a 200 over TLS"
+
+      assert served =~ "ISLAND-MOCK-OK",
+             "mock island should replay the mocked body without upstream"
+    end
+  end
+
+  # Opens a raw CONNECT to the proxy with REACTIVE-PROXY-TEST-ID on the CONNECT line
+  # (auth is IP-based from @system_test_ip, mirroring connect_https_proxy). Returns the
+  # still-plaintext socket (ready for :ssl.connect) plus the CONNECT response head.
+  defp open_mock_connect(test_uuid) do
+    {:ok, sock} =
+      :gen_tcp.connect(
+        ~c"127.0.0.1",
+        @proxy_port,
+        [:binary, active: false, ip: @system_test_ip],
+        5_000
+      )
+
+    connect_req =
+      "CONNECT localhost:443 HTTP/1.1\r\n" <>
+        "Host: localhost:443\r\n" <>
+        "REACTIVE-PROXY-TEST-ID: #{test_uuid}\r\n\r\n"
+
+    :ok = :gen_tcp.send(sock, connect_req)
+    {:ok, connect_resp} = recv_until_blank(sock, "")
+    {sock, connect_resp}
+  end
+
+  defp recv_until_blank(sock, acc) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, data} ->
+        acc = acc <> data
+        if String.contains?(acc, "\r\n\r\n"), do: {:ok, acc}, else: recv_until_blank(sock, acc)
+
+      err ->
+        err
+    end
+  end
+
+  defp recv_tls(ssl, acc) do
+    case :ssl.recv(ssl, 0, 5_000) do
+      {:ok, data} -> recv_tls(ssl, acc <> data)
+      {:error, _} -> acc
     end
   end
 end

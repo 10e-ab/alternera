@@ -938,8 +938,12 @@ defmodule ReactiveProxy.Proxy.Connect do
     Logger.debug("[CONNECT] Getting certificate for mocked #{host}...")
     tenant_id = Map.get(auth_info, :tenant_id)
 
+    # `get_certificate_for_domain/2` returns `{:ok, cert_file, key_file}` (file paths),
+    # not `{:ok, {private_key, certificate}}`. Match the real shape — the previous
+    # 2-tuple pattern never matched, so this fully-mocked-SSL path always crashed with
+    # a CaseClauseError (latent: the path had no test coverage until now).
     case CertificateManager.get_certificate_for_domain(host, tenant_id) do
-      {:ok, {_private_key, _certificate}} ->
+      {:ok, _cert_file, _key_file} ->
         Logger.debug(
           "[CONNECT] Got certificate for #{host}, setting up SSL termination for mocked requests"
         )
