@@ -52,7 +52,9 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
 
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
     unless proxy_running, do: raise("Proxy server must be running on port 8888 for system tests")
-    unless phoenix_running, do: raise("Phoenix server must be running on port 4000 for system tests")
+
+    unless phoenix_running,
+      do: raise("Phoenix server must be running on port 4000 for system tests")
 
     Authenticator.init_cache()
 
@@ -118,7 +120,32 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
     end
   end
 
-  defp wait_for_auto_mock, do: Process.sleep(2000)
+  # Auto-mock/spy creation is async (HttpExchangeRecorder path). Poll for the
+  # created test rows up to a deadline instead of a flat sleep: returns as soon
+  # as `expected` matching rows exist, otherwise returns whatever it found at the
+  # deadline so the caller's `assert length == expected` fails cleanly (no race,
+  # no MatchError).
+  defp await_tests_by_test_id_header(tenant_id, test_id, expected \\ 1, timeout_ms \\ 8_000) do
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+
+    poll = fn poll ->
+      tests = find_tests_by_test_id_header(tenant_id, test_id)
+
+      cond do
+        length(tests) >= expected ->
+          tests
+
+        System.monotonic_time(:millisecond) >= deadline ->
+          tests
+
+        true ->
+          Process.sleep(150)
+          poll.(poll)
+      end
+    end
+
+    poll.(poll)
+  end
 
   defp find_tests_by_test_id_header(tenant_id, test_id) do
     tests = Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
@@ -159,9 +186,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
 
       assert response.status == 200, "HTTPS request through CONNECT/MITM should succeed"
 
-      wait_for_auto_mock()
-
-      tests = find_tests_by_test_id_header(tenant.id, test_id)
+      tests = await_tests_by_test_id_header(tenant.id, test_id)
       assert length(tests) == 1, "exactly one mock should be auto-created over HTTPS"
 
       mock = hd(tests)
@@ -199,9 +224,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
 
       assert response.status == 201
 
-      wait_for_auto_mock()
-
-      tests = find_tests_by_test_id_header(tenant.id, test_id)
+      tests = await_tests_by_test_id_header(tenant.id, test_id)
       assert length(tests) == 1, "exactly one spy should be auto-created over HTTPS"
 
       spy = hd(tests)
@@ -243,9 +266,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
 
       assert response.status == 200
 
-      wait_for_auto_mock()
-
-      tests = find_tests_by_test_id_header(tenant.id, test_id)
+      tests = await_tests_by_test_id_header(tenant.id, test_id)
       assert length(tests) == 1
 
       mock = hd(tests)
@@ -257,10 +278,11 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
   end
 
   describe "serve mock by CONNECT test-id (fully-mocked SSL island)" do
-    test "REACTIVE-PROXY-TEST-ID on the CONNECT line serves the mock over TLS with no upstream", %{
-      tenant: tenant,
-      https_instance: https_instance
-    } do
+    test "REACTIVE-PROXY-TEST-ID on the CONNECT line serves the mock over TLS with no upstream",
+         %{
+           tenant: tenant,
+           https_instance: https_instance
+         } do
       test_id = "https-island-#{System.unique_integer([:positive])}"
 
       # 1) Seed a mock from a real exchange (auto-create over HTTPS).
@@ -282,9 +304,9 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
 
       assert seed_response.status == 200
 
-      wait_for_auto_mock()
-
-      [mock] = find_tests_by_test_id_header(tenant.id, test_id)
+      tests = await_tests_by_test_id_header(tenant.id, test_id)
+      assert length(tests) == 1
+      mock = hd(tests)
       assert mock.type == :mock
       mock_uuid = mock.id
 
@@ -293,7 +315,9 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
       #    handle_mocked_ssl_request_with_id terminates TLS and replays the mock
       #    WITHOUT contacting any upstream.
       {sock, connect_resp} = open_mock_connect(mock_uuid)
-      assert connect_resp =~ "200", "CONNECT should return 200 Connection established"
+
+      assert connect_resp =~ "HTTP/1.1 200",
+             "CONNECT should return 200 Connection established"
 
       {:ok, ssl} =
         :ssl.connect(
@@ -307,12 +331,15 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
         )
 
       :ok =
-        :ssl.send(ssl, "GET /island-served HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        :ssl.send(
+          ssl,
+          "GET /island-served HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
 
-      served = recv_tls(ssl, "")
+      served = recv_http_response(ssl, "")
       :ssl.close(ssl)
 
-      assert served =~ "200", "mock island should serve a 200 over TLS"
+      assert served =~ "HTTP/1.1 200", "mock island should serve a 200 over TLS"
 
       assert served =~ "ISLAND-MOCK-OK",
              "mock island should replay the mocked body without upstream"
@@ -352,10 +379,47 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
     end
   end
 
-  defp recv_tls(ssl, acc) do
+  # Reads exactly one HTTP/1.1 response. The mock-SSL island keeps the connection
+  # alive (it ignores Connection: close), so reading until socket close would block
+  # for the full recv timeout every run; instead stop as soon as the headers + the
+  # Content-Length-many body bytes have arrived. Raises on a transport error rather
+  # than silently returning a partial body (which could false-pass an `=~` assertion).
+  defp recv_http_response(ssl, acc) do
+    case header_end(acc) do
+      nil ->
+        recv_http_response(ssl, acc <> recv_chunk!(ssl))
+
+      header_len ->
+        <<head::binary-size(header_len), body::binary>> = acc
+        want = content_length(head)
+
+        if byte_size(body) >= want do
+          acc
+        else
+          recv_http_response(ssl, acc <> recv_chunk!(ssl))
+        end
+    end
+  end
+
+  defp recv_chunk!(ssl) do
     case :ssl.recv(ssl, 0, 5_000) do
-      {:ok, data} -> recv_tls(ssl, acc <> data)
-      {:error, _} -> acc
+      {:ok, data} -> data
+      {:error, reason} -> raise "TLS recv failed before full response: #{inspect(reason)}"
+    end
+  end
+
+  # Byte length of the response head including the terminating CRLFCRLF, or nil.
+  defp header_end(buf) do
+    case :binary.match(buf, "\r\n\r\n") do
+      {pos, len} -> pos + len
+      :nomatch -> nil
+    end
+  end
+
+  defp content_length(head) do
+    case Regex.run(~r/content-length:\s*(\d+)/i, head) do
+      [_, n] -> String.to_integer(n)
+      _ -> 0
     end
   end
 end
