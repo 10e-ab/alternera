@@ -6,19 +6,16 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   config, tenant-slot release, host-ignore policy, and the shutdown flag.
 
   Extracted from `HttpProxyServer` (feature 024, Stage 3) as a pure refactor —
-  zero behavior change. The shutdown flag and tenant-slot process-dictionary key
-  intentionally reference `HttpProxyServer`'s namespace so the existing
-  setters/readers stay consistent.
+  zero behavior change. The shutdown flag intentionally references
+  `HttpProxyServer`'s namespace so the existing setters/readers stay consistent.
+  Tenant-slot release defers to `ConnectionAdmission`, which owns slot ownership
+  in ETS keyed by the handler pid.
   """
   require Logger
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.HTTPError
   alias ReactiveProxy.Settings
-
-  # Mirrors HttpProxyServer's per-connection tenant-slot key (same process dict,
-  # same atom) so a slot claimed by HttpProxyServer is released here.
-  @tenant_slot_key :claimed_tenant_id
 
   # Helper to get inbound timeout configuration (client -> proxy)
   # Precedence: :inbound (env var overrides) -> :proxy_defaults (config.exs)
@@ -76,15 +73,9 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   def auth_method_to_string(method) when is_binary(method), do: method
 
   def release_tenant_slot_if_claimed do
-    case Process.get(@tenant_slot_key) do
-      nil ->
-        :ok
-
-      tenant_id ->
-        ConnectionAdmission.release_tenant_slot(tenant_id)
-        Process.delete(@tenant_slot_key)
-        :ok
-    end
+    # Slot ownership lives in ConnectionAdmission's ETS, keyed by this handler
+    # pid — release whatever this process holds (no-op if it holds nothing).
+    ConnectionAdmission.release_all_tenant_slots()
   end
 
   # Returns true if HttpProxyServer.terminate/2 has been entered. Used by

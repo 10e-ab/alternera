@@ -10,8 +10,9 @@ defmodule ReactiveProxy.Proxy.Connect do
 
   Entry point: `handle_connect_request/3`, invoked by `HttpProxyServer` once a
   CONNECT has authenticated. Shared low-level helpers live in `ProxyHelpers`;
-  the front-door H1 re-entry (plain HTTP seen inside a tunnel) is provided as a
-  per-connection capture under the `:connect_http1_dispatch` process key.
+  the front-door H1 re-entry (plain HTTP seen inside a tunnel) is carried
+  explicitly as `request_data.h1_dispatch` (set by `HttpProxyServer` before
+  entry, to avoid a `Connect` -> `HttpProxyServer` module cycle).
   """
   require Logger
   alias ReactiveProxy.Proxy.CertificateError
@@ -718,25 +719,10 @@ defmodule ReactiveProxy.Proxy.Connect do
 
         :inet.setopts(socket, packet: :http_bin, packet_size: 65_536, active: false)
         # Plain HTTP arrived through a CONNECT tunnel. Dispatch back to the
-        # front-door H1 handler via the per-connection capture stashed by
-        # HttpProxyServer before entry (avoids a Connect -> HttpProxyServer
-        # module cycle). Today the sole entry (dispatch_authenticated_request)
-        # always stashes it; guard defensively so a future second entry into
-        # Connect that forgets to set it fails closed (logged 502) instead of
-        # crashing the connection with a BadFunctionError on nil.(...).
-        case Process.get(:connect_http1_dispatch) do
-          dispatch_http1 when is_function(dispatch_http1, 4) ->
-            dispatch_http1.(socket, <<>>, user_id, request_data.client_ip)
-
-          other ->
-            Logger.error(
-              "[CONNECT] plain-HTTP-in-tunnel re-entry missing :connect_http1_dispatch capture " <>
-                "(got #{inspect(other)}) — closing connection"
-            )
-
-            ProxyHelpers.send_error_response(socket, 502, "Bad Gateway")
-            :gen_tcp.close(socket)
-        end
+        # front-door H1 handler carried explicitly in request_data by
+        # HttpProxyServer (avoids a Connect -> HttpProxyServer module cycle).
+        dispatch_http1 = request_data.h1_dispatch
+        dispatch_http1.(socket, <<>>, user_id, request_data.client_ip)
 
       # Unknown protocol - default to SSL attempt
       true ->

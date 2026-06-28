@@ -1433,11 +1433,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       %{method: "CONNECT", client_ip: request_data.client_ip, tenant_id: tenant_id}
     )
 
-    # Stash the front-door H1 handler so Connect can dispatch plain HTTP seen
-    # inside a CONNECT tunnel without a module cycle (read in Connect via
-    # the :connect_http1_dispatch process key).
-    Process.put(:connect_http1_dispatch, &handle_http1_connection/4)
-    Connect.handle_connect_request(socket, request_data_with_user, connection_id)
+    # Carry the front-door H1 handler in request_data so Connect can dispatch
+    # plain HTTP seen inside a CONNECT tunnel without a Connect -> HttpProxyServer
+    # module cycle. Passed explicitly through the already-threaded request_data
+    # map (read in Connect as request_data.h1_dispatch).
+    request_data_with_dispatch =
+      Map.put(request_data_with_user, :h1_dispatch, &handle_http1_connection/4)
+
+    Connect.handle_connect_request(socket, request_data_with_dispatch, connection_id)
   end
 
   defp dispatch_authenticated_request(
@@ -1486,44 +1489,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Tenant connection quota helpers
-  # Track claimed tenant in process dictionary to ensure one claim per connection
-  @tenant_slot_key :claimed_tenant_id
-
+  # Tenant connection quota helper. Keep-alive idempotency (one claim per
+  # connection) and the keep-alive tenant-switch case are handled inside
+  # ConnectionAdmission, keyed by the handler pid — no per-connection state is
+  # kept here. The slot is released via ProxyHelpers.close_socket/1 (and, as a
+  # backstop, ConnectionAdmission's DOWN monitor when the handler dies).
   defp maybe_claim_tenant_slot(nil), do: :ok
 
   defp maybe_claim_tenant_slot(tenant_id) do
-    # Check if we've already claimed a slot for this connection (keep-alive reuse)
-    case Process.get(@tenant_slot_key) do
-      nil ->
-        # First authentication on this connection, try to claim a slot
-        case ConnectionAdmission.claim_tenant_slot(tenant_id) do
-          :ok ->
-            Process.put(@tenant_slot_key, tenant_id)
-            :ok
-
-          {:error, :tenant_quota_exceeded} = error ->
-            error
-        end
-
-      ^tenant_id ->
-        # Already claimed for this tenant (keep-alive), allow
-        :ok
-
-      _other_tenant ->
-        # Different tenant on same connection (unusual but possible)
-        # Release old slot and claim new one
-        ProxyHelpers.release_tenant_slot_if_claimed()
-
-        case ConnectionAdmission.claim_tenant_slot(tenant_id) do
-          :ok ->
-            Process.put(@tenant_slot_key, tenant_id)
-            :ok
-
-          {:error, :tenant_quota_exceeded} = error ->
-            error
-        end
-    end
+    ConnectionAdmission.claim_tenant_slot(tenant_id)
   end
 
   # --- Inbound connection recording ---

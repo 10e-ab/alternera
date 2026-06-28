@@ -216,31 +216,42 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   def claim_tenant_slot(nil, _pid), do: :ok
 
   def claim_tenant_slot(tenant_id, pid) when is_binary(tenant_id) and is_pid(pid) do
-    # Get tenant's max connections setting
-    max_connections = get_tenant_max_connections(tenant_id)
-
-    # nil or 0 means unlimited
-    if is_nil(max_connections) or max_connections == 0 do
-      # Still track the connection even if unlimited
-      increment_tenant_count(tenant_id)
-      register_tenant_pid(tenant_id, pid)
-      :ok
-    else
-      # Atomically check and increment
-      current = get_tenant_connection_count(tenant_id)
-
-      if current >= max_connections do
-        Logger.warning(
-          "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: #{current}/#{max_connections}"
-        )
-
-        emit_tenant_rejection_telemetry(tenant_id, current, max_connections)
-        {:error, :tenant_quota_exceeded}
-      else
-        increment_tenant_count(tenant_id)
-        register_tenant_pid(tenant_id, pid)
+    cond do
+      # Keep-alive reuse: this process already holds a slot for this tenant.
+      # Idempotent — never double-count a connection that re-authenticates as
+      # the same tenant across multiple requests on the same socket.
+      pid_holds_tenant_slot?(tenant_id, pid) ->
         :ok
-      end
+
+      true ->
+        # If this process previously claimed a slot for a *different* tenant on
+        # the same connection (keep-alive across an auth change), release that
+        # one first so a connection only ever counts against one tenant.
+        release_other_tenant_slots(tenant_id, pid)
+
+        max_connections = get_tenant_max_connections(tenant_id)
+        current = get_tenant_connection_count(tenant_id)
+
+        cond do
+          # nil or 0 means unlimited — still track the connection.
+          is_nil(max_connections) or max_connections == 0 ->
+            increment_tenant_count(tenant_id)
+            register_tenant_pid(tenant_id, pid)
+            :ok
+
+          current >= max_connections ->
+            Logger.warning(
+              "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: #{current}/#{max_connections}"
+            )
+
+            emit_tenant_rejection_telemetry(tenant_id, current, max_connections)
+            {:error, :tenant_quota_exceeded}
+
+          true ->
+            increment_tenant_count(tenant_id)
+            register_tenant_pid(tenant_id, pid)
+            :ok
+        end
     end
   end
 
@@ -268,6 +279,20 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     end
 
     :ok
+  end
+
+  @doc """
+  Release any tenant slot(s) held by a process, looked up from the PID registry.
+
+  Used on graceful connection close, where the caller no longer threads the
+  tenant_id — slot ownership now lives entirely in this module's ETS, keyed by
+  pid. The DOWN monitor remains the backstop if this is never called (e.g. the
+  process is killed). Both paths are idempotent: `unregister_tenant_pid/2` gates
+  the decrement, so a double release is a no-op.
+  """
+  @spec release_all_tenant_slots(pid()) :: :ok
+  def release_all_tenant_slots(pid \\ self()) when is_pid(pid) do
+    release_pid_tenant_slots(pid, nil)
   end
 
   @doc """
@@ -636,6 +661,43 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     end
   rescue
     _ -> false
+  end
+
+  # True if this pid already holds a slot for this tenant (keep-alive reuse).
+  defp pid_holds_tenant_slot?(tenant_id, pid) do
+    if tenant_pid_table_exists?() do
+      :ets.lookup(@tenant_pid_table, {tenant_id, pid}) != []
+    else
+      false
+    end
+  rescue
+    _ -> false
+  end
+
+  # Release the slot for any *other* tenant this pid holds (the keep-alive
+  # tenant-switch case), keeping `keep_tenant_id`.
+  defp release_other_tenant_slots(keep_tenant_id, pid) do
+    release_pid_tenant_slots(pid, keep_tenant_id)
+  end
+
+  # Release every tenant slot held by `pid`, except `except` (nil = all).
+  # Mirrors the {{tenant_id, pid}, ref} layout used by the DOWN monitor path.
+  defp release_pid_tenant_slots(pid, except) do
+    if tenant_pid_table_exists?() do
+      @tenant_pid_table
+      |> :ets.match({{:"$1", pid}, :_})
+      |> List.flatten()
+      |> Enum.reject(fn tenant_id -> tenant_id == except end)
+      |> Enum.each(fn tenant_id ->
+        if unregister_tenant_pid(tenant_id, pid) do
+          decrement_tenant_count(tenant_id)
+        end
+      end)
+    end
+
+    :ok
+  rescue
+    _ -> :ok
   end
 
   # Release tenant slot when a monitored process dies
