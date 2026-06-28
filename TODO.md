@@ -18,6 +18,7 @@
 - [ ] Manually test body transformers
 - [x] Unify style for hover over collapsed views — added global `button { cursor: pointer }` rule in `assets/css/app.css` (Tailwind v4 preflight leaves buttons with default cursor)
 - [ ] Improve the diff and UI for test staleness. And make this an optional feature
+- [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
 ### High Priority
 
 ### Search & Monitoring
