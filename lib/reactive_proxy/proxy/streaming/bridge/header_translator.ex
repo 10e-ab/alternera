@@ -294,16 +294,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
           String.starts_with?(lower, ":") ->
             true
 
-          # Drop hop-by-hop, the Host header (replaced by :authority above), and
-          # Accept-Encoding. Stripping Accept-Encoding is intentional: the bridge
-          # forwards response DATA frames verbatim without decompressing, so the
-          # upstream MUST return an uncompressed body — otherwise a client that
-          # can't decompress the forwarded bytes gets garbage, and body inspection
-          # (mock/spy matchers) needs plaintext. (Pinned by
-          # `header_translation_http2_to_http1_test` "Accept-Encoding request
-          # header preserved" + docs/HEADER_TRANSLATION_ISSUES_ROOT_CAUSE.md.)
+          # Drop hop-by-hop and the Host header (replaced by :authority above).
+          # `Accept-Encoding` is deliberately PRESERVED (forwarded verbatim): the
+          # bridge is byte-faithful, so the client's content-coding negotiation
+          # must reach the upstream untouched. Response DATA is forwarded verbatim
+          # (Content-Encoding intact), and both inspection (InspectionBuffer) and
+          # recording (`Recording.needs_recorder_pipeline?` →
+          # `BodyStorage.decompress_response_body`) decompress their own copies —
+          # so a compressed upstream body is handled correctly without rewriting
+          # the request. Mirrors the H2-inbound direction (`h2_to_h1/2`), which
+          # never stripped Accept-Encoding.
           true ->
-            lower in hop_set or lower == "host" or lower == "accept-encoding"
+            lower in hop_set or lower == "host"
         end
       end)
       # Drop any field whose name/value carries CR/LF/NUL before it reaches
