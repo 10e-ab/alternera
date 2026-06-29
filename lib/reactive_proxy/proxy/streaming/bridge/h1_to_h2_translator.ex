@@ -949,7 +949,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     try do
       do_handle_spy_buffer_data(state, bytes, end_stream?)
     catch
-      {:inbound_closed, reason} -> abort_inbound_closed(state, reason)
+      # The thrower passes the state to abort with: each throwing send is fed an
+      # already-enriched state (evaluated spy_result + framing + size), so an
+      # inbound close mid-flush still records the spy execution and framing
+      # rather than the pre-flush snapshot the outer binding would carry.
+      {:inbound_closed, reason, st} -> abort_inbound_closed(st, reason)
     end
   end
 
@@ -958,7 +962,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # to `abort_inbound_closed/2` (matches the head-send failure handling).
   defp send_terminator_or_abort(state) do
     case inbound_send(state, "0\r\n\r\n") do
-      {:error, reason} -> throw({:inbound_closed, reason})
+      {:error, reason} -> throw({:inbound_closed, reason, state})
       _ok -> :ok
     end
   end
@@ -1006,9 +1010,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
         buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
+        # Enrich BEFORE the multi-part flush so an inbound close mid-write aborts
+        # with the evaluated spy result + chunked framing + the size we are
+        # flushing — not the pre-flush snapshot. Each throwing send below is fed
+        # this enriched `state`, so the `:inbound_closed` throw carries it to the
+        # catch. `response_body_size` is set to `new_size` here (the bytes being
+        # flushed); during buffering it stayed 0 with totals in `sb.size`.
+        state =
+          state
+          |> stash_spy_result(state.spy_info, spy_status, results)
+          |> Map.put(:response_framing, :chunked)
+          |> Map.put(:response_body_size, new_size)
+
         case inbound_send(state, head) do
           {:error, reason} ->
-            throw({:inbound_closed, reason})
+            throw({:inbound_closed, reason, state})
 
           _ok ->
             send_chunk_or_abort(state, buffered)
@@ -1020,19 +1036,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # outstanding.
         ack_upstream_recv(state, byte_size(bytes))
 
-        # Reconcile `response_body_size`: during buffering this counter
-        # stayed at 0 (totals lived in `sb.size`); now that we've flushed
-        # `new_size` bytes to inbound, set it to `new_size` rather than
-        # only adding the current chunk's bytes. Also capture the current
-        # chunk for recording — `recording_buffer` already holds the prior
-        # `sb.buf` content because the under-cap accumulate leg mirrored
-        # each chunk as it arrived.
-        state =
-          state
-          |> capture_for_recording(bytes)
-          |> stash_spy_result(state.spy_info, spy_status, results)
-          |> Map.put(:response_framing, :chunked)
-          |> Map.put(:response_body_size, new_size)
+        # Capture the current chunk for recording — `recording_buffer` already
+        # holds the prior `sb.buf` content because the under-cap accumulate leg
+        # mirrored each chunk as it arrived. (Skipped on an abort throw above:
+        # the client never received this chunk.)
+        state = capture_for_recording(state, bytes)
 
         sb = %{sb | size: new_size, head_sent?: true, buf: []}
 
@@ -1070,8 +1078,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
             ["0\r\n\r\n"]
 
+        # Enrich BEFORE the single flush write so an inbound close aborts with
+        # the evaluated spy result + framing + size (the throw carries this
+        # `state` to the catch), not the pre-flush snapshot.
+        state =
+          state
+          |> stash_spy_result(state.spy_info, spy_status, results)
+          |> Map.put(:response_framing, :chunked)
+          |> Map.put(:response_body_size, byte_size(body))
+
         case inbound_send(state, payload) do
-          {:error, reason} -> throw({:inbound_closed, reason})
+          {:error, reason} -> throw({:inbound_closed, reason, state})
           _ok -> :ok
         end
 
@@ -1082,14 +1099,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # (acks are clamped) and correct if the release raced us.
         ack_upstream_recv(state, byte_size(bytes))
 
-        # Capture the current chunk for recording — `recording_buffer`
-        # already mirrors the prior `sb.buf` chunks via the under-cap
-        # accumulate leg.
+        # Capture the current chunk for recording — `recording_buffer` already
+        # mirrors the prior `sb.buf` chunks via the under-cap accumulate leg.
+        # (Skipped on an abort throw above: the client never received it.)
         state
         |> capture_for_recording(bytes)
-        |> stash_spy_result(state.spy_info, spy_status, results)
-        |> Map.put(:response_framing, :chunked)
-        |> Map.put(:response_body_size, byte_size(body))
         |> Map.put(:response_done?, true)
         |> Map.put(:spy_buffer, nil)
 
@@ -1158,7 +1172,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp send_chunk_or_abort(state, bytes) do
     case inbound_send(state, chunk_frame(bytes)) do
-      {:error, reason} -> throw({:inbound_closed, reason})
+      {:error, reason} -> throw({:inbound_closed, reason, state})
       _ok -> :ok
     end
   end
