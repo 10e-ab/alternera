@@ -104,6 +104,59 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
     end
   end
 
+  describe "peer SETTINGS read — handshake deadline" do
+    # A peer that streams non-SETTINGS frames (PING / WINDOW_UPDATE) faster than
+    # the per-recv timeout would keep `read_until_settings` looping forever,
+    # because each recv returns bytes and the per-recv idle timeout never fires.
+    # The handshake_timeout must bound the TOTAL read, not each recv.
+    test "bails with :settings_timeout when the peer floods PINGs and never sends SETTINGS" do
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+      {:ok, port} = :inet.port(listener)
+
+      server =
+        spawn(fn ->
+          {:ok, sock} = :gen_tcp.accept(listener, 2_000)
+          :gen_tcp.close(listener)
+          # Consume the proxy's 24-byte preface; ignore its SETTINGS frame. Then
+          # flood PING (type 0x6, stream 0, 8-byte opaque) forever — never our
+          # own SETTINGS — until the proxy closes the socket post-timeout.
+          _ = :gen_tcp.recv(sock, 24, 2_000)
+          flood_ping(sock)
+        end)
+
+      task =
+        Task.async(fn ->
+          H2Connector.open("127.0.0.1", port, :http,
+            connect_timeout_ms: 2_000,
+            handshake_timeout_ms: 600
+          )
+        end)
+
+      # With the deadline, open/4 returns in ~handshake_timeout_ms. Bound the
+      # wait generously so a regression (the old per-recv loop) surfaces as a
+      # timeout here instead of hanging the whole suite.
+      result = Task.yield(task, 4_000) || Task.shutdown(task, :brutal_kill)
+
+      assert {:ok, {:error, :settings_timeout}} = result,
+             "expected open/4 to bail with :settings_timeout under a PING flood; got: #{inspect(result)}"
+
+      Process.exit(server, :kill)
+    end
+  end
+
+  defp flood_ping(sock) do
+    case :gen_tcp.send(sock, encode_frame(0x6, 0, 0, <<0::64>>)) do
+      :ok ->
+        Process.sleep(20)
+        flood_ping(sock)
+
+      _ ->
+        :ok
+    end
+  end
+
   defp read_client_settings(sock, router) do
     case :gen_tcp.recv(sock, 0, 2_000) do
       {:ok, bytes} ->

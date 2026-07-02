@@ -293,11 +293,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # Read frames until we see a SETTINGS frame from the peer (RFC 7540
     # §3.5: peer's first frame MUST be a SETTINGS frame, but for
     # robustness we accept anything before it and ignore non-SETTINGS).
-    read_until_settings(socket, scheme, H2FrameRouter.new(), timeout)
+    #
+    # Bound the TOTAL handshake read, not each recv. `timeout` is the overall
+    # handshake budget; passing it straight to every `do_recv` would let a peer
+    # that streams non-SETTINGS frames (PING / WINDOW_UPDATE) within each window
+    # keep this loop alive forever — the per-recv timeout never fires. Compute
+    # one monotonic deadline and clamp each recv to the remaining budget
+    # (mirrors `H2ToH1Translator.step_recv_response_head/4`).
+    deadline = System.monotonic_time(:millisecond) + timeout
+    read_until_settings(socket, scheme, H2FrameRouter.new(), deadline)
   end
 
-  defp read_until_settings(socket, scheme, router, timeout) do
-    case do_recv(socket, scheme, 0, timeout) do
+  defp read_until_settings(socket, scheme, router, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, :settings_timeout}
+    else
+      do_read_until_settings(socket, scheme, router, deadline, remaining)
+    end
+  end
+
+  defp do_read_until_settings(socket, scheme, router, deadline, remaining) do
+    case do_recv(socket, scheme, 0, remaining) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(router, bytes) do
           {:ok, frames, new_router} ->
@@ -318,12 +336,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
                 {:ok, kw, extra_conn_send, H2FrameRouter.pending(new_router)}
 
               nil ->
-                read_until_settings(socket, scheme, new_router, timeout)
+                read_until_settings(socket, scheme, new_router, deadline)
             end
 
           {:error, _} = err ->
             err
         end
+
+      {:error, :timeout} ->
+        # The recv was clamped to the remaining handshake budget, so a recv
+        # timeout means the overall deadline elapsed — report it as the
+        # handshake-level timeout rather than a bare recv timeout.
+        {:error, :settings_timeout}
 
       {:error, _} = err ->
         err
