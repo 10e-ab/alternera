@@ -2534,7 +2534,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       )
 
       if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-      send_inbound_rst(state, inbound_sid, @h2_protocol_error)
+      # This stream is refused before promotion into `state.streams`, so the
+      # `pending_rule_meta` entry stashed at dispatch is never cleared by
+      # `release_stream/2` — drop it here or it leaks one entry per poisoned
+      # request on the long-lived, tenant-shared holder connection (parity with
+      # the budget-exhausted / target-failure / bridge-refusal RST sites).
+      state = send_inbound_rst(state, inbound_sid, @h2_protocol_error)
+      drop_pending_meta(state, inbound_sid)
     else
       open_holder_stream_upstream(
         state,
