@@ -17,6 +17,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
 
   @type trailer_pair :: {String.t(), String.t()}
 
+  # RFC 7230 §4.1.2: message framing, routing, request-modifier, authentication,
+  # and payload-processing fields MUST NOT be generated in a trailer. The
+  # framing pair (`content-length` / `transfer-encoding`) is the security-
+  # critical case: serialized into the H1 chunked trailer block (or a trailing
+  # H2 HEADERS frame) it lets a lenient downstream re-derive framing from the
+  # trailer and desync — a response-splitting / request-smuggling variant. We
+  # strip the set in BOTH directions. (`transfer-encoding`/`te`/`trailer` are
+  # also caught by the hop-by-hop drop; listed here as the explicit single
+  # source of truth.)
+  @forbidden_trailer_fields ~w(content-length transfer-encoding host trailer te
+    authorization proxy-authorization content-encoding content-type content-range)
+
   @doc """
   Translate H2 trailing HEADERS into H1 chunked trailer headers.
   """
@@ -27,7 +39,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
     h2_trailers
     |> Enum.reject(fn {k, _} ->
       lower = String.downcase(k)
-      String.starts_with?(lower, ":") or lower in hop_set
+      String.starts_with?(lower, ":") or lower in hop_set or lower in @forbidden_trailer_fields
     end)
     # Drop any pair with CR/LF/NUL in name or value: serialize/1 emits these
     # verbatim as `[k, ": ", v, "\r\n"]`, so an upstream value containing `\r\n`
@@ -48,7 +60,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslator do
     h1_trailers
     |> Enum.reject(fn {k, _} ->
       lower = String.downcase(k)
-      String.starts_with?(lower, ":") or lower in hop_set
+      String.starts_with?(lower, ":") or lower in hop_set or lower in @forbidden_trailer_fields
     end)
     # Reject CR/LF/NUL before the values reach HPACK on the H2 side (RFC 9113
     # §8.2.1); a strict upstream would GOAWAY(PROTOCOL_ERROR) the shared holder.

@@ -2518,6 +2518,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          port,
          scheme
        ) do
+    # RFC 9113 §8.2.1: CR/LF/NUL in any field name/value is malformed. On the
+    # direct H2→H2 holder path the decoded request is HPACK-re-encoded onto a
+    # SHARED upstream H2 connection (HPAX decode does not reject these octets),
+    # so forwarding a poisoned value would draw a connection-level
+    # GOAWAY(PROTOCOL_ERROR) and RST every OTHER tenant's in-flight stream on
+    # that holder. The H2→H1 bridge is already guarded by
+    # `HeaderTranslator.validate_request_pseudo/1`; this is the missing parity
+    # guard for the direct path. Refuse just this one stream with PROTOCOL_ERROR.
+    if Enum.any?(decoded_headers, fn {k, v} ->
+         HeaderTranslator.forbidden_octet?(k) or HeaderTranslator.forbidden_octet?(v)
+       end) do
+      Logger.warning(
+        "[H2HolderCodec] refusing H2→H2 stream #{inbound_sid}: forbidden octet (CR/LF/NUL) in request header"
+      )
+
+      if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+      send_inbound_rst(state, inbound_sid, @h2_protocol_error)
+    else
+      open_holder_stream_upstream(
+        state,
+        inbound_sid,
+        decoded_headers,
+        end_stream?,
+        claimed?,
+        host,
+        port,
+        scheme
+      )
+    end
+  end
+
+  defp open_holder_stream_upstream(
+         state,
+         inbound_sid,
+         decoded_headers,
+         end_stream?,
+         claimed?,
+         host,
+         port,
+         scheme
+       ) do
     # Strip proxy-internal credentials (proxy-authorization /
     # proxy-connection) and the RFC 9113 §8.2.2 connection-specific headers
     # before the request goes upstream on the direct H2→H2 holder path —

@@ -93,5 +93,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.TrailerTranslatorTest do
       out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
       assert out == [{"x-keep", "yes"}]
     end
+
+    test "strips RFC 7230 §4.1.2 forbidden trailer fields (framing/routing/auth)" do
+      h1_trailers = [
+        {"content-length", "5"},
+        {"host", "x"},
+        {"authorization", "Bearer x"},
+        {"content-type", "application/grpc"},
+        {"content-range", "bytes 0-1/2"},
+        {"grpc-status", "0"}
+      ]
+
+      out = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
+      assert out == [{"grpc-status", "0"}]
+    end
+  end
+
+  describe "h2_trailers_to_chunked/1 — forbidden trailer fields" do
+    test "strips content-length (chunked-trailer framing desync) and keeps grpc trailers" do
+      # `content-length` serialized into the H1 chunked trailer block lets a
+      # lenient downstream re-derive framing from the trailer — a desync vector.
+      h2_trailers = [{"grpc-status", "0"}, {"content-length", "0"}, {"host", "x"}]
+      out = TrailerTranslator.h2_trailers_to_chunked(h2_trailers)
+      assert out == [{"grpc-status", "0"}]
+    end
   end
 end

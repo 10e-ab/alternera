@@ -508,6 +508,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert_receive {:codec_done, {:ok, _summary}}, 3_000
   end
 
+  test "forbidden octet (CR/LF) in a request header: codec RST_STREAM(PROTOCOL_ERROR=0x1) without contacting upstream" do
+    # RFC 9113 §8.2.1: CR/LF/NUL in a field value is malformed. On the direct
+    # H2→H2 holder path a poisoned value would be HPACK-re-encoded onto the
+    # SHARED upstream connection and GOAWAY every other tenant's stream. The
+    # codec must refuse this one stream with PROTOCOL_ERROR *before* acquire —
+    # verified by pointing at a nonexistent upstream: if acquire ran we'd get a
+    # 502 HEADERS from the connect failure, not an RST_STREAM(0x1).
+    tenant_id = "octet-test-#{System.unique_integer([:positive])}"
+
+    {test_sock, codec_sock} = loopback_pair()
+    parent = self()
+
+    codec_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            result =
+              H2HolderCodec.handle_connection(codec_sock,
+                tenant_id: tenant_id,
+                client_ip: "127.0.0.1",
+                upstream_scheme: :http,
+                idle_timeout_ms: 5_000
+              )
+
+            send(parent, {:codec_done, result})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(codec_sock, codec_pid)
+    send(codec_pid, :start)
+
+    ps = peer_state()
+    {{:settings, false, _}, ps} = recv_one_frame(test_sock, ps)
+    {{:window_update, 0, _}, ps} = recv_one_frame(test_sock, ps)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, <<>>))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x1, 0, <<>>))
+    {{:settings, true, _}, ps} = recv_one_frame(test_sock, ps)
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:1"},
+        {":path", "/"},
+        {"x-evil", "a\r\nx-injected: 1"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
+
+    {frame, _ps} = recv_one_frame(test_sock, ps)
+
+    assert {:rst_stream, 1, 1} = frame,
+           "expected RST_STREAM(PROTOCOL_ERROR), got: #{inspect(frame)}"
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, _summary}}, 3_000
+  end
+
   # Pin the app-env bridge tri-state for one test, restoring afterwards.
   # The tenant ids used are random/unknown, so `SettingsCache.get_settings/1`
   # returns `%{}` and the codec falls back to this app-env value.

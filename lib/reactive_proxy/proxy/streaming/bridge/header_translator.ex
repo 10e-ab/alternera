@@ -176,10 +176,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         lower in hop_set or lower == "host"
       end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
-      # Strip CR/LF/NUL-bearing names/values here too. `h2_to_h1/2` is a public
-      # exported function that (unlike the request validator) is safe to call
-      # without a prior `validate_request_pseudo/1`; this mirrors the inline guard
-      # in `response_h1_to_h2`/`response_h2_to_h1`/`h1_to_h2`.
+      # Strip CR/LF/NUL-bearing names/values here too, so a caller that skips
+      # `validate_request_pseudo/1` still can't leak an injection octet into the
+      # H1 request. This is a SUBSET of the validator, not a replacement: it does
+      # NOT reject a colon-in-field-name (`x-foo:bar`, which `serialize/1` would
+      # emit as `x-foo:bar: v` — an H1 parser splits it at the first colon).
+      # `validate_request_pseudo/1` covers that case, and the sole caller
+      # (`H2ToH1Translator`) validates first, so such a name can't reach the wire.
+      # Mirrors the inline guard in `response_h1_to_h2`/`response_h2_to_h1`/`h1_to_h2`.
       |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
       |> coalesce_cookies()
 
@@ -331,7 +335,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # an empty string. A `{":authority", ""}` (no inbound Host header) makes strict
   # H2 upstreams answer GOAWAY(PROTOCOL_ERROR), tearing down the shared holder
   # for every tenant on it.
-  defp authority_pseudo(host) when is_binary(host) and host != "", do: [{":authority", host}]
+  # RFC 9113 §8.3.1: `:authority` MUST NOT carry CR/LF/NUL (a header-injection
+  # octet) or a userinfo (`user@host`) component. On the H1→H2 direction the
+  # inbound `Host` value flows straight here — the `forbidden_octet?` filter on
+  # the `regular` pipeline above never sees it, because it was split out for
+  # `:authority`. A poisoned value (`Host: internal\r\nX: y`, or a plain
+  # `Host: user@host`) would draw a connection-level GOAWAY(PROTOCOL_ERROR) from
+  # a strict upstream and, because the `H2ConnectionHolder` is shared across
+  # streams (and tenants), tear down every concurrent stream on it. Mirror the
+  # H2→H1 `validate_request_pseudo/1` authority guard: drop the authority rather
+  # than forward a poisoned one (an omitted `:authority` fails at most this one
+  # stream; a poisoned one fails the whole shared connection).
+  defp authority_pseudo(host) when is_binary(host) and host != "" do
+    if forbidden_octet?(host) or String.contains?(host, "@") do
+      []
+    else
+      [{":authority", host}]
+    end
+  end
+
   defp authority_pseudo(_), do: []
 
   ## ── H1 response → H2 response ────────────────────────────────────────

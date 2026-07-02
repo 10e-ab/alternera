@@ -286,6 +286,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       refute Enum.any?(decoded, fn {k, _} -> k == ":authority" end)
     end
 
+    test "drops :authority when Host carries a userinfo (user@host) component (RFC 9113 §8.3.1)" do
+      # A userinfo component in :authority makes strict H2 upstreams GOAWAY the
+      # shared holder — omit the authority rather than forward the poisoned value.
+      decoded =
+        HeaderTranslator.h1_to_h2({"GET", "/", "HTTP/1.1"}, [{"host", "user@internal"}], :https)
+
+      refute Enum.any?(decoded, fn {k, _} -> k == ":authority" end)
+    end
+
+    test "drops :authority when Host carries CR/LF/NUL (header injection into :authority)" do
+      # The `regular` octet filter never sees the Host value (split out for
+      # :authority), so this is the guard that keeps a poisoned Host off the wire.
+      for bad <- ["evil\r\nx-injected: 1", "evil\nx", "evil\0x"] do
+        decoded = HeaderTranslator.h1_to_h2({"GET", "/", "HTTP/1.1"}, [{"host", bad}], :https)
+
+        refute Enum.any?(decoded, fn {k, _} -> k == ":authority" end),
+               "expected :authority dropped for poisoned Host #{inspect(bad)}"
+      end
+    end
+
     test "pseudo-headers appear before regular headers (RFC 7540 §8.1.2.1)" do
       request_line = {"GET", "/", "HTTP/1.1"}
       h1_headers = [{"host", "h.test"}, {"x-a", "1"}]
