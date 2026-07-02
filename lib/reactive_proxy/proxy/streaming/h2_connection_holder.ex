@@ -1300,30 +1300,54 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   defp handle_frame({:ping, true, _}, state), do: state
 
-  defp handle_frame({:push_promise, sid, promised_id, _block}, state) do
+  defp handle_frame({:push_promise, sid, promised_id, block}, state) do
     # PUSH refused per FR-H-022. RFC 7540 §8.2: when refusing server
     # push, send RST_STREAM(REFUSED_STREAM=0x7) for the **promised**
     # stream id (not the associated stream id). The originating
     # request (`sid`) continues normally — only the never-claimed
     # promised stream is rejected.
-    send_frame(state, encode_rst_stream(promised_id, @h2_refused_stream))
+    #
+    # CRITICAL: the promised-request header block MUST still be HPACK-decoded
+    # even though we refuse the push. HPACK is a stateful, connection-wide
+    # stream (RFC 7541 §4.4): every received block must be decoded in order to
+    # keep our decoder's dynamic table in lockstep with the upstream encoder.
+    # Skipping it (the prior `_block`-discard) desynced the shared decoder when
+    # a PUSH_PROMISE block used incremental indexing — silently corrupting
+    # EVERY subsequent HEADERS/trailers decode on this holder (cross-stream,
+    # cross-tenant). Decode to advance the table, discard the decoded headers
+    # (we're refusing), then refuse. A decode failure is a connection-level
+    # error — mirror the HEADERS path (GOAWAY + broadcast_close).
+    case H2HpackCodecPair.decode(state.codec, block) do
+      {:ok, _decoded, new_codec} ->
+        state = %{state | codec: new_codec}
+        send_frame(state, encode_rst_stream(promised_id, @h2_refused_stream))
 
-    :telemetry.execute(
-      [:reactive_proxy, :streaming, :h2, :push_promise, :refused],
-      %{count: 1},
-      %{
-        tenant_id: state.tenant_id,
-        host: state.host,
-        port: state.port,
-        scheme: state.scheme,
-        holder_pid: self(),
-        inbound_stream_id: sid,
-        promised_stream_id: promised_id,
-        error_code: @h2_refused_stream
-      }
-    )
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :h2, :push_promise, :refused],
+          %{count: 1},
+          %{
+            tenant_id: state.tenant_id,
+            host: state.host,
+            port: state.port,
+            scheme: state.scheme,
+            holder_pid: self(),
+            inbound_stream_id: sid,
+            promised_stream_id: promised_id,
+            error_code: @h2_refused_stream
+          }
+        )
 
-    state
+        state
+
+      {:error, reason} ->
+        Logger.warning("[H2ConnectionHolder] PUSH_PROMISE HPACK decode error: #{inspect(reason)}")
+
+        send_frame(state, encode_goaway(0, protocol_error_code()))
+
+        state
+        |> broadcast_close({:hpack_decode_error, reason})
+        |> Map.put(:closing?, true)
+    end
   end
 
   defp handle_frame({:altsvc, _sid, _payload}, state), do: state

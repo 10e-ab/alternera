@@ -220,6 +220,76 @@ defmodule ReactiveProxy.SystemTest.StreamingH2PushPromiseRefusedTest do
     end
   end
 
+  test "HPACK decoder stays consistent after a refused PUSH_PROMISE (dynamic-table index)" do
+    shared = "hpack-consistency-proof"
+
+    {upstream_port, server_task} =
+      H2CaptureUpstream.start(
+        n_streams: 1,
+        tls: true,
+        cn: "localhost",
+        idle_timeout: 3_000,
+        # The response carries a header whose value is also present in the
+        # PUSH_PROMISE block. The upstream encodes BOTH with `:store` on one
+        # HPAX encoder (push first, then response), so the response emits
+        # `x-shared-hpack` as an *indexed reference* to the dynamic-table entry
+        # the PUSH_PROMISE created. If the proxy refuses the push WITHOUT
+        # decoding its header block, the proxy's upstream HPACK decoder never
+        # adds that entry — so this indexed reference resolves to the wrong slot
+        # (or out of range → stream/connection error). Decoding the refused
+        # block keeps the table in lockstep and the value decodes correctly.
+        auto_response: %{
+          status: 200,
+          headers: [{"x-shared-hpack", shared}],
+          body: "",
+          end_stream: true
+        },
+        push_promise: %{
+          after_stream: 1,
+          promised_stream_id: 2,
+          promised_headers: [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", "localhost"},
+            {":path", "/pushed"},
+            {"x-shared-hpack", shared}
+          ]
+        }
+      )
+
+    {:ok, conn} = open_h2_through_connect_mitm("localhost", upstream_port)
+    {:ok, conn, ref} = Mint.HTTP2.request(conn, "GET", "/hpack-consistency", [], nil)
+    {responses, _conn} = drain(conn, ref, 5_000)
+
+    %{error: error} = Task.await(server_task, 8_000)
+    assert error == nil, "Upstream capture error: #{inspect(error)}"
+
+    assert Enum.any?(responses, fn
+             {:status, ^ref, 200} -> true
+             _ -> false
+           end),
+           "expected 200 on the originating stream, got: #{inspect(responses)}"
+
+    refute Enum.any?(responses, fn
+             {:error, ^ref, _} -> true
+             _ -> false
+           end),
+           "client must not see a stream/connection error (HPACK desync): #{inspect(responses)}"
+
+    headers =
+      Enum.find_value(responses, [], fn
+        {:headers, ^ref, h} -> h
+        _ -> nil
+      end)
+
+    hmap = Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)
+
+    assert hmap["x-shared-hpack"] == shared,
+           "the response header was HPACK-encoded as an index into the entry the refused " <>
+             "PUSH_PROMISE created; it must decode correctly (proves the proxy decoded the " <>
+             "refused push block). Got: #{inspect(hmap)}"
+  end
+
   # ────────────────────────────────────────────────────────────────────
   # Helpers — CONNECT-MITM tunnel + H2 client + response drain
   # ────────────────────────────────────────────────────────────────────
