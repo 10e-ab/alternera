@@ -14,6 +14,11 @@
   - What: emit a telemetry duration for acquiring/establishing a holder connection (and/or opening a stream) on the streaming H2 path, aggregate it in `PerformanceMetrics`, and render a tile next to Pool Checkout. Different concept from H1 checkout — it's connection establishment + stream open, not per-request pool acquisition.
   - Note: the legacy outbound H2 connect metrics were removed with the dead Mint-pool dashboard sections, so this is net-new instrumentation on the holder path.
 - [x] In load and system test send http headers to tell the test name or load test scenario other settings
+- [ ] H2→H1 bridge request-body throughput floor (slow-drip / R.U.D.Y. hardening)
+  - Context: `H2ToH1Translator.loop_request_body` now uses an idle-since-last-progress deadline (top-of-loop `remaining <= 0` check; empty-DATA no-op frames no longer advance it), closing the zero-effort empty-frame drip. This bounds the IDLE gap between progress, NOT total upload time.
+  - Remaining gap: a client dripping 1 real byte just under each idle window can still hold an H1 holder stream open indefinitely. This matches nginx's baseline (`client_body_timeout` is idle-only); the recognized defense is a minimum data rate — Apache `mod_reqtimeout` `body=…,MinRate=N` (typ. ~500 B/s).
+  - Decision needed (deferred): throughput floor (min bytes/sec over a window) vs. a generous absolute duration cap. Prefer the floor — Envoy leaves its total `request_timeout` OFF by default precisely because a hard cap breaks legitimate streaming/large uploads. Needs a tunable (e.g. per-tenant min-rate) + a chosen value.
+  - Also mirror the fix into the H1→H1 path (`H1PoolForwarder.prebuffer_request_body`), which has a milder version of the same exposure (bounded there by Content-Length / the inspection-buffer cap).
 ## UI/Frontend
 - [ ] Manually test body transformers
 - [x] Unify style for hover over collapsed views — added global `button { cursor: pointer }` rule in `assets/css/app.css` (Tailwind v4 preflight leaves buttons with default cursor)

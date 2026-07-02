@@ -445,4 +445,48 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       refute Enum.any?(events, &match?({:exchange_done, _, _}, &1))
     end
   end
+
+  describe "request-body idle timeout — empty-DATA drip guard" do
+    test "empty DATA no-op frames do not reset the request-body idle timeout" do
+      {_bandit, port} = start_bandit()
+
+      decoded = [
+        {":method", "POST"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{port}"},
+        {":path", "/bridge-drip"},
+        {"content-type", "text/plain"}
+      ]
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          decoded,
+          {"127.0.0.1", port, :http},
+          tenant_id: "tenant-bridge-drip",
+          request_end_stream?: false,
+          recv_timeout_ms: 400
+        )
+
+      ref = handle.ref
+
+      # Drip zero-length, non-final DATA frames every 100ms (< the 400ms idle
+      # timeout) for 4s — longer than the assert window. With the fix these make
+      # no request-body progress and never advance the idle deadline, so the
+      # exchange idle-times-out ~400ms after loop entry. Pre-fix, each empty
+      # frame reset the `after` timer and the exchange stayed alive for the whole
+      # drip (unbounded hold of the H1 pool worker).
+      drip =
+        spawn(fn ->
+          Enum.each(1..40, fn _ ->
+            H2ToH1Translator.feed_body(handle, <<>>, false)
+            Process.sleep(100)
+          end)
+        end)
+
+      assert_receive {:translator, ^ref, {:exchange_failed, :inbound_body_timeout}}, 2_000
+
+      Process.exit(drip, :kill)
+    end
+  end
 end

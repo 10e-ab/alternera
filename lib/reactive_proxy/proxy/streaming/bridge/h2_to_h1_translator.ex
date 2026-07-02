@@ -420,69 +420,116 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   end
 
   defp step_send_request_body(owner_pid, ref, conn, false, framing, declared_cl, recv_timeout) do
-    loop_request_body(owner_pid, ref, conn, framing, declared_cl, 0, recv_timeout)
+    idle_deadline = System.monotonic_time(:millisecond) + recv_timeout
+    loop_request_body(owner_pid, ref, conn, framing, declared_cl, 0, recv_timeout, idle_deadline)
   end
 
-  defp loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, recv_timeout) do
-    receive do
-      {:feed_body, <<>>, true} ->
-        finish_request_body_checked(conn, framing, nil, declared_cl, sent)
+  # `idle_deadline` is the monotonic-ms cutoff for the NEXT progress. It advances
+  # only when real body bytes are forwarded — NOT on zero-length DATA no-ops — so
+  # an inbound client cannot hold the H1 pool worker open indefinitely by
+  # dripping empty DATA frames (each would otherwise reset the `after` idle
+  # timer; RFC-valid frames that make zero progress). The explicit
+  # `remaining <= 0` check at the top fires even under a *fast* empty-frame flood
+  # that keeps the mailbox non-empty — a case `receive … after` alone never
+  # catches, because `after` only triggers on an empty mailbox. This bounds the
+  # IDLE gap between progress, NOT total upload time: a slow-but-steady large
+  # upload still succeeds. Bounding the 1-byte-per-window drip needs a throughput
+  # floor (Apache mod_reqtimeout MinRate-style) — deferred, see TODO.md.
+  defp loop_request_body(
+         owner_pid,
+         ref,
+         conn,
+         framing,
+         declared_cl,
+         sent,
+         recv_timeout,
+         idle_deadline
+       ) do
+    remaining = idle_deadline - System.monotonic_time(:millisecond)
 
-      {:feed_body, <<>>, false} ->
-        # Zero-length DATA without END_STREAM is a valid H2 flow-control
-        # no-op (RFC 7540 §6.1). Skip it — falling through to the general
-        # arm would emit `encode_request_chunk(<<>>, :chunked)` =
-        # "0\r\n\r\n", the chunked terminator, mid-request, truncating the
-        # body and corrupting the H1 connection for the upstream.
-        loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, recv_timeout)
+    if remaining <= 0 do
+      {:error, :inbound_body_timeout, conn}
+    else
+      receive do
+        {:feed_body, <<>>, true} ->
+          finish_request_body_checked(conn, framing, nil, declared_cl, sent)
 
-      {:feed_body, bytes, _end_stream?}
-      when framing == :content_length and is_integer(declared_cl) and
-             sent + byte_size(bytes) > declared_cl ->
-        # The H2 client is streaming MORE than its declared Content-Length. We
-        # already forwarded `Content-Length: declared_cl` to the H1 upstream, so
-        # the overflow bytes would be read as the start of the next request on
-        # the pooled keep-alive connection (request smuggling). Refuse them and
-        # drop the (now-dirty) worker.
-        {:error, {:content_length_overflow, declared_cl, sent + byte_size(bytes)}, conn}
+        {:feed_body, <<>>, false} ->
+          # Zero-length DATA without END_STREAM is a valid H2 flow-control
+          # no-op (RFC 7540 §6.1). Skip it — falling through to the general
+          # arm would emit `encode_request_chunk(<<>>, :chunked)` =
+          # "0\r\n\r\n", the chunked terminator, mid-request, truncating the
+          # body and corrupting the H1 connection for the upstream. It makes NO
+          # progress, so `idle_deadline` is intentionally NOT advanced.
+          loop_request_body(
+            owner_pid,
+            ref,
+            conn,
+            framing,
+            declared_cl,
+            sent,
+            recv_timeout,
+            idle_deadline
+          )
 
-      {:feed_body, bytes, end_stream?} ->
-        chunk = encode_request_chunk(bytes, framing)
+        {:feed_body, bytes, _end_stream?}
+        when framing == :content_length and is_integer(declared_cl) and
+               sent + byte_size(bytes) > declared_cl ->
+          # The H2 client is streaming MORE than its declared Content-Length. We
+          # already forwarded `Content-Length: declared_cl` to the H1 upstream, so
+          # the overflow bytes would be read as the start of the next request on
+          # the pooled keep-alive connection (request smuggling). Refuse them and
+          # drop the (now-dirty) worker.
+          {:error, {:content_length_overflow, declared_cl, sent + byte_size(bytes)}, conn}
 
-        case H1Connection.send_body_chunk(conn, chunk) do
-          {:ok, conn} ->
-            sent = sent + byte_size(bytes)
+        {:feed_body, bytes, end_stream?} ->
+          chunk = encode_request_chunk(bytes, framing)
 
-            if end_stream? do
-              finish_request_body_checked(conn, framing, nil, declared_cl, sent)
-            else
-              loop_request_body(owner_pid, ref, conn, framing, declared_cl, sent, recv_timeout)
-            end
+          case H1Connection.send_body_chunk(conn, chunk) do
+            {:ok, conn} ->
+              sent = sent + byte_size(bytes)
 
-          {:error, reason, conn} ->
-            {:error, reason, conn}
-        end
+              if end_stream? do
+                finish_request_body_checked(conn, framing, nil, declared_cl, sent)
+              else
+                # Real progress → reset the idle window from now.
+                loop_request_body(
+                  owner_pid,
+                  ref,
+                  conn,
+                  framing,
+                  declared_cl,
+                  sent,
+                  recv_timeout,
+                  System.monotonic_time(:millisecond) + recv_timeout
+                )
+              end
 
-      {:feed_trailers, h2_trailers} ->
-        trailers = TrailerTranslator.h2_trailers_to_chunked(h2_trailers)
+            {:error, reason, conn} ->
+              {:error, reason, conn}
+          end
 
-        finish_request_body_checked(
-          conn,
-          framing,
-          serialize_trailers(trailers),
-          declared_cl,
-          sent
-        )
+        {:feed_trailers, h2_trailers} ->
+          trailers = TrailerTranslator.h2_trailers_to_chunked(h2_trailers)
 
-      :abort ->
-        Logger.debug("[H2ToH1Translator] inbound abort received (RST_STREAM mid-upload)")
-        :aborted
-    after
-      # Per-chunk idle guard against an inbound H2 client that stops sending
-      # DATA mid-upload. Driven by the tenant-configurable `recv_timeout_ms`
-      # (was a hardcoded 60s) so slow-uplink tenants can tune it.
-      recv_timeout ->
-        {:error, :inbound_body_timeout, conn}
+          finish_request_body_checked(
+            conn,
+            framing,
+            serialize_trailers(trailers),
+            declared_cl,
+            sent
+          )
+
+        :abort ->
+          Logger.debug("[H2ToH1Translator] inbound abort received (RST_STREAM mid-upload)")
+          :aborted
+      after
+        # Idle guard: no progress within `recv_timeout` of the last real chunk
+        # (tenant-configurable `recv_timeout_ms`). `remaining` shrinks across
+        # zero-progress no-op frames so the drip case still expires.
+        remaining ->
+          {:error, :inbound_body_timeout, conn}
+      end
     end
   end
 
