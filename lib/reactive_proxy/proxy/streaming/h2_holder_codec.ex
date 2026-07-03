@@ -2672,8 +2672,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           # has to time out instead of getting a clean gateway error.
           case reason do
             r when r in [:no_capacity, :goaway] ->
-              send_inbound_rst(state, inbound_sid, h2_internal_error_for(r))
-              state
+              # Refused before promotion into `state.streams`: rebind so the RST's
+              # byte accounting is kept (returning the pre-RST state dropped it),
+              # and drop the dispatch-stashed `pending_rule_meta` entry — parity
+              # with the other refuse-before-promote sites, else this leaks one
+              # full-header entry per refusal on the long-lived inbound connection.
+              state = send_inbound_rst(state, inbound_sid, h2_internal_error_for(r))
+              drop_pending_meta(state, inbound_sid)
 
             _ ->
               # Operator visibility — parity with `H1PoolForwarder`'s early-
@@ -2694,7 +2699,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                 upstream_protocol: "HTTP/2"
               })
 
-              send_bridge_refused(state, inbound_sid, 502, "upstream_unreachable\r\n")
+              state = send_bridge_refused(state, inbound_sid, 502, "upstream_unreachable\r\n")
+              # Same refuse-before-promote leak guard as the sibling paths (drop
+              # on the post-send state so the updated HPACK/byte accounting survives).
+              drop_pending_meta(state, inbound_sid)
           end
         end
     end
