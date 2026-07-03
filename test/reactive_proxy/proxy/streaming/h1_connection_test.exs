@@ -124,6 +124,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
       assert got == expected
     end
 
+    test "a decoy header VALUE mentioning transfer-encoding does not frame the body as chunked" do
+      # W1.3: body framing must be decided per header LINE, not by substring-
+      # scanning the whole block. A bodyless GET whose header value happens to
+      # quote "Transfer-Encoding: chunked" must stay :none — otherwise
+      # send_body_eof appends a stray `0\r\n\r\n` that poisons the keep-alive
+      # connection.
+      {conn, peer} = loopback_pair_with_conn()
+      request_line = "GET /hello HTTP/1.1\r\n"
+
+      headers =
+        "Host: upstream.example\r\n" <>
+          "X-Debug: original request was Transfer-Encoding: chunked\r\n\r\n"
+
+      {:ok, conn} = H1Connection.send_request_head(conn, request_line, headers)
+      {:ok, _conn} = H1Connection.send_body_eof(conn, nil)
+
+      # The peer must receive ONLY the head — no chunked terminator appended.
+      expected = request_line <> headers
+      {:ok, got} = read_n(peer, byte_size(expected))
+      assert got == expected
+      # and nothing more is pending on the socket
+      assert {:error, :timeout} = :gen_tcp.recv(peer, 0, 100)
+    end
+
     test "subsequent send fails after upstream closes" do
       {conn, peer} = loopback_pair_with_conn()
       req = "GET /a HTTP/1.1\r\nHost: x\r\n\r\n"
@@ -325,6 +349,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
 
       assert {:error, _, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
       assert {:error, :not_drained} = H1Connection.confirm_drain(conn)
+    end
+
+    test "bytes after the chunked terminator → drain :discard (no pool reuse)" do
+      # W1.4: an upstream that sends bytes past the response boundary (a
+      # pipelined/injected extra response) must poison the connection — reusing
+      # it would parse the leftover as the next response's head (smuggling).
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      response =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" <>
+          "3\r\nabc\r\n0\r\n\r\n" <>
+          "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nSMUGGLED"
+
+      :ok = :gen_tcp.send(peer, response)
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      assert {:ok, _bytes, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      # only the legitimate chunked body reached the inbound client
+      {:ok, got} = read_n(inbound_client, byte_size("3\r\nabc\r\n0\r\n\r\n"))
+      assert got == "3\r\nabc\r\n0\r\n\r\n"
+
+      # the leftover "HTTP/1.1 200 OK..." must NOT make the worker reusable
+      assert :discard = H1Connection.confirm_drain(conn)
     end
   end
 

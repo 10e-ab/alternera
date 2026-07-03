@@ -204,6 +204,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               request_line: request_line,
               h1_request_headers: h1_request_headers,
               response_framing: :unset,
+              # Declared response Content-Length (integer) when framing is
+              # :content_length; nil otherwise. Enforced against the actual
+              # forwarded body byte count at end-of-stream so an upstream that
+              # over/under-delivers vs its Content-Length can't desync the
+              # reused inbound H1 connection (response smuggling).
+              response_content_length: nil,
               response_status: nil,
               recv_timeout_ms: recv_timeout_ms,
               # Captured upstream response info, signaled back to the
@@ -630,7 +636,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
 
         if end_stream? do
-          finalize_after_terminator(state, maybe_send_chunked_terminator(state, nil))
+          complete_or_close_content_length(state, maybe_send_chunked_terminator(state, nil))
         else
           state
         end
@@ -786,15 +792,64 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # `100 Continue` instead of a bare FIN, and the recorded exchange
         # shows 502 rather than a misleading interim 100.
         final_status = if status in 100..199, do: state.response_status, else: status
-        state = %{state | response_framing: framing, response_status: final_status}
+
+        state = %{
+          state
+          | response_framing: framing,
+            response_status: final_status,
+            response_content_length: declared_content_length(framing, h1_headers)
+        }
 
         if end_stream? do
-          finalize_after_terminator(state, maybe_send_chunked_terminator(state, nil))
+          complete_or_close_content_length(state, maybe_send_chunked_terminator(state, nil))
         else
           state
         end
     end
   end
+
+  # Content-Length framing only: the last transfer-coding is self-delimiting for
+  # :chunked, so only :content_length needs the actual body byte count checked
+  # against the upstream's declared length. A mismatch (over- or under-delivery)
+  # means the inbound H1 connection is now framed wrong; force it closed so the
+  # client never reads the next response's bytes as this body's tail.
+  defp complete_or_close_content_length(state, terminator_result) do
+    case verify_response_content_length(state) do
+      :ok ->
+        finalize_after_terminator(state, terminator_result)
+
+      {:error, reason} ->
+        Logger.warning("[H1ToH2Translator] response #{inspect(reason)}; forcing inbound close")
+
+        %{state | response_done?: true, request_done?: true, finalize_reason: reason}
+    end
+  end
+
+  defp verify_response_content_length(%{
+         response_framing: :content_length,
+         response_content_length: expected,
+         response_body_size: actual
+       })
+       when is_integer(expected) and actual != expected do
+    {:error, {:response_content_length_mismatch, expected, actual}}
+  end
+
+  defp verify_response_content_length(_state), do: :ok
+
+  defp declared_content_length(:content_length, h1_headers) do
+    case Enum.find(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
+      {_k, v} ->
+        case Integer.parse(String.trim(v)) do
+          {n, ""} when n >= 0 -> n
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp declared_content_length(_framing, _h1_headers), do: nil
 
   # Inbound socket closed mid-exchange: stop forwarding, release the upstream
   # H2 stream, and drive the loop to finalize with a non-`:complete` reason so
@@ -1347,6 +1402,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         )
     end
 
+    # Connection reuse safety: only a clean `:complete` leaves the inbound H1
+    # connection in a well-framed state. Any failure reason means either (a) we
+    # wrote the best-effort 502 with `Connection: close` (no head yet), or (b) a
+    # response head was sent but the body was truncated / left unterminated
+    # (upstream RST/close/idle mid-body, CL mismatch). In both cases the owner
+    # MUST close the inbound connection: reusing it would let the client read
+    # the next response's bytes as the previous body's tail (response smuggling)
+    # or hang waiting for a chunked terminator that never comes. Only `:complete`
+    # defers to the request-side keep-alive.
+    keep_alive_override = if reason == :complete, do: %{}, else: %{keep_alive?: false}
+
     summary = %{
       # `response_status` is nil until upstream HEADERS are processed. If the
       # exchange aborts first (timeout, upstream reset, inbound close), default
@@ -1380,7 +1446,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     send(
       state.owner_pid,
-      {:h1_to_h2_translator, state.ref, {:exchange_done, Map.merge(summary, summary_extra)}}
+      {:h1_to_h2_translator, state.ref,
+       {:exchange_done, summary |> Map.merge(keep_alive_override) |> Map.merge(summary_extra)}}
     )
 
     :ok

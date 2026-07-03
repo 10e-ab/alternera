@@ -636,20 +636,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── request body framing detection ───────────────────────────────────
 
+  # Determine the outbound request body framing from the header block so
+  # `send_body_eof/2` knows whether to emit a chunked terminator. Parse per
+  # header LINE (field-name match) rather than substring-scanning the whole
+  # block: a header *value* that happens to contain "transfer-encoding:" and
+  # "chunked" (e.g. a tracing/debug header quoting another request) must not
+  # flip a body-less request to :chunked, which would append a stray
+  # `0\r\n\r\n` and poison the pooled keep-alive connection.
   defp scan_request_body_mode(headers) do
-    bin = IO.iodata_to_binary(headers)
-    lower = String.downcase(bin)
+    headers
+    |> IO.iodata_to_binary()
+    |> :binary.split("\r\n", [:global])
+    |> Enum.reduce_while(:none, fn line, acc ->
+      case :binary.split(line, ":") do
+        [name, value] ->
+          case String.downcase(String.trim(name)) do
+            "transfer-encoding" ->
+              # chunked wins over any Content-Length (RFC 7230 §3.3.3)
+              if String.contains?(String.downcase(value), "chunked"),
+                do: {:halt, :chunked},
+                else: {:cont, acc}
 
-    cond do
-      String.contains?(lower, "transfer-encoding:") and String.contains?(lower, "chunked") ->
-        :chunked
+            "content-length" ->
+              {:cont, if(acc == :none, do: :content_length, else: acc)}
 
-      String.contains?(lower, "content-length:") ->
-        :content_length
+            _ ->
+              {:cont, acc}
+          end
 
-      true ->
-        :none
-    end
+        _ ->
+          {:cont, acc}
+      end
+    end)
   end
 
   ## ── response head reading ────────────────────────────────────────────
@@ -822,7 +840,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
            | phase: :response_done,
              drained?: true,
              recv_buffer: leftover,
-             response_trailers: trailers
+             response_trailers: trailers,
+             # Bytes after the chunked terminator mean the upstream sent past
+             # the response boundary (a pipelined/injected extra response). The
+             # pool serializes one request per checkout, so this connection must
+             # NOT be reused: on reuse `do_read_headers` would start from this
+             # leftover and parse attacker-controlled bytes as the next
+             # response's head → cross-request response smuggling.
+             discard?: conn.discard? or leftover != <<>>
          }}
 
       {:error, reason, acc, conn} ->

@@ -374,6 +374,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
 
       Task.await(task, 3_000)
     end
+
+    test "Transfer-Encoding + Content-Length together → 400 (TE/CL desync guard)" do
+      # W1.1: forwarding both framing headers lets a TE-framing peer and a
+      # CL-framing peer disagree on message boundaries → request smuggling.
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+            "Content-Length: 6\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" <>
+            "0\r\n\r\nSMUGGLED"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+
+      Task.await(task, 3_000)
+    end
+
+    test "non-chunked Transfer-Encoding → 400 (undeterminable body length)" do
+      # W1.2: a TE whose final coding isn't chunked leaves the body length
+      # undeterminable; body_mode_from would classify it :none and leave the
+      # bytes on the socket to be misparsed as the next request.
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n" <>
+            "Transfer-Encoding: identity\r\nConnection: close\r\n\r\nSMUGGLED"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 400")
+
+      Task.await(task, 3_000)
+    end
   end
 
   describe "keep-alive — back-to-back requests share the pool worker" do

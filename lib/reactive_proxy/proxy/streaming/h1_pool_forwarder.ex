@@ -1715,6 +1715,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             invalid_content_length?(headers) ->
               {:error, :invalid_content_length}
 
+            # Transfer-Encoding + Content-Length together (RFC 7230 §3.3.3): if
+            # we forward both, a TE-framing peer and a CL-framing peer disagree
+            # on the message boundary → request smuggling on the pooled upstream.
+            # `body_mode_from/1` frames by TE (chunked wins), but the verbatim
+            # send still carries the Content-Length. Reject (→ 400 + close).
+            is_binary(extracted.transfer_encoding) and not is_nil(extracted.content_length) ->
+              {:error, :te_and_content_length}
+
+            # Transfer-Encoding whose final coding isn't "chunked" (e.g.
+            # "identity", "gzip", or "chunked, gzip"): the body length is
+            # undeterminable, so `body_mode_from/1` classifies it :none and the
+            # body bytes are left on the socket to be misparsed as the next
+            # request line — smuggling / keep-alive desync. Reject.
+            is_binary(extracted.transfer_encoding) and
+                not chunked_final_te?(extracted.transfer_encoding) ->
+              {:error, :unsupported_transfer_encoding}
+
             # NUL in the Host value reaches the `:authority` pseudo on the
             # H1->H2 bridge (CR/LF are already excluded by line parsing).
             is_binary(extracted.host) and String.contains?(extracted.host, <<0>>) ->
@@ -1831,7 +1848,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp body_mode_from(%{transfer_encoding: te}) when is_binary(te) do
-    if String.contains?(String.downcase(te), "chunked"), do: :chunked, else: :none
+    # Only chunked-final TE reaches here (parse_request_head rejects the rest),
+    # so this is always :chunked; kept defensive.
+    if chunked_final_te?(te), do: :chunked, else: :none
   end
 
   defp body_mode_from(%{content_length: cl}) when is_binary(cl) do
@@ -1842,6 +1861,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp body_mode_from(_), do: :none
+
+  # RFC 7230 §3.3.1: `chunked` MUST be the final transfer-coding for a request
+  # body whose length is otherwise undetermined. We accept a request body only
+  # when the last coding in the (possibly comma-separated) list is `chunked`.
+  defp chunked_final_te?(te) do
+    te
+    |> String.downcase()
+    |> String.split(",")
+    |> List.last()
+    |> String.trim() == "chunked"
+  end
 
   defp parse_content_length(nil), do: 0
 
