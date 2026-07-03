@@ -608,7 +608,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     acc =
       state
       |> start_mock_recording(parsed)
-      |> Recording.capture_request_data(raw_body)
+      |> Recording.capture_request_data(recordable_request_body(parsed, raw_body))
 
     case send_inbound(state, response_bytes) do
       :ok ->
@@ -3383,7 +3383,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         acc =
           case parsed do
             %{prebuffered_body: raw_body} ->
-              Recording.capture_request_data(acc, raw_body)
+              Recording.capture_request_data(acc, recordable_request_body(parsed, raw_body))
 
             _ ->
               {_outcome, acc, _state} = drain_request_body_to_acc(state, parsed, acc)
@@ -3498,7 +3498,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp continue_exchange(state, conn, %{prebuffered_body: raw_body} = parsed, acc) do
     case H1Connection.send_body_chunk(conn, raw_body) do
       {:ok, conn} ->
-        acc = Recording.capture_request_data(acc, raw_body)
+        acc = Recording.capture_request_data(acc, recordable_request_body(parsed, raw_body))
         recv_phase(state, conn, parsed, acc)
 
       {:error, reason, _conn} ->
@@ -4515,15 +4515,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # Chunked variant with InspectionBuffer tee. Mirrors
-  # `pump_request_body_chunked/3` / `do_pump_chunked/5`, feeding each
-  # decoded chunk into `buf` alongside the upstream send.
+  # `pump_request_body_chunked/3` / `do_pump_chunked/6`. The upstream gets
+  # the RAW chunked wire bytes verbatim; the inspection buffer and the
+  # recording tee get the DECODED entity body via a parallel unwrap
+  # decoder (W7.2) — framing in either view corrupts the stored body/size
+  # and makes chunked+gzip bodies undecodable for matchers.
   defp pump_request_body_chunked_with_buf(state, conn, acc, buf) do
-    decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new()
-    do_pump_chunked_with_buf(state, conn, decoder, state.recv_buffer, acc, buf)
+    decoder = H1ChunkedDecoder.new()
+    cap_dec = H1ChunkedDecoder.new(unwrap: true)
+    do_pump_chunked_with_buf(state, conn, decoder, state.recv_buffer, acc, buf, cap_dec)
   end
 
-  defp do_pump_chunked_with_buf(state, conn, decoder, buffer, acc, buf) do
-    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
+  defp do_pump_chunked_with_buf(state, conn, decoder, buffer, acc, buf, cap_dec) do
+    case H1ChunkedDecoder.feed(decoder, buffer) do
       {:done, consumed, leftover, _request_trailers} ->
         # `consumed` is the raw chunked wire stream INCLUDING the final
         # `0\r\n\r\n` terminator (raw passthrough decoder) — do not send a
@@ -4531,10 +4535,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # the pooled keep-alive connection for the next request.
         with {:ok, conn} <- H1Connection.send_body_chunk(conn, consumed),
              {:ok, conn} <- H1Connection.finish_raw_body(conn) do
-          {_tag, buf} = InspectionBuffer.feed(buf, consumed)
+          {decoded, _cap_dec} = unwrap_chunked_for_capture(cap_dec, consumed)
+          {_tag, buf} = InspectionBuffer.feed(buf, decoded)
 
           {:ok, %{state | recv_buffer: leftover}, conn,
-           Recording.capture_request_data(acc, consumed), buf}
+           Recording.capture_request_data(acc, decoded), buf}
         else
           err ->
             _ = InspectionBuffer.release(buf)
@@ -4544,7 +4549,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:more, consumed, new_decoder} ->
         case H1Connection.send_body_chunk(conn, consumed) do
           {:ok, conn} ->
-            {_tag, buf} = InspectionBuffer.feed(buf, consumed)
+            {decoded, cap_dec} = unwrap_chunked_for_capture(cap_dec, consumed)
+            {_tag, buf} = InspectionBuffer.feed(buf, decoded)
 
             case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
               {:ok, more_bytes} ->
@@ -4553,8 +4559,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
                   conn,
                   new_decoder,
                   more_bytes,
-                  Recording.capture_request_data(acc, consumed),
-                  buf
+                  Recording.capture_request_data(acc, decoded),
+                  buf,
+                  cap_dec
                 )
 
               {:error, reason} ->
@@ -4622,24 +4629,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp pump_request_body_chunked(state, conn, acc) do
-    decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new()
-    do_pump_chunked(state, conn, decoder, state.recv_buffer, acc)
+    decoder = H1ChunkedDecoder.new()
+    cap_dec = H1ChunkedDecoder.new(unwrap: true)
+    do_pump_chunked(state, conn, decoder, state.recv_buffer, acc, cap_dec)
   end
 
-  defp do_pump_chunked(state, conn, decoder, buffer, acc) do
-    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
+  defp do_pump_chunked(state, conn, decoder, buffer, acc, cap_dec) do
+    case H1ChunkedDecoder.feed(decoder, buffer) do
       {:done, consumed, leftover, _request_trailers} ->
         # `consumed` already ends with the client's `0\r\n\r\n` terminator
-        # (raw passthrough decoder) — see `do_pump_chunked_with_buf/6`.
+        # (raw passthrough decoder) — see `do_pump_chunked_with_buf/7`.
         with {:ok, conn} <- H1Connection.send_body_chunk(conn, consumed),
              {:ok, conn} <- H1Connection.finish_raw_body(conn) do
+          {decoded, _cap_dec} = unwrap_chunked_for_capture(cap_dec, consumed)
+
           {:ok, %{state | recv_buffer: leftover}, conn,
-           Recording.capture_request_data(acc, consumed)}
+           Recording.capture_request_data(acc, decoded)}
         end
 
       {:more, consumed, new_decoder} ->
         case H1Connection.send_body_chunk(conn, consumed) do
           {:ok, conn} ->
+            {decoded, cap_dec} = unwrap_chunked_for_capture(cap_dec, consumed)
+
             case do_recv_inbound(%{state | recv_buffer: <<>>}, 0, state.read_timeout_ms) do
               {:ok, more_bytes} ->
                 do_pump_chunked(
@@ -4647,7 +4659,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
                   conn,
                   new_decoder,
                   more_bytes,
-                  Recording.capture_request_data(acc, consumed)
+                  Recording.capture_request_data(acc, decoded),
+                  cap_dec
                 )
 
               {:error, reason} ->
@@ -4662,6 +4675,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:error, reason, conn}
     end
   end
+
+  # W7.2: decode the raw chunked wire segment consumed this step into the
+  # entity-body view for the recording tee / inspection buffer. The
+  # upstream send keeps the verbatim wire bytes; only the CAPTURE views
+  # unwrap. `consumed` is a prefix-continuation of the same wire stream
+  # the framing decoder just validated, so the unwrap decoder tracks it
+  # split-for-split (`:error` is unreachable in practice; fall back to the
+  # raw bytes like `capture_response_chunk/2` does, and log).
+  #
+  # Public (`@doc false`) so the unit tests can pin the decoded-view
+  # capture without a full exchange.
+  @doc false
+  def unwrap_chunked_for_capture(:done, _consumed), do: {<<>>, :done}
+
+  def unwrap_chunked_for_capture(cap_dec, consumed) do
+    case H1ChunkedDecoder.feed(cap_dec, consumed) do
+      {:more, decoded, next} ->
+        {decoded, next}
+
+      {:done, decoded, _leftover, _trailers} ->
+        {decoded, :done}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H1PoolForwarder] chunked capture decode failed: #{inspect(reason)}; " <>
+            "capturing raw wire bytes for this segment"
+        )
+
+        {consumed, :done}
+    end
+  end
+
+  # W7.2: the recording view of a prebuffered request body. `raw_body` is
+  # the exact wire bytes kept for verbatim upstream replay; for a chunked
+  # request those carry transfer framing, which must never reach the
+  # stored body (wrong body/size; chunked+gzip becomes undecodable).
+  #
+  # Public (`@doc false`) for the unit tests.
+  @doc false
+  def recordable_request_body(%{body_mode: :chunked}, raw_body),
+    do: unwrap_chunked_body(raw_body)
+
+  def recordable_request_body(_parsed, raw_body), do: raw_body
 
   ## ── response receive ──────────────────────────────────────────────────
 

@@ -23,10 +23,14 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
+
   @doc """
-  Evaluate the spy's assertions against the response. Mirrors
-  `H2HolderCodec.evaluate_spy_assertions/4` exactly — same `TestExecutor`
-  call, same `environment_id` threading, same error-to-`:success` fallback.
+  Evaluate the spy's assertions against the response — the single shared
+  evaluation path for the H1 pool forwarder, the H2 holder codec, and the
+  H1→H2 bridge translator: same `TestExecutor` call, same `environment_id`
+  threading, same crash fallback (a crashed evaluation reports `:failure`
+  with the crash reason — never a false `:success`).
 
   `resp_headers_list` is a `[{name, value}]` list from either
   `H1Connection.recv_response_head/2` (H1) or `Bridge.HeaderTranslator.response_h2_to_h1/1`
@@ -39,6 +43,14 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   assertions on H1→H1 buffer via `recv_spy_buffered_body/6` and pass the real
   bytes here (or `<<>>` when the body exceeds the per-tenant cap).
 
+  `body_bin` carries the WIRE bytes (transfer framing already stripped by
+  the buffering path, `Content-Encoding` still applied). A compressed body
+  is decompressed here via `decode_body_for_eval/3` so body assertions see
+  the decoded text — the same view the request-side matchers get. A body
+  that can't be decoded (unknown/multi coding, corrupt stream, decoded size
+  over the per-tenant cap) evaluates against `<<>>` (partial eval, matching
+  the buffer-overflow leg) rather than against compressed bytes.
+
   Returns `{spy_status, assertion_results}` where `spy_status` is
   `:success | :failure` and `assertion_results` is a map carrying the
   per-assertion outcomes plus `:evaluation_duration_us`.
@@ -47,8 +59,9 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
           {:success | :failure, map()}
   def evaluate(spy_info, resp_headers_list, response_time_us, body_bin) do
     request = Map.get(spy_info, :rule_request) || %{}
-    response = build_response_for_spy(resp_headers_list, response_time_us, body_bin)
     tenant_id = Map.get(spy_info, :tenant_id)
+    body_bin = decode_body_for_eval(body_bin, resp_headers_list, tenant_id)
+    response = build_response_for_spy(resp_headers_list, response_time_us, body_bin)
 
     test = %{
       id: Map.get(spy_info, :test_id),
@@ -75,12 +88,67 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
     {status, results}
   rescue
     e ->
-      Logger.warning(
+      Logger.error(
         "[SpyInjection] spy evaluation error: " <>
           Exception.format(:error, e, __STACKTRACE__)
       )
 
-      {:success, %{assertions: []}}
+      # A crashed evaluation must not report success: the client would see
+      # `reactive-proxy-test-result: success` (and a :success
+      # test_executions row) for assertions that never ran. Report a
+      # failure carrying the crash reason instead — it flows into the
+      # `reactive-proxy-test-failure-reason` header and the persisted
+      # assertion_results.
+      {:failure,
+       %{
+         assertions: [
+           %{
+             passed: false,
+             reason: "spy evaluation crashed in the proxy: " <> Exception.message(e)
+           }
+         ]
+       }}
+  end
+
+  @doc """
+  Decode `body_bin` per the response's `Content-Encoding` so body
+  assertions evaluate against the same decoded view the request-side
+  matchers get (W7.1). Header-name lookup is case-insensitive (project
+  convention — header keys are stored original-case).
+
+  Decompression is bounded: it runs through `InspectionBuffer` (slice-fed,
+  decoded-size cap = `body_cap(tenant_id)`), so a decompression bomb trips
+  the cap instead of inflating unbounded. Any non-decodable body — unknown
+  or layered codings, corrupt stream, over-cap decoded size — returns
+  `<<>>` (partial eval, same semantics as the buffer-overflow leg); it is
+  never evaluated as compressed bytes.
+  """
+  @spec decode_body_for_eval(binary(), [{String.t(), String.t()}], binary() | nil) :: binary()
+  def decode_body_for_eval(<<>>, _resp_headers_list, _tenant_id), do: <<>>
+
+  def decode_body_for_eval(body_bin, resp_headers_list, tenant_id) do
+    case response_content_encoding(resp_headers_list) do
+      :identity ->
+        body_bin
+
+      encoding ->
+        buf = InspectionBuffer.allocate(body_cap(tenant_id), encoding, tenant_id: tenant_id)
+        {_tag, buf} = InspectionBuffer.feed(buf, body_bin)
+
+        case InspectionBuffer.complete(buf) do
+          {:ok, decoded} ->
+            decoded
+
+          {:skip, reason} ->
+            Logger.warning(
+              "[SpyInjection] response body not decodable for spy eval " <>
+                "(encoding=#{inspect(encoding)}, reason=#{inspect(reason)}); " <>
+                "evaluating body assertions against an empty body"
+            )
+
+            <<>>
+        end
+    end
   end
 
   @doc """
@@ -219,6 +287,39 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   end
 
   ## ── internal helpers ─────────────────────────────────────────────────────
+
+  # The response's effective content coding for spy-eval decompression.
+  # Repeated `Content-Encoding` headers mean layered codings — unsupported.
+  defp response_content_encoding(resp_headers_list) do
+    values =
+      for {k, v} <- resp_headers_list,
+          String.downcase(to_string(k)) == "content-encoding",
+          do: v
+
+    case values do
+      [] -> :identity
+      [value] -> encoding_atom(value)
+      _multi -> :unsupported
+    end
+  end
+
+  # Map a Content-Encoding value to a supported encoding atom. NEVER use
+  # String.to_atom/1 on a wire-controlled value (atom-table DoS). Unknown
+  # and comma-multi codings map to the fixed `:unsupported` sentinel so
+  # `InspectionBuffer.allocate/3` transitions to :encoding_unsupported and
+  # the body assertions evaluate against `<<>>`. Mirrors
+  # `H1PoolForwarder.encoding_atom/1` / `H2HolderCodec`'s request-side map.
+  defp encoding_atom(value) do
+    case value |> to_string() |> String.trim() |> String.downcase() do
+      "identity" -> :identity
+      "gzip" -> :gzip
+      "x-gzip" -> :gzip
+      "deflate" -> :deflate
+      "br" -> :br
+      "zstd" -> :zstd
+      _ -> :unsupported
+    end
+  end
 
   defp do_assertions_touch_body?(%{} = node) do
     inner = Map.get(node, "assertions") || Map.get(node, :assertions) || []

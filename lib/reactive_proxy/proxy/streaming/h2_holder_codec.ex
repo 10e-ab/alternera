@@ -1195,6 +1195,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # True when a decoded response HEADERS block is an interim (1xx) head.
+  # Blocks without `:status` (trailers) are never interim.
+  #
+  # Public (`@doc false`) so the unit tests can pin the routing predicate.
+  @doc false
+  def interim_response_head?(decoded) do
+    case Enum.find_value(decoded, fn
+           {":status", v} -> v
+           _ -> nil
+         end) do
+      <<?1, _::binary-size(2)>> -> true
+      _ -> false
+    end
+  end
+
   # Emit an informational (1xx) response HEADERS frame verbatim — RFC 7540 §8.1
   # allows zero or more 1xx HEADERS before the final response. No recording
   # capture, no spy/transform evaluation, no END_STREAM, no stream release: this
@@ -3415,8 +3430,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_to_inbound(state, sid, {:headers, decoded, end_stream?}) do
-    decoded = maybe_apply_response_transformations(state, sid, decoded)
-    handle_response_headers(state, sid, decoded, end_stream?)
+    # W7.9: an interim (1xx) head is NOT the response — route it around
+    # transformations / recording / spy handling straight to the client,
+    # exactly like the bridge translator's `:interim_response` event.
+    # Pre-fix a 1xx reaching `handle_response_headers` was treated as the
+    # final head: a spy-buffered stream stored it as `buffered_headers`
+    # (then the real head overwrote it — the 1xx never reached the
+    # client), and non-spy streams recorded/spy-injected into the 1xx
+    # (pinning `response_status` to 103 via the first-wins capture).
+    # A 1xx with END_STREAM is malformed per RFC 9113 §8.1 — let the
+    # normal path close the stream out.
+    if not end_stream? and interim_response_head?(decoded) do
+      emit_interim_response_headers(state, sid, decoded)
+    else
+      decoded = maybe_apply_response_transformations(state, sid, decoded)
+      handle_response_headers(state, sid, decoded, end_stream?)
+    end
   end
 
   defp dispatch_to_inbound(state, sid, {:data, bytes, end_stream?}) do

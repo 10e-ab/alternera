@@ -80,6 +80,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     end
   end
 
+  defmodule InformPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      # RFC 8297 Early Hints: an interim 103 HEADERS precedes the final
+      # response on the same stream.
+      conn = Plug.Conn.inform(conn, 103, [{"link", "</style.css>; rel=preload"}])
+
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "after interim")
+    end
+  end
+
   defp start_bandit(plug \\ HelloPlug) do
     {:ok, pid} =
       Bandit.start_link(
@@ -271,6 +289,101 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
     assert_receive {:codec_done, {:ok, summary}}, 5_000
     assert summary.streams_total == 1
+  end
+
+  test "interim 1xx HEADERS are forwarded to the client before the final response (W7.9)" do
+    {bandit_sup, upstream_port} = start_bandit(InformPlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    {test_sock, codec_sock} = loopback_pair()
+    parent = self()
+
+    codec_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            result =
+              H2HolderCodec.handle_connection(codec_sock,
+                tenant_id: "interim-tenant",
+                client_ip: "127.0.0.1",
+                upstream_scheme: :http,
+                idle_timeout_ms: 10_000
+              )
+
+            send(parent, {:codec_done, result})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(codec_sock, codec_pid)
+    send(codec_pid, :start)
+
+    Process.flag(:trap_exit, true)
+
+    ps = peer_state()
+    {{:settings, false, _}, ps} = recv_one_frame(test_sock, ps)
+    {{:window_update, 0, _}, ps} = recv_one_frame(test_sock, ps)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0, 0, <<>>))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x4, 0x1, 0, <<>>))
+    {{:settings, true, []}, ps} = recv_one_frame(test_sock, ps)
+
+    client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+    request_headers = [
+      {":method", "GET"},
+      {":scheme", "http"},
+      {":authority", "127.0.0.1:#{upstream_port}"},
+      {":path", "/"},
+      {"user-agent", "h2-holder-codec-interim-test/1"}
+    ]
+
+    {:ok, header_block, _client_hpack} = H2HpackCodecPair.encode(client_hpack, request_headers)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
+
+    # First HEADERS on stream 1: the interim 103, forwarded verbatim,
+    # WITHOUT END_STREAM. HPACK is stateful per connection — the same
+    # client decoder must decode both blocks in arrival order.
+    {interim, ps} = recv_one_frame(test_sock, ps)
+    assert {:headers, 1, false, true, interim_block} = interim
+
+    decoder = H2HpackCodecPair.new(4096, 4096)
+    {:ok, interim_decoded, decoder} = H2HpackCodecPair.decode(decoder, interim_block)
+
+    assert {":status", "103"} in interim_decoded
+
+    assert Enum.any?(interim_decoded, fn {k, v} ->
+             k == "link" and v =~ "rel=preload"
+           end)
+
+    # Then the final 200 HEADERS + DATA.
+    {final, ps} = recv_one_frame(test_sock, ps)
+    assert {:headers, 1, _end_stream?, true, final_block} = final
+    {:ok, final_decoded, _decoder} = H2HpackCodecPair.decode(decoder, final_block)
+    assert {":status", "200"} in final_decoded
+
+    body = drain_body(test_sock, ps, 1, "")
+    assert body == "after interim"
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, _summary}}, 5_000
+  end
+
+  test "interim_response_head?/1 — 1xx routing predicate (W7.9)" do
+    assert H2HolderCodec.interim_response_head?([{":status", "100"}])
+    assert H2HolderCodec.interim_response_head?([{":status", "103"}, {"link", "<x>"}])
+    refute H2HolderCodec.interim_response_head?([{":status", "200"}])
+    refute H2HolderCodec.interim_response_head?([{":status", "999"}])
+    # Trailers / malformed blocks carry no :status — never interim.
+    refute H2HolderCodec.interim_response_head?([{"x-checksum", "abc"}])
+    refute H2HolderCodec.interim_response_head?([])
   end
 
   test "stale-connection reaper (Process.exit :timeout) is handled as a clean reap, not a fault" do

@@ -568,11 +568,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       # Feature 024 T104 (Phase G): WS upgrades no longer fall back to
       # `ByteFaithfulForward`. The streaming `WebSocketUpgrade` module
       # owns the handshake. This unit-level test verifies the routing
-      # decision was made — the test upstream answers 200 (not 101)
-      # so the upgrade fails inside `WebSocketUpgrade`, which writes a
-      # 500 to inbound (reached upstream, upgrade declined — 502 is
-      # reserved for "couldn't connect") and returns `{:error, _}`; the
-      # forwarder maps that to `:ok`. End-to-end WS behaviour is covered in
+      # decision was made — the test upstream answers 200 (not 101), so
+      # the upgrade is declined inside `WebSocketUpgrade`, which forwards
+      # the upstream's ACTUAL response head verbatim (W6.4 — a 401/403/
+      # 302/... auth flow must reach the client; pre-W6.4 this synthesized
+      # a generic 500) and returns `{:error, _}`; the forwarder maps that
+      # to `:ok`. End-to-end WS behaviour is covered in
       # `system_test/byte_faithful_websocket_*` and `websocket_protocol_test.exs`.
       {upstream_port, _} =
         start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
@@ -599,7 +600,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       # `:hijacked` = handshake succeeded + relay completed (won't
       # happen here since upstream answers 200, not 101);
       # `:ok`        = WebSocketUpgrade returned {:error, _} after
-      #                writing a 502 to inbound (expected here);
+      #                forwarding the declined-upgrade response to inbound
+      #                (expected here);
       # `{:error,_}` = unexpected forwarder-level error (also accepted
       #                for robustness as the upstream-non-101 path may
       #                evolve).
@@ -607,11 +609,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       assert result in [:ok, :hijacked] or match?({:error, _}, result),
              "expected WS handoff to streaming upgrade, got: #{inspect(result)}"
 
-      # Inbound should have received a 500 (upstream reached but didn't
-      # speak WS — 502 is reserved for "couldn't connect").
+      # W6.4: the upstream's actual non-101 response head is forwarded
+      # verbatim (it declined the upgrade with a 200), NOT replaced by a
+      # synthesized proxy 500 — otherwise clients can't complete
+      # 401/403/302 auth flows against WS endpoints.
       case :gen_tcp.recv(client_sock, 0, 1_000) do
         {:ok, data} ->
-          assert data =~ "HTTP/1.1 500", "expected 500 from failed upgrade, got: #{inspect(data)}"
+          assert data =~ "HTTP/1.1 200",
+                 "expected the upstream's non-101 response forwarded verbatim, got: #{inspect(data)}"
 
         {:error, :closed} ->
           # Inbound already closed by cleanup — acceptable, the routing
@@ -1233,6 +1238,57 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       assert resp_body == wire
 
       Task.await(task, 10_000)
+    end
+  end
+
+  describe "chunked request-body capture — decoded view, never wire framing (W7.2)" do
+    test "unwrap_chunked_for_capture/2 strips framing across odd split boundaries" do
+      body = :binary.copy("hello world! ", 500)
+      wire = chunk_wire(body, 64)
+
+      # Feed the raw wire stream in odd-sized slices, the way the pump's
+      # per-recv `consumed` segments arrive (splits land mid-size-line,
+      # mid-chunk, mid-CRLF).
+      {decoded_parts, final_dec} =
+        wire
+        |> :binary.bin_to_list()
+        |> Enum.chunk_every(37)
+        |> Enum.map(&:binary.list_to_bin/1)
+        |> Enum.reduce({[], H1ChunkedDecoder.new(unwrap: true)}, fn slice, {parts, dec} ->
+          {decoded, next} = H1PoolForwarder.unwrap_chunked_for_capture(dec, slice)
+          {[decoded | parts], next}
+        end)
+
+      assert final_dec == :done
+      assert decoded_parts |> Enum.reverse() |> IO.iodata_to_binary() == body
+    end
+
+    test "unwrap_chunked_for_capture/2 is a no-op once done (trailing empty feeds)" do
+      wire = chunk_wire("abc", 16)
+
+      {decoded, dec} =
+        H1PoolForwarder.unwrap_chunked_for_capture(H1ChunkedDecoder.new(unwrap: true), wire)
+
+      assert decoded == "abc"
+      assert dec == :done
+
+      assert {<<>>, :done} = H1PoolForwarder.unwrap_chunked_for_capture(:done, "garbage")
+    end
+
+    test "recordable_request_body/2 unwraps chunked prebuffered bodies, passes others verbatim" do
+      body = "prebuffered entity"
+      wire = chunk_wire(body, 8)
+
+      # Chunked prebuffer: the stored body must be the entity bytes, not
+      # `8\r\n…\r\n0\r\n\r\n` (which also breaks storage-side gunzip on
+      # chunked+gzip uploads).
+      assert H1PoolForwarder.recordable_request_body(%{body_mode: :chunked}, wire) == body
+
+      # Content-length raw bytes ARE the entity body — verbatim.
+      assert H1PoolForwarder.recordable_request_body(
+               %{body_mode: :content_length, content_length: byte_size(body)},
+               body
+             ) == body
     end
   end
 
