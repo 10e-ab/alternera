@@ -2097,11 +2097,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp gather_h2c_upgrade_body(state, %{body_mode: :none}), do: {:ok, state, <<>>}
 
   defp gather_h2c_upgrade_body(state, %{body_mode: :content_length, content_length: n}) do
-    # `read_n_raw` reads exactly `n` bytes (recv_buffer first, then socket) and
-    # leaves any pipelined bytes after the body untouched in recv_buffer.
-    case read_n_raw(state, n, []) do
-      {:ok, state, raw} -> {:ok, state, raw}
-      {:error, _} = err -> err
+    # Bound the fully-buffered upgrade body: `read_n_raw` reads exactly the
+    # declared Content-Length into memory before handoff, so an attacker
+    # advertising `Content-Length: 2_000_000_000` with a slow trickle would
+    # buffer gigabytes (or OOM). Cap at the tenant's inspection-buffer limit,
+    # mirroring `body_inspection_eligible?/2`. h2c upgrade requests carry a
+    # small body or none in practice.
+    cap = inspection_buf_cap(state)
+
+    if n > cap do
+      Logger.warning("[H1PoolForwarder] h2c upgrade body #{n} exceeds cap #{cap}; refusing (502)")
+
+      {:error, :h2c_body_too_large}
+    else
+      # `read_n_raw` reads exactly `n` bytes (recv_buffer first, then socket) and
+      # leaves any pipelined bytes after the body untouched in recv_buffer.
+      case read_n_raw(state, n, []) do
+        {:ok, state, raw} -> {:ok, state, raw}
+        {:error, _} = err -> err
+      end
     end
   end
 
