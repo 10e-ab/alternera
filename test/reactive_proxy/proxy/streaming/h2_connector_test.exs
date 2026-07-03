@@ -84,7 +84,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
         Process.sleep(2_000)
       end)
 
-      assert {:ok, socket, _peer_settings, _extra, _leftover} =
+      assert {:ok, socket, _peer_settings, _extra, _trailing, _leftover} =
                H2Connector.open("127.0.0.1", port, :http,
                  connect_timeout_ms: 2_000,
                  handshake_timeout_ms: 2_000
@@ -99,6 +99,56 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
       assert advertised >= 65_535
       assert advertised <= 4_194_304
       assert H2Connector.initial_stream_recv_window() in 65_535..4_194_304
+
+      :gen_tcp.close(socket)
+    end
+  end
+
+  describe "frames batched after peer SETTINGS (W8.5)" do
+    test "PING / GOAWAY / WINDOW_UPDATE riding the SETTINGS batch are returned for replay, not discarded" do
+      # Pre-fix only WINDOW_UPDATE(0) was recovered (as a credit sum); a PING
+      # went unanswered and a GOAWAY was missed entirely — the holder treated
+      # a connection the peer was already shutting down as healthy.
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+      {:ok, port} = :inet.port(listener)
+
+      ping_payload = <<1, 2, 3, 4, 5, 6, 7, 8>>
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 2_000)
+        :gen_tcp.close(listener)
+        {:ok, _preface} = :gen_tcp.recv(sock, 24, 2_000)
+        {:ok, _settings} = read_client_settings(sock, H2FrameRouter.new())
+
+        # One TCP write: SETTINGS + PING + WINDOW_UPDATE(0) + GOAWAY(NO_ERROR)
+        # + the ACK for the client's SETTINGS.
+        batch =
+          encode_frame(0x4, 0, 0, <<>>) <>
+            encode_frame(0x6, 0, 0, ping_payload) <>
+            encode_frame(0x8, 0, 0, <<0::1, 1000::31>>) <>
+            encode_frame(0x7, 0, 0, <<0::1, 0::31, 0::32>>) <>
+            encode_frame(0x4, 0x1, 0, <<>>)
+
+        :ok = :gen_tcp.send(sock, batch)
+        Process.sleep(2_000)
+      end)
+
+      assert {:ok, socket, _peer_settings, extra, trailing, _leftover} =
+               H2Connector.open("127.0.0.1", port, :http,
+                 connect_timeout_ms: 2_000,
+                 handshake_timeout_ms: 2_000
+               )
+
+      assert {:ping, false, ping_payload} in trailing
+      assert {:window_update, 0, 1000} in trailing
+      assert Enum.any?(trailing, &match?({:goaway, _, _, _}, &1))
+
+      # The post-SETTINGS WINDOW_UPDATE rides `trailing` (replayed through the
+      # holder's normal frame handling) — it must NOT also be pre-credited, or
+      # the send window inflates past what the peer granted.
+      assert extra == 0
 
       :gen_tcp.close(socket)
     end

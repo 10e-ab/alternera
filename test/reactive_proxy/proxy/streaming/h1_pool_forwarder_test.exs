@@ -416,6 +416,50 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  describe "absolute-form request line (proxy form)" do
+    test "normalized to origin-form on the upstream send (W8.16)" do
+      # RFC 9112 §3.2.2: absolute-form is what a client sends a PROXY; some
+      # origin servers 400 it. Pre-fix the pool path forwarded the request
+      # line verbatim (the bridges already normalize via the H2 :path).
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+      parent = self()
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        {:ok, req} = :gen_tcp.recv(sock, 0, 5_000)
+        [line | _] = String.split(req, "\r\n")
+        send(parent, {:upstream_request_line, line})
+        :ok = :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        :gen_tcp.close(sock)
+      end)
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-absform-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET http://127.0.0.1:#{upstream_port}/abs-path?q=1 HTTP/1.1\r\n" <>
+            "Host: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Connection: close\r\n\r\n"
+        )
+
+      assert_receive {:upstream_request_line, line}, 5_000
+      assert line == "GET /abs-path?q=1 HTTP/1.1"
+
+      {:ok, response} = recv_response(client_sock)
+      assert response =~ "HTTP/1.1 200"
+      assert response =~ "ok"
+
+      _ = Task.await(task, 5_000)
+      _ = :gen_tcp.close(client_sock)
+    end
+  end
+
   describe "keep-alive — back-to-back requests share the pool worker" do
     test "two sequential requests on one inbound connection succeed" do
       {upstream_port, _} =

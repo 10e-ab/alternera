@@ -63,6 +63,31 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
     end
   end
 
+  describe "connect_bound_initial_data?/1 — fragmented CONNECT routing (W8.12)" do
+    alias ReactiveProxy.Proxy.HttpProxyServer
+
+    test "complete CONNECT head routes to the parse front door" do
+      assert HttpProxyServer.connect_bound_initial_data?("CONNECT example.com:443 HTTP/1.1\r\n")
+    end
+
+    test "fragments that are prefixes of \"CONNECT \" also route there" do
+      # Pre-fix only the full "CONNECT " prefix matched; a first segment of
+      # "CONN" fell through to the streaming H1 codec, which then parsed the
+      # completed CONNECT as a regular request (mis-tunneled MITM traffic).
+      for frag <- ["C", "CO", "CON", "CONN", "CONNE", "CONNEC", "CONNECT"] do
+        assert HttpProxyServer.connect_bound_initial_data?(frag),
+               "expected #{inspect(frag)} to be CONNECT-bound"
+      end
+    end
+
+    test "non-CONNECT data does not" do
+      refute HttpProxyServer.connect_bound_initial_data?("GET / HTTP/1.1\r\n")
+      refute HttpProxyServer.connect_bound_initial_data?("G")
+      refute HttpProxyServer.connect_bound_initial_data?("CONNECTX / HTTP/1.1\r\n")
+      refute HttpProxyServer.connect_bound_initial_data?("")
+    end
+  end
+
   describe "peek_request_headers/1 — gap #3 (header-authed dispatch)" do
     alias ReactiveProxy.Proxy.HttpProxyServer
 

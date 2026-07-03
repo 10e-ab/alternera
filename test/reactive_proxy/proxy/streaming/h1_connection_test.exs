@@ -258,6 +258,71 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
     end
   end
 
+  describe "non-keep-alive responses never re-enter the pool (W8.7)" do
+    test "upstream `Connection: close` → confirm_drain :discard after a full drain" do
+      # Pre-fix the fully-drained worker was checked back in even though the
+      # upstream announced it will close — the next request on this worker
+      # raced the upstream FIN and got a 502.
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok =
+        :gen_tcp.send(
+          peer,
+          "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+        )
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      {:ok, 5, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      assert :discard = H1Connection.confirm_drain(conn)
+    end
+
+    test "`Connection: close` in a token list is honored" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok =
+        :gen_tcp.send(
+          peer,
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: foo, Close\r\n\r\nok"
+        )
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      {:ok, 2, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      assert :discard = H1Connection.confirm_drain(conn)
+    end
+
+    test "HTTP/1.0 response without keep-alive → :discard" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      {:ok, 2, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      assert :discard = H1Connection.confirm_drain(conn)
+    end
+
+    test "HTTP/1.0 response WITH `Connection: keep-alive` stays poolable" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _} = inbound_pair()
+
+      :ok =
+        :gen_tcp.send(
+          peer,
+          "HTTP/1.0 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
+        )
+
+      {:ok, 200, _, _, conn} = H1Connection.recv_response_head(conn, 1_000)
+      {:ok, 2, conn} = H1Connection.recv_body_to(conn, inbound_server, [])
+
+      assert :ok = H1Connection.confirm_drain(conn)
+    end
+  end
+
   describe "recv_body_to + confirm_drain — content-length" do
     test "forwards exactly N bytes to inbound and drains :ok" do
       {conn, peer} = loopback_pair_with_conn()

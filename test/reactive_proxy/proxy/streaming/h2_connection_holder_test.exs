@@ -104,6 +104,66 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
   # ── tests ──────────────────────────────────────────────────────────────
 
+  defmodule BadCapacityStub do
+    @moduledoc false
+    # Stands in for a registered holder whose :capacity call yields something
+    # the scan can't use (mid-teardown holder, future shape drift). Stays
+    # alive so BOTH the fast-path scan and the coordinator's re-scan see it
+    # — a stub that crashes once would be pruned from the registry and let
+    # the second scan self-heal.
+    use GenServer
+
+    def start(key), do: GenServer.start(__MODULE__, key)
+
+    @impl GenServer
+    def init(key) do
+      {:ok, _} = Registry.register(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key, nil)
+      {:ok, :no_state}
+    end
+
+    @impl GenServer
+    def handle_call(:capacity, _from, state), do: {:reply, :garbage, state}
+  end
+
+  describe "connector-batch frame replay at init (W8.5)" do
+    test "a PING batched with the peer's SETTINGS gets its ACK" do
+      ping_payload = <<9, 8, 7, 6, 5, 4, 3, 2>>
+
+      {_holder, peer} =
+        loopback_pair_with_holder(init_pending_frames: [{:ping, false, ping_payload}])
+
+      {frame, _ps} = recv_one_frame(peer, peer_state())
+      assert {:ping, true, ^ping_payload} = frame
+    end
+
+    test "a GOAWAY batched with the peer's SETTINGS marks the holder draining" do
+      {holder, _peer} =
+        loopback_pair_with_holder(init_pending_frames: [{:goaway, 0, 0x0, <<>>}])
+
+      assert {:ok, %{draining?: true}} = H2ConnectionHolder.capacity(holder)
+    end
+  end
+
+  describe "acquire/5 — candidate scan resilience (W8.4)" do
+    test "one bad candidate is skipped, not allowed to abort the whole scan" do
+      # Pre-fix the rescue/catch wrapped the WHOLE reduce: one bad candidate
+      # aborted the scan → :spawn_new even though a healthy registered holder
+      # existed → surplus upstream connections (against FR-037).
+      key =
+        {"w84-tenant-#{System.unique_integer([:positive])}", "upstream.example", 443, :https}
+
+      {healthy, _peer} = loopback_pair_with_holder(registry_key: key)
+
+      {:ok, stub} = BadCapacityStub.start(key)
+      on_exit(fn -> if Process.alive?(stub), do: Process.exit(stub, :kill) end)
+
+      {tenant, host, port, scheme} = key
+
+      assert {:ok, ^healthy} =
+               H2ConnectionHolder.acquire(tenant, host, port, scheme, connect_timeout_ms: 200)
+    end
+  end
+
   describe "lifecycle" do
     test "start_link establishes holder with default capacity" do
       {holder, _peer} = loopback_pair_with_holder()

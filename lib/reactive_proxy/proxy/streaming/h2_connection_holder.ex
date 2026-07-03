@@ -256,7 +256,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key)
     |> Enum.map(fn {pid, _} -> pid end)
     |> Enum.reduce_while(nil, fn pid, best ->
-      case capacity(pid) do
+      # W8.4: guard each candidate individually — one dead/mid-teardown/
+      # misbehaving holder must only lose ITS candidacy, not abort the
+      # whole scan (which forced :spawn_new past healthy registered
+      # holders → surplus upstream connections, against FR-037).
+      case candidate_capacity(pid, key) do
         {:ok, %{draining?: true}} ->
           {:cont, best}
 
@@ -271,6 +275,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           else
             {:cont, choose_best(best, pid, open, max)}
           end
+
+        :skip ->
+          {:cont, best}
       end
     end)
     |> case do
@@ -278,13 +285,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {pid, _ratio} -> {:ok, pid}
     end
   rescue
-    # A raised exception here is NOT an expected condition (a dead/stuck holder
-    # surfaces as an `:exit` in the catch below) — it means `capacity/1`,
-    # `choose_best/4`, or the reduce pipeline hit a programming error (e.g. an
-    # unexpected capacity shape from a future holder change). Failing safe to
-    # `:spawn_new` is correct, but log it per the project's error-logging rule:
-    # silently swallowing it would let a bug drive uncontrolled holder
-    # proliferation with no trace.
+    # A raised exception here is NOT an expected condition (per-candidate
+    # failures are absorbed by `candidate_capacity/2`) — it means
+    # `choose_best/4` or the reduce pipeline itself hit a programming error.
+    # Failing safe to `:spawn_new` is correct, but log it per the project's
+    # error-logging rule: silently swallowing it would let a bug drive
+    # uncontrolled holder proliferation with no trace.
     e ->
       Logger.warning(
         "[H2ConnectionHolder] pick_holder/1 crashed selecting a holder for " <>
@@ -292,11 +298,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       )
 
       :spawn_new
+  end
+
+  # One candidate's capacity, scan-safe. `:exit` (dead / mid-teardown
+  # holder) is expected teardown noise — skip quietly. An unexpected reply
+  # shape is a real anomaly (shape drift, non-holder registrant) — skip but
+  # log it.
+  defp candidate_capacity(pid, key) do
+    case capacity(pid) do
+      {:ok, %{} = cap} ->
+        {:ok, cap}
+
+      other ->
+        Logger.warning(
+          "[H2ConnectionHolder] unexpected capacity reply from candidate " <>
+            "#{inspect(pid)} for #{inspect(key)}: #{inspect(other)} — skipping it"
+        )
+
+        :skip
+    end
   catch
-    # Expected: `capacity/1` is a GenServer.call to a holder that may have died
-    # or be mid-teardown. Fail over to a fresh holder quietly (logging every
-    # dead-holder exit would be teardown spam).
-    :exit, _ -> :spawn_new
+    :exit, _ -> :skip
   end
 
   # Sort key per holder: finite holders use their load ratio (0.0..1.0);
@@ -344,7 +366,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     connector_opts = Keyword.put_new(connector_opts, :stream_recv_window, window_target)
 
     case ReactiveProxy.Proxy.Streaming.H2Connector.open(host, port, scheme, connector_opts) do
-      {:ok, socket, peer_settings, extra_conn_send, leftover_bytes} ->
+      {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
 
         record_id =
@@ -358,10 +380,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             port: port,
             scheme: scheme,
             peer_settings: peer_settings,
-            # Connection-level WINDOW_UPDATE(0) + partial-frame bytes the
-            # connector read in the same batch as SETTINGS (would otherwise be
-            # lost — see H2Connector.read_until_settings).
+            # Connection-level WINDOW_UPDATE(0) credit, complete frames the
+            # peer batched after its SETTINGS (replayed via handle_frame at
+            # init — W8.5), and partial-frame bytes — all read by the
+            # connector in the same batch as SETTINGS and otherwise lost
+            # (see H2Connector.read_until_settings).
             init_conn_send_extra: extra_conn_send,
+            init_pending_frames: trailing_frames,
             init_router_bytes: leftover_bytes,
             defer_activate: true,
             grow_conn_window: true,
@@ -735,6 +760,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           end
 
         state = %{state | flow: flow, codec: codec} |> arm_idle_timer()
+
+        # W8.5: replay complete frames the peer batched after its handshake
+        # SETTINGS (recovered by the connector) through the normal frame
+        # handling — a PING gets its ACK, a GOAWAY marks the holder
+        # draining, a WINDOW_UPDATE credits the send window. No consumers
+        # exist yet, so stream-level effects are no-ops by construction.
+        state =
+          opts
+          |> Keyword.get(:init_pending_frames, [])
+          |> Enum.reduce(state, fn frame, acc -> handle_frame(frame, acc) end)
+
         {:ok, state}
 
       {:error, reason} ->
@@ -905,8 +941,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp seed_router(<<>>), do: H2FrameRouter.new()
 
   defp seed_router(bytes) do
-    {:ok, _frames, router} = H2FrameRouter.feed(H2FrameRouter.new(), bytes)
-    router
+    case H2FrameRouter.feed(H2FrameRouter.new(), bytes) do
+      {:ok, _frames, router} ->
+        router
+
+      {:error, reason} ->
+        # W8.9 made malformed control frames a feed error — an incomplete
+        # remainder can't normally trip it, but if the upstream handed the
+        # connector garbage past SETTINGS, don't crash holder init; start
+        # with a clean router (the connection will surface the error on the
+        # next read) and log the drop.
+        Logger.warning(
+          "[H2ConnectionHolder] dropping unparseable connector remainder " <>
+            "(#{byte_size(bytes)} bytes): #{inspect(reason)}"
+        )
+
+        H2FrameRouter.new()
+    end
   end
 
   # Add connection-level send-window credit recovered by the connector.
@@ -2077,11 +2128,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp set_active(socket, :tls, mode), do: :ssl.setopts(socket, active: mode)
   defp set_active(socket, :tcp, mode), do: :inet.setopts(socket, active: mode)
 
-  defp send_frame(%{upstream_socket: socket, upstream_transport: :tls}, frame) do
+  # W8.3: every call site fires-and-forgets, so a failed upstream send
+  # (GOAWAY/RST/WINDOW_UPDATE/DATA on a dying socket) was fully silent —
+  # log it here at the choke point. The socket-close event that follows
+  # drives the actual teardown; this is observability, not control flow.
+  defp send_frame(state, frame) do
+    case do_send_frame(state, frame) do
+      :ok ->
+        :ok
+
+      {:error, reason} = err ->
+        Logger.warning(
+          "[H2ConnectionHolder] upstream send failed " <>
+            "(#{state.upstream_transport} #{inspect(state.host)}:#{inspect(state.port)}): " <>
+            inspect(reason)
+        )
+
+        err
+    end
+  end
+
+  defp do_send_frame(%{upstream_socket: socket, upstream_transport: :tls}, frame) do
     :ssl.send(socket, frame)
   end
 
-  defp send_frame(%{upstream_socket: socket, upstream_transport: :tcp}, frame) do
+  defp do_send_frame(%{upstream_socket: socket, upstream_transport: :tcp}, frame) do
     :gen_tcp.send(socket, frame)
   end
 

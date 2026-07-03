@@ -67,30 +67,12 @@ defmodule ReactiveProxy.Proxy.Streaming.PoolStats do
 
     pool_entries =
       Enum.map(holders, fn h ->
-        cap =
-          case h.capacity do
-            %{} = c ->
-              max_streams = Map.get(c, :max_concurrent_streams, 0)
-              open_streams = Map.get(c, :open_streams, 0)
-              util = if max_streams > 0, do: open_streams / max_streams * 100, else: 0.0
-
-              %{
-                status: :connected,
-                open_streams: open_streams,
-                max_streams: max_streams,
-                utilization: Float.round(util, 1)
-              }
-
-            _ ->
-              %{status: :dead}
-          end
-
         %{
           tenant_id: h.tenant_id,
           host: h.host,
           port: h.port,
           pool_name: h.pid,
-          capacity: cap
+          capacity: capacity_entry(h.capacity)
         }
       end)
 
@@ -101,8 +83,13 @@ defmodule ReactiveProxy.Proxy.Streaming.PoolStats do
         total_open =
           pools |> Enum.map(fn p -> Map.get(p.capacity, :open_streams, 0) end) |> Enum.sum()
 
+        # `:max_streams` can be `:infinity` (peer sent no
+        # SETTINGS_MAX_CONCURRENT_STREAMS) — skip those in the sum.
         total_max =
-          pools |> Enum.map(fn p -> Map.get(p.capacity, :max_streams, 0) end) |> Enum.sum()
+          pools
+          |> Enum.map(fn p -> Map.get(p.capacity, :max_streams, 0) end)
+          |> Enum.filter(&is_integer/1)
+          |> Enum.sum()
 
         avg_utilization =
           if total_max > 0, do: Float.round(total_open / total_max * 100, 1), else: 0.0
@@ -128,6 +115,34 @@ defmodule ReactiveProxy.Proxy.Streaming.PoolStats do
       busy_threshold: config.http2_busy_threshold
     }
   end
+
+  @doc """
+  Build the per-holder capacity summary from `H2ConnectionHolder.capacity/1`'s
+  reply (`nil` when the holder call failed). W8.2: the reply key is
+  `:max_streams` (NOT `:max_concurrent_streams` — reading the wrong key made
+  utilization report 0 for every holder), and its value can be `:infinity`
+  when the peer sent no `SETTINGS_MAX_CONCURRENT_STREAMS` — guard the
+  division.
+  """
+  @spec capacity_entry(map() | nil) :: map()
+  def capacity_entry(%{} = c) do
+    max_streams = Map.get(c, :max_streams, 0)
+    open_streams = Map.get(c, :open_streams, 0)
+
+    util =
+      if is_integer(max_streams) and max_streams > 0,
+        do: open_streams / max_streams * 100,
+        else: 0.0
+
+    %{
+      status: :connected,
+      open_streams: open_streams,
+      max_streams: max_streams,
+      utilization: Float.round(util, 1)
+    }
+  end
+
+  def capacity_entry(_), do: %{status: :dead}
 
   @doc """
   Returns the current outbound pool configuration. Shape matches the

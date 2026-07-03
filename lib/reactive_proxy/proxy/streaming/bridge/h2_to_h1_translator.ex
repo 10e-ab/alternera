@@ -303,7 +303,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     # upstream doesn't also stall waiting to emit its own `100`) and synthesize a
     # `100` back to the H2 client once the head is on the wire.
     {expects_continue?, h1_headers} = take_expect_continue(h1_headers)
-    {framing, h1_headers} = decide_request_framing(h1_headers, end_stream?)
+    {framing, h1_headers} = decide_request_framing(method, h1_headers, end_stream?)
     declared_cl = declared_content_length(framing, h1_headers)
     request_line = "#{method} #{path} HTTP/1.1\r\n"
     raw_headers = serialize_headers([{"connection", "keep-alive"} | h1_headers]) <> "\r\n"
@@ -543,6 +543,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # The declared Content-Length the H1 upstream was told to expect (nil for
   # chunked / no body). Only set when `decide_request_framing/2` chose
   # `:content_length`, where the value is already a clean single integer.
+  # Methods whose semantics anticipate a request body (RFC 9110 §9.3).
+  defp method_anticipates_body?(method) do
+    String.upcase(method) in ["POST", "PUT", "PATCH"]
+  end
+
   defp declared_content_length(:content_length, h1_headers) do
     case Enum.find(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
       {_, v} ->
@@ -847,21 +852,32 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # Decide whether to use Content-Length or chunked for the outbound H1
   # request body. Per the contract § Step 1: if the inbound H2 client
   # provided Content-Length, preserve it; otherwise chunked.
-  defp decide_request_framing(h1_headers, end_stream_on_headers?) do
+  defp decide_request_framing(method, h1_headers, end_stream_on_headers?) do
     cond do
       end_stream_on_headers? ->
-        # Zero-body request: keep CL=0 if provided, else add it. Match the key
-        # case-insensitively: although `HeaderTranslator.h2_to_h1` lowercases,
-        # a request-header rule on the bridge path can inject a mixed-case
-        # `Content-Length`. A case-sensitive miss would leave it in alongside the
-        # synthesized one (and below, alongside `transfer-encoding: chunked`) —
-        # an RFC 7230 §3.3.3 framing conflict / request-smuggling vector.
+        # Zero-body request. Match the key case-insensitively: although
+        # `HeaderTranslator.h2_to_h1` lowercases, a request-header rule on
+        # the bridge path can inject a mixed-case `Content-Length`. A
+        # case-sensitive miss would leave it in alongside the synthesized
+        # one (and below, alongside `transfer-encoding: chunked`) — an
+        # RFC 7230 §3.3.3 framing conflict / request-smuggling vector.
+        had_cl? = content_length_values(h1_headers) != []
+
         cleaned =
           Enum.reject(h1_headers, fn {k, _} ->
             String.downcase(k) in ["content-length", "transfer-encoding"]
           end)
 
-        {:content_length, [{"content-length", "0"} | cleaned]}
+        # W8.15: only synthesize `content-length: 0` when the client sent a
+        # Content-Length itself or the method's semantics anticipate a body
+        # — RFC 9110 §8.6 discourages CL on bodyless GET/HEAD-family
+        # requests and some origins reject them. A bodyless request without
+        # CL or TE is already self-delimiting in HTTP/1.1.
+        if had_cl? or method_anticipates_body?(method) do
+          {:content_length, [{"content-length", "0"} | cleaned]}
+        else
+          {:content_length, cleaned}
+        end
 
       true ->
         case content_length_values(h1_headers) do

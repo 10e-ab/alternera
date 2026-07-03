@@ -721,8 +721,13 @@ defmodule ReactiveProxy.Proxy.Connect do
         # Plain HTTP arrived through a CONNECT tunnel. Dispatch back to the
         # front-door H1 handler carried explicitly in request_data by
         # HttpProxyServer (avoids a Connect -> HttpProxyServer module cycle).
+        # W8.14: the dispatch closure now captures the tunnel's connection_id
+        # + resolved auth itself (2-arity), so callers pass only the socket +
+        # any already-read inner bytes — the old call put `user_id` in the
+        # connection_id slot and dropped auth_info, forcing inner requests to
+        # re-auth (407 for header-authed tenants).
         dispatch_http1 = request_data.h1_dispatch
-        dispatch_http1.(socket, <<>>, user_id, request_data.client_ip)
+        dispatch_http1.(socket, <<>>)
 
       # Unknown protocol - default to SSL attempt
       true ->

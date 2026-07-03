@@ -836,6 +836,165 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert_receive {:codec_done, {:ok, _summary}}, 5_000
   end
 
+  test "a brutally-killed holder RSTs its streams promptly instead of stranding them (W8.6)" do
+    # Holders are supervisor children — not linked to the codec — and a
+    # `:kill` skips the orderly `{:closed, _}` broadcast. Pre-fix the codec
+    # never learned the holder died: the client's stream hung until the
+    # inbound idle timeout. The monitor's :DOWN routes through the same
+    # scoped abort as the orderly close.
+    {bandit_sup, upstream_port} = start_bandit(SlowPlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Process.flag(:trap_exit, true)
+    tenant_id = "holder-kill-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
+
+    # Wait for the holder to come up, then kill it brutally.
+    key = {tenant_id, "127.0.0.1", upstream_port, :http}
+
+    holder =
+      Enum.reduce_while(1..100, nil, fn _, _ ->
+        case Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key) do
+          [{pid, _} | _] -> {:halt, pid}
+          [] -> Process.sleep(20) && {:cont, nil}
+        end
+      end)
+
+    assert is_pid(holder), "holder never registered"
+    Process.exit(holder, :kill)
+
+    # The stream must be RST'd promptly — well before SlowPlug's 1.5 s
+    # response or any idle timeout.
+    {frame, _ps} = recv_one_frame(test_sock, ps)
+    assert {:rst_stream, 1, _code} = frame
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, {:ok, _summary}}, 5_000
+  end
+
+  test "client GOAWAY drains in-flight streams instead of aborting them (W8.10)" do
+    # RFC 9113 §6.8: a client's GOAWAY announces shutdown, but its in-flight
+    # requests remain valid — the connection closes once they complete.
+    # Pre-fix the codec tore everything down immediately, truncating
+    # responses the client was still waiting for.
+    {bandit_sup, upstream_port} = start_bandit(SlowPlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Process.flag(:trap_exit, true)
+    tenant_id = "goaway-drain-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
+
+    # GOAWAY(NO_ERROR) while SlowPlug still holds the response.
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x7, 0, 0, <<0::1, 1::31, 0::32>>))
+
+    # The in-flight response must still arrive in full.
+    {frame, ps} = recv_one_frame(test_sock, ps)
+    assert {:headers, 1, false, true, block} = frame
+
+    {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
+    assert {":status", "200"} in decoded
+
+    assert drain_body(test_sock, ps, 1, "") == "slow hello"
+
+    # …and the codec closes once the drain completes.
+    assert_receive {:codec_done, {:ok, summary}}, 5_000
+    assert summary.close_reason == :inbound_goaway
+
+    :gen_tcp.close(test_sock)
+  end
+
+  test "new streams after a client GOAWAY are refused while in-flight ones drain (W8.10)" do
+    {bandit_sup, upstream_port} = start_bandit(SlowPlug)
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Process.flag(:trap_exit, true)
+    tenant_id = "goaway-refuse-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+    encode_req = fn hpack ->
+      {:ok, hb, hpack} =
+        H2HpackCodecPair.encode(hpack, [
+          {":method", "GET"},
+          {":scheme", "http"},
+          {":authority", "127.0.0.1:#{upstream_port}"},
+          {":path", "/"}
+        ])
+
+      {hb, hpack}
+    end
+
+    {hb1, client_hpack} = encode_req.(client_hpack)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb1))
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x7, 0, 0, <<0::1, 1::31, 0::32>>))
+
+    # A stream opened AFTER the client's own GOAWAY gets refused.
+    {hb3, _client_hpack} = encode_req.(client_hpack)
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 3, hb3))
+
+    # SlowPlug holds stream 1's response for 1.5 s, so the refusal arrives
+    # first.
+    {frame, ps} = recv_one_frame(test_sock, ps)
+    assert {:rst_stream, 3, 0x7} = frame
+
+    # Stream 1 still completes.
+    {frame, ps} = recv_one_frame(test_sock, ps)
+    assert {:headers, 1, false, true, _block} = frame
+    assert drain_body(test_sock, ps, 1, "") == "slow hello"
+
+    assert_receive {:codec_done, {:ok, %{close_reason: :inbound_goaway}}}, 5_000
+
+    :gen_tcp.close(test_sock)
+  end
+
   test "BUG 5: RST_STREAM after GOAWAY in the same batch does not double-release the stream budget" do
     alias ReactiveProxy.Proxy.StreamBudget
 

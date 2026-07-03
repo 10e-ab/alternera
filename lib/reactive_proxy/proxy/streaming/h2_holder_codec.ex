@@ -242,6 +242,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # new request (which would open a phantom upstream stream / burn a
       # StreamBudget claim).
       highest_inbound_sid: 0,
+      # W8.10: set when the client sends GOAWAY. In-flight streams drain to
+      # completion (the connection closes once `streams` empties); HEADERS
+      # for NEW streams are refused with RST(REFUSED_STREAM).
+      inbound_goaway?: false,
+      # W8.6: %{holder_pid => monitor_ref}. Holders are supervisor children
+      # (not linked to the codec), and a brutally-killed holder never sends
+      # its orderly `{:closed, _}` event — without a monitor, its streams'
+      # consumers wait until the inbound timeout. `:DOWN` routes through the
+      # same scoped-abort as `{:closed, _}` (W4.3).
+      holder_monitors: %{},
       # %{ref => inbound_stream_id} — reverse lookup for holder events
       stream_by_ref: %{},
       # %{sid => :queue.queue({bytes, end_stream?})} — DATA bytes queued when
@@ -378,7 +388,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           _ -> 0
         end
       rescue
-        _ -> 0
+        # W8.11: falling back to the default idle timeout is right, but the
+        # settings-lookup failure itself must not be silent (error-logging
+        # rule) — it can mean the settings cache is broken for the tenant.
+        e ->
+          Logger.warning(
+            "[H2HolderCodec] read_timeout_ms lookup failed for tenant=#{tenant_id} " <>
+              "(using default idle timeout): #{Exception.message(e)}"
+          )
+
+          0
       end
 
     max(@idle_timeout_ms, tenant_read_timeout)
@@ -426,6 +445,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:h2_holder, holder_pid, holder_event} ->
         {:cont, handle_holder_event(state, holder_pid, holder_event)}
+
+      {:DOWN, _mref, :process, pid, reason} when is_map_key(state.holder_monitors, pid) ->
+        # W8.6: a monitored holder died without its orderly `{:closed, _}`
+        # (brutal kill / crash). Same scoped abort as the closed event —
+        # only ITS streams are RST'd; the rest of the connection lives.
+        state = %{state | holder_monitors: Map.delete(state.holder_monitors, pid)}
+        {:cont, handle_holder_event(state, pid, {:closed, {:holder_down, reason}})}
 
       {:EXIT, pid, reason} ->
         # We trap exits so we can kill bridge translators on inbound
@@ -1897,7 +1923,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         case H2HpackCodecPair.decode(state.hpack, header_block) do
           {:ok, decoded, hpack} ->
             state = %{state | hpack: hpack, highest_inbound_sid: sid}
-            dispatch_new_stream(state, sid, decoded, end_stream?)
+
+            if state.inbound_goaway? do
+              # W8.10: the client already sent GOAWAY — refuse streams it
+              # opens after it (racing its own shutdown). Decoding above
+              # still ran, so the shared HPACK dynamic table stays in sync.
+              send_inbound_rst(state, sid, @h2_refused_stream)
+              state
+            else
+              dispatch_new_stream(state, sid, decoded, end_stream?)
+            end
 
           {:error, reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
@@ -2133,8 +2168,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp handle_inbound_frame({:ping, true, _}, state), do: state
 
   defp handle_inbound_frame({:goaway, _last_id, _code, _debug}, state) do
-    # Inbound peer is going away — close gracefully.
-    close(state, :inbound_goaway)
+    # W8.10: the client's GOAWAY announces shutdown, but its in-flight
+    # requests remain valid — RFC 9113 §6.8's last_stream_id constrains
+    # streams WE initiated (server pushes, which we never make), not the
+    # client's own. Pre-fix this closed immediately, truncating responses
+    # the client was still waiting for. Now: stop accepting new streams
+    # (see the `inbound_goaway?` gate in the HEADERS handler), let the
+    # in-flight ones drain, and close once `streams` empties
+    # (`release_stream/3` triggers it; the idle timeout backstops a
+    # never-completing drain).
+    state = %{state | inbound_goaway?: true}
+
+    if map_size(state.streams) == 0 do
+      close(state, :inbound_goaway)
+    else
+      Logger.debug(
+        "[H2HolderCodec] inbound GOAWAY — draining #{map_size(state.streams)} " <>
+          "in-flight stream(s) before close"
+      )
+
+      state
+    end
   end
 
   defp handle_inbound_frame({:push_promise, sid, _promised_id, _block}, state) do
@@ -2711,6 +2765,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     with {:ok, holder} <-
            H2ConnectionHolder.acquire(state.tenant_id, host, port, scheme, []),
          {:ok, handle} <- H2ConnectionHolder.open_stream(holder, upstream_headers, end_stream?) do
+      state = monitor_holder(state, holder)
+
       stream_send_window =
         Map.put(state.flow.stream_send, inbound_sid, state.flow.initial_window_size)
 
@@ -3479,6 +3535,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp dispatch_to_inbound(state, _sid, :flow_paused), do: state
   defp dispatch_to_inbound(state, _sid, :flow_resumed), do: state
 
+  # W8.6: one monitor per distinct holder pid for this connection's
+  # lifetime. A holder that already closed orderly leaves its (now-stale)
+  # monitor armed; the eventual `:DOWN` routes through the same scoped
+  # abort and finds no affected streams — a no-op.
+  defp monitor_holder(state, holder_pid) when is_pid(holder_pid) do
+    if Map.has_key?(state.holder_monitors, holder_pid) do
+      state
+    else
+      ref = Process.monitor(holder_pid)
+      %{state | holder_monitors: Map.put(state.holder_monitors, holder_pid, ref)}
+    end
+  end
+
+  defp monitor_holder(state, _), do: state
+
   defp handle_holder_event(state, _holder_pid, {:goaway, _last_upstream_id, code}) do
     do_handle_goaway(state, code)
   end
@@ -4050,7 +4121,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # the WINDOW_UPDATE threshold — flush it so the client isn't left short
         # a window it will never otherwise be credited (best-effort; no-op below
         # threshold or on an already-closing connection).
-        maybe_send_window_update(new_state, 0)
+        new_state = maybe_send_window_update(new_state, 0)
+
+        # W8.10: a client-GOAWAY'd connection closes once its last in-flight
+        # stream drains.
+        if new_state.inbound_goaway? and new_state.open? and
+             map_size(new_state.streams) == 0 do
+          close(new_state, :inbound_goaway)
+        else
+          new_state
+        end
     end
   end
 

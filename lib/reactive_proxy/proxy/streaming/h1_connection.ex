@@ -197,8 +197,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     case read_headers_section(conn, timeout_ms) do
       {:ok, raw_headers, leftover, conn} ->
         case parse_response_head(raw_headers) do
-          {:ok, status, headers} ->
+          {:ok, status, version, headers} ->
             {body_mode, remaining} = determine_response_body(status, headers)
+
+            # W8.7: upstream announced it will close after this response
+            # (`Connection: close`, or HTTP/1.0 without keep-alive) — the
+            # worker must NOT re-enter the pool, or the next request on it
+            # races the upstream FIN into a 502. `discard?` drives
+            # `confirm_drain/1` → `:discard` → the pool drops the worker.
+            # Interim (1xx) heads never carry connection disposition for
+            # the final response — leave them alone.
+            discard? =
+              conn.discard? or
+                (status not in 100..199 and
+                   not response_head_keep_alive?(version, headers))
 
             {:ok, status, headers, raw_headers,
              %{
@@ -207,7 +219,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                  recv_buffer: leftover,
                  response_status: status,
                  response_body_mode: body_mode,
-                 response_body_remaining: remaining
+                 response_body_remaining: remaining,
+                 discard?: discard?
              }}
 
           {:error, reason} ->
@@ -701,7 +714,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     case :binary.split(raw, "\r\n") do
       [status_line, rest] ->
         case parse_status_line(status_line) do
-          {:ok, status} ->
+          {:ok, status, version} ->
             headers_bin =
               if String.ends_with?(rest, "\r\n\r\n") do
                 binary_part(rest, 0, byte_size(rest) - 2)
@@ -709,7 +722,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                 rest
               end
 
-            {:ok, status, parse_headers(headers_bin)}
+            {:ok, status, version, parse_headers(headers_bin)}
 
           err ->
             err
@@ -722,14 +735,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   defp parse_status_line(line) do
     case String.split(line, " ", parts: 3) do
-      ["HTTP/" <> _, code | _] ->
+      ["HTTP/" <> version, code | _] ->
         case Integer.parse(code) do
-          {n, _} -> {:ok, n}
+          {n, _} -> {:ok, n, version}
           _ -> {:error, :invalid_status_line}
         end
 
       _ ->
         {:error, :invalid_status_line}
+    end
+  end
+
+  # W8.7: connection disposition of a response head, per RFC 9112 §9.3/§9.6.
+  # `Connection` is a comma-separated token list; header names arrive
+  # downcased from `parse_headers/1`, values as sent. HTTP/1.0 defaults to
+  # close unless it explicitly opts into keep-alive; 1.1+ defaults to
+  # keep-alive unless `close` is present.
+  defp response_head_keep_alive?(version, headers) do
+    tokens =
+      headers
+      |> Enum.filter(fn {k, _} -> k == "connection" end)
+      |> Enum.flat_map(fn {_, v} -> String.split(v, ",") end)
+      |> Enum.map(fn t -> t |> String.trim() |> String.downcase() end)
+
+    cond do
+      "close" in tokens -> false
+      String.starts_with?(version, "1.0") -> "keep-alive" in tokens
+      true -> true
     end
   end
 

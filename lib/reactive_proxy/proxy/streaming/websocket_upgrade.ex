@@ -96,6 +96,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
     with :ok <- validate_request(parsed),
          :ok <- check_ws_inbound_allowed(state),
+         :ok <- check_ws_outbound_allowed(state),
          {:ok, upstream, transport} <- open_upstream(state, parsed),
          :ok <- send_request_to_upstream(upstream, transport, upstream_request_bytes(parsed)),
          {:ok, head_bytes, rest, status} <- recv_upstream_response_head(upstream, transport),
@@ -292,6 +293,37 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     cond do
       allowed == :error -> {:error, :ws_not_allowed}
       MapSet.member?(allowed, needed) -> :ok
+      true -> {:error, :ws_not_allowed}
+    end
+  end
+
+  # W8.13: enforce the tenant's `allowed_outbound_protocols` on WS upgrades.
+  # `PathSelector`'s `:websocket_upgrade` gate is unreachable on this path —
+  # `select_streaming(:http1, …)` runs once per connection, before any
+  # request (let alone an Upgrade) is read — so without this check a WS
+  # upgrade tunnels an H1 upstream connection past the outbound policy.
+  # Same compatibility rule as `PathSelector.protocol_compatible?/2` (a WS
+  # upstream is HTTP/1.1 over tcp/tls) and the same fail-closed posture as
+  # the inbound check above.
+  defp check_ws_outbound_allowed(%{tenant_id: nil}), do: :ok
+
+  defp check_ws_outbound_allowed(%{tenant_id: tenant_id}) do
+    allowed =
+      try do
+        ReactiveProxy.Settings.get_allowed_outbound_protocols(tenant_id)
+      rescue
+        e ->
+          Logger.warning(
+            "[WebSocketUpgrade] outbound-protocol settings lookup failed for " <>
+              "tenant #{tenant_id}: #{Exception.message(e)} — denying upgrade"
+          )
+
+          :error
+      end
+
+    cond do
+      allowed == :error -> {:error, :ws_not_allowed}
+      is_list(allowed) and Enum.any?(allowed, &(&1 in [:http1, :https1])) -> :ok
       true -> {:error, :ws_not_allowed}
     end
   end

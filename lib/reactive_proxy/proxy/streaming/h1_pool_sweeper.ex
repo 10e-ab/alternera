@@ -33,9 +33,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
   alias ReactiveProxy.Proxy.Streaming.{H1PoolRegistry, H1PoolSupervisor}
 
   @activity_table :h1_pool_activity
-  # Per-pool counter of currently-checked-out workers (transactions in
-  # flight). Sweeper refuses to terminate any pool with an active
-  # checkout, regardless of how stale its activity timestamp looks.
+  # In-flight transactions as {pool_pid, caller_pid} rows (duplicate_bag).
+  # Sweeper refuses to terminate any pool with a LIVE caller row,
+  # regardless of how stale its activity timestamp looks. W8.8: rows carry
+  # the caller pid (not a bare counter) because `mark_idle/1` runs in an
+  # `after` block that a brutal kill of the caller skips — a stuck counter
+  # wedged the pool as busy forever; a dead caller's row is prunable.
   @busy_table :h1_pool_busy
   @default_check_ms 30_000
   @default_close_ms 60_000
@@ -65,26 +68,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
   end
 
   @doc """
-  Increment the in-flight transaction counter for a pool. Called by
-  `H1ConnectionPool.transaction/3` before checkout. Pair with
-  `mark_idle/1` in an `after` block.
+  Register the calling process as holding an in-flight transaction on a
+  pool. Called by `H1ConnectionPool.transaction/3` before checkout. Pair
+  with `mark_idle/1` in an `after` block. A caller has at most one
+  transaction per pool in flight at a time (retries are sequential), so
+  the `{pool, caller}` row is unique in practice.
   """
   @spec mark_busy(pid()) :: :ok
   def mark_busy(pool_pid) do
     case :ets.whereis(@busy_table) do
       :undefined -> :ok
-      _ -> :ets.update_counter(@busy_table, pool_pid, 1, {pool_pid, 0})
+      _ -> :ets.insert(@busy_table, {pool_pid, self()})
     end
 
     :ok
   end
 
-  @doc "Decrement the in-flight counter. Pair with `mark_busy/1`."
+  @doc "Remove the calling process's in-flight row. Pair with `mark_busy/1`."
   @spec mark_idle(pid()) :: :ok
   def mark_idle(pool_pid) do
     case :ets.whereis(@busy_table) do
       :undefined -> :ok
-      _ -> :ets.update_counter(@busy_table, pool_pid, -1, {pool_pid, 0})
+      _ -> :ets.delete_object(@busy_table, {pool_pid, self()})
     end
 
     :ok
@@ -133,6 +138,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
           end
       end
     end)
+
+    prune_dead_pool_rows()
+  end
+
+  # W8.8: rows keyed by a dead pool pid leak forever otherwise — the sweep
+  # above only visits pools still in the registry, and a pool removed via
+  # `stop_tenant/1` or a crash is not. Tables are tiny (one row per pool /
+  # in-flight transaction), so a full scan per tick is cheap.
+  defp prune_dead_pool_rows do
+    for {pool_pid, _} <- :ets.tab2list(@activity_table),
+        not Process.alive?(pool_pid) do
+      :ets.delete(@activity_table, pool_pid)
+      :ets.delete(@busy_table, pool_pid)
+    end
+
+    for {pool_pid, _caller} <- :ets.tab2list(@busy_table),
+        not Process.alive?(pool_pid) do
+      :ets.delete(@busy_table, pool_pid)
+    end
+
+    :ok
   end
 
   # NimblePool doesn't expose a `:status` API, so we use our own busy
@@ -163,10 +189,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
         true
 
       _ ->
-        case :ets.lookup(@busy_table, pool_pid) do
-          [{^pool_pid, n}] when n > 0 -> true
-          _ -> false
-        end
+        # W8.8: a row whose caller died mid-transaction (brutal kill skipped
+        # the `after`-block mark_idle) must not wedge the pool as busy —
+        # prune it, keeping only live callers.
+        @busy_table
+        |> :ets.lookup(pool_pid)
+        |> Enum.filter(fn {_pool, caller} = row ->
+          if Process.alive?(caller) do
+            true
+          else
+            Logger.warning(
+              "[H1PoolSweeper] pruning busy row for dead caller #{inspect(caller)} " <>
+                "on pool #{inspect(pool_pid)} (caller killed mid-transaction)"
+            )
+
+            :ets.delete_object(@busy_table, row)
+            false
+          end
+        end)
+        |> Kernel.!=([])
     end
   end
 
@@ -210,7 +251,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
   defp ensure_busy_table do
     case :ets.whereis(@busy_table) do
       :undefined ->
+        # duplicate_bag: one {pool_pid, caller_pid} row per in-flight
+        # transaction (several callers can hold workers of one pool
+        # concurrently).
         :ets.new(@busy_table, [
+          :duplicate_bag,
           :public,
           :named_table,
           {:write_concurrency, true},

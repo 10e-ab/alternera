@@ -371,5 +371,58 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
     end
   end
 
+  describe "malformed control frames are connection errors, not silent skips (W8.9)" do
+    # Pre-fix these all fell through to the unknown-frame catch-all and were
+    # silently discarded — a peer desyncing its flow-control/stream state got
+    # no error and no trace. RFC 9113 §6.4/§6.5/§6.7/§6.8/§6.9 mandate
+    # FRAME_SIZE_ERROR / PROTOCOL_ERROR connection errors.
+
+    test "WINDOW_UPDATE with a non-4-byte payload → :frame_size_error" do
+      bin = frame(@window_update, 0, 1, <<0, 0, 1>>)
+      assert {:error, :frame_size_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "RST_STREAM with a non-4-byte payload → :frame_size_error" do
+      bin = frame(@rst_stream, 0, 1, <<0, 0, 0, 8, 9>>)
+      assert {:error, :frame_size_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "RST_STREAM on stream 0 → :protocol_error" do
+      bin = frame(@rst_stream, 0, 0, <<0, 0, 0, 8>>)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "PING with a non-8-byte payload → :frame_size_error" do
+      bin = frame(@ping, 0, 0, "short")
+      assert {:error, :frame_size_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "PING on a non-zero stream → :protocol_error" do
+      bin = frame(@ping, 0, 3, :binary.copy(<<0>>, 8))
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "SETTINGS on a non-zero stream → :protocol_error" do
+      bin = frame(@settings, 0, 1, <<>>)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "GOAWAY on a non-zero stream → :protocol_error" do
+      payload = <<0::1, 0::31, 0::32>>
+      bin = frame(@goaway, 0, 5, payload)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "GOAWAY with a payload shorter than 8 bytes → :frame_size_error" do
+      bin = frame(@goaway, 0, 0, <<0, 1, 2>>)
+      assert {:error, :frame_size_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "genuinely unknown frame types are still discarded per RFC (§4.1)" do
+      bin = frame(0xBF, 0, 3, "whatever")
+      assert {:ok, [], _state} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+  end
+
   defp left ||| right, do: Bitwise.bor(left, right)
 end

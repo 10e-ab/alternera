@@ -489,7 +489,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
+  defp handle_http1_connection(socket, initial_data, connection_id, real_client_ip, opts \\ []) do
     # Check the shutdown flag BEFORE registering in ConnectionTracker to avoid
     # wasted set_type/set_shutdown_target calls and stale ETS entries when the
     # handler bails immediately. The accept_worker's `after` block still calls
@@ -508,17 +508,17 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       # nudge idle handlers parked in :gen_tcp.recv after the soft drain window.
       ConnectionTracker.set_shutdown_target(connection_id, {:sync_socket, socket, :gen_tcp})
 
-      do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip)
+      do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip, opts)
     end
   end
 
-  defp do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip) do
+  defp do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip, opts) do
     # Plain HTTP/1.1 is served by the streaming substrate. `:continue` routes to
     # the shared parse front door, which after feature 024 handles only CONNECT/
     # MITM tunnel establishment (legacy parse-reserialize forwarding is gone). A
     # non-CONNECT request that still reaches it — e.g. a fragmented
     # Proxy-Authorization head that auth couldn't resolve yet — is refused there.
-    case maybe_dispatch_streaming(socket, initial_data, real_client_ip) do
+    case maybe_dispatch_streaming(socket, initial_data, real_client_ip, opts) do
       :handled ->
         :ok
 
@@ -527,18 +527,44 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp maybe_dispatch_streaming(socket, initial_data, real_client_ip) do
+  defp maybe_dispatch_streaming(socket, initial_data, real_client_ip, opts) do
     # CONNECT requests are HTTPS tunnel-establishment and require MITM/tunnel
     # handling; the byte-faithful path forwards plain HTTP/1.1 only.
+    #
+    # Only a DEFINITE CONNECT (full `"CONNECT "` method token present) routes
+    # to the parse front door here. A fragment too short to decide the method
+    # (e.g. the first recv returned only `"CONN"`) flows INTO the streaming
+    # dispatch, which reads the rest of the head and re-checks (W8.12). We
+    # must NOT optimistically route short prefixes here: the front door only
+    # serves CONNECT, so a method that merely shares a prefix (`COPY`,
+    # `CHECKOUT`, …) would be wrongly refused.
     if connect_request?(initial_data) do
       :continue
     else
-      do_maybe_dispatch_streaming(socket, initial_data, real_client_ip)
+      do_maybe_dispatch_streaming(socket, initial_data, real_client_ip, opts)
     end
+  end
+
+  @doc false
+  # W8.12: whether `data` is (or, while still a short fragment, could still
+  # become) a CONNECT request. `true` only for a definite CONNECT or a
+  # fragment that is a strict prefix of the `"CONNECT "` method token — a
+  # fragment whose bytes already diverge can never become one. Used to
+  # re-check after head completion in the `:incomplete` dispatch branch.
+  #
+  # Public (`@doc false`) for the unit tests.
+  def connect_bound_initial_data?(data) do
+    connect_request?(data) or connect_head_prefix?(data)
   end
 
   defp connect_request?(<<"CONNECT ", _::binary>>), do: true
   defp connect_request?(_), do: false
+
+  defp connect_head_prefix?(data) when byte_size(data) > 0 and byte_size(data) < 8 do
+    data == binary_part("CONNECT ", 0, byte_size(data))
+  end
+
+  defp connect_head_prefix?(_), do: false
 
   # Resolve tenant_id for streaming dispatch. IP-only first; if that yields
   # nothing, parse the request head from `initial_data` and retry with headers
@@ -635,12 +661,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp do_maybe_dispatch_streaming(socket, initial_data, real_client_ip) do
-    # Try IP-only auth first (fast path for IP-bound tenants). If that fails,
-    # peek the request headers from initial_data and retry — this catches
-    # tenants identified by Proxy-Authorization without forcing every IP-auth
-    # connection to parse a request head.
-    case authenticate_for_streaming(initial_data, real_client_ip) do
+  defp do_maybe_dispatch_streaming(socket, initial_data, real_client_ip, opts) do
+    # W8.14: plain HTTP seen inside an already-authenticated CONNECT tunnel
+    # carries the tunnel's resolved auth in `:pre_auth` — reuse it instead of
+    # re-authenticating the inner request from scratch. The inner requests
+    # carry no Proxy-Authorization (that was consumed by the CONNECT), so a
+    # header-authed tenant would otherwise fail IP re-auth and 407 in a loop.
+    # `nil` (the normal front-door entry) falls through to socket auth.
+    auth_result =
+      case Keyword.get(opts, :pre_auth) do
+        {_tenant_id, _user_id, _info} = pre -> pre
+        _ -> authenticate_for_streaming(initial_data, real_client_ip)
+      end
+
+    case auth_result do
       {:error, reason} when reason in [:too_many_headers, :header_too_large] ->
         # Header-bomb protection: the request head exceeded the configured
         # header count/size limits. Refuse with 431 before doing any auth or
@@ -689,7 +723,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               %{transport: :tcp}
             )
 
-            do_maybe_dispatch_streaming(socket, more_data, real_client_ip)
+            # Head just completed — re-check CONNECT-ness (W8.12): the first
+            # fragment may have been a strict prefix of `"CONNECT "` that we
+            # optimistically routed here; now that the full head is in hand,
+            # a real CONNECT must go back to the parse front door.
+            if connect_bound_initial_data?(more_data) do
+              :continue
+            else
+              do_maybe_dispatch_streaming(socket, more_data, real_client_ip, opts)
+            end
 
           {:error, :head_too_large} ->
             ProxyHelpers.send_error_response(socket, 431, "Request Header Fields Too Large")
@@ -1416,8 +1458,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          socket,
          %{method: "CONNECT"} = request_data,
          request_data_with_user,
-         _user_id,
-         _auth_info,
+         user_id,
+         auth_info,
          tenant_id,
          connection_id
        ) do
@@ -1437,8 +1479,20 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # plain HTTP seen inside a CONNECT tunnel without a Connect -> HttpProxyServer
     # module cycle. Passed explicitly through the already-threaded request_data
     # map (read in Connect as request_data.h1_dispatch).
-    request_data_with_dispatch =
-      Map.put(request_data_with_user, :h1_dispatch, &handle_http1_connection/4)
+    #
+    # W8.14: the closure captures the REAL connection_id (the pre-fix call
+    # passed `user_id` into the connection_id slot — ConnectionTracker keyed
+    # off a UUID, so the tunnel's inner H1 connection was untracked) and the
+    # tunnel's already-resolved auth via `:pre_auth`, so inner plain-HTTP
+    # requests reuse the CONNECT's authentication instead of re-authing (and
+    # 407-looping for header-authed tenants).
+    dispatch = fn socket, initial_data ->
+      handle_http1_connection(socket, initial_data, connection_id, request_data.client_ip,
+        pre_auth: {tenant_id, user_id, auth_info}
+      )
+    end
+
+    request_data_with_dispatch = Map.put(request_data_with_user, :h1_dispatch, dispatch)
 
     Connect.handle_connect_request(socket, request_data_with_dispatch, connection_id)
   end

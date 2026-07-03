@@ -66,7 +66,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   ## ── public API ─────────────────────────────────────────────────────────
 
   @spec handle_connection(:gen_tcp.socket() | :ssl.sslsocket(), keyword()) ::
-          :ok | :hijacked | {:fallback, binary()} | {:error, term()}
+          :ok | :hijacked | {:error, term()}
   def handle_connection(inbound_socket, opts) do
     # Per-connection aggregate counters (`request_count` / `bytes_received`
     # / `bytes_sent`) live in a `:counters` ref created in `init_state/2`
@@ -95,31 +95,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     try do
       result = loop(state)
 
-      # `:hijacked` (WS upgrade taken over by relay) and
-      # `{:fallback, _}` (auto-mock / parse-reserialize handoff) both
-      # transfer inbound ownership to a downstream handler.
-      # In both cases, closing here would kill the downstream handler —
-      # but the counters accumulated so far must still be flushed:
-      #
-      #   * `:hijacked` (WS relay / h2c holder codec): no downstream
-      #     owner ever records an inbound close on this row, so without
-      #     this flush the row stays statless (and "open") forever.
-      #     `disconnected_at` then reflects the handoff moment — the best
-      #     signal available once the socket's remaining lifetime belongs
-      #     to another owner.
-      #   * `{:fallback, _}`: the legacy parse-
-      #     reserialize handler reuses the SAME `inbound_connection_id`
-      #     and records its own close with `set:`-semantics stats (a
-      #     fresh accumulator, overwrite not add). Flushing our partial
-      #     counts now can therefore never double-count; it guarantees a
-      #     stats trail even when the legacy handler dies before its own
-      #     close, and the legacy close later overwrites with its
-      #     post-handoff view as before.
+      # `:hijacked` (WS upgrade taken over by the relay, or an h2c upgrade
+      # taken over by the holder codec) transfers inbound ownership to a
+      # downstream handler. Closing here would kill it — but the counters
+      # accumulated so far must still be flushed: no downstream owner ever
+      # records an inbound close on this row, so without this flush the row
+      # stays statless (and "open") forever. `disconnected_at` then reflects
+      # the handoff moment — the best signal available once the socket's
+      # remaining lifetime belongs to another owner.
       case result do
         :hijacked ->
-          flush_inbound_close(state, :handoff)
-
-        {:fallback, _} ->
           flush_inbound_close(state, :handoff)
 
         _ ->
@@ -678,9 +663,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # response. Mirrors H2HolderCodec's `put_spy_info/3` arm.
           {:spy, Map.put(spy_info, :rule_request, rule_request)}
 
+        {:error, reason} ->
+          # W8.19: falling through to the regular forward path is right,
+          # but a TestExecutor error means mocks/spies silently stopped
+          # firing for this tenant — that must be visible.
+          Logger.warning(
+            "[H1PoolForwarder] TestExecutor mock dispatch failed " <>
+              "(#{parsed.method} #{parsed.host}): #{inspect(reason)} — forwarding without mock"
+          )
+
+          :no_mock
+
         _ ->
-          # `:not_found`, `{:error, _}` — fall through to the regular
-          # forward path.
+          # `:not_found` — no mock configured; regular forward path.
           :no_mock
       end
     rescue
@@ -1241,11 +1236,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Re-serialise a transformed response head, keeping the upstream's
   # original status-line bytes (including its reason phrase) intact.
+  #
+  # W8.18: header values come from operator-authored rule transformations
+  # (possibly with variable substitution) and are spliced into raw wire
+  # bytes — strip CR/LF at this choke point so a value can't terminate its
+  # header line early and inject headers/body (response splitting). Same
+  # guard `SpyInjection.build_header_lines/4` applies to spy values.
   defp rebuild_resp_head(raw_resp_head, headers) do
     [status_line | _] = :binary.split(raw_resp_head, "\r\n")
 
-    status_line <>
-      "\r\n" <> Enum.map_join(headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end) <> "\r\n"
+    block =
+      Enum.map_join(headers, "", fn {k, v} ->
+        clean_v = v |> to_string() |> String.replace(["\r", "\n"], " ")
+        "#{k}: #{clean_v}\r\n"
+      end)
+
+    status_line <> "\r\n" <> block <> "\r\n"
   end
 
   ## ── T103: body-inspection + spy assertions ────────────────────────────
@@ -1617,11 +1623,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # `:hijacked` branch in `handle_connection/2` does exactly that.
         :hijacked
 
-      {:error, _reason} ->
-        # `upgrade_and_relay` already wrote a 4xx/5xx and torn down
-        # upstream; the outer cleanup will close inbound. Return `:ok`
-        # so the connection exits cleanly without an additional error
-        # log at the dispatcher.
+      {:error, reason} ->
+        # `upgrade_and_relay` already wrote a 4xx/5xx (or forwarded the
+        # upstream's declined-upgrade response) and torn down upstream;
+        # the outer cleanup will close inbound. Return `:ok` so the
+        # connection exits cleanly — but leave a trace (W8.19): without
+        # it a failed WS upgrade is invisible at the forwarder level.
+        Logger.warning(
+          "[H1PoolForwarder] WS upgrade failed for #{parsed.host}:#{parsed.port}: " <>
+            inspect(reason)
+        )
+
         :ok
     end
   end
@@ -1782,7 +1794,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     parsed = %{
       raw: raw,
-      request_line: request_line <> "\r\n",
+      request_line: upstream_request_line(method, target, version, request_line),
       headers_block: rest,
       method: method,
       target: target,
@@ -1807,6 +1819,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     }
 
     {:ok, parsed}
+  end
+
+  # W8.16: the wire request line for the upstream send. An absolute-form
+  # target (proxy form, RFC 9112 §3.2.2 — `GET http://h:p/x HTTP/1.1`) is
+  # what a client sends a PROXY; origin servers expect origin-form and some
+  # 400 on absolute-form. The bridge paths already normalize (H2 `:path` is
+  # always origin-form); this brings the H1→H1 pool send to parity.
+  # `parsed.target` keeps the absolute form for routing/recording/rules.
+  # Non-absolute targets (origin-form, `OPTIONS *`) pass through verbatim.
+  defp upstream_request_line(method, target, version, original_line) do
+    case target do
+      "http://" <> _ -> "#{method} #{uri_path_and_query(target)} #{version}\r\n"
+      "https://" <> _ -> "#{method} #{uri_path_and_query(target)} #{version}\r\n"
+      _ -> original_line <> "\r\n"
+    end
   end
 
   # Drop `@upstream_strip_request_headers` from both the parsed `{name, value}`
@@ -3945,7 +3972,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp recv_body_phase(state, conn, parsed, acc, status, resp_headers) do
     case recv_response_body_with_capture(state, conn, parsed, acc, status, resp_headers) do
-      {:ok, _bytes, acc, conn} ->
+      {:ok, bytes, acc, conn} ->
+        # W8.1: body bytes are written to inbound INSIDE H1Connection
+        # (recv_body_to), bypassing `send_inbound/2`'s counter — without
+        # this the per-connection `bytes_sent` stat missed every response
+        # body (the head is counted at its own send).
+        incr_counter(state, @ctr_bytes_out, bytes)
         acc = append_response_trailers(acc, conn.response_trailers)
         finalize_exchange(state, conn, parsed, resp_headers, acc, status)
 
@@ -4007,12 +4039,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, {decision, state, status}, conn}
 
       :discard ->
-        # Close-delimited body or worker is poisoned — pool drops it.
+        # Close-delimited body, non-keep-alive upstream response, or a
+        # poisoned worker — pool drops it.
         {:close, {:close, state, status}}
 
       {:error, :not_drained} ->
+        # W8.17: the response has already been fully written to the inbound
+        # socket by the time finalize runs — returning `{:error, _}` here
+        # made the codec write a stray 502 AFTER the complete response.
+        # Latent (every success path marks the conn drained today), but if
+        # it ever fires: drop the worker, close inbound, keep the real
+        # status. Never a post-response error write.
         emit_drain_failed(state, parsed)
-        {:error, :not_drained}
+
+        Logger.warning(
+          "[H1PoolForwarder] response finalized with an undrained upstream conn " <>
+            "(#{parsed.method} #{parsed.host}) — dropping the worker"
+        )
+
+        {:close, {:close, state, status}}
     end
   end
 

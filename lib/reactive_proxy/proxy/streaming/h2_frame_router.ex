@@ -386,6 +386,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   # ── PRIORITY (deprecated by RFC 9113) — silently skip ────────────────────
   defp decode_frame(@priority, _flags, _stream_id, _payload), do: :skip
 
+  # ── W8.9: malformed KNOWN control frames are connection errors ───────────
+  # These previously fell through to the unknown-type catch-all and were
+  # silently discarded — a desynced/malicious peer got no error and left no
+  # trace. RFC 9113 mandates connection errors:
+  #   §6.9 WINDOW_UPDATE length ≠ 4        → FRAME_SIZE_ERROR
+  #   §6.4 RST_STREAM length ≠ 4 / sid = 0 → FRAME_SIZE_ERROR / PROTOCOL_ERROR
+  #   §6.7 PING length ≠ 8 / sid ≠ 0       → FRAME_SIZE_ERROR / PROTOCOL_ERROR
+  #   §6.5 SETTINGS sid ≠ 0                → PROTOCOL_ERROR
+  #   §6.8 GOAWAY sid ≠ 0 / length < 8     → PROTOCOL_ERROR / FRAME_SIZE_ERROR
+  # The matched-clause guards above make these the only way the listed types
+  # reach this point.
+  defp decode_frame(@window_update, _flags, _sid, _payload), do: {:error, :frame_size_error}
+
+  defp decode_frame(@rst_stream, _flags, 0, _payload), do: {:error, :protocol_error}
+  defp decode_frame(@rst_stream, _flags, _sid, _payload), do: {:error, :frame_size_error}
+
+  defp decode_frame(@ping, _flags, 0, _payload), do: {:error, :frame_size_error}
+  defp decode_frame(@ping, _flags, _sid, _payload), do: {:error, :protocol_error}
+
+  defp decode_frame(@settings, _flags, _sid, _payload), do: {:error, :protocol_error}
+
+  defp decode_frame(@goaway, _flags, 0, _payload), do: {:error, :frame_size_error}
+  defp decode_frame(@goaway, _flags, _sid, _payload), do: {:error, :protocol_error}
+
   # Unknown / unsupported frame types: per RFC 7540 §4.1, discard.
   defp decode_frame(_type, _flags, _stream_id, _payload), do: :skip
 

@@ -23,12 +23,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       hdr = Plug.Conn.get_req_header(conn, "x-echo") |> List.first() || ""
       saw_expect = Plug.Conn.get_req_header(conn, "expect") |> Enum.join(",")
 
+      saw_cl =
+        case Plug.Conn.get_req_header(conn, "content-length") do
+          [] -> "absent"
+          values -> Enum.join(values, ",")
+        end
+
       conn
       |> Plug.Conn.put_resp_content_type("text/plain")
       |> Plug.Conn.put_resp_header("x-method", conn.method)
       |> Plug.Conn.put_resp_header("x-path", conn.request_path)
       |> Plug.Conn.put_resp_header("x-echo-reply", hdr)
       |> Plug.Conn.put_resp_header("x-saw-expect", saw_expect)
+      |> Plug.Conn.put_resp_header("x-saw-content-length", saw_cl)
       |> Plug.Conn.send_resp(200, "echo:" <> body)
     end
   end
@@ -121,6 +128,42 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
 
       done_event = Enum.find(rest, fn e -> match?({:exchange_done, _, _}, e) end)
       assert {:exchange_done, 200, %{status: 200}} = done_event
+    end
+
+    test "bodyless GET gets no synthesized content-length: 0; bodyless POST keeps it (W8.15)" do
+      # RFC 9110 §8.6: don't invent a Content-Length on requests whose
+      # method doesn't anticipate a body — some origins 400 a GET with
+      # CL:0 the client never sent.
+      {_bandit, port} = start_bandit()
+
+      run = fn method ->
+        decoded = [
+          {":method", method},
+          {":scheme", "http"},
+          {":authority", "127.0.0.1:#{port}"},
+          {":path", "/cl-check"}
+        ]
+
+        {:ok, handle} =
+          H2ToH1Translator.start(
+            self(),
+            decoded,
+            {"127.0.0.1", port, :http},
+            tenant_id: "tenant-bridge",
+            request_end_stream?: true
+          )
+
+        events = wait_for_done(handle.ref)
+        [{:response_headers, h2_headers, _} | _] = events
+
+        Enum.find_value(h2_headers, fn
+          {"x-saw-content-length", v} -> v
+          _ -> nil
+        end)
+      end
+
+      assert run.("GET") == "absent"
+      assert run.("POST") == "0"
     end
 
     test "POST request body forwarded to upstream via chunked framing" do
