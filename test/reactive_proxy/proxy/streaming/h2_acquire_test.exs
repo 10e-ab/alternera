@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.Streaming.{
+    H2AcquireCoordinator,
     H2ConnectionHolder,
     H2Connector,
     H2FrameRouter,
@@ -239,5 +240,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
     # condition for any request body exceeding it.
     state = :sys.get_state(holder)
     assert state.flow.connection_send == 65_535 + grant
+  end
+
+  ## ── W4.2: coordinator idle-terminate generation guard ────────────────────
+
+  test "a superseded idle_terminate is ignored; only the current-gen one stops" do
+    # A fired-but-superseded idle timer (its message already in the mailbox when
+    # a fresh acquire re-armed) must NOT stop the coordinator — otherwise queued
+    # callers' GenServer.call exits :normal and crashes the codec.
+    key = {"gen-guard", "127.0.0.1", :rand.uniform(60_000) + 1, :http}
+    {:ok, pid} = H2AcquireCoordinator.start_link(key: key)
+    gen = :sys.get_state(pid).idle_gen
+
+    # stale-gen message → ignored, coordinator stays alive
+    send(pid, {:idle_terminate, gen - 1})
+    Process.sleep(30)
+    assert Process.alive?(pid)
+
+    # current-gen message → orderly stop
+    ref = Process.monitor(pid)
+    send(pid, {:idle_terminate, gen})
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 1_000
   end
 end

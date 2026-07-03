@@ -133,31 +133,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           do: feed_inbound(state, prefix_bytes),
           else: state
 
-      :ok =
-        case set_active(state.inbound_socket, state.inbound_transport, :once) do
-          :ok ->
-            :ok
+      case set_active(state.inbound_socket, state.inbound_transport, :once) do
+        :ok ->
+          case loop(state) do
+            {:exit, live_state, reason} ->
+              # `loop/1` surfaced an unexpected linked-process exit and handed
+              # back the live state (see the `{:EXIT, _, _}` arm). Run the same
+              # cleanup the `catch` path would, but against the real stream map
+              # so budget slots and recordings aren't leaked, then report.
+              Logger.error(
+                "[H2HolderCodec] terminating on unexpected linked-process exit: #{inspect(reason)}"
+              )
 
-          err ->
-            Logger.warning("[H2HolderCodec] inbound activate failed: #{inspect(err)}")
-            err
-        end
+              cleanup_streams(live_state, {:exit, reason})
+              {:error, reason}
 
-      case loop(state) do
-        {:exit, live_state, reason} ->
-          # `loop/1` surfaced an unexpected linked-process exit and handed back
-          # the live state (see the `{:EXIT, _, _}` arm). Run the same cleanup
-          # the `catch` path would, but against the real stream map so budget
-          # slots and recordings aren't leaked, then report the failure.
-          Logger.error(
-            "[H2HolderCodec] terminating on unexpected linked-process exit: #{inspect(reason)}"
-          )
+            final ->
+              {:ok, summary(final)}
+          end
 
-          cleanup_streams(live_state, {:exit, reason})
-          {:error, reason}
-
-        final ->
-          {:ok, summary(final)}
+        err ->
+          # The socket was already closed (client sent preface + request then
+          # disconnected). Replaying `prefix_bytes` above may have opened
+          # upstream streams / claimed StreamBudget / started translators (e.g.
+          # h2c stream 1), so clean up against THIS state — not the empty
+          # pre-try binding the `catch` clause would see if `:ok =` raised a
+          # MatchError here.
+          Logger.warning("[H2HolderCodec] inbound activate failed: #{inspect(err)}")
+          cleanup_streams(state, {:activate_failed, err})
+          {:error, {:activate_failed, err}}
       end
     catch
       kind, reason ->
@@ -221,6 +225,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # %{inbound_stream_id => %{handle: stream_handle, ref: reference,
       #                          claimed?: boolean, rec: Recording.Accumulator.t}}
       streams: %{},
+      # Highest inbound (client-initiated) stream id we have opened. Used to
+      # tell a genuinely-new HEADERS (sid > highest) from HEADERS on a stream
+      # we already opened-and-closed (sid <= highest, not in `streams`) — the
+      # latter is RFC 9113 §5.1 STREAM_CLOSED and must NOT be dispatched as a
+      # new request (which would open a phantom upstream stream / burn a
+      # StreamBudget claim).
+      highest_inbound_sid: 0,
       # %{ref => inbound_stream_id} — reverse lookup for holder events
       stream_by_ref: %{},
       # %{sid => :queue.queue({bytes, end_stream?})} — DATA bytes queued when
@@ -399,8 +410,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:h2_stream, ref, event} ->
         {:cont, handle_holder_stream_event(state, ref, event)}
 
-      {:h2_holder, _holder_pid, holder_event} ->
-        {:cont, handle_holder_event(state, holder_event)}
+      {:h2_holder, holder_pid, holder_event} ->
+        {:cont, handle_holder_event(state, holder_pid, holder_event)}
 
       {:EXIT, pid, reason} ->
         # We trap exits so we can kill bridge translators on inbound
@@ -1826,10 +1837,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             close(state, {:hpack_error, reason})
         end
 
+      sid <= state.highest_inbound_sid ->
+        # HEADERS on a stream id we already opened-and-closed (or an out-of-
+        # order lower id): RFC 9113 §5.1 STREAM_CLOSED. Dispatching it as a new
+        # request would open a phantom upstream stream (forward-proxy authority
+        # mode) or burn a StreamBudget claim + RST with INTERNAL_ERROR. Drop it
+        # — but still decode the HPACK block so the SHARED decoder dynamic table
+        # stays in lockstep (skipping the decode desyncs every later HEADERS).
+        case H2HpackCodecPair.decode(state.hpack, header_block) do
+          {:ok, _decoded, hpack} ->
+            Logger.debug(
+              "[H2HolderCodec] HEADERS on closed/old stream #{sid} " <>
+                "(highest=#{state.highest_inbound_sid}); ignoring per STREAM_CLOSED"
+            )
+
+            %{state | hpack: hpack}
+
+          {:error, reason} ->
+            Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
+            send_inbound_goaway(state, @h2_protocol_error)
+            close(state, {:hpack_error, reason})
+        end
+
       true ->
         case H2HpackCodecPair.decode(state.hpack, header_block) do
           {:ok, decoded, hpack} ->
-            state = %{state | hpack: hpack}
+            state = %{state | hpack: hpack, highest_inbound_sid: sid}
             dispatch_new_stream(state, sid, decoded, end_stream?)
 
           {:error, reason} ->
@@ -2109,16 +2142,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = %{state | streams_total: state.streams_total - 1}
         state = open_upstream_stream(state, sid, headers, false)
 
+        send_es? = end_stream? or byte_size(buffered) == 0
+
         case Map.fetch(state.streams, sid) do
           {:ok, %{handle: handle}} when not is_nil(handle) ->
             # Send the buffered body (or an empty END_STREAM so the upstream
             # finalises its half). Async forward — a holder-side overflow
             # surfaces as a {:send_error, _} event handled in
             # `dispatch_to_inbound/3`.
-            send_es? = end_stream? or byte_size(buffered) == 0
-
             if byte_size(buffered) > 0 or end_stream? do
               :ok = H2ConnectionHolder.send_data_async(handle, buffered, send_es?)
+            end
+
+            update_stream_rec(state, sid, fn rec ->
+              Recording.capture_request_data(rec, buffered)
+            end)
+
+          {:ok, %{bridge_translator: translator}} when not is_nil(translator) ->
+            # H2->H1 bridge dispatch: the buffered prefix must reach the
+            # translator too, or the upstream H1 request body is truncated (the
+            # deferred bytes are silently dropped). Mirrors the live-DATA bridge
+            # feed in `handle_inbound_frame({:data, ...})`. Without this, a
+            # tenant with body inspection + H1-only upstream (bridge auto-
+            # engages) sends a corrupted body whenever the request crosses the
+            # inspection cap; with end_stream already true the translator would
+            # never receive end-of-body and idle until its recv timeout.
+            if byte_size(buffered) > 0 or end_stream? do
+              H2ToH1Translator.feed_body(translator, buffered, send_es?)
             end
 
             update_stream_rec(state, sid, fn rec ->
@@ -3372,7 +3422,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp dispatch_to_inbound(state, _sid, :flow_paused), do: state
   defp dispatch_to_inbound(state, _sid, :flow_resumed), do: state
 
-  defp handle_holder_event(state, {:goaway, _last_upstream_id, code}) do
+  defp handle_holder_event(state, _holder_pid, {:goaway, _last_upstream_id, code}) do
+    do_handle_goaway(state, code)
+  end
+
+  defp handle_holder_event(state, holder_pid, {:closed, reason}) do
+    # ONE upstream holder closed (idle reap, upstream GOAWAY, TLS error). An
+    # inbound H2 connection can multiplex streams across several holders (per-
+    # request authorities via absolute-URI rewrite / h2c forward-proxy) plus
+    # bridge and mock streams that use no holder at all. Tearing down the whole
+    # inbound connection here would kill all of those healthy streams. Scope the
+    # abort to only the streams routed through the dead holder; leave the rest
+    # (and the inbound connection) alive.
+    affected =
+      for {sid, %{handle: %{holder: ^holder_pid}}} <- state.streams, do: sid
+
+    if affected == [] do
+      state
+    else
+      Logger.debug(
+        "[H2HolderCodec] holder #{inspect(holder_pid)} closed (#{inspect(reason)}); " <>
+          "RST #{length(affected)} affected stream(s)"
+      )
+
+      Enum.reduce(affected, state, fn sid, acc ->
+        acc = send_inbound_rst(acc, sid, @h2_internal_error)
+        release_stream(acc, sid)
+      end)
+    end
+  end
+
+  defp handle_holder_event(state, _holder_pid, {:settings_changed, _diff}), do: state
+
+  defp do_handle_goaway(state, code) do
     # Forward GOAWAY to inbound peer. We use last_inbound_stream_id from
     # our perspective (highest sid we've completed). Conservative: we
     # don't aggressively close streams that map to upstream ids > last;
@@ -3390,15 +3472,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     send_inbound(state, frame)
     state
   end
-
-  defp handle_holder_event(state, {:closed, reason}) do
-    # Holder closed — every active stream's caller (us) won't get any
-    # more frames. Send GOAWAY to inbound and close.
-    send_inbound_goaway(state, @h2_internal_error)
-    close(state, {:holder_closed, reason})
-  end
-
-  defp handle_holder_event(state, {:settings_changed, _diff}), do: state
 
   ## ── T026: bridge translator response events ──────────────────────────
 

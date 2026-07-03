@@ -775,8 +775,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     case Map.fetch(state.streams, sid) do
       {:ok, _stream} ->
         case do_send_data(state, sid, bytes, end_stream?) do
-          {:ok, new_state} -> {:reply, :ok, new_state}
-          {:error, reason, new_state} -> {:reply, {:error, reason}, new_state}
+          {:ok, new_state} ->
+            {:reply, :ok, maybe_mark_request_done(new_state, sid, end_stream?)}
+
+          {:error, reason, new_state} ->
+            {:reply, {:error, reason}, new_state}
         end
 
       :error ->
@@ -789,8 +792,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:ok, _stream} ->
         # do_send_trailers cannot fail: oversized blocks split into
         # CONTINUATION frames; window-blocked streams queue the trailers.
+        # Trailers are the terminal frame of the request → request half done.
         {:ok, new_state} = do_send_trailers(state, sid, trailers)
-        {:reply, :ok, new_state}
+        {:reply, :ok, maybe_mark_request_done(new_state, sid, true)}
 
       :error ->
         {:reply, {:error, :no_such_stream}, state}
@@ -933,7 +937,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:ok, %{caller: caller, ref: ref}} ->
         case do_send_data(state, sid, bytes, end_stream?) do
           {:ok, new_state} ->
-            {:noreply, new_state}
+            {:noreply, maybe_mark_request_done(new_state, sid, end_stream?)}
 
           {:error, reason, new_state} ->
             # do_send_data already RST'd upstream and released the slot; a
@@ -1884,11 +1888,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
+  # Mark the request half of `sid` as ended once we have sent (or queued, on a
+  # window-blocked stream) its terminal END_STREAM / trailers. `release_stream_
+  # after_end/2` uses this to decide whether the upstream still holds the stream
+  # open when the response completes.
+  defp maybe_mark_request_done(state, _sid, false), do: state
+
+  defp maybe_mark_request_done(state, sid, true) do
+    if is_map_key(state.streams, sid),
+      do: update_in(state, [:streams, sid], &%{&1 | request_done?: true}),
+      else: state
+  end
+
   defp release_stream_after_end(state, sid) do
-    # END_STREAM observed from upstream — stream is fully complete on the
-    # receive side. The caller may still be sending bytes (request body)
-    # but for proxy semantics, both sides see end-of-stream together. We
-    # release the slot.
+    # END_STREAM observed from upstream — the receive (response) half is
+    # complete. If we have NOT yet ended the request half (e.g. an early 4xx
+    # response before the client's upload finished), the upstream still counts
+    # this stream against its SETTINGS_MAX_CONCURRENT_STREAMS limit (RFC 9113
+    # §5.1.2: half-closed(remote) still counts) until it is closed. Send
+    # RST_STREAM(NO_ERROR) so the upstream frees the slot in lockstep with us —
+    # otherwise the holder's open_streams says free while the upstream keeps it,
+    # drifting capacity and triggering REFUSED_STREAM bursts.
+    state =
+      case Map.fetch(state.streams, sid) do
+        {:ok, %{request_done?: false}} ->
+          send_frame(state, encode_rst_stream(sid, @h2_no_error))
+          state
+
+        _ ->
+          state
+      end
+
     release_stream(state, sid, :end_stream)
   end
 
