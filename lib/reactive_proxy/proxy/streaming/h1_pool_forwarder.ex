@@ -66,7 +66,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   ## ── public API ─────────────────────────────────────────────────────────
 
   @spec handle_connection(:gen_tcp.socket() | :ssl.sslsocket(), keyword()) ::
-          :ok | :hijacked | {:fallback, binary()} | {:ws_fallback, binary()} | {:error, term()}
+          :ok | :hijacked | {:fallback, binary()} | {:error, term()}
   def handle_connection(inbound_socket, opts) do
     # Per-connection aggregate counters (`request_count` / `bytes_received`
     # / `bytes_sent`) live in a `:counters` ref created in `init_state/2`
@@ -98,12 +98,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # `:hijacked` (WS upgrade taken over by relay) and
       # `{:fallback, _}` (auto-mock / parse-reserialize handoff) both
       # transfer inbound ownership to a downstream handler.
-      # `{:ws_fallback, _}` returns ownership to the caller
-      # (`Forwarder.dispatch_h1_via_pool`) which re-dispatches to the
-      # legacy H1 path with the already-read bytes as `:initial_data`.
-      # In all three cases, closing here would kill the downstream
-      # handler / re-dispatch target — but the counters accumulated so
-      # far must still be flushed:
+      # In both cases, closing here would kill the downstream handler —
+      # but the counters accumulated so far must still be flushed:
       #
       #   * `:hijacked` (WS relay / h2c holder codec): no downstream
       #     owner ever records an inbound close on this row, so without
@@ -111,7 +107,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       #     `disconnected_at` then reflects the handoff moment — the best
       #     signal available once the socket's remaining lifetime belongs
       #     to another owner.
-      #   * `{:fallback, _}` / `{:ws_fallback, _}`: the legacy parse-
+      #   * `{:fallback, _}`: the legacy parse-
       #     reserialize handler reuses the SAME `inbound_connection_id`
       #     and records its own close with `set:`-semantics stats (a
       #     fresh accumulator, overwrite not add). Flushing our partial
@@ -124,9 +120,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           flush_inbound_close(state, :handoff)
 
         {:fallback, _} ->
-          flush_inbound_close(state, :handoff)
-
-        {:ws_fallback, _} ->
           flush_inbound_close(state, :handoff)
 
         _ ->

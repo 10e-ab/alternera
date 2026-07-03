@@ -157,8 +157,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
                     )} do
               {:ok, stream_handle}
             else
-              {:acquire, {:error, reason}} -> {:error, {:holder_acquire_failed, reason}}
-              {:open, {:error, reason}} -> {:error, {:open_stream_failed, reason}}
+              {:acquire, {:error, reason}} ->
+                Logger.error(
+                  "[H1ToH2Translator] failed to acquire H2 holder for #{host}:#{port}: #{inspect(reason)}"
+                )
+
+                {:error, {:holder_acquire_failed, reason}}
+
+              {:open, {:error, reason}} ->
+                Logger.error(
+                  "[H1ToH2Translator] failed to open H2 stream to #{host}:#{port}: #{inspect(reason)}"
+                )
+
+                {:error, {:open_stream_failed, reason}}
             end
           rescue
             e ->
