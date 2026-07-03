@@ -649,6 +649,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   defp realize_body_if_needed(passthrough, _headers, _tenant_id), do: passthrough
 
+  # A TRUNCATED compressed capture must NOT be rerouted through the recorder
+  # pipeline: gunzipping a truncated gzip/br/zstd prefix is guaranteed to fail,
+  # after which the recorder stores the raw prefix with `is_truncated: false`
+  # and a `size` claiming the full body — a row that lies about completeness.
+  # Keep the honest pre-baked BodyTee map (which carries `is_truncated: true`).
+  # We also can't redact a body we can't decompress, so this holds regardless
+  # of redaction settings.
+  defp needs_recorder_pipeline?(%{is_truncated: true, content_encoding: ce}, _headers, _tenant_id)
+       when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
+       do: false
+
   defp needs_recorder_pipeline?(%{content_encoding: ce}, _headers, _tenant_id)
        when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
        do: true

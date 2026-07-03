@@ -1324,8 +1324,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Map a Content-Encoding header value to a supported encoding atom.
   # NEVER use String.to_atom/1 on a client-controlled header value — the
   # atom table is global and uncollected, so cycling unique values would
-  # exhaust it (DoS). Unknown encodings fall back to :identity (the body
-  # is forwarded verbatim regardless; only inspection skips decompression).
+  # exhaust it (DoS). An unknown OR multi ("gzip, br") encoding maps to the
+  # fixed `:unsupported` sentinel so `InspectionBuffer.allocate/3` transitions
+  # to :encoding_unsupported and SKIPS body matchers — mapping it to :identity
+  # would instead evaluate matchers against the still-compressed bytes. The
+  # wire body is forwarded verbatim regardless; this only affects inspection.
   defp encoding_atom(value) do
     case String.downcase(value) do
       "gzip" -> :gzip
@@ -1333,7 +1336,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       "deflate" -> :deflate
       "br" -> :br
       "zstd" -> :zstd
-      _ -> :identity
+      _ -> :unsupported
     end
   end
 

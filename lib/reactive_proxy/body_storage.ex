@@ -841,15 +841,16 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   defp get_content_encoding(headers) when is_map(headers) do
-    Enum.find_value(
-      ["content-encoding", "Content-Encoding", "CONTENT-ENCODING"],
-      fn key ->
-        case Map.get(headers, key) do
-          value when is_binary(value) and value != "" -> String.downcase(value)
-          _ -> nil
-        end
+    # Header keys are stored original-case (project convention), so match the
+    # field name case-INSENSITIVELY rather than guessing a fixed set of casings —
+    # an upstream sending e.g. `Content-encoding: gzip` would otherwise skip
+    # storage-side decompression entirely.
+    Enum.find_value(headers, fn {key, value} ->
+      if is_binary(key) and String.downcase(key) == "content-encoding" and
+           is_binary(value) and value != "" do
+        String.downcase(value)
       end
-    )
+    end)
   end
 
   defp get_content_encoding(_), do: nil

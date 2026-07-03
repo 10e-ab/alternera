@@ -530,7 +530,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # behavior (which emits via `mark_completed_as` on fallback /
       # crash paths) — without this hook the holder path silently
       # dropped any in-flight stream's recording on abnormal close.
-      emit_recording(state, sid, stream)
+      # `failure?: true` bypasses Recording's rate-limit gate (these are
+      # abnormal terminations operators need to see, never sampled away).
+      emit_recording(state, sid, stream, true)
 
       # Free any still-deferred InspectionBuffer decompressor on abnormal
       # teardown (RST / GOAWAY / idle timeout / codec catch) — otherwise the
@@ -759,8 +761,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # Map a content-encoding header value to a supported encoding atom.
   # NEVER use String.to_atom/1 on a peer-controlled header value — the atom
   # table is global and uncollected, so cycling unique values would exhaust
-  # it (DoS). Unknown encodings fall back to :identity (the body is forwarded
-  # verbatim regardless; only inspection skips decompression).
+  # it (DoS). An unknown OR multi ("gzip, br") encoding maps to the fixed
+  # `:unsupported` sentinel so `InspectionBuffer.allocate/3` transitions to
+  # :encoding_unsupported and SKIPS body matchers, rather than evaluating them
+  # against still-compressed bytes. The wire body is forwarded verbatim
+  # regardless; this only affects inspection.
   defp encoding_atom(value) do
     case String.downcase(value) do
       "gzip" -> :gzip
@@ -768,7 +773,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       "deflate" -> :deflate
       "br" -> :br
       "zstd" -> :zstd
-      _ -> :identity
+      _ -> :unsupported
     end
   end
 
@@ -4079,7 +4084,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp emit_recording(state, sid, stream, failure? \\ false)
+  defp emit_recording(state, sid, stream, failure?)
 
   defp emit_recording(_state, _sid, %{rec: nil}, _failure?), do: :ok
   defp emit_recording(_state, _sid, stream, _failure?) when not is_map_key(stream, :rec), do: :ok
