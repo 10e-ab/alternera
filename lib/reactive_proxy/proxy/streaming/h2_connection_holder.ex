@@ -720,7 +720,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           |> H2FlowControl.apply_settings(%{initial_window_size: state.peer_initial_window_size})
           |> add_conn_send(Keyword.get(opts, :init_conn_send_extra, 0))
 
-        state = %{state | flow: flow} |> arm_idle_timer()
+        # Apply the peer's INITIAL SETTINGS_HEADER_TABLE_SIZE to our encoder.
+        # A peer advertising < 4096 (some stacks send 0) in its handshake
+        # SETTINGS would otherwise have us encode against a 4096-entry table
+        # its decoder can't hold → GOAWAY(COMPRESSION_ERROR) on the first
+        # dynamic-table reference. apply_settings/2 touches the encoder only.
+        codec =
+          case peer_setting(peer_settings, :header_table_size) do
+            size when is_integer(size) ->
+              H2HpackCodecPair.apply_settings(state.codec, %{header_table_size: size})
+
+            _ ->
+              state.codec
+          end
+
+        state = %{state | flow: flow, codec: codec} |> arm_idle_timer()
         {:ok, state}
 
       {:error, reason} ->
@@ -1116,12 +1130,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  defp handle_frame({:data, sid, end_stream?, payload}, state) do
-    bytes = byte_size(payload)
-
+  defp handle_frame({:data, sid, end_stream?, payload, flow_size}, state) do
+    # `flow_size` (Pad Length + Data + Padding) is what the upstream debited
+    # from its send window per RFC 7540 §6.9.1; credit it back, not the
+    # unpadded `byte_size(payload)`, or a padded upstream stalls after it has
+    # sent ~a full window of cumulative padding.
     state =
       cond do
-        bytes == 0 ->
+        flow_size == 0 ->
           state
 
         Map.has_key?(state.streams, sid) ->
@@ -1132,13 +1148,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           # Crediting on receipt decoupled the upstream's send rate from
           # consumer consumption — a fast upstream + slow inbound client
           # grew the consumer's mailbox/queues without bound (OOM risk).
-          %{state | flow: H2FlowControl.record_recv_unacked(state.flow, sid, bytes)}
+          %{state | flow: H2FlowControl.record_recv_unacked(state.flow, sid, flow_size)}
 
         true ->
           # DATA racing our own RST_STREAM: the stream is gone, no consumer
           # will ever ack these bytes — credit the shared connection window
           # immediately so it can't leak (stream-level accounting is moot).
-          flow = H2FlowControl.record_recv_orphan(state.flow, bytes)
+          flow = H2FlowControl.record_recv_orphan(state.flow, flow_size)
           maybe_send_window_update(%{state | flow: flow}, 0)
       end
 

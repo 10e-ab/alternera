@@ -56,19 +56,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
   describe "DATA frames" do
     test "decodes a plain DATA frame without END_STREAM" do
       bin = frame(@data, 0, 7, "hello")
-      assert [{:data, 7, false, "hello"}] = feed_all(bin)
+      assert [{:data, 7, false, "hello", 5}] = feed_all(bin)
     end
 
     test "decodes DATA with END_STREAM flag set" do
       bin = frame(@data, @flag_end_stream, 9, "bye")
-      assert [{:data, 9, true, "bye"}] = feed_all(bin)
+      assert [{:data, 9, true, "bye", 3}] = feed_all(bin)
     end
 
     test "strips padding from DATA frames and emits the un-padded payload" do
       pad_len = 3
       payload = <<pad_len::8, "hello"::binary, 0, 0, 0>>
       bin = frame(@data, @flag_padded, 1, payload)
-      assert [{:data, 1, false, "hello"}] = feed_all(bin)
+      assert [{:data, 1, false, "hello", 9}] = feed_all(bin)
     end
   end
 
@@ -325,7 +325,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       state = H2FrameRouter.new()
       assert {:ok, [], state} = H2FrameRouter.feed(state, chunk1)
       assert {:ok, frames, _state} = H2FrameRouter.feed(state, chunk2)
-      assert frames == [{:data, 1, false, "hello world"}]
+      assert frames == [{:data, 1, false, "hello world", 11}]
     end
 
     test "emits multiple frames in order when fed in one chunk" do
@@ -336,7 +336,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
 
       assert [
                {:settings, true, []},
-               {:data, 1, false, "a"},
+               {:data, 1, false, "a", 1},
                {:window_update, 0, 100}
              ] = feed_all(bin)
     end
@@ -353,7 +353,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       {:ok, frames2, _state} = H2FrameRouter.feed(state, rest)
 
       assert frames1 ++ frames2 ==
-               [{:settings, true, []}, {:data, 1, false, "abc"}]
+               [{:settings, true, []}, {:data, 1, false, "abc", 3}]
     end
   end
 

@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @h2_refused_stream 0x7
 
   @rfc_default_window 65_535
+  @max_window 2_147_483_647
   @h2_protocol_error 0x1
   @h2_internal_error 0x2
   @h2_flow_control_error 0x3
@@ -1695,13 +1696,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp send_mock_body_chunks(state, sid, bytes, cap) when byte_size(bytes) <= cap do
-    send_inbound(state, encode_frame(0x0, end_stream_flag(), sid, bytes))
+    state
+    |> debit_synthetic_send(byte_size(bytes))
+    |> send_inbound(encode_frame(0x0, end_stream_flag(), sid, bytes))
   end
 
   defp send_mock_body_chunks(state, sid, bytes, cap) do
     <<chunk::binary-size(cap), rest::binary>> = bytes
-    state = send_inbound(state, encode_frame(0x0, 0, sid, chunk))
+
+    state =
+      state
+      |> debit_synthetic_send(cap)
+      |> send_inbound(encode_frame(0x0, 0, sid, chunk))
+
     send_mock_body_chunks(state, sid, rest, cap)
+  end
+
+  # Account synthetic (mock / bridge-refusal) DATA against the connection-level
+  # send window. These frames bypass `try_send_data_chunks`/`consume_send` (the
+  # stream has no per-stream send window allocated), but the peer still debits
+  # its real connection receive window for them — see
+  # `H2FlowControl.consume_connection_send/2`.
+  defp debit_synthetic_send(state, 0), do: state
+
+  defp debit_synthetic_send(state, bytes) do
+    %{state | flow: H2FlowControl.consume_connection_send(state.flow, bytes)}
   end
 
   defp normalize_mock_headers(headers) when is_map(headers) do
@@ -1821,16 +1840,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp handle_inbound_frame({:data, sid, end_stream?, payload}, state) do
-    bytes = byte_size(payload)
-
+  defp handle_inbound_frame({:data, sid, end_stream?, payload, flow_size}, state) do
+    # `flow_size` (Pad Length + Data + Padding) is what the peer debited from
+    # its send window; credit WINDOW_UPDATE against it, not the unpadded
+    # `byte_size(payload)`, or a padded peer under-credits and stalls.
     state =
       cond do
-        bytes == 0 ->
+        flow_size == 0 ->
           state
 
         Map.has_key?(state.streams, sid) ->
-          flow = H2FlowControl.record_recv(state.flow, sid, bytes)
+          flow = H2FlowControl.record_recv(state.flow, sid, flow_size)
           state = %{state | flow: flow}
           state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)
 
@@ -1840,7 +1860,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           # only: `record_recv/3` would resurrect per-sid stream_recv /
           # stream_drained entries that nothing ever cleans up, and the
           # stream-level WINDOW_UPDATE would target a closed stream.
-          flow = H2FlowControl.record_recv_orphan(state.flow, bytes)
+          flow = H2FlowControl.record_recv_orphan(state.flow, flow_size)
           maybe_send_window_update(%{state | flow: flow}, 0)
       end
 
@@ -1954,17 +1974,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp handle_inbound_frame({:settings, false, settings_kw}, state) do
     settings = Map.new(settings_kw)
-    flow = H2FlowControl.apply_settings(state.flow, settings)
-    hpack = H2HpackCodecPair.apply_settings(state.hpack, settings)
 
-    peer_max_frame_size =
-      clamp_max_frame_size(Map.get(settings, :max_frame_size, state.peer_max_frame_size))
+    case validate_settings(settings) do
+      :ok ->
+        flow = H2FlowControl.apply_settings(state.flow, settings)
+        hpack = H2HpackCodecPair.apply_settings(state.hpack, settings)
 
-    send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
-    state = %{state | flow: flow, hpack: hpack, peer_max_frame_size: peer_max_frame_size}
-    # INITIAL_WINDOW_SIZE deltas applied above may have unblocked
-    # streams with queued pending bytes; try draining everything.
-    drain_all_pending(state)
+        peer_max_frame_size =
+          clamp_max_frame_size(Map.get(settings, :max_frame_size, state.peer_max_frame_size))
+
+        send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
+        state = %{state | flow: flow, hpack: hpack, peer_max_frame_size: peer_max_frame_size}
+        # INITIAL_WINDOW_SIZE deltas applied above may have unblocked
+        # streams with queued pending bytes; try draining everything.
+        drain_all_pending(state)
+
+      {:error, code, reason} ->
+        # RFC 9113 §6.5.2: out-of-range SETTINGS values are connection errors.
+        Logger.warning("[H2HolderCodec] invalid SETTINGS: #{reason}; GOAWAY(#{code})")
+        state = send_inbound_goaway(state, code)
+        close(state, {:settings_error, reason})
+    end
   end
 
   defp handle_inbound_frame({:settings, true, _}, state), do: state
@@ -1985,6 +2015,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = send_inbound_goaway(state, @h2_flow_control_error)
         close(state, {:flow_control_error, reason})
     end
+  end
+
+  defp handle_inbound_frame({:window_update, sid, _increment}, state)
+       when not is_map_key(state.streams, sid) do
+    # WINDOW_UPDATE for a stream we no longer track (released, or never opened —
+    # normally the peer crediting bytes as it drains a response, racing our
+    # release). Ignore: applying it would call `Map.put(stream_send, sid, ...)`
+    # and resurrect a per-stream entry that nothing ever cleans up, so
+    # `flow.stream_send` grows without bound on long-lived connections and is
+    # directly attacker-inflatable via spammed WINDOW_UPDATEs for arbitrary sids.
+    state
   end
 
   defp handle_inbound_frame({:window_update, sid, increment}, state) do
@@ -3120,7 +3161,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state =
           send_inbound(state, encode_frame(0x1, end_headers_flag(), inbound_sid, header_block))
 
-        send_inbound(state, encode_frame(0x0, end_stream_flag(), inbound_sid, body))
+        state
+        |> debit_synthetic_send(byte_size(body))
+        |> send_inbound(encode_frame(0x0, end_stream_flag(), inbound_sid, body))
     end
   end
 
@@ -3542,6 +3585,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
        do: n
 
   defp clamp_max_frame_size(_), do: @rfc_min_max_frame_size
+
+  # RFC 9113 §6.5.2 value ranges. Returns `{:error, error_code, reason}` for the
+  # first violation, else `:ok`.
+  defp validate_settings(settings) do
+    cond do
+      (v = Map.get(settings, :initial_window_size)) && v > @max_window ->
+        {:error, @h2_flow_control_error, "SETTINGS_INITIAL_WINDOW_SIZE #{v} > 2^31-1"}
+
+      (v = Map.get(settings, :max_frame_size)) &&
+          (v < @rfc_min_max_frame_size or v > @rfc_max_max_frame_size) ->
+        {:error, @h2_protocol_error, "SETTINGS_MAX_FRAME_SIZE #{v} out of range"}
+
+      (v = Map.get(settings, :enable_push)) && v not in [0, 1] ->
+        {:error, @h2_protocol_error, "SETTINGS_ENABLE_PUSH #{v} not 0 or 1"}
+
+      true ->
+        :ok
+    end
+  end
 
   defp enqueue_pending(state, sid, bytes, end_stream?) do
     bytes_queued = Map.get(state.pending_send_bytes, sid, 0) + byte_size(bytes)

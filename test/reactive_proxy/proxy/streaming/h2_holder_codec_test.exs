@@ -326,8 +326,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     {frame, ps} = recv_one_frame(sock, ps)
 
     case frame do
-      {:data, ^sid, true, payload} -> acc <> payload
-      {:data, ^sid, false, payload} -> drain_body(sock, ps, sid, acc <> payload)
+      {:data, ^sid, true, payload, _} -> acc <> payload
+      {:data, ^sid, false, payload, _} -> drain_body(sock, ps, sid, acc <> payload)
       _other -> drain_body(sock, ps, sid, acc)
     end
   end

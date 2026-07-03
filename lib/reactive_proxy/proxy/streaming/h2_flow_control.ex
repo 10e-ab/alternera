@@ -97,6 +97,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
   end
 
   @doc """
+  Debit ONLY the connection-level send window for synthetic DATA (mock or
+  bridge-refusal responses) that is not gated by a per-stream send window.
+
+  These bytes still consume the peer's real connection-level receive window,
+  so we must account for them: otherwise, when the peer later credits them
+  back via `WINDOW_UPDATE(stream 0)`, `apply_window_update/3` inflates
+  `connection_send` above the peer's true window. The drift is cumulative
+  across every synthetic response on the connection and eventually lets a
+  proxied response overrun the peer's window → `GOAWAY(FLOW_CONTROL_ERROR)`,
+  killing every stream on the connection. The value may go negative (we have
+  transiently oversent the connection window); subsequent WINDOW_UPDATEs
+  restore it and `available_send/2` floors real sends at 0 until it does.
+  """
+  @spec consume_connection_send(t(), non_neg_integer) :: t()
+  def consume_connection_send(%__MODULE__{} = fc, bytes)
+      when is_integer(bytes) and bytes >= 0 do
+    %__MODULE__{fc | connection_send: fc.connection_send - bytes}
+  end
+
+  @doc """
   Bytes that may be sent *right now* on `stream_id` — the lesser of the
   per-stream and connection send windows, floored at 0. Callers send a partial
   DATA frame of this size when a whole chunk doesn't fit (RFC 7540 §6.9), rather

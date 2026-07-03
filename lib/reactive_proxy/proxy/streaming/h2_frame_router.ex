@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   # happens inside the router. The 5-tuple shape is kept for caller
   # compatibility.
   @type frame ::
-          {:data, pos_integer, boolean, binary()}
+          {:data, pos_integer, boolean, binary(), non_neg_integer}
           | {:headers, pos_integer, boolean, boolean, binary()}
           | {:settings, boolean, keyword()}
           | {:window_update, non_neg_integer, pos_integer}
@@ -279,7 +279,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
     end_stream = bit_set?(flags, @flag_end_stream)
 
     case strip_padding(flags, payload) do
-      {:ok, data} -> {:ok, {:data, stream_id, end_stream, data}}
+      # `flow_size` is the FULL frame payload length (Pad Length octet + Data +
+      # Padding), which is what the peer debits from its send window per RFC
+      # 7540 §6.9.1 — not `byte_size(data)`. WINDOW_UPDATE crediting must use
+      # `flow_size` or a padding-heavy peer permanently under-credits and stalls.
+      {:ok, data} -> {:ok, {:data, stream_id, end_stream, data, byte_size(payload)}}
       {:error, _} = err -> err
     end
   end

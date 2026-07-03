@@ -295,17 +295,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       # Should arrive as 4 DATA frames (3×64 + 1×8) with end_stream on the last.
       {f1, ps} = recv_one_frame(peer, ps)
-      assert {:data, sid, false, chunk1} = f1
+      assert {:data, sid, false, chunk1, _} = f1
       assert sid == handle.upstream_stream_id
       assert byte_size(chunk1) == 64
       {f2, ps} = recv_one_frame(peer, ps)
-      assert {:data, ^sid, false, chunk2} = f2
+      assert {:data, ^sid, false, chunk2, _} = f2
       assert byte_size(chunk2) == 64
       {f3, ps} = recv_one_frame(peer, ps)
-      assert {:data, ^sid, false, chunk3} = f3
+      assert {:data, ^sid, false, chunk3, _} = f3
       assert byte_size(chunk3) == 64
       {f4, _ps} = recv_one_frame(peer, ps)
-      assert {:data, ^sid, true, chunk4} = f4
+      assert {:data, ^sid, true, chunk4, _} = f4
       assert byte_size(chunk4) == 8
 
       assert chunk1 <> chunk2 <> chunk3 <> chunk4 == payload
@@ -436,8 +436,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
     {frame, ps} = recv_one_frame(sock, ps)
 
     case frame do
-      {:data, ^sid, true, payload} -> {acc <> payload, ps}
-      {:data, ^sid, false, payload} -> drain_data_until_end(sock, ps, sid, acc <> payload)
+      {:data, ^sid, true, payload, _} -> {acc <> payload, ps}
+      {:data, ^sid, false, payload, _} -> drain_data_until_end(sock, ps, sid, acc <> payload)
       _ -> drain_data_until_end(sock, ps, sid, acc)
     end
   end
@@ -453,7 +453,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
         {acc, sid} =
           Enum.reduce(frames, {acc, sid}, fn
-            {:data, frame_sid, false, payload}, {a, _} -> {a <> payload, frame_sid}
+            {:data, frame_sid, false, payload, _}, {a, _} -> {a <> payload, frame_sid}
             _, state -> state
           end)
 
@@ -577,7 +577,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       sid = handle.upstream_stream_id
       {frame, _ps} = recv_one_frame(peer, ps)
-      assert {:data, ^sid, true, "async body"} = frame
+      assert {:data, ^sid, true, "async body", _} = frame
     end
 
     test "send_data_async overflow pushes {:send_error, :send_queue_overflow} on the event channel" do
@@ -743,7 +743,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       {hframe, ps} = recv_one_frame(peer, ps)
       assert {:headers, ^sid, false, true, _block} = hframe
       {dframe, _ps} = recv_one_frame(peer, ps)
-      assert {:data, ^sid, true, "body"} = dframe
+      assert {:data, ^sid, true, "body", _} = dframe
 
       # Upstream replies 200 + body.
       hpack = H2HpackCodecPair.new(4096, 4096)
@@ -831,7 +831,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       :ok = H2ConnectionHolder.send_data(handle, String.duplicate("a", 250), true)
 
       {dframe, _ps} = recv_one_frame(peer, ps)
-      assert {:data, ^sid, false, payload} = dframe
+      assert {:data, ^sid, false, payload, _} = dframe
       assert byte_size(payload) == 100
     end
   end
@@ -959,8 +959,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       # Everything currently on the wire is DATA (256 bytes) — no HEADERS.
       {pre_frames, ps} = recv_frames_until_quiet(peer, ps)
-      assert Enum.all?(pre_frames, &match?({:data, ^sid, false, _}, &1))
-      assert pre_frames |> Enum.map(fn {:data, _, _, d} -> byte_size(d) end) |> Enum.sum() == 256
+      assert Enum.all?(pre_frames, &match?({:data, ^sid, false, _, _}, &1))
+
+      assert pre_frames |> Enum.map(fn {:data, _, _, d, _} -> byte_size(d) end) |> Enum.sum() ==
+               256
 
       # Open the window; the remaining 768 DATA bytes must arrive BEFORE the
       # trailing HEADERS(+END_STREAM).
@@ -971,8 +973,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       data_bytes =
         post_frames
-        |> Enum.filter(&match?({:data, ^sid, _, _}, &1))
-        |> Enum.map(fn {:data, _, _, d} -> byte_size(d) end)
+        |> Enum.filter(&match?({:data, ^sid, _, _, _}, &1))
+        |> Enum.map(fn {:data, _, _, d, _} -> byte_size(d) end)
         |> Enum.sum()
 
       assert data_bytes == 768
@@ -1002,7 +1004,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       assert :ok = H2ConnectionHolder.send_trailers(handle, [{"x-done", "1"}])
 
       {dframe, ps} = recv_one_frame(peer, ps)
-      assert {:data, ^sid, false, "body"} = dframe
+      assert {:data, ^sid, false, "body", _} = dframe
 
       {hframe, _ps} = recv_one_frame(peer, ps)
       assert {:headers, ^sid, true, true, _block} = hframe

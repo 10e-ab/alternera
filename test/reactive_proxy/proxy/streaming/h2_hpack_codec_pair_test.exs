@@ -123,12 +123,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
   end
 
   describe "apply_settings/2" do
-    test "shrinking :header_table_size shrinks the dynamic table per RFC 7541 §6.3" do
+    test "shrinking :header_table_size shrinks the ENCODER dynamic table per RFC 7541 §6.3" do
       state = pair()
       seed = [{":method", "POST"}, {"x-large-token", String.duplicate("a", 200)}]
       {:ok, _block, state} = H2HpackCodecPair.encode(state, seed)
 
       shrunken = H2HpackCodecPair.apply_settings(state, %{header_table_size: 256})
+
+      assert shrunken.encoder.protocol_max_table_size == 256
 
       headers = [{":method", "GET"}, {"x-tenant", "beta"}]
       {:ok, block, shrunken_after} = H2HpackCodecPair.encode(shrunken, headers)
@@ -136,6 +138,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
 
       {:ok, decoded, _dec} = H2HpackCodecPair.decode(shrunken_after, block)
       assert decoded == headers
+    end
+
+    test "does NOT resize the decoder (peer header_table_size bounds our encoder only)" do
+      # The peer's SETTINGS_HEADER_TABLE_SIZE constrains what WE encode; our
+      # decoder's max is what WE advertised (4096). Shrinking the decoder here
+      # would make us fail-decode a compliant peer that uses dynamic-table
+      # entries up to 4096 → spurious GOAWAY(COMPRESSION_ERROR).
+      shrunken = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 0})
+
+      assert shrunken.decoder.protocol_max_table_size == @default_table
+      assert shrunken.decoder.max_table_size == @default_table
+      assert shrunken.encoder.protocol_max_table_size == 0
+    end
+
+    test "a peer advertising header_table_size: 0 still lets us decode its full-table HEADERS" do
+      # Simulate: peer (their encoder) keeps using a 4096 table and references a
+      # dynamic entry; our decoder (advertised 4096) must still decode it after
+      # we processed their SETTINGS(header_table_size: 0).
+      our_side = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 0})
+
+      peer_encoder = pair()
+      seed = [{":method", "POST"}, {"x-trace", String.duplicate("z", 100)}]
+      {:ok, block1, peer_encoder} = H2HpackCodecPair.encode(peer_encoder, seed)
+      # second block references the dynamic-table entry added by the first
+      {:ok, block2, _peer_encoder} = H2HpackCodecPair.encode(peer_encoder, seed)
+
+      {:ok, _d1, our_side} = H2HpackCodecPair.decode(our_side, block1)
+      assert {:ok, decoded2, _} = H2HpackCodecPair.decode(our_side, block2)
+      assert decoded2 == seed
     end
   end
 end

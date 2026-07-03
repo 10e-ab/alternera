@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   @moduledoc """
-  Holds an HPAX decoder + encoder for one hop of the byte-faithful HTTP/2 path
+  Holds an HPAX decoder + encoder for one hop of the streaming HTTP/2 path
   (e.g. inbound side: decode client HEADERS, encode response HEADERS sent
   toward the client).
 
@@ -9,9 +9,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   produces the input list verbatim — fidelity is at the field layer, not the
   wire HPACK layer (HPAX picks Huffman/static-table/dynamic-table choices).
 
-  Used by `Streaming.H2Codec` (one instance per hop).
-
-  See `specs/022-byte-faithful-http/contracts/internal-modules.md`.
+  Used one instance per hop by `H2HolderCodec` (inbound) and
+  `H2ConnectionHolder` (outbound).
   """
 
   defstruct [:decoder, :encoder]
@@ -54,15 +53,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
     {:ok, IO.iodata_to_binary(iodata), %{state | encoder: new_encoder}}
   end
 
+  @doc """
+  Apply a peer SETTINGS frame's `SETTINGS_HEADER_TABLE_SIZE`.
+
+  The peer's advertised `header_table_size` bounds ONLY our **encoder**'s
+  dynamic table (it is the largest table the peer's decoder will keep, so we
+  must not encode against a larger one). It says nothing about our **decoder**:
+  our decoder's max is the size WE advertised in our own SETTINGS
+  (`new/2`'s first arg — never changed here). Resizing the decoder to the
+  peer's value would shrink it below what we told the peer we accept, so a
+  compliant peer that legitimately uses dynamic-table entries up to our
+  advertised size would then fail to decode → a spurious
+  GOAWAY(COMPRESSION_ERROR) that kills every stream on the connection.
+  """
   @spec apply_settings(t(), %{atom => integer}) :: t()
   def apply_settings(%__MODULE__{} = state, settings) when is_map(settings) do
     case Map.fetch(settings, :header_table_size) do
       {:ok, new_size} when is_integer(new_size) and new_size >= 0 ->
-        %{
-          state
-          | decoder: HPAX.Table.resize(state.decoder, new_size),
-            encoder: HPAX.Table.resize(state.encoder, new_size)
-        }
+        %{state | encoder: HPAX.Table.resize(state.encoder, new_size)}
 
       _ ->
         state

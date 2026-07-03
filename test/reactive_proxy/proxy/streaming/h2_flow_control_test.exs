@@ -244,4 +244,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControlTest do
       assert {:error, :insufficient_window} = H2FlowControl.consume_send(fc, 1, 1)
     end
   end
+
+  describe "consume_connection_send/2 — synthetic (mock/refusal) DATA accounting" do
+    test "debits only the connection-level send window, leaving per-stream windows untouched" do
+      fc = H2FlowControl.new(@default_init) |> wup!(1, @default_init)
+
+      fc = H2FlowControl.consume_connection_send(fc, 1000)
+
+      # per-stream window for stream 1 is unchanged (mock had no per-stream window)
+      assert H2FlowControl.available_send(fc, 1) == @default_init - 1000
+      # a fresh stream sees the reduced connection window as its ceiling
+      fc2 = wup!(fc, 3, @default_init)
+      assert H2FlowControl.available_send(fc2, 3) == @default_init - 1000
+    end
+
+    test "prevents WINDOW_UPDATE from inflating the connection window above its true value" do
+      # Simulate: we send 1000 bytes of mock DATA (debit), the client credits
+      # them back (WINDOW_UPDATE 0, +1000). Net must be the original window, not
+      # original + 1000. Without the debit, the credit would inflate it.
+      fc = H2FlowControl.new(@default_init) |> wup!(1, @default_init)
+
+      debited = H2FlowControl.consume_connection_send(fc, 1000)
+      assert H2FlowControl.available_send(debited, 1) == @default_init - 1000
+
+      credited = wup!(debited, 0, 1000)
+      # connection window back to the RFC default (not inflated to default+1000)
+      assert H2FlowControl.available_send(credited, 1) == @default_init
+    end
+  end
 end

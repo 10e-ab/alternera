@@ -144,8 +144,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
     {frame, ps} = recv_one_frame(sock, ps)
 
     case frame do
-      {:data, ^sid, true, payload} -> acc <> payload
-      {:data, ^sid, false, payload} -> drain_body(sock, ps, sid, acc <> payload)
+      {:data, ^sid, true, payload, _} -> acc <> payload
+      {:data, ^sid, false, payload, _} -> drain_body(sock, ps, sid, acc <> payload)
       _other -> drain_body(sock, ps, sid, acc)
     end
   end
@@ -366,7 +366,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       assert status == "502", "expected 502, got #{inspect(decoded)}"
 
       # Drain the body DATA frame
-      {{:data, 1, true, body}, _ps} = recv_one_frame(test_sock, ps)
+      {{:data, 1, true, body, _}, _ps} = recv_one_frame(test_sock, ps)
       assert body =~ "bridge_not_allowed"
 
       # Telemetry must have fired
@@ -518,10 +518,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
     {frame, ps} = recv_one_frame(sock, ps)
 
     case frame do
-      {:data, ^sid, true, payload} ->
+      {:data, ^sid, true, payload, _} ->
         {Enum.reverse([byte_size(payload) | acc]), ps}
 
-      {:data, ^sid, false, payload} ->
+      {:data, ^sid, false, payload, _} ->
         # Act like a real H2 client: replenish both connection and
         # per-stream windows so the codec's send-side flow control
         # keeps draining. Without these the codec correctly stalls
@@ -778,7 +778,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
             acc =
               Enum.reduce(frames, acc, fn
-                {:data, ^sid, _end?, payload}, acc -> [byte_size(payload) | acc]
+                {:data, ^sid, _end?, payload, _}, acc -> [byte_size(payload) | acc]
                 _other, acc -> acc
               end)
 
