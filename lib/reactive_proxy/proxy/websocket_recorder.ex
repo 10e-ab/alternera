@@ -46,6 +46,17 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         Defaults.websocket_max_in_memory_sessions()
       )
 
+  # W5.2: cap on this singleton's mailbox before record_message casts are
+  # dropped. Frame recorders on every WS session cast here with the full
+  # decoded payload; without a bound, one bulky/fast session grows the
+  # mailbox (and the payload binaries it pins) without limit. Dropping a
+  # message loses one recording row — StreamBuffer-style degradation, far
+  # better than an OOM.
+  @max_record_mailbox 1_000
+  # Log the 1st drop and every Nth after — a per-drop warning would flood
+  # exactly when the system is already overloaded.
+  @drop_log_every 1_000
+
   # Client API
 
   @doc """
@@ -127,9 +138,52 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   @doc """
   Record a WebSocket message.
+
+  Degrades under load (W5.2): when the recorder's mailbox is over
+  `#{@max_record_mailbox}` pending messages the cast is dropped (counted,
+  throttled warning) instead of queued — recording is best-effort and must
+  never OOM the node.
   """
   def record_message(session_id, direction, message_type, payload) do
-    GenServer.cast(__MODULE__, {:record_message, session_id, direction, message_type, payload})
+    if over_record_mailbox_cap?(Process.whereis(__MODULE__)) do
+      count_dropped_message()
+      :ok
+    else
+      GenServer.cast(__MODULE__, {:record_message, session_id, direction, message_type, payload})
+    end
+  end
+
+  @doc false
+  # Public for the unit test — the drop path can't be exercised against the
+  # real singleton without saturating it.
+  def over_record_mailbox_cap?(nil), do: false
+
+  def over_record_mailbox_cap?(pid) when is_pid(pid) do
+    case Process.info(pid, :message_queue_len) do
+      {:message_queue_len, len} -> len >= @max_record_mailbox
+      nil -> false
+    end
+  end
+
+  defp count_dropped_message do
+    case :persistent_term.get({__MODULE__, :dropped_messages}, nil) do
+      nil ->
+        Logger.warning(
+          "[WebSocketRecorder] mailbox over #{@max_record_mailbox} — dropping message recording"
+        )
+
+      counter ->
+        dropped = :atomics.add_get(counter, 1, 1)
+
+        if dropped == 1 or rem(dropped, @drop_log_every) == 0 do
+          Logger.warning(
+            "[WebSocketRecorder] mailbox over #{@max_record_mailbox} — " <>
+              "dropped #{dropped} message recordings so far (relay/forwarding unaffected)"
+          )
+        end
+    end
+
+    :ok
   end
 
   @doc """
@@ -183,6 +237,13 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       {__MODULE__, :max_in_memory_sessions},
       Defaults.websocket_max_in_memory_sessions()
     )
+
+    # Dropped-recording counter for the mailbox-cap degrade path (W5.2).
+    # Created once; survives recorder restarts so the drop tally is
+    # monotonic for the node's lifetime.
+    if :persistent_term.get({__MODULE__, :dropped_messages}, nil) == nil do
+      :persistent_term.put({__MODULE__, :dropped_messages}, :atomics.new(1, []))
+    end
 
     state = %{
       sessions: %{},

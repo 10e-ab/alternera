@@ -666,6 +666,58 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       assert {:ok, %{open_streams: 0}} = H2ConnectionHolder.capacity(holder)
     end
+
+    test "holder-aggregate pending ceiling aborts the overflowing stream, not its siblings (W5.4)" do
+      # Stream window 0 → every byte buffers. With a 1000-byte aggregate
+      # ceiling (test override), stream A's 600 bytes are accepted; stream B's
+      # 600 push the HOLDER total to 1200 → B (the queuer) is aborted, A keeps
+      # its backlog and drains normally once the window opens.
+      {holder, peer} =
+        loopback_pair_with_holder(
+          peer_settings: [initial_window_size: 0],
+          max_pending_send_total: 1_000
+        )
+
+      open = fn path ->
+        {:ok, handle} =
+          H2ConnectionHolder.open_stream(
+            holder,
+            [{":method", "POST"}, {":scheme", "https"}, {":authority", "x"}, {":path", path}],
+            false
+          )
+
+        handle
+      end
+
+      handle_a = open.("/a")
+      handle_b = open.("/b")
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+      {_, ps} = recv_one_frame(peer, ps)
+
+      assert :ok = H2ConnectionHolder.send_data(handle_a, :binary.copy("a", 600), true)
+
+      assert {:error, :send_queue_overflow} =
+               H2ConnectionHolder.send_data(handle_b, :binary.copy("b", 600), true)
+
+      sid_b = handle_b.upstream_stream_id
+      {frame, ps} = recv_one_frame(peer, ps)
+      assert {:rst_stream, ^sid_b, 0x8} = frame
+
+      # A survived; only B's slot was released.
+      assert {:ok, %{open_streams: 1}} = H2ConnectionHolder.capacity(holder)
+
+      # Open A's stream window — its backlog drains fully, and the aggregate
+      # accounting returns to zero (drain decrements exactly what buffered).
+      sid_a = handle_a.upstream_stream_id
+      :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, sid_a, <<0::1, 4_096::31>>))
+
+      {drained, _ps} = drain_data_until_end(peer, ps, sid_a, "")
+      assert drained == :binary.copy("a", 600)
+
+      assert :sys.get_state(holder).pending_send_total == 0
+    end
   end
 
   describe "caller-monitor cleanup" do
@@ -828,11 +880,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       # Activation (inside the helper) should emit a connection-level
       # WINDOW_UPDATE(0, target − default) so upstream's send-to-us window stays
       # large and the bidirectional lazy-crediting deadlock can't form.
+      # W5.4: the default connection target is a MULTIPLE (4×) of the 4 MiB
+      # per-stream target — equal targets let one stalled consumer pin the
+      # whole shared window.
       {_holder, peer} = loopback_pair_with_holder(grow_conn_window: true)
 
       {frame, _ps} = recv_one_frame(peer, peer_state())
       assert {:window_update, 0, increment} = frame
-      assert increment == 4_194_304 - 65_535
+      assert increment == 4 * 4_194_304 - 65_535
+    end
+
+    test "conn_window_target_for/1 sizes the connection target as a capped multiple (W5.4)" do
+      # 4× the per-stream target…
+      assert H2ConnectionHolder.conn_window_target_for(65_535) == 4 * 65_535
+      assert H2ConnectionHolder.conn_window_target_for(1_048_576) == 4 * 1_048_576
+      # …capped at 16 MiB (the max stream tier × 4).
+      assert H2ConnectionHolder.conn_window_target_for(4_194_304) == 16_777_216
+      assert H2ConnectionHolder.conn_window_target_for(8_388_608) == 16_777_216
     end
 
     test "without the opt, activation emits no connection WINDOW_UPDATE (HEADERS is first)" do

@@ -32,42 +32,54 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   @default_max_frame_size 16_384
   @default_max_concurrent_streams 100
   @default_idle_close_ms 30_000
-  # Default target outbound *connection-level* receive window. The bare RFC
-  # default (65_535) plus lazy half-window WINDOW_UPDATE crediting deadlocks
-  # under bidirectional load: upstream parks its send-to-us window, its
-  # connection loop stalls, and it stops crediting OUR connection send window
-  # — leaving a request's final END_STREAM frame unsendable (observed
-  # `connection_send` ≈ 0 with the END_STREAM buffered). Growing our receive
-  # window at activation keeps upstream's send path unblocked so it keeps
-  # crediting us. Mirrors the inbound `max_inbound_window_bytes` expansion
-  # (4 MiB << 16 MiB buffer alarm).
-  #
-  # The production acquire path overrides this with the adaptive
-  # (MemoryPressure-tiered) value sampled once per connection in
-  # `spawn_new_holder/5` — see `H2Connector.initial_stream_recv_window/0`.
-  # This constant remains the default for holders started directly via
-  # `start_link/1` (tests) and the defensive upper bound.
+  # Default per-stream receive-window target (== the connector's
+  # SETTINGS_INITIAL_WINDOW_SIZE cap, see
+  # `H2Connector.initial_stream_recv_window/0`). The production acquire path
+  # overrides this with the adaptive (MemoryPressure-tiered) value sampled
+  # once per connection in `spawn_new_holder/5`; this constant is the default
+  # for holders started directly via `start_link/1` (tests) and the basis for
+  # the connection-window default below.
+  @stream_window_target 4_194_304
+  # W5.4: the *connection-level* receive-window target is sized as a MULTIPLE
+  # of the per-stream target. When the two were equal (both 4 MiB), a single
+  # stalled consumer's dispatched-but-unacked bytes could pin the ENTIRE
+  # shared connection window, stalling every other stream multiplexed on the
+  # holder. At 4×, up to (multiple − 1) fully-stalled streams leave the rest
+  # of the holder flowing. Growing the window at activation (vs the bare RFC
+  # 65_535) also keeps upstream's send path unblocked under bidirectional
+  # load so it keeps crediting OUR connection send window — the lazy
+  # half-window crediting deadlock (`connection_send` ≈ 0 with the final
+  # END_STREAM buffered) can't form.
   #
   # RECEIVE-SIDE BACKPRESSURE INVARIANT: WINDOW_UPDATE crediting only advances
   # over bytes the consumer has ACKED via `ack_recv/2` (`handle_frame({:data,
   # …})` records receipt as dispatched-but-unacked; `handle_cast({:ack_recv,
   # …})` moves acked bytes into the credit accounting). Dispatched-but-unacked
   # DATA — including frames sitting unread in a consumer's mailbox or queued
-  # in a codec's `pending_send` — is therefore bounded by this connection
-  # window (and per-stream by the connector's matching 4 MiB
-  # SETTINGS_INITIAL_WINDOW_SIZE, see `H2Connector.initial_stream_recv_window/0`):
-  # a fast upstream feeding a slow inbound client stalls at ~4 MiB in flight
-  # instead of growing the consumer's mailbox without bound (OOM). Consumers
-  # that buffer before writing (spy body buffering) must keep their buffer
-  # caps below this window or the upstream stalls before the buffer can fill
+  # in a codec's `pending_send` — is therefore bounded per stream by the
+  # connector's SETTINGS_INITIAL_WINDOW_SIZE (~4 MiB) and per holder by the
+  # connection window (≤ @max_conn_window_target): a fast upstream feeding a
+  # slow inbound client stalls at ~4 MiB in flight instead of growing the
+  # consumer's mailbox without bound (OOM). Consumers that buffer before
+  # writing (spy body buffering) must keep their buffer caps below the
+  # per-stream window or the upstream stalls before the buffer can fill
   # (`body_inspect_max_bytes` defaults to 1 MiB — comfortably below).
-  @conn_window_target 4_194_304
+  @conn_window_stream_multiple 4
+  # 16 MiB at the max stream tier — the hard ceiling on per-holder
+  # dispatched-but-unacked receive bytes.
+  @max_conn_window_target @stream_window_target * @conn_window_stream_multiple
   # Upper bound on outbound DATA bytes buffered per stream when the upstream's
   # flow-control window is exhausted. Without this, a stalled upstream that
   # stops sending WINDOW_UPDATE lets `pending` grow unbounded (the send_data
   # call always replies :ok, so the caller applies no backpressure). Mirrors
   # `H2HolderCodec.@max_pending_send_per_stream` on the inbound direction.
   @max_pending_send_per_stream 16 * 1024 * 1024
+  # W5.4: per-holder AGGREGATE ceiling on window-blocked `pending` bytes
+  # across all streams. The per-stream cap alone allows ~1.6 GiB on one
+  # holder at 100 streams; a stalled upstream connection must bound the
+  # holder, not just each stream. Overflow aborts the stream attempting to
+  # queue (same `:send_queue_overflow` contract as the per-stream cap).
+  @max_pending_send_total 4 * @max_pending_send_per_stream
   # Boundary-slice retention bound for partially drained `pending` backlogs:
   # remainders at or below this size are :binary.copy'd out of their parent
   # chunk (see maybe_copy_boundary/1); larger ones stay as sub-binary refs.
@@ -393,10 +405,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             # The connector advertised this SETTINGS_INITIAL_WINDOW_SIZE on
             # our behalf (the `:stream_recv_window` we sampled above) —
             # thread the same value through so the flow-control recv
-            # bookkeeping matches what's on the wire, and use it as the
-            # connection-level growth target for consistency.
+            # bookkeeping matches what's on the wire. The connection-level
+            # growth target is a MULTIPLE of it (W5.4) so one stalled
+            # stream can't pin the shared window.
             local_initial_window_size: window_target,
-            conn_window_target: window_target,
+            conn_window_target: conn_window_target_for(window_target),
             idle_close_ms: Keyword.get(opts, :idle_close_ms, @default_idle_close_ms),
             outbound_record_id: record_id
           ]
@@ -590,7 +603,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   Receive-side backpressure: `handle_frame({:data, …})` no longer credits the
   upstream on receipt — WINDOW_UPDATE crediting only advances over ACKED
   bytes, so a slow inbound consumer stalls the upstream at the advertised
-  windows (~4 MiB connection/stream, see `@conn_window_target`) instead of
+  windows (~4 MiB per stream, a multiple of that per connection — see
+  `conn_window_target_for/1`) instead of
   growing the consumer's mailbox without bound. Consumers MUST call this after
   each successful inbound write of dispatched bytes; bytes still unacked when
   a stream is released are folded into the connection-level accounting by
@@ -734,7 +748,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           # passes the adaptive value it sampled at connection establishment;
           # fixed for the holder's lifetime. Defaults to 4 MiB for direct
           # start_link callers (tests); clamped defensively to the same cap.
-          conn_window_target: normalize_conn_window_target(Keyword.get(opts, :conn_window_target))
+          conn_window_target:
+            normalize_conn_window_target(Keyword.get(opts, :conn_window_target)),
+          # W5.4: running total of window-blocked `pending` bytes across all
+          # streams, checked against the per-holder aggregate ceiling in
+          # do_send_data/4. Exact bookkeeping: incremented where a stream's
+          # pending grows, decremented on drain and on stream release.
+          pending_send_total: 0,
+          # Overridable for tests only — production always uses the default.
+          max_pending_send_total:
+            Keyword.get(opts, :max_pending_send_total, @max_pending_send_total)
         }
 
         # Apply initial-window-size from peer's SETTINGS, then add any
@@ -866,9 +889,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
+  # W5.4: connection recv-window target for a given per-stream target — a
+  # multiple, so one stalled consumer can't pin the whole shared window,
+  # capped at @max_conn_window_target. Public (`@doc false`) so the unit test
+  # can pin the sizing without a real upstream connect.
+  @doc false
+  @spec conn_window_target_for(pos_integer()) :: pos_integer()
+  def conn_window_target_for(stream_target)
+      when is_integer(stream_target) and stream_target > 0 do
+    min(stream_target * @conn_window_stream_multiple, @max_conn_window_target)
+  end
+
   # Grow the connection-level receive window to the per-connection target by
   # sending a connection WINDOW_UPDATE(0, …) right after activation. See
-  # @conn_window_target (default/cap) and `:conn_window_target` in init/1.
+  # `conn_window_target_for/1` and `:conn_window_target` in init/1.
   defp maybe_grow_conn_window(%{grow_conn_window?: true} = state) do
     increment = state.conn_window_target - state.flow.connection_recv
 
@@ -882,23 +916,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   defp maybe_grow_conn_window(state), do: state
 
-  # Defensive normalization of the `:conn_window_target` opt — the connector
-  # already clamps the adaptive value to [65_535, 4 MiB], so anything outside
-  # that here is a programming error on a direct start_link path. Never
-  # exceed @conn_window_target (4 MiB << the 16 MiB buffer alarm).
-  defp normalize_conn_window_target(nil), do: @conn_window_target
+  # Defensive normalization of the `:conn_window_target` opt — the acquire
+  # path passes `conn_window_target_for/1` of a connector-clamped stream
+  # target, so anything outside (0, @max_conn_window_target] here is a
+  # programming error on a direct start_link path.
+  defp normalize_conn_window_target(nil), do: conn_window_target_for(@stream_window_target)
 
   defp normalize_conn_window_target(target)
-       when is_integer(target) and target > 0 and target <= @conn_window_target,
+       when is_integer(target) and target > 0 and target <= @max_conn_window_target,
        do: target
 
   defp normalize_conn_window_target(target) do
     Logger.warning(
       "[H2ConnectionHolder] unexpected conn_window_target #{inspect(target)} — " <>
-        "using default #{@conn_window_target}"
+        "using default #{conn_window_target_for(@stream_window_target)}"
     )
 
-    @conn_window_target
+    conn_window_target_for(@stream_window_target)
   end
 
   # Publish this holder in the H2 holder registry. Returns true once
@@ -1553,28 +1587,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         _ -> 0
       end
 
-    if current_pending + byte_size(bytes) > @max_pending_send_per_stream do
-      # Upstream stalled with the send window exhausted and the buffer is full —
-      # tear the stream down rather than accumulate unbounded memory. The caller
-      # gets {:error, :send_queue_overflow} (vs the usual :ok) so it can finalize;
-      # on the send_data_async path the same reason rides the event channel as
-      # {:h2_stream, ref, {:send_error, :send_queue_overflow}}.
-      Logger.warning(
-        "[H2ConnectionHolder] outbound pending_send overflow sid=#{sid} " <>
-          "queued=#{current_pending + byte_size(bytes)}; aborting stream"
-      )
+    cond do
+      current_pending + byte_size(bytes) > @max_pending_send_per_stream ->
+        # Upstream stalled with the send window exhausted and the buffer is full —
+        # tear the stream down rather than accumulate unbounded memory. The caller
+        # gets {:error, :send_queue_overflow} (vs the usual :ok) so it can finalize;
+        # on the send_data_async path the same reason rides the event channel as
+        # {:h2_stream, ref, {:send_error, :send_queue_overflow}}.
+        Logger.warning(
+          "[H2ConnectionHolder] outbound pending_send overflow sid=#{sid} " <>
+            "queued=#{current_pending + byte_size(bytes)}; aborting stream"
+        )
 
-      :telemetry.execute(
-        [:reactive_proxy, :streaming, :send_queue, :overflow],
-        %{system_time: System.system_time(), bytes_queued: current_pending + byte_size(bytes)},
-        %{tenant_id: state.tenant_id, upstream_stream_id: sid, direction: :outbound}
-      )
+        abort_on_send_overflow(state, sid, current_pending + byte_size(bytes), :stream)
 
-      send_frame(state, encode_rst_stream(sid, @h2_cancel))
-      {:error, :send_queue_overflow, release_stream(state, sid, :send_queue_overflow)}
-    else
-      do_send_data_buffered(state, sid, bytes, end_stream?)
+      state.pending_send_total + byte_size(bytes) > state.max_pending_send_total ->
+        # W5.4: per-holder AGGREGATE ceiling — a stalled upstream connection
+        # bounds the holder as a whole, not just each stream (the per-stream
+        # cap alone allows ~1.6 GiB at 100 streams). Abort the stream trying
+        # to queue; streams with already-accepted backlogs are untouched.
+        Logger.warning(
+          "[H2ConnectionHolder] holder-aggregate pending_send overflow sid=#{sid} " <>
+            "total=#{state.pending_send_total + byte_size(bytes)} " <>
+            "(ceiling #{state.max_pending_send_total}); aborting stream"
+        )
+
+        abort_on_send_overflow(
+          state,
+          sid,
+          state.pending_send_total + byte_size(bytes),
+          :holder_aggregate
+        )
+
+      true ->
+        do_send_data_buffered(state, sid, bytes, end_stream?)
     end
+  end
+
+  defp abort_on_send_overflow(state, sid, bytes_queued, scope) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :send_queue, :overflow],
+      %{system_time: System.system_time(), bytes_queued: bytes_queued},
+      %{tenant_id: state.tenant_id, upstream_stream_id: sid, direction: :outbound, scope: scope}
+    )
+
+    send_frame(state, encode_rst_stream(sid, @h2_cancel))
+    {:error, :send_queue_overflow, release_stream(state, sid, :send_queue_overflow)}
   end
 
   defp do_send_data_buffered(state, sid, bytes, end_stream?) do
@@ -1597,6 +1655,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             }
           end)
 
+        state = %{state | pending_send_total: state.pending_send_total + byte_size(bytes)}
         {:ok, state}
 
       _ ->
@@ -1625,6 +1684,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     else
       # Some bytes are stuck on flow control. Buffer them and emit
       # :flow_paused if we weren't already paused.
+      state = %{state | pending_send_total: state.pending_send_total + leftover_size}
+
       {was_paused?, state} =
         get_and_update_in(state, [:streams, sid], fn s ->
           new = %{
@@ -1840,6 +1901,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     leftover_size = stream.pending_size - sent
     fully_drained? = leftover_size == 0
 
+    state = %{state | pending_send_total: state.pending_send_total - sent}
+
     state =
       update_in(state, [:streams, sid], fn s ->
         %{
@@ -1978,8 +2041,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {nil, _} ->
         state
 
-      {%{monitor_ref: mref, caller: caller, ref: ref}, streams} ->
+      {%{monitor_ref: mref, caller: caller, ref: ref, pending_size: pending_size}, streams} ->
         Process.demonitor(mref, [:flush])
+
+        # W5.4: the released stream's window-blocked backlog leaves the
+        # holder-aggregate pending accounting with it.
+        state = %{state | pending_send_total: state.pending_send_total - pending_size}
 
         # Credit the connection-level accounting for any dispatched-but-
         # unacked bytes BEFORE dropping the stream's flow bookkeeping: no

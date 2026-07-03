@@ -151,6 +151,88 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
     end
   end
 
+  describe "Sec-WebSocket-Version negotiation (W6.8)" do
+    setup :ws_loopback
+
+    test "non-13 version is forwarded; upstream's 426 comes back verbatim", ctx do
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==",
+          version: "8"
+        )
+
+      state = make_state(ctx.proxy_inbound)
+      task = run_upgrade_in_owner_task(state, parsed)
+
+      {:ok, upstream_server_sock} = :gen_tcp.accept(ctx.upstream_listener, 5_000)
+      head = read_until_double_crlf(upstream_server_sock, 5_000)
+
+      # The client's version reaches the upstream unchanged — negotiation is
+      # the upstream's job, not a proxy-local 400.
+      assert head =~ "Sec-WebSocket-Version: 8"
+
+      :ok =
+        :gen_tcp.send(
+          upstream_server_sock,
+          "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nContent-Length: 0\r\n\r\n"
+        )
+
+      assert {:error, {:upstream_status, 426}} = await_owner_task(task, 5_000)
+
+      data = recv_all(ctx.client, 1_000)
+      assert data =~ "HTTP/1.1 426 Upgrade Required"
+      assert data =~ "Sec-WebSocket-Version: 13"
+    end
+
+    test "missing version header is still refused with 400", ctx do
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==",
+          version: nil
+        )
+
+      state = make_state(ctx.proxy_inbound)
+
+      assert {:error, :invalid_ws_request} = WebSocketUpgrade.upgrade_and_relay(state, parsed)
+
+      data = recv_all(ctx.client, 1_000)
+      assert data =~ "HTTP/1.1 400 Bad Request"
+    end
+  end
+
+  describe "post-101 carryover seeding (W6.5)" do
+    alias ReactiveProxy.Proxy.WebSocketFrameRecorder
+
+    test "carryover bytes are fed into the u2c recorder so it doesn't start mid-frame" do
+      recorder = WebSocketFrameRecorder.new("session-w65", :server_to_client)
+
+      # Upstream coalesced the first half of a text frame with its 101 head.
+      frame = <<0x81, 0x05, "hello"::binary>>
+      carryover = binary_part(frame, 0, 3)
+      remainder = binary_part(frame, 3, byte_size(frame) - 3)
+
+      opts = WebSocketUpgrade.seed_u2c_carryover([u2c_recorder: recorder], carryover)
+      seeded = Keyword.fetch!(opts, :u2c_recorder)
+
+      # The carryover is buffered (incomplete frame), recorder alive.
+      refute seeded.dead
+      assert seeded.buffer == carryover
+
+      # The relay then feeds the rest — the frame completes cleanly instead
+      # of the recorder mis-parsing from the middle of the payload.
+      completed = WebSocketFrameRecorder.feed(seeded, remainder)
+      refute completed.dead
+      assert completed.buffer == <<>>
+    end
+
+    test "empty carryover and missing recorder are no-ops" do
+      recorder = WebSocketFrameRecorder.new("session-w65b", :server_to_client)
+
+      assert [u2c_recorder: ^recorder] =
+               WebSocketUpgrade.seed_u2c_carryover([u2c_recorder: recorder], <<>>)
+
+      assert [] = WebSocketUpgrade.seed_u2c_carryover([], "leftover")
+    end
+  end
+
   describe "upstream connect failure" do
     setup :proxy_inbound_only
 
@@ -245,7 +327,17 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
     }
   end
 
-  defp make_parsed_ws_get(host, port, key) do
+  defp make_parsed_ws_get(host, port, key, opts \\ []) do
+    # `:version` — Sec-WebSocket-Version value; `nil` omits the header
+    # entirely (W6.8 coverage). Defaults to "13".
+    ws_version = Keyword.get(opts, :version, "13")
+
+    version_line =
+      if ws_version, do: "Sec-WebSocket-Version: #{ws_version}\r\n", else: ""
+
+    version_headers =
+      if ws_version, do: [{"sec-websocket-version", ws_version}], else: []
+
     # `headers_block` is everything after the request line (headers + the
     # terminating blank line) — `WebSocketUpgrade.upstream_request_bytes/1`
     # rebuilds the request line in origin-form and prepends it to this.
@@ -254,7 +346,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
         "Upgrade: websocket\r\n" <>
         "Connection: Upgrade\r\n" <>
         "Sec-WebSocket-Key: #{key}\r\n" <>
-        "Sec-WebSocket-Version: 13\r\n\r\n"
+        version_line <> "\r\n"
 
     raw = "GET /ws HTTP/1.1\r\n" <> headers_block
 
@@ -264,13 +356,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
       target: "/ws",
       version: "HTTP/1.1",
       headers_block: headers_block,
-      headers: [
-        {"host", "#{host}:#{port}"},
-        {"upgrade", "websocket"},
-        {"connection", "Upgrade"},
-        {"sec-websocket-key", key},
-        {"sec-websocket-version", "13"}
-      ],
+      headers:
+        [
+          {"host", "#{host}:#{port}"},
+          {"upgrade", "websocket"},
+          {"connection", "Upgrade"},
+          {"sec-websocket-key", key}
+        ] ++ version_headers,
       host: host,
       port: port
     }

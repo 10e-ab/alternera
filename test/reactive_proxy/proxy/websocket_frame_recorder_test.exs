@@ -67,4 +67,156 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorderTest do
       assert state.buffer == <<>>
     end
   end
+
+  # W5.2 — recording byte caps. The recorder must flip `dead` (recording
+  # stops, relay unaffected) instead of buffering toward attacker-controlled
+  # sizes.
+  describe "feed/2 byte caps (W5.2)" do
+    defp new_recorder(opts \\ []) do
+      WebSocketFrameRecorder.new(
+        "session-#{System.unique_integer([:positive])}",
+        :server_to_client,
+        opts
+      )
+    end
+
+    # Unmasked (server→client) data frame with an explicit 64-bit length field.
+    defp frame_header_64(opcode, declared_len, fin \\ 1, rsv1 \\ 0) do
+      <<fin::1, rsv1::1, 0::2, opcode::4, 0::1, 127::7, declared_len::64>>
+    end
+
+    defp text_frame(payload, fin, opcode, rsv1 \\ 0) do
+      len = byte_size(payload)
+
+      len_bytes =
+        cond do
+          len < 126 -> <<len::7>>
+          len < 65_536 -> <<126::7, len::16>>
+          true -> <<127::7, len::64>>
+        end
+
+      <<fin::1, rsv1::1, 0::2, opcode::4, 0::1, len_bytes::bitstring, payload::binary>>
+    end
+
+    test "frame declaring a payload over the cap goes dead on the header alone" do
+      # Declares 32 MiB; only the 10 header bytes are ever fed — the cap must
+      # trip on the DECLARED length, before any payload accumulates.
+      header = frame_header_64(0x1, 32 * 1024 * 1024)
+
+      state = WebSocketFrameRecorder.feed(new_recorder(), header)
+
+      assert state.dead
+      assert state.buffer == <<>>
+      assert state.fragment == nil
+    end
+
+    test "fragmented message exceeding the aggregate cap goes dead" do
+      # Each fragment is small (passes the per-frame check); the reassembly
+      # total crosses the cap.
+      first = text_frame(String.duplicate("a", 40), 0, 0x1)
+      cont = text_frame(String.duplicate("b", 40), 0, 0x0)
+
+      state =
+        new_recorder(max_message_bytes: 64)
+        |> WebSocketFrameRecorder.feed(first)
+        |> WebSocketFrameRecorder.feed(cont)
+
+      assert state.dead
+      assert state.fragment == nil
+    end
+
+    test "fragmented message under the cap reassembles and recorder stays alive" do
+      first = text_frame("hel", 0, 0x1)
+      cont = text_frame("lo", 1, 0x0)
+
+      state =
+        new_recorder()
+        |> WebSocketFrameRecorder.feed(first)
+        |> WebSocketFrameRecorder.feed(cont)
+
+      refute state.dead
+      assert state.fragment == nil
+      assert state.buffer == <<>>
+    end
+
+    test "PMD fragments split mid-deflate-stream reassemble in order" do
+      # The deflate stream only inflates if the fragments are concatenated in
+      # the right order — pins the prepend+reverse rewrite against reversal
+      # bugs (inflate failure would flip the recorder dead).
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+      compressed = IO.iodata_to_binary(:zlib.deflate(z, "hello compressed world", :sync))
+      :ok = :zlib.close(z)
+
+      # RFC 7692: strip the trailing 00 00 FF FF before framing.
+      body = binary_part(compressed, 0, byte_size(compressed) - 4)
+      half = div(byte_size(body), 2)
+      part1 = binary_part(body, 0, half)
+      part2 = binary_part(body, half, byte_size(body) - half)
+
+      state =
+        new_recorder(pmd: true)
+        |> WebSocketFrameRecorder.feed(text_frame(part1, 0, 0x1, 1))
+        |> WebSocketFrameRecorder.feed(text_frame(part2, 1, 0x0))
+
+      refute state.dead
+      assert state.fragment == nil
+    end
+
+    test "PMD deflate bomb inflating past the cap goes dead instead of materializing" do
+      # ~64 KiB of zeros compresses to a few hundred bytes; with a 1 KiB cap
+      # the bounded inflate must trip :too_large mid-stream.
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+
+      compressed =
+        IO.iodata_to_binary(:zlib.deflate(z, :binary.copy(<<0>>, 64 * 1024), :sync))
+
+      :ok = :zlib.close(z)
+      body = binary_part(compressed, 0, byte_size(compressed) - 4)
+
+      state =
+        new_recorder(pmd: true, max_message_bytes: 1024)
+        |> WebSocketFrameRecorder.feed(text_frame(body, 1, 0x1, 1))
+
+      assert state.dead
+    end
+
+    test "dead recorder ignores further input" do
+      header = frame_header_64(0x1, 32 * 1024 * 1024)
+      state = WebSocketFrameRecorder.feed(new_recorder(), header)
+      assert state.dead
+
+      state = WebSocketFrameRecorder.feed(state, text_frame("hi", 1, 0x1))
+      assert state.dead
+      assert state.buffer == <<>>
+    end
+  end
+
+  describe "WebSocketRecorder.over_record_mailbox_cap?/1 (W5.2 mailbox degrade)" do
+    alias ReactiveProxy.Proxy.WebSocketRecorder
+
+    test "nil (recorder not running) is never over cap" do
+      refute WebSocketRecorder.over_record_mailbox_cap?(nil)
+    end
+
+    test "a saturated mailbox trips the cap; an idle one does not" do
+      # A suspended process accumulates whatever we send it.
+      pid = spawn(fn -> Process.sleep(:infinity) end)
+
+      refute WebSocketRecorder.over_record_mailbox_cap?(pid)
+
+      for _ <- 1..1_000, do: send(pid, :filler)
+      assert WebSocketRecorder.over_record_mailbox_cap?(pid)
+
+      Process.exit(pid, :kill)
+    end
+
+    test "a dead pid is never over cap" do
+      pid = spawn(fn -> :ok end)
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}
+      refute WebSocketRecorder.over_record_mailbox_cap?(pid)
+    end
+  end
 end

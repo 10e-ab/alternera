@@ -111,7 +111,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         # two per-direction frame recorders before handing the sockets to
         # the relay. On relay completion, finalize stats + close reason.
         response_headers = parse_response_headers(head_bytes)
-        relay_opts = build_relay_recorders(state, parsed, response_headers)
+
+        relay_opts =
+          state
+          |> build_relay_recorders(parsed, response_headers)
+          |> seed_u2c_carryover(rest)
 
         # Record the 101 handshake exchange BEFORE the relay starts so the
         # row lands even if the relay process crashes mid-session.
@@ -255,10 +259,14 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       is_nil(key) or byte_size(key) == 0 ->
         {:error, :invalid_ws_request}
 
-      # RFC 6455 §4.2.1: `Sec-WebSocket-Version` MUST be `13` — the only version
-      # defined. Accepting another value (e.g. `8`) just forwards a doomed
-      # handshake the upstream answers with `426 Upgrade Required`.
-      is_nil(version) or String.trim(version) != "13" ->
+      # W6.8: require the header but do NOT pin its value to 13. Version
+      # negotiation is the upstream's job (RFC 6455 §4.4): it answers an
+      # unsupported version with `426 Upgrade Required` + a
+      # `Sec-WebSocket-Version` listing what it accepts, and that response
+      # is now forwarded to the client verbatim (W6.4) so the client can
+      # retry with a supported version. A local 400-pin broke exactly that
+      # flow.
+      is_nil(version) or String.trim(version) == "" ->
         {:error, :invalid_ws_request}
 
       true ->
@@ -697,6 +705,31 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       )
 
       []
+  end
+
+  # W6.5: the upstream may coalesce its 101 head with the first server-pushed
+  # frame bytes in one recv. Those carryover bytes are written to the inbound
+  # by `maybe_send_carryover/2` but bypass the relay's `feed_recorder` — so
+  # without seeding them here the u2c frame recorder starts MID-FRAME and
+  # either dies on a bogus boundary or records garbage. Public (`@doc false`)
+  # for the unit test; the recorder pipeline needs DB session infra the unit
+  # harness doesn't have, so the seeding itself is tested directly.
+  @doc false
+  @spec seed_u2c_carryover(keyword(), binary()) :: keyword()
+  def seed_u2c_carryover(relay_opts, <<>>), do: relay_opts
+
+  def seed_u2c_carryover(relay_opts, carryover) do
+    case Keyword.get(relay_opts, :u2c_recorder) do
+      nil ->
+        relay_opts
+
+      recorder ->
+        Keyword.put(
+          relay_opts,
+          :u2c_recorder,
+          WebSocketFrameRecorder.feed(recorder, carryover)
+        )
+    end
   end
 
   defp finalize_session_recording(nil, _summary), do: :ok
