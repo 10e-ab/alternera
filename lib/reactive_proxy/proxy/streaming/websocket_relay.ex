@@ -257,6 +257,44 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
     first_reason = first_done_reason(state)
     half_close? = first_reason == :source_closed
 
+    survivor_pid =
+      survivor_after_first(state, half_close?, inbound, upstream, c2u_pid, u2c_pid)
+
+    state = if survivor_pid, do: await_second(state, drain_timeout), else: state
+
+    # If the survivor still hasn't reported after the drain window it is blocked
+    # in `direction_loop`'s `receive` (its source never FIN'd). Tell it to
+    # `:shutdown` so it exits and closes its recorder — otherwise `relay/3`
+    # closes both sockets under it and the direction process (plus its recorder
+    # state) leaks for the lifetime of the parent, one per lingering-peer session.
+    state =
+      if survivor_pid && still_running(state) != :both_done do
+        send(survivor_pid, :shutdown)
+        await_second(state, 500)
+      else
+        state
+      end
+
+    # Log any non-clean terminal reason (each direction once) — TLS/TCP errors
+    # and send failures were previously folded silently into `close_reason`,
+    # leaving a dead session with zero log trail (project error-logging rule).
+    maybe_log_relay_error(state.reason_c2u)
+    maybe_log_relay_error(state.reason_u2c)
+
+    %{
+      bytes_client_to_upstream: state.bytes_c2u,
+      bytes_upstream_to_client: state.bytes_u2c,
+      duration_us: System.monotonic_time(:microsecond) - started_at,
+      close_reason: derive_close_reason(state)
+    }
+  end
+
+  # Propagate the first direction's exit to the survivor and return the
+  # survivor's pid (nil if both are already done). Half-close (clean source FIN)
+  # only shuts the finished direction's destination write half and lets the
+  # survivor keep relaying; a non-clean first exit also nudges the survivor with
+  # `:peer_closed` so it reports and exits promptly.
+  defp survivor_after_first(state, half_close?, inbound, upstream, c2u_pid, u2c_pid) do
     case {still_running(state), half_close?} do
       # Half-close: the FINISHED direction's source FIN'd cleanly. Propagate
       # that FIN to the FINISHED direction's DESTINATION (the opposite socket
@@ -268,17 +306,18 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
       # still_running == :c2u ⇒ u2c finished (upstream FIN'd); u2c wrote to
       # `inbound`, so shut inbound's write half. The survivor c2u writes to
       # `upstream` (untouched), so its in-flight client→upstream bytes keep
-      # flowing. For TCP `shutdown_write` is a write-only shutdown (true
-      # half-close); for TLS it fully closes, which is correct for a close
-      # handshake (the relay can't write-half a TLS socket anyway).
+      # flowing. `shutdown_write/1` is a true write-only shutdown for both TCP
+      # (`:gen_tcp.shutdown(_, :write)`) and TLS (`:ssl.shutdown(_, :write)`).
       {:c2u, true} ->
         shutdown_write(inbound)
+        c2u_pid
 
       # still_running == :u2c ⇒ c2u finished (client FIN'd); c2u wrote to
       # `upstream`, so shut upstream's write half. Survivor u2c writes to
       # `inbound` (untouched).
       {:u2c, true} ->
         shutdown_write(upstream)
+        u2c_pid
 
       # Non-clean first exit (error/reset/abort): tear the survivor down. Shut
       # its destination write half (peer sees FIN) and nudge it with
@@ -286,29 +325,34 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
       {:c2u, false} ->
         shutdown_write(upstream)
         send(c2u_pid, :peer_closed)
+        c2u_pid
 
       {:u2c, false} ->
         shutdown_write(inbound)
         send(u2c_pid, :peer_closed)
+        u2c_pid
 
       {:both_done, _} ->
-        :ok
+        nil
     end
-
-    state =
-      if still_running(state) == :both_done do
-        state
-      else
-        await_second(state, drain_timeout)
-      end
-
-    %{
-      bytes_client_to_upstream: state.bytes_c2u,
-      bytes_upstream_to_client: state.bytes_u2c,
-      duration_us: System.monotonic_time(:microsecond) - started_at,
-      close_reason: derive_close_reason(state)
-    }
   end
+
+  defp maybe_log_relay_error({:source_error, reason}),
+    do: Logger.warning("[WebSocketRelay] direction source error: #{inspect(reason)}")
+
+  defp maybe_log_relay_error({:peer_send_failed, reason}),
+    do: Logger.warning("[WebSocketRelay] peer send failed: #{inspect(reason)}")
+
+  defp maybe_log_relay_error({:setopts_failed, reason}),
+    do: Logger.warning("[WebSocketRelay] setopts failed: #{inspect(reason)}")
+
+  defp maybe_log_relay_error({:setup_failed, reason}),
+    do: Logger.warning("[WebSocketRelay] direction setup failed: #{inspect(reason)}")
+
+  defp maybe_log_relay_error(:arm_never_received),
+    do: Logger.warning("[WebSocketRelay] direction never received its arm message")
+
+  defp maybe_log_relay_error(_clean), do: :ok
 
   defp await_first(state) do
     receive do
@@ -388,8 +432,12 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   defp shutdown_write(sock) do
     try do
       case transport(sock) do
+        # True write-half shutdown in both cases: the peer sees end-of-stream
+        # while the survivor direction keeps reading its own in-flight bytes.
+        # `:ssl.shutdown(_, :write)` exists — the old `:ssl.close` fully tore
+        # the socket down, dropping the survivor's in-flight wss data.
         :tcp -> :gen_tcp.shutdown(sock, :write)
-        :tls -> :ssl.close(sock)
+        :tls -> :ssl.shutdown(sock, :write)
       end
     catch
       _, _ -> :ok

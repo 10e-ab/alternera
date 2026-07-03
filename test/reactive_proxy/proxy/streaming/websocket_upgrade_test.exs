@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
   describe "upstream refuses upgrade" do
     setup :ws_loopback
 
-    test "non-101 response → 500 inbound (reached upstream, upgrade failed)", ctx do
+    test "non-101 response → upstream's actual response forwarded verbatim (W6.4)", ctx do
       parsed =
         make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
 
@@ -133,19 +133,21 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
       {:ok, upstream_server_sock} = :gen_tcp.accept(ctx.upstream_listener, 5_000)
       _ = read_until_double_crlf(upstream_server_sock, 5_000)
 
+      # Upstream declines the upgrade with a 401 + auth challenge — the client
+      # must see THAT, not a synthetic 500, so it can complete the auth flow.
       :ok =
         :gen_tcp.send(
           upstream_server_sock,
-          "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+          "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\n\r\n"
         )
 
-      assert {:error, {:upstream_status, 200}} = await_owner_task(task, 5_000)
+      assert {:error, {:upstream_status, 401}} = await_owner_task(task, 5_000)
 
       data = recv_all(ctx.client, 1_000)
-      # Reached upstream but it declined the upgrade → 500 (upgrade failed),
-      # NOT 502 (which is reserved for "couldn't reach upstream"). See the
-      # 500-vs-502 rationale in WebSocketUpgrade (moduledoc + :upstream_status).
-      assert data =~ "HTTP/1.1 500"
+      # The upstream's real response head is forwarded verbatim (status + the
+      # WWW-Authenticate header), not replaced by a synthetic 500.
+      assert data =~ "HTTP/1.1 401 Unauthorized"
+      assert data =~ "WWW-Authenticate: Basic"
     end
   end
 

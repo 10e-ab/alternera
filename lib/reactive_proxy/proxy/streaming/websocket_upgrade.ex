@@ -99,7 +99,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          {:ok, upstream, transport} <- open_upstream(state, parsed),
          :ok <- send_request_to_upstream(upstream, transport, upstream_request_bytes(parsed)),
          {:ok, head_bytes, rest, status} <- recv_upstream_response_head(upstream, transport),
-         :ok <- expect_status_101(status, state, upstream, transport) do
+         :ok <- expect_status_101(status, head_bytes, rest, upstream, transport) do
       # Past the 101 the upstream socket is open and ours to close on any
       # inbound-side failure — the outer `else` arms never bind `upstream`.
       # Forward the 101 head + carryover inside a nested `with` so a failed
@@ -203,14 +203,28 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us)
         {:error, {:upstream_recv, reason}}
 
-      {:error, {:upstream_status, status}} ->
-        # Upstream was reached and responded, but with a non-101 status —
-        # it declined the upgrade. Same reasoning as `:upstream_recv`: the
-        # connection succeeded, so this is a 500 (upgrade failed), not a 502
-        # (upstream unreachable).
-        Logger.info("[WebSocketUpgrade] upstream returned #{status}, not 101 — refusing upgrade")
-        send_error(state, 500)
-        safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us)
+      {:error, {:upstream_status, status, head_bytes, rest}} ->
+        # Upstream was reached and responded, but with a non-101 status — it
+        # declined the upgrade (401 + WWW-Authenticate, 403, 429, a 3xx redirect,
+        # ...). Forward its ACTUAL response head + carryover verbatim so the
+        # client can complete the auth/redirect flow, instead of hiding it behind
+        # a synthetic 500. Record the real status, then close.
+        Logger.info(
+          "[WebSocketUpgrade] upstream returned #{status}, not 101 — forwarding response, refusing upgrade"
+        )
+
+        _ = send_to_inbound(state, head_bytes)
+        _ = maybe_send_carryover(state, rest)
+
+        safe_record_upgrade_exchange(
+          state,
+          parsed,
+          status,
+          parse_response_headers(head_bytes),
+          requested_at,
+          started_us
+        )
+
         {:error, {:upstream_status, status}}
 
       {:error, reason} = err ->
@@ -388,34 +402,40 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       {:nodelay, true}
     ]
 
-    tenant_opts = tenant_tls_opts(tenant_id, host)
-    opts = base_opts ++ tenant_opts
+    case tenant_tls_opts(tenant_id, host) do
+      {:ok, tenant_opts} ->
+        opts = base_opts ++ tenant_opts
 
-    case :ssl.connect(
-           String.to_charlist(host),
-           port,
-           opts,
-           connect_timeout
-         ) do
-      {:ok, sock} -> {:ok, sock, :tls}
-      {:error, reason} -> {:error, {:upstream_connect, reason}}
+        case :ssl.connect(String.to_charlist(host), port, opts, connect_timeout) do
+          {:ok, sock} -> {:ok, sock, :tls}
+          {:error, reason} -> {:error, {:upstream_connect, reason}}
+        end
+
+      {:error, reason} ->
+        {:error, {:upstream_connect, reason}}
     end
   end
 
-  defp tenant_tls_opts(nil, _host), do: [{:verify, :verify_none}]
+  # nil tenant carries no per-tenant cert config to verify against — verify_none
+  # is the established policy for that case (unchanged).
+  defp tenant_tls_opts(nil, _host), do: {:ok, [{:verify, :verify_none}]}
 
   defp tenant_tls_opts(tenant_id, host) do
     case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
       {:ok, opts} ->
-        opts
+        {:ok, opts}
 
       {:error, reason} ->
-        Logger.warning(
+        # Fail CLOSED: a persistently failing verifier must not silently drop to
+        # verify_none (the old behavior), which disabled upstream cert
+        # verification for all WS traffic — the opposite of the inbound
+        # fail-closed posture. Refuse the upgrade (→ 502) instead.
+        Logger.error(
           "[WebSocketUpgrade] tenant TLS opts unavailable #{tenant_id}/#{host}: " <>
-            "#{inspect(reason)} — verify_none"
+            "#{inspect(reason)} — failing closed (refusing upgrade)"
         )
 
-        [{:verify, :verify_none}]
+        {:error, {:tls_opts_unavailable, reason}}
     end
   end
 
@@ -502,11 +522,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
-  defp expect_status_101(101, _state, _sock, _transport), do: :ok
+  defp expect_status_101(101, _head, _rest, _sock, _transport), do: :ok
 
-  defp expect_status_101(status, _state, sock, transport) do
+  defp expect_status_101(status, head_bytes, rest, sock, transport) do
     close_upstream(sock, transport)
-    {:error, {:upstream_status, status}}
+    # Carry the actual response head + carryover so the error handler can
+    # forward the upstream's real response to the client verbatim (W6.4).
+    {:error, {:upstream_status, status, head_bytes, rest}}
   end
 
   defp normalize_upstream(sock, _transport), do: sock
