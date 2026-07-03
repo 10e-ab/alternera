@@ -487,6 +487,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
           case H1Connection.send_body_chunk(conn, chunk) do
             {:ok, conn} ->
+              # W2 request-side backpressure: the chunk is written to the
+              # (blocking) H1 upstream socket. Ack the codec so it credits the
+              # inbound client's WINDOW_UPDATE only now — chaining the client's
+              # send rate to the upstream's drain. `byte_size(bytes)` is the H2
+              # DATA payload the codec recorded as unacked (not the chunk, which
+              # carries chunked framing overhead).
+              send(owner_pid, {:translator, ref, {:ack_recv, byte_size(bytes)}})
               sent = sent + byte_size(bytes)
 
               if end_stream? do
@@ -729,6 +736,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   defp step_recv_response_body(owner_pid, ref, conn, recv_timeout) do
     forward_fn = fn bytes ->
       send(owner_pid, {:translator, ref, {:response_data, bytes, false}})
+      # W2 response-side backpressure: the sink runs synchronously inside
+      # `recv_body_to`'s read loop, so blocking here stops reading the upstream
+      # H1 socket → TCP backpressure throttles the upstream. When the inbound H2
+      # client's stream window is exhausted the codec queues our DATA and, past
+      # its high-water mark, sends `:flow_paused`; we block until `:flow_resumed`
+      # (sent when the queue drains below the low-water mark). Pause/resume
+      # strictly alternate (the codec's `bridge_flow_paused` set guarantees it),
+      # so there is no stale resume to race.
+      wait_if_flow_paused()
       :ok
     end
 
@@ -786,34 +802,45 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end
   end
 
-  ## ── backpressure (T027) ──────────────────────────────────────────────
+  ## ── backpressure (W2) ─────────────────────────────────────────────────
   #
-  # Phase B initial-cut model: natural blocking-send backpressure.
+  # End-to-end backpressure on both halves of the H2-in/H1-out bridge:
   #
-  # * Request side: `H1Connection.send_body_chunk/2` calls
-  #   `:gen_tcp.send` (or `:ssl.send`) synchronously. If the outbound
-  #   H1 socket's send buffer is full (slow upstream), the call blocks.
-  #   The translator process blocks. New `{:feed_body, ...}` messages
-  #   from the codec queue in the translator's mailbox. The codec
-  #   continues to ack inbound H2 DATA via WINDOW_UPDATE for now —
-  #   under sustained mismatch this is a memory risk for very large
-  #   bodies. An explicit ack protocol (translator → codec confirming
-  #   each chunk, codec withholds WINDOW_UPDATE until confirmation)
-  #   is documented as the next refinement; gated on Phase B's
-  #   `bridging_h2_to_h1_slow_upstream` load test surfacing pathology.
+  # * Request side (fast H2 client → slow H1 upstream): `loop_request_body`
+  #   writes each chunk to the H1 socket with a blocking `send_body_chunk/2`,
+  #   then acks the codec (`{:ack_recv, n}`). The codec records inbound DATA as
+  #   dispatched-but-UNACKED and only emits the client's WINDOW_UPDATE on the
+  #   ack — so the client's send rate is chained to the upstream's drain and the
+  #   translator mailbox can't grow without bound.
   #
-  # * Response side: `:gen_tcp.send` on the inbound H2 socket inside
-  #   `send_inbound/2` blocks when the client's TCP buffer fills. The
-  #   codec blocks; its mailbox of `{:translator, ref, ...}` messages
-  #   grows. The translator's `H1Connection.recv_body_to/3` is driven
-  #   by a callback that does `send(owner_pid, ...)` (async); the
-  #   sending side does not block on a slow consumer. Under
-  #   slow-client conditions this is also a memory risk.
-  #
-  # Phase B gate (T038) measures both conditions under the
-  # `bridging_h2_to_h1_slow_*` load test variants. If either condition
-  # exhibits unbounded memory growth, swap to the explicit-ack protocol
-  # described above.
+  # * Response side (fast H1 upstream → slow H2 client): the `recv_body_to`
+  #   sink (`forward_fn`) blocks in `wait_if_flow_paused/0` when the codec has
+  #   sent `:flow_paused` (its inbound send queue crossed the high-water mark),
+  #   which stops reading the upstream H1 socket → TCP backpressure. It resumes
+  #   on `:flow_resumed` (queue drained below the low-water mark). A slow client
+  #   is throttled, not aborted.
+
+  # Block the response-recv sink while the codec has paused us. Non-blocking
+  # check first (`after 0`) so unpaused streaming pays no cost; once a
+  # `:flow_paused` is seen, block for the matching `:flow_resumed`. Pause/resume
+  # strictly alternate (codec-side `bridge_flow_paused` set), so a lone
+  # `:flow_resumed` can never sit stale ahead of a real pause. No timeout: the
+  # spawn_link to the codec tears us down if it dies, and the codec always
+  # resumes on drain or RSTs (killing us) on abort — so we can't hang.
+  defp wait_if_flow_paused do
+    receive do
+      :flow_paused -> block_until_flow_resumed()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp block_until_flow_resumed do
+    receive do
+      :flow_resumed -> :ok
+      :flow_paused -> block_until_flow_resumed()
+    end
+  end
 
   ## ── helpers ────────────────────────────────────────────────────────────
 

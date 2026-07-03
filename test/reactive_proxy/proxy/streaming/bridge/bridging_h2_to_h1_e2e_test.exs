@@ -495,6 +495,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
     end
   end
 
+  defmodule HugeBodyPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      # 4 MiB — larger than the W2 response-side high-water mark (1 MiB), so a
+      # client that withholds WINDOW_UPDATE forces the codec's send queue past
+      # the high-water and triggers `:flow_paused` to the bridge translator.
+      body = :binary.copy(<<"z">>, 4 * 1024 * 1024)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/octet-stream")
+      |> Plug.Conn.send_resp(200, body)
+    end
+  end
+
   defmodule LargeBodyPlug do
     @behaviour Plug
 
@@ -766,6 +785,113 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       :gen_tcp.close(test_sock)
       assert_receive {:codec_done, _}, 5_000
+    end
+  end
+
+  describe "W2 — H2→H1 response-side backpressure (pause/resume)" do
+    test "slow client pauses the upstream read; full body still arrives intact" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit_with(HugeBodyPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      # Observe the backpressure edges via telemetry (the codec is a plain
+      # receive loop, not a GenServer, so :sys.get_state can't inspect it).
+      test_pid = self()
+      handler_id = {:w2_flow, make_ref()}
+
+      :telemetry.attach_many(
+        handler_id,
+        [
+          [:reactive_proxy, :streaming, :bridge, :flow_paused],
+          [:reactive_proxy, :streaming, :bridge, :flow_resumed]
+        ],
+        fn event, meas, _meta, _ -> send(test_pid, {:flow_evt, List.last(event), meas}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      {test_sock, _codec_pid, ps, _} =
+        setup_codec_connection(upstream_port,
+          tenant_id: "tenant-bridge-w2-pause",
+          client_ip: "127.0.0.1",
+          upstream_scheme: :http,
+          idle_timeout_ms: 30_000
+        )
+
+      client_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      request_headers = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{upstream_port}"},
+        {":path", "/huge"}
+      ]
+
+      {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
+
+      {{:headers, 1, _end?, true, _block}, ps} = recv_one_frame(test_sock, ps)
+
+      # Read the initial window's worth WITHOUT replenishing. The codec stalls on
+      # the client's 64 KiB send window; the translator keeps reading the 4 MiB
+      # upstream body into pending_send until it crosses the 1 MiB high-water,
+      # then the codec sends :flow_paused and the translator stops reading —
+      # pending is bounded, NOT the whole 4 MiB.
+      {first_sizes, ps} = drain_until_idle(test_sock, ps, 1, [], 500)
+      total_first = Enum.sum(first_sizes)
+
+      # The pause MUST have engaged (proof the upstream read was throttled).
+      assert_receive {:flow_evt, :flow_paused, %{queued_bytes: q}}, 2_000
+      assert q > 1 * 1024 * 1024
+
+      # Now drain the rest: grant generous windows repeatedly and collect until
+      # the full body has arrived. Each drain below the low-water mark triggers
+      # :flow_resumed and the translator reads more upstream.
+      rest = drain_rest_with_windows(test_sock, ps, 1, total_first, 4 * 1024 * 1024)
+
+      # Resume MUST have fired at least once (proof the cycle recovered).
+      assert_receive {:flow_evt, :flow_resumed, _}, 2_000
+
+      assert total_first + rest == 4 * 1024 * 1024,
+             "full 4 MiB body must arrive intact through pause/resume; " <>
+               "got #{total_first + rest}"
+
+      :gen_tcp.close(test_sock)
+      assert_receive {:codec_done, _}, 5_000
+    end
+  end
+
+  # Repeatedly grant large connection+stream WINDOW_UPDATEs and collect DATA
+  # until `target` total bytes have been received. Returns bytes received here
+  # (excluding `already`).
+  defp drain_rest_with_windows(sock, ps, sid, already, target) do
+    grant = 512 * 1024
+    :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, 0, <<0::1, grant::31>>))
+    :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, sid, <<0::1, grant::31>>))
+    do_drain_rest(sock, ps, sid, already, target, 0)
+  end
+
+  defp do_drain_rest(sock, ps, sid, already, target, got) do
+    {sizes, ps} = drain_until_idle(sock, ps, sid, [], 300)
+    got = got + Enum.sum(sizes)
+
+    if already + got >= target do
+      got
+    else
+      grant = 512 * 1024
+      :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, 0, <<0::1, grant::31>>))
+      :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, sid, <<0::1, grant::31>>))
+      do_drain_rest(sock, ps, sid, already, target, got)
     end
   end
 

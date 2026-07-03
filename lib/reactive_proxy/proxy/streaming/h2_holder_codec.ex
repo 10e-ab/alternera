@@ -77,6 +77,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # moduledoc.
   @max_pending_send_per_stream 16 * 1024 * 1024
 
+  # W2 H2->H1 response-side backpressure watermarks. When a bridge stream's
+  # window-queued response bytes (`pending_send_bytes`) cross the HIGH mark, the
+  # codec tells the translator to pause reading the upstream H1 socket; when the
+  # queue drains below the LOW mark it tells it to resume. Both are well below
+  # `@max_pending_send_per_stream` so a slow inbound client is THROTTLED (paused)
+  # rather than having its stream aborted at the 16 MiB cap. The gap between the
+  # marks absorbs the few chunks in flight before the translator sees the pause.
+  @bridge_pause_high_water 1 * 1024 * 1024
+  @bridge_pause_low_water 256 * 1024
+
   @doc """
   Run the codec for one inbound H2 connection. Blocks until the
   connection closes (inbound socket close, GOAWAY drain, or
@@ -243,6 +253,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       pending_send: %{},
       # %{sid => non_neg_integer} — running byte total of `pending_send[sid]`.
       pending_send_bytes: %{},
+      # MapSet of bridge sids we've told the translator to pause (response-side
+      # backpressure, W2). Guarantees strictly-alternating pause/resume signals
+      # so the translator never sees a stale resume.
+      bridge_flow_paused: MapSet.new(),
       # %{sid => decoded_headers} — an end-of-stream HEADERS block (trailers,
       # or a final HEADERS on a stream whose earlier response DATA is still
       # window-queued in `pending_send`) deferred until the queue drains.
@@ -1882,6 +1896,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         flow_size == 0 ->
           state
 
+        bridge_stream?(state, sid) ->
+          # H2->H1 request backpressure (W2): shrink the recv window but DO NOT
+          # credit WINDOW_UPDATE yet. `H2ToH1Translator` acks each chunk after it
+          # writes it to the (blocking) H1 upstream socket; `{:ack_recv, n}` then
+          # drives the crediting. This chains the client's send rate to the
+          # upstream's drain — without it a fast uploader against a slow upstream
+          # grows the translator's mailbox without bound (OOM).
+          %{state | flow: H2FlowControl.record_recv_unacked(state.flow, sid, flow_size)}
+
         Map.has_key?(state.streams, sid) ->
           flow = H2FlowControl.record_recv(state.flow, sid, flow_size)
           state = %{state | flow: flow}
@@ -3491,6 +3514,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     handle_response_headers(state, sid, decoded, end_stream?)
   end
 
+  defp dispatch_translator_event_to_inbound(state, sid, {:ack_recv, nbytes}) do
+    # W2 request-side backpressure: the translator confirmed `nbytes` of inbound
+    # request DATA were written to the H1 upstream socket. Move them from unacked
+    # to drained and credit the client's WINDOW_UPDATE now — chaining the
+    # client's send rate to the upstream's drain rate.
+    state = %{state | flow: H2FlowControl.ack_recv(state.flow, sid, nbytes)}
+    state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)
+  end
+
   defp dispatch_translator_event_to_inbound(state, sid, {:response_data, bytes, end_stream?}) do
     handle_response_data(state, sid, bytes, end_stream?)
   end
@@ -3648,6 +3680,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp ack_upstream_recv(_state, _sid, _nbytes), do: :ok
 
+  # True when `sid` is an H2->H1 bridge stream (served by an H2ToH1Translator).
+  defp bridge_stream?(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{bridge_translator: %{pid: pid}}} when is_pid(pid) -> true
+      _ -> false
+    end
+  end
+
+  # The H2ToH1Translator handle for `sid`, or nil if the stream isn't a bridge
+  # stream (or is gone). Used to signal request-side ack crediting and
+  # response-side flow pause/resume.
+  defp bridge_translator_for(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{bridge_translator: %{pid: pid} = t}} when is_pid(pid) -> t
+      _ -> nil
+    end
+  end
+
+  # W2 response-side backpressure: edge-trigger a pause/resume to the bridge
+  # translator based on how many response bytes are window-queued for `sid`. The
+  # `bridge_flow_paused` set makes pause/resume strictly alternate — the
+  # translator (which reads the upstream H1 socket) blocks on `:flow_paused` and
+  # resumes on `:flow_resumed`, so a slow inbound H2 client throttles the fast
+  # upstream instead of the codec buffering the whole response (or RSTing at the
+  # 16 MiB cap). No-op for non-bridge (holder/mock) streams.
+  defp maybe_signal_bridge_flow(state, sid, queued_bytes) do
+    case bridge_translator_for(state, sid) do
+      nil ->
+        state
+
+      %{pid: pid} ->
+        paused? = MapSet.member?(state.bridge_flow_paused, sid)
+
+        cond do
+          not paused? and queued_bytes > @bridge_pause_high_water ->
+            send(pid, :flow_paused)
+            emit_bridge_flow(state, sid, :flow_paused, queued_bytes)
+            %{state | bridge_flow_paused: MapSet.put(state.bridge_flow_paused, sid)}
+
+          paused? and queued_bytes <= @bridge_pause_low_water ->
+            send(pid, :flow_resumed)
+            emit_bridge_flow(state, sid, :flow_resumed, queued_bytes)
+            %{state | bridge_flow_paused: MapSet.delete(state.bridge_flow_paused, sid)}
+
+          true ->
+            state
+        end
+    end
+  end
+
+  defp emit_bridge_flow(state, sid, event, queued_bytes) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :bridge, event],
+      %{system_time: System.system_time(), queued_bytes: queued_bytes},
+      %{tenant_id: state.tenant_id, inbound_stream_id: sid}
+    )
+  end
+
   defp max_data_frame_size(%{peer_max_frame_size: n}) when is_integer(n),
     do: clamp_max_frame_size(n)
 
@@ -3707,6 +3797,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         | pending_send: Map.put(state.pending_send, sid, queue),
           pending_send_bytes: Map.put(state.pending_send_bytes, sid, bytes_queued)
       }
+      |> maybe_signal_bridge_flow(sid, bytes_queued)
     end
   end
 
@@ -3806,6 +3897,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       | pending_send: Map.put(state.pending_send, sid, queue),
         pending_send_bytes: Map.put(state.pending_send_bytes, sid, new_count)
     }
+    |> maybe_signal_bridge_flow(sid, new_count)
   end
 
   # A stream is fully drained when no response DATA is window-queued AND no
@@ -3886,11 +3978,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # never-completed (RST/teardown mid-upload) case needs this.
         release_inspection_buffer(stream)
 
+        # W2: fold any dispatched-but-unacked inbound request bytes (a bridge
+        # stream torn down mid-upload) into the connection-level accounting
+        # BEFORE dropping the stream's flow bookkeeping — otherwise the shared
+        # inbound connection recv window leaks. No-op for streams that never
+        # recorded unacked bytes (holder / mock / same-protocol).
+        credited_flow = H2FlowControl.credit_unacked_on_release(state.flow, sid)
+
         flow = %{
-          state.flow
-          | stream_send: Map.delete(state.flow.stream_send, sid),
-            stream_recv: Map.delete(state.flow.stream_recv, sid),
-            stream_drained: Map.delete(state.flow.stream_drained, sid)
+          credited_flow
+          | stream_send: Map.delete(credited_flow.stream_send, sid),
+            stream_recv: Map.delete(credited_flow.stream_recv, sid),
+            stream_drained: Map.delete(credited_flow.stream_drained, sid)
         }
 
         # Deferred / mock stream entries carry `ref: nil`; guard the
@@ -3901,7 +4000,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             do: state.stream_by_ref,
             else: Map.delete(state.stream_by_ref, stream.ref)
 
-        %{
+        new_state = %{
           state
           | streams: streams,
             stream_by_ref: stream_by_ref,
@@ -3909,8 +4008,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             pending_send: Map.delete(state.pending_send, sid),
             pending_send_bytes: Map.delete(state.pending_send_bytes, sid),
             pending_rule_meta: Map.delete(state.pending_rule_meta, sid),
-            pending_trailers: Map.delete(state.pending_trailers, sid)
+            pending_trailers: Map.delete(state.pending_trailers, sid),
+            bridge_flow_paused: MapSet.delete(state.bridge_flow_paused, sid)
         }
+
+        # The release credit may have pushed the connection drained count past
+        # the WINDOW_UPDATE threshold — flush it so the client isn't left short
+        # a window it will never otherwise be credited (best-effort; no-op below
+        # threshold or on an already-closing connection).
+        maybe_send_window_update(new_state, 0)
     end
   end
 
