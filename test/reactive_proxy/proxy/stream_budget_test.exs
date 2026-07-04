@@ -387,6 +387,11 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       on_exit(fn -> cleanup_tenant(tenant_id) end)
 
       :ets.insert(@stream_config_table, {tenant_id, 1000})
+      # Keep utilization >= the AIMD threshold (0.8 at budget 1000) across both
+      # assertion windows — otherwise a :tick landing mid-test deletes the
+      # zero-active tenant's entry (budget re-initializes to config.initial) or
+      # additively grows it, and the exact 500/400 assertions can never hold.
+      :ets.insert(@stream_counts_table, {tenant_id, 800})
 
       # Fire timeout first — halves to 500
       StreamBudget.report_timeout(tenant_id)
