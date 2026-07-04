@@ -387,6 +387,36 @@ where spill would later slot in.
   tracks high-water maxima (`stats/0`, `reset/0` — query via tidewave),
   throttled warning past a 5_000 depth. Observes only; throttles nothing.
 
+## Streaming bounded-prefix capture (2026-07-04, post-conclusion — uncommitted)
+
+Johan's review of the 64 KB/16 MiB explanation surfaced a design violation:
+the frame recorder was the ONE component still assembling whole payloads in
+RAM (up to 16 MiB per message) — against the streaming architecture — only
+for storage to keep 64 KB anyway. Rewritten to match the other recorders:
+
+- **Incremental consume:** frame headers parsed, then payload bytes consumed
+  chunk-by-chunk (offset-aware unmasking) — never a whole frame or message
+  in memory. Recording memory ≈ capture threshold + one socket chunk per
+  direction, regardless of message size.
+- **Per-message BodyTee (`:truncate`):** keeps the first `capture_threshold`
+  bytes (inline storage threshold, 64 KiB default), counts the rest — same
+  component + semantics as HTTP bodies.
+- **EVERY message records** — captured prefix, TRUE `payload_size`,
+  `is_truncated`. The 16 MiB cap and the oversize-skip path are DELETED
+  (`messages_recording_skipped` column remains, currently unfed).
+- **PMD inflates incrementally** (zlib context preserved across chunks and
+  messages); output past the threshold discarded-but-counted. Deflate bombs
+  record truncated. `@max_inflate_output` (16 MiB, opt-tunable) remains as
+  a CPU-amplification ceiling only — hitting it (or a malformed stream) is
+  the only remaining recording stop, stamped via `recording_stopped_reason`.
+- **Dropped feature (Johan):** the `save_large_payload_to_file_domains`
+  full-payload file storage for WS messages — "only record the first 64 KB".
+  (BodyTee `:spill_to_file` mode can restore it, streaming, if ever wanted.)
+- `record_message/5` carries `%{total_size, truncated?}`; masking/preview
+  run on the captured prefix (a secret spanning the 64 KB boundary is no
+  longer maskable — it isn't stored either).
+- Full precommit green (2,998 tests).
+
 ## Measurements + CONCLUSION (2026-07-04, WS load tiers vs L1+L3)
 
 Run on the dev box against the L1+L3 code (the same load class that dropped

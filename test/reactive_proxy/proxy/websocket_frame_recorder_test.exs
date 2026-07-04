@@ -37,9 +37,6 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorderTest do
     end
 
     test "byte-identical to the per-byte reference across lengths (incl. non-multiples of 4)" do
-      # 0..9 covers the empty case, sub-mask lengths, exact multiples of 4,
-      # and every rem(len, 4) residue; the larger sizes cover multi-copy
-      # mask repetition with non-multiple-of-4 tails.
       for len <- Enum.to_list(0..9) ++ [127, 128, 1000, 1001, 65_537] do
         data = :crypto.strong_rand_bytes(len)
         mask = :crypto.strong_rand_bytes(4)
@@ -50,205 +47,302 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorderTest do
     end
   end
 
-  describe "feed/2 (frame parsing uses unmask on masked frames)" do
-    test "masked client frame parses without error and recorder stays alive" do
-      mask = <<0x37, 0xFA, 0x21, 0x3D>>
-      # FIN=1 text frame, mask bit set, len 5, RFC 6455 example bytes.
-      frame = <<0x81, 0x85>> <> mask <> <<0x7F, 0x9F, 0x4D, 0x51, 0x58>>
+  # ---- streaming-capture harness ----
 
-      state =
-        WebSocketFrameRecorder.new(
-          "session-#{System.unique_integer([:positive])}",
-          :client_to_server
-        )
-        |> WebSocketFrameRecorder.feed(frame)
+  defp new_recorder(opts \\ []) do
+    test_pid = self()
 
-      refute state.dead
-      assert state.buffer == <<>>
-    end
+    defaults = [
+      record_fun: fn _ref, direction, type, payload, meta ->
+        send(test_pid, {:recorded, direction, type, payload, meta})
+      end
+    ]
+
+    WebSocketFrameRecorder.new(
+      "session-#{System.unique_integer([:positive])}",
+      Keyword.get(opts, :direction, :server_to_client),
+      Keyword.merge(defaults, Keyword.delete(opts, :direction))
+    )
   end
 
-  # W5.2 — recording byte caps. The recorder must flip `dead` (recording
-  # stops, relay unaffected) instead of buffering toward attacker-controlled
-  # sizes.
-  describe "feed/2 byte caps (W5.2)" do
-    defp new_recorder(opts \\ []) do
-      WebSocketFrameRecorder.new(
-        "session-#{System.unique_integer([:positive])}",
-        :server_to_client,
-        opts
-      )
-    end
+  # Unmasked (server→client) frame.
+  defp frame(payload, opts \\ []) do
+    fin = Keyword.get(opts, :fin, 1)
+    opcode = Keyword.get(opts, :opcode, 0x1)
+    rsv1 = Keyword.get(opts, :rsv1, 0)
+    len = byte_size(payload)
 
-    # Unmasked (server→client) data frame with an explicit 64-bit length field.
-    defp frame_header_64(opcode, declared_len, fin \\ 1, rsv1 \\ 0) do
-      <<fin::1, rsv1::1, 0::2, opcode::4, 0::1, 127::7, declared_len::64>>
-    end
+    len_bytes =
+      cond do
+        len < 126 -> <<len::7>>
+        len < 65_536 -> <<126::7, len::16>>
+        true -> <<127::7, len::64>>
+      end
 
-    defp text_frame(payload, fin, opcode, rsv1 \\ 0) do
-      len = byte_size(payload)
+    <<fin::1, rsv1::1, 0::2, opcode::4, 0::1, len_bytes::bitstring, payload::binary>>
+  end
 
-      len_bytes =
-        cond do
-          len < 126 -> <<len::7>>
-          len < 65_536 -> <<126::7, len::16>>
-          true -> <<127::7, len::64>>
-        end
+  # Masked (client→server) frame.
+  defp masked_frame(payload, mask, opts) do
+    fin = Keyword.get(opts, :fin, 1)
+    opcode = Keyword.get(opts, :opcode, 0x1)
+    len = byte_size(payload)
 
-      <<fin::1, rsv1::1, 0::2, opcode::4, 0::1, len_bytes::bitstring, payload::binary>>
-    end
+    len_bytes =
+      cond do
+        len < 126 -> <<len::7>>
+        len < 65_536 -> <<126::7, len::16>>
+        true -> <<127::7, len::64>>
+      end
 
-    test "frame declaring a payload over the cap enters skip mode instead of dying (L1.2)" do
-      # Declares 32 MiB; only the 10 header bytes are ever fed — the cap must
-      # trip on the DECLARED length, before any payload accumulates. The
-      # message is SKIPPED (consumed without buffering); recording continues.
-      header = frame_header_64(0x1, 32 * 1024 * 1024)
+    masked = WebSocketFrameRecorder.unmask(payload, mask)
 
-      state = WebSocketFrameRecorder.feed(new_recorder(), header)
+    <<fin::1, 0::1, 0::2, opcode::4, 1::1, len_bytes::bitstring, mask::binary, masked::binary>>
+  end
+
+  defp feed_in_chunks(state, bytes, chunk_size) do
+    bytes
+    |> :binary.bin_to_list()
+    |> Enum.chunk_every(chunk_size)
+    |> Enum.map(&:binary.list_to_bin/1)
+    |> Enum.reduce(state, &WebSocketFrameRecorder.feed(&2, &1))
+  end
+
+  describe "streaming capture" do
+    test "small message is recorded whole, untruncated" do
+      state = WebSocketFrameRecorder.feed(new_recorder(), frame("hello"))
 
       refute state.dead
       assert state.buffer == <<>>
-      assert state.fragment == nil
-      # Header consumed; the declared payload is discarded as it streams in.
-      assert state.skip_remaining == 32 * 1024 * 1024
 
-      # Skipped payload bytes never accumulate in the buffer.
-      state = WebSocketFrameRecorder.feed(state, :binary.copy(<<0>>, 1024))
-      assert state.skip_remaining == 32 * 1024 * 1024 - 1024
-      assert state.buffer == <<>>
+      assert_receive {:recorded, :server_to_client, :text, "hello",
+                      %{total_size: 5, truncated?: false}}
     end
 
-    test "an oversized message is skipped and the next message parses normally (L1.2)" do
-      oversized = text_frame(String.duplicate("x", 100), 1, 0x1)
-      normal = text_frame("hello", 1, 0x1)
+    test "masked client frame unmasks correctly (RFC example)" do
+      mask = <<0x37, 0xFA, 0x21, 0x3D>>
+      wire = <<0x81, 0x85>> <> mask <> <<0x7F, 0x9F, 0x4D, 0x51, 0x58>>
 
       state =
-        new_recorder(max_message_bytes: 64)
-        |> WebSocketFrameRecorder.feed(oversized <> normal)
+        new_recorder(direction: :client_to_server)
+        |> WebSocketFrameRecorder.feed(wire)
 
       refute state.dead
-      assert state.skip_remaining == 0
-      assert state.buffer == <<>>
+      assert_receive {:recorded, :client_to_server, :text, "Hello", _meta}
     end
 
-    test "skip mode consumes an oversized message across chunk boundaries (L1.2)" do
-      oversized = text_frame(String.duplicate("y", 200), 1, 0x1)
-      normal = text_frame("ok", 1, 0x1)
-      {first_chunk, second_chunk} = String.split_at(oversized, 50)
+    test "masked payload split at every chunk size unmasks byte-identically" do
+      mask = :crypto.strong_rand_bytes(4)
+      payload = :crypto.strong_rand_bytes(257)
+
+      for chunk_size <- [1, 2, 3, 4, 5, 7, 64, 300] do
+        state =
+          feed_in_chunks(
+            new_recorder(direction: :client_to_server),
+            masked_frame(payload, mask, opcode: 0x2),
+            chunk_size
+          )
+
+        refute state.dead
+
+        assert_receive {:recorded, :client_to_server, :binary, ^payload, _meta},
+                       100,
+                       "mismatch at chunk_size #{chunk_size}"
+      end
+    end
+
+    test "message over the capture threshold records the prefix + true size + truncated flag" do
+      payload = :binary.copy("x", 200)
 
       state =
-        new_recorder(max_message_bytes: 64)
-        |> WebSocketFrameRecorder.feed(first_chunk)
+        new_recorder(capture_threshold: 64)
+        |> WebSocketFrameRecorder.feed(frame(payload))
 
       refute state.dead
-      assert state.skip_remaining > 0
       assert state.buffer == <<>>
 
-      state = WebSocketFrameRecorder.feed(state, second_chunk <> normal)
-
-      refute state.dead
-      assert state.skip_remaining == 0
-      assert state.buffer == <<>>
+      assert_receive {:recorded, _dir, :text, captured, %{total_size: 200, truncated?: true}}
+      assert captured == :binary.copy("x", 64)
     end
 
-    test "fragmented message exceeding the aggregate cap is skipped, recording continues (L1.2)" do
-      # Each fragment is small (passes the per-frame check); the reassembly
-      # total crosses the cap → THIS message is dropped, the recorder lives.
-      first = text_frame(String.duplicate("a", 40), 0, 0x1)
-      cont = text_frame(String.duplicate("b", 40), 0, 0x0)
-      fin_cont = text_frame(String.duplicate("c", 10), 1, 0x0)
-      next_msg = text_frame("next", 1, 0x1)
+    test "a huge message never accumulates beyond the capture threshold" do
+      # 1 MiB message, 4 KiB capture threshold, fed in 8 KiB chunks: memory
+      # in the recorder must stay ~threshold-sized throughout, and the
+      # message must still be RECORDED (never skipped).
+      payload = :crypto.strong_rand_bytes(1024 * 1024)
 
       state =
-        new_recorder(max_message_bytes: 64)
-        |> WebSocketFrameRecorder.feed(first)
-        # Crosses the cap → skipped.
-        |> WebSocketFrameRecorder.feed(cont)
-        # Tail of the skipped message → ignored (no fragment in progress).
-        |> WebSocketFrameRecorder.feed(fin_cont)
-        # A fresh message afterwards parses fine.
-        |> WebSocketFrameRecorder.feed(next_msg)
+        new_recorder(capture_threshold: 4096)
+        |> feed_in_chunks(frame(payload, opcode: 0x2), 8192)
 
       refute state.dead
-      assert state.fragment == nil
       assert state.buffer == <<>>
+      assert state.message == nil
+
+      expected_prefix = binary_part(payload, 0, 4096)
+
+      assert_receive {:recorded, _dir, :binary, ^expected_prefix,
+                      %{total_size: 1_048_576, truncated?: true}}
     end
 
-    test "fragmented message under the cap reassembles and recorder stays alive" do
-      first = text_frame("hel", 0, 0x1)
-      cont = text_frame("lo", 1, 0x0)
+    test "fragmented message reassembles across fragments" do
+      state =
+        new_recorder()
+        |> WebSocketFrameRecorder.feed(frame("hel", fin: 0))
+        |> WebSocketFrameRecorder.feed(frame("lo", fin: 1, opcode: 0x0))
+
+      refute state.dead
+      assert_receive {:recorded, _dir, :text, "hello", %{total_size: 5, truncated?: false}}
+    end
+
+    test "fragment total over the threshold records truncated instead of dying" do
+      state =
+        new_recorder(capture_threshold: 4)
+        |> WebSocketFrameRecorder.feed(frame("aaa", fin: 0))
+        |> WebSocketFrameRecorder.feed(frame("bbb", fin: 0, opcode: 0x0))
+        |> WebSocketFrameRecorder.feed(frame("ccc", fin: 1, opcode: 0x0))
+
+      refute state.dead
+      assert_receive {:recorded, _dir, :text, "aaab", %{total_size: 9, truncated?: true}}
+
+      # And the next message still records fine.
+      state = WebSocketFrameRecorder.feed(state, frame("next"))
+      refute state.dead
+      assert_receive {:recorded, _dir, :text, "next", %{total_size: 4, truncated?: false}}
+    end
+
+    test "control frames interleaved with fragments are consumed, not recorded" do
+      ping = frame("ping-payload", opcode: 0x9)
 
       state =
         new_recorder()
-        |> WebSocketFrameRecorder.feed(first)
-        |> WebSocketFrameRecorder.feed(cont)
+        |> WebSocketFrameRecorder.feed(frame("hel", fin: 0))
+        |> WebSocketFrameRecorder.feed(ping)
+        |> WebSocketFrameRecorder.feed(frame("lo", fin: 1, opcode: 0x0))
 
       refute state.dead
-      assert state.fragment == nil
+      assert_receive {:recorded, _dir, :text, "hello", _meta}
+      refute_receive {:recorded, _, _, "ping-payload", _}, 10
+    end
+
+    test "orphan continuation frames are ignored; recording stays alive" do
+      state =
+        new_recorder()
+        |> WebSocketFrameRecorder.feed(frame("orphan", fin: 1, opcode: 0x0))
+        |> WebSocketFrameRecorder.feed(frame("real"))
+
+      refute state.dead
+      assert_receive {:recorded, _dir, :text, "real", _meta}
+      refute_receive {:recorded, _, _, "orphan", _}, 10
+    end
+
+    test "zero-length message is recorded" do
+      state = WebSocketFrameRecorder.feed(new_recorder(), frame(""))
+
+      refute state.dead
+      assert_receive {:recorded, _dir, :text, "", %{total_size: 0, truncated?: false}}
+    end
+
+    test "malformed stream (mask-bit mismatch) flips dead and further input is ignored" do
+      mask = <<1, 2, 3, 4>>
+      bad = <<1::1, 0::1, 0::2, 0x1::4, 1::1, 5::7>> <> mask <> <<0, 0, 0, 0, 0>>
+
+      state = WebSocketFrameRecorder.feed(new_recorder(), bad)
+      assert state.dead
+
+      state = WebSocketFrameRecorder.feed(state, frame("hi"))
+      assert state.dead
       assert state.buffer == <<>>
+      refute_receive {:recorded, _, _, _, _}, 10
+    end
+  end
+
+  describe "permessage-deflate (streaming inflate)" do
+    defp deflate(payload) do
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+      compressed = IO.iodata_to_binary(:zlib.deflate(z, payload, :sync))
+      :ok = :zlib.close(z)
+      # RFC 7692: strip the trailing 00 00 FF FF before framing.
+      binary_part(compressed, 0, byte_size(compressed) - 4)
+    end
+
+    test "compressed message inflates and records" do
+      body = deflate("hello compressed world")
+
+      state =
+        new_recorder(pmd: true)
+        |> WebSocketFrameRecorder.feed(frame(body, rsv1: 1))
+
+      refute state.dead
+
+      assert_receive {:recorded, _dir, :text, "hello compressed world",
+                      %{total_size: 22, truncated?: false}}
     end
 
     test "PMD fragments split mid-deflate-stream reassemble in order" do
-      # The deflate stream only inflates if the fragments are concatenated in
-      # the right order — pins the prepend+reverse rewrite against reversal
-      # bugs (inflate failure would flip the recorder dead).
-      z = :zlib.open()
-      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
-      compressed = IO.iodata_to_binary(:zlib.deflate(z, "hello compressed world", :sync))
-      :ok = :zlib.close(z)
-
-      # RFC 7692: strip the trailing 00 00 FF FF before framing.
-      body = binary_part(compressed, 0, byte_size(compressed) - 4)
+      body = deflate("hello compressed world")
       half = div(byte_size(body), 2)
       part1 = binary_part(body, 0, half)
       part2 = binary_part(body, half, byte_size(body) - half)
 
       state =
         new_recorder(pmd: true)
-        |> WebSocketFrameRecorder.feed(text_frame(part1, 0, 0x1, 1))
-        |> WebSocketFrameRecorder.feed(text_frame(part2, 1, 0x0))
+        |> WebSocketFrameRecorder.feed(frame(part1, fin: 0, rsv1: 1))
+        |> WebSocketFrameRecorder.feed(frame(part2, fin: 1, opcode: 0x0))
 
       refute state.dead
-      assert state.fragment == nil
+      assert_receive {:recorded, _dir, :text, "hello compressed world", _meta}
     end
 
-    test "PMD deflate bomb inflating past the cap goes dead instead of materializing" do
-      # ~64 KiB of zeros compresses to a few hundred bytes; with a 1 KiB cap
-      # the bounded inflate must trip :too_large mid-stream.
-      z = :zlib.open()
-      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
-
-      compressed =
-        IO.iodata_to_binary(:zlib.deflate(z, :binary.copy(<<0>>, 64 * 1024), :sync))
-
-      :ok = :zlib.close(z)
-      body = binary_part(compressed, 0, byte_size(compressed) - 4)
+    test "a deflate bomb records truncated instead of dying (below the CPU ceiling)" do
+      # 256 KiB of zeros compresses tiny; with a 1 KiB capture threshold the
+      # message is recorded as a 1 KiB prefix with the honest inflated size.
+      body = deflate(:binary.copy(<<0>>, 256 * 1024))
 
       state =
-        new_recorder(pmd: true, max_message_bytes: 1024)
-        |> WebSocketFrameRecorder.feed(text_frame(body, 1, 0x1, 1))
+        new_recorder(pmd: true, capture_threshold: 1024)
+        |> WebSocketFrameRecorder.feed(frame(body, rsv1: 1))
 
-      assert state.dead
+      refute state.dead
+
+      assert_receive {:recorded, _dir, :text, captured, %{total_size: 262_144, truncated?: true}}
+
+      assert byte_size(captured) == 1024
     end
 
-    test "malformed stream flips dead and further input is ignored" do
-      # server_to_client expects UNMASKED frames — a masked one is malformed,
-      # and there is no way to resync a corrupt stream: recording stops for
-      # the session (stamped via recording_stopped_reason).
-      mask = <<1, 2, 3, 4>>
-      masked_frame = <<1::1, 0::1, 0::2, 0x1::4, 1::1, 5::7>> <> mask <> <<0, 0, 0, 0, 0>>
+    test "inflate output past the CPU ceiling stops recording for the session" do
+      body = deflate(:binary.copy(<<0>>, 256 * 1024))
 
-      state = WebSocketFrameRecorder.feed(new_recorder(), masked_frame)
-      assert state.dead
+      state =
+        new_recorder(pmd: true, capture_threshold: 1024, max_inflate_output: 64 * 1024)
+        |> WebSocketFrameRecorder.feed(frame(body, rsv1: 1))
 
-      state = WebSocketFrameRecorder.feed(state, text_frame("hi", 1, 0x1))
       assert state.dead
-      assert state.buffer == <<>>
+      refute_receive {:recorded, _, _, _, _}, 10
+    end
+
+    test "consecutive compressed messages keep the shared context (takeover)" do
+      # Compress two messages through ONE deflate context — the second
+      # depends on the first's window; decoding both proves the inflate
+      # context survives across messages.
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+      c1 = IO.iodata_to_binary(:zlib.deflate(z, "first message body", :sync))
+      c2 = IO.iodata_to_binary(:zlib.deflate(z, "first message body again", :sync))
+      :ok = :zlib.close(z)
+
+      b1 = binary_part(c1, 0, byte_size(c1) - 4)
+      b2 = binary_part(c2, 0, byte_size(c2) - 4)
+
+      state =
+        new_recorder(pmd: true)
+        |> WebSocketFrameRecorder.feed(frame(b1, rsv1: 1))
+        |> WebSocketFrameRecorder.feed(frame(b2, rsv1: 1))
+
+      refute state.dead
+      assert_receive {:recorded, _dir, :text, "first message body", _}
+      assert_receive {:recorded, _dir, :text, "first message body again", _}
     end
   end
-
-  # The W5.2 mailbox-cap drop (over_record_mailbox_cap?/1) was deleted in L3
-  # (docs/WS_RECORDER_DROP_RETHINK.md): record_message/4 now runs inline in
-  # the relay process, so there is no recorder mailbox to protect and no
-  # shed path — recordings are never dropped.
 end

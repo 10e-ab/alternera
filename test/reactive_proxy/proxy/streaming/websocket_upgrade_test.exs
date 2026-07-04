@@ -202,7 +202,14 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
     alias ReactiveProxy.Proxy.WebSocketFrameRecorder
 
     test "carryover bytes are fed into the u2c recorder so it doesn't start mid-frame" do
-      recorder = WebSocketFrameRecorder.new("session-w65", :server_to_client)
+      test_pid = self()
+
+      recorder =
+        WebSocketFrameRecorder.new("session-w65", :server_to_client,
+          record_fun: fn _ref, _dir, type, payload, meta ->
+            send(test_pid, {:recorded, type, payload, meta})
+          end
+        )
 
       # Upstream coalesced the first half of a text frame with its 101 head.
       frame = <<0x81, 0x05, "hello"::binary>>
@@ -212,15 +219,19 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
       opts = WebSocketUpgrade.seed_u2c_carryover([u2c_recorder: recorder], carryover)
       seeded = Keyword.fetch!(opts, :u2c_recorder)
 
-      # The carryover is buffered (incomplete frame), recorder alive.
+      # Streaming capture consumes the carryover immediately: the header is
+      # parsed and the first payload byte is already in the in-progress
+      # message — nothing left in the raw buffer, recorder alive mid-frame.
       refute seeded.dead
-      assert seeded.buffer == carryover
+      assert seeded.buffer == <<>>
+      assert seeded.frame.remaining == 4
 
-      # The relay then feeds the rest — the frame completes cleanly instead
-      # of the recorder mis-parsing from the middle of the payload.
+      # The relay then feeds the rest — the message completes cleanly
+      # instead of the recorder mis-parsing from the middle of the payload.
       completed = WebSocketFrameRecorder.feed(seeded, remainder)
       refute completed.dead
       assert completed.buffer == <<>>
+      assert_receive {:recorded, :text, "hello", %{total_size: 5, truncated?: false}}
     end
 
     test "empty carryover and missing recorder are no-ops" do

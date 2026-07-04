@@ -160,9 +160,16 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   storage-tier decision — then hands the size-bounded db_record to
   `WebSocketMessageBuffer`. There is no recorder-GenServer hop and NO drop
   path: per-message work parallelizes across relay processes, and the W5.2
-  mailbox-cap shed is gone (L4's watermark backpressure bounds the buffer).
+  mailbox-cap shed is gone.
+
+  `meta` comes from the streaming capture (`WebSocketFrameRecorder`):
+
+    * `:total_size` — the TRUE on-wire (decoded) message size; `payload`
+      is only the captured prefix (≤ the inline storage threshold).
+    * `:truncated?` — the capture kept a prefix; recorded as
+      `is_truncated` with the honest `payload_size`.
   """
-  def record_message(session_ref, direction, message_type, payload) do
+  def record_message(session_ref, direction, message_type, payload, meta \\ %{}) do
     case session_from_ref(session_ref) do
       nil ->
         session_id = session_id_from_ref(session_ref)
@@ -181,16 +188,27 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         :ok
 
       session ->
-        do_record_message(session, direction, message_type, payload)
+        do_record_message(session, direction, message_type, payload, meta)
     end
   end
 
-  defp do_record_message(session, direction, message_type, payload) do
+  defp do_record_message(session, direction, message_type, payload, meta) do
     case RateLimitChecker.check_websocket_limit(session.tenant_id) do
       {:ok, :record} ->
-        payload_size = byte_size(payload)
-        seq = bump_counters(session.session_id, direction, payload_size, true)
-        record_message_async(session, direction, message_type, payload, payload_size, seq)
+        total_size = Map.get(meta, :total_size) || byte_size(payload)
+        truncated? = Map.get(meta, :truncated?, false)
+        seq = bump_counters(session.session_id, direction, total_size, true)
+
+        record_message_async(
+          session,
+          direction,
+          message_type,
+          payload,
+          total_size,
+          truncated?,
+          seq
+        )
+
         maybe_refresh_session_row_stats(session, seq)
         :ok
 
@@ -201,7 +219,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
         # Bytes still count toward session totals; the message row is a
         # tenant-configured skip (visible via rate-limit events, L2).
-        _ = bump_counters(session.session_id, direction, byte_size(payload), false)
+        total_size = Map.get(meta, :total_size) || byte_size(payload)
+        _ = bump_counters(session.session_id, direction, total_size, false)
         :ok
     end
   end
@@ -559,11 +578,23 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # L3: builds the db_record IN THE CALLER (relay) process — masking,
   # preview generation, and the storage-tier decision all happen here, then
   # only the size-bounded record crosses to the buffer.
-  defp record_message_async(session, direction, message_type, payload, payload_size, sequence) do
+  #
+  # `payload` is the streaming capture's PREFIX (≤ inline threshold);
+  # `total_size` is the true decoded message size and `capture_truncated?`
+  # whether bytes beyond the prefix were counted-but-not-kept.
+  defp record_message_async(
+         session,
+         direction,
+         message_type,
+         payload,
+         total_size,
+         capture_truncated?,
+         sequence
+       ) do
     # Generate a unique message ID for file storage (before we create the DB record)
     message_id = Uniq.UUID.uuid7()
 
-    {payload_attrs, is_truncated} =
+    {payload_attrs, storage_truncated?} =
       store_payload(payload, session.tenant_id, session.upstream_url, message_id)
 
     now = DateTime.utc_now()
@@ -579,10 +610,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
           tenant_id: session.tenant_id,
           direction: to_string(direction),
           message_type: msg_type_string,
-          payload_size: payload_size,
+          payload_size: total_size,
           payload_preview: generate_preview(payload),
           sequence_number: sequence,
-          is_truncated: is_truncated,
+          is_truncated: capture_truncated? or storage_truncated?,
           timestamp: now,
           opcode: opcode,
           upstream_url: session.upstream_url
