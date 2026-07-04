@@ -58,6 +58,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
         websocket_message_buffer_child() ++
         test_execution_buffer_child() ++
         [
+          # Observability for the recording queues (measure-first step of the
+          # backpressure decision — docs/WS_RECORDER_DROP_RETHINK.md). Samples
+          # buffer ETS + mailbox depths every second; observes only.
+          ReactiveProxy.Telemetry.RecordingBufferDepth,
           # Pool manager for graceful pool recreation when settings change
           ReactiveProxy.Proxy.PoolManager,
           # Socket monitor to detect leaks

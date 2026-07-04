@@ -1,4 +1,4 @@
-# Recording Loss Policy — Rethink (rev 6, 2026-07-04 — decisions final)
+# Recording Loss Policy — Rethink (rev 7, 2026-07-04 — decisions final)
 
 **Johan's directive:** recordings are NEVER dropped under load. If recording
 can't keep up, apply **backpressure and slow the traffic down** — for ALL
@@ -79,12 +79,10 @@ ExchangeBuffer #4); ConnectionRecorder/stats broadcast rescues (display-only).
 - **Relay latency IS coupled to recording throughput — by design (rev 3).** When
   recording saturates, traffic slows. (Overrides the rev 2 constraint that tried
   to keep the default path decoupled.)
-- **Exception — Postgres OUTAGE (decided rev 4):** backpressure is for capacity,
-  not for a dead database. When the DB is durably unavailable, traffic continues
-  and recordings are dropped — but the user MUST be told: outage-mode drops are
-  counted per tenant/kind and a **notification** is raised through the existing
-  notification system, held in memory (best-effort disk) and persisted the moment
-  the DB recovers. An outage gap must never be silent.
+- **No Postgres-outage exception (rev 7, supersedes rev 4):** a dead DB is
+  handled by the SAME watermark blocking as a slow one — traffic stalls until
+  it returns. "It's a db-based app; if the DB is down, so be it." Nothing is
+  ever dropped, anywhere, for any reason.
 - Failure recordings must always record (`ctx.failure?` bypass).
 - A recording *error* (crash, bad insert) must still never corrupt forwarding —
   blocking is fine, crashing the relay is not.
@@ -252,17 +250,15 @@ singleton bottleneck goes away first:
     (L1.3/L1.6); their producers block only if their bounded retry queue fills.
   True end-to-end flow control, naturally per-session/per-connection; an idle
   tenant's traffic is untouched.
-- **Outage mode (decided rev 4 — the one sanctioned drop):** backpressure handles
-  *slow*; a *dead* Postgres must not stall traffic indefinitely. Detection: insert
-  retries failing with connection errors beyond a threshold window ⇒ enter outage
-  mode — producers unblock, traffic flows, drops are counted per tenant/kind, and
-  a notification is raised via the notification system (held in memory/disk,
-  persisted + stamped with the drop counts when the DB recovers; recovery exits
-  outage mode and resumes normal watermark behavior). Monitor banner + telemetry
-  while active. This is the ONLY place recording may drop, and it is never
-  silent.
-- Surface backpressure itself too: telemetry + monitor banner ("recording
-  backpressure active — traffic throttled") whenever producers are blocked.
+- **Postgres down = backpressure like anything else (rev 7, supersedes the
+  rev-4 outage mode):** Johan — "it's a db-based app; if the DB is down, so be
+  it." Inserts fail retriably → buffers retain + retry (L1) → pending count
+  rises → producers block at the watermark → traffic stalls until the DB
+  returns, then everything drains and resumes. No drops, no special
+  detection, no notification machinery.
+- Surface backpressure: telemetry + monitor banner ("recording backpressure
+  active — traffic throttled") whenever producers are blocked. This is also
+  the only DB-outage signal, and it is sufficient.
 - `:spill` (stage overflow to disk, ingest async) is a possible FUTURE relief
   valve for tenants who can't accept stalls; not in scope now, and it must be
   lossless if it ever lands. Design notes below.
@@ -328,10 +324,13 @@ where spill would later slot in.
 
 1. **Overflow behavior: backpressure, always. No drop mode, no per-tenant
    drop-vs-block choice.** (rev 3)
-2. **Postgres outage: drop is OK there — but users MUST be told.** Outage-mode
-   drops counted per tenant/kind; notification raised via the notification
-   system, best-effort persisted through the outage, durably persisted on
-   recovery. (rev 4)
+2. **Postgres outage: NO special handling.** (rev 7, 2026-07-04 — SUPERSEDES
+   rev 4's outage-drop decision.) Johan: "if the DB is down it's all broken
+   anyway." Producers block at the watermark like any other backpressure;
+   traffic stalls until the DB returns; NOTHING is dropped, ever, no
+   exceptions anywhere. The entire outage-mode apparatus (health tracker,
+   drop counters, disk-file notification bridge, recovery stamping) is
+   dropped from the design.
 3. **Process: no new spec — this work belongs to the current spec
    (024-streaming-bridging).** Implement off this doc.
 4. **Watermarks: global queue DEPTH per buffer, operator-tunable config.**
@@ -339,10 +338,12 @@ where spill would later slot in.
    over-engineered; queue depth is simpler and idiomatic, and rows are
    size-bounded post-truncation so depth bounds memory. Per-tenant fairness
    deferred until a noisy-neighbor problem is observed.)
-5. **Reuse the existing AIMD system (`StreamBudget`) as the adaptive governor.**
-   (rev 6 — Johan's call. Queue depth over a soft threshold → existing
-   pressure-report → admission shrinks before the watermark engages. Watermark
-   blocking remains the hard backstop for in-flight traffic AIMD can't throttle.)
+5. ~~Reuse the existing AIMD system (`StreamBudget`) as the adaptive
+   governor.~~ **DROPPED from scope** (rev 7 — Johan, after review of the
+   reservations: AIMD can't reach in-flight WS/streaming traffic — the case
+   that actually mattered — and its per-tenant budgets don't map onto the
+   global recording queues without extra accounting machinery. The watermark
+   alone is the guarantee; AIMD would have been optimization only.)
 
 ## Progress / session state (updated 2026-07-04, end of L1 session)
 
@@ -373,13 +374,49 @@ where spill would later slot in.
   before (casts carry truncated ≤inline-threshold payloads, buffer handle is
   O(1) in bulk mode), and L4's watermark + `:await_capacity` replaces it
   with blocking.
-- ⏭ **Then L4** — global queue-depth watermarks per buffer + blocking
-  `:await_capacity` call (producer waits, never drops); per-protocol
-  producer-blocking (WS relay read, H1 next-request read, H2 WINDOW_UPDATE
-  withholding); queue-depth pressure feeding the existing `StreamBudget` AIMD
-  (`report_outbound_pressure`-style gentle decrease); Postgres OUTAGE mode
-  (dead-DB detection → drops counted per tenant/kind + notification held
-  through the outage, persisted on recovery).
+- ⏸ **L4 watermark: DEFERRED pending measurement (Johan, 2026-07-04).**
+  Measure-first instead: L1 (retry, crash-safe tables) + L3 (de-singletoned
+  pipeline, drop deleted) may already make queue overflow unreachable — the
+  watermark/blocking machinery only gets built if data says the queues
+  actually grow. Concerns that motivated deferral: the pending-counter is
+  parallel bookkeeping that can drift; the blocking is invisible at the call
+  site; and the problem may no longer exist post-L3.
+- ✅ **Measure-first step:** `ReactiveProxy.Telemetry.RecordingBufferDepth`
+  — 1 s sampler over all four recording buffers (ETS queued rows + process
+  mailbox length), emits `[:reactive_proxy, :recording_buffer, :depth]`,
+  tracks high-water maxima (`stats/0`, `reset/0` — query via tidewave),
+  throttled warning past a 5_000 depth. Observes only; throttles nothing.
+
+## Measurements + CONCLUSION (2026-07-04, WS load tiers vs L1+L3)
+
+Run on the dev box against the L1+L3 code (the same load class that dropped
+~1.07M recordings pre-rework):
+
+| tier | recordings | peak buffer depth (msgs) | result |
+|------|-----------:|-------------------------:|--------|
+| s1 light | 40,012 | 39,141 | all landed, drained in seconds |
+| s3 heavy | ~120,000 | 119,909 | all landed, drained in seconds |
+| s5 overload (400 conns) | ~400,000 | 399,924 | all landed, drained ~2 min |
+
+- **560,392 / 560,392 message rows landed. ZERO loss at every tier,
+  including overload.** Relay unaffected (100% success, ~80k msg/s offered).
+- Depth scales ~linearly with burst size: the buffer absorbs the whole burst
+  in memory (~1 GB VM growth at the 400k peak, recovered), flips to bulk
+  mode, and repays within minutes. Burst-absorption, not runaway growth.
+- Recording *visibility* lags minutes after a monster burst (rows land
+  late) — lossless, just delayed.
+- Unbounded growth requires SUSTAINED input above the bulk drain rate
+  (tens of k msg/s indefinitely) — far beyond realistic traffic; even the
+  overload tier sustains it only for seconds.
+
+**CONCLUSION (Johan, 2026-07-04): the rethink closes here.** L1 (no silent
+loss anywhere) + L3 (no drop path, de-singletoned pipeline) + the depth
+sampler are sufficient. The L4 watermark stays a PARKED backlog item — the
+production tripwire is the sampler's 5,000-depth warning: if a real
+deployment logs it repeatedly (sustained, not burst), pull the watermark
+design out of this doc and size it from these numbers (~2.5 KB/queued
+message; bulk drain repaid 400k in ~2 min on dev hardware). Spill-to-disk
+notes remain parked above for the same trigger.
 - ⏭ **Then L2 surfaces** — monitor UI for the new markers
   (`messages_recording_skipped`, `recording_stopped_reason`,
   `capture_failed` bodies) + per-tenant windowed skip counters for the
