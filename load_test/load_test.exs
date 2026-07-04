@@ -512,13 +512,24 @@ defmodule LoadTest.Scenarios do
 
   # Passthrough scenarios test traffic that bypasses recording
   # These use the same scenarios as regular HTTP/HTTPS but traffic is not recorded
+  #
+  # Overload is capped at 1200 rather than the old 2000: macOS clamps every
+  # listen backlog to kern.ipc.somaxconn (128 by default), so a simultaneous
+  # loopback connect burst much beyond ~300 overflows the proxy's accept queue
+  # no matter how fast the app accepts, and dropped SYNs retry on the kernel's
+  # 1s/2s/4s backoff. At 1500-2000 conc the deepest retry waves intermittently
+  # exceeded the client connect timeout, producing connect_failed :etimedout
+  # errors that measured the harness box, not the proxy (root cause in
+  # docs/PERFORMANCE_FINDINGS_AND_PLAN.md backlog #1). Peak 1000 carries a
+  # mild ~0.5-1s retry tail; Overload 1200 shows a deeper staircase while
+  # staying out of the error zone.
   def for_protocol(:http_passthrough) do
     [
       {"Light load", 10, 100, 10},
       {"Medium load", 25, 500, 10},
       {"Heavy load", 100, 5000, 50},
       {"Peak load", 1000, 10_000, 100},
-      {"Overload", 2000, 10_000, 100}
+      {"Overload", 1200, 10_000, 100}
     ]
   end
 
@@ -528,7 +539,7 @@ defmodule LoadTest.Scenarios do
       {"Medium load", 25, 500, 25},
       {"Heavy load", 100, 5000, 50},
       {"Peak load", 1000, 10_000, 100},
-      {"Overload", 2000, 10_000, 100}
+      {"Overload", 1200, 10_000, 100}
     ]
   end
 
