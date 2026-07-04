@@ -24,7 +24,10 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
     ReactiveProxy.Proxy.ExchangeBuffer,
     ReactiveProxy.Proxy.WebSocketMessageBuffer,
     ReactiveProxy.Proxy.WebSocketSessionBuffer,
-    ReactiveProxy.Testing.TestExecutionBuffer
+    ReactiveProxy.Testing.TestExecutionBuffer,
+    # L3: per-session recording counters (seq/bytes/messages) — written
+    # inline from relay processes, must survive recorder restarts.
+    ReactiveProxy.Proxy.WebSocketRecorder
   ]
 
   def start_link(opts \\ []) do

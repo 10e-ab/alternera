@@ -351,13 +351,28 @@ where spill would later slot in.
   in the L1 section above, including the three extra bugs the verification
   gate surfaced (bridge-test harness flake, gap-writer isolation, StreamBudget
   test flake).
-- ⏭ **NEXT: L3** — restructure the WS recording pipeline: move per-message
-  payload work (masking, printable scans, preview, storage-tier decision) out
-  of the `WebSocketRecorder` singleton into the relay process where
-  `WebSocketFrameRecorder` completes a message; per-session counters via ETS
-  `update_counter`; `record_message` goes relay → `WebSocketMessageBuffer`
-  directly; DELETE the W5.2 mailbox-cap drop outright. L3 must land before L4
-  or backpressure throttles constantly (singleton caps out ~26-31k msg/s).
+- ✅ **L3 COMPLETE (uncommitted)** — `record_message/4` now runs ENTIRELY in
+  the caller (relay) process: rate-limit check, per-session counters via
+  `:ets.update_counter` on `:websocket_recorder_counters` (owned by
+  `RecordingBufferTables`, row = {session_id, seq, bytes_sent,
+  bytes_received, messages_sent, messages_received}), masking/preview/
+  storage-tier decision, then the size-bounded db_record goes straight to
+  `WebSocketMessageBuffer`. The recorder singleton keeps ONLY session
+  lifecycle (create/connect/close/cleanup + gap stamping). The W5.2
+  mailbox-cap drop (`over_record_mailbox_cap?`, 1_000-message shed) is
+  DELETED — no drop path remains on the message pipeline. `update_stats` is
+  inline ETS (runs before the close cast, so close snapshots always include
+  final byte totals — stricter than the old cast/cast race).
+  `record_close`/`cleanup_stale_memory` read + delete the ETS counters.
+  Full precommit green (2,988 tests, 0 failures). NOT yet load-tested — the
+  ~26-31k msg/s singleton ceiling should be gone, but verify with
+  `./load_test/run_load_test.sh websocket -s 1` against a running server
+  before trusting the headroom claim.
+  Interim note (until L4): the `WebSocketMessageBuffer` cast mailbox is the
+  remaining unbounded point under extreme load — much smaller exposure than
+  before (casts carry truncated ≤inline-threshold payloads, buffer handle is
+  O(1) in bulk mode), and L4's watermark + `:await_capacity` replaces it
+  with blocking.
 - ⏭ **Then L4** — global queue-depth watermarks per buffer + blocking
   `:await_capacity` call (producer waits, never drops); per-protocol
   producer-blocking (WS relay read, H1 next-request read, H2 WINDOW_UPDATE

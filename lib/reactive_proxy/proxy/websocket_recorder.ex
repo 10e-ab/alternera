@@ -46,16 +46,27 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         Defaults.websocket_max_in_memory_sessions()
       )
 
-  # W5.2: cap on this singleton's mailbox before record_message casts are
-  # dropped. Frame recorders on every WS session cast here with the full
-  # decoded payload; without a bound, one bulky/fast session grows the
-  # mailbox (and the payload binaries it pins) without limit. Dropping a
-  # message loses one recording row — StreamBuffer-style degradation, far
-  # better than an OOM.
-  @max_record_mailbox 1_000
-  # Log the 1st drop and every Nth after — a per-drop warning would flood
-  # exactly when the system is already overloaded.
-  @drop_log_every 1_000
+  # L3 (docs/WS_RECORDER_DROP_RETHINK.md): per-session recording counters
+  # (sequence number, byte/message tallies) live in a public ETS table so
+  # `record_message/4` runs ENTIRELY in the caller — the relay process — and
+  # this singleton is off the per-message hot path. That deletes the W5.2
+  # mailbox-cap drop: there is no recorder mailbox to protect, per-message
+  # CPU (masking, previews, storage decisions) parallelizes across relay
+  # processes, and what reaches the WebSocketMessageBuffer is the already
+  # size-bounded db_record. Owned by RecordingBufferTables in the
+  # application tree so counters survive recorder restarts.
+  #
+  # Row shape: {session_id, seq, bytes_sent, bytes_received,
+  #             messages_sent, messages_received}
+  @counters_table :websocket_recorder_counters
+
+  @doc false
+  # Consumed by RecordingBufferTables (see L1.4) — created before this
+  # GenServer starts in the application tree; created as a fallback in
+  # init/1 for standalone starts (tests).
+  def ets_table_specs do
+    [{@counters_table, [:named_table, :public, :set, {:write_concurrency, true}]}]
+  end
 
   # Client API
 
@@ -139,60 +150,111 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @doc """
   Record a WebSocket message.
 
-  `session_ref` is preferably a session-context map (`session_id`, `db_id`,
+  `session_ref` must be a session-context map (`session_id`, `db_id`,
   `tenant_id`, `upstream_url` — built by `Streaming.WebSocketUpgrade` at
-  session creation) so the message can be recorded even when the session is
-  not tracked in this recorder's in-memory map (over
-  `websocket_max_in_memory_sessions`). A bare `session_id` binary is
-  accepted for callers that predate the context; those messages are lost
-  (loudly) if the session is untracked.
+  session creation). A bare `session_id` binary cannot be attributed and is
+  counted as an unattributable loss (loudly — warning + telemetry).
 
-  Degrades under load (W5.2): when the recorder's mailbox is over
-  `#{@max_record_mailbox}` pending messages the cast is dropped (counted,
-  throttled warning) instead of queued — recording is best-effort and must
-  never OOM the node.
+  L3 (docs/WS_RECORDER_DROP_RETHINK.md): runs ENTIRELY in the caller's
+  process — rate-limit check, per-session counters (ETS), masking, preview,
+  storage-tier decision — then hands the size-bounded db_record to
+  `WebSocketMessageBuffer`. There is no recorder-GenServer hop and NO drop
+  path: per-message work parallelizes across relay processes, and the W5.2
+  mailbox-cap shed is gone (L4's watermark backpressure bounds the buffer).
   """
   def record_message(session_ref, direction, message_type, payload) do
-    if over_record_mailbox_cap?(Process.whereis(__MODULE__)) do
-      count_dropped_message()
-      :ok
-    else
-      GenServer.cast(__MODULE__, {:record_message, session_ref, direction, message_type, payload})
-    end
-  end
-
-  @doc false
-  # Public for the unit test — the drop path can't be exercised against the
-  # real singleton without saturating it.
-  def over_record_mailbox_cap?(nil), do: false
-
-  def over_record_mailbox_cap?(pid) when is_pid(pid) do
-    case Process.info(pid, :message_queue_len) do
-      {:message_queue_len, len} -> len >= @max_record_mailbox
-      nil -> false
-    end
-  end
-
-  defp count_dropped_message do
-    case :persistent_term.get({__MODULE__, :dropped_messages}, nil) do
+    case session_from_ref(session_ref) do
       nil ->
+        session_id = session_id_from_ref(session_ref)
+
         Logger.warning(
-          "[WebSocketRecorder] mailbox over #{@max_record_mailbox} — dropping message recording"
+          "[WebSocketRecorder] message on session #{session_id} NOT recorded: " <>
+            "the caller provided no session context"
         )
 
-      counter ->
-        dropped = :atomics.add_get(counter, 1, 1)
+        :telemetry.execute(
+          [:reactive_proxy, :websocket_recorder, :message_unattributable],
+          %{count: 1},
+          %{session_id: session_id}
+        )
 
-        if dropped == 1 or rem(dropped, @drop_log_every) == 0 do
-          Logger.warning(
-            "[WebSocketRecorder] mailbox over #{@max_record_mailbox} — " <>
-              "dropped #{dropped} message recordings so far (relay/forwarding unaffected)"
-          )
-        end
+        :ok
+
+      session ->
+        do_record_message(session, direction, message_type, payload)
     end
+  end
 
+  defp do_record_message(session, direction, message_type, payload) do
+    case RateLimitChecker.check_websocket_limit(session.tenant_id) do
+      {:ok, :record} ->
+        payload_size = byte_size(payload)
+        seq = bump_counters(session.session_id, direction, payload_size, true)
+        record_message_async(session, direction, message_type, payload, payload_size, seq)
+        maybe_refresh_session_row_stats(session, seq)
+        :ok
+
+      {:error, :rate_limited, reason} ->
+        Logger.warning(
+          "[WebSocketRecorder] Rate limited for tenant #{session.tenant_id}: #{reason}"
+        )
+
+        # Bytes still count toward session totals; the message row is a
+        # tenant-configured skip (visible via rate-limit events, L2).
+        _ = bump_counters(session.session_id, direction, byte_size(payload), false)
+        :ok
+    end
+  end
+
+  # Atomically bump the per-session counters. Returns the new sequence
+  # number for recorded messages (0 for byte-only bumps). Runs in the relay
+  # process — ETS update_counter keeps c2s/s2c (separate processes) atomic.
+  defp bump_counters(session_id, direction, payload_size, count_message?) do
+    ops =
+      case {direction, count_message?} do
+        {:client_to_server, true} -> [{2, 1}, {4, payload_size}, {6, 1}]
+        {:client_to_server, false} -> [{4, payload_size}]
+        {:server_to_client, true} -> [{2, 1}, {3, payload_size}, {5, 1}]
+        {:server_to_client, false} -> [{3, payload_size}]
+        _ -> []
+      end
+
+    case ops do
+      [] ->
+        0
+
+      _ ->
+        default = {session_id, 0, 0, 0, 0, 0}
+        results = :ets.update_counter(@counters_table, session_id, ops, default)
+        if count_message?, do: hd(results), else: 0
+    end
+  end
+
+  defp counters_snapshot(session_id) do
+    case :ets.lookup(@counters_table, session_id) do
+      [{_key, _seq, bytes_sent, bytes_received, messages_sent, messages_received}] ->
+        %{
+          bytes_sent: bytes_sent,
+          bytes_received: bytes_received,
+          messages_sent: messages_sent,
+          messages_received: messages_received
+        }
+
+      [] ->
+        %{}
+    end
+  end
+
+  # Refresh the session row's live stats every 10th message so the monitor
+  # shows progress mid-session. Snapshot in the caller, write in a task —
+  # the relay must not block on the UPDATE.
+  defp maybe_refresh_session_row_stats(session, seq) when rem(seq, 10) == 0 do
+    stats = counters_snapshot(session.session_id)
+    Task.start(fn -> update_session_stats(session, stats) end)
     :ok
   end
+
+  defp maybe_refresh_session_row_stats(_session, _seq), do: :ok
 
   @doc """
   Record session closure.
@@ -221,17 +283,27 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   @doc """
-  Get session statistics.
+  Get session statistics (live, from the counters table).
   """
   def get_session_stats(session_id) do
-    GenServer.call(__MODULE__, {:get_stats, session_id})
+    counters_snapshot(session_id)
   end
 
   @doc """
-  Update traffic statistics for a session.
+  Add relay-level byte totals to a session's counters. Inline ETS bump (L3)
+  — no GenServer hop.
   """
   def update_stats(session_id, bytes_sent, bytes_received) do
-    GenServer.cast(__MODULE__, {:update_stats, session_id, bytes_sent, bytes_received})
+    default = {session_id, 0, 0, 0, 0, 0}
+
+    :ets.update_counter(
+      @counters_table,
+      session_id,
+      [{3, bytes_sent}, {4, bytes_received}],
+      default
+    )
+
+    :ok
   end
 
   @doc """
@@ -265,20 +337,17 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       Defaults.websocket_max_in_memory_sessions()
     )
 
-    # Dropped-recording counter for the mailbox-cap degrade path (W5.2).
-    # Created once; survives recorder restarts so the drop tally is
-    # monotonic for the node's lifetime.
-    if :persistent_term.get({__MODULE__, :dropped_messages}, nil) == nil do
-      :persistent_term.put({__MODULE__, :dropped_messages}, :atomics.new(1, []))
+    # Fallback for standalone starts (tests) — in the application tree the
+    # counters table already exists, created by RecordingBufferTables.
+    for {name, opts} <- ets_table_specs() do
+      if :ets.whereis(name) == :undefined do
+        :ets.new(name, opts)
+      end
     end
 
-    state = %{
-      sessions: %{},
-      message_counters: %{},
-      stats: %{}
-    }
-
-    {:ok, state}
+    # L3: per-session counters/stats moved to the @counters_table ETS —
+    # this state holds session lifecycle tracking only.
+    {:ok, %{sessions: %{}}}
   end
 
   @impl true
@@ -306,18 +375,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     else
       case create_session(attrs) do
         {:ok, session} ->
-          new_state = put_in(state, [:sessions, session.session_id], session)
-          new_state = put_in(new_state, [:message_counters, session.session_id], 0)
-
-          new_state =
-            put_in(new_state, [:stats, session.session_id], %{
-              bytes_sent: 0,
-              bytes_received: 0,
-              messages_sent: 0,
-              messages_received: 0
-            })
-
-          {:reply, {:ok, session}, new_state}
+          {:reply, {:ok, session}, put_in(state, [:sessions, session.session_id], session)}
 
         {:error, reason} = error ->
           Logger.error("Failed to record WebSocket session: #{inspect(reason)}")
@@ -327,21 +385,13 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   @impl true
-  def handle_call({:get_stats, session_id}, _from, state) do
-    stats = get_in(state, [:stats, session_id]) || %{}
-    {:reply, stats, state}
-  end
-
-  @impl true
   def handle_call({:cleanup_stale_memory, session_ids}, _from, state) do
     initial_count = map_size(state.sessions)
 
     new_state =
       Enum.reduce(session_ids, state, fn session_id, acc ->
-        acc
-        |> update_in([:sessions], &Map.delete(&1, session_id))
-        |> update_in([:message_counters], &Map.delete(&1, session_id))
-        |> update_in([:stats], &Map.delete(&1, session_id))
+        :ets.delete(@counters_table, session_id)
+        update_in(acc, [:sessions], &Map.delete(&1, session_id))
       end)
 
     removed_count = initial_count - map_size(new_state.sessions)
@@ -387,18 +437,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         connected_at: session_attrs.connected_at
       }
 
-      new_state = put_in(state, [:sessions, session_id], session)
-      new_state = put_in(new_state, [:message_counters, session_id], 0)
-
-      new_state =
-        put_in(new_state, [:stats, session_id], %{
-          bytes_sent: 0,
-          bytes_received: 0,
-          messages_sent: 0,
-          messages_received: 0
-        })
-
-      {:noreply, new_state}
+      {:noreply, put_in(state, [:sessions, session_id], session)}
     end
   end
 
@@ -416,37 +455,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       end
     else
       {:noreply, state}
-    end
-  end
-
-  @impl true
-  def handle_cast({:record_message, session_ref, direction, message_type, payload}, state) do
-    session_id = session_id_from_ref(session_ref)
-
-    # Recording must not depend on the in-memory session map (L1.1,
-    # docs/WS_RECORDER_DROP_RETHINK.md): a session that was never tracked
-    # (over websocket_max_in_memory_sessions) still records every message
-    # via the context carried on the cast. The map is a stats cache, not a
-    # gate.
-    case get_in(state, [:sessions, session_id]) || session_from_ref(session_ref) do
-      nil ->
-        # Bare-session_id caller and the session is untracked — the message
-        # cannot be attributed. Loud, never silent.
-        Logger.warning(
-          "[WebSocketRecorder] message on session #{session_id} NOT recorded: session is " <>
-            "untracked and the caller provided no session context"
-        )
-
-        :telemetry.execute(
-          [:reactive_proxy, :websocket_recorder, :message_unattributable],
-          %{count: 1},
-          %{session_id: session_id}
-        )
-
-        {:noreply, state}
-
-      session ->
-        handle_record_message(state, session_id, session, direction, message_type, payload)
     end
   end
 
@@ -471,6 +479,44 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     {:noreply, state}
   end
 
+  @impl true
+  def handle_cast({:record_close, session_id, code, reason}, state) do
+    # Try to get session from memory first
+    session = get_in(state, [:sessions, session_id])
+
+    # L3: live counters ride the ETS table, not GenServer state.
+    stats = counters_snapshot(session_id)
+
+    # If not in memory, try to load from database
+    session =
+      session ||
+        case WebSocketSession.get_by_session_id(session_id,
+               actor: ReactiveProxy.SystemActor.new()
+             ) do
+          {:ok, db_session} -> db_session
+          _ -> nil
+        end
+
+    if session do
+      case close_session(session, code, reason, stats) do
+        {:ok, _updated_session} ->
+          # Remove from active sessions (if it was in memory) + counters
+          :ets.delete(@counters_table, session_id)
+          {:noreply, update_in(state, [:sessions], &Map.delete(&1, session_id))}
+
+        {:error, reason} ->
+          Logger.error("Failed to close session #{session_id}: #{inspect(reason)}")
+          {:noreply, state}
+      end
+    else
+      Logger.warning(
+        "Attempted to close session #{session_id} but it was not found in memory or database"
+      )
+
+      {:noreply, state}
+    end
+  end
+
   defp spawn_gap_writer(fun) when is_function(fun, 0) do
     callers = [self() | Process.get(:"$callers", [])]
 
@@ -489,65 +535,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     end)
 
     :ok
-  end
-
-  @impl true
-  def handle_cast({:record_close, session_id, code, reason}, state) do
-    # Try to get session from memory first
-    session = get_in(state, [:sessions, session_id])
-    stats = get_in(state, [:stats, session_id]) || %{}
-
-    # If not in memory, try to load from database
-    session =
-      session ||
-        case WebSocketSession.get_by_session_id(session_id,
-               actor: ReactiveProxy.SystemActor.new()
-             ) do
-          {:ok, db_session} -> db_session
-          _ -> nil
-        end
-
-    if session do
-      case close_session(session, code, reason, stats) do
-        {:ok, _updated_session} ->
-          # Remove from active sessions (if it was in memory)
-          new_state =
-            state
-            |> update_in([:sessions], &Map.delete(&1, session_id))
-            |> update_in([:message_counters], &Map.delete(&1, session_id))
-            |> update_in([:stats], &Map.delete(&1, session_id))
-
-          {:noreply, new_state}
-
-        {:error, reason} ->
-          Logger.error("Failed to close session #{session_id}: #{inspect(reason)}")
-          {:noreply, state}
-      end
-    else
-      Logger.warning(
-        "Attempted to close session #{session_id} but it was not found in memory or database"
-      )
-
-      {:noreply, state}
-    end
-  end
-
-  @impl true
-  def handle_cast({:update_stats, session_id, bytes_sent, bytes_received}, state) do
-    if get_in(state, [:sessions, session_id]) do
-      stats = get_in(state, [:stats, session_id]) || %{}
-
-      updated_stats = %{
-        stats
-        | bytes_sent: (stats[:bytes_sent] || 0) + bytes_sent,
-          bytes_received: (stats[:bytes_received] || 0) + bytes_received
-      }
-
-      new_state = put_in(state, [:stats, session_id], updated_stats)
-      {:noreply, new_state}
-    else
-      {:noreply, state}
-    end
   end
 
   defp session_id_from_ref(%{session_id: session_id}), do: session_id
@@ -569,64 +556,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   defp session_from_ref(_), do: nil
 
-  defp handle_record_message(state, session_id, session, direction, message_type, payload) do
-    case RateLimitChecker.check_websocket_limit(session.tenant_id) do
-      {:ok, :record} ->
-        record_message_ok(state, session_id, session, direction, message_type, payload)
-
-      {:error, :rate_limited, reason} ->
-        record_message_rate_limited(state, session_id, session, direction, payload, reason)
-    end
-  end
-
-  defp record_message_ok(state, session_id, session, direction, message_type, payload) do
-    counter = get_in(state, [:message_counters, session_id]) || 0
-    new_counter = counter + 1
-    payload_size = byte_size(payload)
-    stats = get_in(state, [:stats, session_id]) || %{}
-    updated_stats = update_direction_stats(stats, direction, payload_size, true)
-
-    state =
-      state
-      |> put_in([:message_counters, session_id], new_counter)
-      |> put_in([:stats, session_id], updated_stats)
-
-    record_message_async(session, direction, message_type, payload, payload_size, new_counter)
-    maybe_update_session_stats(session, updated_stats, new_counter)
-
-    {:noreply, state}
-  end
-
-  defp record_message_rate_limited(state, session_id, session, direction, payload, reason) do
-    Logger.warning("[WebSocketRecorder] Rate limited for tenant #{session.tenant_id}: #{reason}")
-
-    payload_size = byte_size(payload)
-    stats = get_in(state, [:stats, session_id]) || %{}
-    updated_stats = update_direction_stats(stats, direction, payload_size, false)
-
-    {:noreply, put_in(state, [:stats, session_id], updated_stats)}
-  end
-
-  defp update_direction_stats(stats, :client_to_server, payload_size, count_messages?) do
-    stats
-    |> Map.put(:bytes_received, (stats[:bytes_received] || 0) + payload_size)
-    |> then(fn s ->
-      if count_messages?,
-        do: Map.put(s, :messages_received, (s[:messages_received] || 0) + 1),
-        else: s
-    end)
-  end
-
-  defp update_direction_stats(stats, :server_to_client, payload_size, count_messages?) do
-    stats
-    |> Map.put(:bytes_sent, (stats[:bytes_sent] || 0) + payload_size)
-    |> then(fn s ->
-      if count_messages?, do: Map.put(s, :messages_sent, (s[:messages_sent] || 0) + 1), else: s
-    end)
-  end
-
-  defp update_direction_stats(stats, _direction, _payload_size, _count_messages?), do: stats
-
+  # L3: builds the db_record IN THE CALLER (relay) process — masking,
+  # preview generation, and the storage-tier decision all happen here, then
+  # only the size-bounded record crosses to the buffer.
   defp record_message_async(session, direction, message_type, payload, payload_size, sequence) do
     # Generate a unique message ID for file storage (before we create the DB record)
     message_id = Uniq.UUID.uuid7()
@@ -690,12 +622,6 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       updated_at: now
     }
   end
-
-  defp maybe_update_session_stats(session, updated_stats, counter) when rem(counter, 10) == 0 do
-    Task.start(fn -> update_session_stats(session, updated_stats) end)
-  end
-
-  defp maybe_update_session_stats(_session, _stats, _counter), do: :ok
 
   # Private functions
 

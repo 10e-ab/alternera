@@ -66,6 +66,45 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorderUntrackedSessionTest do
     assert_receive {:unattributable, %{count: 1}, %{session_id: ^session_id}}
   end
 
+  test "messages get monotonic sequence numbers via the ETS counters (L3)" do
+    tenant = create_tenant(%{})
+    {db_id, session_id} = insert_session!(tenant.id)
+
+    ctx = %{
+      session_id: session_id,
+      db_id: db_id,
+      tenant_id: tenant.id,
+      upstream_url: "ws://upstream.test/sock"
+    }
+
+    :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :text, "one")
+    :ok = WebSocketRecorder.record_message(ctx, :server_to_client, :text, "two")
+    :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :text, "three")
+
+    assert_eventually(
+      fn ->
+        seqs =
+          TrafficRepo.all(
+            from(m in "websocket_messages",
+              where: m.session_id == type(^db_id, :binary_id),
+              order_by: m.sequence_number,
+              select: m.sequence_number
+            )
+          )
+
+        seqs == [1, 2, 3]
+      end,
+      timeout: 5_000
+    )
+
+    # Live counters reflect both directions (L3 ETS table).
+    stats = WebSocketRecorder.get_session_stats(session_id)
+    assert stats.messages_received == 2
+    assert stats.messages_sent == 1
+    assert stats.bytes_received == byte_size("one") + byte_size("three")
+    assert stats.bytes_sent == byte_size("two")
+  end
+
   test "recording gaps are stamped on the session row (L1.2)" do
     tenant = create_tenant(%{})
     {db_id, session_id} = insert_session!(tenant.id)

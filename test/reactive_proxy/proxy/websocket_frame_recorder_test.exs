@@ -247,30 +247,8 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorderTest do
     end
   end
 
-  describe "WebSocketRecorder.over_record_mailbox_cap?/1 (W5.2 mailbox degrade)" do
-    alias ReactiveProxy.Proxy.WebSocketRecorder
-
-    test "nil (recorder not running) is never over cap" do
-      refute WebSocketRecorder.over_record_mailbox_cap?(nil)
-    end
-
-    test "a saturated mailbox trips the cap; an idle one does not" do
-      # A suspended process accumulates whatever we send it.
-      pid = spawn(fn -> Process.sleep(:infinity) end)
-
-      refute WebSocketRecorder.over_record_mailbox_cap?(pid)
-
-      for _ <- 1..1_000, do: send(pid, :filler)
-      assert WebSocketRecorder.over_record_mailbox_cap?(pid)
-
-      Process.exit(pid, :kill)
-    end
-
-    test "a dead pid is never over cap" do
-      pid = spawn(fn -> :ok end)
-      ref = Process.monitor(pid)
-      assert_receive {:DOWN, ^ref, :process, ^pid, _}
-      refute WebSocketRecorder.over_record_mailbox_cap?(pid)
-    end
-  end
+  # The W5.2 mailbox-cap drop (over_record_mailbox_cap?/1) was deleted in L3
+  # (docs/WS_RECORDER_DROP_RETHINK.md): record_message/4 now runs inline in
+  # the relay process, so there is no recorder mailbox to protect and no
+  # shed path — recordings are never dropped.
 end
