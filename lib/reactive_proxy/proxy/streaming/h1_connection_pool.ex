@@ -27,7 +27,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
     H1PoolSweeper
   }
 
-  @default_size 4
+  @default_size 16
   @default_checkout_timeout_ms 5_000
 
   @type key ::
