@@ -663,6 +663,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # response. Mirrors H2HolderCodec's `put_spy_info/3` arm.
           {:spy, Map.put(spy_info, :rule_request, rule_request)}
 
+        {:error, miss} when miss in [:no_match, :no_tests, :no_host_tests] ->
+          # Ordinary misses, not failures: TestMatcher returns :no_match for
+          # every unmatched request, and :no_tests / :no_host_tests on cold
+          # cache when the tenant/host has no mocks or spies at all. Regular
+          # forward path, not worth a log line.
+          :no_mock
+
         {:error, reason} ->
           # W8.19: falling through to the regular forward path is right,
           # but a TestExecutor error means mocks/spies silently stopped
@@ -675,7 +682,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           :no_mock
 
         _ ->
-          # `:not_found` — no mock configured; regular forward path.
           :no_mock
       end
     rescue
