@@ -662,8 +662,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     attribute :request_storage_type, :atom do
-      description "How the request body is stored: inline_text, inline_binary, or file"
-      constraints one_of: [:inline_text, :inline_binary, :file]
+      description "How the request body is stored: inline_text, inline_binary, file, or capture_failed (the bytes were lost to a storage failure — stored content is empty but the size is honest, so a lost body is distinguishable from a genuinely empty one; see docs/WS_RECORDER_DROP_RETHINK.md L1.5)"
+      constraints one_of: [:inline_text, :inline_binary, :file, :capture_failed]
     end
 
     attribute :request_is_truncated, :boolean do
@@ -765,8 +765,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     attribute :response_storage_type, :atom do
-      description "How the response body is stored: inline_text, inline_binary, or file"
-      constraints one_of: [:inline_text, :inline_binary, :file]
+      description "How the response body is stored: inline_text, inline_binary, file, or capture_failed (the bytes were lost to a storage failure — stored content is empty but the size is honest, so a lost body is distinguishable from a genuinely empty one; see docs/WS_RECORDER_DROP_RETHINK.md L1.5)"
+      constraints one_of: [:inline_text, :inline_binary, :file, :capture_failed]
     end
 
     attribute :response_is_truncated, :boolean do

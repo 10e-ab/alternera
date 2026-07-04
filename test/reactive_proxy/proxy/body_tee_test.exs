@@ -178,7 +178,7 @@ defmodule ReactiveProxy.Proxy.BodyTeeTest do
       assert {:capture_failed, 20} = BodyTee.finalize(tee)
     end
 
-    test "to_recording_result/2 shapes capture failure as empty body with honest size, no storage" do
+    test "to_recording_result/2 shapes capture failure as an explicit capture_failed marker (L1.5)" do
       tee =
         BodyTee.init(
           on_overflow: :spill_to_file,
@@ -196,10 +196,18 @@ defmodule ReactiveProxy.Proxy.BodyTeeTest do
       tee = BodyTee.capture(tee, "cccc")
       result = BodyTee.to_recording_result(tee, %{"Content-Type" => "text/plain"})
 
-      # Empty body + nil storage (the discard-tee shape) — the recorder
-      # stores no content but keeps the true size via original_body_size.
-      # Crucially NOT {:ok, %{content: <<>>, size: 12, is_truncated: true}}.
-      assert {<<>>, 12, nil, "text/plain"} = result
+      # Empty body + a pre-baked :capture_failed storage map: no content,
+      # honest size, and an explicit marker so the lost body is
+      # distinguishable in the DB from a genuinely empty one
+      # (docs/WS_RECORDER_DROP_RETHINK.md L1.5). Crucially NOT
+      # {:ok, %{content: <<>>, storage_type: :inline_text, ...}} which would
+      # claim an empty prefix was captured.
+      assert {<<>>, 12, {:ok, storage}, "text/plain"} = result
+      assert storage.storage_type == :capture_failed
+      assert storage.content == nil
+      assert storage.file_path == nil
+      assert storage.size == 12
+      assert storage.is_truncated
     end
 
     test "discard/1 closes file and removes it" do

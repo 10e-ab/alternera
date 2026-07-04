@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   require Logger
   import Ecto.Query
 
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.TrafficRepo
 
@@ -52,18 +53,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:server_cert_issuer, attrs[:server_cert_issuer])
       |> maybe_put(:auth_method, attrs[:auth_method])
 
-    spawn_writer(fn ->
-      try do
-        TrafficRepo.insert_all("inbound_connections", [db_record])
-      rescue
-        error in DBConnection.ConnectionError ->
-          reraise error, __STACKTRACE__
-
-        error ->
-          Logger.error(
-            "[ConnectionRecorder] Failed to insert inbound connection: #{inspect(error)}"
-          )
-      end
+    spawn_writer("inbound connection insert", fn ->
+      TrafficRepo.insert_all("inbound_connections", [db_record])
     end)
 
     # Broadcast for real-time UI — include all fields the table select expects
@@ -114,58 +105,50 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     # Allow callers to pass tenant_id to skip the SELECT query
     known_tenant_id = stats[:tenant_id]
 
-    spawn_writer(fn ->
-      try do
-        dumped_id = Ecto.UUID.dump!(id)
+    spawn_writer("inbound connection close", fn ->
+      dumped_id = Ecto.UUID.dump!(id)
 
-        # Use caller-provided tenant_id if available, otherwise SELECT from DB
-        tenant_id =
-          if known_tenant_id do
-            dump_uuid(known_tenant_id)
-          else
-            from(c in "inbound_connections",
-              where: c.id == ^dumped_id,
-              select: c.tenant_id
-            )
-            |> TrafficRepo.one()
-          end
-
-        updates =
-          [
-            disconnected_at: now,
-            close_reason: reason_str,
-            updated_at: now
-          ]
-          |> maybe_add_stat(:total_request_count, stats[:request_count])
-          |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
-          |> maybe_add_stat(:bytes_received, stats[:bytes_received])
-
-        from(c in "inbound_connections", where: c.id == ^dumped_id)
-        |> TrafficRepo.update_all(set: updates)
-
-        # Broadcast close event for real-time UI
-        if tenant_id do
-          tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
-
-          broadcast_inbound_event(
-            tenant_id_str,
-            {:inbound_close,
-             %{
-               id: id,
-               disconnected_at: now,
-               close_reason: reason_str,
-               total_request_count: stats[:request_count],
-               bytes_sent: stats[:bytes_sent],
-               bytes_received: stats[:bytes_received]
-             }}
+      # Use caller-provided tenant_id if available, otherwise SELECT from DB
+      tenant_id =
+        if known_tenant_id do
+          dump_uuid(known_tenant_id)
+        else
+          from(c in "inbound_connections",
+            where: c.id == ^dumped_id,
+            select: c.tenant_id
           )
+          |> TrafficRepo.one()
         end
-      rescue
-        error in DBConnection.ConnectionError ->
-          reraise error, __STACKTRACE__
 
-        error ->
-          Logger.error("[ConnectionRecorder] Failed to record inbound close: #{inspect(error)}")
+      updates =
+        [
+          disconnected_at: now,
+          close_reason: reason_str,
+          updated_at: now
+        ]
+        |> maybe_add_stat(:total_request_count, stats[:request_count])
+        |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
+        |> maybe_add_stat(:bytes_received, stats[:bytes_received])
+
+      from(c in "inbound_connections", where: c.id == ^dumped_id)
+      |> TrafficRepo.update_all(set: updates)
+
+      # Broadcast close event for real-time UI
+      if tenant_id do
+        tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
+
+        broadcast_inbound_event(
+          tenant_id_str,
+          {:inbound_close,
+           %{
+             id: id,
+             disconnected_at: now,
+             close_reason: reason_str,
+             total_request_count: stats[:request_count],
+             bytes_sent: stats[:bytes_sent],
+             bytes_received: stats[:bytes_received]
+           }}
+        )
       end
     end)
 
@@ -209,18 +192,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:initial_window_size, attrs[:initial_window_size])
       |> maybe_put(:server_cert_san, attrs[:server_cert_san])
 
-    spawn_writer(fn ->
-      try do
-        TrafficRepo.insert_all("outbound_connections", [db_record])
-      rescue
-        error in DBConnection.ConnectionError ->
-          reraise error, __STACKTRACE__
-
-        error ->
-          Logger.error(
-            "[ConnectionRecorder] Failed to insert outbound connection: #{inspect(error)}"
-          )
-      end
+    spawn_writer("outbound connection insert", fn ->
+      TrafficRepo.insert_all("outbound_connections", [db_record])
     end)
 
     # Broadcast for real-time UI — include all fields the table select expects
@@ -266,60 +239,52 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     reason_str = stringify_reason(close_reason)
     known_tenant_id = stats[:tenant_id]
 
-    spawn_writer(fn ->
-      try do
-        dumped_id = Ecto.UUID.dump!(id)
+    spawn_writer("outbound connection close", fn ->
+      dumped_id = Ecto.UUID.dump!(id)
 
-        # Use caller-provided tenant_id if available, otherwise SELECT from DB
-        tenant_id =
-          if known_tenant_id do
-            dump_uuid(known_tenant_id)
-          else
-            from(c in "outbound_connections",
-              where: c.id == ^dumped_id,
-              select: c.tenant_id
-            )
-            |> TrafficRepo.one()
-          end
-
-        updates =
-          [
-            disconnected_at: now,
-            close_reason: reason_str,
-            updated_at: now
-          ]
-          |> maybe_add_stat(:total_request_count, stats[:request_count])
-          |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
-          |> maybe_add_stat(:bytes_received, stats[:bytes_received])
-          |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
-
-        from(c in "outbound_connections", where: c.id == ^dumped_id)
-        |> TrafficRepo.update_all(set: updates)
-
-        # Broadcast close event for real-time UI
-        if tenant_id do
-          tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
-
-          broadcast_outbound_event(
-            tenant_id_str,
-            {:outbound_close,
-             %{
-               id: id,
-               disconnected_at: now,
-               close_reason: reason_str,
-               total_request_count: stats[:request_count],
-               bytes_sent: stats[:bytes_sent],
-               bytes_received: stats[:bytes_received],
-               connection_reuse_count: stats[:connection_reuse_count]
-             }}
+      # Use caller-provided tenant_id if available, otherwise SELECT from DB
+      tenant_id =
+        if known_tenant_id do
+          dump_uuid(known_tenant_id)
+        else
+          from(c in "outbound_connections",
+            where: c.id == ^dumped_id,
+            select: c.tenant_id
           )
+          |> TrafficRepo.one()
         end
-      rescue
-        error in DBConnection.ConnectionError ->
-          reraise error, __STACKTRACE__
 
-        error ->
-          Logger.error("[ConnectionRecorder] Failed to record outbound close: #{inspect(error)}")
+      updates =
+        [
+          disconnected_at: now,
+          close_reason: reason_str,
+          updated_at: now
+        ]
+        |> maybe_add_stat(:total_request_count, stats[:request_count])
+        |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
+        |> maybe_add_stat(:bytes_received, stats[:bytes_received])
+        |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
+
+      from(c in "outbound_connections", where: c.id == ^dumped_id)
+      |> TrafficRepo.update_all(set: updates)
+
+      # Broadcast close event for real-time UI
+      if tenant_id do
+        tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
+
+        broadcast_outbound_event(
+          tenant_id_str,
+          {:outbound_close,
+           %{
+             id: id,
+             disconnected_at: now,
+             close_reason: reason_str,
+             total_request_count: stats[:request_count],
+             bytes_sent: stats[:bytes_sent],
+             bytes_received: stats[:bytes_received],
+             connection_reuse_count: stats[:connection_reuse_count]
+           }}
+        )
       end
     end)
 
@@ -336,34 +301,45 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   # refactor of the previous `Task.start` writers — a single named helper that
   # makes the sandbox-visibility contract explicit at every write site, not a
   # behavior change.
-  # Connection rows must not be silently lost to transient pool pressure
-  # (checkout queue drops under load, sandbox owner contention in tests).
-  # A fresh checkout attempt after a short backoff usually lands; anything
-  # still failing after the backoff schedule is logged here.
+  # Connection rows must not be silently lost to transient failures — not just
+  # pool-checkout drops (DBConnection.ConnectionError), but any transient
+  # SQLSTATE class (deadlock, resource exhaustion, shutdown — see
+  # RecordingRetry.classify/1). A fresh attempt after a short backoff usually
+  # lands; only permanent data rejections (poison) and exhausted retries are
+  # given up on, and both are logged loudly (L1.6,
+  # docs/WS_RECORDER_DROP_RETHINK.md).
   @writer_backoffs_ms [50, 150, 400, 1000]
 
-  defp spawn_writer(fun) when is_function(fun, 0) do
+  defp spawn_writer(label, fun) when is_binary(label) and is_function(fun, 0) do
     callers = [self() | Process.get(:"$callers", [])]
 
     spawn(fn ->
       Process.put(:"$callers", callers)
-      run_writer_with_retry(fun, @writer_backoffs_ms)
+      run_writer_with_retry(label, fun, @writer_backoffs_ms)
     end)
 
     :ok
   end
 
-  defp run_writer_with_retry(fun, backoffs) do
+  defp run_writer_with_retry(label, fun, backoffs) do
     fun.()
   rescue
-    error in DBConnection.ConnectionError ->
-      case backoffs do
-        [delay | rest] ->
+    error ->
+      case {RecordingRetry.classify(error), backoffs} do
+        {:retriable, [delay | rest]} ->
           Process.sleep(delay)
-          run_writer_with_retry(fun, rest)
+          run_writer_with_retry(label, fun, rest)
 
-        [] ->
-          Logger.error("[ConnectionRecorder] Async write failed after retries: #{inspect(error)}")
+        {:retriable, []} ->
+          Logger.error(
+            "[ConnectionRecorder] #{label} failed after retries — record lost: #{inspect(error)}"
+          )
+
+        {:poison, _} ->
+          Logger.error(
+            "[ConnectionRecorder] #{label} permanently rejected by the database — " <>
+              "record lost: #{inspect(error)}"
+          )
       end
   end
 

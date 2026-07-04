@@ -21,6 +21,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings
@@ -605,12 +606,41 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       {:error, error}
   end
 
-  # Direct insert path (original behavior)
+  # Direct insert path (original behavior). Runs in the async commit task —
+  # retrying with backoff here blocks nothing. The old version had only a
+  # `{1, _}` clause, so any failed insert raised CaseClauseError into the
+  # caller's rescue and the row was lost with just a log line (L1.6,
+  # docs/WS_RECORDER_DROP_RETHINK.md).
+  @direct_insert_backoffs_ms [50, 150, 400, 1000]
+
   defp do_direct_insert(db_record, exchange, prepared_request, attrs) do
+    do_direct_insert(db_record, exchange, prepared_request, attrs, @direct_insert_backoffs_ms)
+  end
+
+  defp do_direct_insert(db_record, exchange, prepared_request, attrs, backoffs) do
     tenant_id = exchange.tenant_id
 
-    case TrafficRepo.insert_all("http_exchanges", [db_record]) do
-      {1, _} ->
+    case RecordingRetry.insert_classified("http_exchanges", [db_record]) do
+      {:error, :retriable, error} ->
+        case backoffs do
+          [delay | rest] ->
+            Process.sleep(delay)
+            do_direct_insert(db_record, exchange, prepared_request, attrs, rest)
+
+          [] ->
+            Logger.error(
+              "[HttpExchangeRecorder] direct exchange insert failed after retries — " <>
+                "row lost: #{inspect(error)}"
+            )
+        end
+
+      {:error, :poison, error} ->
+        Logger.error(
+          "[HttpExchangeRecorder] direct exchange insert permanently rejected by the " <>
+            "database — row lost: #{inspect(error)}"
+        )
+
+      {:ok, _} ->
         # Create test execution with exchange ID if this was a spy test
         if spy_test_info = prepared_request[:spy_test_info] do
           create_test_execution_for_assertion(
@@ -828,10 +858,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         # process must not do. Load the staged bytes, drop the staging file
         # (store_body writes its own at the canonical path), run the full
         # pipeline.
-        prepared_request
-        |> Map.put(:body_storage, nil)
-        |> Map.put(:body, realize_staged_body(storage_info))
-        |> store_request_body(record_id, tenant_id, tenant)
+        case realize_staged_body(storage_info) do
+          {:ok, body} ->
+            prepared_request
+            |> Map.put(:body_storage, nil)
+            |> Map.put(:body, body)
+            |> store_request_body(record_id, tenant_id, tenant)
+
+          :capture_failed ->
+            capture_failed_storage_result(storage_info[:size])
+        end
 
       {:ok, storage_info} when is_map(storage_info) ->
         storage_info
@@ -996,7 +1032,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       {:error, error} ->
         Logger.error("Failed to store request body for record #{record_id}: #{inspect(error)}")
-        %{create_empty_storage_result() | size: original_body_size || 0}
+        capture_failed_storage_result(original_body_size)
     end
   end
 
@@ -1023,7 +1059,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         # 7.3: deferred file-spilled response body (see the request-side
         # twin in store_request_body/4) — read it here in the async commit
         # task and run the regular decompression/redaction/storage pipeline.
-        store_regular_response_body(realize_staged_body(storage_info), storage_context)
+        case realize_staged_body(storage_info) do
+          {:ok, body} -> store_regular_response_body(body, storage_context)
+          :capture_failed -> capture_failed_storage_result(storage_info[:size])
+        end
 
       {:ok, storage_info} ->
         storage_info
@@ -1038,26 +1077,28 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # the pipeline below writes its own file at the canonical path when the
   # body is large enough to spill again.
   defp realize_staged_body(%{storage_type: :file, file_path: path}) when is_binary(path) do
-    content =
+    result =
       case File.read(path) do
         {:ok, content} ->
-          content
+          {:ok, content}
 
         {:error, reason} ->
+          # The staged bytes are gone — mark the body capture_failed (L1.5)
+          # so the lost body is distinguishable from a genuinely empty one.
           Logger.error(
             "[HttpExchangeRecorder] failed to read staged body #{path}: " <>
-              "#{inspect(reason)} — recording empty body"
+              "#{inspect(reason)} — marking body capture_failed"
           )
 
-          <<>>
+          :capture_failed
       end
 
     _ = File.rm(path)
-    content
+    result
   end
 
-  defp realize_staged_body(%{content: content}) when is_binary(content), do: content
-  defp realize_staged_body(_), do: <<>>
+  defp realize_staged_body(%{content: content}) when is_binary(content), do: {:ok, content}
+  defp realize_staged_body(_), do: :capture_failed
 
   defp handle_response_body_storage(response, storage_context) do
     # Check for raw collector first (from H2StreamWriter path - finalize in async Task)
@@ -1158,7 +1199,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           "Failed to store response body for record #{storage_context.record_id}: #{inspect(error)}"
         )
 
-        create_empty_storage_result()
+        capture_failed_storage_result(original_body_size)
     end
   end
 
@@ -1181,7 +1222,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       {:error, error} ->
         Logger.error("Failed to store error body for record #{record_id}: #{inspect(error)}")
-        create_empty_storage_result()
+        capture_failed_storage_result(byte_size(error_body || <<>>))
     end
   end
 
@@ -1364,6 +1405,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       size: 0,
       storage_type: nil,
       is_truncated: false
+    }
+  end
+
+  # L1.5 (docs/WS_RECORDER_DROP_RETHINK.md): a body whose bytes were LOST by
+  # a storage failure must be distinguishable from a genuinely empty body —
+  # `storage_type: :capture_failed` + `is_truncated: true` with the honest
+  # original size. Never use plain create_empty_storage_result/0 on a
+  # failure path.
+  defp capture_failed_storage_result(size) do
+    %{
+      create_empty_storage_result()
+      | size: size || 0,
+        storage_type: :capture_failed,
+        is_truncated: true
     }
   end
 

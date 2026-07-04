@@ -139,17 +139,25 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @doc """
   Record a WebSocket message.
 
+  `session_ref` is preferably a session-context map (`session_id`, `db_id`,
+  `tenant_id`, `upstream_url` — built by `Streaming.WebSocketUpgrade` at
+  session creation) so the message can be recorded even when the session is
+  not tracked in this recorder's in-memory map (over
+  `websocket_max_in_memory_sessions`). A bare `session_id` binary is
+  accepted for callers that predate the context; those messages are lost
+  (loudly) if the session is untracked.
+
   Degrades under load (W5.2): when the recorder's mailbox is over
   `#{@max_record_mailbox}` pending messages the cast is dropped (counted,
   throttled warning) instead of queued — recording is best-effort and must
   never OOM the node.
   """
-  def record_message(session_id, direction, message_type, payload) do
+  def record_message(session_ref, direction, message_type, payload) do
     if over_record_mailbox_cap?(Process.whereis(__MODULE__)) do
       count_dropped_message()
       :ok
     else
-      GenServer.cast(__MODULE__, {:record_message, session_id, direction, message_type, payload})
+      GenServer.cast(__MODULE__, {:record_message, session_ref, direction, message_type, payload})
     end
   end
 
@@ -191,6 +199,25 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   """
   def record_close(session_id, code, reason) do
     GenServer.cast(__MODULE__, {:record_close, session_id, code, reason})
+  end
+
+  @doc """
+  Count one message the frame recorder skipped (oversized) on the session
+  row (`messages_recording_skipped`). Gap visibility — L1.2,
+  docs/WS_RECORDER_DROP_RETHINK.md: a skipped message must never look like
+  "no traffic".
+  """
+  def record_recording_skip(session_ref) do
+    GenServer.cast(__MODULE__, {:recording_gap, session_ref, :skip, nil})
+  end
+
+  @doc """
+  Stamp `recording_stopped_reason` on the session row when the frame
+  recorder stops for the rest of the session (malformed stream, PMD inflate
+  failure/bomb). Gap visibility — L1.2, docs/WS_RECORDER_DROP_RETHINK.md.
+  """
+  def record_recording_stopped(session_ref, reason) when is_binary(reason) do
+    GenServer.cast(__MODULE__, {:recording_gap, session_ref, :stopped, reason})
   end
 
   @doc """
@@ -393,14 +420,75 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   @impl true
-  def handle_cast({:record_message, session_id, direction, message_type, payload}, state) do
-    case get_in(state, [:sessions, session_id]) do
+  def handle_cast({:record_message, session_ref, direction, message_type, payload}, state) do
+    session_id = session_id_from_ref(session_ref)
+
+    # Recording must not depend on the in-memory session map (L1.1,
+    # docs/WS_RECORDER_DROP_RETHINK.md): a session that was never tracked
+    # (over websocket_max_in_memory_sessions) still records every message
+    # via the context carried on the cast. The map is a stats cache, not a
+    # gate.
+    case get_in(state, [:sessions, session_id]) || session_from_ref(session_ref) do
       nil ->
+        # Bare-session_id caller and the session is untracked — the message
+        # cannot be attributed. Loud, never silent.
+        Logger.warning(
+          "[WebSocketRecorder] message on session #{session_id} NOT recorded: session is " <>
+            "untracked and the caller provided no session context"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :websocket_recorder, :message_unattributable],
+          %{count: 1},
+          %{session_id: session_id}
+        )
+
         {:noreply, state}
 
       session ->
         handle_record_message(state, session_id, session, direction, message_type, payload)
     end
+  end
+
+  @impl true
+  def handle_cast({:recording_gap, session_ref, kind, reason}, state) do
+    session_id = session_id_from_ref(session_ref)
+    session = get_in(state, [:sessions, session_id]) || session_from_ref(session_ref)
+
+    if session do
+      # Off the recorder's hot path AND crash-isolated: the UPDATE runs in a
+      # spawned writer (carrying `$callers` for sandbox visibility in tests)
+      # so a DB hiccup can neither block message recording nor kill this
+      # singleton.
+      spawn_gap_writer(fn -> update_recording_gap_raw(session, kind, reason) end)
+    else
+      Logger.warning(
+        "[WebSocketRecorder] recording gap (#{kind}) on session #{session_id} could not be " <>
+          "stamped: session is untracked and the caller provided no session context"
+      )
+    end
+
+    {:noreply, state}
+  end
+
+  defp spawn_gap_writer(fun) when is_function(fun, 0) do
+    callers = [self() | Process.get(:"$callers", [])]
+
+    spawn(fn ->
+      Process.put(:"$callers", callers)
+
+      try do
+        fun.()
+      rescue
+        e ->
+          Logger.error("[WebSocketRecorder] recording-gap update failed: #{inspect(e)}")
+      catch
+        kind, reason ->
+          Logger.error("[WebSocketRecorder] recording-gap update #{kind}: #{inspect(reason)}")
+      end
+    end)
+
+    :ok
   end
 
   @impl true
@@ -461,6 +549,25 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       {:noreply, state}
     end
   end
+
+  defp session_id_from_ref(%{session_id: session_id}), do: session_id
+  defp session_id_from_ref(session_id) when is_binary(session_id), do: session_id
+
+  # Build a minimal session view from the context carried on the cast —
+  # exactly the fields the recording pipeline reads (`id`, `tenant_id`,
+  # `upstream_url`). Only usable when the creator supplied the db id and
+  # tenant; a bare session_id can't be attributed.
+  defp session_from_ref(%{db_id: db_id, tenant_id: tenant_id} = ctx)
+       when is_binary(db_id) and is_binary(tenant_id) do
+    %{
+      id: db_id,
+      session_id: ctx.session_id,
+      tenant_id: tenant_id,
+      upstream_url: ctx[:upstream_url]
+    }
+  end
+
+  defp session_from_ref(_), do: nil
 
   defp handle_record_message(state, session_id, session, direction, message_type, payload) do
     case RateLimitChecker.check_websocket_limit(session.tenant_id) do
@@ -763,6 +870,64 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
         Logger.error("Failed to update session stats (raw): #{inspect(error)}")
         {:error, error}
     end
+  end
+
+  # Gap visibility (L1.2): bump the skip counter / stamp the stop reason on
+  # the session row. Raw SQL — works for both Ash-tracked and buffered
+  # sessions; retries once through a buffer flush when the session INSERT
+  # hasn't landed yet (same pattern as update_session_connected_raw/2).
+  defp update_recording_gap_raw(session, kind, reason) do
+    case do_recording_gap_update(session, kind, reason) do
+      {:ok, %{num_rows: 0}} ->
+        WebSocketSessionBuffer.flush()
+
+        case do_recording_gap_update(session, kind, reason) do
+          {:ok, %{num_rows: 0}} ->
+            Logger.error(
+              "[WebSocketRecorder] recording gap (#{kind}) not stamped: session " <>
+                "#{session.id} not in DB even after buffer flush"
+            )
+
+          {:ok, _} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "[WebSocketRecorder] failed to stamp recording gap (retry): #{inspect(error)}"
+            )
+        end
+
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("[WebSocketRecorder] failed to stamp recording gap: #{inspect(error)}")
+    end
+  end
+
+  defp do_recording_gap_update(session, :skip, _reason) do
+    TrafficRepo.query(
+      """
+      UPDATE websocket_sessions
+      SET messages_recording_skipped = COALESCE(messages_recording_skipped, 0) + 1,
+          updated_at = $1
+      WHERE id = $2
+      """,
+      [DateTime.utc_now(), Ecto.UUID.dump!(session.id)]
+    )
+  end
+
+  defp do_recording_gap_update(session, :stopped, reason) do
+    # COALESCE keeps the FIRST stop reason when both directions stop.
+    TrafficRepo.query(
+      """
+      UPDATE websocket_sessions
+      SET recording_stopped_reason = COALESCE(recording_stopped_reason, $1),
+          updated_at = $2
+      WHERE id = $3
+      """,
+      [reason, DateTime.utc_now(), Ecto.UUID.dump!(session.id)]
+    )
   end
 
   defp close_session(session, code, reason, stats) do

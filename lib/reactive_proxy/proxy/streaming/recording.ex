@@ -695,6 +695,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # Keep the honest pre-baked BodyTee map (which carries `is_truncated: true`).
   # We also can't redact a body we can't decompress, so this holds regardless
   # of redaction settings.
+  # A capture_failed marker has no bytes to decompress or redact — keep the
+  # honest pre-baked map (L1.5, docs/WS_RECORDER_DROP_RETHINK.md); rerouting
+  # would strip the marker and record a plain empty body.
+  defp needs_recorder_pipeline?(%{storage_type: :capture_failed}, _headers, _tenant_id),
+    do: false
+
   defp needs_recorder_pipeline?(%{is_truncated: true, content_encoding: ce}, _headers, _tenant_id)
        when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
        do: false

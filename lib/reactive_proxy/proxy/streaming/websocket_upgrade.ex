@@ -681,13 +681,25 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     }
 
     case WebSocketRecorder.record_session_buffered(attrs) do
-      {:ok, _} ->
+      {:ok, %{id: db_id}} ->
         WebSocketRecorder.record_connection(session_id, response_headers_map)
+
+        # Carried on every record_message cast so messages record even when
+        # the session is untracked in the recorder's in-memory map (L1.1,
+        # docs/WS_RECORDER_DROP_RETHINK.md).
+        session_ctx = %{
+          session_id: session_id,
+          db_id: db_id,
+          tenant_id: state.tenant_id,
+          upstream_url: attrs.upstream_url
+        }
+
+        recorder_opts = [pmd: pmd?, session_ctx: session_ctx]
 
         [
           session_id: session_id,
-          c2u_recorder: WebSocketFrameRecorder.new(session_id, :client_to_server, pmd: pmd?),
-          u2c_recorder: WebSocketFrameRecorder.new(session_id, :server_to_client, pmd: pmd?)
+          c2u_recorder: WebSocketFrameRecorder.new(session_id, :client_to_server, recorder_opts),
+          u2c_recorder: WebSocketFrameRecorder.new(session_id, :server_to_client, recorder_opts)
         ]
 
       err ->

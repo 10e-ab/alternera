@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   before its dependencies (like SettingsCache, StreamBuffer, etc.) are ready.
 
   Child startup order:
+  0. RecordingBufferTables - owns the recording-buffer ETS tables (crash-safe rows)
   1. StreamBuffer - batches high-frequency updates
   1b. ExchangeBuffer - adaptive bulk insert buffering for HTTP exchanges (optional)
   1c. WebSocketSessionBuffer - adaptive bulk insert buffering for WebSocket sessions
@@ -43,6 +44,9 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   def init(_init_arg) do
     children =
       [
+        # Owns the recording-buffer ETS tables so queued rows survive a
+        # buffer crash — MUST start before the buffer children below.
+        ReactiveProxy.Proxy.RecordingBufferTables,
         # StreamBuffer for batching high-frequency LiveView updates
         ReactiveProxy.StreamBuffer,
         # StreamBuffer telemetry metrics

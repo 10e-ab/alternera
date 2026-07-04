@@ -895,7 +895,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
     end
   end
 
-  defp drain_until_idle(sock, ps, sid, acc, idle_ms) do
+  # Frames already parsed into `ps.pending` (a prior `recv_one_frame` batch
+  # that pulled more than one frame off the socket — e.g. the response
+  # HEADERS arriving in the same TCP segment as the first DATA frame) MUST be
+  # consumed before touching the socket, or their bytes are silently dropped
+  # from the count and the caller waits forever for bytes it already has.
+  # This was a real flake: the W2 pause/resume test wedged whenever the
+  # upstream's first body chunk rode the same recv batch as the HEADERS.
+  defp drain_until_idle(sock, %{pending: [frame | rest]} = ps, sid, acc, idle_ms) do
+    acc =
+      case frame do
+        {:data, ^sid, _end?, payload, _} -> [byte_size(payload) | acc]
+        _other -> acc
+      end
+
+    drain_until_idle(sock, %{ps | pending: rest}, sid, acc, idle_ms)
+  end
+
+  defp drain_until_idle(sock, %{pending: []} = ps, sid, acc, idle_ms) do
     case :gen_tcp.recv(sock, 0, idle_ms) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(ps.router, bytes) do

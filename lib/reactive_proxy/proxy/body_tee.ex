@@ -428,17 +428,29 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         {<<>>, size, nil, content_type}
 
       {:capture_failed, size} ->
-        # A mid-stream file write failure lost the captured bytes. Shape
-        # this like the discard tee (empty body, no pre-baked storage) so
-        # the recorder stores an empty body with the honest
-        # `original_body_size` — NOT a truncated-inline storage map that
-        # claims an empty prefix was captured.
+        # A mid-stream file write failure lost the captured bytes. Pre-bake
+        # a `:capture_failed` storage map (L1.5,
+        # docs/WS_RECORDER_DROP_RETHINK.md): empty stored content with the
+        # honest size AND an explicit marker, so the lost body is
+        # distinguishable in the DB from a genuinely empty one — NOT a
+        # truncated-inline map that claims an empty prefix was captured.
         Logger.warning(
           "[BodyTee] body capture failed mid-stream — recording #{size} byte(s) " <>
-            "with no stored content"
+            "with no stored content (marked capture_failed)"
         )
 
-        {<<>>, size, nil, content_type}
+        storage = %{
+          storage_type: :capture_failed,
+          content: nil,
+          file_path: nil,
+          content_type: content_type || "application/octet-stream",
+          size: size,
+          is_truncated: true,
+          was_decompressed: false,
+          content_encoding: content_encoding
+        }
+
+        {<<>>, size, {:ok, storage}, content_type}
     end
   end
 

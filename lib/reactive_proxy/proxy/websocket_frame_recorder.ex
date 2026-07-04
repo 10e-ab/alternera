@@ -46,25 +46,36 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
   @type direction :: :client_to_server | :server_to_client
 
+  @type session_ctx :: %{
+          session_id: String.t(),
+          db_id: String.t() | nil,
+          tenant_id: String.t() | nil,
+          upstream_url: String.t() | nil
+        }
+
   @type t :: %__MODULE__{
           session_id: String.t(),
+          session_ctx: session_ctx() | nil,
           direction: direction(),
           mask_expected: boolean(),
           buffer: binary(),
           fragment: nil | {:text | :binary, [binary()], non_neg_integer(), 0 | 1},
           inflate: nil | :zlib.zstream(),
           max_message_bytes: pos_integer(),
+          skip_remaining: non_neg_integer(),
           dead: boolean()
         }
 
   defstruct [
     :session_id,
+    :session_ctx,
     :direction,
     :mask_expected,
     :inflate,
     buffer: <<>>,
     fragment: nil,
     max_message_bytes: @max_message_bytes,
+    skip_remaining: 0,
     dead: false
   ]
 
@@ -78,11 +89,18 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
       sets up a zlib inflate context per RFC 7692.
     * `:max_message_bytes` — recording byte cap per message (tests);
       defaults to 16 MiB.
+    * `:session_ctx` — session context map (`session_id`, `db_id`,
+      `tenant_id`, `upstream_url`) carried on every `record_message`
+      cast so recording works even when the session is not tracked in
+      `WebSocketRecorder`'s in-memory map (over the in-memory session
+      limit). Without it, messages on untracked sessions cannot be
+      attributed and are counted as lost.
   """
   @spec new(String.t(), direction(), keyword()) :: t()
   def new(session_id, direction, opts \\ []) do
     pmd? = Keyword.get(opts, :pmd, false)
     max_message_bytes = Keyword.get(opts, :max_message_bytes, @max_message_bytes)
+    session_ctx = Keyword.get(opts, :session_ctx)
 
     inflate =
       if pmd? do
@@ -95,6 +113,7 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
     %__MODULE__{
       session_id: session_id,
+      session_ctx: session_ctx,
       direction: direction,
       mask_expected: direction == :client_to_server,
       inflate: inflate,
@@ -131,30 +150,61 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
   # ---- frame parsing ----
 
+  # Skip mode (L1.2, docs/WS_RECORDER_DROP_RETHINK.md): an oversized frame is
+  # consumed byte-by-byte without buffering, then parsing resumes at the next
+  # frame boundary — ONE message is skipped (counted on the session row), the
+  # rest of the session keeps recording. Only genuinely unrecoverable states
+  # (malformed stream, PMD inflate failure/bomb) still flip the recorder dead,
+  # and those stamp `recording_stopped_reason` on the session.
+  defp drain(%{skip_remaining: n, buffer: buf} = state) when n > 0 do
+    drop = min(n, byte_size(buf))
+
+    state = %{
+      state
+      | buffer: binary_part(buf, drop, byte_size(buf) - drop),
+        skip_remaining: n - drop
+    }
+
+    if state.skip_remaining > 0 do
+      # Frame not fully consumed yet — wait for more bytes.
+      state
+    else
+      drain(state)
+    end
+  end
+
   defp drain(%{buffer: buf} = state) do
     case parse_frame(buf, state.mask_expected, state.max_message_bytes) do
       :need_more ->
         state
 
       :malformed ->
-        Logger.debug(
+        Logger.warning(
           "WebSocketFrameRecorder: malformed frame on #{state.direction}; " <>
             "stopping recording for this session"
         )
 
-        go_dead(state)
+        go_dead(state, "malformed_frame")
 
       {:too_large, payload_len} ->
         # W5.2: a frame's 64-bit declared length is attacker-controlled; without
         # this cap the recorder would buffer toward it without bound while the
-        # relay keeps forwarding. Stop recording, keep forwarding.
+        # relay keeps forwarding. Skip THIS message (consume its bytes without
+        # buffering), count the gap on the session, keep recording (L1.2).
         Logger.warning(
           "WebSocketFrameRecorder: frame declares #{payload_len} bytes on " <>
             "#{state.direction} (cap #{state.max_message_bytes}); " <>
-            "stopping recording for this session"
+            "skipping this message, recording continues"
         )
 
-        go_dead(state)
+        safe_notify_skip(state)
+
+        skip_total = frame_header_len(buf, state.mask_expected) + payload_len
+
+        # A pending fragment belongs to the same logical message stream —
+        # drop it too (its continuations will fall into the no-fragment
+        # branch and be ignored until the next message starts).
+        drain(%{state | fragment: nil, skip_remaining: skip_total})
 
       {:ok, frame, rest} ->
         state = %{state | buffer: rest}
@@ -162,9 +212,25 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
     end
   end
 
-  defp go_dead(state) do
+  defp go_dead(state, reason) do
     close(state)
+    safe_notify_stopped(state, reason)
     %{state | dead: true, buffer: <<>>, fragment: nil, inflate: nil}
+  end
+
+  # Total on-wire size of the frame whose header sits at the start of `buf`
+  # (header itself + extended length + mask key). Only called after
+  # parse_frame validated the mask bit and resolved the extended length, so
+  # the first two bytes are guaranteed present.
+  defp frame_header_len(<<_::9, len::7, _::binary>>, mask_expected) do
+    ext =
+      case len do
+        126 -> 2
+        127 -> 8
+        _ -> 0
+      end
+
+    2 + ext + if(mask_expected, do: 4, else: 0)
   end
 
   # Parse one WebSocket frame from the buffer. Returns:
@@ -278,13 +344,16 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
           new_size > state.max_message_bytes ->
             # W5.2: per-frame lengths pass the parse-time cap individually, so
             # the reassembly total needs its own bound or unbounded
-            # fragmentation buffers without limit.
+            # fragmentation buffers without limit. Skip THIS message (drop the
+            # accumulated fragments; later continuations fall into the
+            # no-fragment branch below), count the gap, keep recording (L1.2).
             Logger.warning(
               "WebSocketFrameRecorder: fragmented message exceeds #{state.max_message_bytes} " <>
-                "bytes on #{state.direction}; stopping recording for this session"
+                "bytes on #{state.direction}; skipping this message, recording continues"
             )
 
-            go_dead(state)
+            safe_notify_skip(state)
+            %{state | fragment: nil}
 
           fin == 1 ->
             combined = [p | parts] |> Enum.reverse() |> IO.iodata_to_binary()
@@ -319,21 +388,24 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
       :too_large ->
         # W5.2: a small compressed payload can inflate to gigabytes
-        # (deflate bomb) — bounded_inflate stopped at the cap.
+        # (deflate bomb) — bounded_inflate stopped at the cap. Aborting one
+        # message's inflate corrupts the shared PMD context (context
+        # takeover), so later messages could not decode either — this is an
+        # unrecoverable stop, stamped on the session (L1.2).
         Logger.warning(
           "WebSocketFrameRecorder: PMD payload inflates past #{state.max_message_bytes} " <>
             "bytes on #{state.direction}; stopping recording for this session"
         )
 
-        go_dead(state)
+        go_dead(state, "pmd_inflate_overflow")
 
       :error ->
-        Logger.debug(
+        Logger.warning(
           "WebSocketFrameRecorder: PMD inflate failed on #{state.direction}; " <>
             "stopping recording for this session"
         )
 
-        go_dead(state)
+        go_dead(state, "pmd_inflate_error")
     end
   end
 
@@ -377,7 +449,12 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
   defp safe_record(state, type, payload) do
     try do
-      WebSocketRecorder.record_message(state.session_id, state.direction, type, payload)
+      WebSocketRecorder.record_message(
+        state.session_ctx || state.session_id,
+        state.direction,
+        type,
+        payload
+      )
     rescue
       e ->
         Logger.error("WebSocketFrameRecorder.safe_record/3 failed: #{inspect(e)}")
@@ -387,5 +464,32 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
     end
 
     :ok
+  end
+
+  # Gap visibility (L1.2): stamp skips / recording stops on the session row
+  # so a recording gap never looks like "no traffic". Failure to notify must
+  # not affect the relay (same contract as safe_record/3).
+  defp safe_notify_skip(state) do
+    WebSocketRecorder.record_recording_skip(state.session_ctx || state.session_id)
+    :ok
+  rescue
+    e -> Logger.error("WebSocketFrameRecorder.safe_notify_skip/1 failed: #{inspect(e)}")
+  catch
+    kind, reason ->
+      Logger.error("WebSocketFrameRecorder.safe_notify_skip/1 caught #{kind}: #{inspect(reason)}")
+  end
+
+  defp safe_notify_stopped(state, reason) do
+    WebSocketRecorder.record_recording_stopped(
+      state.session_ctx || state.session_id,
+      "#{reason}:#{state.direction}"
+    )
+
+    :ok
+  rescue
+    e -> Logger.error("WebSocketFrameRecorder.safe_notify_stopped/2 failed: #{inspect(e)}")
+  catch
+    kind, r ->
+      Logger.error("WebSocketFrameRecorder.safe_notify_stopped/2 caught #{kind}: #{inspect(r)}")
   end
 end

@@ -98,31 +98,80 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorderTest do
       <<fin::1, rsv1::1, 0::2, opcode::4, 0::1, len_bytes::bitstring, payload::binary>>
     end
 
-    test "frame declaring a payload over the cap goes dead on the header alone" do
+    test "frame declaring a payload over the cap enters skip mode instead of dying (L1.2)" do
       # Declares 32 MiB; only the 10 header bytes are ever fed — the cap must
-      # trip on the DECLARED length, before any payload accumulates.
+      # trip on the DECLARED length, before any payload accumulates. The
+      # message is SKIPPED (consumed without buffering); recording continues.
       header = frame_header_64(0x1, 32 * 1024 * 1024)
 
       state = WebSocketFrameRecorder.feed(new_recorder(), header)
 
-      assert state.dead
+      refute state.dead
       assert state.buffer == <<>>
       assert state.fragment == nil
+      # Header consumed; the declared payload is discarded as it streams in.
+      assert state.skip_remaining == 32 * 1024 * 1024
+
+      # Skipped payload bytes never accumulate in the buffer.
+      state = WebSocketFrameRecorder.feed(state, :binary.copy(<<0>>, 1024))
+      assert state.skip_remaining == 32 * 1024 * 1024 - 1024
+      assert state.buffer == <<>>
     end
 
-    test "fragmented message exceeding the aggregate cap goes dead" do
+    test "an oversized message is skipped and the next message parses normally (L1.2)" do
+      oversized = text_frame(String.duplicate("x", 100), 1, 0x1)
+      normal = text_frame("hello", 1, 0x1)
+
+      state =
+        new_recorder(max_message_bytes: 64)
+        |> WebSocketFrameRecorder.feed(oversized <> normal)
+
+      refute state.dead
+      assert state.skip_remaining == 0
+      assert state.buffer == <<>>
+    end
+
+    test "skip mode consumes an oversized message across chunk boundaries (L1.2)" do
+      oversized = text_frame(String.duplicate("y", 200), 1, 0x1)
+      normal = text_frame("ok", 1, 0x1)
+      {first_chunk, second_chunk} = String.split_at(oversized, 50)
+
+      state =
+        new_recorder(max_message_bytes: 64)
+        |> WebSocketFrameRecorder.feed(first_chunk)
+
+      refute state.dead
+      assert state.skip_remaining > 0
+      assert state.buffer == <<>>
+
+      state = WebSocketFrameRecorder.feed(state, second_chunk <> normal)
+
+      refute state.dead
+      assert state.skip_remaining == 0
+      assert state.buffer == <<>>
+    end
+
+    test "fragmented message exceeding the aggregate cap is skipped, recording continues (L1.2)" do
       # Each fragment is small (passes the per-frame check); the reassembly
-      # total crosses the cap.
+      # total crosses the cap → THIS message is dropped, the recorder lives.
       first = text_frame(String.duplicate("a", 40), 0, 0x1)
       cont = text_frame(String.duplicate("b", 40), 0, 0x0)
+      fin_cont = text_frame(String.duplicate("c", 10), 1, 0x0)
+      next_msg = text_frame("next", 1, 0x1)
 
       state =
         new_recorder(max_message_bytes: 64)
         |> WebSocketFrameRecorder.feed(first)
+        # Crosses the cap → skipped.
         |> WebSocketFrameRecorder.feed(cont)
+        # Tail of the skipped message → ignored (no fragment in progress).
+        |> WebSocketFrameRecorder.feed(fin_cont)
+        # A fresh message afterwards parses fine.
+        |> WebSocketFrameRecorder.feed(next_msg)
 
-      assert state.dead
+      refute state.dead
       assert state.fragment == nil
+      assert state.buffer == <<>>
     end
 
     test "fragmented message under the cap reassembles and recorder stays alive" do
@@ -182,9 +231,14 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorderTest do
       assert state.dead
     end
 
-    test "dead recorder ignores further input" do
-      header = frame_header_64(0x1, 32 * 1024 * 1024)
-      state = WebSocketFrameRecorder.feed(new_recorder(), header)
+    test "malformed stream flips dead and further input is ignored" do
+      # server_to_client expects UNMASKED frames — a masked one is malformed,
+      # and there is no way to resync a corrupt stream: recording stops for
+      # the session (stamped via recording_stopped_reason).
+      mask = <<1, 2, 3, 4>>
+      masked_frame = <<1::1, 0::1, 0::2, 0x1::4, 1::1, 5::7>> <> mask <> <<0, 0, 0, 0, 0>>
+
+      state = WebSocketFrameRecorder.feed(new_recorder(), masked_frame)
       assert state.dead
 
       state = WebSocketFrameRecorder.feed(state, text_frame("hi", 1, 0x1))
