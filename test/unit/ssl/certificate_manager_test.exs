@@ -334,32 +334,29 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     test "private keys match certificates" do
       {:ok, cert_path, key_path} = CertificateManager.get_certificate_for_domain("keypair.com")
 
-      # Get modulus from certificate
-      {cert_mod, 0} =
+      # Compare public keys (works for any key type, unlike -modulus which is RSA-only)
+      {cert_pub, 0} =
         System.cmd("openssl", [
           "x509",
           "-in",
           cert_path,
           "-noout",
-          "-modulus"
+          "-pubkey"
         ])
 
-      # Get modulus from key
-      {key_mod, 0} =
+      {key_pub, 0} =
         System.cmd(
           "openssl",
           [
-            "rsa",
+            "pkey",
             "-in",
             key_path,
-            "-noout",
-            "-modulus"
+            "-pubout"
           ],
           stderr_to_stdout: true
         )
 
-      # Moduli should match
-      assert cert_mod == key_mod
+      assert cert_pub == key_pub
     end
   end
 

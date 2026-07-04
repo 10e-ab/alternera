@@ -1058,7 +1058,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     config_content = """
     [v3_req]
     basicConstraints = critical, CA:FALSE
-    keyUsage = critical, digitalSignature, keyEncipherment, dataEncipherment
+    keyUsage = critical, digitalSignature
     extendedKeyUsage = serverAuth
     subjectKeyIdentifier = hash
     authorityKeyIdentifier = keyid, issuer
@@ -1069,8 +1069,25 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp generate_private_key(key_file) do
-    # stderr_to_stdout suppresses OpenSSL progress indicator (+++++) from console
-    System.cmd("openssl", ["genrsa", "-out", key_file, "2048"], stderr_to_stdout: true)
+    # ECDSA P-256 leaf keys: the per-handshake server signature is ~10-20x
+    # cheaper than RSA-2048 and keygen is near-instant (the RSA keygen ran
+    # inside this GenServer via System.cmd, serializing cold-miss cert
+    # creation). The root CA stays RSA so already-imported CAs remain valid.
+    # genpkey emits PKCS#8 ("BEGIN PRIVATE KEY"), which decode_private_key!
+    # and :ssl both accept.
+    System.cmd(
+      "openssl",
+      [
+        "genpkey",
+        "-algorithm",
+        "EC",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
+        "-out",
+        key_file
+      ],
+      stderr_to_stdout: true
+    )
   end
 
   defp generate_csr(key_file, csr_file, cn) do
@@ -1468,6 +1485,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     case :public_key.pem_decode(pem_content) do
       [{:RSAPrivateKey, key_der, _}] ->
         :public_key.der_decode(:RSAPrivateKey, key_der)
+
+      [{:ECPrivateKey, key_der, _}] ->
+        :public_key.der_decode(:ECPrivateKey, key_der)
 
       [{:PrivateKeyInfo, key_der, _}] ->
         :public_key.der_decode(:PrivateKeyInfo, key_der)
