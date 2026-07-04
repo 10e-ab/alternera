@@ -821,6 +821,18 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # the is_truncated flag — so we use the prebuilt result verbatim
     # rather than rerunning BodyStorage.store_body/9 on a placeholder.
     case Map.get(prepared_request, :body_storage) do
+      {:ok, %{realize_before_store: true} = storage_info} ->
+        # 7.3: `Streaming.Recording` deferred a file-spilled body that needs
+        # this pipeline (compressed / body redaction). We're in the async
+        # commit task here — safe place for the blocking read the codec
+        # process must not do. Load the staged bytes, drop the staging file
+        # (store_body writes its own at the canonical path), run the full
+        # pipeline.
+        prepared_request
+        |> Map.put(:body_storage, nil)
+        |> Map.put(:body, realize_staged_body(storage_info))
+        |> store_request_body(record_id, tenant_id, tenant)
+
       {:ok, storage_info} when is_map(storage_info) ->
         storage_info
 
@@ -1007,10 +1019,45 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     }
 
     case Map.get(response, :body_storage) do
-      {:ok, storage_info} -> storage_info
-      _ -> handle_response_body_storage(response, storage_context)
+      {:ok, %{realize_before_store: true} = storage_info} ->
+        # 7.3: deferred file-spilled response body (see the request-side
+        # twin in store_request_body/4) — read it here in the async commit
+        # task and run the regular decompression/redaction/storage pipeline.
+        store_regular_response_body(realize_staged_body(storage_info), storage_context)
+
+      {:ok, storage_info} ->
+        storage_info
+
+      _ ->
+        handle_response_body_storage(response, storage_context)
     end
   end
+
+  # 7.3: load the bytes of a body the streaming path staged to file and
+  # deferred (`realize_before_store: true`), deleting the staging file —
+  # the pipeline below writes its own file at the canonical path when the
+  # body is large enough to spill again.
+  defp realize_staged_body(%{storage_type: :file, file_path: path}) when is_binary(path) do
+    content =
+      case File.read(path) do
+        {:ok, content} ->
+          content
+
+        {:error, reason} ->
+          Logger.error(
+            "[HttpExchangeRecorder] failed to read staged body #{path}: " <>
+              "#{inspect(reason)} — recording empty body"
+          )
+
+          <<>>
+      end
+
+    _ = File.rm(path)
+    content
+  end
+
+  defp realize_staged_body(%{content: content}) when is_binary(content), do: content
+  defp realize_staged_body(_), do: <<>>
 
   defp handle_response_body_storage(response, storage_context) do
     # Check for raw collector first (from H2StreamWriter path - finalize in async Task)

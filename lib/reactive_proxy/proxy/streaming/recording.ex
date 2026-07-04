@@ -403,14 +403,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
     response_time_us = System.monotonic_time(:microsecond) - acc.started_mono
 
+    # 7.3: whether the exchange view we return will actually be consumed
+    # with body content. Only the auto-mock hook reads it, and only when
+    # the request carries a REACTIVE-PROXY-TEST-* header — for everything
+    # else the view is dropped, so a file-spilled body's realization can
+    # move into the recorder's async commit task instead of blocking this
+    # (codec) process on File.read.
+    sync_view? = auto_mock_view_consumer?(acc.request_headers)
+
     {request_body, request_original_size, request_body_storage, request_content_type_for_storage} =
       BodyTee.to_recording_result(acc.request_body_tee, request_headers_map)
-      |> realize_body_if_needed(request_headers_map, ctx.tenant_id)
+      |> realize_body_if_needed(request_headers_map, ctx.tenant_id, sync_view?)
 
     {response_body, response_original_size, response_body_storage,
      response_content_type_for_storage} =
       BodyTee.to_recording_result(acc.response_body_tee, response_headers_map)
-      |> realize_body_if_needed(response_headers_map, ctx.tenant_id)
+      |> realize_body_if_needed(response_headers_map, ctx.tenant_id, sync_view?)
 
     client_ip = Map.get(ctx, :client_ip) || "127.0.0.1"
 
@@ -625,29 +633,60 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     %{response | private: Map.put(private, :content_type, content_type)}
   end
 
+  # 7.3: the returned exchange view carries body content only for the
+  # auto-mock create/update/delete hook — TestMatcher's three header names.
+  # Presence check on the raw decoded header list (same source
+  # `AutoMockDispatch.dispatch/4` later matches against).
+  @auto_mock_header_names [
+    "reactive-proxy-test-create",
+    "reactive-proxy-test-update",
+    "reactive-proxy-test-delete"
+  ]
+
+  defp auto_mock_view_consumer?(headers) when is_list(headers) do
+    Enum.any?(headers, fn {k, _v} -> String.downcase(k) in @auto_mock_header_names end)
+  end
+
   # When `BodyTee` pre-bakes a `body_storage` map (file-spilled or
   # truncated-inline), `HttpExchangeRecorder` short-circuits and stores
   # the bytes verbatim — skipping its own decompression + redaction
   # pipeline. For compressed responses or tenants with redaction enabled,
   # that's wrong: a gzip body would land in storage compressed, and a
   # sensitive value in a 64KB-truncated form-body would never be
-  # redacted. Detect those cases here, load the captured bytes back, drop
-  # the staging file (the recorder writes its own at the canonical path),
-  # and clear `body_storage` so the recorder runs the full pipeline.
-  defp realize_body_if_needed({body, original_size, nil, ct}, _headers, _tenant_id),
+  # redacted. Detect those cases here and reroute through the recorder's
+  # full pipeline:
+  #
+  #   * truncated-inline shapes carry their bytes in `storage.content` —
+  #     realize in place (map juggling, no I/O);
+  #   * file-spilled shapes would need a blocking `File.read` HERE, in the
+  #     codec process, stalling every multiplexed stream (7.3). Unless the
+  #     view is about to feed auto-mock (`sync_view?`), tag the storage
+  #     `realize_before_store: true` and let `HttpExchangeRecorder`'s
+  #     async commit task do the read + staging-file cleanup.
+  defp realize_body_if_needed({body, original_size, nil, ct}, _headers, _tenant_id, _sync_view?),
     do: {body, original_size, nil, ct}
 
-  defp realize_body_if_needed({body, original_size, {:ok, storage} = bs, ct}, headers, tenant_id) do
-    if needs_recorder_pipeline?(storage, headers, tenant_id) do
-      content = read_body_storage(storage)
-      drop_staging_file(storage)
-      {content, original_size, nil, ct}
-    else
-      {body, original_size, bs, ct}
+  defp realize_body_if_needed(
+         {body, original_size, {:ok, storage} = bs, ct},
+         headers,
+         tenant_id,
+         sync_view?
+       ) do
+    cond do
+      not needs_recorder_pipeline?(storage, headers, tenant_id) ->
+        {body, original_size, bs, ct}
+
+      Map.get(storage, :storage_type) == :file and not sync_view? ->
+        {body, original_size, {:ok, Map.put(storage, :realize_before_store, true)}, ct}
+
+      true ->
+        content = read_body_storage(storage)
+        drop_staging_file(storage)
+        {content, original_size, nil, ct}
     end
   end
 
-  defp realize_body_if_needed(passthrough, _headers, _tenant_id), do: passthrough
+  defp realize_body_if_needed(passthrough, _headers, _tenant_id, _sync_view?), do: passthrough
 
   # A TRUNCATED compressed capture must NOT be rerouted through the recorder
   # pipeline: gunzipping a truncated gzip/br/zstd prefix is guaranteed to fail,
@@ -684,8 +723,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   defp read_body_storage(%{storage_type: :file, file_path: path}) when is_binary(path) do
     case File.read(path) do
-      {:ok, content} -> content
-      {:error, _} -> <<>>
+      {:ok, content} ->
+        content
+
+      {:error, reason} ->
+        Logger.error(
+          "[Streaming.Recording] failed to read staged body #{path}: #{inspect(reason)} — " <>
+            "recording empty body"
+        )
+
+        <<>>
     end
   end
 
