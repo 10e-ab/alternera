@@ -1151,4 +1151,100 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
         {acc, ps}
     end
   end
+
+  # ── select_from_capacities/1: holder reuse + outbound-pressure signal ──────
+  # Pure selection over candidate capacity replies. `saturated?` (2nd element of
+  # the `:spawn_new` tuple) is what drives `StreamBudget.report_outbound_pressure`
+  # in `acquire/5`, so cover its edges precisely.
+
+  # Identity-stable pid for capacity fixtures — needn't stay alive; the function
+  # only compares pid identity.
+  defp fake_pid, do: spawn(fn -> :ok end)
+
+  describe "select_from_capacities/1" do
+    test "empty pool → spawn, NOT saturated (cold start, no pressure)" do
+      assert {:spawn_new, false} = H2ConnectionHolder.select_from_capacities([])
+    end
+
+    test "a holder with headroom (<80%) is reused" do
+      p = fake_pid()
+
+      assert {:ok, ^p} =
+               H2ConnectionHolder.select_from_capacities([
+                 {p, {:ok, %{open_streams: 50, max_streams: 100, draining?: false}}}
+               ])
+    end
+
+    test "a lone holder at ≥80% → spawn + saturated (pressure)" do
+      p = fake_pid()
+
+      assert {:spawn_new, true} =
+               H2ConnectionHolder.select_from_capacities([
+                 {p, {:ok, %{open_streams: 90, max_streams: 100, draining?: false}}}
+               ])
+    end
+
+    test "80% exactly is saturated (>= threshold)" do
+      p = fake_pid()
+
+      assert {:spawn_new, true} =
+               H2ConnectionHolder.select_from_capacities([
+                 {p, {:ok, %{open_streams: 80, max_streams: 100, draining?: false}}}
+               ])
+    end
+
+    test "picks the least-loaded reusable holder; not saturated when one has headroom" do
+      busy = fake_pid()
+      idle = fake_pid()
+
+      assert {:ok, ^idle} =
+               H2ConnectionHolder.select_from_capacities([
+                 {busy, {:ok, %{open_streams: 70, max_streams: 100, draining?: false}}},
+                 {idle, {:ok, %{open_streams: 20, max_streams: 100, draining?: false}}}
+               ])
+    end
+
+    test "all holders ≥80% → spawn + saturated" do
+      a = fake_pid()
+      b = fake_pid()
+
+      assert {:spawn_new, true} =
+               H2ConnectionHolder.select_from_capacities([
+                 {a, {:ok, %{open_streams: 90, max_streams: 100, draining?: false}}},
+                 {b, {:ok, %{open_streams: 85, max_streams: 100, draining?: false}}}
+               ])
+    end
+
+    test "draining holders are skipped and are NOT a saturation signal" do
+      p = fake_pid()
+
+      assert {:spawn_new, false} =
+               H2ConnectionHolder.select_from_capacities([{p, {:ok, %{draining?: true}}}])
+    end
+
+    test ":skip candidates (dead / bad reply) are ignored, not saturation" do
+      p = fake_pid()
+      assert {:spawn_new, false} = H2ConnectionHolder.select_from_capacities([{p, :skip}])
+    end
+
+    test "an :infinity-capacity holder is always reusable" do
+      p = fake_pid()
+
+      assert {:ok, ^p} =
+               H2ConnectionHolder.select_from_capacities([
+                 {p, {:ok, %{open_streams: 100_000, max_streams: :infinity, draining?: false}}}
+               ])
+    end
+
+    test "a saturated holder alongside a draining one still signals saturation" do
+      sat = fake_pid()
+      draining = fake_pid()
+
+      assert {:spawn_new, true} =
+               H2ConnectionHolder.select_from_capacities([
+                 {draining, {:ok, %{draining?: true}}},
+                 {sat, {:ok, %{open_streams: 95, max_streams: 100, draining?: false}}}
+               ])
+    end
+  end
 end

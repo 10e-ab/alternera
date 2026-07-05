@@ -291,6 +291,69 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert summary.streams_total == 1
   end
 
+  test "registers for StreamBudget updates and re-advertises MAX_CONCURRENT_STREAMS on push" do
+    # No upstream needed: the codec registers + handles the governor push
+    # entirely on the inbound side.
+    {test_sock, codec_sock} = loopback_pair()
+    parent = self()
+    tenant_id = "budget-governor-tenant"
+
+    codec_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            result =
+              H2HolderCodec.handle_connection(codec_sock,
+                tenant_id: tenant_id,
+                client_ip: "127.0.0.1",
+                upstream_scheme: :http,
+                idle_timeout_ms: 10_000
+              )
+
+            send(parent, {:codec_done, result})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(codec_sock, codec_pid)
+    send(codec_pid, :start)
+
+    Process.flag(:trap_exit, true)
+
+    # Drain the codec's initial SETTINGS + connection WINDOW_UPDATE.
+    ps = peer_state()
+    {{:settings, false, initial_kw}, ps} = recv_one_frame(test_sock, ps)
+    {{:window_update, 0, _}, ps} = recv_one_frame(test_sock, ps)
+    initial_max = Keyword.get(initial_kw, :max_concurrent_streams)
+
+    # Start LOW: the initial advertised value is the conservative floor (10),
+    # well below the 128 ceiling — so a many-connection burst can't overrun the
+    # budget on the first SETTINGS frame.
+    assert initial_max == 10
+
+    # Part 2: the codec joined the per-tenant StreamBudget broadcast registry.
+    registered =
+      ReactiveProxy.Http2HandlerRegistry
+      |> Registry.lookup(tenant_id)
+      |> Enum.map(fn {pid, _} -> pid end)
+
+    assert codec_pid in registered
+
+    # Part 3: the governor grows this connection toward its fair share (headroom).
+    send(codec_pid, {:stream_budget_update, 100})
+
+    {{:settings, false, grow_kw}, ps} = recv_one_frame(test_sock, ps)
+    assert Keyword.get(grow_kw, :max_concurrent_streams) == 100
+
+    # ...and shrinks it back under pressure.
+    send(codec_pid, {:stream_budget_update, 4})
+
+    {{:settings, false, shrink_kw}, _ps} = recv_one_frame(test_sock, ps)
+    assert Keyword.get(shrink_kw, :max_concurrent_streams) == 4
+
+    :gen_tcp.close(test_sock)
+    assert_receive {:codec_done, _}, 2_000
+  end
+
   test "interim 1xx HEADERS are forwarded to the client before the final response (W7.9)" do
     {bandit_sup, upstream_port} = start_bandit(InformPlug)
 
@@ -433,6 +496,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     refute_received {:codec_done, {:error, _}}
 
     :gen_tcp.close(test_sock)
+  end
+
+  # Async SETTINGS frames (e.g. the StreamBudget governor growing/shrinking this
+  # connection's MAX_CONCURRENT_STREAMS) can arrive at any point per RFC 7540
+  # §6.5; skip them when a test is waiting for a specific response frame.
+  defp recv_non_settings_frame(sock, ps) do
+    case recv_one_frame(sock, ps) do
+      {{:settings, _ack, _kw}, ps} -> recv_non_settings_frame(sock, ps)
+      result -> result
+    end
   end
 
   defp drain_body(sock, ps, sid, acc) do
@@ -926,7 +999,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     :ok = :gen_tcp.send(test_sock, encode_frame(0x7, 0, 0, <<0::1, 1::31, 0::32>>))
 
     # The in-flight response must still arrive in full.
-    {frame, ps} = recv_one_frame(test_sock, ps)
+    {frame, ps} = recv_non_settings_frame(test_sock, ps)
     assert {:headers, 1, false, true, block} = frame
 
     {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
@@ -982,11 +1055,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
     # SlowPlug holds stream 1's response for 1.5 s, so the refusal arrives
     # first.
-    {frame, ps} = recv_one_frame(test_sock, ps)
+    {frame, ps} = recv_non_settings_frame(test_sock, ps)
     assert {:rst_stream, 3, 0x7} = frame
 
     # Stream 1 still completes.
-    {frame, ps} = recv_one_frame(test_sock, ps)
+    {frame, ps} = recv_non_settings_frame(test_sock, ps)
     assert {:headers, 1, false, true, _block} = frame
     assert drain_body(test_sock, ps, 1, "") == "slow hello"
 

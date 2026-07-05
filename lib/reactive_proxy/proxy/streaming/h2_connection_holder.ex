@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   require Logger
 
   alias ReactiveProxy.Proxy.Streaming.{H2FlowControl, H2FrameRouter, H2HpackCodecPair}
+  alias ReactiveProxy.Proxy.StreamBudget
 
   @rfc_default_window 65_535
   @default_max_frame_size 16_384
@@ -149,11 +150,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:ok, pid} ->
         {:ok, pid}
 
-      :spawn_new ->
-        # No holder yet (or all draining/over-capacity). Route through
-        # the per-key acquire coordinator so concurrent acquires for
-        # the same key share one connect+handshake instead of racing
-        # to spawn duplicate holders.
+      {:spawn_new, saturated?} ->
+        # No reusable holder — either none exist yet, or every one is ≥80% of
+        # its stream capacity (`saturated?`). The latter is genuine outbound
+        # pressure: feed the StreamBudget AIMD governor so it lowers the
+        # per-tenant budget and re-advertises a smaller MAX_CONCURRENT_STREAMS
+        # to H2 clients (`H2HolderCodec.apply_stream_budget_update/2`), turning
+        # would-be RST_STREAM(REFUSED_STREAM) overruns into cooperative
+        # client-side throttling. A cold-start spawn (no holders) is NOT
+        # pressure. The report is a debounced cast — it never stalls acquire.
+        if saturated?, do: StreamBudget.report_outbound_pressure(tenant_id)
+
+        # Route through the per-key acquire coordinator so concurrent acquires
+        # for the same key share one connect+handshake instead of racing to
+        # spawn duplicate holders.
         ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator.acquire(
           tenant_id,
           host,
@@ -259,57 +269,73 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       {:ok, pid} ->
         {:ok, pid}
 
-      :spawn_new ->
+      {:spawn_new, _saturated?} ->
+        # Post-lock re-check inside the coordinator. The outbound-pressure
+        # signal already fired on the `acquire/5` fast path (the hot choke
+        # point for every stream open); reporting again here would only
+        # double-count the same saturation, so we just spawn.
         spawn_new_holder(tenant_id, host, port, scheme, opts)
     end
   end
 
   defp pick_holder(key) do
     Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key)
-    |> Enum.map(fn {pid, _} -> pid end)
-    |> Enum.reduce_while(nil, fn pid, best ->
-      # W8.4: guard each candidate individually — one dead/mid-teardown/
-      # misbehaving holder must only lose ITS candidacy, not abort the
-      # whole scan (which forced :spawn_new past healthy registered
-      # holders → surplus upstream connections, against FR-037).
-      case candidate_capacity(pid, key) do
-        {:ok, %{draining?: true}} ->
-          {:cont, best}
-
-        {:ok, %{open_streams: open, max_streams: :infinity}} ->
-          {:cont, choose_best(best, pid, open, :infinity)}
-
-        {:ok, %{open_streams: open, max_streams: max}} ->
-          ratio = open / max
-
-          if ratio >= 0.80 do
-            {:cont, best}
-          else
-            {:cont, choose_best(best, pid, open, max)}
-          end
-
-        :skip ->
-          {:cont, best}
-      end
-    end)
-    |> case do
-      nil -> :spawn_new
-      {pid, _ratio} -> {:ok, pid}
-    end
+    |> Enum.map(fn {pid, _} -> {pid, candidate_capacity(pid, key)} end)
+    |> select_from_capacities()
   rescue
     # A raised exception here is NOT an expected condition (per-candidate
     # failures are absorbed by `candidate_capacity/2`) — it means
     # `choose_best/4` or the reduce pipeline itself hit a programming error.
     # Failing safe to `:spawn_new` is correct, but log it per the project's
     # error-logging rule: silently swallowing it would let a bug drive
-    # uncontrolled holder proliferation with no trace.
+    # uncontrolled holder proliferation with no trace. `saturated?: false` —
+    # a crashed scan is not a capacity-pressure signal.
     e ->
       Logger.warning(
         "[H2ConnectionHolder] pick_holder/1 crashed selecting a holder for " <>
           "#{inspect(key)}: #{Exception.message(e)} — spawning a fresh holder"
       )
 
-      :spawn_new
+      {:spawn_new, false}
+  end
+
+  # Pure selection over `[{pid, capacity_result}]` (capacity_result is
+  # `{:ok, cap_map}` or `:skip` from `candidate_capacity/2`). Returns the
+  # least-loaded reusable holder as `{:ok, pid}`, or `{:spawn_new, saturated?}`
+  # where `saturated?` is true when at least one FINITE holder was ≥80% full
+  # and none were reusable — i.e. the pool is genuinely at capacity, not merely
+  # cold (no holders yet) or draining. `saturated?` drives the StreamBudget
+  # outbound-pressure signal in `do_acquire/5`.
+  #
+  # W8.4: each candidate is guarded individually by `candidate_capacity/2`, so
+  # one dead/misbehaving holder only loses ITS candidacy — it never aborts the
+  # whole scan (which would force a surplus upstream connection, against FR-037).
+  @doc false
+  @spec select_from_capacities([{pid(), {:ok, map()} | :skip}]) ::
+          {:ok, pid()} | {:spawn_new, boolean()}
+  def select_from_capacities(caps) when is_list(caps) do
+    caps
+    |> Enum.reduce({nil, false}, fn
+      {_pid, :skip}, acc ->
+        acc
+
+      {_pid, {:ok, %{draining?: true}}}, acc ->
+        acc
+
+      {pid, {:ok, %{open_streams: open, max_streams: :infinity}}}, {best, sat} ->
+        {choose_best(best, pid, open, :infinity), sat}
+
+      {pid, {:ok, %{open_streams: open, max_streams: max}}}, {best, sat} ->
+        if open / max >= 0.80 do
+          {best, true}
+        else
+          {choose_best(best, pid, open, max), sat}
+        end
+    end)
+    |> case do
+      {nil, saturated?} -> {:spawn_new, saturated?}
+      {{pid, _ratio}, _saturated?} -> {:ok, pid}
+    end
   end
 
   # One candidate's capacity, scan-safe. `:exit` (dead / mid-teardown

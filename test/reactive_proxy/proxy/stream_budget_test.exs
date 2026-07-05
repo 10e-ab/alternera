@@ -611,6 +611,34 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
     end
   end
 
+  describe "tick handler (fair-share growth broadcast)" do
+    test "broadcasts the fair share to registered connections when the count changes" do
+      tenant_id = unique_tenant_id()
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      config = StreamBudget.get_config()
+
+      # Stand in for a codec connection: join the per-tenant broadcast registry.
+      {:ok, _} = Registry.register(ReactiveProxy.Http2HandlerRegistry, tenant_id, nil)
+
+      # Healthy budget at initial, one active stream (low utilization) — the
+      # branch that grows connections toward their fair share.
+      :ets.insert(@stream_config_table, {tenant_id, config.initial})
+      :ets.insert(@stream_counts_table, {tenant_id, 1})
+
+      send(StreamBudget, :tick)
+
+      # One connection → fair share = budget ÷ 1 (the codec clamps to its ceiling
+      # when it applies this). Proves the growth broadcast reaches the connection.
+      assert_receive {:stream_budget_update, per_connection}, 1_000
+      assert per_connection == config.initial
+
+      # Count unchanged → no re-broadcast on the next tick (no SETTINGS churn).
+      send(StreamBudget, :tick)
+      refute_receive {:stream_budget_update, _}, 300
+    end
+  end
+
   describe "stats/0" do
     test "returns stats for active tenants" do
       tenant_id = unique_tenant_id()

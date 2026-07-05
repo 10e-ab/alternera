@@ -441,13 +441,25 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
                 broadcast_budget_update(tenant_id, new_budget, config.min_per_connection)
                 {ld, lp, lcc}
 
-              # When budget is at initial (no AIMD pressure), skip rebalancing broadcasts.
-              # New connections call stream_budget_per_connection at auth time and get
-              # the correct fair share. Broadcasting during a burst causes mid-burst
-              # SETTINGS reductions as connection count grows, which creates refused streams.
-              # Only AIMD decrease/increase handlers broadcast when pressure is actually observed.
+              # Budget healthy (at/above initial). Push each connection its fair
+              # share `min(ceiling, budget ÷ connections)` so a low-fanout tenant
+              # GROWS from the conservative initial floor
+              # (`inbound_http2_initial_max_concurrent_streams`) toward the ceiling,
+              # while a high-fanout tenant settles near `budget ÷ connections` and
+              # the aggregate stays within budget. Gated on a connection-count
+              # change so we don't re-broadcast every tick. This is safe from the
+              # mid-burst churn the previous code feared: connections now START low
+              # and this only moves them toward their fair share — it never drops a
+              # connection down from a high initial mid-burst.
               current_budget >= config.initial ->
-                {ld, lp, lcc}
+                count = connection_count(tenant_id)
+
+                if count > 0 and count != Map.get(lcc, tenant_id) do
+                  broadcast_budget_update(tenant_id, current_budget, config.min_per_connection)
+                  {ld, lp, Map.put(lcc, tenant_id, count)}
+                else
+                  {ld, lp, lcc}
+                end
 
               true ->
                 {ld, lp, lcc}
@@ -547,6 +559,15 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     ])
   rescue
     ArgumentError -> :ok
+  end
+
+  # Live count of a tenant's HTTP/2 codec connections (the same registry
+  # `broadcast_budget_update/3` dispatches to). Drives the fair-share growth
+  # broadcast in the tick; `count_match/3` avoids materializing the entry list.
+  defp connection_count(tenant_id) do
+    Registry.count_match(ReactiveProxy.Http2HandlerRegistry, tenant_id, :_)
+  rescue
+    _ -> 0
   end
 
   defp broadcast_budget_update(tenant_id, budget, min_per_connection) do

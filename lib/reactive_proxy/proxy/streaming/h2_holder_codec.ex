@@ -115,6 +115,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     state = init_state(inbound_socket, opts)
     prefix_bytes = Keyword.get(opts, :prefix_bytes, <<>>)
 
+    # Join the per-tenant budget registry so the StreamBudget governor can push
+    # us `{:stream_budget_update, per_connection}` and we re-advertise
+    # MAX_CONCURRENT_STREAMS. Auto-unregisters when this process exits.
+    register_for_budget_updates(state.tenant_id)
+
     # Trap exits so a `Process.exit(translator, :kill)` on inbound
     # RST_STREAM (or any other linked-process crash) lands as an `{:EXIT, _,
     # _}` message we can absorb instead of crashing the codec. Without
@@ -185,13 +190,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  ## ── test hooks ─────────────────────────────────────────────────────────
+  # Thin `@doc false` shims so unit tests can build a codec state and drive the
+  # request-frame / holder-event handlers directly, without a live upstream —
+  # used by the W2.3 same-protocol request-upload backpressure test. They only
+  # delegate to the private hot-path functions; no production caller uses them.
+
+  @doc false
+  def test_init_state(inbound_socket, opts), do: init_state(inbound_socket, opts)
+
+  @doc false
+  def test_handle_inbound_frame(state, frame), do: handle_inbound_frame(frame, state)
+
+  @doc false
+  def test_handle_holder_stream_event(state, ref, event),
+    do: handle_holder_stream_event(state, ref, event)
+
+  @doc false
+  def test_apply_stream_budget_update(state, per_connection),
+    do: apply_stream_budget_update(state, per_connection)
+
   ## ── state ──────────────────────────────────────────────────────────────
 
   defp init_state(inbound_socket, opts) do
+    tenant_id = Keyword.get(opts, :tenant_id)
+    # `inbound_max_streams` is the tenant's configured MAX_CONCURRENT_STREAMS
+    # CEILING — the most we'll ever advertise (growth cap). We START BELOW it, at
+    # the conservative initial (clamped to the ceiling), and the StreamBudget
+    # governor grows us toward `min(ceiling, budget ÷ connections)` as it sees
+    # budget headroom / shrinks us under pressure. Starting low prevents a
+    # many-connection stream burst from overrunning the per-tenant budget.
+    inbound_max_streams = resolve_inbound_max_concurrent_streams(tenant_id)
+    initial_max_streams = min(inbound_initial_max_concurrent_streams(), inbound_max_streams)
+
     %{
       inbound_socket: inbound_socket,
       inbound_transport: socket_transport(inbound_socket),
-      tenant_id: Keyword.get(opts, :tenant_id),
+      tenant_id: tenant_id,
+      # Configured ceiling (constant growth cap) and the value currently
+      # advertised to the client (starts at `initial_max_streams`, moved by the
+      # StreamBudget governor between the initial floor and the ceiling).
+      inbound_max_streams: inbound_max_streams,
+      advertised_max_streams: initial_max_streams,
       client_ip: Keyword.get(opts, :client_ip),
       # Threaded so build_rule_request can carry it to TestMatcher for
       # per-proxy-user mock_version/spy_version pinning (parity with H1).
@@ -267,6 +307,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # backpressure, W2). Guarantees strictly-alternating pause/resume signals
       # so the translator never sees a stale resume.
       bridge_flow_paused: MapSet.new(),
+      # W2.3: MapSet of same-protocol (H2→H2) holder sids whose upstream send
+      # window is exhausted (the holder emitted `:flow_paused`). While a sid is
+      # in this set we WITHHOLD its inbound stream-level WINDOW_UPDATE so the
+      # client's send window drains and it throttles its upload, instead of
+      # crediting on receipt and letting a fast uploader flood the holder's
+      # `pending_send` to the abort ceiling. `:flow_resumed` clears it and
+      # flushes the withheld credit. Connection-level WINDOW_UPDATE keeps
+      # flowing throughout (only the paused stream throttles, not the whole
+      # multiplexed connection).
+      holder_flow_paused: MapSet.new(),
       # %{sid => decoded_headers} — an end-of-stream HEADERS block (trailers,
       # or a final HEADERS on a stream whose earlier response DATA is still
       # window-queued in `pending_send`) deferred until the queue drains.
@@ -318,7 +368,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   """
   @spec initial_server_settings_iodata(tenant_id :: binary() | nil) :: iodata()
   def initial_server_settings_iodata(tenant_id \\ nil) do
-    max_streams = resolve_inbound_max_concurrent_streams(tenant_id)
+    # Start LOW (conservative initial), not at the ceiling: with many
+    # connections per tenant, advertising the full ceiling invites a
+    # synchronized stream burst that overruns the per-tenant StreamBudget →
+    # RST_STREAM(REFUSED_STREAM). The StreamBudget governor grows each
+    # connection toward `min(ceiling, budget ÷ connections)` once it sees
+    # budget headroom (see `apply_stream_budget_update/2`). Clamp to the
+    # tenant's ceiling so a low ceiling still wins.
+    max_streams =
+      min(
+        inbound_initial_max_concurrent_streams(),
+        resolve_inbound_max_concurrent_streams(tenant_id)
+      )
 
     # SETTINGS_INITIAL_WINDOW_SIZE (0x4) + SETTINGS_MAX_CONCURRENT_STREAMS (0x3).
     # Each setting is 6 bytes (2-byte id + 4-byte value); frame length matches.
@@ -370,6 +431,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     else
       ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
     end
+  end
+
+  # Conservative initial MAX_CONCURRENT_STREAMS advertised in the first SETTINGS,
+  # read from the same `:inbound` app-env key the legacy `Http2Handler` uses (and
+  # that `LoadTestSetup.configure_http2_initial_max_streams/1` tunes at runtime),
+  # so both entry points agree. The StreamBudget governor grows connections from
+  # this floor toward their fair share.
+  @inbound_initial_max_streams_default 10
+
+  defp inbound_initial_max_concurrent_streams do
+    Application.get_env(:reactive_proxy, :inbound, [])
+    |> Keyword.get(:http2_initial_max_concurrent_streams, @inbound_initial_max_streams_default)
   end
 
   defp send_initial_server_settings(state) do
@@ -509,6 +582,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:translator, ref, event} ->
         {:cont, handle_translator_event(state, ref, event)}
+
+      {:stream_budget_update, per_connection} ->
+        # StreamBudget AIMD governor re-advertised this tenant's per-connection
+        # stream ceiling (broadcast on every budget change). Update our
+        # SETTINGS_MAX_CONCURRENT_STREAMS so the client throttles new streams.
+        {:cont, apply_stream_budget_update(state, per_connection)}
     after
       state.idle_timeout_ms ->
         Logger.warning("[H2HolderCodec] idle timeout — no traffic for #{state.idle_timeout_ms}ms")
@@ -1964,8 +2043,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         Map.has_key?(state.streams, sid) ->
           flow = H2FlowControl.record_recv(state.flow, sid, flow_size)
-          state = %{state | flow: flow}
-          state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)
+          state = maybe_send_window_update(%{state | flow: flow}, 0)
+
+          if MapSet.member?(state.holder_flow_paused, sid) do
+            # W2.3: the upstream holder is flow-paused for this same-protocol
+            # (H2→H2) stream — withhold the stream-level WINDOW_UPDATE so the
+            # client's send window drains and it stops uploading. `stream_drained`
+            # keeps accumulating (record_recv above); the `:flow_resumed` handler
+            # flushes it. The connection-level credit above still fires, so other
+            # multiplexed streams are unaffected. When the client is genuinely
+            # stalled it has consumed a full stream window (`@initial_window_size`,
+            # 4 MiB) since our last credit, so the accumulated drained count is far
+            # over `window_update_to_send/2`'s threshold and resume always credits.
+            state
+          else
+            maybe_send_window_update(state, sid)
+          end
 
         true ->
           # DATA for a stream we no longer (or never) track — typically the
@@ -3534,8 +3627,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     release_stream(state, sid, failure?: true)
   end
 
-  defp dispatch_to_inbound(state, _sid, :flow_paused), do: state
-  defp dispatch_to_inbound(state, _sid, :flow_resumed), do: state
+  # W2.3: same-protocol (H2→H2) request-upload backpressure. The holder raises
+  # `:flow_paused` when it can't push this stream's request DATA upstream (the
+  # upstream send window is exhausted). Withhold the client's stream-level
+  # WINDOW_UPDATE (see the DATA arm) so H2 flow control throttles the uploader
+  # instead of letting it flood `pending_send` to the RST abort ceiling.
+  # `:flow_resumed` (holder drained the stream's pending queue) clears the pause
+  # and flushes the credit that accumulated in `stream_drained` while paused.
+  defp dispatch_to_inbound(state, sid, :flow_paused) do
+    %{state | holder_flow_paused: MapSet.put(state.holder_flow_paused, sid)}
+  end
+
+  defp dispatch_to_inbound(state, sid, :flow_resumed) do
+    state = %{state | holder_flow_paused: MapSet.delete(state.holder_flow_paused, sid)}
+    maybe_send_window_update(state, sid)
+  end
 
   # W8.6: one monitor per distinct holder pid for this connection's
   # lifetime. A holder that already closed orderly leaves its (now-stale)
@@ -4116,7 +4222,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             pending_send_bytes: Map.delete(state.pending_send_bytes, sid),
             pending_rule_meta: Map.delete(state.pending_rule_meta, sid),
             pending_trailers: Map.delete(state.pending_trailers, sid),
-            bridge_flow_paused: MapSet.delete(state.bridge_flow_paused, sid)
+            bridge_flow_paused: MapSet.delete(state.bridge_flow_paused, sid),
+            holder_flow_paused: MapSet.delete(state.holder_flow_paused, sid)
         }
 
         # The release credit may have pushed the connection drained count past
@@ -4298,6 +4405,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp alpn_for_entry(:h2_alpn), do: "h2"
   defp alpn_for_entry(:h2c), do: nil
   defp alpn_for_entry(_), do: nil
+
+  # Register this codec process under its tenant in the StreamBudget broadcast
+  # registry (`:duplicate` keys — many connections per tenant). No-op for
+  # pre-auth / IP-auth-miss connections (nil tenant): they don't participate in
+  # per-tenant budgeting. The Registry drops the entry automatically on exit.
+  defp register_for_budget_updates(nil), do: :ok
+
+  defp register_for_budget_updates(tenant_id) when is_binary(tenant_id) do
+    case Registry.register(ReactiveProxy.Http2HandlerRegistry, tenant_id, nil) do
+      {:ok, _} -> :ok
+      {:error, {:already_registered, _}} -> :ok
+    end
+  end
+
+  # StreamBudget governor pushed a new per-connection stream ceiling for this
+  # tenant. Re-advertise SETTINGS_MAX_CONCURRENT_STREAMS so H2 clients throttle
+  # NEW-stream creation cooperatively (RFC 7540 §6.5.2 — in-flight streams are
+  # untouched, so it never aborts anything). Capped at the tenant's configured
+  # inbound ceiling (never advertise MORE than the operator allows), and a
+  # redundant re-send is skipped when the effective value is unchanged.
+  defp apply_stream_budget_update(state, per_connection) do
+    new_max = min(per_connection, state.inbound_max_streams)
+
+    if new_max == state.advertised_max_streams do
+      state
+    else
+      state = send_inbound(state, encode_frame(0x4, 0, 0, <<0x3::16, new_max::32>>))
+
+      :telemetry.execute(
+        [:reactive_proxy, :streaming, :h2_holder_codec, :max_streams_updated],
+        %{max_concurrent_streams: new_max},
+        %{tenant_id: state.tenant_id, previous: state.advertised_max_streams}
+      )
+
+      %{state | advertised_max_streams: new_max}
+    end
+  end
 
   defp maybe_send_window_update(state, sid) do
     case H2FlowControl.window_update_to_send(state.flow, sid) do
