@@ -322,7 +322,7 @@ defmodule ReactiveProxyWeb.CertificateController do
   # Helper functions
 
   defp get_current_tenant_id(conn) do
-    conn.assigns[:current_user].current_tenant_id
+    conn.assigns.current_user.current_tenant_id
   end
 
   defp sanitize_filename(name) do

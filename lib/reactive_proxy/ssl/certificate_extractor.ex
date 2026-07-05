@@ -121,7 +121,7 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
     {valid_from, valid_until} = extract_validity(validity)
 
     # Extract serial number
-    serial_number = elem(tbs_cert, 2) |> Integer.to_string()
+    serial_number = Integer.to_string(elem(tbs_cert, 2))
 
     # Calculate SHA256 fingerprint
     fingerprint = :crypto.hash(:sha256, cert_der) |> Base.encode16(case: :lower)

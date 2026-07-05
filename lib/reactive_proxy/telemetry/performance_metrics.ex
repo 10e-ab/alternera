@@ -4200,7 +4200,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       |> Enum.map(fn pool ->
         case pool_pid(pool.pool_name) do
           nil -> 0
-          pid -> Process.info(pid, :message_queue_len) |> elem(1)
+          pid -> elem(Process.info(pid, :message_queue_len), 1)
         end
       end)
       |> Enum.sum()
@@ -4214,7 +4214,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
             %{msg_queue: 0, active_streams: 0}
 
           pid ->
-            msg_queue = Process.info(pid, :message_queue_len) |> elem(1)
+            msg_queue = elem(Process.info(pid, :message_queue_len), 1)
 
             active_streams =
               try do

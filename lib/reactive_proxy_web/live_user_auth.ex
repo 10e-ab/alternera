@@ -177,7 +177,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   defp load_and_subscribe_notifications(socket) do
     tenant_id =
-      socket.assigns[:current_tenant_id] || socket.assigns[:current_user].current_tenant_id
+      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
 
     notifications =
       if tenant_id do
@@ -224,7 +224,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     user_id = socket.assigns.current_user.id
 
     tenant_id =
-      socket.assigns[:current_tenant_id] || socket.assigns[:current_user].current_tenant_id
+      socket.assigns[:current_tenant_id] || socket.assigns.current_user.current_tenant_id
 
     actor = ReactiveProxy.SystemActor.new()
 

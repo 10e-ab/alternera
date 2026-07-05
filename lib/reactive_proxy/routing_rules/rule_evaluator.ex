@@ -152,8 +152,7 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
         module_name.record_execution?()
       else
         # Fallback for modules compiled before this feature
-        get_compiler_options(tenant_id, version)
-        |> Map.get("record_execution", true)
+        Map.get(get_compiler_options(tenant_id, version), "record_execution", true)
       end
 
     try do

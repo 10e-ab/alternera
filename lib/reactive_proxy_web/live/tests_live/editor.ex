@@ -1555,7 +1555,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   def handle_event("update_exchange_link", _params, socket) do
-    exchange_id = Map.get(socket.assigns, :exchange_id_input, "") |> String.trim()
+    exchange_id = String.trim(Map.get(socket.assigns, :exchange_id_input, ""))
 
     if exchange_id == "" do
       {:noreply, socket}

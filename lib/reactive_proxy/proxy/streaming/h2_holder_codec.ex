@@ -350,8 +350,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
       try do
         tenant_value =
-          ReactiveProxy.SettingsCache.get_settings(tenant_id)
-          |> Map.get(:inbound_http2_max_concurrent_streams)
+          Map.get(
+            ReactiveProxy.SettingsCache.get_settings(tenant_id),
+            :inbound_http2_max_concurrent_streams
+          )
 
         case tenant_value do
           n when is_integer(n) and n > 0 -> n

@@ -83,8 +83,8 @@ defmodule ReactiveProxy.Settings.TenantFlags do
             }
         ) :: flags()
   def compute(%{rules: rules} = sources) when is_list(rules) do
-    mocks = Map.get(sources, :mocks, []) |> List.wrap()
-    tests = Map.get(sources, :tests, []) |> List.wrap()
+    mocks = List.wrap(Map.get(sources, :mocks, []))
+    tests = List.wrap(Map.get(sources, :tests, []))
 
     # Only enabled rules/mocks/tests count — a disabled rule has zero
     # runtime effect, so its body-transform shouldn't pin the tenant on

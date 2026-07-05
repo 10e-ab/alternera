@@ -166,78 +166,122 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           err
       end
     else
-      {:error, :invalid_ws_request} ->
-        # Malformed handshake — RFC 6455 §4.2.2 says respond with 400.
-        send_error(state, 400)
-        safe_record_upgrade_exchange(state, parsed, 400, %{}, requested_at, started_us)
-        {:error, :invalid_ws_request}
-
-      {:error, :ws_not_allowed} ->
-        # Tenant's `allowed_inbound_protocols` excludes ws/wss. Mirrors
-        # BFF's `forwarder.ex:267` 403 — policy-level refusal at the
-        # proxy boundary, not an upstream 502.
-        send_error(state, 403)
-        safe_record_upgrade_exchange(state, parsed, 403, %{}, requested_at, started_us)
-        {:error, :ws_not_allowed}
-
-      {:error, {:upstream_connect, reason}} ->
-        Logger.warning(
-          "[WebSocketUpgrade] upstream connect failed #{parsed.host}:#{parsed.port} #{inspect(reason)}"
-        )
-
-        send_error(state, 502)
-        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
-        {:error, {:upstream_connect, reason}}
-
-      {:error, {:upstream_send, reason}} ->
-        Logger.warning("[WebSocketUpgrade] upstream send failed: #{inspect(reason)}")
-        send_error(state, 502)
-        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
-        {:error, {:upstream_send, reason}}
-
-      {:error, {:upstream_recv, reason}} ->
-        # We connected (TLS handshake succeeded) and sent the upgrade, but
-        # the upstream closed / timed out before sending a response head.
-        # That's an upgrade-handshake failure at the application layer, NOT
-        # a transport/connect failure — surface it as 500, reserving 502 for
-        # "couldn't reach upstream". The distinction lets a client (and the
-        # WSS-verification tests) tell a TLS/connect failure apart from a
-        # reachable-but-uncooperative upstream.
-        Logger.warning("[WebSocketUpgrade] upstream recv failed: #{inspect(reason)}")
-        send_error(state, 500)
-        safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us)
-        {:error, {:upstream_recv, reason}}
-
-      {:error, {:upstream_status, status, head_bytes, rest}} ->
-        # Upstream was reached and responded, but with a non-101 status — it
-        # declined the upgrade (401 + WWW-Authenticate, 403, 429, a 3xx redirect,
-        # ...). Forward its ACTUAL response head + carryover verbatim so the
-        # client can complete the auth/redirect flow, instead of hiding it behind
-        # a synthetic 500. Record the real status, then close.
-        Logger.info(
-          "[WebSocketUpgrade] upstream returned #{status}, not 101 — forwarding response, refusing upgrade"
-        )
-
-        _ = send_to_inbound(state, head_bytes)
-        _ = maybe_send_carryover(state, rest)
-
-        safe_record_upgrade_exchange(
-          state,
-          parsed,
-          status,
-          parse_response_headers(head_bytes),
-          requested_at,
-          started_us
-        )
-
-        {:error, {:upstream_status, status}}
-
-      {:error, reason} = err ->
-        Logger.warning("[WebSocketUpgrade] handshake failed: #{inspect(reason)}")
-        send_error(state, 502)
-        safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
-        err
+      {:error, _} = error ->
+        handle_upgrade_error(error, state, parsed, requested_at, started_us)
     end
+  end
+
+  # Terminal error handling for a failed upgrade: each clause maps a step-specific
+  # error tag to the client response + recorded http_exchange status (FR-019k) and
+  # returns the original {:error, _}. Extracted so `upgrade_and_relay/2`'s `with`
+  # keeps a single-arm `else` instead of a 7-clause error map inline.
+  defp handle_upgrade_error(
+         {:error, :invalid_ws_request},
+         state,
+         parsed,
+         requested_at,
+         started_us
+       ) do
+    # Malformed handshake — RFC 6455 §4.2.2 says respond with 400.
+    send_error(state, 400)
+    safe_record_upgrade_exchange(state, parsed, 400, %{}, requested_at, started_us)
+    {:error, :invalid_ws_request}
+  end
+
+  defp handle_upgrade_error({:error, :ws_not_allowed}, state, parsed, requested_at, started_us) do
+    # Tenant's `allowed_inbound_protocols` excludes ws/wss. Mirrors
+    # BFF's `forwarder.ex:267` 403 — policy-level refusal at the
+    # proxy boundary, not an upstream 502.
+    send_error(state, 403)
+    safe_record_upgrade_exchange(state, parsed, 403, %{}, requested_at, started_us)
+    {:error, :ws_not_allowed}
+  end
+
+  defp handle_upgrade_error(
+         {:error, {:upstream_connect, reason}},
+         state,
+         parsed,
+         requested_at,
+         started_us
+       ) do
+    Logger.warning(
+      "[WebSocketUpgrade] upstream connect failed #{parsed.host}:#{parsed.port} #{inspect(reason)}"
+    )
+
+    send_error(state, 502)
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+    {:error, {:upstream_connect, reason}}
+  end
+
+  defp handle_upgrade_error(
+         {:error, {:upstream_send, reason}},
+         state,
+         parsed,
+         requested_at,
+         started_us
+       ) do
+    Logger.warning("[WebSocketUpgrade] upstream send failed: #{inspect(reason)}")
+    send_error(state, 502)
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+    {:error, {:upstream_send, reason}}
+  end
+
+  defp handle_upgrade_error(
+         {:error, {:upstream_recv, reason}},
+         state,
+         parsed,
+         requested_at,
+         started_us
+       ) do
+    # We connected (TLS handshake succeeded) and sent the upgrade, but
+    # the upstream closed / timed out before sending a response head.
+    # That's an upgrade-handshake failure at the application layer, NOT
+    # a transport/connect failure — surface it as 500, reserving 502 for
+    # "couldn't reach upstream". The distinction lets a client (and the
+    # WSS-verification tests) tell a TLS/connect failure apart from a
+    # reachable-but-uncooperative upstream.
+    Logger.warning("[WebSocketUpgrade] upstream recv failed: #{inspect(reason)}")
+    send_error(state, 500)
+    safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us)
+    {:error, {:upstream_recv, reason}}
+  end
+
+  defp handle_upgrade_error(
+         {:error, {:upstream_status, status, head_bytes, rest}},
+         state,
+         parsed,
+         requested_at,
+         started_us
+       ) do
+    # Upstream was reached and responded, but with a non-101 status — it
+    # declined the upgrade (401 + WWW-Authenticate, 403, 429, a 3xx redirect,
+    # ...). Forward its ACTUAL response head + carryover verbatim so the
+    # client can complete the auth/redirect flow, instead of hiding it behind
+    # a synthetic 500. Record the real status, then close.
+    Logger.info(
+      "[WebSocketUpgrade] upstream returned #{status}, not 101 — forwarding response, refusing upgrade"
+    )
+
+    _ = send_to_inbound(state, head_bytes)
+    _ = maybe_send_carryover(state, rest)
+
+    safe_record_upgrade_exchange(
+      state,
+      parsed,
+      status,
+      parse_response_headers(head_bytes),
+      requested_at,
+      started_us
+    )
+
+    {:error, {:upstream_status, status}}
+  end
+
+  defp handle_upgrade_error({:error, reason} = err, state, parsed, requested_at, started_us) do
+    Logger.warning("[WebSocketUpgrade] handshake failed: #{inspect(reason)}")
+    send_error(state, 502)
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+    err
   end
 
   # ── validation ────────────────────────────────────────────────────────

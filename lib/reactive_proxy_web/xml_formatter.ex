@@ -143,7 +143,7 @@ defmodule ReactiveProxyWeb.XmlFormatter do
                 content_list
                 |> Enum.map_join("", fn
                   {:xmlText, _parents, _pos, _lang, text_value, _type} ->
-                    to_string(text_value) |> String.trim()
+                    String.trim(to_string(text_value))
 
                   _ ->
                     ""
@@ -156,7 +156,7 @@ defmodule ReactiveProxyWeb.XmlFormatter do
 
       # Handle text nodes
       {:xmlText, _parents, _pos, _lang, text_value, _type} ->
-        text = to_string(text_value) |> String.trim()
+        text = String.trim(to_string(text_value))
 
         if text == "" do
           ""
