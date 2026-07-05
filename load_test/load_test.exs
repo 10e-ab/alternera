@@ -544,6 +544,61 @@ defmodule LoadTest.Scenarios do
   end
 
   # =============================================================================
+  # Medium Payload Scenarios (~73KB request/response bodies)
+  # Same tuple shape as small: {name, concurrency, total_requests, num_ports}
+  # =============================================================================
+  #
+  # At 73KB the proxy hits a ~47-70 MB/s per-object copy/record ceiling (measured
+  # on the 4-core box, 0.4x scale). Throughput is therefore BANDWIDTH-bound, not
+  # concurrency-bound: it plateaus from a low knee (~c=24) and stays flat across a
+  # wide concurrency range while LATENCY climbs roughly linearly. So unlike the
+  # small ramp (where req/s drops past the knee), here Peak vs Overload is
+  # distinguished by latency, not throughput.
+  #
+  #   * H2-INBOUND (http2/http2c, and H2->H1 http2_http1/https2_https1) reach the
+  #     ceiling at ~c=60 (0.4x) with ~2s latency; Overload (~c=200-240) roughly
+  #     doubles latency (p95 ~5-7s) and sits at the stream-budget / H1-pool failure
+  #     threshold — it tips into refusals only under heavier *sustained* load, so
+  #     the request totals here stay modest. These get dedicated (lower) tables.
+  #
+  #   * H1-INBOUND (http/https/*_http2), passthrough and websocket degrade
+  #     gracefully at 73KB — a broad throughput plateau at 100% success, bounded
+  #     by latency rather than refusals, i.e. the same shape as the small ramp.
+  #     They reuse the small table via the fallback clause below.
+  def for_protocol_medium(:http2) do
+    [
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 60, 6000, 60},
+      {"Heavy load", 100, 8000, 100},
+      {"Peak load", 150, 12_000, 100},
+      # c=240 at 0.4x: throughput still at the ceiling but latency ~doubles
+      # (p95 ~7s) — the H2 stream cliff, tips into refusals under sustained load.
+      {"Overload", 600, 24_000, 100}
+    ]
+  end
+
+  def for_protocol_medium(:http2c), do: for_protocol_medium(:http2)
+
+  # H2 inbound -> H1 outbound (pool size 20). Same low knee, slightly lower
+  # per-connection concurrency before the H1 pool refuses.
+  def for_protocol_medium(:http2_http1) do
+    [
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 50, 5000, 50},
+      {"Heavy load", 100, 8000, 100},
+      {"Peak load", 150, 12_000, 100},
+      # c=200 at 0.4x: at the H1-pool (size 20) saturation threshold — latency
+      # ~doubles (p95 ~5-6s); refuses under sustained load.
+      {"Overload", 500, 20_000, 100}
+    ]
+  end
+
+  def for_protocol_medium(:https2_https1), do: for_protocol_medium(:http2_http1)
+
+  # Everything else (H1 inbound, passthrough, websocket) reuses the small ramp.
+  def for_protocol_medium(protocol), do: for_protocol(protocol)
+
+  # =============================================================================
   # Large Payload Scenarios (throughput testing - MB/s)
   # Format: {name, file_size_mb, concurrency, num_requests, num_ports}
   # =============================================================================
@@ -554,7 +609,10 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      # Concurrency raised 10->40 (0.4x = c=16): the large-object MB/s knee sits
+      # at low concurrency (H1 ~c=20 @ ~1 GB/s, H2 ~c=8 @ ~220 MB/s); beyond it
+      # throughput plateaus and only latency climbs. c=16 captures near-max MB/s.
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -564,7 +622,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -574,7 +632,8 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      # See :http note. H2 large is flow-control bound (~220 MB/s), flat from c=8.
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -586,7 +645,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -596,7 +655,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -606,7 +665,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -616,7 +675,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -627,7 +686,7 @@ defmodule LoadTest.Scenarios do
       {"10MB messages", 10, 3, 10, 3},
       {"50MB messages", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -640,7 +699,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -650,7 +709,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -704,7 +763,7 @@ defmodule LoadTest.Scenarios do
 
   @doc "Get scenarios for a protocol and payload mode"
   def get_scenarios(protocol, :small), do: for_protocol(protocol)
-  def get_scenarios(protocol, :medium), do: for_protocol(protocol)
+  def get_scenarios(protocol, :medium), do: for_protocol_medium(protocol)
   def get_scenarios(protocol, :large), do: for_protocol_large(protocol)
 
   @doc "Filter scenarios based on user input"
