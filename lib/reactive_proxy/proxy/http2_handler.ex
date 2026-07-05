@@ -568,33 +568,35 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp do_send(sock, :ssl, data), do: :ssl.send(sock, data)
 
   defp find_authority(frames, codec) do
-    Enum.reduce_while(frames, {:not_found, codec}, fn
-      {:headers, _stream_id, _end_stream, _end_headers, hbf}, {_, codec} ->
-        case ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.decode(codec, hbf) do
-          {:ok, headers, codec_after} ->
-            authority = pseudo(headers, ":authority")
-            scheme = pseudo(headers, ":scheme") || "http"
-            path = pseudo(headers, ":path") || "/"
-            # Mint h2c proxy clients set `:authority` to their connect
-            # target (the proxy itself) and put the real upstream in
-            # the `host` request header. We extract host here so the
-            # caller can use it as upstream when `:authority` is self.
-            host_header = regular_header(headers, "host")
+    result =
+      Enum.reduce_while(frames, {:not_found, codec}, fn
+        {:headers, _stream_id, _end_stream, _end_headers, hbf}, {_, codec} ->
+          case ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.decode(codec, hbf) do
+            {:ok, headers, codec_after} ->
+              authority = pseudo(headers, ":authority")
+              scheme = pseudo(headers, ":scheme") || "http"
+              path = pseudo(headers, ":path") || "/"
+              # Mint h2c proxy clients set `:authority` to their connect
+              # target (the proxy itself) and put the real upstream in
+              # the `host` request header. We extract host here so the
+              # caller can use it as upstream when `:authority` is self.
+              host_header = regular_header(headers, "host")
 
-            if authority do
-              {:halt, {:ok, authority, scheme, path, host_header, codec_after}}
-            else
-              {:halt, {:error, :missing_authority}}
-            end
+              if authority do
+                {:halt, {:ok, authority, scheme, path, host_header, codec_after}}
+              else
+                {:halt, {:error, :missing_authority}}
+              end
 
-          {:error, reason} ->
-            {:halt, {:error, {:hpack_decode, reason}}}
-        end
+            {:error, reason} ->
+              {:halt, {:error, {:hpack_decode, reason}}}
+          end
 
-      _other, acc ->
-        {:cont, acc}
-    end)
-    |> case do
+        _other, acc ->
+          {:cont, acc}
+      end)
+
+    case result do
       {:ok, _, _, _, _, _} = ok -> ok
       {:error, _} = err -> err
       _ -> :not_found

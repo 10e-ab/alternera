@@ -663,9 +663,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   defp determine_execution_result(:success, _passed, _failed), do: :partial_success
 
   defp find_first_failure_reason(step_results) do
-    step_results
-    |> Enum.find(&(&1.result in [:failure, :error]))
-    |> case do
+    case Enum.find(step_results, &(&1.result in [:failure, :error])) do
       nil -> nil
       step -> step.error_message || "Step #{step.step_order} (#{step.step_type}) failed"
     end
@@ -691,9 +689,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
   defp extract_status_code_from_assertions(%{"assertions" => assertions})
        when is_list(assertions) do
-    assertions
-    |> Enum.find(fn a -> a["assertion_type"] == "status_code" end)
-    |> case do
+    case Enum.find(assertions, fn a -> a["assertion_type"] == "status_code" end) do
       %{"details" => %{"actual" => actual}} when is_integer(actual) -> actual
       _ -> nil
     end

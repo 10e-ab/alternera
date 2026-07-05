@@ -3697,9 +3697,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # the holder already RST'd those, and the per-stream RST events
     # will arrive separately and trigger release_stream.
     last_inbound_id =
-      state.streams
-      |> Map.keys()
-      |> case do
+      case Map.keys(state.streams) do
         [] -> 0
         ids -> Enum.max(ids)
       end
@@ -4481,9 +4479,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp send_inbound_goaway(state, code) do
     last_id =
-      state.streams
-      |> Map.keys()
-      |> case do
+      case Map.keys(state.streams) do
         [] -> 0
         ids -> Enum.max(ids)
       end

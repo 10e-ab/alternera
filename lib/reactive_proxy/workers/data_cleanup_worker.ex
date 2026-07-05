@@ -135,12 +135,14 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   end
 
   defp get_last_successful_cleanup(tenant_id) do
-    CleanupStats
-    |> Ash.Query.filter(expr(tenant_id == ^tenant_id and status == :success))
-    |> Ash.Query.sort(inserted_at: :desc)
-    |> Ash.Query.limit(1)
-    |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
-    |> case do
+    rows =
+      CleanupStats
+      |> Ash.Query.filter(expr(tenant_id == ^tenant_id and status == :success))
+      |> Ash.Query.sort(inserted_at: :desc)
+      |> Ash.Query.limit(1)
+      |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
+
+    case rows do
       [%{inserted_at: inserted_at}] -> inserted_at
       [] -> nil
     end

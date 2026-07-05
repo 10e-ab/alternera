@@ -300,17 +300,19 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     case File.ls(reports_dir) do
       {:ok, files} ->
         # Find the most recent system_test_*.json file written after the run started
-        files
-        |> Enum.filter(fn name ->
-          String.match?(name, ~r/^system_test_\d{8}_\d{6}\.json$/) and
-            case File.stat(Path.join(reports_dir, name), time: :posix) do
-              {:ok, %{mtime: mtime}} -> mtime >= run_started_at
-              _ -> false
-            end
-        end)
-        |> Enum.sort(:desc)
-        |> Enum.take(1)
-        |> case do
+        recent =
+          files
+          |> Enum.filter(fn name ->
+            String.match?(name, ~r/^system_test_\d{8}_\d{6}\.json$/) and
+              case File.stat(Path.join(reports_dir, name), time: :posix) do
+                {:ok, %{mtime: mtime}} -> mtime >= run_started_at
+                _ -> false
+              end
+          end)
+          |> Enum.sort(:desc)
+          |> Enum.take(1)
+
+        case recent do
           [latest] ->
             path = Path.join(reports_dir, latest)
 
@@ -793,11 +795,13 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           # This prevents "http2" from matching "http2_http1_*.json"
           pattern = ~r/^#{Regex.escape(protocol)}_\d{8}_\d{6}\.json$/
 
-          files
-          |> Enum.filter(&String.match?(&1, pattern))
-          |> Enum.sort(:desc)
-          |> Enum.take(1)
-          |> case do
+          recent =
+            files
+            |> Enum.filter(&String.match?(&1, pattern))
+            |> Enum.sort(:desc)
+            |> Enum.take(1)
+
+          case recent do
             [latest] ->
               path = Path.join(reports_dir, latest)
 
