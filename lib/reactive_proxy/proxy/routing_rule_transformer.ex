@@ -607,6 +607,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp normalize_body_to_string(nil), do: ""
   defp normalize_body_to_string(body), do: to_string(body)
 
+  # A body transform that raises must not fail silently — otherwise the operator's
+  # rule appears to do nothing with no trace. Log it (the body is left unchanged so
+  # the failure stays isolated to this one transform) instead of swallowing it.
+  defp log_body_transform_failure(transform, error) do
+    Logger.warning("Body transform #{transform} raised; body left unchanged: #{inspect(error)}")
+  end
+
   defp apply_json_set(body_string, transforms) do
     field = transforms["field"] || transforms[:field]
     value = transforms["value"] || transforms[:value]
@@ -622,7 +629,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("json_set", error)
+      body_string
   end
 
   defp apply_json_remove(body_string, transforms) do
@@ -638,7 +647,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("json_remove", error)
+      body_string
   end
 
   defp apply_json_merge(body_string, transforms) do
@@ -647,7 +658,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     merge_data =
       cond do
         is_map(value) -> value
-        is_binary(value) -> Jason.decode!(value)
+        is_binary(value) -> decode_merge_value(value)
         true -> %{}
       end
 
@@ -661,7 +672,27 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("json_merge", error)
+      body_string
+  end
+
+  # The merge value is operator-supplied. Decode it with the non-bang API and
+  # handle failure explicitly (log + merge nothing) rather than letting an
+  # invalid string raise into the catch-all rescue above.
+  defp decode_merge_value(value) do
+    case Jason.decode(value) do
+      {:ok, decoded} when is_map(decoded) ->
+        decoded
+
+      {:ok, _non_map} ->
+        %{}
+
+      {:error, reason} ->
+        Logger.warning("json_merge value is not valid JSON; merging nothing: #{inspect(reason)}")
+
+        %{}
+    end
   end
 
   defp set_nested_field(map, field, value) when is_binary(field) do
@@ -735,7 +766,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("xml_set", error)
+      body_string
   end
 
   defp apply_xml_remove(body_string, transforms) do
@@ -750,7 +783,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("xml_remove", error)
+      body_string
   end
 
   defp apply_xml_add_element(body_string, transforms) do
@@ -767,7 +802,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("xml_add_element", error)
+      body_string
   end
 
   defp apply_xml_set_attribute(body_string, transforms) do
@@ -784,7 +821,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("xml_set_attribute", error)
+      body_string
   end
 
   defp parse_xml(xml_string) when is_binary(xml_string) do
@@ -806,8 +845,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     result = :xmerl.export([xml_doc], :xmerl_xml)
     :erlang.iolist_to_binary(result)
   rescue
-    _ ->
-      # Fallback: manually build XML string
+    error ->
+      # Recoverable: xmerl export failed, fall back to manual string building.
+      Logger.debug("xmerl export failed, using manual XML serialization: #{inspect(error)}")
       xml_element_to_string(xml_doc)
   end
 

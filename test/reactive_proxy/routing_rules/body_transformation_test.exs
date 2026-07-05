@@ -403,6 +403,28 @@ defmodule ReactiveProxy.RoutingRules.BodyTransformationTest do
       assert decoded["age"] == 30
     end
 
+    test "invalid JSON string merge value is ignored, body left intact" do
+      # Operator-supplied merge value that is not valid JSON must not crash the
+      # transform (previously Jason.decode! raised into the catch-all rescue).
+      request = %{body: ~s({"name": "John"})}
+
+      rules = [
+        %{
+          request_transformations: [
+            %{
+              "type" => "body",
+              "action" => "json_merge",
+              "value" => ~s({"age": )
+            }
+          ]
+        }
+      ]
+
+      result = RoutingRuleTransformer.apply_request_transformations(request, rules)
+      decoded = Jason.decode!(result.body)
+      assert decoded == %{"name" => "John"}
+    end
+
     test "deep merges nested objects" do
       request = %{body: ~s({"user": {"name": "John", "settings": {"theme": "dark"}}})}
 
