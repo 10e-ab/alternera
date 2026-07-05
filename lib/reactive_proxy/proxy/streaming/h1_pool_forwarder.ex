@@ -1115,6 +1115,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           target: new_target,
           request_line: "#{new_method} #{new_target} #{parsed.version}\r\n"
       }
+      # `build_request_target/2` collapses an absolute-form target
+      # (`https://host/foo`) to origin-form (`/foo`) on ANY rule match, even a
+      # header-only one. `upstream_scheme_for/2` derives the upstream scheme
+      # from `parsed.target`, so that collapse silently loses the client's
+      # explicitly-requested `https`. Stash the original scheme so the fallback
+      # survives (rewrite rules still win via `:rewritten_scheme`).
+      |> Map.put(:absolute_scheme, absolute_target_scheme(parsed.target))
     else
       base
     end
@@ -1172,6 +1179,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # optional `?query_string`. Mirrors `rule_request_to_h2_headers/2`'s
   # `:path` reconstruction. Falls back to the original target if the
   # mutated request carries no path.
+  defp absolute_target_scheme("https://" <> _), do: :https
+  defp absolute_target_scheme("http://" <> _), do: :http
+  defp absolute_target_scheme(_), do: nil
+
   defp build_request_target(req, original_target) do
     case Map.get(req, :path) do
       nil ->
@@ -2101,12 +2112,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # back to the connection-level default derived at `init_state/2`.
   defp upstream_scheme_for(state, parsed) do
     case parsed.target do
-      "https://" <> _ -> :https
-      "http://" <> _ -> :http
+      "https://" <> _ ->
+        :https
+
+      "http://" <> _ ->
+        :http
+
       # A `rewrite_host`/`rewrite_url` rule may have changed the upstream
       # scheme (e.g. an inbound-TLS request rewritten to a plaintext
       # `localhost:8110` upstream). Honor it over the inbound-derived default.
-      _ -> Map.get(parsed, :rewritten_scheme) || state.upstream_scheme
+      # `:absolute_scheme` preserves the client's explicitly-requested scheme
+      # from an absolute-form target after a rule collapsed it to origin-form.
+      _ ->
+        Map.get(parsed, :rewritten_scheme) || Map.get(parsed, :absolute_scheme) ||
+          state.upstream_scheme
     end
   end
 
@@ -4832,14 +4851,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         fold0 = %{rec: acc, decoder: decoder}
 
         case H1Connection.recv_body_to(conn, state.inbound_socket, fold0,
-               tee: &capture_response_chunk/2
+               tee: &capture_response_chunk/2,
+               timeout_ms: response_recv_timeout(state)
              ) do
           {:ok, total, fold, conn} -> {:ok, total, fold.rec, conn}
           {:error, reason, fold, conn} -> {:error, reason, fold.rec, conn}
         end
 
       true ->
-        H1Connection.recv_body_to(conn, state.inbound_socket, acc, [])
+        # Honor the tenant's read_timeout_ms here too (matches the spy path and
+        # the response-head recv) — without it these ordinary-body recvs fall
+        # back to H1Connection's hardcoded 60s default, so a tenant that
+        # configured a short read timeout to fail fast on stalled upstreams
+        # still waited the full default.
+        H1Connection.recv_body_to(conn, state.inbound_socket, acc,
+          timeout_ms: response_recv_timeout(state)
+        )
     end
   end
 

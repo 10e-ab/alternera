@@ -148,8 +148,62 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
          timeout,
          tenant_id
        ) do
-    connect_opts = connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host)
+    with :ok <- validate_direct_target(mode, host, port) do
+      connect_opts =
+        connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host)
 
+      do_connect_and_run(
+        mode,
+        scheme,
+        host,
+        port,
+        connect_opts,
+        method,
+        path,
+        headers,
+        body,
+        timeout
+      )
+    end
+  end
+
+  # SECURITY (SSRF): `:direct` replay dials the user-supplied URL straight from
+  # the Phoenix host, with no rules/mocks/recording. Unlike every other outbound
+  # path it skipped `SsrfProtection`, so any monitor user could point it at an
+  # internal/link-local/metadata address. Validate before connecting. `:proxy`
+  # mode rides the proxy, which runs its own SSRF checks.
+  defp validate_direct_target(:proxy, _host, _port), do: :ok
+
+  defp validate_direct_target(:direct, host, port) do
+    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
+           allowlist: ssrf_allowlist
+         ) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ReplayExecutor] SSRF-blocked direct replay to #{host}:#{port}: #{inspect(reason)}"
+        )
+
+        {:error, "Destination not permitted"}
+    end
+  end
+
+  defp do_connect_and_run(
+         mode,
+         scheme,
+         host,
+         port,
+         connect_opts,
+         method,
+         path,
+         headers,
+         body,
+         timeout
+       ) do
     case Mint.HTTP.connect(scheme, host, port, connect_opts) do
       {:ok, conn} ->
         try do

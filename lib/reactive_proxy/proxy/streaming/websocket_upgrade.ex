@@ -291,8 +291,20 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     connection = find_header(headers, "connection")
     key = find_header(headers, "sec-websocket-key")
     version = find_header(headers, "sec-websocket-version")
+    content_length = find_header(headers, "content-length")
+    transfer_encoding = find_header(headers, "transfer-encoding")
 
     cond do
+      # A real WS handshake is a bodyless GET. We forward only the request
+      # line + headers to the upstream and never drain a declared body, so an
+      # upgrade carrying Transfer-Encoding or a non-zero Content-Length would
+      # leave undrained body bytes that then get relayed as WS frame payload
+      # while the upstream still expects an HTTP body — a proxy↔upstream
+      # desync. Refuse it (not triggerable by conforming browsers).
+      not is_nil(transfer_encoding) or
+          (not is_nil(content_length) and String.trim(content_length) != "0") ->
+        {:error, :ws_upgrade_with_body}
+
       is_nil(upgrade) or String.downcase(upgrade) != "websocket" ->
         {:error, :invalid_ws_request}
 
