@@ -3966,7 +3966,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           String.starts_with?(dk, ":")
       end)
 
-    conn_header = if keep_alive?, do: "keep-alive", else: "close"
+    # Factor the upstream's own `Connection` (via `response_keep_alive?/1`) into
+    # the header we advertise, matching `finalize_exchange/6`'s close decision.
+    # Deriving it from the client's `keep_alive?` alone told the client
+    # `keep-alive` while `finalize_exchange` then closed the socket (upstream
+    # sent `Connection: close`), so the client's next reused request hit a reset.
+    conn_header =
+      if keep_alive? and response_keep_alive?(resp_headers), do: "keep-alive", else: "close"
+
     block = Enum.map_join(filtered ++ spy_lines, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
     "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
