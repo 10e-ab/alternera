@@ -287,7 +287,13 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
       %{}
     end
   rescue
-    _ -> %{}
+    e ->
+      Logger.warning(
+        "[PathSelector] settings lookup failed for tenant #{inspect(tenant_id)}, " <>
+          "falling back to defaults (body inspection disabled): #{inspect(e)}"
+      )
+
+      %{}
   end
 
   defp legacy_load_allowed_outbound(tenant_id, opts) do

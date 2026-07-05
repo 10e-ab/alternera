@@ -391,7 +391,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     stream_type = StreamTypes.inbound_connections(tenant_id_str)
     ReactiveProxy.StreamBuffer.add_message(stream_type, message, %{tenant_id: tenant_id_str})
   rescue
-    _ -> :ok
+    e ->
+      Logger.warning(
+        "[ConnectionRecorder] failed to broadcast inbound event for tenant #{inspect(tenant_id)}: #{inspect(e)}"
+      )
+
+      :ok
   end
 
   defp broadcast_outbound_event(nil, _message), do: :ok
@@ -401,6 +406,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     stream_type = StreamTypes.outbound_connections(tenant_id_str)
     ReactiveProxy.StreamBuffer.add_message(stream_type, message, %{tenant_id: tenant_id_str})
   rescue
-    _ -> :ok
+    e ->
+      Logger.warning(
+        "[ConnectionRecorder] failed to broadcast outbound event for tenant #{inspect(tenant_id)}: #{inspect(e)}"
+      )
+
+      :ok
   end
 end
