@@ -143,33 +143,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # once the handshake has succeeded.
         init =
           try do
-            with {:acquire, {:ok, holder}} <-
-                   {:acquire,
-                    H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
-                      connect_timeout_ms: connect_timeout
-                    )},
-                 {:open, {:ok, stream_handle}} <-
-                   {:open,
-                    H2ConnectionHolder.open_stream(
-                      holder,
-                      decoded_h2_headers,
-                      end_stream_on_headers?
-                    )} do
+            # Each step logs + tags its own failure, so the `with` needs no
+            # `else`: a non-`{:ok, _}` short-circuits to the already-normalised
+            # `{:error, {…_failed, reason}}` tuple.
+            with {:ok, holder} <-
+                   acquire_holder(tenant_id, host, port, scheme, connect_timeout),
+                 {:ok, stream_handle} <-
+                   open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port) do
               {:ok, stream_handle}
-            else
-              {:acquire, {:error, reason}} ->
-                Logger.error(
-                  "[H1ToH2Translator] failed to acquire H2 holder for #{host}:#{port}: #{inspect(reason)}"
-                )
-
-                {:error, {:holder_acquire_failed, reason}}
-
-              {:open, {:error, reason}} ->
-                Logger.error(
-                  "[H1ToH2Translator] failed to open H2 stream to #{host}:#{port}: #{inspect(reason)}"
-                )
-
-                {:error, {:open_stream_failed, reason}}
             end
           rescue
             e ->
@@ -302,6 +283,39 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         end
 
         {:error, :translator_start_timeout}
+    end
+  end
+
+  # Acquire the pooled H2 holder, logging + tagging its failure so the caller's
+  # `with` can stay `else`-free.
+  defp acquire_holder(tenant_id, host, port, scheme, connect_timeout) do
+    case H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
+           connect_timeout_ms: connect_timeout
+         ) do
+      {:ok, holder} ->
+        {:ok, holder}
+
+      {:error, reason} ->
+        Logger.error(
+          "[H1ToH2Translator] failed to acquire H2 holder for #{host}:#{port}: #{inspect(reason)}"
+        )
+
+        {:error, {:holder_acquire_failed, reason}}
+    end
+  end
+
+  # Open the outbound H2 stream on an acquired holder, logging + tagging failure.
+  defp open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port) do
+    case H2ConnectionHolder.open_stream(holder, decoded_h2_headers, end_stream_on_headers?) do
+      {:ok, stream_handle} ->
+        {:ok, stream_handle}
+
+      {:error, reason} ->
+        Logger.error(
+          "[H1ToH2Translator] failed to open H2 stream to #{host}:#{port}: #{inspect(reason)}"
+        )
+
+        {:error, {:open_stream_failed, reason}}
     end
   end
 
