@@ -875,20 +875,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_ssl_skip_added(socket, host)}
     else
-      {:error, :no_host} ->
-        {:noreply, notify_with_push(socket, :error, "Could not extract host from URL")}
-
-      {:error, :no_tenant} ->
-        {:noreply, notify_with_push(socket, :error, "SSL configuration requires tenant context")}
-
-      {:error, {:already_in_list, host}} ->
-        {:noreply, notify_with_push(socket, :info, "Host #{host} already skips SSL verification")}
-
       {:error, reason} ->
-        Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
-
-        {:noreply,
-         notify_with_push(socket, :error, "Failed to update SSL skip verification list")}
+        {:noreply, notify_ssl_skip_error(socket, reason, %{entity: "Host"})}
     end
   end
 
@@ -904,21 +892,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_ssl_domain_skip_added(socket, domain)}
     else
-      {:error, :no_domain} ->
-        {:noreply, notify_with_push(socket, :error, "Could not extract domain from URL")}
-
-      {:error, :no_tenant} ->
-        {:noreply, notify_with_push(socket, :error, "SSL configuration requires tenant context")}
-
-      {:error, {:already_in_list, domain}} ->
-        {:noreply,
-         notify_with_push(socket, :info, "Domain #{domain} already skips SSL verification")}
-
       {:error, reason} ->
-        Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
-
-        {:noreply,
-         notify_with_push(socket, :error, "Failed to update SSL skip verification list")}
+        {:noreply, notify_ssl_skip_error(socket, reason, %{entity: "Domain"})}
     end
   end
 
@@ -2342,24 +2317,44 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
          {:ok, created_test} <- create_test_record(test_params, current_user, tenant_id) do
       finalize_test_creation(created_test, exchange, test_type, current_user, tenant_id, socket)
     else
-      {:error, :no_response} ->
-        test_type_name = test_type_display_name(test_type, :lowercase)
-
-        socket =
-          notify_error(socket, "Request must have a response to create a #{test_type_name}")
-
-        {:noreply, socket}
-
-      {:error, :not_found} ->
-        socket = notify_error(socket, "Request not found")
-        {:noreply, socket}
-
-      {:error, error} ->
-        test_type_name = test_type_display_name(test_type, :lowercase)
-        Logger.error("[HttpTab] Failed to create #{test_type_name}: #{inspect(error)}")
-        socket = notify_error(socket, "Failed to create #{test_type_name}")
-        {:noreply, socket}
+      {:error, reason} ->
+        {:noreply, notify_create_test_error(socket, reason, test_type)}
     end
+  end
+
+  # Normalises a failed `with` step from the SSL-skip host/domain handlers into a
+  # flash event; the handlers keep a single `{:error, reason}` else clause.
+  # `ctx.entity` ("Host"/"Domain") is the only per-handler wording difference.
+  defp notify_ssl_skip_error(socket, :no_host, _ctx),
+    do: notify_with_push(socket, :error, "Could not extract host from URL")
+
+  defp notify_ssl_skip_error(socket, :no_domain, _ctx),
+    do: notify_with_push(socket, :error, "Could not extract domain from URL")
+
+  defp notify_ssl_skip_error(socket, :no_tenant, _ctx),
+    do: notify_with_push(socket, :error, "SSL configuration requires tenant context")
+
+  defp notify_ssl_skip_error(socket, {:already_in_list, value}, %{entity: entity}),
+    do: notify_with_push(socket, :info, "#{entity} #{value} already skips SSL verification")
+
+  defp notify_ssl_skip_error(socket, reason, _ctx) do
+    Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
+    notify_with_push(socket, :error, "Failed to update SSL skip verification list")
+  end
+
+  # Normalises a failed `with` step from `handle_create_test/3` into a flash event.
+  defp notify_create_test_error(socket, :no_response, test_type) do
+    test_type_name = test_type_display_name(test_type, :lowercase)
+    notify_error(socket, "Request must have a response to create a #{test_type_name}")
+  end
+
+  defp notify_create_test_error(socket, :not_found, _test_type),
+    do: notify_error(socket, "Request not found")
+
+  defp notify_create_test_error(socket, error, test_type) do
+    test_type_name = test_type_display_name(test_type, :lowercase)
+    Logger.error("[HttpTab] Failed to create #{test_type_name}: #{inspect(error)}")
+    notify_error(socket, "Failed to create #{test_type_name}")
   end
 
   defp validate_exchange_has_response(exchange, _test_type) do

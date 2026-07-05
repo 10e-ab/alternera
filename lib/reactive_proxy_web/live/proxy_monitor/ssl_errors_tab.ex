@@ -344,19 +344,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       socket = reload_errors(socket, "added to verification skip list", host)
       {:noreply, socket}
     else
-      {:error, :no_tenant} ->
-        {:noreply, notify_error(socket, "No tenant selected")}
-
-      {:error, :already_in_skip_list} ->
-        {:noreply, notify_info(socket, "#{host} is already in the skip list")}
-
-      {:error, :tenant_load_failed, error} ->
-        Logger.error("Failed to load tenant: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to load tenant settings")}
-
-      {:error, error} ->
-        Logger.error("Failed to update tenant skip list: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to add host to skip list")}
+      {:error, reason} ->
+        {:noreply, notify_skip_list_error(socket, reason, host)}
     end
   end
 
@@ -380,22 +369,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       {:noreply, socket} ->
         {:noreply, socket}
 
-      {:error, :no_tenant} ->
-        {:noreply, notify_error(socket, "No tenant selected")}
-
-      {:error, :no_certificate_pem} ->
-        {:noreply, notify_error(socket, "No certificate data available for this error")}
-
-      {:error, :not_found} ->
-        {:noreply, notify_error(socket, "Failed to load error details")}
-
-      {:error, :extract_failed, reason} ->
-        Logger.error("Failed to extract certificate info: #{inspect(reason)}")
-        {:noreply, notify_error(socket, "Failed to parse certificate")}
-
-      {:error, error} ->
-        Logger.error("Failed to import certificate: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to import certificate")}
+      {:error, reason} ->
+        {:noreply, notify_import_cert_error(socket, reason)}
     end
   end
 
@@ -416,16 +391,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       socket = reload_errors(socket, "extracted and imported", host)
       {:noreply, socket}
     else
-      {:error, :no_tenant} ->
-        {:noreply, notify_error(socket, "No tenant selected")}
-
-      {:error, :extraction_failed, reason} ->
-        Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
-        {:noreply, notify_error(socket, "Failed to extract certificate from host: #{reason}")}
-
-      {:error, error} ->
-        Logger.error("Failed to import extracted certificate: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to import certificate")}
+      {:error, reason} ->
+        {:noreply, notify_extract_cert_error(socket, reason, host, port)}
     end
   end
 
@@ -815,10 +782,56 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   defp validate_certificate_pem(%{server_certificate_pem: ""}), do: {:error, :no_certificate_pem}
   defp validate_certificate_pem(_record), do: {:ok, :valid}
 
+  # Per-handler error normalisers: each `with` collapses to a single
+  # `{:error, reason}` else that delegates here, instead of enumerating
+  # step-specific error atoms inline.
+  defp notify_skip_list_error(socket, :no_tenant, _host),
+    do: notify_error(socket, "No tenant selected")
+
+  defp notify_skip_list_error(socket, :already_in_skip_list, host),
+    do: notify_info(socket, "#{host} is already in the skip list")
+
+  defp notify_skip_list_error(socket, error, _host) do
+    Logger.error("Failed to update tenant skip list: #{inspect(error)}")
+    notify_error(socket, "Failed to add host to skip list")
+  end
+
+  defp notify_import_cert_error(socket, :no_tenant),
+    do: notify_error(socket, "No tenant selected")
+
+  defp notify_import_cert_error(socket, :no_certificate_pem),
+    do: notify_error(socket, "No certificate data available for this error")
+
+  defp notify_import_cert_error(socket, :not_found),
+    do: notify_error(socket, "Failed to load error details")
+
+  defp notify_import_cert_error(socket, {:extract_failed, reason}) do
+    Logger.error("Failed to extract certificate info: #{inspect(reason)}")
+    notify_error(socket, "Failed to parse certificate")
+  end
+
+  defp notify_import_cert_error(socket, error) do
+    Logger.error("Failed to import certificate: #{inspect(error)}")
+    notify_error(socket, "Failed to import certificate")
+  end
+
+  defp notify_extract_cert_error(socket, :no_tenant, _host, _port),
+    do: notify_error(socket, "No tenant selected")
+
+  defp notify_extract_cert_error(socket, {:extraction_failed, reason}, host, port) do
+    Logger.error("Failed to extract certificate from #{host}:#{port}: #{inspect(reason)}")
+    notify_error(socket, "Failed to extract certificate from host: #{reason}")
+  end
+
+  defp notify_extract_cert_error(socket, error, _host, _port) do
+    Logger.error("Failed to import extracted certificate: #{inspect(error)}")
+    notify_error(socket, "Failed to import certificate")
+  end
+
   defp extract_certificate_info(pem) do
     case CertificateExtractor.extract_from_pem(pem) do
       {:ok, info} -> {:ok, info}
-      {:error, reason} -> {:error, :extract_failed, reason}
+      {:error, reason} -> {:error, {:extract_failed, reason}}
     end
   end
 
@@ -855,7 +868,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   defp extract_certificate_from_host(host, port) do
     case CertificateExtractor.extract_from_host(host, port) do
       {:ok, cert_info} -> {:ok, cert_info}
-      {:error, reason} -> {:error, :extraction_failed, reason}
+      {:error, reason} -> {:error, {:extraction_failed, reason}}
     end
   end
 
