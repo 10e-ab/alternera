@@ -61,6 +61,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # client's proxy credentials (or an internal replay token), `proxy-connection`
   # is a hop-control header. Names are compared lowercased (the parsed header
   # list is already lowercased; the raw block is downcased per-line).
+  # `upgrade`/`http2-settings` are stripped so an h2c-upgrade request that fell
+  # through (tenant disallows inbound h2c, or arrived over TLS) reaches the
+  # upstream as plain HTTP/1.1 — otherwise an h2c-capable upstream could honor
+  # the Upgrade and start speaking H2 while this forwarder still frames H1.
   @upstream_strip_request_headers ~w(proxy-authorization proxy-connection)
 
   ## ── public API ─────────────────────────────────────────────────────────
@@ -217,17 +221,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           parsed.ws_upgrade? ->
             handoff_to_legacy_for_ws(state, parsed)
 
-          ReactiveProxy.Proxy.Streaming.H2cUpgrade.detect_upgrade?(parsed.headers) and
+          # RFC 7540 §3.2: the h2c Upgrade mechanism is defined for CLEARTEXT
+          # HTTP only — over TLS, HTTP/2 is negotiated via ALPN, never Upgrade.
+          # `H1PoolForwarder` also serves CONNECT-MITM'd TLS inner requests, so
+          # gate on the inbound socket actually being plaintext; an `Upgrade:
+          # h2c` inside a TLS tunnel falls through to plain H1 forwarding.
+          state.inbound_transport == :tcp and
+            ReactiveProxy.Proxy.Streaming.H2cUpgrade.detect_upgrade?(parsed.headers) and
               tenant_allows_h2c_inbound?(state.tenant_id) ->
             # Feature 024 Phase D (T058): h2c upgrade dispatch. The
             # upgrade module owns the socket from here — sends 101,
             # reads preface, injects stream 1, hands off to
             # H2HolderCodec which runs the connection to its natural
-            # close. When the tenant doesn't allow h2c inbound, fall
-            # through and let the regular H1 forward path serve the
-            # request — the upgrade headers are stripped before send
-            # in `do_proxy_exchange` so the upstream sees a plain
-            # HTTP/1.1 request.
+            # close. When the tenant doesn't allow h2c inbound (or the request
+            # arrived over TLS), fall through to the regular H1 forward path.
             handoff_to_h2c_upgrade(state, parsed)
 
           true ->
@@ -2169,6 +2176,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       headers: parsed.headers
     }
 
+    # Compute the PathSelector decision here (the holder can't derive it) so
+    # body-matcher mocks/spies/rules fire for h2c-upgraded requests with a body.
+    streaming_decision =
+      case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(
+             :http1_h2c_upgrade,
+             state.tenant_id,
+             []
+           ) do
+        {:streaming, decision} -> decision
+        :legacy -> nil
+      end
+
     case ReactiveProxy.Proxy.Streaming.H2cUpgrade.execute_upgrade(
            state.inbound_socket,
            parsed_for_upgrade,
@@ -2177,6 +2196,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            upstream_scheme: state.upstream_scheme,
            client_ip: state.client_ip,
            inbound_connection_id: state.inbound_connection_id,
+           streaming_decision: streaming_decision,
            auth_info: state.auth_info
          ) do
       {:error, reason} ->

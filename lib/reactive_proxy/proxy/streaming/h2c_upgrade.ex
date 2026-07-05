@@ -161,6 +161,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
           entry_point: :h2c,
           inbound_connection_id: Keyword.get(opts, :inbound_connection_id),
           prefix_bytes: stream1_bytes,
+          # Thread the PathSelector decision so the holder allocates per-stream
+          # InspectionBuffers and runs Phase-B body-matcher dispatch — without
+          # it, `body_inspection_required?(nil)` is false and mocks/spies/rules
+          # that key off request BODY content silently never fire for an
+          # h1→h2c-upgraded request (parity with the ALPN `run_holder_codec` path).
+          streaming_decision: Keyword.get(opts, :streaming_decision),
           bridge_opts: Keyword.get(opts, :bridge_opts, []),
           # Thread per-proxy-user auth context so the upgraded H2 connection
           # keeps mock/spy version pinning, record opt-out, and auth_method /
