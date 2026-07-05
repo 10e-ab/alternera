@@ -477,11 +477,23 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
-  # HTTP/2 cleartext (h2c): same scenario shape as :http2 — same concurrency,
-  # request count, and port count. Only difference is no TLS in either
-  # direction, which isolates HTTP/2 protocol cost from TLS state-machine
-  # cost.
-  def for_protocol(:http2c), do: for_protocol(:http2)
+  # HTTP/2 cleartext (h2c): its OWN table now (previously shared :http2's). This
+  # is the cleartext H2->H2 holder path, tuned independently of the TLS :http2
+  # path. The codec advertises a LOW initial MAX_CONCURRENT_STREAMS and the
+  # StreamBudget governor grows each connection toward its fair share
+  # (min(ceiling, budget/connections)), so a many-connection burst throttles
+  # gracefully instead of overrunning the per-tenant budget with
+  # RST_STREAM(REFUSED_STREAM). Kept at the :http2 values as the starting point;
+  # adjust here without touching the TLS path.
+  def for_protocol(:http2c) do
+    [
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 60, 6000, 60},
+      {"Heavy load", 150, 15_000, 100},
+      {"Peak load", 300, 30_000, 100},
+      {"Overload", 600, 60_000, 100}
+    ]
+  end
 
   def for_protocol(:websocket) do
     # WebSocket scenarios: {name, concurrency, total_messages, num_ports}
@@ -581,7 +593,17 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
-  def for_protocol_medium(:http2c), do: for_protocol_medium(:http2)
+  # h2c medium payload — own table (see for_protocol(:http2c)), tunable apart
+  # from the TLS :http2 path.
+  def for_protocol_medium(:http2c) do
+    [
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 60, 6000, 60},
+      {"Heavy load", 100, 8000, 100},
+      {"Peak load", 150, 12_000, 100},
+      {"Overload", 600, 24_000, 100}
+    ]
+  end
 
   # H2 inbound -> H1 outbound (pool size 20). Same low knee, slightly lower
   # per-connection concurrency before the H1 pool refuses.
@@ -641,7 +663,17 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
-  def for_protocol_large(:http2c), do: for_protocol_large(:http2)
+  # h2c large payload — own table (see for_protocol(:http2c)), tunable apart
+  # from the TLS :http2 path.
+  def for_protocol_large(:http2c) do
+    [
+      {"1MB files", 1, 5, 20, 5},
+      {"10MB files", 10, 3, 10, 3},
+      {"50MB files", 50, 2, 5, 2},
+      {"100MB single", 100, 1, 3, 1},
+      {"10MB concurrent", 10, 40, 80, 40}
+    ]
+  end
 
   def for_protocol_large(:https1_https2) do
     [
