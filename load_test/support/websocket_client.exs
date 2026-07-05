@@ -18,7 +18,7 @@ defmodule LoadTest.WebSocketClient do
 
   def run_scenario(
         concurrency,
-        messages_per_conn,
+        total_messages,
         num_ports,
         iterations,
         mode,
@@ -33,8 +33,11 @@ defmodule LoadTest.WebSocketClient do
     # Calculate available ports for this scenario
     active_ports = Enum.take(ports, num_ports)
 
-    # Calculate messages per worker per iteration
-    messages_per_task = div(messages_per_conn, concurrency)
+    # total_messages is the scenario-wide total (like every other protocol's
+    # third tuple element); each worker sends total_messages/concurrency over
+    # its single connection. Scenario authors control messages-per-connection
+    # by keeping the total/concurrency ratio constant across tiers.
+    messages_per_task = div(total_messages, concurrency)
     actual_total = concurrency * messages_per_task * iterations
 
     IO.puts("      Running #{iterations} iteration(s) of #{messages_per_task} messages/worker...")

@@ -484,22 +484,26 @@ defmodule LoadTest.Scenarios do
   def for_protocol(:http2c), do: for_protocol(:http2)
 
   def for_protocol(:websocket) do
-    # WebSocket scenarios: {name, concurrency, messages_per_conn, num_ports}
-    # Each worker establishes one WebSocket connection and sends messages_per_conn
-    # messages. Throughput here is messages/sec; concurrency = concurrent conns.
+    # WebSocket scenarios: {name, concurrency, total_messages, num_ports}
+    # The third element is the scenario-wide TOTAL (the client sends
+    # total/concurrency messages over each worker's single connection —
+    # websocket_client.exs divides). Throughput here is messages/sec;
+    # concurrency = concurrent conns.
     #
-    # Measured (10-core reference; scales linearly, 4-core = 0.4x): message
-    # throughput plateaus ~c=32-64 (≈6.9k msg/s) then collapses past c=96
-    # (c=160 ≈2.8k msg/s, ~8x latency). messages_per_conn is held constant across
-    # tiers so the only variable is concurrent connections. Peak sits at the
-    # plateau top (0.4x = c=64); Overload (c=160) is well past the collapse, so
-    # its throughput is clearly *below* Peak's.
+    # Messages-per-connection is held constant at 500 across tiers (the
+    # historical Peak workload) so the only variable is concurrent
+    # connections and every tier measures sustained relay throughput, not
+    # connection setup. An earlier retune set the third element to 2000
+    # believing it was per-connection; with the divide that made every tier a
+    # 2000-message total (Overload = 5 msgs/conn), so the throughput curve
+    # noted then (plateau ~c=32-64, collapse past c=96) measured connection
+    # churn and is superseded by these shapes.
     [
-      {"Light load", 40, 2000, 40},
-      {"Medium load", 80, 2000, 80},
-      {"Heavy load", 120, 2000, 100},
-      {"Peak load", 160, 2000, 100},
-      {"Overload", 400, 2000, 100}
+      {"Light load", 40, 20_000, 40},
+      {"Medium load", 80, 40_000, 80},
+      {"Heavy load", 120, 60_000, 100},
+      {"Peak load", 160, 80_000, 100},
+      {"Overload", 400, 200_000, 100}
     ]
   end
 
