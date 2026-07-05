@@ -89,11 +89,6 @@ defmodule ReactiveProxy.Application do
       {Task.Supervisor, name: ReactiveProxy.TaskSupervisor},
       # ProxyMonitor telemetry metrics
       ReactiveProxy.Telemetry.ProxyMonitorMetrics,
-      # Legacy-forwarding soak counters (owns an ETS table + attaches handlers).
-      # Gates Stage 2 of docs/LEGACY_CODE_REMOVAL_PLAN.md — captures the
-      # legacy_dispatch / fallback telemetry so the fallback routes can be
-      # proven ~0 under real traffic before the legacy path is deleted.
-      ReactiveProxy.Telemetry.LegacyDispatchMonitor,
 
       # Proxy infrastructure supervisor (manages all proxy-related processes)
       # Uses :rest_for_one strategy internally to handle dependencies
