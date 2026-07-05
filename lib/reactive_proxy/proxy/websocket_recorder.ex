@@ -1147,15 +1147,24 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
   # Broadcast helper functions for real-time updates
 
+  # Live-tail freshness gate (StreamBuffer.fresh?/1): session creates
+  # processed late (this GenServer's cast mailbox under a connection burst)
+  # must not stream as new. Session UPDATES stay ungated on purpose — a
+  # live close of an hour-old session is genuinely fresh news, and updates
+  # are keyed in-place in the UI rather than prepended.
   defp broadcast_session_created(session) do
-    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(session.tenant_id)
-    stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
+    if ReactiveProxy.StreamBuffer.fresh?(Map.get(session, :connected_at)) do
+      tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(session.tenant_id)
+      stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
 
-    ReactiveProxy.StreamBuffer.add_message(
-      stream_type,
-      {:websocket_session_created, session},
-      %{tenant_id: tenant_id_str}
-    )
+      ReactiveProxy.StreamBuffer.add_message(
+        stream_type,
+        {:websocket_session_created, session},
+        %{tenant_id: tenant_id_str}
+      )
+    else
+      :ok
+    end
   end
 
   defp broadcast_session_updated(session) do

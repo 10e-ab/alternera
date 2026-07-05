@@ -93,7 +93,7 @@ ExchangeBuffer #4); ConnectionRecorder/stats broadcast rescues (display-only).
 
 ### L1 — Outright bugs: every silent-loss path fixed — ✅ IMPLEMENTED 2026-07-04
 
-Implementation notes (all six fixed, uncommitted as of writing):
+Implementation notes (all six fixed; committed `cd0de729`):
 
 - **New shared modules:** `Proxy.RecordingRetry` (SQLSTATE-class error
   classification retriable/poison, idempotent `insert_classified` with
@@ -352,7 +352,7 @@ where spill would later slot in.
   in the L1 section above, including the three extra bugs the verification
   gate surfaced (bridge-test harness flake, gap-writer isolation, StreamBudget
   test flake).
-- ✅ **L3 COMPLETE (uncommitted)** — `record_message/4` now runs ENTIRELY in
+- ✅ **L3 COMPLETE (committed `bc851336`)** — `record_message/4` now runs ENTIRELY in
   the caller (relay) process: rate-limit check, per-session counters via
   `:ets.update_counter` on `:websocket_recorder_counters` (owned by
   `RecordingBufferTables`, row = {session_id, seq, bytes_sent,
@@ -387,7 +387,7 @@ where spill would later slot in.
   tracks high-water maxima (`stats/0`, `reset/0` — query via tidewave),
   throttled warning past a 5_000 depth. Observes only; throttles nothing.
 
-## Streaming bounded-prefix capture (2026-07-04, post-conclusion — uncommitted)
+## Streaming bounded-prefix capture (2026-07-04, post-conclusion — committed `9aeff41f`)
 
 Johan's review of the 64 KB/16 MiB explanation surfaced a design violation:
 the frame recorder was the ONE component still assembling whole payloads in
@@ -417,7 +417,7 @@ for storage to keep 64 KB anyway. Rewritten to match the other recorders:
   longer maskable — it isn't stored either).
 - Full precommit green (2,998 tests).
 
-## Live-tail freshness gate (2026-07-04 — uncommitted)
+## Live-tail freshness gate (2026-07-04 — committed `c6217aec`)
 
 Observed after the load runs: the monitor kept streaming "new" WS messages
 for minutes after a test — the lossless backlog drain fires a UI broadcast
@@ -429,6 +429,50 @@ live-tail broadcast in the three high-volume producers
 (WebSocketMessageBuffer, WebSocketSessionBuffer, ExchangeBuffer). Rows
 landing late are still recorded and visible in history views — they just
 aren't broadcast as news. Missing timestamps default to broadcasting.
+
+## Pattern audit (2026-07-05): do the two bug classes repeat elsewhere?
+
+Johan asked whether the two WS bugs (whole-payload-in-RAM; stale-broadcast-
+as-live) exist elsewhere. Two full sweeps said yes. FIXED (this commit):
+
+- **Storage-side decompression bomb (the sharp one):** `Compression`'s
+  one-shot decompress had no output cap — a 64 KB gzip/br/zstd bomb inflated
+  to GBs on the recording path. Now `Compression.decompress_capped/3`
+  (streams input in 16 KB slices through the existing streaming
+  decompressors, aborts at `Defaults.max_decompressed_body_bytes`, 32 MiB
+  default) is used by `BodyStorage.maybe_decompress_body`; over the ceiling
+  the compressed bytes are stored as-is.
+- **Staged-body realization bound:** spilled-to-disk bodies past the same
+  ceiling are stored VERBATIM (full bytes stay on disk, compressed as
+  captured) instead of `File.read`-whole + uncapped decompress + redact.
+  Guarded in `Streaming.Recording.realize_body_if_needed` (skip the
+  realize tag) and defensively in `HttpExchangeRecorder.realize_staged_body`
+  (`:too_large` → use storage map verbatim).
+- **Three more ungated live-tail broadcasts** (same class as the freshness
+  fix): `HttpExchangeRecorder.broadcast_complete_exchange` (the DEFAULT
+  direct-insert path — twin of the gated ExchangeBuffer one),
+  `TestExecutionBuffer` (now stores a wall-clock capture ts and gates
+  `run_broadcast`), `WebSocketRecorder.broadcast_session_created`
+  (gated on `connected_at`; session UPDATES deliberately ungated — a live
+  close of an old session is fresh news and updates key in-place).
+
+DEFERRED (audited, judged lower risk — backlog):
+- H2 codec Phase-B `deferred_data` lacks H1's raw-byte cap in one edge
+  (unsupported content-encoding / inspection `:over_time` + lying
+  Content-Length, Phase-B body-matcher tenants only).
+- File-backed H1 mocks read the whole mock file before chunking
+  (operator-controlled size); could stream.
+- Replay executor buffers the whole replayed response (admin tooling).
+- Rule body-transform code is dead on the streaming path but still reachable
+  via the legacy evaluator — deletion candidate.
+- Connection-close broadcasts fire after retry backoff (~1.6 s bounded) —
+  gate for consistency someday.
+- Rule-execution broadcasts mint their timestamp at SAVE time, so a
+  freshness gate is ineffective until the real request time is threaded
+  through.
+- Monitor consumer prepends by ARRIVAL order (`stream_insert at: 0`), never
+  by embedded timestamp — producer gates are the only defence; consumer-side
+  ordering would be sturdier.
 
 ## Measurements + CONCLUSION (2026-07-04, WS load tiers vs L1+L3)
 
@@ -466,9 +510,10 @@ notes remain parked above for the same trigger.
   tenant-configured gates (HTTP rate-limit/pause, WS rate limit).
 - Follow-up parked: `H2HolderCodec.send_inbound/2` swallows inbound socket
   send errors (see L1 verification notes above).
-- Uncommitted in tree, UNRELATED to this work: `load_test/load_test.exs`,
-  `load_test/support/websocket_client.exs`,
-  `docs/PERFORMANCE_FINDINGS_AND_PLAN.md` edits, `docs/PROXY_PROTOCOL_FLOWS.md`
-  (previous WS load-test session).
+- Working tree clean as of 2026-07-05 (branch up to date with
+  `origin/024-streaming-bridging`). The load-test / doc edits from the previous
+  WS session (`load_test/load_test.exs`, `load_test/support/websocket_client.exs`,
+  `docs/PROXY_PROTOCOL_FLOWS.md`) all landed (`218effea`, `65d0650c`, and
+  siblings).
 - Box fact: macOS clamps listen backlog to `kern.ipc.somaxconn=128`; don't run
   simultaneous connect bursts ≥1500 against one listener.

@@ -81,6 +81,53 @@ defmodule ReactiveProxy.StreamBufferFreshnessTest do
     end
   end
 
+  describe "TestExecutionBuffer live-tail gate" do
+    test "stale-landing executions insert but do not broadcast; fresh ones do both" do
+      test_pid = self()
+
+      broadcast_fn = fn record_id, data ->
+        send(test_pid, {:test_broadcast, record_id, data.marker})
+      end
+
+      # Seed the buffer table directly with the stored tuple shape — a fresh
+      # capture and one 8 minutes old (backlog-drain shape).
+      fresh_id = seed_execution(DateTime.utc_now(), %{marker: :fresh}, broadcast_fn)
+
+      _stale_id =
+        seed_execution(
+          DateTime.add(DateTime.utc_now(), -480, :second),
+          %{marker: :stale},
+          broadcast_fn
+        )
+
+      {:ok, flushed} = ReactiveProxy.Testing.TestExecutionBuffer.flush()
+      assert flushed == 2
+
+      assert_receive {:test_broadcast, ^fresh_id, :fresh}, 1_000
+      refute_receive {:test_broadcast, _, :stale}, 100
+    end
+  end
+
+  defp seed_execution(captured_at, execution_data, broadcast_fn) do
+    # db_record columns must match the test_executions table exactly (the
+    # recorder passes attrs verbatim); the broadcast payload (execution_data)
+    # is free-form and carries the test marker.
+    {record_id, db_record} =
+      ReactiveProxy.Testing.TestExecutionRecorder.build_db_record(%{
+        test_id: Ecto.UUID.generate(),
+        tenant_id: Ecto.UUID.generate(),
+        execution_type: "mock",
+        execution_result: "success"
+      })
+
+    :ets.insert(
+      :test_execution_buffer,
+      {record_id, {db_record, execution_data, broadcast_fn, captured_at}}
+    )
+
+    record_id
+  end
+
   defp message_record(tenant_id, captured_at, preview) do
     id = Uniq.UUID.uuid7()
     session_db_id = Uniq.UUID.uuid7()

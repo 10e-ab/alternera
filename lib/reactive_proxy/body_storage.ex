@@ -821,9 +821,24 @@ defmodule ReactiveProxy.BodyStorage do
         {body, false}
 
       encoding when encoding in ["gzip", "x-gzip", "deflate", "br", "zstd"] ->
-        case ReactiveProxy.Compression.decompress(body, encoding) do
+        # Capped: a compressed body under the inline threshold can be a
+        # decompression bomb inflating to gigabytes — the storage path must
+        # never materialize unbounded output (docs/WS_RECORDER_DROP_RETHINK.md
+        # audit). Over the ceiling we store the compressed bytes as-is, same
+        # as any other decompression failure.
+        cap = ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+
+        case ReactiveProxy.Compression.decompress_capped(body, encoding, cap) do
           {:ok, decompressed} ->
             {decompressed, true}
+
+          {:error, :decompressed_too_large} ->
+            Logger.warning(
+              "Body (#{encoding}) decompresses past the #{cap}-byte storage ceiling — " <>
+                "storing compressed as-is"
+            )
+
+            {body, false}
 
           {:error, reason} ->
             Logger.warning("Failed to decompress body (#{encoding}): #{inspect(reason)}")

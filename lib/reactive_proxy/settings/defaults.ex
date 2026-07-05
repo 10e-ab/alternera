@@ -493,6 +493,18 @@ defmodule ReactiveProxy.Settings.Defaults do
     Keyword.get(proxy_defaults, :body_max_size_bytes, 104_857_600)
   end
 
+  @doc """
+  Output ceiling for storage-side body decompression AND the size past which
+  a staged (spilled-to-disk) body is stored verbatim instead of being read
+  back into memory for the decompress/redact pipeline. Bounds the gzip-bomb /
+  whole-body-in-RAM exposure on the recording path
+  (docs/WS_RECORDER_DROP_RETHINK.md audit). Default 32 MiB.
+  """
+  def max_decompressed_body_bytes do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, :max_decompressed_body_bytes, 33_554_432)
+  end
+
   @doc "Maximum WebSocket message body size to store (bytes)"
   def websocket_max_body_size_bytes do
     proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])

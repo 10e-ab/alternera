@@ -92,7 +92,9 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
   @impl true
   def handle_cast({:record, execution_data, broadcast_fn}, state) do
     {record_id, db_record} = TestExecutionRecorder.build_db_record(execution_data)
-    ts = System.monotonic_time(:millisecond)
+    # Capture time (wall clock) — gates the live-tail broadcast at flush so a
+    # backlog draining late doesn't stream stale "test executed" events as new.
+    ts = DateTime.utc_now()
     :ets.insert(@buffer_table, {record_id, {db_record, execution_data, broadcast_fn, ts}})
 
     {:noreply, put_in(state, [:stats, :total], state.stats.total + 1)}
@@ -157,9 +159,9 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
     # failures leave the rows for the next flush tick (always scheduled).
     case RecordingRetry.insert_classified("test_executions", db_records) do
       {:ok, _inserted} ->
-        Enum.each(batch, fn {record_id, {_db_record, execution_data, broadcast_fn, _ts}} ->
+        Enum.each(batch, fn {record_id, {_db_record, execution_data, broadcast_fn, ts}} ->
           :ets.delete(@buffer_table, record_id)
-          run_broadcast(broadcast_fn, record_id, execution_data)
+          run_broadcast(broadcast_fn, record_id, execution_data, ts)
         end)
 
         state = put_in(state, [:stats, :flushed], state.stats.flushed + batch_size)
@@ -186,9 +188,9 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
         %{durable: durable} =
           RecordingRetry.salvage_row_by_row("test_executions", rows, "[TestExecutionBuffer]", %{
             durable: fn id ->
-              {_db_record, execution_data, broadcast_fn, _ts} = Map.fetch!(by_id, id)
+              {_db_record, execution_data, broadcast_fn, ts} = Map.fetch!(by_id, id)
               :ets.delete(@buffer_table, id)
-              run_broadcast(broadcast_fn, id, execution_data)
+              run_broadcast(broadcast_fn, id, execution_data, ts)
             end,
             quarantine: fn id, _e ->
               :ets.delete(@buffer_table, id)
@@ -208,8 +210,15 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
     end
   end
 
-  defp run_broadcast(broadcast_fn, record_id, execution_data) do
-    broadcast_fn.(record_id, execution_data)
+  # Live-tail freshness gate (StreamBuffer.fresh?/1): a backlog draining
+  # after a DB stall must not stream stale "test executed" events as new —
+  # the rows are recorded and visible in history regardless.
+  defp run_broadcast(broadcast_fn, record_id, execution_data, captured_at) do
+    if ReactiveProxy.StreamBuffer.fresh?(captured_at) do
+      broadcast_fn.(record_id, execution_data)
+    else
+      :ok
+    end
   rescue
     error ->
       Logger.error("[TestExecutionBuffer] Broadcast failed: #{inspect(error)}")

@@ -865,6 +865,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             |> Map.put(:body, body)
             |> store_request_body(record_id, tenant_id, tenant)
 
+          :too_large ->
+            # Past the realization ceiling: store the staged file verbatim
+            # (full bytes on disk, compressed as captured) instead of
+            # materializing it in RAM for decompression/redaction.
+            Map.delete(storage_info, :realize_before_store)
+
           :capture_failed ->
             capture_failed_storage_result(storage_info[:size])
         end
@@ -1060,8 +1066,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         # twin in store_request_body/4) — read it here in the async commit
         # task and run the regular decompression/redaction/storage pipeline.
         case realize_staged_body(storage_info) do
-          {:ok, body} -> store_regular_response_body(body, storage_context)
-          :capture_failed -> capture_failed_storage_result(storage_info[:size])
+          {:ok, body} ->
+            store_regular_response_body(body, storage_context)
+
+          # Past the realization ceiling: store the staged file verbatim —
+          # see the request-side twin above.
+          :too_large ->
+            Map.delete(storage_info, :realize_before_store)
+
+          :capture_failed ->
+            capture_failed_storage_result(storage_info[:size])
         end
 
       {:ok, storage_info} ->
@@ -1076,29 +1090,49 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # deferred (`realize_before_store: true`), deleting the staging file —
   # the pipeline below writes its own file at the canonical path when the
   # body is large enough to spill again.
-  defp realize_staged_body(%{storage_type: :file, file_path: path}) when is_binary(path) do
-    result =
-      case File.read(path) do
-        {:ok, content} ->
-          {:ok, content}
+  defp realize_staged_body(%{storage_type: :file, file_path: path} = storage_info)
+       when is_binary(path) do
+    # Defense-in-depth twin of Streaming.Recording's staged_too_large?/1:
+    # never read a staged file past the realization ceiling back into
+    # memory — callers store the file verbatim instead
+    # (docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size,
+    # fall back to stat.
+    cap = ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+    size = Map.get(storage_info, :size) || file_size(path)
 
-        {:error, reason} ->
-          # The staged bytes are gone — mark the body capture_failed (L1.5)
-          # so the lost body is distinguishable from a genuinely empty one.
-          Logger.error(
-            "[HttpExchangeRecorder] failed to read staged body #{path}: " <>
-              "#{inspect(reason)} — marking body capture_failed"
-          )
+    if is_integer(size) and size > cap do
+      :too_large
+    else
+      result =
+        case File.read(path) do
+          {:ok, content} ->
+            {:ok, content}
 
-          :capture_failed
-      end
+          {:error, reason} ->
+            # The staged bytes are gone — mark the body capture_failed (L1.5)
+            # so the lost body is distinguishable from a genuinely empty one.
+            Logger.error(
+              "[HttpExchangeRecorder] failed to read staged body #{path}: " <>
+                "#{inspect(reason)} — marking body capture_failed"
+            )
 
-    _ = File.rm(path)
-    result
+            :capture_failed
+        end
+
+      _ = File.rm(path)
+      result
+    end
   end
 
   defp realize_staged_body(%{content: content}) when is_binary(content), do: {:ok, content}
   defp realize_staged_body(_), do: :capture_failed
+
+  defp file_size(path) do
+    case File.stat(path) do
+      {:ok, %{size: size}} -> size
+      _ -> nil
+    end
+  end
 
   defp handle_response_body_storage(response, storage_context) do
     # Check for raw collector first (from H2StreamWriter path - finalize in async Task)
@@ -1494,7 +1528,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp extract_query_params_and_clean_url(url), do: {%{}, to_string(url)}
 
+  # Live-tail freshness gate (twin of ExchangeBuffer's — this is the DEFAULT
+  # path when the exchange buffer is disabled): an exchange landing long
+  # after it completed (retry backoff, commit-task lag) is recorded and
+  # visible in history views, but not broadcast as news.
   defp broadcast_complete_exchange(exchange) do
+    if ReactiveProxy.StreamBuffer.fresh?(
+         Map.get(exchange, :responded_at) || Map.get(exchange, :requested_at)
+       ) do
+      do_broadcast_complete_exchange(exchange)
+    else
+      :ok
+    end
+  end
+
+  defp do_broadcast_complete_exchange(exchange) do
     tenant_id = exchange.tenant_id
 
     unless tenant_id do

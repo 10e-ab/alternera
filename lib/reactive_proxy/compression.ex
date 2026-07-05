@@ -153,6 +153,63 @@ defmodule ReactiveProxy.Compression do
   defp do_decompress(data, "identity"), do: {:ok, data}
   defp do_decompress(_data, _encoding), do: {:error, :unsupported_encoding}
 
+  # Input slice size for capped decompression. Small slices keep the
+  # per-call transient output bounded (worst case ≈ slice × max deflate
+  # ratio) — same trade the InspectionBuffer's incremental decode makes.
+  @capped_decompress_slice 16 * 1024
+
+  @doc """
+  Decompress with an output-size ceiling — the bomb-safe variant of
+  `decompress/2` for the storage/recording path
+  (docs/WS_RECORDER_DROP_RETHINK.md audit): a 64 KB gzip bomb can legally
+  inflate to gigabytes, and `decompress/2` would materialize all of it.
+
+  Feeds the input through the streaming decompressor in
+  #{@capped_decompress_slice}-byte slices and aborts with
+  `{:error, :decompressed_too_large}` once the output exceeds `max_bytes`.
+  Peak memory ≈ `max_bytes` + one slice's inflation.
+  """
+  @spec decompress_capped(binary(), encoding(), pos_integer()) :: decompress_result()
+  def decompress_capped(data, encoding, max_bytes)
+      when is_binary(data) and is_integer(max_bytes) and max_bytes > 0 do
+    case normalize_encoding(encoding) do
+      "identity" ->
+        {:ok, data}
+
+      normalized ->
+        case streaming_decompress_init(normalized) do
+          {:ok, stream} -> capped_decompress_loop(data, stream, [], 0, max_bytes)
+          {:error, reason} -> {:error, reason}
+        end
+    end
+  end
+
+  defp capped_decompress_loop(<<>>, stream, acc, _size, _max_bytes) do
+    _ = streaming_decompress_finish(stream)
+    {:ok, IO.iodata_to_binary(acc)}
+  end
+
+  defp capped_decompress_loop(data, stream, acc, size, max_bytes) do
+    slice = min(byte_size(data), @capped_decompress_slice)
+    <<chunk::binary-size(slice), rest::binary>> = data
+
+    case streaming_decompress_chunk(stream, chunk) do
+      {:ok, out, stream} ->
+        new_size = size + byte_size(out)
+
+        if new_size > max_bytes do
+          _ = streaming_decompress_finish(stream)
+          {:error, :decompressed_too_large}
+        else
+          capped_decompress_loop(rest, stream, [acc, out], new_size, max_bytes)
+        end
+
+      {:error, reason} ->
+        _ = streaming_decompress_finish(stream)
+        {:error, reason}
+    end
+  end
+
   defp safe_gunzip(data) do
     {:ok, :zlib.gunzip(data)}
   rescue

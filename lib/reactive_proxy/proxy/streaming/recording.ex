@@ -676,6 +676,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       not needs_recorder_pipeline?(storage, headers, tenant_id) ->
         {body, original_size, bs, ct}
 
+      # A spilled body past the realization ceiling is stored VERBATIM (the
+      # file already holds the full bytes) instead of being read back into
+      # memory for decompression/redaction — the recording path must never
+      # materialize whole large bodies in RAM
+      # (docs/WS_RECORDER_DROP_RETHINK.md audit). Same trade as truncated
+      # compressed captures: we can't redact what we won't inflate.
+      Map.get(storage, :storage_type) == :file and staged_too_large?(storage) ->
+        {body, original_size, bs, ct}
+
       Map.get(storage, :storage_type) == :file and not sync_view? ->
         {body, original_size, {:ok, Map.put(storage, :realize_before_store, true)}, ct}
 
@@ -687,6 +696,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   end
 
   defp realize_body_if_needed(passthrough, _headers, _tenant_id, _sync_view?), do: passthrough
+
+  defp staged_too_large?(storage) do
+    (Map.get(storage, :size) || 0) > ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+  end
 
   # A TRUNCATED compressed capture must NOT be rerouted through the recorder
   # pipeline: gunzipping a truncated gzip/br/zstd prefix is guaranteed to fail,
