@@ -1,24 +1,26 @@
 defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   @moduledoc """
-  Adaptive buffer for HTTP exchange inserts.
+  Decoupled buffer + flusher for HTTP exchange inserts.
 
-  Under normal load: Single inserts for immediate visibility.
-  Under high load: Buffers records and bulk inserts to reduce DB pool pressure.
+  Producers (`HttpExchangeRecorder`) write each prepared row DIRECTLY into a
+  public ETS buffer table via `record_exchange_async/3` — there is no GenServer
+  hop on the ingest path, so exchange ingest can never queue behind DB work. This
+  GenServer is the FLUSHER: on a short interval it drains the buffer in BOUNDED,
+  parallel batches (`flush_concurrency` chunks of `flush_batch_size` rows against
+  the TrafficRepo pool), then drains again immediately while a backlog remains
+  and idles at `flush_interval` once caught up. It never copies the whole table
+  and never blocks ingest. (Same design as `WebSocketMessageBuffer`.)
 
-  ## How it works
-
-  1. Tracks insert rate using a sliding window counter
-  2. When rate exceeds threshold, switches to buffering mode
-  3. In buffering mode, records accumulate in ETS and flush periodically
-  4. When rate drops below threshold, switches back to single inserts
-  5. Broadcasts happen AFTER successful DB insert (preserving current behavior)
+  Never-drop (`docs/WS_RECORDER_DROP_RETHINK.md`): a row leaves the buffer table
+  only when it is durably inserted or individually quarantined as poison. A
+  transient DB error keeps the rows for the next pass. The buffer table is owned
+  by `RecordingBufferTables`, so parked rows survive a crash of this process.
 
   ## Configuration
-
-  - `buffer_threshold`: Inserts/sec to trigger buffering (default: 500)
-  - `flush_interval`: Ms between flushes when buffering (default: 100)
-  - `flush_batch_size`: Max records per flush (default: 100)
-  - `rate_window`: Seconds for rate calculation (default: 5)
+  - `flush_interval`: ms between drain passes when idle (default: 100)
+  - `flush_batch_size`: rows per `insert_all` round-trip (default: 100)
+  - `flush_concurrency`: concurrent inserts per drain pass (default: 10)
+  - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
   """
 
   use GenServer
@@ -30,28 +32,21 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
 
-  # Configuration defaults
-  defp default_buffer_threshold,
-    do: Defaults.exchange_buffer(:buffer_threshold, 500)
-
-  defp default_flush_interval,
-    do: Defaults.exchange_buffer(:flush_interval_ms, 100)
-
-  defp default_flush_batch_size,
-    do: Defaults.exchange_buffer(:flush_batch_size, 100)
-
-  defp default_rate_window, do: Defaults.exchange_buffer(:rate_window_s, 5)
-
-  defp default_cooldown_threshold,
-    do: Defaults.exchange_buffer(:cooldown_threshold, 300)
-
-  # ETS tables
   @buffer_table :exchange_buffer
-  @rate_table :exchange_rate_counter
 
-  # Interval between retry flushes while failed rows are parked in the buffer
-  # table outside buffering mode (transient DB errors — see RecordingRetry).
+  # When a drain pass makes no progress but rows remain (transient DB error),
+  # back off this long before retrying instead of hot-spinning.
   @retry_interval_ms 1_000
+
+  defp default_flush_interval, do: Defaults.exchange_buffer(:flush_interval_ms, 100)
+  defp default_flush_batch_size, do: Defaults.exchange_buffer(:flush_batch_size, 100)
+
+  # Concurrent bulk-insert chunks per drain pass, across the TrafficRepo pool.
+  defp default_flush_concurrency, do: Defaults.exchange_buffer(:flush_concurrency, 10)
+
+  # Upper bound on rows drained per pass, so a huge backlog is drained
+  # incrementally (the GenServer stays responsive) instead of in one giant call.
+  defp default_max_rows_per_tick, do: Defaults.exchange_buffer(:max_rows_per_tick, 5_000)
 
   # Client API
 
@@ -60,216 +55,109 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   end
 
   @doc """
-  Records an exchange, either directly or via buffer depending on load.
-
-  Returns:
-  - `{:ok, :inserted}` - Single insert completed
-  - `{:ok, :buffered}` - Added to buffer for later flush
-  - `{:error, reason}` - Insert failed
-  """
-  def record_exchange(db_record, exchange, opts \\ []) do
-    GenServer.call(__MODULE__, {:record, db_record, exchange, opts})
-  end
-
-  @doc """
-  Async version - doesn't wait for result.
+  Buffer an HTTP exchange for durable insert. Writes straight into the ETS buffer
+  table (no GenServer round-trip); the flusher drains it. Fire-and-forget.
   """
   def record_exchange_async(db_record, exchange, opts \\ []) do
-    GenServer.cast(__MODULE__, {:record, db_record, exchange, opts})
+    buffer_insert(db_record, exchange, opts)
+    :ok
   end
 
-  @doc """
-  Returns current buffer statistics.
-  """
+  @doc "Synchronous alias — buffers the row and returns immediately."
+  def record_exchange(db_record, exchange, opts \\ []) do
+    buffer_insert(db_record, exchange, opts)
+    {:ok, :buffered}
+  end
+
+  @doc "Current buffer statistics."
   def stats do
     GenServer.call(__MODULE__, :stats)
   end
 
-  @doc """
-  Forces an immediate flush of the buffer.
-  """
+  @doc "Force a drain of the buffer to the DB. Returns `{:ok, flushed_count}`."
   def flush do
     GenServer.call(__MODULE__, :flush, 30_000)
   end
 
-  @doc """
-  Returns whether buffering is currently active.
-  """
-  def buffering_active? do
-    GenServer.call(__MODULE__, :buffering_active?)
+  @doc "Compatibility shim: this buffer always batches now."
+  def buffering_active?, do: true
+
+  @doc false
+  # Consumed by RecordingBufferTables, which creates (and owns) this table before
+  # the buffer starts so buffered rows survive a crash of this process.
+  def ets_table_specs do
+    [
+      # Buffer table: {id, {db_record, exchange, opts, monotonic_ms}}
+      {@buffer_table,
+       [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]}
+    ]
   end
 
-  # Server Implementation
+  # Server (the flusher)
 
   @impl true
   def init(opts) do
-    # Create ETS tables
     create_ets_tables()
 
-    # Configuration
     config = %{
-      buffer_threshold: Keyword.get(opts, :buffer_threshold, default_buffer_threshold()),
-      cooldown_threshold: Keyword.get(opts, :cooldown_threshold, default_cooldown_threshold()),
       flush_interval: Keyword.get(opts, :flush_interval, default_flush_interval()),
       flush_batch_size: Keyword.get(opts, :flush_batch_size, default_flush_batch_size()),
-      rate_window: Keyword.get(opts, :rate_window, default_rate_window())
+      flush_concurrency: Keyword.get(opts, :flush_concurrency, default_flush_concurrency()),
+      max_rows_per_tick: Keyword.get(opts, :max_rows_per_tick, default_max_rows_per_tick())
     }
-
-    state = %{
-      config: config,
-      buffering: false,
-      flush_timer: nil,
-      retry_timer: nil,
-      stats: %{
-        total_inserts: 0,
-        buffered_inserts: 0,
-        direct_inserts: 0,
-        flushes: 0,
-        mode_switches: 0
-      }
-    }
-
-    # Schedule rate cleanup
-    schedule_rate_cleanup(config.rate_window * 1000)
 
     Logger.info(
-      "[ExchangeBuffer] Started with threshold=#{config.buffer_threshold}/sec, " <>
-        "flush_interval=#{config.flush_interval}ms, batch_size=#{config.flush_batch_size}"
+      "[ExchangeBuffer] Started (decoupled flusher): flush_interval=#{config.flush_interval}ms, " <>
+        "batch_size=#{config.flush_batch_size}, concurrency=#{config.flush_concurrency}, " <>
+        "max_rows_per_tick=#{config.max_rows_per_tick}"
     )
 
-    # Rows can survive a crash of this process (the table is owned by
-    # RecordingBufferTables) — drain anything a previous incarnation left.
-    state =
-      case :ets.info(@buffer_table, :size) do
-        0 ->
-          state
-
-        leftover ->
-          Logger.info(
-            "[ExchangeBuffer] #{leftover} buffered records survived a restart, draining"
-          )
-
-          ensure_retry_scheduled(state, 0)
-      end
-
+    state = %{config: config, flush_timer: schedule_flush(0), flushes: 0}
     {:ok, state}
   end
 
   @impl true
-  def handle_call({:record, db_record, exchange, opts}, _from, state) do
-    # Increment rate counter
-    increment_rate_counter()
-
-    # Check current rate and decide mode
-    current_rate = calculate_current_rate(state.config.rate_window)
-    state = maybe_switch_mode(state, current_rate)
-
-    {result, state} =
-      if state.buffering do
-        # Buffer the record
-        buffer_record(db_record, exchange, opts)
-        {{:ok, :buffered}, update_stats(state, :buffered)}
-      else
-        # Direct insert
-        case do_single_insert(db_record, exchange, opts) do
-          :ok ->
-            {{:ok, :inserted}, update_stats(state, :direct)}
-
-          :buffered_for_retry ->
-            {{:ok, :buffered}, state |> update_stats(:buffered) |> ensure_retry_scheduled()}
-
-          {:error, reason} ->
-            {{:error, reason}, state}
-        end
-      end
-
-    {:reply, result, state}
+  def handle_call(:flush, _from, state) do
+    {total, state} = drain_until_stalled(state, 0)
+    {:reply, {:ok, total}, state}
   end
 
   @impl true
   def handle_call(:stats, _from, state) do
-    current_rate = calculate_current_rate(state.config.rate_window)
-    buffer_size = :ets.info(@buffer_table, :size)
-
-    stats =
-      Map.merge(state.stats, %{
-        buffering: state.buffering,
-        current_rate: current_rate,
-        buffer_size: buffer_size,
-        threshold: state.config.buffer_threshold
-      })
+    # `buffering`/`current_rate`/`threshold` are legacy fields kept so
+    # PerformanceMetrics' live report still renders — this buffer always batches.
+    stats = %{
+      buffer_size: :ets.info(@buffer_table, :size),
+      flushes: state.flushes,
+      buffering: true,
+      current_rate: 0.0,
+      threshold: 0
+    }
 
     {:reply, stats, state}
   end
 
   @impl true
-  def handle_call(:flush, _from, state) do
-    {flushed, state} = do_flush(state)
-    {:reply, {:ok, flushed}, maybe_schedule_retry(state)}
-  end
+  def handle_info(:flush_tick, state) do
+    max_rows = Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick())
+    {drained, state} = drain(state, max_rows)
 
-  @impl true
-  def handle_call(:buffering_active?, _from, state) do
-    {:reply, state.buffering, state}
-  end
+    emit_buffer_telemetry()
+    remaining = :ets.info(@buffer_table, :size)
 
-  @impl true
-  def handle_cast({:record, db_record, exchange, opts}, state) do
-    # Increment rate counter
-    increment_rate_counter()
-
-    # Check current rate and decide mode
-    current_rate = calculate_current_rate(state.config.rate_window)
-    state = maybe_switch_mode(state, current_rate)
-
-    state =
-      if state.buffering do
-        buffer_record(db_record, exchange, opts)
-        update_stats(state, :buffered)
-      else
-        case do_single_insert(db_record, exchange, opts) do
-          :ok -> update_stats(state, :direct)
-          :buffered_for_retry -> state |> update_stats(:buffered) |> ensure_retry_scheduled()
-          {:error, _reason} -> state
-        end
+    delay =
+      cond do
+        drained > 0 and remaining > 0 -> 0
+        remaining > 0 -> @retry_interval_ms
+        true -> state.config.flush_interval
       end
 
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_info(:flush_timer, state) do
-    {_flushed, state} = do_flush(state)
-
-    # Reschedule if still buffering
-    state =
-      if state.buffering do
-        %{state | flush_timer: schedule_flush(state.config.flush_interval)}
-      else
-        %{state | flush_timer: nil}
-      end
-
-    {:noreply, maybe_schedule_retry(state)}
-  end
-
-  @impl true
-  def handle_info(:retry_timer, state) do
-    state = %{state | retry_timer: nil}
-    {_flushed, state} = do_flush(state)
-    {:noreply, maybe_schedule_retry(state)}
-  end
-
-  @impl true
-  def handle_info(:rate_cleanup, state) do
-    cleanup_old_rate_entries(state.config.rate_window)
-    schedule_rate_cleanup(state.config.rate_window * 1000)
-    {:noreply, state}
+    {:noreply, %{state | flush_timer: schedule_flush(delay)}}
   end
 
   @impl true
   def terminate(_reason, state) do
-    # Flush remaining records on shutdown
-    {flushed, _state} = do_flush(state)
+    {flushed, _state} = drain_until_stalled(state, 0)
 
     if flushed > 0 do
       Logger.info("[ExchangeBuffer] Flushed #{flushed} records on shutdown")
@@ -278,185 +166,99 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     :ok
   end
 
-  # Private Functions
+  # Private
 
-  @doc false
-  # Consumed by RecordingBufferTables, which creates (and owns) these tables
-  # before this buffer starts so buffered rows survive a crash of this process.
-  def ets_table_specs do
-    [
-      # Buffer table: stores {id, {db_record, exchange, opts, timestamp}}
-      {@buffer_table,
-       [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]},
-      # Rate counter: stores {second_timestamp, count}
-      {@rate_table, [:named_table, :public, :set, {:write_concurrency, true}]}
-    ]
-  end
-
-  defp create_ets_tables do
-    # Fallback for standalone starts (tests) — in the application tree the
-    # tables already exist, created by RecordingBufferTables.
-    for {name, opts} <- ets_table_specs() do
-      if :ets.whereis(name) == :undefined do
-        :ets.new(name, opts)
-      end
-    end
-  end
-
-  defp increment_rate_counter do
-    second = System.system_time(:second)
-    :ets.update_counter(@rate_table, second, {2, 1}, {second, 0})
-  end
-
-  defp calculate_current_rate(window_seconds) do
-    now = System.system_time(:second)
-    start_time = now - window_seconds
-
-    # Sum all counts in the window
-    :ets.foldl(
-      fn {second, count}, acc ->
-        if second >= start_time, do: acc + count, else: acc
-      end,
-      0,
-      @rate_table
-    ) / window_seconds
-  end
-
-  defp cleanup_old_rate_entries(window_seconds) do
-    cutoff = System.system_time(:second) - window_seconds - 1
-
-    :ets.foldl(
-      fn {second, _count}, acc ->
-        if second < cutoff do
-          :ets.delete(@rate_table, second)
-        end
-
-        acc
-      end,
-      nil,
-      @rate_table
+  defp buffer_insert(db_record, exchange, opts) do
+    :ets.insert(
+      @buffer_table,
+      {db_record.id, {db_record, exchange, opts, System.monotonic_time(:millisecond)}}
     )
+
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.error("[ExchangeBuffer] buffer table missing on insert — exchange not buffered")
+      :ok
   end
 
-  defp maybe_switch_mode(state, current_rate) do
-    cond do
-      # Switch to buffering if rate exceeds threshold
-      not state.buffering and current_rate >= state.config.buffer_threshold ->
-        Logger.info(
-          "[ExchangeBuffer] Switching to BUFFERING mode (rate=#{Float.round(current_rate, 1)}/sec)"
-        )
+  # Drain up to `max_rows` from the buffer in bounded parallel batches. Only the
+  # DB round-trips run in Tasks; all ETS row deletes / post-insert work / salvage
+  # stay in this process so the never-drop accounting is race-free. Rows leave
+  # the buffer table ONLY on durable success; a failed or crashed chunk leaves
+  # its rows for the next pass.
+  defp drain(state, max_rows) do
+    # Skip any row that isn't the expected `{id, {db_record, exchange, opts, ts}}`
+    # shape — a malformed row must never crash a flush task or block its batch.
+    rows = Enum.filter(select_batch(max_rows), &match?({_, {_, _, _, _}}, &1))
 
-        emit_mode_change(:buffering, current_rate)
+    case rows do
+      [] ->
+        {0, state}
 
-        %{
-          state
-          | buffering: true,
-            flush_timer: schedule_flush(state.config.flush_interval),
-            stats: Map.update!(state.stats, :mode_switches, &(&1 + 1))
-        }
+      rows ->
+        concurrency =
+          max(Map.get(state.config, :flush_concurrency, default_flush_concurrency()), 1)
 
-      # Switch back to direct if rate drops below cooldown threshold
-      state.buffering and current_rate < state.config.cooldown_threshold ->
-        Logger.info(
-          "[ExchangeBuffer] Switching to DIRECT mode (rate=#{Float.round(current_rate, 1)}/sec)"
-        )
+        results =
+          rows
+          |> Enum.chunk_every(state.config.flush_batch_size)
+          |> Task.async_stream(
+            fn batch ->
+              start = System.monotonic_time(:microsecond)
+              db_records = Enum.map(batch, fn {_id, {db_record, _e, _o, _t}} -> db_record end)
+              result = RecordingRetry.insert_classified("http_exchanges", db_records)
+              {batch, result, System.monotonic_time(:microsecond) - start}
+            end,
+            max_concurrency: concurrency,
+            ordered: false,
+            timeout: :infinity
+          )
+          |> Enum.to_list()
 
-        emit_mode_change(:direct, current_rate)
+        Enum.reduce(results, {0, state}, fn
+          {:ok, {batch, result, duration}}, {total, acc} ->
+            {flushed, acc} = apply_flush_result(batch, result, duration, acc)
+            {total + flushed, acc}
 
-        # Cancel flush timer
-        if state.flush_timer, do: Process.cancel_timer(state.flush_timer)
+          {:exit, reason}, {total, acc} ->
+            Logger.error(
+              "[ExchangeBuffer] flush task exited (#{inspect(reason)}); rows kept for retry"
+            )
 
-        # Final flush before switching
-        {_flushed, state} = do_flush(state)
-
-        %{
-          state
-          | buffering: false,
-            flush_timer: nil,
-            stats: Map.update!(state.stats, :mode_switches, &(&1 + 1))
-        }
-        # If the final flush failed (transient DB error), the rows are still
-        # in the table — keep the retry tick alive in direct mode.
-        |> maybe_schedule_retry()
-
-      true ->
-        state
+            emit_error_telemetry(:bulk_insert_retrying)
+            {total, acc}
+        end)
     end
   end
 
-  defp buffer_record(db_record, exchange, opts) do
-    id = db_record.id
-    timestamp = System.monotonic_time(:millisecond)
-    :ets.insert(@buffer_table, {id, {db_record, exchange, opts, timestamp}})
+  # Drain repeatedly until a pass makes no progress (buffer empty, or only
+  # transient-failing rows remain). Bounded per pass; used by flush/0 + shutdown.
+  defp drain_until_stalled(state, acc) do
+    {n, state} =
+      drain(state, Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick()))
 
-    # Emit buffer size telemetry periodically (every 100 inserts)
-    buffer_size = :ets.info(@buffer_table, :size)
-
-    if rem(buffer_size, 100) == 0 do
-      emit_buffer_telemetry()
-    end
-  end
-
-  defp do_single_insert(db_record, exchange, opts) do
-    start_time = System.monotonic_time(:microsecond)
-
-    case RecordingRetry.insert_classified("http_exchanges", [db_record]) do
-      {:ok, _} ->
-        duration = System.monotonic_time(:microsecond) - start_time
-        emit_insert_telemetry(:direct, 1, duration)
-
-        # Broadcast and handle post-insert tasks
-        handle_post_insert(exchange, opts)
-        :ok
-
-      {:error, :retriable, e} ->
-        # Transient failure — park the row in the buffer table so the retry
-        # tick lands it later. Never dropped (docs/WS_RECORDER_DROP_RETHINK.md).
-        Logger.warning(
-          "[ExchangeBuffer] Single insert hit a transient error, buffering for retry: " <>
-            Exception.message(e)
-        )
-
-        emit_error_telemetry(:insert_retrying)
-        buffer_record(db_record, exchange, opts)
-        :buffered_for_retry
-
-      {:error, :poison, e} ->
-        Logger.error(
-          "[ExchangeBuffer] QUARANTINED poison exchange row — the database rejected it " <>
-            "permanently and it will NOT be recorded: #{Exception.message(e)}"
-        )
-
-        emit_error_telemetry(:poison_row_quarantined)
-        {:error, e}
-    end
-  end
-
-  defp do_flush(state) do
-    # Get all buffered records
-    records = :ets.tab2list(@buffer_table)
-
-    if Enum.empty?(records) do
-      {0, state}
+    if n > 0 do
+      drain_until_stalled(state, acc + n)
     else
-      # Process in batches
-      records
-      |> Enum.chunk_every(state.config.flush_batch_size)
-      |> Enum.reduce({0, state}, fn batch, {total_flushed, acc_state} ->
-        {flushed, acc_state} = flush_batch(batch, acc_state)
-        {total_flushed + flushed, acc_state}
-      end)
+      {acc, state}
     end
   end
 
-  defp flush_batch(batch, state) do
-    start_time = System.monotonic_time(:microsecond)
+  # Select up to `max_rows` `{id, value}` objects — bounded, never the whole table.
+  defp select_batch(max_rows) do
+    case :ets.select(@buffer_table, [{{:"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}], max_rows) do
+      {rows, _continuation} -> rows
+      :"$end_of_table" -> []
+    end
+  rescue
+    ArgumentError -> []
+  end
+
+  # Apply one chunk's insert RESULT — the DB round-trip already ran in the Task.
+  # Rows leave the buffer table only when durably inserted or quarantined.
+  defp apply_flush_result(batch, insert_result, duration, state) do
     batch_size = length(batch)
 
-    # Extract db_records for bulk insert
-    db_records = Enum.map(batch, fn {_id, {db_record, _exchange, _opts, _ts}} -> db_record end)
-
-    # Calculate buffer latency (time records spent in buffer)
     buffer_latencies =
       Enum.map(batch, fn {_id, {_db_record, _exchange, _opts, ts}} ->
         System.monotonic_time(:millisecond) - ts
@@ -465,14 +267,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     avg_buffer_latency = Enum.sum(buffer_latencies) / max(batch_size, 1)
     max_buffer_latency = Enum.max(buffer_latencies, fn -> 0 end)
 
-    # Bulk insert. Rows are only ever removed from the buffer table when they
-    # are durable in the DB or individually quarantined as poison — never
-    # deleted wholesale on failure (docs/WS_RECORDER_DROP_RETHINK.md).
-    case RecordingRetry.insert_classified("http_exchanges", db_records) do
+    case insert_result do
       {:ok, _inserted} ->
-        duration = System.monotonic_time(:microsecond) - start_time
-
-        # Remove from buffer and handle post-insert for each
         Enum.each(batch, fn {id, {_db_record, exchange, opts, _ts}} ->
           :ets.delete(@buffer_table, id)
           handle_post_insert(exchange, opts)
@@ -481,13 +277,12 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
         emit_insert_telemetry(:bulk, batch_size, duration)
         emit_flush_telemetry(batch_size, avg_buffer_latency, max_buffer_latency)
 
-        state = %{state | stats: Map.update!(state.stats, :flushes, &(&1 + 1))}
-        {batch_size, state}
+        {batch_size, %{state | flushes: state.flushes + 1}}
 
       {:error, :retriable, e} ->
         Logger.warning(
-          "[ExchangeBuffer] Bulk insert of #{batch_size} records hit a transient error, " <>
-            "keeping for retry: #{Exception.message(e)}"
+          "[ExchangeBuffer] Bulk insert of #{batch_size} records hit a transient " <>
+            "error, keeping for retry: #{Exception.message(e)}"
         )
 
         emit_error_telemetry(:bulk_insert_retrying)
@@ -534,9 +329,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     maybe_save_rule_executions(exchange, opts)
   end
 
-  # Live-tail freshness gate — see StreamBuffer.fresh?/1: exchanges landing
-  # long after they completed (backlog drain) are recorded but not broadcast
-  # as news.
+  # Live-tail freshness gate — see StreamBuffer.fresh?/1: exchanges landing long
+  # after they completed (backlog drain) are recorded but not broadcast as news.
   defp broadcast_complete_exchange(exchange, tenant_id) do
     if StreamBuffer.fresh?(Map.get(exchange, :responded_at) || Map.get(exchange, :requested_at)) do
       do_broadcast_complete_exchange(exchange, tenant_id)
@@ -546,7 +340,6 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   end
 
   defp do_broadcast_complete_exchange(exchange, tenant_id) do
-    # Build broadcast data (drop full bodies, keep previews)
     broadcast_exchange = %{
       id: exchange.id,
       method: exchange.method,
@@ -557,7 +350,6 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       responded_at: exchange.responded_at,
       client_ip: exchange.client_ip,
       client_protocol: Map.get(exchange, :client_protocol, "HTTP/1.1"),
-      # Protocol information (upstream)
       protocol_version: Map.get(exchange, :protocol_version),
       protocol_negotiated: Map.get(exchange, :protocol_negotiated, false),
       alpn_protocol: Map.get(exchange, :alpn_protocol),
@@ -571,7 +363,6 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       response_body_preview: Map.get(exchange, :response_body_preview),
       request_content_type: exchange.request_content_type,
       response_content_type: exchange.response_content_type,
-      # Body size and storage info
       request_body_size: Map.get(exchange, :request_body_size, 0),
       response_body_size: Map.get(exchange, :response_body_size, 0),
       request_storage_type: Map.get(exchange, :request_storage_type),
@@ -601,14 +392,11 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     test_result = Keyword.get(opts, :test_result)
 
     if test_result && test_result.test_executed do
-      # Add exchange_id and tenant_id for test execution creation
       test_result_with_ids =
         test_result
         |> Map.put(:exchange_id, exchange.id)
         |> Map.put(:tenant_id, exchange.tenant_id)
 
-      # Delegate to HttpExchangeRecorder for test execution creation
-      # This maintains the existing Ash-based test execution logic
       HttpExchangeRecorder.create_test_execution_from_result(test_result_with_ids)
     end
   end
@@ -622,69 +410,24 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     end
   end
 
-  defp schedule_flush(interval) do
-    Process.send_after(self(), :flush_timer, interval)
-  end
-
-  defp schedule_rate_cleanup(interval) do
-    Process.send_after(self(), :rate_cleanup, interval)
-  end
-
-  # Retry-tick management: while failed rows are parked in the buffer table
-  # and buffering mode is off (no flush timer running), a retry timer keeps
-  # draining them. In buffering mode the flush timer already retries.
-  defp ensure_retry_scheduled(state, delay \\ @retry_interval_ms)
-
-  defp ensure_retry_scheduled(%{retry_timer: nil} = state, delay) do
-    %{state | retry_timer: Process.send_after(self(), :retry_timer, delay)}
-  end
-
-  defp ensure_retry_scheduled(state, _delay), do: state
-
-  defp maybe_schedule_retry(state) do
-    if not state.buffering and :ets.info(@buffer_table, :size) > 0 do
-      ensure_retry_scheduled(state)
-    else
-      state
+  defp create_ets_tables do
+    # Fallback for standalone starts (tests). In the app tree the tables already
+    # exist, created by RecordingBufferTables.
+    for {name, opts} <- ets_table_specs() do
+      if :ets.whereis(name) == :undefined do
+        :ets.new(name, opts)
+      end
     end
   end
 
-  defp update_stats(state, :buffered) do
-    %{
-      state
-      | stats:
-          state.stats
-          |> Map.update!(:total_inserts, &(&1 + 1))
-          |> Map.update!(:buffered_inserts, &(&1 + 1))
-    }
-  end
-
-  defp update_stats(state, :direct) do
-    %{
-      state
-      | stats:
-          state.stats
-          |> Map.update!(:total_inserts, &(&1 + 1))
-          |> Map.update!(:direct_inserts, &(&1 + 1))
-    }
-  end
-
-  defp emit_mode_change(mode, rate) do
-    :telemetry.execute(
-      [:reactive_proxy, :exchange_buffer, :mode_change],
-      %{rate: rate},
-      %{mode: mode}
-    )
+  defp schedule_flush(interval) do
+    Process.send_after(self(), :flush_tick, interval)
   end
 
   defp emit_insert_telemetry(mode, count, duration_us) do
     :telemetry.execute(
       [:reactive_proxy, :exchange_buffer, :insert],
-      %{
-        count: count,
-        duration_us: duration_us,
-        per_record_us: div(duration_us, max(count, 1))
-      },
+      %{count: count, duration_us: duration_us, per_record_us: div(duration_us, max(count, 1))},
       %{mode: mode}
     )
   end
@@ -710,11 +453,9 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   end
 
   defp emit_buffer_telemetry do
-    buffer_size = :ets.info(@buffer_table, :size)
-
     :telemetry.execute(
       [:reactive_proxy, :exchange_buffer, :buffer_size],
-      %{size: buffer_size},
+      %{size: :ets.info(@buffer_table, :size)},
       %{}
     )
   end
