@@ -1327,64 +1327,74 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp handle_frame({:settings, true, _}, state), do: state
 
   defp handle_frame({:window_update, sid, increment}, state) do
-    case H2FlowControl.apply_window_update(state.flow, sid, increment) do
-      {:ok, new_flow} ->
-        # Apply update first, then drain any pending buffered bytes
-        # for the stream(s) that just got more window. sid == 0 means
-        # connection-level — every stream may have new headroom.
-        state = %{state | flow: new_flow}
-        drain_pending_for_window_update(state, sid)
+    # Late stream-level WINDOW_UPDATE for an already-released stream: applying it
+    # would recreate a permanent orphan entry in `flow.stream_send`
+    # (`release_stream/3` only purges while the stream is present), a
+    # per-connection memory leak nothing reclaims. The stream is gone — ignore
+    # it, mirroring the DATA-frame guard above. sid == 0 (connection level)
+    # always applies.
+    if sid != 0 and not is_map_key(state.streams, sid) do
+      state
+    else
+      case H2FlowControl.apply_window_update(state.flow, sid, increment) do
+        {:ok, new_flow} ->
+          # Apply update first, then drain any pending buffered bytes
+          # for the stream(s) that just got more window. sid == 0 means
+          # connection-level — every stream may have new headroom.
+          state = %{state | flow: new_flow}
+          drain_pending_for_window_update(state, sid)
 
-      {:error, :zero_increment} when sid == 0 ->
-        # RFC 7540 §6.9: a zero increment on the connection window is a
-        # CONNECTION error — orderly GOAWAY(PROTOCOL_ERROR) + close.
-        Logger.warning(
-          "[H2ConnectionHolder] zero-increment connection WINDOW_UPDATE — GOAWAY(PROTOCOL_ERROR)"
-        )
+        {:error, :zero_increment} when sid == 0 ->
+          # RFC 7540 §6.9: a zero increment on the connection window is a
+          # CONNECTION error — orderly GOAWAY(PROTOCOL_ERROR) + close.
+          Logger.warning(
+            "[H2ConnectionHolder] zero-increment connection WINDOW_UPDATE — GOAWAY(PROTOCOL_ERROR)"
+          )
 
-        send_frame(state, encode_goaway(0, protocol_error_code()))
+          send_frame(state, encode_goaway(0, protocol_error_code()))
 
-        state
-        |> broadcast_close({:protocol_error, :zero_window_increment})
-        |> Map.put(:closing?, true)
+          state
+          |> broadcast_close({:protocol_error, :zero_window_increment})
+          |> Map.put(:closing?, true)
 
-      {:error, :zero_increment} ->
-        # RFC 7540 §6.9: a zero increment on a stream is a STREAM error —
-        # RST_STREAM(PROTOCOL_ERROR), release the slot, keep the connection.
-        Logger.warning(
-          "[H2ConnectionHolder] zero-increment WINDOW_UPDATE on stream #{sid} — RST_STREAM(PROTOCOL_ERROR)"
-        )
+        {:error, :zero_increment} ->
+          # RFC 7540 §6.9: a zero increment on a stream is a STREAM error —
+          # RST_STREAM(PROTOCOL_ERROR), release the slot, keep the connection.
+          Logger.warning(
+            "[H2ConnectionHolder] zero-increment WINDOW_UPDATE on stream #{sid} — RST_STREAM(PROTOCOL_ERROR)"
+          )
 
-        send_frame(state, encode_rst_stream(sid, protocol_error_code()))
-        state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
-        release_stream(state, sid, {:protocol_error, :zero_window_increment})
+          send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+          state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
+          release_stream(state, sid, {:protocol_error, :zero_window_increment})
 
-      {:error, :overflow} when sid == 0 ->
-        # RFC 7540 §6.9.1: a flow-control window that exceeds 2^31-1 is a
-        # CONNECTION error of type FLOW_CONTROL_ERROR. Leaving the (now
-        # invalid) window in place would let subsequent sends exceed the
-        # peer's grant on every multiplexed stream — orderly GOAWAY + close.
-        Logger.error(
-          "[H2ConnectionHolder] connection WINDOW_UPDATE overflow — GOAWAY(FLOW_CONTROL_ERROR)"
-        )
+        {:error, :overflow} when sid == 0 ->
+          # RFC 7540 §6.9.1: a flow-control window that exceeds 2^31-1 is a
+          # CONNECTION error of type FLOW_CONTROL_ERROR. Leaving the (now
+          # invalid) window in place would let subsequent sends exceed the
+          # peer's grant on every multiplexed stream — orderly GOAWAY + close.
+          Logger.error(
+            "[H2ConnectionHolder] connection WINDOW_UPDATE overflow — GOAWAY(FLOW_CONTROL_ERROR)"
+          )
 
-        send_frame(state, encode_goaway(0, flow_control_error_code()))
+          send_frame(state, encode_goaway(0, flow_control_error_code()))
 
-        state
-        |> broadcast_close({:protocol_error, :window_overflow})
-        |> Map.put(:closing?, true)
+          state
+          |> broadcast_close({:protocol_error, :window_overflow})
+          |> Map.put(:closing?, true)
 
-      {:error, :overflow} ->
-        # RFC 7540 §6.9.1: a stream window overflow is a STREAM error of type
-        # FLOW_CONTROL_ERROR — RST_STREAM, release the slot, keep the
-        # connection (the corrupted window value dies with the stream).
-        Logger.error(
-          "[H2ConnectionHolder] WINDOW_UPDATE overflow on stream #{sid} — RST_STREAM(FLOW_CONTROL_ERROR)"
-        )
+        {:error, :overflow} ->
+          # RFC 7540 §6.9.1: a stream window overflow is a STREAM error of type
+          # FLOW_CONTROL_ERROR — RST_STREAM, release the slot, keep the
+          # connection (the corrupted window value dies with the stream).
+          Logger.error(
+            "[H2ConnectionHolder] WINDOW_UPDATE overflow on stream #{sid} — RST_STREAM(FLOW_CONTROL_ERROR)"
+          )
 
-        send_frame(state, encode_rst_stream(sid, flow_control_error_code()))
-        state = dispatch_to_caller(state, sid, {:rst_stream, flow_control_error_code()})
-        release_stream(state, sid, {:protocol_error, :window_overflow})
+          send_frame(state, encode_rst_stream(sid, flow_control_error_code()))
+          state = dispatch_to_caller(state, sid, {:rst_stream, flow_control_error_code()})
+          release_stream(state, sid, {:protocol_error, :window_overflow})
+      end
     end
   end
 
@@ -2052,6 +2062,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     state =
       case Map.fetch(state.streams, sid) do
         {:ok, %{request_done?: false}} ->
+          send_frame(state, encode_rst_stream(sid, @h2_no_error))
+          state
+
+        {:ok, %{pending_end_stream?: true}} ->
+          # `request_done?` is set when END_STREAM is QUEUED (window-blocked
+          # stream), but here it's still buffered behind flow control and never
+          # reached the upstream — which therefore still holds the stream open.
+          # `release_stream/3` below drops the buffered END_STREAM, so RST the
+          # stream to free the upstream slot in lockstep (else its open-stream
+          # count drifts and triggers REFUSED_STREAM bursts, exactly what the
+          # request_done?: false branch above guards against).
           send_frame(state, encode_rst_stream(sid, @h2_no_error))
           state
 

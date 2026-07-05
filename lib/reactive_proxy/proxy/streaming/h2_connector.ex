@@ -20,6 +20,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   @default_connect_timeout 10_000
   @default_handshake_timeout 5_000
 
+  # Bound on a single blocking upstream send. The holder is one GenServer that
+  # serializes writes AND inbound-frame processing for every multiplexed stream,
+  # so an unbounded `:ssl.send`/`:gen_tcp.send` to an upstream that stops draining
+  # would freeze the whole connection (no other stream's frames get processed,
+  # and the process can't read the WINDOW_UPDATE that might unblock it).
+  # `send_timeout_close: true` tears the socket down on timeout so the holder
+  # sees `{:error, :closed}` and cleans up rather than retrying a dead socket.
+  @send_timeout 30_000
+
   # SETTINGS identifiers we advertise (RFC 7540 §6.5.2).
   @settings_initial_window_size 0x4
 
@@ -234,7 +243,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   # WINDOW_UPDATE every ~32 KB stalls upstream from sending more DATA.
   @doc false
   @spec tcp_connect_options() :: list()
-  def tcp_connect_options, do: [:binary, active: false, packet: :raw, nodelay: true]
+  def tcp_connect_options,
+    do: [
+      :binary,
+      active: false,
+      packet: :raw,
+      nodelay: true,
+      send_timeout: @send_timeout,
+      send_timeout_close: true
+    ]
 
   # TLS base options for upstream H2. Includes TCP_NODELAY for the same
   # reason as the plaintext path — see tcp_connect_options/0.
@@ -245,6 +262,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       active: false,
       packet: :raw,
       nodelay: true,
+      send_timeout: @send_timeout,
+      send_timeout_close: true,
       alpn_advertised_protocols: [<<"h2">>],
       server_name_indication: String.to_charlist(host),
       versions: [:"tlsv1.3", :"tlsv1.2"],
@@ -312,20 +331,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # one monotonic deadline and clamp each recv to the remaining budget
     # (mirrors `H2ToH1Translator.step_recv_response_head/4`).
     deadline = System.monotonic_time(:millisecond) + timeout
-    read_until_settings(socket, scheme, H2FrameRouter.new(), deadline)
+    read_until_settings(socket, scheme, H2FrameRouter.new(), deadline, 0)
   end
 
-  defp read_until_settings(socket, scheme, router, deadline) do
+  defp read_until_settings(socket, scheme, router, deadline, acc_conn_send) do
     remaining = deadline - System.monotonic_time(:millisecond)
 
     if remaining <= 0 do
       {:error, :settings_timeout}
     else
-      do_read_until_settings(socket, scheme, router, deadline, remaining)
+      do_read_until_settings(socket, scheme, router, deadline, remaining, acc_conn_send)
     end
   end
 
-  defp do_read_until_settings(socket, scheme, router, deadline, remaining) do
+  defp do_read_until_settings(socket, scheme, router, deadline, remaining, acc_conn_send) do
     case do_recv(socket, scheme, 0, remaining) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(router, bytes) do
@@ -354,16 +373,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
                 # the 65 535 default and deadlocked large request bodies; a
                 # missed GOAWAY left the holder treating a shutting-down
                 # connection as healthy.
-                extra_conn_send =
-                  Enum.reduce(pre, 0, fn
-                    {:window_update, 0, inc}, acc -> acc + inc
-                    _frame, acc -> acc
-                  end)
+                # Include credit recovered from earlier SETTINGS-less batches
+                # (`acc_conn_send`) — a connection WINDOW_UPDATE(0) that arrived
+                # split across reads, before the SETTINGS batch, would otherwise
+                # be lost.
+                extra_conn_send = acc_conn_send + sum_conn_window_credit(pre)
 
                 {:ok, kw, extra_conn_send, trailing, H2FrameRouter.pending(new_router)}
 
               [] ->
-                read_until_settings(socket, scheme, new_router, deadline)
+                # No SETTINGS in this batch (whole batch is pre-SETTINGS frames,
+                # e.g. a WINDOW_UPDATE that arrived in its own read). `feed/2`
+                # already consumed these frames from the router, so fold their
+                # connection-window credit into the accumulator before recursing
+                # — otherwise it is discarded and the send window stays pinned.
+                read_until_settings(
+                  socket,
+                  scheme,
+                  new_router,
+                  deadline,
+                  acc_conn_send + sum_conn_window_credit(pre)
+                )
             end
 
           {:error, _} = err ->
@@ -379,6 +409,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       {:error, _} = err ->
         err
     end
+  end
+
+  # Sum the connection-level (stream 0) WINDOW_UPDATE increments in a batch of
+  # pre-SETTINGS frames — recovered as an initial send-window credit for the
+  # holder (CloudFront/Cloudflare grow the client's send window this way).
+  defp sum_conn_window_credit(frames) do
+    Enum.reduce(frames, 0, fn
+      {:window_update, 0, inc}, acc -> acc + inc
+      _frame, acc -> acc
+    end)
   end
 
   defp send_settings_ack(socket, scheme) do

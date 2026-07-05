@@ -1382,12 +1382,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     cap = Map.get(entry, :spy_buffer_cap) || SpyInjection.body_cap(state.tenant_id)
 
     cond do
-      end_stream? ->
-        flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = false, true)
-
+      # Over-cap takes precedence over end_stream: a final DATA frame that both
+      # completes the stream AND pushes the buffer past the cap must still be
+      # treated as overflow (spy evaluated with `<<>>`, truncated telemetry
+      # emitted) rather than materializing/inspecting the over-cap body. All
+      # buffered bytes are still forwarded and END_STREAM still travels — pass
+      # the real `end_stream?` so the final case isn't split into a dangling
+      # half-open stream.
       new_size > cap ->
         emit_spy_body_truncated(state, sid, new_size, cap)
-        flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = true, false)
+        flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = true, end_stream?)
+
+      end_stream? ->
+        flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = false, true)
 
       true ->
         # Ack on accumulation: the chunk is consumed into a buffer bounded
@@ -4357,10 +4364,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # H2 → H1 / bridge tag — reflect it. A non-bridged H2 stream leaves
     # upstream defaulting to HTTP/2 (see `Recording`), i.e. H2 → H2.
     ctx =
-      if Map.get(stream, :bridge_translator) do
-        Map.put(base, :upstream_protocol, "HTTP/1.1")
-      else
-        base
+      cond do
+        # A mock/synthetic response never contacted an upstream — blank the
+        # upstream/transport fields so the recorder and Observatory don't
+        # misrepresent it as a genuine HTTP/2 fetch (which is what leaving
+        # `upstream_protocol` unset would do: Recording defaults it to HTTP/2).
+        # Parity with H1PoolForwarder.emit_mock_recording/3.
+        Map.get(stream, :mock_served?, false) ->
+          base
+          |> Map.put(:upstream_protocol, nil)
+          |> Map.put(:alpn_protocol, nil)
+          |> Map.put(:outbound_connection_id, nil)
+
+        Map.get(stream, :bridge_translator) ->
+          Map.put(base, :upstream_protocol, "HTTP/1.1")
+
+        true ->
+          base
       end
 
     ctx =
