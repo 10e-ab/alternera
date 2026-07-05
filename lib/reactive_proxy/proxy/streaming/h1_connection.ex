@@ -145,6 +145,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                  response_body_mode: :none,
                  response_body_remaining: 0,
                  response_status: nil,
+                 # Reset per request so a prior chunked response's trailers on a
+                 # pooled connection don't leak into request N+1's recording (the
+                 # :none/:content_length recv paths never clear this field).
+                 response_trailers: [],
                  request_count: conn.request_count + 1
              }}
 

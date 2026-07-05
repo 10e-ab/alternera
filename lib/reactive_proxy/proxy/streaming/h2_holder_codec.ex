@@ -2105,18 +2105,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = %{state | streams: Map.put(state.streams, sid, new_entry)}
 
         cond do
-          # Over-cap takes precedence over end_stream so the
-          # `[:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched]`
-          # telemetry fires for the "request body decompresses past cap
-          # in a single inbound DATA frame" case (typical for small
-          # gzipped bodies that decompress 1000:1). Without this, a
-          # single DATA frame carrying end_stream + an over-cap body
-          # would take the end-of-stream branch and complete the buffer
-          # quietly via `dispatch_deferred_end_stream` — emitting
-          # `body_inspection.skipped(:over_cap)` but never the
-          # `over_cap_dispatched` event that proves the mid-stream
-          # early-flush path ran.
-          new_buffer.state == :over_cap ->
+          # Any terminal inspection state (`:over_cap`, `:over_time`,
+          # `:encoding_unsupported`) means body matchers can no longer fire and
+          # `InspectionBuffer.feed/2` has become a no-op that no longer accounts
+          # size — so `:over_cap` can never trip again. If we kept the
+          # `true -> state` "keep accumulating" branch for `:over_time` /
+          # `:encoding_unsupported`, `deferred_data` would grow unbounded for the
+          # rest of the (still window-credited) request body. Flushing here stops
+          # the accumulation for all three, mirroring the over-cap precedence over
+          # end_stream (so the mid-stream early-flush path runs even when the
+          # final DATA frame both crosses the terminal state and carries
+          # end_stream).
+          new_buffer.state in [:over_cap, :over_time, :encoding_unsupported] ->
             flush_deferred_overcap(state, sid, end_stream?)
 
           end_stream? ->
@@ -2286,10 +2286,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp handle_inbound_frame({:push_promise, sid, _promised_id, _block}, state) do
-    # Servers send PUSH_PROMISE; clients sending it is a protocol error.
-    send_inbound_rst(state, sid, @h2_protocol_error)
-    state
+  defp handle_inbound_frame({:push_promise, _sid, _promised_id, _block}, state) do
+    # RFC 7540 §6.6: a client cannot push, so receipt of PUSH_PROMISE MUST be
+    # treated as a CONNECTION error of type PROTOCOL_ERROR — not a stream RST.
+    # Closing the connection also sidesteps the shared-HPACK-decoder desync that
+    # a stream-level RST would cause here (we never decode `_block`, so its
+    # dynamic-table entries would be lost for every later HEADERS frame).
+    Logger.warning(
+      "[H2HolderCodec] inbound PUSH_PROMISE from client (illegal) — GOAWAY(PROTOCOL_ERROR)"
+    )
+
+    send_inbound_goaway(state, @h2_protocol_error)
+    close(state, {:protocol_error, :client_push_promise})
   end
 
   defp handle_inbound_frame({:continuation, _sid, _end_headers?, _block}, state) do
@@ -3691,20 +3699,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp handle_holder_event(state, _holder_pid, {:settings_changed, _diff}), do: state
 
   defp do_handle_goaway(state, code) do
-    # Forward GOAWAY to inbound peer. We use last_inbound_stream_id from
-    # our perspective (highest sid we've completed). Conservative: we
-    # don't aggressively close streams that map to upstream ids > last;
-    # the holder already RST'd those, and the per-stream RST events
-    # will arrive separately and trigger release_stream.
-    last_inbound_id =
+    # Forward GOAWAY to inbound peer. last_stream_id is the highest inbound sid
+    # we may have acted on — see `last_processed_inbound_sid/1`.
+    last_inbound_id = last_processed_inbound_sid(state)
+
+    frame = encode_frame(0x7, 0, 0, <<0::1, last_inbound_id::31, code::32>>)
+    send_inbound(state, frame)
+    state
+  end
+
+  # RFC 9113 §6.8: GOAWAY's last_stream_id must be the highest-numbered inbound
+  # stream the receiver might have taken action on — so a compliant client
+  # doesn't retry already-processed (possibly non-idempotent) requests.
+  # `Map.keys(state.streams)` only sees streams still OPEN; completed ones are
+  # removed by `release_stream/3`, so after N clean exchanges the map may be
+  # empty and report 0 — telling the client none of its N requests were handled.
+  # `highest_inbound_sid` persists the true high-water mark; the max with the
+  # open set is belt-and-suspenders (open sids are always ≤ highest_inbound_sid).
+  defp last_processed_inbound_sid(state) do
+    open_max =
       case Map.keys(state.streams) do
         [] -> 0
         ids -> Enum.max(ids)
       end
 
-    frame = encode_frame(0x7, 0, 0, <<0::1, last_inbound_id::31, code::32>>)
-    send_inbound(state, frame)
-    state
+    max(state.highest_inbound_sid, open_max)
   end
 
   ## ── T026: bridge translator response events ──────────────────────────
@@ -4478,12 +4497,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp send_inbound_goaway(state, code) do
-    last_id =
-      case Map.keys(state.streams) do
-        [] -> 0
-        ids -> Enum.max(ids)
-      end
-
+    last_id = last_processed_inbound_sid(state)
     send_inbound(state, encode_frame(0x7, 0, 0, <<0::1, last_id::31, code::32>>))
   end
 

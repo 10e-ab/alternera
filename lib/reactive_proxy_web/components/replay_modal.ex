@@ -443,6 +443,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   end
 
   def handle_async(:send_replay, {:ok, {:error, message}}, socket) do
+    Logger.warning("[ReplayModal] Replay request failed: #{inspect(message)}")
     {:noreply, assign(socket, sending: false, response: nil, response_error: message)}
   end
 

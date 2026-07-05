@@ -795,7 +795,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     bytes_u2c = Map.get(summary, :bytes_upstream_to_client, 0)
     close_reason = Map.get(summary, :close_reason, :half_close)
 
-    WebSocketRecorder.update_stats(session_id, bytes_c2u, bytes_u2c)
+    # update_stats/3 writes arg 2 -> bytes_sent, arg 3 -> bytes_received, and by
+    # this system's convention server->client is "sent", client->server is
+    # "received" (see WebSocketRecorder.bump_counters/4).
+    WebSocketRecorder.update_stats(session_id, bytes_u2c, bytes_c2u)
     WebSocketRecorder.record_close(session_id, nil, Atom.to_string(close_reason))
     :ok
   rescue

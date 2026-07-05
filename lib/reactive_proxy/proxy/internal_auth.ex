@@ -112,10 +112,24 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
           if System.monotonic_time(:millisecond) <= expires_at do
             {:ok, payload}
           else
+            # Expired single-use token presented — audit trail for this
+            # privileged, tenant-impersonating auth path. Token value is a
+            # secret and deliberately not logged.
+            Logger.warning(
+              "[InternalAuth] Rejected expired internal-auth token for tenant " <>
+                "#{inspect(payload[:tenant_id])}"
+            )
+
             :error
           end
 
         _ ->
+          # Unknown or already-consumed token — a forged/replayed attempt on a
+          # privileged auth path leaves a trace here.
+          Logger.warning(
+            "[InternalAuth] Rejected unknown or already-consumed internal-auth token"
+          )
+
           :error
       end
 

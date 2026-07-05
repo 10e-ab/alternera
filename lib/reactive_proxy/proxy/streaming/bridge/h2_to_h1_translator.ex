@@ -628,7 +628,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end
   end
 
-  defp finish_request_body(conn, :content_length, _trailers) do
+  defp finish_request_body(conn, :content_length, trailers) do
+    # HTTP/1.1 content-length framing has no terminator to carry trailers, so
+    # client-sent request trailers are legitimately unconveyable here — but log
+    # before dropping, mirroring the sibling h1_to_h2_translator response path.
+    if trailers && IO.iodata_length(trailers) > 0 do
+      Logger.warning(
+        "[H2ToH1Translator] dropping request trailers on content-length-framed body; " <>
+          "HTTP/1.1 content-length framing cannot convey trailers"
+      )
+    end
+
     {:ok, %{conn | phase: :request_done}}
   end
 

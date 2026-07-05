@@ -385,7 +385,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     [{":status", Integer.to_string(status_code)} | regular]
   end
 
-  defp reject_informational_body_framing(headers, status) when status in 100..199 do
+  # RFC 9110 §6.4.1 / §6.1: a server MUST NOT send `content-length` or
+  # `transfer-encoding` on a 1xx (Informational) or 204 (No Content) response —
+  # zero body bytes follow, so a stray framing header is a desync hazard.
+  defp reject_informational_body_framing(headers, status)
+       when status in 100..199 or status == 204 do
     Enum.reject(headers, fn {k, _} ->
       String.downcase(k) in ["content-length", "transfer-encoding"]
     end)
@@ -420,6 +424,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     h1 =
       regular
       |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      # Mirror response_h1_to_h2: strip body-framing headers on 1xx/204 so a
+      # non-conformant H2 upstream can't forward a stray content-length /
+      # transfer-encoding onto a bodyless H1 response head.
+      |> reject_informational_body_framing(status)
       # Drop any upstream response field whose name/value embeds CR/LF/NUL.
       # `serialize/1` emits `[k, ": ", v, "\r\n"]` verbatim, so an unvalidated
       # `\r\n` in a value would inject additional header lines (response

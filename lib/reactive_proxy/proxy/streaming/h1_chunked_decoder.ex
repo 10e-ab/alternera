@@ -204,8 +204,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
   defp parse_chunk_size(line) do
     [hex_part | _] = String.split(line, ";", parts: 2)
 
+    # RFC 7230 §4.1: chunk-size = 1*HEXDIG. Any trailing bytes not introduced by
+    # ";" (chunk-ext) must be rejected, not silently truncated — accepting e.g.
+    # "5xyz" as size 5 is a chunk-boundary smuggling differential vs a stricter hop.
     case Integer.parse(String.trim(hex_part), 16) do
-      {n, _} when n >= 0 -> {:ok, n}
+      {n, ""} when n >= 0 -> {:ok, n}
       _ -> :error
     end
   end

@@ -200,6 +200,16 @@ defmodule ReactiveProxy.Proxy.Connect do
 
   defp parse_connect_target(other), do: parse_host_port_string(to_string(other))
 
+  defp parse_host_port_string("[" <> rest = host_port) do
+    # Bracketed IPv6 literal authority, e.g. "[::1]:8443" or "[::1]". Splitting
+    # on every ":" would shatter the address, so peel the bracketed host first.
+    case String.split(rest, "]", parts: 2) do
+      [ipv6, ""] -> {ipv6, 443}
+      [ipv6, ":" <> port_str] -> {ipv6, safe_parse_port(port_str)}
+      _ -> invalid_host_port(host_port)
+    end
+  end
+
   defp parse_host_port_string(host_port) do
     case String.split(host_port, ":") do
       [host, port_str] ->
@@ -209,9 +219,13 @@ defmodule ReactiveProxy.Proxy.Connect do
         {host, 443}
 
       _ ->
-        Logger.error("Invalid host:port format: #{host_port}")
-        {host_port, 443}
+        invalid_host_port(host_port)
     end
+  end
+
+  defp invalid_host_port(host_port) do
+    Logger.error("Invalid host:port format: #{host_port}")
+    {host_port, 443}
   end
 
   defp safe_parse_port(port_str) do
@@ -2350,6 +2364,7 @@ defmodule ReactiveProxy.Proxy.Connect do
             "keep-alive",
             "proxy-authenticate",
             "proxy-authorization",
+            "te",
             "trailer",
             "upgrade",
             "proxy-connection"
