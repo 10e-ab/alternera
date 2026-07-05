@@ -209,9 +209,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   defp connect(host, port, :https, opts, timeout) do
     host_charlist = String.to_charlist(host)
-    tls_opts = build_tls_opts(host, opts)
 
-    :ssl.connect(host_charlist, port, tls_opts, timeout)
+    case build_tls_opts(host, opts) do
+      {:ok, tls_opts} ->
+        :ssl.connect(host_charlist, port, tls_opts, timeout)
+
+      {:error, reason} ->
+        # SECURITY (fail-closed TLS): tenant TLS policy unresolved — refuse
+        # rather than downgrade to verify_none. See tenant_tls_opts/2.
+        Logger.error(
+          "[H2Connector] refusing outbound TLS to #{host}: tenant TLS options " <>
+            "unavailable (#{inspect(reason)})"
+        )
+
+        {:error, {:tls_verification_failed, reason}}
+    end
   end
 
   # TCP_NODELAY is mandatory for HTTP/2: the protocol relies on prompt
@@ -248,32 +260,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # prepend it once we're done.
     base = tls_connect_base_options(host)
 
-    tenant_opts = tenant_tls_opts(Keyword.get(opts, :tenant_id), host)
-    explicit = Keyword.get(opts, :tls_opts, [])
+    case tenant_tls_opts(Keyword.get(opts, :tenant_id), host) do
+      {:ok, tenant_opts} ->
+        explicit = Keyword.get(opts, :tls_opts, [])
 
-    merged =
-      base
-      |> Keyword.merge(tenant_opts)
-      |> Keyword.merge(explicit)
+        merged =
+          base
+          |> Keyword.merge(tenant_opts)
+          |> Keyword.merge(explicit)
 
-    [:binary | merged]
-  end
-
-  defp tenant_tls_opts(nil, _host), do: [verify: :verify_none]
-
-  defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
-    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
-      {:ok, opts} ->
-        opts
+        {:ok, [:binary | merged]}
 
       {:error, reason} ->
-        Logger.warning(
-          "[H2Connector] tenant TLS options unavailable for #{tenant_id}/#{host}: " <>
-            "#{inspect(reason)} — falling back to verify_none"
-        )
-
-        [verify: :verify_none]
+        {:error, reason}
     end
+  end
+
+  # `nil` tenant carries no policy to resolve; keep the pre-existing behavior.
+  # `get_ssl_options/2` already returns {:ok,_} | {:error,_} — an {:error,_}
+  # (tenant missing / DB error / build failure, NOT the benign no-CA case)
+  # now fails the connection closed rather than downgrading to verify_none.
+  defp tenant_tls_opts(nil, _host), do: {:ok, [verify: :verify_none]}
+
+  defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
+    ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host)
   end
 
   ## ── preface + initial SETTINGS ──────────────────────────────────────────

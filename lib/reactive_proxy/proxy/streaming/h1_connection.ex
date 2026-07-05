@@ -563,31 +563,57 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     scheme = Keyword.get(opts, :scheme, :http)
     timeout = Keyword.get(opts, :connect_timeout_ms, @connect_timeout_default)
 
-    # SECURITY (SSRF): the streaming H1 pool resolves its upstream from the
-    # client-controlled request target, so it must enforce the same SSRF guard
-    # the CONNECT tunnel does — otherwise a request to a private/loopback/cloud-
-    # metadata address would be forwarded unchecked.
-    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    cond do
+      # SECURITY (self-loop): refuse a target whose port is the proxy's own
+      # listen port, regardless of hostname OR SSRF allowlist. SsrfProtection's
+      # allowlist (dev/test: ["localhost","127.0.0.1"]) short-circuits its
+      # loopback check, so without this an allowlisted `host:proxy_port` target
+      # would recurse into the proxy's own listener (accept → parse → reconnect).
+      # Mirrors Http2Handler.authority_points_to_self?/1 and the retired
+      # byte_faithful_forward self_loop?/2.
+      points_to_self?(port) ->
+        Logger.warning("[H1Connection] refusing self-loop upstream #{host}:#{port}")
+        {:error, {:self_loop, host, port}}
 
-    case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
-           allowlist: ssrf_allowlist
-         ) do
-      :ok ->
-        case scheme do
-          :http ->
-            connect_tcp(host, port, timeout)
+      # SECURITY (SSRF): the streaming H1 pool resolves its upstream from the
+      # client-controlled request target, so it must enforce the same SSRF guard
+      # the CONNECT tunnel does — otherwise a request to a private/loopback/cloud-
+      # metadata address would be forwarded unchecked.
+      true ->
+        ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-          :https ->
-            tenant_id = Keyword.get(opts, :tenant_id)
-            explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
-            connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+        case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
+               allowlist: ssrf_allowlist
+             ) do
+          :ok ->
+            case scheme do
+              :http ->
+                connect_tcp(host, port, timeout)
+
+              :https ->
+                tenant_id = Keyword.get(opts, :tenant_id)
+                explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
+                connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+            end
+
+          {:error, reason} ->
+            Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
+            {:error, {:ssrf_blocked, reason}}
         end
-
-      {:error, reason} ->
-        Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
-        {:error, {:ssrf_blocked, reason}}
     end
   end
+
+  # The proxy's own listen port. A resolved upstream port equal to this means
+  # the request target points back at the proxy's listener; there is no
+  # legitimate upstream on the proxy's own port (regardless of hostname), so
+  # refuse it unconditionally. Mirrors the lookup in Http2Handler.
+  defp points_to_self?(port) when is_integer(port) do
+    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    port == Keyword.get(proxy_config, :port, Keyword.get(proxy_defaults, :port, 8888))
+  end
+
+  defp points_to_self?(_), do: false
 
   defp connect_tcp(host, port, timeout) do
     opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
@@ -614,30 +640,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       {:nodelay, true}
     ]
 
-    tenant_opts = tenant_tls_opts(tenant_id, host)
-    opts = base_opts ++ tenant_opts ++ explicit_tls_opts
+    case tenant_tls_opts(tenant_id, host) do
+      {:ok, tenant_opts} ->
+        opts = base_opts ++ tenant_opts ++ explicit_tls_opts
 
-    case :ssl.connect(String.to_charlist(host), port, opts, timeout) do
-      {:ok, socket} -> {:ok, socket, :tls}
-      {:error, reason} -> {:error, {:tls_connect_failed, reason}}
+        case :ssl.connect(String.to_charlist(host), port, opts, timeout) do
+          {:ok, socket} -> {:ok, socket, :tls}
+          {:error, reason} -> {:error, {:tls_connect_failed, reason}}
+        end
+
+      {:error, reason} ->
+        # SECURITY (fail-closed TLS): the tenant's TLS policy could not be
+        # resolved — tenant missing / DB error / opts-build failure, NOT the
+        # benign "no custom CA" case (that returns {:ok, verify_peer opts}).
+        # Refuse the outbound connection rather than silently downgrading to
+        # verify_none, restoring the fail-closed boundary the deleted Mint pool
+        # enforced (a verify_none downgrade would MITM-expose the upstream leg).
+        Logger.error(
+          "[H1Connection] refusing outbound TLS to #{host}: tenant #{inspect(tenant_id)} " <>
+            "TLS options unavailable (#{inspect(reason)})"
+        )
+
+        {:error, {:tls_verification_failed, reason}}
     end
   end
 
-  defp tenant_tls_opts(nil, _host), do: []
+  # `nil` tenant carries no policy to resolve; keep the pre-existing behavior
+  # (empty tenant opts). `get_ssl_options/2` already returns {:ok,_} | {:error,_}.
+  defp tenant_tls_opts(nil, _host), do: {:ok, []}
 
   defp tenant_tls_opts(tenant_id, host) do
-    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
-      {:ok, opts} ->
-        opts
-
-      {:error, reason} ->
-        Logger.warning(
-          "[H1Connection] tenant TLS options unavailable for #{tenant_id}/#{host}: " <>
-            "#{inspect(reason)} — falling back to verify_none"
-        )
-
-        [{:verify, :verify_none}]
-    end
+    ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host)
   end
 
   ## ── transport helpers ────────────────────────────────────────────────

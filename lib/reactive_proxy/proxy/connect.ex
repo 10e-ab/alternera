@@ -749,6 +749,10 @@ defmodule ReactiveProxy.Proxy.Connect do
           "[CONNECT] Unknown protocol (0x#{Integer.to_string(first_byte, 16)}), trying SSL"
         )
 
+        # Forward the tenant-derived ALPN list (not nil) so a tenant restricted
+        # to http/1.1-only inbound still can't negotiate h2 on this fallback —
+        # perform_ssl_handshake only applies :alpn_preferred_protocols when the
+        # list is non-nil.
         perform_ssl_handshake(
           socket,
           cert_file,
@@ -758,7 +762,7 @@ defmodule ReactiveProxy.Proxy.Connect do
           request_data,
           user_id,
           auth_info,
-          nil
+          alpn_protocols
         )
     end
   end
@@ -1161,6 +1165,20 @@ defmodule ReactiveProxy.Proxy.Connect do
         Logger.error("Exception in mocked SSL termination for #{host}: #{inspect(error)}")
         :gen_tcp.close(client_socket)
     catch
+      # `read_ssl_body/4` throws `{:continue_send_failed, reason}` when the
+      # interim "100 Continue" :ssl.send fails (Expect: 100-continue on a mocked
+      # HTTPS request + a transient TLS write error). Without this clause the
+      # throw escaped uncaught and crashed the connection process instead of the
+      # graceful close every other error branch here performs.
+      :throw, {:continue_send_failed, reason} ->
+        Logger.error(
+          "Failed to send 100-Continue during mocked SSL termination for #{host}: " <>
+            "#{inspect(reason)}"
+        )
+
+        :gen_tcp.close(client_socket)
+        :error
+
       :exit, reason ->
         Logger.error("Process exit during mocked SSL termination for #{host}: #{inspect(reason)}")
         :gen_tcp.close(client_socket)
@@ -1391,29 +1409,36 @@ defmodule ReactiveProxy.Proxy.Connect do
     inbound_id = if auth_info, do: Map.get(auth_info, :inbound_connection_id)
 
     # Legacy parse-reserialize SSL forwarding was removed (feature 024), so
-    # `maybe_dispatch_streaming_ssl` always takes ownership and returns
-    # `:handled` (the streaming forwarder, or a 502 refusal). The match asserts
-    # that invariant — a regression would crash loudly rather than silently.
-    :handled =
-      maybe_dispatch_streaming_ssl(
-        ssl_socket,
-        client_ip,
-        tenant_id,
-        user_id,
-        auth_info,
-        host,
-        port
-      )
+    # `maybe_dispatch_streaming_ssl` always takes ownership: `:handled` (the
+    # streaming forwarder finished, or a 502 refusal) or `:hijacked` (a wss
+    # upgrade handed the socket to WebSocketRelay). The match asserts that
+    # invariant — a regression would crash loudly rather than silently.
+    case maybe_dispatch_streaming_ssl(
+           ssl_socket,
+           client_ip,
+           tenant_id,
+           user_id,
+           auth_info,
+           host,
+           port
+         ) do
+      :handled ->
+        ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal, conn_stats)
 
-    ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal, conn_stats)
+      :hijacked ->
+        # WebSocketRelay owns the SSL socket now and has already recorded the
+        # inbound close with real stats. Closing here (a non-owning process)
+        # would tear down the live relay and overwrite its close_reason.
+        :ok
+    end
   end
 
   # FR-019a: HTTP/1.1 inside a TLS-terminated CONNECT-MITM tunnel uses the same
-  # byte-faithful dispatch rules as plaintext HTTP/1.1. Auth has already happened
+  # streaming dispatch rules as plaintext HTTP/1.1. Auth has already happened
   # on the outer CONNECT request, so `auth_info` already carries `tenant_id` and
-  # we only need to consult PathSelector. Returns `:handled` when the byte-faithful
-  # path took ownership of the SSL socket, `:continue` when the caller should fall
-  # through to the existing parse-reserialize path.
+  # we only need to consult PathSelector. Returns `:handled` when the streaming
+  # path took (and released) ownership of the SSL socket, or `:hijacked` when a
+  # wss upgrade handed the socket to WebSocketRelay (caller must NOT close it).
   defp maybe_dispatch_streaming_ssl(
          ssl_socket,
          _client_ip,
@@ -1496,9 +1521,12 @@ defmodule ReactiveProxy.Proxy.Connect do
 
               :hijacked ->
                 # WebSocket (wss) upgrade: the streaming pool path handed the
-                # SSL socket to WebSocketRelay (T104). Ownership is gone —
-                # the caller must NOT close or re-dispatch it.
-                :handled
+                # SSL socket to WebSocketRelay (T104). Ownership is gone — the
+                # caller must NOT close or re-dispatch it. Propagate `:hijacked`
+                # (not `:handled`) so `handle_http1_ssl_request` skips its close;
+                # collapsing to `:handled` here closed the live relay's socket
+                # from a non-owning process and overwrote the real close_reason.
+                :hijacked
 
               {:error, reason} ->
                 Logger.warning(
@@ -1651,6 +1679,28 @@ defmodule ReactiveProxy.Proxy.Connect do
     # (it may be in active mode from a prior SSL handshake attempt)
     :inet.setopts(client_socket, [{:active, false}])
 
+    # SECURITY (SSRF): intercepted CONNECT targets skip SSRF validation until
+    # AFTER a successful TLS handshake, so a client can deliberately fail the
+    # inner handshake (non-TLS / garbled first byte) to force this fallback and
+    # reach a raw TCP tunnel to an internal/link-local address. Validate the
+    # destination here too, mirroring handle_passthrough_connect/6, before dialing.
+    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
+      :ok ->
+        do_fallback_tunnel_connect(client_socket, host, port, tenant_id, client_ip, inbound_id)
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Connect] SSRF-blocked tunnel fallback to #{host}:#{port}: #{inspect(reason)}"
+        )
+
+        emit_fallback_telemetry(tenant_id, client_ip, host, port, :ssrf_blocked)
+        ProxyHelpers.close_connection(client_socket, inbound_id, :ssrf_blocked)
+    end
+  end
+
+  defp do_fallback_tunnel_connect(client_socket, host, port, tenant_id, client_ip, inbound_id) do
     case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false], 30_000) do
       {:ok, upstream_socket} ->
         Logger.debug("Connected to upstream #{host}:#{port}, starting tunnel")
@@ -1659,23 +1709,26 @@ defmodule ReactiveProxy.Proxy.Connect do
       {:error, tunnel_reason} ->
         Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(tunnel_reason)}")
 
-        # Track failed fallback connection
-        if tenant_id && client_ip do
-          :telemetry.execute(
-            [:reactive_proxy, :passthrough, :fallback],
-            %{count: 1},
-            %{
-              tenant_id: tenant_id,
-              host: host,
-              port: port,
-              client_ip: client_ip,
-              timestamp: System.system_time(:millisecond),
-              reason: :upstream_connection_failed
-            }
-          )
-        end
-
+        emit_fallback_telemetry(tenant_id, client_ip, host, port, :upstream_connection_failed)
         ProxyHelpers.close_connection(client_socket, inbound_id, :upstream_connection_failed)
+    end
+  end
+
+  # Track a failed/blocked tunnel-fallback connection.
+  defp emit_fallback_telemetry(tenant_id, client_ip, host, port, reason) do
+    if tenant_id && client_ip do
+      :telemetry.execute(
+        [:reactive_proxy, :passthrough, :fallback],
+        %{count: 1},
+        %{
+          tenant_id: tenant_id,
+          host: host,
+          port: port,
+          client_ip: client_ip,
+          timestamp: System.system_time(:millisecond),
+          reason: reason
+        }
+      )
     end
   end
 

@@ -918,18 +918,27 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           inbound_connection_id: inbound_connection_id
         }
 
-        _result =
+        result =
           ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection(
             socket,
             ctx,
             initial_data: initial_data
           )
 
-        # The streaming Forwarder owns the connection end-to-end; it no longer
-        # produces a `{:fallback, _}` handoff (legacy parse-reserialize was
-        # removed in feature 024). Close the inbound and we're done.
-        ProxyHelpers.close_socket(socket)
-        :handled
+        case result do
+          :hijacked ->
+            # ws upgrade: the streaming path handed the socket to WebSocketRelay.
+            # Ownership is gone — closing it here (a non-owning process) would
+            # tear down the live relay. It records its own inbound close.
+            :handled
+
+          _ ->
+            # The streaming Forwarder owns the connection end-to-end; it no longer
+            # produces a `{:fallback, _}` handoff (legacy parse-reserialize was
+            # removed in feature 024). Close the inbound and we're done.
+            ProxyHelpers.close_socket(socket)
+            :handled
+        end
 
       :legacy ->
         # Defensive: PathSelector never returns `:legacy` for `:http1` inbound
