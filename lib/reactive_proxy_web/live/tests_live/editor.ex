@@ -688,7 +688,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Logger.debug("[TestEditor.update] ===== UPDATE CALLED =====")
     log_incoming_test(test)
 
-    local_test = Process.get({__MODULE__, :local_test})
+    local_test = socket.assigns[:local_test]
     log_local_test(local_test)
 
     current_test = local_test || Map.get(socket.assigns, :test)
@@ -813,11 +813,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   defp log_local_test(nil) do
-    Logger.debug("[TestEditor.update] local_test from Process dict: nil")
+    Logger.debug("[TestEditor.update] local_test assign: nil")
   end
 
   defp log_local_test(local_test) do
-    Logger.debug("[TestEditor.update] local_test from Process dict: EXISTS")
+    Logger.debug("[TestEditor.update] local_test assign: EXISTS")
 
     Logger.debug(
       "[TestEditor.update] local_test.assertions: #{inspect(Map.get(local_test, :assertions), pretty: true)}"
@@ -840,7 +840,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     if current_test_id != new_test_id do
       Logger.debug("[TestEditor.update] Test ID changed - will use parent test and clear local")
-      Process.delete({__MODULE__, :local_test})
 
       Logger.info(
         "[TestEditor.update] Current: #{inspect(current_test_id)}, New: #{inspect(new_test_id)}, Should update: true"
@@ -896,6 +895,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     socket
     |> assign(Map.delete(assigns, :test))
     |> assign(:test, test)
+    |> assign(:local_test, nil)
     |> assign(:form_error, nil)
     |> assign(:condition_types, condition_types())
     |> assign(:add_condition_select, "")
@@ -1096,7 +1096,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # Add a new empty header
     updated_headers = Map.put(headers, "New-Header", "")
     updated_test = Map.put(test, :request_headers, updated_headers)
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
     {:noreply, assign(socket, :test, updated_test)}
   end
 
@@ -1105,7 +1105,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     headers = Map.get(test, :request_headers, %{})
     updated_headers = Map.delete(headers, name)
     updated_test = Map.put(test, :request_headers, updated_headers)
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
     {:noreply, assign(socket, :test, updated_test)}
   end
 
@@ -1119,7 +1119,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     value = Map.get(headers, old_name, "")
     updated_headers = headers |> Map.delete(old_name) |> Map.put(new_name, value)
     updated_test = Map.put(test, :request_headers, updated_headers)
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
     {:noreply, assign(socket, :test, updated_test)}
   end
 
@@ -1128,7 +1128,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     headers = Map.get(test, :request_headers, %{})
     updated_headers = Map.put(headers, name, value)
     updated_test = Map.put(test, :request_headers, updated_headers)
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
     {:noreply, assign(socket, :test, updated_test)}
   end
 
@@ -1138,7 +1138,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     params = Map.get(test, :query_params, %{})
     updated_params = Map.put(params, "new_param", "")
     updated_test = Map.put(test, :query_params, updated_params)
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
     {:noreply, assign(socket, :test, updated_test)}
   end
 
@@ -1147,7 +1147,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     params = Map.get(test, :query_params, %{})
     updated_params = Map.delete(params, name)
     updated_test = Map.put(test, :query_params, updated_params)
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
     {:noreply, assign(socket, :test, updated_test)}
   end
 
@@ -1161,7 +1161,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     value = Map.get(params, old_name, "")
     updated_params = params |> Map.delete(old_name) |> Map.put(new_name, value)
     updated_test = Map.put(test, :query_params, updated_params)
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
     {:noreply, assign(socket, :test, updated_test)}
   end
 
@@ -1174,7 +1174,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     params = Map.get(test, :query_params, %{})
     updated_params = Map.put(params, name, value)
     updated_test = Map.put(test, :query_params, updated_params)
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
     {:noreply, assign(socket, :test, updated_test)}
   end
 
@@ -1358,8 +1358,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     Logger.info("[TestEditor] Updated request_assertions: #{inspect(updated_request_assertions)}")
     Logger.info("[TestEditor] Updated test assertions: #{inspect(updated_test.assertions)}")
 
-    # Store in process dictionary for persistence across updates
-    Process.put({__MODULE__, :local_test}, updated_test)
+    # Preserve local edits across parent-triggered update/2 calls
+    socket = assign(socket, :local_test, updated_test)
 
     # Reset the select value
     {:noreply,
@@ -1388,8 +1388,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = Map.put(assertions, "request", request_assertions_structure)
     updated_test = Map.put(test, :assertions, updated_assertions)
 
-    # Store in process dictionary for persistence across updates
-    Process.put({__MODULE__, :local_test}, updated_test)
+    # Preserve local edits across parent-triggered update/2 calls
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -1434,8 +1434,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       Logger.info("[TestEditor] Test after update - ID: #{inspect(Map.get(updated_test, :id))}")
       Logger.info("[TestEditor] Updated URL operator for condition #{key}: #{value}")
 
-      # Store in process dictionary to persist across update/2 calls
-      Process.put({__MODULE__, :local_test}, updated_test)
+      # Preserve local edits across parent-triggered update/2 calls
+      socket = assign(socket, :local_test, updated_test)
 
       # Send the updated test to the parent immediately to prevent it from being overwritten
       send(self(), {:update_test_conditions, updated_test})
@@ -1478,8 +1478,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       Logger.info("[TestEditor] Updated condition: #{inspect(updated_condition)}")
 
-      # Store in process dictionary to persist across update/2 calls
-      Process.put({__MODULE__, :local_test}, updated_test)
+      # Preserve local edits across parent-triggered update/2 calls
+      socket = assign(socket, :local_test, updated_test)
 
       # Send the updated test to the parent immediately
       send(self(), {:update_test_conditions, updated_test})
@@ -1770,9 +1770,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "[TestEditor] Updated assertions structure: #{inspect(updated_assertions, pretty: true)}"
     )
 
-    # Store in process dictionary to persist across updates
-    Process.put({__MODULE__, :local_test}, updated_test)
-    Logger.debug("[TestEditor] Stored in Process dict")
+    # Preserve local edits across parent-triggered update/2 calls
+    socket = assign(socket, :local_test, updated_test)
 
     # Notify parent to update its selected_test
     send(self(), {:update_editor_test, updated_test})
@@ -1807,7 +1806,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -1845,7 +1844,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -1868,7 +1867,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         updated_assertions = put_in_path(assertions, parent_path, updated_parent)
         updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-        Process.put({__MODULE__, :local_test}, updated_test)
+        socket = assign(socket, :local_test, updated_test)
 
         {:noreply, assign(socket, :test, updated_test)}
 
@@ -1892,7 +1891,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -1911,7 +1910,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -1935,7 +1934,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -1954,7 +1953,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -2019,7 +2018,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       updated_assertions = put_in_path(assertions, local_path, updated_group)
       updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-      Process.put({__MODULE__, :local_test}, updated_test)
+      socket = assign(socket, :local_test, updated_test)
 
       {:noreply, assign(socket, :test, updated_test)}
     else
@@ -2095,7 +2094,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       updated_assertions = put_in_path(assertions, local_path, updated_group)
       updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-      Process.put({__MODULE__, :local_test}, updated_test)
+      socket = assign(socket, :local_test, updated_test)
 
       {:noreply, assign(socket, :test, updated_test)}
     else
@@ -2111,7 +2110,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     if index_str do
       updated_test = update_assertion_value(socket.assigns.test, path, index_str, value, params)
-      Process.put({__MODULE__, :local_test}, updated_test)
+      socket = assign(socket, :local_test, updated_test)
       {:noreply, assign(socket, :test, updated_test)}
     else
       {:noreply, socket}
@@ -2131,7 +2130,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
       {path, index_str, header_name} ->
         updated_test = update_assertion_header(socket, path, index_str, header_name)
-        Process.put({__MODULE__, :local_test}, updated_test)
+        socket = assign(socket, :local_test, updated_test)
         {:noreply, assign(socket, :test, updated_test)}
     end
   end
@@ -2162,7 +2161,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -2193,7 +2192,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -2232,7 +2231,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -2257,7 +2256,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -2285,7 +2284,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_assertions = put_in_path(assertions, local_path, updated_group)
     updated_test = put_assertions_for_path(test, path, updated_assertions)
 
-    Process.put({__MODULE__, :local_test}, updated_test)
+    socket = assign(socket, :local_test, updated_test)
 
     {:noreply, assign(socket, :test, updated_test)}
   end
@@ -2322,7 +2321,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
            ) do
         {:ok, updated_test} ->
           # Update local test state
-          Process.put({__MODULE__, :local_test}, updated_test)
+          socket = assign(socket, :local_test, updated_test)
           socket = assign(socket, :test, updated_test)
           {:noreply, socket}
 

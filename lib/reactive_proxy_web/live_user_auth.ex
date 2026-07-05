@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
 
   alias AshAuthentication.Phoenix.LiveSession
   alias ReactiveProxy.Accounts.{Notification, UserTenantMembership}
+  alias ReactiveProxy.RecordCache
   alias ReactiveProxy.Settings.Defaults
 
   # This is used for nested liveviews to fetch the current user.
@@ -280,20 +281,14 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp tenant_cache_ttl_ms, do: Defaults.tenant_membership_cache_ttl_ms()
 
   defp get_tenant(tenant_id) do
-    # Use process dictionary cache to avoid repeated DB queries during the same LiveView session
-    cache_key = {:tenant_cache, tenant_id}
+    # Shared TTL cache to avoid repeated DB queries across LiveView sessions
+    cache_key = {:membership_tenant, tenant_id}
 
-    case Process.get(cache_key) do
-      {result, cached_at} ->
-        if System.monotonic_time(:millisecond) - cached_at < tenant_cache_ttl_ms() do
-          result
-        else
-          # Cache expired, refetch
-          Process.delete(cache_key)
-          fetch_and_cache_tenant(tenant_id, cache_key)
-        end
+    case RecordCache.get(cache_key) do
+      {:ok, result} ->
+        result
 
-      nil ->
+      :miss ->
         fetch_and_cache_tenant(tenant_id, cache_key)
     end
   end
@@ -301,10 +296,11 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   defp fetch_and_cache_tenant(tenant_id, cache_key) do
     case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, _tenant} = result ->
-        Process.put(cache_key, {result, System.monotonic_time(:millisecond)})
+        RecordCache.put(cache_key, result, tenant_cache_ttl_ms())
         result
 
       error ->
+        Logger.warning("[LiveUserAuth] Failed to load tenant #{tenant_id}: #{inspect(error)}")
         error
     end
   end

@@ -20,8 +20,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.RecordCache
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -2753,55 +2755,56 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Extract proxy user name from loaded association (only used for expanded rows)
-  # Load proxy_user with process dictionary caching to avoid repeated DB queries
+  # Load proxy_user with shared TTL caching to avoid repeated DB queries
   defp load_proxy_user_cached(exchange, _current_user, _tenant_id)
        when is_nil(exchange.proxy_user_id) do
     exchange
   end
 
   defp load_proxy_user_cached(exchange, current_user, tenant_id) do
-    cache_key = {:proxy_user_cache, exchange.proxy_user_id}
+    cache_key = {:proxy_user, exchange.proxy_user_id}
 
-    case Process.get(cache_key) do
-      nil ->
-        # Not cached, load from DB
+    case RecordCache.get(cache_key) do
+      {:ok, proxy_user} ->
+        Map.put(exchange, :proxy_user, proxy_user)
+
+      :miss ->
         case Ash.get(ProxyUser, exchange.proxy_user_id, actor: current_user, tenant: tenant_id) do
           {:ok, proxy_user} ->
-            Process.put(cache_key, proxy_user)
+            RecordCache.put(cache_key, proxy_user, Defaults.monitor_record_cache_ttl_ms())
             Map.put(exchange, :proxy_user, proxy_user)
 
-          {:error, _} ->
+          {:error, error} ->
+            Logger.warning(
+              "[HttpTab] Failed to load proxy_user #{exchange.proxy_user_id}: #{inspect(error)}"
+            )
+
             exchange
         end
-
-      cached_proxy_user ->
-        # Use cached proxy_user
-        Map.put(exchange, :proxy_user, cached_proxy_user)
     end
   end
 
   defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
   defp get_proxy_user_name(_), do: nil
 
-  # Get tenant with process dictionary caching to avoid repeated DB queries
+  # Get tenant with shared TTL caching to avoid repeated DB queries
   defp get_tenant_cached(tenant_id, current_user) do
-    cache_key = {:tenant_full_cache, tenant_id}
+    cache_key = {:tenant_full, tenant_id}
 
-    case Process.get(cache_key) do
-      nil ->
-        # Not cached, load from DB
+    case RecordCache.get(cache_key) do
+      {:ok, result} ->
+        result
+
+      :miss ->
         case Tenant.get_by_id(%{id: tenant_id}, actor: current_user) do
           {:ok, _tenant} = result ->
-            Process.put(cache_key, result)
+            RecordCache.put(cache_key, result, Defaults.monitor_record_cache_ttl_ms())
             result
 
           error ->
+            Logger.warning("[HttpTab] Failed to load tenant #{tenant_id}: #{inspect(error)}")
             error
         end
-
-      cached_result ->
-        # Use cached tenant
-        cached_result
     end
   end
 end

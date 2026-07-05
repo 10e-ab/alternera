@@ -529,6 +529,10 @@ defmodule ReactiveProxy.Settings.Defaults do
   def api_key_cache_ttl_ms, do: cache_ttl(:api_key_cache_ttl_ms, 60_000)
   def settings_refresh_ms, do: cache_ttl(:settings_refresh_ms, 300_000)
   def tenant_membership_cache_ttl_ms, do: cache_ttl(:tenant_membership_cache_ttl_ms, 300_000)
+  # Short-lived memoization of DB records while rendering monitor rows
+  # (proxy user / tenant / rule lookups). Kept small so renamed records refresh
+  # quickly in the monitor UI.
+  def monitor_record_cache_ttl_ms, do: cache_ttl(:monitor_record_cache_ttl_ms, 30_000)
 
   # Exchange buffer defaults
 

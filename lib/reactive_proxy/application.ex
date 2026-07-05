@@ -62,6 +62,9 @@ defmodule ReactiveProxy.Application do
     # Initialize MCP session store ETS table
     SessionStore.init()
 
+    # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
+    ReactiveProxy.RecordCache.init()
+
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()
 

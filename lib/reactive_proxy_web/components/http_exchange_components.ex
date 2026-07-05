@@ -12,6 +12,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.RecordCache
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
@@ -1363,45 +1365,32 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp fetch_rule_info(rule_id, tenant_id) do
-    # Try to fetch the rule info from cache or database
-    case get_cached_rule_info(rule_id) do
-      nil ->
-        # If not in cache, try to fetch from database
+    # Shared TTL cache (tenant-scoped key) to avoid repeated DB queries when
+    # rendering exchange details; TTL bounds staleness after a rule is renamed.
+    cache_key = {:rule_info, tenant_id, rule_id}
+
+    case RecordCache.get(cache_key) do
+      {:ok, rule_info} ->
+        rule_info
+
+      :miss ->
         case ReactiveProxy.RoutingRules.get_rule(rule_id,
                actor: ReactiveProxy.SystemActor.new(),
                tenant: tenant_id
              ) do
           {:ok, rule} ->
             rule_info = %{id: rule_id, name: rule.name, description: rule.description}
-            cache_rule_info(rule_id, rule_info)
-            rule_info
+            RecordCache.put(cache_key, rule_info, Defaults.monitor_record_cache_ttl_ms())
 
           {:error, error} ->
             # Log warning for deleted/missing rule, show fallback in UI
-            require Logger
-
             Logger.warning(
               "Rule not found when loading exchange details: rule_id=#{rule_id}, error=#{inspect(error)}"
             )
 
             %{id: nil, name: "Rule #{String.slice(rule_id, 0, 8)}...", description: nil}
         end
-
-      rule_info ->
-        rule_info
     end
-  end
-
-  # Simple in-process cache for rule info
-  defp get_cached_rule_info(rule_id) do
-    key = {:rule_info, rule_id}
-    Process.get(key)
-  end
-
-  defp cache_rule_info(rule_id, rule_info) do
-    key = {:rule_info, rule_id}
-    Process.put(key, rule_info)
-    rule_info
   end
 
   # Helper functions to check for body content in HttpExchange
