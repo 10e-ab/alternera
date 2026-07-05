@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
 
         is_same_origin =
           uri.host == nil or
-            (host_header != nil and uri.host == String.split(host_header, ":") |> List.first())
+            (host_header != nil and uri.host == List.first(String.split(host_header, ":")))
 
         if is_same_origin && uri.path && uri.path != "/switch-tenant" &&
              String.starts_with?(uri.path, "/") do
