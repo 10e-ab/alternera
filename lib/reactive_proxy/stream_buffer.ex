@@ -286,6 +286,31 @@ defmodule ReactiveProxy.StreamBuffer do
     :ok
   end
 
+  # The live tail should only carry live traffic. Rows that land long after
+  # capture (a recording-buffer backlog draining after a burst — see
+  # docs/WS_RECORDER_DROP_RETHINK.md) are recorded and visible in history
+  # views, but they are not news.
+  @live_max_age_seconds 5
+
+  @doc """
+  True when `captured_at` is recent enough for the LIVE tail.
+
+  Producers call this before `add_message/3` to skip UI broadcasts for
+  rows that land in the DB long after their capture time (e.g. a recording
+  buffer draining a post-burst backlog for minutes). The buffer's own
+  `max_message_age` cannot catch these — it measures from broadcast
+  enqueue, which happens at INSERT time, not capture time.
+
+  A missing/non-DateTime timestamp broadcasts (safe default).
+  """
+  def fresh?(captured_at, max_age_seconds \\ @live_max_age_seconds)
+
+  def fresh?(%DateTime{} = captured_at, max_age_seconds) do
+    DateTime.diff(DateTime.utc_now(), captured_at, :second) <= max_age_seconds
+  end
+
+  def fresh?(_captured_at, _max_age_seconds), do: true
+
   defp mailbox_below_limit?(pid) do
     case Process.info(pid, :message_queue_len) do
       {:message_queue_len, len} -> len < @max_mailbox_size

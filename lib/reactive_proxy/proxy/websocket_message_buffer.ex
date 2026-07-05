@@ -529,7 +529,19 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
     end
   end
 
+  # Skip the LIVE-tail broadcast for rows landing long after capture (a
+  # backlog draining after a burst) — they're recorded and appear in the
+  # history views, but streaming minutes-old messages into the monitor as
+  # "new" is noise (StreamBuffer.fresh?/1).
   defp broadcast_message_created(message_attrs) do
+    if StreamBuffer.fresh?(message_attrs.timestamp) do
+      do_broadcast_message_created(message_attrs)
+    else
+      :ok
+    end
+  end
+
+  defp do_broadcast_message_created(message_attrs) do
     tenant_id = message_attrs.tenant_id
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
     stream_type = ReactiveProxy.StreamTypes.websocket_messages(tenant_id_str)

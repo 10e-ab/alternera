@@ -417,6 +417,19 @@ for storage to keep 64 KB anyway. Rewritten to match the other recorders:
   longer maskable — it isn't stored either).
 - Full precommit green (2,998 tests).
 
+## Live-tail freshness gate (2026-07-04 — uncommitted)
+
+Observed after the load runs: the monitor kept streaming "new" WS messages
+for minutes after a test — the lossless backlog drain fires a UI broadcast
+per INSERT, and StreamBuffer's `max_message_age` measures from broadcast
+enqueue (insert time), so minutes-old rows looked brand new.
+
+Fix: `StreamBuffer.fresh?/2` (capture-time age, 5 s default) gates the
+live-tail broadcast in the three high-volume producers
+(WebSocketMessageBuffer, WebSocketSessionBuffer, ExchangeBuffer). Rows
+landing late are still recorded and visible in history views — they just
+aren't broadcast as news. Missing timestamps default to broadcasting.
+
 ## Measurements + CONCLUSION (2026-07-04, WS load tiers vs L1+L3)
 
 Run on the dev box against the L1+L3 code (the same load class that dropped

@@ -528,7 +528,18 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
     end
   end
 
+  # Live-tail freshness gate — see WebSocketMessageBuffer's twin and
+  # StreamBuffer.fresh?/1: late-landing rows (backlog drain) are recorded
+  # but not broadcast as news.
   defp broadcast_session_created(session_attrs) do
+    if StreamBuffer.fresh?(session_attrs[:connected_at]) do
+      do_broadcast_session_created(session_attrs)
+    else
+      :ok
+    end
+  end
+
+  defp do_broadcast_session_created(session_attrs) do
     tenant_id = session_attrs.tenant_id
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
     stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)

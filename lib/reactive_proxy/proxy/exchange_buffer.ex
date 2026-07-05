@@ -534,7 +534,18 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     maybe_save_rule_executions(exchange, opts)
   end
 
+  # Live-tail freshness gate — see StreamBuffer.fresh?/1: exchanges landing
+  # long after they completed (backlog drain) are recorded but not broadcast
+  # as news.
   defp broadcast_complete_exchange(exchange, tenant_id) do
+    if StreamBuffer.fresh?(Map.get(exchange, :responded_at) || Map.get(exchange, :requested_at)) do
+      do_broadcast_complete_exchange(exchange, tenant_id)
+    else
+      :ok
+    end
+  end
+
+  defp do_broadcast_complete_exchange(exchange, tenant_id) do
     # Build broadcast data (drop full bodies, keep previews)
     broadcast_exchange = %{
       id: exchange.id,
