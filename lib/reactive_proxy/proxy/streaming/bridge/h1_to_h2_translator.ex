@@ -694,7 +694,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             "cannot convey trailers without chunked encoding)"
         )
 
-        %{state | response_done?: true}
+        # A trailing HEADERS frame can terminate a content-length response with
+        # no END_STREAM DATA frame. The length check only runs on the {:data,
+        # end_stream} path, so without this a SHORT content-length body would be
+        # marked complete and the inbound H1 connection kept alive for reuse —
+        # a response-smuggling desync. Verify + force-close on mismatch (a no-op
+        # `:ok` for :no_body framing, which has nothing to check).
+        complete_or_close_content_length(state, maybe_send_chunked_terminator(state, nil))
     end
   end
 
@@ -761,8 +767,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {method, _target, _version} = state.request_line
     # Upcase to match `spy_needs_body_buffering?/3`'s HEAD check — keep the two
     # HEAD gates consistent so a lowercase `head` can't buffer-exclude on one
-    # path while framing as chunked on the other.
-    framing = decide_response_framing(status, String.upcase(method), h1_headers, end_stream?)
+    # path while framing as chunked on the other. `decide_response_framing`
+    # also returns a sanitized header list (duplicate/malformed Content-Length
+    # deduped/re-framed) so those never reach the H1 client's wire.
+    {framing, h1_headers} =
+      decide_response_framing(status, String.upcase(method), h1_headers, end_stream?)
+
     response_line = "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n"
 
     h1_headers_out =
@@ -1346,24 +1356,69 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # before the chunked/content-length default: otherwise a HEAD response with
   # no Content-Length would be framed chunked, emitting a spurious
   # `Transfer-Encoding: chunked` + `0\r\n\r\n` that strict clients reject.
-  defp decide_response_framing(_status, "HEAD", _h1_headers, _end?), do: :no_body
+  defp decide_response_framing(_status, "HEAD", h1_headers, _end?), do: {:no_body, h1_headers}
 
-  defp decide_response_framing(status, _method, _h1_headers, _end?) when status in [204, 304],
-    do: :no_body
+  defp decide_response_framing(status, _method, h1_headers, _end?) when status in [204, 304],
+    do: {:no_body, h1_headers}
 
   # 1xx informational responses are interim and carry no body. They normally
   # arrive with `end_stream? == false` (the final response follows), so this
   # must NOT depend on `end_stream?` — otherwise a 1xx falls through to the
   # catch-all and gets framed as chunked/content-length, corrupting the head.
-  defp decide_response_framing(status, _method, _h1_headers, _end?) when status in 100..199,
-    do: :no_body
+  defp decide_response_framing(status, _method, h1_headers, _end?) when status in 100..199,
+    do: {:no_body, h1_headers}
 
+  # Mirrors the request direction (`H2ToH1Translator.decide_request_framing/3`):
+  # duplicate or malformed `content-length` on an H2 upstream response is
+  # ambiguous framing (RFC 7230 §3.3.3) and a response-splitting/desync vector,
+  # so re-frame as self-delimiting chunked rather than forwarding the raw
+  # header(s) to the H1 client. A single valid value is rewritten to its
+  # canonical decimal so a lenient client can't read a different byte count than
+  # our own accounting expects.
   defp decide_response_framing(_status, _method, h1_headers, _end?) do
-    if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
-      :content_length
-    else
-      :chunked
+    case content_length_values(h1_headers) do
+      [] ->
+        {:chunked, h1_headers}
+
+      [single] ->
+        case canonical_content_length(single) do
+          {:ok, n} ->
+            rewritten =
+              Enum.map(h1_headers, fn {k, _v} = pair ->
+                if String.downcase(k) == "content-length",
+                  do: {k, Integer.to_string(n)},
+                  else: pair
+              end)
+
+            {:content_length, rewritten}
+
+          :error ->
+            reframe_response_as_chunked(h1_headers)
+        end
+
+      _multiple ->
+        reframe_response_as_chunked(h1_headers)
     end
+  end
+
+  defp content_length_values(h1_headers) do
+    for {k, v} <- h1_headers, String.downcase(k) == "content-length", do: v
+  end
+
+  # Parse a Content-Length to its canonical non-negative integer, or :error.
+  # Rejects comma-lists (`5, 10`), `0x10`, negatives, empty, trailing junk.
+  defp canonical_content_length(value) do
+    case Integer.parse(String.trim(value)) do
+      {n, ""} when n >= 0 -> {:ok, n}
+      _ -> :error
+    end
+  end
+
+  # Strip Content-Length and fall back to chunked; `emit_response_head_immediately`
+  # adds the `transfer-encoding: chunked` header for the :chunked framing.
+  defp reframe_response_as_chunked(h1_headers) do
+    cleaned = Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end)
+    {:chunked, cleaned}
   end
 
   defp inbound_send(%{inbound_socket: socket, transport: :tls}, bytes),
