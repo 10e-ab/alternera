@@ -7,6 +7,8 @@ defmodule ReactiveProxy.DataRedactor do
   removes sensitive data before it's stored.
   """
 
+  require Logger
+
   alias ReactiveProxy.Settings
 
   @redacted_value "[REDACTED]"
@@ -204,8 +206,14 @@ defmodule ReactiveProxy.DataRedactor do
           end
         end)
 
-      {:error, _reason} ->
-        # If regex compilation fails, return body unchanged
+      {:error, reason} ->
+        # SECURITY: a bad redaction pattern means the body is stored UNREDACTED.
+        # Never let this fail silently — surface it so operators can fix the pattern.
+        Logger.warning(
+          "[DataRedactor] Redaction regex failed to compile; body stored UNREDACTED. " <>
+            "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
+        )
+
         body
     end
   end
@@ -213,8 +221,6 @@ defmodule ReactiveProxy.DataRedactor do
   defp apply_regex_redaction(body, _pattern), do: body
 
   defp compile_regex_pattern(pattern) when is_binary(pattern) do
-    {:ok, Regex.compile!(pattern)}
-  rescue
-    _error -> {:error, :invalid_regex}
+    Regex.compile(pattern)
   end
 end

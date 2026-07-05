@@ -442,6 +442,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     validate {Ash.Resource.Validation.Function,
               [fun: &__MODULE__.validate_allowed_protocol_bridges/2]}
+
+    validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_body_patterns/2]}
   end
 
   attributes do
@@ -1504,4 +1506,35 @@ defmodule ReactiveProxy.Accounts.Tenant do
       :ok
     end
   end
+
+  # Custom validation for user-entered body regex patterns.
+  #
+  # Invalid patterns must be rejected at write time: on the hot path a redaction
+  # pattern that fails to compile causes the body to be stored UNREDACTED
+  # (a security gap). Validating here means the settings UI surfaces the compile
+  # error instead of the operator discovering it via leaked data.
+  def validate_body_patterns(changeset, _context) do
+    mask = Ash.Changeset.get_attribute(changeset, :mask_body_patterns)
+    redact = Ash.Changeset.get_attribute(changeset, :redact_body_patterns)
+
+    with :ok <- validate_pattern_list(mask, :mask_body_patterns) do
+      validate_pattern_list(redact, :redact_body_patterns)
+    end
+  end
+
+  defp validate_pattern_list(patterns, field) when is_list(patterns) do
+    Enum.reduce_while(patterns, :ok, fn pattern, :ok ->
+      case Regex.compile(pattern) do
+        {:ok, _regex} ->
+          {:cont, :ok}
+
+        {:error, reason} ->
+          {:halt,
+           {:error,
+            field: field, message: "invalid regex pattern #{inspect(pattern)}: #{inspect(reason)}"}}
+      end
+    end)
+  end
+
+  defp validate_pattern_list(_patterns, _field), do: :ok
 end
