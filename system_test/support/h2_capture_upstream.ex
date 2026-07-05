@@ -381,7 +381,7 @@ defmodule ReactiveProxy.SystemTest.H2CaptureUpstream do
     end
   end
 
-  defp handle_frame({:data, sid, end_stream?, payload}, state) do
+  defp handle_frame({:data, sid, end_stream?, payload, _flow_size}, state) do
     state =
       %{state | frames: state.frames ++ [{:data, sid, end_stream?, byte_size(payload)}]}
       |> update_stream(sid, fn s -> %{s | data: s.data <> payload} end)
