@@ -1771,6 +1771,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
                 not chunked_final_te?(extracted.transfer_encoding) ->
               {:error, :unsupported_transfer_encoding}
 
+            # RFC 7230 §5.4: a request with multiple Host header fields MUST be
+            # rejected with 400. Different hops could disagree on which value
+            # wins (host-confusion / request-smuggling), and the H1->H2 bridge
+            # otherwise silently first-wins one into `:authority`.
+            duplicate_host?(headers) ->
+              {:error, :duplicate_host}
+
             # NUL in the Host value reaches the `:authority` pseudo on the
             # H1->H2 bridge (CR/LF are already excluded by line parsing).
             is_binary(extracted.host) and String.contains?(extracted.host, <<0>>) ->
@@ -1942,6 +1949,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `Integer.parse/1` happily reads as 5). Either lets a lenient H1 upstream read
   # a different byte count than we stream → CL:CL request smuggling on the pooled
   # keep-alive connection. The caller rejects such requests (400 + close).
+  defp duplicate_host?(headers) do
+    Enum.count(headers, fn {k, _} -> String.downcase(k) == "host" end) > 1
+  end
+
   defp invalid_content_length?(headers) do
     case for {k, v} <- headers, String.downcase(k) == "content-length", do: v do
       [] -> false
@@ -3863,7 +3874,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # `fold.rec` carries the upstream status/headers plus whatever
         # body prefix was captured before the failure.
         emit_failure_recording_with_status(state, parsed, fold.rec)
-        {:error, reason}
+
+        if fold.head_sent? do
+          # The overflow leg already put the chunked head + leading chunks on
+          # the inbound socket. A bare {:error, _} would make run_transaction
+          # splice a 502 after them — return the close shape instead (no
+          # post-response error write). See recv_body_phase for the rationale.
+          Logger.warning(
+            "[H1PoolForwarder] spy response body failed after head sent " <>
+              "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
+          )
+
+          {:close, {:close, state, status}}
+        else
+          # Nothing on the wire yet (still buffering under cap) — a 502 is the
+          # correct client-visible error.
+          {:error, reason}
+        end
     end
   end
 
@@ -3921,8 +3948,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           finalize_exchange(state, conn, parsed, resp_headers, acc, status)
 
         {:error, reason} ->
+          # Head + chunks are already on the wire; only the chunked terminator
+          # failed. Don't splice a 502 after them — record + close (no
+          # post-response error write).
+          Logger.warning(
+            "[H1PoolForwarder] spy chunked terminator send failed after head " <>
+              "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
+          )
+
           emit_failure_recording_with_status(state, parsed, acc)
-          {:error, reason}
+          {:close, {:close, state, status}}
       end
     else
       body = bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
@@ -4038,8 +4073,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # headers, and the body prefix captured before the failure are
         # already on the acc; record with the original status so the
         # monitor reflects what actually happened.
+        Logger.warning(
+          "[H1PoolForwarder] response body streaming failed after head sent " <>
+            "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
+        )
+
         emit_failure_recording_with_status(state, parsed, acc)
-        {:error, reason}
+
+        # The response HEAD (and any body prefix) is ALREADY on the inbound
+        # socket — `do_recv_phase_streaming` sent it before calling us. Returning
+        # a bare `{:error, _}` makes `run_transaction` splice a fresh
+        # "HTTP/1.1 502" onto that same socket mid-response (response corruption).
+        # Return the `{:close, ...}` shape instead: it records the real status,
+        # drops the upstream worker, and skips the post-response error write —
+        # the same contract the 504-timeout path uses.
+        {:close, {:close, state, status}}
     end
   end
 
