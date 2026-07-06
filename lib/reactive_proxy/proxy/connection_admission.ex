@@ -230,7 +230,6 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
         release_other_tenant_slots(tenant_id, pid)
 
         max_connections = get_tenant_max_connections(tenant_id)
-        current = get_tenant_connection_count(tenant_id)
 
         cond do
           # nil or 0 means unlimited — still track the connection.
@@ -239,18 +238,30 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
             register_tenant_pid(tenant_id, pid)
             :ok
 
-          current >= max_connections ->
-            Logger.warning(
-              "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: #{current}/#{max_connections}"
-            )
-
-            emit_tenant_rejection_telemetry(tenant_id, current, max_connections)
-            {:error, :tenant_quota_exceeded}
-
           true ->
-            increment_tenant_count(tenant_id)
-            register_tenant_pid(tenant_id, pid)
-            :ok
+            # Optimistic atomic claim. `:ets.update_counter` is atomic, so N
+            # concurrent claims each observe a distinct post-increment value;
+            # any that overshoot the cap roll back and reject. This closes the
+            # check-then-act TOCTOU where a burst could all read the same
+            # pre-increment count, all pass a `< max` check, and all increment
+            # past `max_connections`. (A non-integer return means the counter
+            # table is gone — degrade to allowing rather than rejecting.)
+            case increment_tenant_count(tenant_id) do
+              new_count when is_integer(new_count) and new_count > max_connections ->
+                decrement_tenant_count(tenant_id)
+
+                Logger.warning(
+                  "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: " <>
+                    "#{new_count - 1}/#{max_connections}"
+                )
+
+                emit_tenant_rejection_telemetry(tenant_id, new_count - 1, max_connections)
+                {:error, :tenant_quota_exceeded}
+
+              _ ->
+                register_tenant_pid(tenant_id, pid)
+                :ok
+            end
         end
     end
   end
