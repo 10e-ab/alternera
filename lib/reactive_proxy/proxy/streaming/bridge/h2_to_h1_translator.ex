@@ -48,7 +48,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   require Logger
 
-  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
+  alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, H1PoolSweeper}
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
 
   ## ── public API ─────────────────────────────────────────────────────────
@@ -144,7 +145,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # retry) or the pool died AFTER `fun` began sending to the upstream (a retry
   # would re-send). The two are indistinguishable, so we retry only for
   # idempotent methods; non-idempotent requests fail the exchange instead.
+  # Effective H1 pool size when the tenant hasn't configured one — mirrors
+  # `H1ConnectionPool`'s own `@default_size`.
+  @h1_default_pool_size 16
+
   defp run_transaction(pool_pid, scheme, opts, idempotent?, fun) do
+    tenant_id = Keyword.get(opts, :tenant_id)
+    maybe_report_pool_pressure(pool_pid, opts, tenant_id)
+
     # Honor the tenant's `http1_pool_timeout_ms` for the bridge pool checkout,
     # mirroring `H1PoolForwarder.tenant_pool_checkout_timeout_ms/1`. Without it
     # the bridge always used `H1ConnectionPool`'s hardcoded 5s default, ignoring
@@ -152,6 +160,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     checkout_timeout = checkout_timeout_from(opts)
 
     case H1ConnectionPool.transaction(pool_pid, fun, checkout_timeout) do
+      {:error, :pool_full} = err ->
+        # Checkout timed out — the H1 pool is fully saturated. Use the GENTLE
+        # lever (`report_outbound_pressure` → −20%), NOT the aggressive halving:
+        # TLS-outbound checkouts are slow (handshake), so on the HTTPS bridge
+        # they hit this timeout far more than cleartext; halving the budget on
+        # every one collapses it and turns a slow pool into mass REFUSED_STREAM.
+        # The gentle, debounced decrease still throttles the H2 client without the
+        # cliff. Without this the bridge has NO adaptive feedback (unlike the
+        # H2→H2 holder path), so the budget only ever grows and the pool stays
+        # oversubscribed. (The `:pool_full` error is itself mapped to
+        # REFUSED_STREAM downstream so an RFC-compliant client retries.)
+        StreamBudget.report_outbound_pressure(tenant_id)
+        err
+
       {:error, :noproc} when idempotent? ->
         # `:noproc` can mean the pool was stopped (e.g. tenant settings save →
         # stop_tenant/1) BEFORE checkout invoked `fun` (safe to retry) OR AFTER
@@ -184,6 +206,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
       other ->
         other
+    end
+  end
+
+  # Before adding our own checkout, feed the StreamBudget governor if the H1
+  # pool is already ≥80% of its configured workers checked out — the same
+  # utilization threshold the H2→H2 holder path uses. A UTILIZATION snapshot
+  # (busy ÷ size) is used rather than checkout wait time, because wait time
+  # conflates real contention with cold-connection setup on a lazy pool and
+  # scheduler jitter — which would fire spurious SETTINGS updates. Reporting
+  # here (before the pool overflows) shrinks the advertised MAX_CONCURRENT_STREAMS
+  # so the H2 client throttles cooperatively instead of the proxy absorbing the
+  # overrun as latency and then refusing at the wall. Debounced + no-op for a
+  # nil tenant, so this is safe to call per request.
+  defp maybe_report_pool_pressure(pool_pid, opts, tenant_id) do
+    pool_size = pool_size_for(opts)
+    busy = H1PoolSweeper.busy_count(pool_pid)
+
+    # busy / pool_size >= 4/5 (0.8), in integer math.
+    if pool_size > 0 and busy * 5 >= pool_size * 4 do
+      StreamBudget.report_outbound_pressure(tenant_id)
+    end
+  end
+
+  # Effective configured pool size for the tenant (or the H1 default).
+  defp pool_size_for(opts) do
+    case ReactiveProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do
+      %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> size
+      _ -> @h1_default_pool_size
     end
   end
 

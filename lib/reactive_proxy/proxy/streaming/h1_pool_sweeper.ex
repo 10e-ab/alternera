@@ -95,6 +95,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeper do
     :ok
   end
 
+  @doc """
+  Number of in-flight checkouts (busy workers) for a pool. Used as a cheap
+  utilization signal to decide whether the pool is approaching capacity. May
+  transiently over-count a caller that died between `mark_busy/1` and the next
+  prune tick — that errs toward reporting pressure, which is the safe direction.
+  """
+  @spec busy_count(pid()) :: non_neg_integer()
+  def busy_count(pool_pid) do
+    case :ets.whereis(@busy_table) do
+      :undefined -> 0
+      _ -> length(:ets.lookup(@busy_table, pool_pid))
+    end
+  end
+
   ## ── GenServer ──────────────────────────────────────────────────────────
 
   @impl true
