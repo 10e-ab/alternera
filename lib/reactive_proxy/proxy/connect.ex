@@ -670,7 +670,11 @@ defmodule ReactiveProxy.Proxy.Connect do
         end
 
       {:error, reason} ->
-        Logger.error("[CONNECT] Failed to get certificate for #{host}: #{reason}")
+        # `reason` can be a tuple (e.g. `{:generation_failed, %RuntimeError{}}`),
+        # which has no String.Chars impl — `#{reason}` would raise
+        # Protocol.UndefinedError and crash the AcceptWorker handler BEFORE the
+        # passthrough fallback below ever runs. `inspect/1` renders any term.
+        Logger.error("[CONNECT] Failed to get certificate for #{host}: #{inspect(reason)}")
         Logger.debug("[CONNECT] Falling back to passthrough mode")
 
         if tenant_id do
@@ -874,6 +878,13 @@ defmodule ReactiveProxy.Proxy.Connect do
         Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
         Logger.debug("[CONNECT] Falling back to tunnel for #{host}")
 
+        # A `:certfile`/`:no_certs` handshake error means the MITM leaf cert on
+        # disk is broken (e.g. a 0-byte `.pem` left by a failed signing). The
+        # cert cache trusts its ETS entry and never re-checks the file, so this
+        # host would fail every handshake until restart. Invalidate the cache
+        # entry now so the NEXT connection regenerates the cert.
+        maybe_invalidate_broken_cert(reason, cert_file)
+
         inbound_id =
           record_client_handshake_error(
             tenant_id,
@@ -888,6 +899,14 @@ defmodule ReactiveProxy.Proxy.Connect do
         fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip, inbound_id)
     end
   end
+
+  # Only a cert-file-level failure (bad/empty leaf cert) is recoverable by
+  # regenerating; a normal client handshake failure (unsupported cipher, client
+  # aborted, …) must NOT evict a perfectly good cert.
+  defp maybe_invalidate_broken_cert({:options, {:certfile, _path, _}}, cert_file),
+    do: CertificateManager.invalidate_cert_file(cert_file)
+
+  defp maybe_invalidate_broken_cert(_reason, _cert_file), do: :ok
 
   # Setup connection for protocol detection after sending 200 response
   defp setup_protocol_detection(

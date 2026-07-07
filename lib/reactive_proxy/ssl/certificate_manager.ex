@@ -165,6 +165,23 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   @doc """
+  Invalidate the ETS cache entries pointing at a specific leaf cert file, so the
+  next lookup regenerates instead of serving a cached-but-broken path. Called
+  when a TLS handshake fails with a cert-file error (e.g. `:no_certs` from a
+  0-byte `.pem`): the ETS fast path trusts the cache and never re-checks the
+  file, so without this a corrupt cert would fail every handshake until restart.
+  """
+  @spec invalidate_cert_file(String.t()) :: :ok
+  def invalidate_cert_file(cert_file) when is_binary(cert_file) do
+    case :ets.whereis(@cert_cache_table) do
+      :undefined -> :ok
+      _ -> :ets.match_delete(@cert_cache_table, {:_, cert_file, :_})
+    end
+
+    :ok
+  end
+
+  @doc """
   Get cache statistics.
   """
   def cache_stats do
@@ -240,10 +257,32 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
     key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
 
-    if File.exists?(cert_file) and File.exists?(key_file) do
+    if usable_cert_cache?(cert_file, key_file) do
       {:ok, cert_file, key_file}
     else
       generate_certificate_files(hostname, safe_cert_name, tenant_id, state)
+    end
+  end
+
+  # A cached leaf cert is only usable if BOTH files exist AND the cert file
+  # actually contains a certificate. A failed signing (e.g. the wedged serial
+  # incident) could leave a 0-byte `.pem` behind; `File.exists?` alone would
+  # then return that empty file as a cache hit and every TLS handshake would
+  # fail with `{:certfile, _, :no_certs}`. Re-checking content forces a
+  # regeneration of the corrupt file instead.
+  defp usable_cert_cache?(cert_file, key_file) do
+    File.exists?(key_file) and file_non_empty?(key_file) and
+      cert_file_has_certificate?(cert_file)
+  end
+
+  defp file_non_empty?(path) do
+    match?({:ok, %{size: size}} when size > 0, File.stat(path))
+  end
+
+  defp cert_file_has_certificate?(path) do
+    case File.read(path) do
+      {:ok, content} -> String.contains?(content, "BEGIN CERTIFICATE")
+      _ -> false
     end
   end
 
@@ -271,7 +310,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
     key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
 
-    if File.exists?(cert_file) and File.exists?(key_file) do
+    if usable_cert_cache?(cert_file, key_file) do
       {:ok, cert_file, key_file}
     else
       # Build CA paths directly from cert_id
@@ -453,9 +492,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
     # Next serial should be max + 1
     next_serial = max_serial + 1
-    # OpenSSL requires at least 2 hex digits, pad with zeros
-    next_serial_hex =
-      Integer.to_string(next_serial, 16) |> String.upcase() |> String.pad_leading(2, "0")
+    next_serial_hex = even_length_serial_hex(next_serial)
 
     # Backup current serial file if it exists
     if File.exists?(serial_file()) do
@@ -467,6 +504,19 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     Logger.info("Recovered serial file with next serial: #{next_serial_hex}")
 
     {:ok, next_serial_hex}
+  end
+
+  # OpenSSL's serial (.srl) file is a hex-encoded byte string: it MUST have an
+  # EVEN number of digits, or `openssl x509 -CAserial` fails with
+  # "a2i_ASN1_INTEGER: odd number of chars" and cert signing dies. Serials like
+  # 0x110 render as "110" (3 chars) — `pad_leading(2)` guarantees ≥2 but not
+  # even, which is exactly how the .srl got wedged. Pad a leading zero when odd
+  # (this preserves the numeric value) and still guarantee the ≥2-digit minimum.
+  @spec even_length_serial_hex(non_neg_integer()) :: String.t()
+  def even_length_serial_hex(n) when is_integer(n) and n >= 0 do
+    hex = n |> Integer.to_string(16) |> String.upcase()
+    hex = if rem(String.length(hex), 2) == 1, do: "0" <> hex, else: hex
+    String.pad_leading(hex, 2, "0")
   end
 
   # Private functions
@@ -493,13 +543,27 @@ defmodule ReactiveProxy.SSL.CertificateManager do
           # Validate format (should be hex string)
           serial = String.trim(content)
 
-          if Regex.match?(~r/^[0-9A-Fa-f]+$/, serial) do
-            # Backup the valid serial file
-            File.copy!(serial_file(), serial_backup_file())
-            :ok
-          else
-            Logger.error("Invalid serial file format: #{inspect(serial)}, recovering...")
-            recover_serial_file()
+          cond do
+            not Regex.match?(~r/^[0-9A-Fa-f]+$/, serial) ->
+              Logger.error("Invalid serial file format: #{inspect(serial)}, recovering...")
+              recover_serial_file()
+
+            rem(String.length(serial), 2) == 1 ->
+              # Valid hex but ODD length — OpenSSL rejects it ("odd number of
+              # chars"), which is exactly what wedges cert signing. Pad a leading
+              # zero (preserves the value) rather than recomputing from certs.
+              padded = "0" <> String.upcase(serial)
+
+              Logger.warning("Serial file has odd hex length (#{serial}); padding to #{padded}")
+
+              File.copy!(serial_file(), serial_backup_file())
+              File.write!(serial_file(), padded <> "\n")
+              :ok
+
+            true ->
+              # Backup the valid serial file
+              File.copy!(serial_file(), serial_backup_file())
+              :ok
           end
 
         {:error, reason} ->
