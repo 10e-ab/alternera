@@ -3030,8 +3030,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp alpn_fallback_eligible?({:tls_alert, {:no_application_protocol, _}}), do: true
   defp alpn_fallback_eligible?(_), do: false
 
+  # RFC 7540 §8.1.4: RST_STREAM(REFUSED_STREAM, 0x7) signals "the stream was
+  # closed before ANY processing occurred — the request may be safely retried."
+  # Reasons where no upstream request was ever sent map here so RFC-compliant
+  # clients (browsers, gRPC, http2 libs) retry on a fresh stream instead of
+  # treating a transient backpressure/refusal as a permanent INTERNAL_ERROR:
+  #   * `:no_capacity` / `:goaway` — WE refused / upstream is shutting down.
+  #   * `:pool_full` — the H1 upstream connection-pool checkout timed out under
+  #     load; no connection was acquired, so the request never reached upstream
+  #     (this is the dominant Overload-scenario shed on the H2→H1 bridge, and
+  #     was previously mis-signaled as INTERNAL_ERROR — a non-retryable fault).
   defp h2_internal_error_for(:no_capacity), do: 0x7
   defp h2_internal_error_for(:goaway), do: 0x7
+  defp h2_internal_error_for(:pool_full), do: 0x7
   defp h2_internal_error_for(_), do: @h2_internal_error
 
   ## ── T025/T026: H2→H1 bridge dispatch ──────────────────────────────────
@@ -3801,7 +3812,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
     Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
-    state = send_inbound_rst(state, sid, @h2_internal_error)
+    # Map backpressure/refusal reasons (e.g. `:pool_full` from an exhausted H1
+    # upstream pool) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
+    # rather than blanket INTERNAL_ERROR which tells the client it failed
+    # permanently. See `h2_internal_error_for/1`.
+    state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
     release_stream(state, sid, failure?: true)
   end
 

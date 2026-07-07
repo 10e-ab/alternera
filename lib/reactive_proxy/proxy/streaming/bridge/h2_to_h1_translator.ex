@@ -145,7 +145,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # would re-send). The two are indistinguishable, so we retry only for
   # idempotent methods; non-idempotent requests fail the exchange instead.
   defp run_transaction(pool_pid, scheme, opts, idempotent?, fun) do
-    case H1ConnectionPool.transaction(pool_pid, fun) do
+    # Honor the tenant's `http1_pool_timeout_ms` for the bridge pool checkout,
+    # mirroring `H1PoolForwarder.tenant_pool_checkout_timeout_ms/1`. Without it
+    # the bridge always used `H1ConnectionPool`'s hardcoded 5s default, ignoring
+    # a tenant that tuned the checkout wait (the H1→H1 path already threads it).
+    checkout_timeout = checkout_timeout_from(opts)
+
+    case H1ConnectionPool.transaction(pool_pid, fun, checkout_timeout) do
       {:error, :noproc} when idempotent? ->
         # `:noproc` can mean the pool was stopped (e.g. tenant settings save →
         # stop_tenant/1) BEFORE checkout invoked `fun` (safe to retry) OR AFTER
@@ -161,7 +167,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
                scheme,
                acquire_opts_from(opts)
              ) do
-          {:ok, fresh_pool} -> H1ConnectionPool.transaction(fresh_pool, fun)
+          {:ok, fresh_pool} -> H1ConnectionPool.transaction(fresh_pool, fun, checkout_timeout)
           {:error, _} = err -> err
         end
 
@@ -184,6 +190,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # Single source of truth for the `H1ConnectionPool.acquire` options so the
   # initial checkout (`start/4`) and the `:noproc` re-acquire stay in lockstep
   # as new acquire options are added.
+  # Per-tenant H1 pool checkout timeout (`http1_pool_timeout_ms`); 5s default —
+  # matches `H1ConnectionPool`'s `@default_checkout_timeout_ms` and the H1→H1
+  # `H1PoolForwarder.tenant_pool_checkout_timeout_ms/1`. Read from the same
+  # `SettingsCache` map `acquire_opts_from/1` uses for the pool size.
+  defp checkout_timeout_from(opts) do
+    case ReactiveProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do
+      %{http1_pool_timeout_ms: ms} when is_integer(ms) and ms > 0 -> ms
+      _ -> 5_000
+    end
+  end
+
   defp acquire_opts_from(opts) do
     # Mirror H1PoolForwarder.pool_acquire_opts/1 so the H2->H1 bridge pool honors
     # the tenant's streaming_h1_pool_size instead of always spawning at the

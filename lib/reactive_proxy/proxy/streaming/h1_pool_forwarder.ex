@@ -4074,19 +4074,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # already on the acc; record with the original status so the
         # monitor reflects what actually happened.
         Logger.warning(
-          "[H1PoolForwarder] response body streaming failed after head sent " <>
-            "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
+          "[H1PoolForwarder] response body streaming failed after head was committed " <>
+            "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)} — " <>
+            "truncating (closing inbound); cannot downgrade to an error status"
         )
 
         emit_failure_recording_with_status(state, parsed, acc)
 
-        # The response HEAD (and any body prefix) is ALREADY on the inbound
-        # socket — `do_recv_phase_streaming` sent it before calling us. Returning
-        # a bare `{:error, _}` makes `run_transaction` splice a fresh
-        # "HTTP/1.1 502" onto that same socket mid-response (response corruption).
-        # Return the `{:close, ...}` shape instead: it records the real status,
-        # drops the upstream worker, and skips the post-response error write —
-        # the same contract the 504-timeout path uses.
+        # The response head (status line + headers, e.g. `200` +
+        # `Transfer-Encoding: chunked`) was ALREADY flushed to the client in
+        # `do_recv_phase_streaming/7` before this recv began. The status is
+        # committed and immutable — we cannot turn it into a 502/504, and we
+        # must not inject a fresh error response into the live body stream
+        # (doing so corrupts a chunked stream: the client reads the `HTTP/1.1
+        # 502…` bytes where a chunk-size line is expected → `:invalid_chunk_size`).
+        # The only correct action is to TRUNCATE: return `{:close, …}` so
+        # `run_transaction` skips its `send_error_safe/2` (the pool wraps this
+        # as `{:ok, …}`) and drops the worker, closing the inbound connection
+        # mid-stream. The client sees an honest incomplete response. This
+        # matches nginx (`proxy_read_timeout` closes the conn), Envoy
+        # (`upstream_reset_after_response_started` → RST_STREAM), and our own
+        # `H2HolderCodec` (RST_STREAM on mid-response upstream failure). We
+        # preserve the real upstream `status` so the monitor/telemetry reflect
+        # what the client actually received a head for.
         {:close, {:close, state, status}}
     end
   end
