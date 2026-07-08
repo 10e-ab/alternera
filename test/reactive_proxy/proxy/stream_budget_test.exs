@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
   # ETS table names (must match module internals)
   @stream_counts_table :stream_budget_counts
   @stream_config_table :stream_budget_config
+  @stream_grace_table :stream_budget_grace
 
   # Generates a unique tenant ID for test isolation
   defp unique_tenant_id, do: Ecto.UUID.generate()
@@ -266,8 +267,11 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       config = StreamBudget.get_config()
       min_budget = config.min
 
-      # Set budget to just above min so halving will hit the floor
+      # Set budget to just above min so halving will hit the floor. The
+      # nonzero active count keeps the tick's idle-tenant sweep from deleting
+      # (and thereby re-initializing) the budget mid-assertion.
       :ets.insert(@stream_config_table, {tenant_id, min_budget + 10})
+      :ets.insert(@stream_counts_table, {tenant_id, 1})
 
       StreamBudget.report_timeout(tenant_id)
 
@@ -285,8 +289,10 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
 
       on_exit(fn -> cleanup_tenant(tenant_id) end)
 
-      # Set initial budget to 1000
+      # Set initial budget to 1000. The nonzero active count keeps the tick's
+      # idle-tenant sweep from deleting the budget mid-test.
       :ets.insert(@stream_config_table, {tenant_id, 1000})
+      :ets.insert(@stream_counts_table, {tenant_id, 1})
 
       # First timeout should halve to 500
       StreamBudget.report_timeout(tenant_id)
@@ -623,6 +629,39 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       assert budget == decreased
     end
 
+    test "grace ends at the episode hard deadline even while demand stays above budget" do
+      tenant_id = unique_tenant_id()
+
+      on_exit(fn ->
+        cleanup_tenant(tenant_id)
+        :ets.delete(@stream_grace_table, tenant_id)
+      end)
+
+      now = System.monotonic_time(:millisecond)
+
+      # Grace with a live rolling expiry but an already-passed HARD deadline,
+      # and demand pinned above the budget. Pre-fix, the tick re-extended the
+      # rolling expiry indefinitely whenever active > budget, so a tenant that
+      # never drained kept its pre-decrease admission forever and AIMD
+      # shedding never bit (2026-07-08 review finding).
+      :ets.insert(@stream_config_table, {tenant_id, 100})
+      :ets.insert(@stream_counts_table, {tenant_id, 500})
+      :ets.insert(@stream_grace_table, {tenant_id, 1000, now + 10_000, now - 1})
+
+      send(StreamBudget, :tick)
+
+      assert_eventually(
+        fn ->
+          # Deadline passed → tick must drop the window, not extend it.
+          # (Enforcement then falls to the real budget — which the probe
+          # recovery may already be growing, so no claim assertion here;
+          # refusal-without-grace is covered by the claim_stream tests.)
+          assert :ets.lookup(@stream_grace_table, tenant_id) == []
+        end,
+        timeout: 200
+      )
+    end
+
     test "claims within the pre-decrease budget are granted during the grace window" do
       tenant_id = unique_tenant_id()
 
@@ -718,21 +757,20 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       :ets.insert(@stream_config_table, {tenant_id, config.initial})
       :ets.insert(@stream_counts_table, {tenant_id, 1})
 
-      # First tick only RECORDS the connection count (stability gate: growth
-      # is never broadcast against a count seen for the first time, because a
-      # ramping count makes the fair share instantly stale and over-admits).
+      # The stability gate never broadcasts against a count seen for the first
+      # time, so it takes (at least) two ticks: one to record, one to fire.
+      # The server's own periodic tick races the manual ones (it may have
+      # already recorded the count), so don't assert WHICH tick fires — only
+      # that the broadcast arrives with the right fair share: 80% of budget ÷ 1
+      # connection (20% headroom absorbs the deferred-release race; the codec
+      # clamps to its ceiling when it applies this).
       send(StreamBudget, :tick)
-      refute_receive {:stream_budget_update, _}, 300
-
-      # Second tick sees the same count → stable → broadcast fires.
-      # One connection → fair share = 90% of budget ÷ 1 (10% headroom absorbs
-      # the deferred-release race; the codec clamps to its ceiling when it
-      # applies this). Proves the growth broadcast reaches the connection.
       send(StreamBudget, :tick)
       assert_receive {:stream_budget_update, per_connection}, 1_000
       assert per_connection == div(config.initial * 8, 10)
 
-      # Count unchanged and already broadcast → no re-broadcast (no SETTINGS churn).
+      # Count unchanged and already broadcast → no re-broadcast until the
+      # periodic rebroadcast window (5 ticks) elapses — no SETTINGS churn.
       send(StreamBudget, :tick)
       refute_receive {:stream_budget_update, _}, 300
     end
@@ -813,14 +851,12 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       assert Map.has_key?(config, :min_per_connection)
       assert Map.has_key?(config, :increase_step)
       assert Map.has_key?(config, :tick_ms)
-      assert Map.has_key?(config, :utilization_threshold)
 
       assert config.initial > 0
       assert config.min > 0
       assert config.min <= config.initial
       assert config.increase_step > 0
       assert config.tick_ms > 0
-      assert config.utilization_threshold > 0 and config.utilization_threshold < 1
     end
   end
 end
