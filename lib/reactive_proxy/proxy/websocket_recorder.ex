@@ -723,26 +723,26 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
           "[WebSocketRecorder] Session #{session.id} not yet in DB, flushing buffer and retrying"
         )
 
-        WebSocketSessionBuffer.flush()
+        with :ok <- flush_session_buffer_safely() do
+          case do_connected_update(session_id_bin, now, headers) do
+            {:ok, %{num_rows: 0}} ->
+              Logger.error(
+                "[WebSocketRecorder] Session #{session.id} not in DB even after buffer flush"
+              )
 
-        case do_connected_update(session_id_bin, now, headers) do
-          {:ok, %{num_rows: 0}} ->
-            Logger.error(
-              "[WebSocketRecorder] Session #{session.id} not in DB even after buffer flush"
-            )
+              {:error, :session_not_found}
 
-            {:error, :session_not_found}
+            {:ok, _} ->
+              updated_session =
+                Map.merge(session, %{status: "connected", connected_at: now, headers: headers})
 
-          {:ok, _} ->
-            updated_session =
-              Map.merge(session, %{status: "connected", connected_at: now, headers: headers})
+              broadcast_session_updated(updated_session)
+              {:ok, updated_session}
 
-            broadcast_session_updated(updated_session)
-            {:ok, updated_session}
-
-          {:error, error} ->
-            Logger.error("Failed to update session connection (raw, retry): #{inspect(error)}")
-            {:error, error}
+            {:error, error} ->
+              Logger.error("Failed to update session connection (raw, retry): #{inspect(error)}")
+              {:error, error}
+          end
         end
 
       {:ok, _} ->
@@ -836,22 +836,22 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   defp update_recording_gap_raw(session, kind, reason) do
     case do_recording_gap_update(session, kind, reason) do
       {:ok, %{num_rows: 0}} ->
-        WebSocketSessionBuffer.flush()
+        with :ok <- flush_session_buffer_safely() do
+          case do_recording_gap_update(session, kind, reason) do
+            {:ok, %{num_rows: 0}} ->
+              Logger.error(
+                "[WebSocketRecorder] recording gap (#{kind}) not stamped: session " <>
+                  "#{session.id} not in DB even after buffer flush"
+              )
 
-        case do_recording_gap_update(session, kind, reason) do
-          {:ok, %{num_rows: 0}} ->
-            Logger.error(
-              "[WebSocketRecorder] recording gap (#{kind}) not stamped: session " <>
-                "#{session.id} not in DB even after buffer flush"
-            )
+            {:ok, _} ->
+              :ok
 
-          {:ok, _} ->
-            :ok
-
-          {:error, error} ->
-            Logger.error(
-              "[WebSocketRecorder] failed to stamp recording gap (retry): #{inspect(error)}"
-            )
+            {:error, error} ->
+              Logger.error(
+                "[WebSocketRecorder] failed to stamp recording gap (retry): #{inspect(error)}"
+              )
+          end
         end
 
       {:ok, _} ->
@@ -860,6 +860,29 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       {:error, error} ->
         Logger.error("[WebSocketRecorder] failed to stamp recording gap: #{inspect(error)}")
     end
+  end
+
+  # The session-buffer flush is a synchronous call into a process that is
+  # itself doing bulk DB work; under a saturated TrafficRepo it can exceed the
+  # 30s call timeout. That timeout MUST NOT crash the recorder: under the
+  # proxy supervisor's :rest_for_one, a WebSocketRecorder crash restarts every
+  # later child — including HttpProxyServer, which closes the listen socket.
+  # Observed 2026-07-08: a post-load-test DB storm crashed the recorder this
+  # way and turned into a ~5s econnrefused window on port 8888 that zeroed a
+  # whole load-test scenario. Recording may degrade; the data plane must not.
+  # The buffer still lands its inserts on its own cadence, so skipping the
+  # flush only delays (not loses) the row this caller wanted to update.
+  defp flush_session_buffer_safely do
+    WebSocketSessionBuffer.flush()
+    :ok
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "[WebSocketRecorder] session-buffer flush failed (#{inspect(reason)}) — " <>
+          "skipping the dependent row update; the buffered insert lands on its own cadence"
+      )
+
+      {:error, :buffer_flush_timeout}
   end
 
   defp do_recording_gap_update(session, :skip, _reason) do
