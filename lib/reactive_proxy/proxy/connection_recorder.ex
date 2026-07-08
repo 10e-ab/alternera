@@ -129,6 +129,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         |> maybe_add_stat(:total_request_count, stats[:request_count])
         |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
         |> maybe_add_stat(:bytes_received, stats[:bytes_received])
+        |> maybe_add_stat(:streams_refused_count, stats[:streams_refused])
+        |> maybe_add_refusal_reasons(stats[:streams_refused_reasons])
 
       from(c in "inbound_connections", where: c.id == ^dumped_id)
       |> TrafficRepo.update_all(set: updates)
@@ -150,6 +152,41 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
            }}
         )
       end
+    end)
+
+    :ok
+  end
+
+  @doc """
+  Mid-life flush of a connection's stream-refusal counters (H2 inbound).
+
+  Long-lived H2 connections would otherwise only surface their refusals at
+  disconnect. Called debounced from the codec (at most one write per
+  connection per flush interval, and only when refusals occurred), with the
+  ABSOLUTE totals so far — the write is idempotent, not incremental.
+  """
+  @spec update_inbound_stream_refusals(binary(), non_neg_integer(), map()) :: :ok
+  def update_inbound_stream_refusals(id, count, reasons) when is_binary(id) do
+    spawn_writer("inbound stream-refusal flush", fn ->
+      dumped_id = Ecto.UUID.dump!(id)
+
+      # Writers are independent unordered spawns (with sleep-backoff retries),
+      # so a delayed flush can execute AFTER the close write or a later flush.
+      # Guard against stale last-write-wins overwrites: never touch a closed
+      # row (the close write carries the final totals) and never lower the
+      # counter (counts are monotonic within a connection).
+      from(c in "inbound_connections",
+        where:
+          c.id == ^dumped_id and is_nil(c.disconnected_at) and
+            c.streams_refused_count < ^count
+      )
+      |> TrafficRepo.update_all(
+        set: [
+          streams_refused_count: count,
+          streams_refused_reasons: reasons,
+          updated_at: DateTime.utc_now()
+        ]
+      )
     end)
 
     :ok
@@ -376,6 +413,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   defp maybe_add_stat(updates, _key, nil), do: updates
   defp maybe_add_stat(updates, _key, 0), do: updates
   defp maybe_add_stat(updates, key, value), do: updates ++ [{key, value}]
+
+  defp maybe_add_refusal_reasons(updates, reasons) when is_map(reasons) and map_size(reasons) > 0,
+    do: updates ++ [{:streams_refused_reasons, reasons}]
+
+  defp maybe_add_refusal_reasons(updates, _), do: updates
 
   defp stringify_reason(reason) when is_atom(reason), do: to_string(reason)
   defp stringify_reason(reason) when is_binary(reason), do: reason

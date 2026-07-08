@@ -1011,7 +1011,9 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       handshake_duration_us: c.handshake_duration_us,
       total_request_count: c.total_request_count,
       bytes_sent: c.bytes_sent,
-      bytes_received: c.bytes_received
+      bytes_received: c.bytes_received,
+      streams_refused_count: c.streams_refused_count,
+      streams_refused_reasons: c.streams_refused_reasons
     }
   end
 

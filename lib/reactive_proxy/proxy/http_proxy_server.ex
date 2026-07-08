@@ -469,6 +469,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
           send_h2_goaway_close(socket)
         else
+          # The codec records the inbound_connections close itself (on every
+          # terminal path, including errors) — no close-recording here.
           Http2Handler.dispatch_streaming_or_handle(
             socket,
             tenant_id,

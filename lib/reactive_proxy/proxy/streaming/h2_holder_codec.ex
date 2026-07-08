@@ -45,6 +45,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.StreamBudget
 
   @h2_refused_stream 0x7
+  # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
+  # response above is complete and final" (RFC 7540 §8.1).
+  @h2_no_error 0x0
+  # Retry-After for the synthesized 503 on bridge `:pool_full` — pool pressure
+  # clears on the StreamBudget tick / pool drain cadence (seconds).
+  @bridge_retry_after_seconds 2
 
   @rfc_default_window 65_535
   @max_window 2_147_483_647
@@ -161,9 +167,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               )
 
               cleanup_streams(live_state, {:exit, reason})
+              record_connection_close(live_state, {:exit, reason})
               {:error, reason}
 
             final ->
+              record_connection_close(final, nil)
               {:ok, summary(final)}
           end
 
@@ -176,6 +184,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           # MatchError here.
           Logger.warning("[H2HolderCodec] inbound activate failed: #{inspect(err)}")
           cleanup_streams(state, {:activate_failed, err})
+          record_connection_close(state, :activate_failed)
           {:error, {:activate_failed, err}}
       end
     catch
@@ -186,6 +195,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         )
 
         cleanup_streams(state, {kind, reason})
+        record_connection_close(state, {kind, reason})
         {:error, {kind, reason}}
     end
   end
@@ -341,6 +351,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # `state.streams` lookup is gone — we use this set to recognize
       # the EXIT as expected. Removed when the EXIT is drained.
       dying_translators: MapSet.new(),
+      # Streams refused with RST_STREAM(REFUSED_STREAM), by reason string
+      # ("budget", "no_capacity", "goaway", "client_goaway", ...). Refused
+      # streams never become http_exchanges rows, so without these counters
+      # H2 shedding is invisible to operators (the H1 analog is a recorded
+      # 503). Flushed to the inbound_connections row: debounced mid-life
+      # (long-lived connections) and finally via `summary/1` at close.
+      streams_refused: 0,
+      streams_refused_reasons: %{},
+      refusals_flushed_at: System.monotonic_time(:millisecond),
       close_reason: nil,
       open?: true,
       start_mono: System.monotonic_time(:microsecond)
@@ -2017,7 +2036,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               # opens after it (racing its own shutdown). Decoding above
               # still ran, so the shared HPACK dynamic table stays in sync.
               send_inbound_rst(state, sid, @h2_refused_stream)
-              state
+              count_refusal(state, "client_goaway")
             else
               dispatch_new_stream(state, sid, decoded, end_stream?)
             end
@@ -2090,7 +2109,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # the request body bytes.
         H2ToH1Translator.feed_body(translator, payload, end_stream?)
         new_rec = Recording.capture_request_data(rec, payload)
-        %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+
+        new_entry = %{
+          entry
+          | rec: new_rec,
+            inbound_done?: Map.get(entry, :inbound_done?, false) or end_stream?
+        }
+
+        %{state | streams: Map.put(state.streams, sid, new_entry)}
 
       {:ok, %{deferred?: true} = entry} ->
         # Phase B (T011): accumulate raw bytes + feed inspection buffer.
@@ -2452,6 +2478,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           "[H2HolderCodec] StreamBudget exhausted for tenant=#{inspect(state.tenant_id)}"
         )
 
+        state = count_refusal(state, "budget")
         state = send_inbound_rst(state, inbound_sid, @h2_refused_stream)
         drop_pending_meta(state, inbound_sid)
     end
@@ -2560,6 +2587,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+        state = count_refusal_if_refused(state, reason)
         state = send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
         drop_pending_meta(state, inbound_sid)
     end
@@ -2977,6 +3005,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               # and drop the dispatch-stashed `pending_rule_meta` entry — parity
               # with the other refuse-before-promote sites, else this leaks one
               # full-header entry per refusal on the long-lived inbound connection.
+              state = count_refusal(state, to_string(r))
               state = send_inbound_rst(state, inbound_sid, h2_internal_error_for(r))
               drop_pending_meta(state, inbound_sid)
 
@@ -3229,7 +3258,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           rec: rec,
           rule_meta: rule_meta,
           spy_info: spy_info,
-          original_decoded: original_decoded
+          original_decoded: original_decoded,
+          # True once the client's END_STREAM has been seen (here at HEADERS,
+          # or later on the final DATA frame). Read by the early-503 path to
+          # decide whether an RST_STREAM(NO_ERROR) must follow the response
+          # (RFC 7540 §8.1: stop a client that is still uploading).
+          inbound_done?: end_stream?
         }
 
         :telemetry.execute(
@@ -3272,6 +3306,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # so RFC 7540 §8.1.4-compliant clients retry, rather than treating a
         # transient pool exhaustion as a permanent INTERNAL_ERROR. Mirrors the
         # holder-open path's use of h2_internal_error_for/1.
+        state = count_refusal_if_refused(state, reason)
         send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
     end
   end
@@ -3417,12 +3452,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp upstream_protocol_for(atom) when atom in [:h2, :h2c], do: "HTTP/2"
   defp upstream_protocol_for(_), do: "HTTP/1.1"
 
-  defp send_bridge_refused(state, inbound_sid, status, body) do
-    h2_headers = [
-      {":status", Integer.to_string(status)},
-      {"content-type", "text/plain"},
-      {"content-length", Integer.to_string(byte_size(body))}
-    ]
+  defp send_bridge_refused(state, inbound_sid, status, body, extra_headers \\ []) do
+    h2_headers =
+      [
+        {":status", Integer.to_string(status)},
+        {"content-type", "text/plain"},
+        {"content-length", Integer.to_string(byte_size(body))}
+      ] ++ extra_headers
 
     case H2HpackCodecPair.encode(state.hpack, h2_headers) do
       {:ok, header_block, hpack} ->
@@ -3810,12 +3846,61 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # `:pool_full` — the H1 upstream pool checkout timed out. The request was
+  # ACCEPTED (headers decoded, body possibly consumed) and no response byte
+  # has been written (`:pool_full` can only originate from the checkout,
+  # before anything reaches the upstream), so answer it like the H1 inbound
+  # path answers the same event: a synthesized 503 + Retry-After. A real
+  # status is visible to every client uniformly (an RST surfaces as an opaque
+  # transport error in non-retrying clients), carries a back-off hint, and
+  # lands as a recorded exchange in the monitor. RST(REFUSED_STREAM) remains
+  # reserved for admission-time refusals — streams we never accepted.
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, :pool_full}) do
+    Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: :pool_full")
+
+    body = "upstream pool exhausted\r\n"
+
+    synthesized = [
+      {":status", "503"},
+      {"retry-after", Integer.to_string(@bridge_retry_after_seconds)},
+      {"content-type", "text/plain"},
+      {"content-length", Integer.to_string(byte_size(body))}
+    ]
+
+    # Fold the synthesized response into the stream's recording accumulator so
+    # the emitted exchange row shows the 503 (release_stream below emits it).
+    state = capture_response_headers_in_rec(state, sid, synthesized)
+    state = capture_response_data_in_rec(state, sid, body)
+
+    # Was the client's request fully received? Needed BEFORE release_stream
+    # drops the entry: an early response to an in-progress upload must be
+    # followed by RST_STREAM(NO_ERROR) (RFC 7540 §8.1) or the client keeps
+    # uploading into a dropped sid — the orphan-DATA branch only credits the
+    # connection window, so the client wastes up to a full stream window and
+    # then stalls forever with nothing to release it.
+    inbound_done? =
+      case Map.fetch(state.streams, sid) do
+        {:ok, entry} -> Map.get(entry, :inbound_done?, false)
+        :error -> true
+      end
+
+    state =
+      send_bridge_refused(state, sid, 503, body, [
+        {"retry-after", Integer.to_string(@bridge_retry_after_seconds)}
+      ])
+
+    state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
+
+    release_stream(state, sid, failure?: true)
+  end
+
   defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
     Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
-    # Map backpressure/refusal reasons (e.g. `:pool_full` from an exhausted H1
-    # upstream pool) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
+    # Map refusal reasons WE cause (`:no_capacity`) or upstream drain
+    # (`:goaway`) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
     # rather than blanket INTERNAL_ERROR which tells the client it failed
     # permanently. See `h2_internal_error_for/1`.
+    state = count_refusal_if_refused(state, reason)
     state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
     release_stream(state, sid, failure?: true)
   end
@@ -4564,8 +4649,97 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       bytes_in: state.bytes_in,
       bytes_out: state.bytes_out,
       streams_total: state.streams_total,
+      streams_refused: state.streams_refused,
+      streams_refused_reasons: state.streams_refused_reasons,
       duration_us: System.monotonic_time(:microsecond) - state.start_mono,
-      close_reason: state.close_reason
+      close_reason: state.close_reason,
+      # Threaded so callers that own the close-recording (h2c ingress in
+      # http_proxy_server; connect.ex knows its own id) can update the
+      # inbound_connections row without re-deriving the id.
+      inbound_connection_id: state.inbound_connection_id,
+      tenant_id: state.tenant_id
     }
+  end
+
+  ## ── stream-refusal accounting ──────────────────────────────────────────
+
+  # Debounce for mid-life flushes of the refusal counters to the
+  # inbound_connections row: at most one write per connection per interval,
+  # and only ever triggered BY a refusal — a quiet connection writes nothing
+  # (final values always land via `summary/1` at close).
+  @refusal_flush_interval_ms 5_000
+
+  defp count_refusal(state, reason) when is_binary(reason) do
+    reasons = Map.update(state.streams_refused_reasons, reason, 1, &(&1 + 1))
+
+    maybe_flush_refusals(%{
+      state
+      | streams_refused: state.streams_refused + 1,
+        streams_refused_reasons: reasons
+    })
+  end
+
+  # For sites that map a failure reason through `h2_internal_error_for/1`:
+  # only refusals (0x7) are counted; INTERNAL_ERROR resets are failures, not
+  # shedding.
+  defp count_refusal_if_refused(state, reason) do
+    if h2_internal_error_for(reason) == @h2_refused_stream do
+      count_refusal(state, to_string(reason))
+    else
+      state
+    end
+  end
+
+  defp maybe_flush_refusals(%{inbound_connection_id: nil} = state), do: state
+
+  defp maybe_flush_refusals(state) do
+    now = System.monotonic_time(:millisecond)
+
+    if now - state.refusals_flushed_at >= @refusal_flush_interval_ms do
+      flush_refusals_now(state)
+      %{state | refusals_flushed_at: now}
+    else
+      state
+    end
+  end
+
+  defp flush_refusals_now(%{inbound_connection_id: id, streams_refused: refused} = state)
+       when is_binary(id) and refused > 0 do
+    ReactiveProxy.Proxy.ConnectionRecorder.update_inbound_stream_refusals(
+      id,
+      state.streams_refused,
+      state.streams_refused_reasons
+    )
+  end
+
+  defp flush_refusals_now(_state), do: :ok
+
+  # SINGLE close-recording site for the inbound_connections row. The codec
+  # owns everything the row needs — id, tenant, real close reason, stream /
+  # byte / refusal totals — and runs on every terminal path (normal exit,
+  # linked-process exit, activate failure, catch), so error terminations are
+  # recorded too. Ingress callers must NOT record the close themselves: the
+  # previous per-ingress mappers had already diverged (TLS hardcoded :normal
+  # while h2c recorded the real reason), double-wrote the counters, and
+  # missed every error shape.
+  defp record_connection_close(state, reason_override) do
+    case state.inbound_connection_id do
+      id when is_binary(id) ->
+        ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_close(
+          id,
+          reason_override || state.close_reason || :normal,
+          %{
+            request_count: state.streams_total,
+            bytes_sent: state.bytes_out,
+            bytes_received: state.bytes_in,
+            streams_refused: state.streams_refused,
+            streams_refused_reasons: state.streams_refused_reasons,
+            tenant_id: state.tenant_id
+          }
+        )
+
+      _ ->
+        :ok
+    end
   end
 end

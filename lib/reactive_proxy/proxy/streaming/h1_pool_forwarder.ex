@@ -4316,11 +4316,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # successful empty response.
     body = http_status_body(status)
 
-    synthesized_headers = [
-      {":status", Integer.to_string(status)},
-      {"content-type", "text/plain; charset=utf-8"},
-      {"content-length", Integer.to_string(byte_size(body))}
-    ]
+    synthesized_headers =
+      [
+        {":status", Integer.to_string(status)},
+        {"content-type", "text/plain; charset=utf-8"},
+        {"content-length", Integer.to_string(byte_size(body))}
+      ] ++ retry_after_headers(status)
 
     acc =
       acc
@@ -5033,13 +5034,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp close_inbound(%{inbound_socket: s, inbound_transport: :tcp}), do: :gen_tcp.close(s)
   defp close_inbound(%{inbound_socket: s, inbound_transport: :tls}), do: :ssl.close(s)
 
+  # 503 means "temporarily overloaded, come back" (per-tenant StreamBudget
+  # exhausted or upstream pool checkout timed out) — tell the client WHEN via
+  # Retry-After (RFC 9110 §10.2.3). Both pressure sources clear on the
+  # StreamBudget tick / pool drain cadence, i.e. seconds, not minutes.
+  # Single source for the header: `send_error/2` (wire bytes) and
+  # `emit_failure_recording/4` (recorded exchange) both derive from it so the
+  # monitor always mirrors what the client received.
+  @retry_after_seconds 2
+
+  defp retry_after_headers(503),
+    do: [{"retry-after", Integer.to_string(@retry_after_seconds)}]
+
+  defp retry_after_headers(_status), do: []
+
   defp send_error(state, code) do
     body = http_status_body(code)
+
+    retry_after =
+      Enum.map_join(retry_after_headers(code), fn {name, value} -> "#{name}: #{value}\r\n" end)
 
     response =
       "HTTP/1.1 #{code} #{http_status_reason(code)}\r\n" <>
         "Content-Length: #{byte_size(body)}\r\n" <>
         "Content-Type: text/plain; charset=utf-8\r\n" <>
+        retry_after <>
         "Connection: close\r\n\r\n" <> body
 
     incr_counter(state, @ctr_bytes_out, byte_size(response))

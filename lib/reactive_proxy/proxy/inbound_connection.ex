@@ -119,7 +119,13 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     end
 
     update :close do
-      accept [:total_request_count, :bytes_sent, :bytes_received]
+      accept [
+        :total_request_count,
+        :bytes_sent,
+        :bytes_received,
+        :streams_refused_count,
+        :streams_refused_reasons
+      ]
 
       argument :disconnected_at, :utc_datetime_usec do
         allow_nil? false
@@ -301,6 +307,16 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     attribute :bytes_received, :integer do
       description "Total bytes received from the client"
       default 0
+    end
+
+    attribute :streams_refused_count, :integer do
+      description "HTTP/2 streams refused with RST_STREAM(REFUSED_STREAM) on this connection"
+      default 0
+    end
+
+    attribute :streams_refused_reasons, :map do
+      description "Refusal breakdown by reason, e.g. %{\"budget\" => 12, \"no_capacity\" => 3}"
+      default %{}
     end
 
     create_timestamp :inserted_at, public?: true

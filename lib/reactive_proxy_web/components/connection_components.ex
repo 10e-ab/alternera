@@ -89,6 +89,17 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 label="Requests"
                 value={to_string(conn.total_request_count)}
               />
+              <%!-- Only shown for CLOSED HTTP/2 connections: the value is final
+                    there (0 included). Active rows don't show it — the counter
+                    is only flushed to the row periodically, so a live value
+                    could be stale and mislead during an incident. Stream
+                    refusal is an HTTP/2 concept (h2c rows are type "http2";
+                    TLS-h2 rows are "https" + ALPN "h2"), so H1 rows skip it. --%>
+              <.details_field
+                :if={conn[:disconnected_at] != nil and h2_connection?(conn)}
+                label="Streams Refused"
+                value={format_streams_refused(conn)}
+              />
               <.details_field
                 :if={(conn[:bytes_received] || 0) > 0}
                 label="Bytes Received"
@@ -494,6 +505,25 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   end
 
   defp format_microseconds(_), do: "-"
+
+  defp h2_connection?(conn) do
+    to_string(conn[:connection_type] || "") == "http2" or conn[:alpn_protocol] == "h2"
+  end
+
+  # "14 (budget: 12, no_capacity: 2)" — count plus per-reason breakdown of
+  # streams this connection had refused with RST_STREAM(REFUSED_STREAM).
+  # Nil-safe because live :inbound_open broadcast payloads don't carry the
+  # counter fields.
+  defp format_streams_refused(conn) do
+    count = to_string(conn[:streams_refused_count] || 0)
+
+    breakdown =
+      (conn[:streams_refused_reasons] || %{})
+      |> Enum.sort_by(fn {_reason, n} -> -n end)
+      |> Enum.map_join(", ", fn {reason, n} -> "#{reason}: #{n}" end)
+
+    if breakdown == "", do: count, else: "#{count} (#{breakdown})"
+  end
 
   defp format_bytes(nil), do: "-"
   defp format_bytes(bytes) when is_integer(bytes) and bytes < 0, do: "0 B"

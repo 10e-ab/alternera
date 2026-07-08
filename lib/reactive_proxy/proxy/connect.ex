@@ -1380,7 +1380,7 @@ defmodule ReactiveProxy.Proxy.Connect do
         # consults the tenant's H2 outbound allowance; if granted, the H2
         # connection is forwarded byte-faithful (entry point :h2_alpn).
         # Otherwise dispatch falls back to the existing GenServer handler.
-        h2_stats =
+        _summary =
           Http2Handler.dispatch_streaming_or_handle(
             ssl_socket,
             tenant_id,
@@ -1394,8 +1394,11 @@ defmodule ReactiveProxy.Proxy.Connect do
             settings_sent: false
           )
 
-        stats = normalize_h2_stats(h2_stats)
-        ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal, stats)
+        # The codec records the inbound_connections close itself (with the
+        # real close reason and refusal stats, on every terminal path) — just
+        # close the socket here. Recording it again would overwrite the
+        # codec's close_reason with :normal.
+        ProxyHelpers.close_socket(ssl_socket)
 
       {:ok, invalid_preface} ->
         Logger.error("[SSL] Invalid HTTP/2 preface for #{host}: #{inspect(invalid_preface)}")
@@ -1406,20 +1409,6 @@ defmodule ReactiveProxy.Proxy.Connect do
         ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
     end
   end
-
-  defp normalize_h2_stats(nil), do: %{request_count: 0, bytes_sent: 0, bytes_received: 0}
-  defp normalize_h2_stats(:ok), do: %{request_count: 0, bytes_sent: 0, bytes_received: 0}
-
-  defp normalize_h2_stats(h2_stats) when is_map(h2_stats) do
-    %{
-      request_count: h2_stats[:request_count] || h2_stats[:streams_total] || 0,
-      bytes_sent: h2_stats[:bytes_sent] || h2_stats[:bytes_out] || 0,
-      bytes_received: h2_stats[:bytes_received] || h2_stats[:bytes_in] || 0
-    }
-  end
-
-  defp normalize_h2_stats(_other),
-    do: %{request_count: 0, bytes_sent: 0, bytes_received: 0}
 
   defp handle_http1_ssl_request(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats) do
     Logger.debug("[SSL] No HTTP/2 ALPN negotiated for #{host}, parsing as HTTP/1.1")

@@ -1063,7 +1063,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert {:headers, 1, false, true, _block} = frame
     assert drain_body(test_sock, ps, 1, "") == "slow hello"
 
-    assert_receive {:codec_done, {:ok, %{close_reason: :inbound_goaway}}}, 5_000
+    assert_receive {:codec_done, {:ok, %{close_reason: :inbound_goaway} = codec_summary}},
+                   5_000
+
+    # The refusal is counted per connection (operator visibility on the
+    # inbound_connections row — refused streams never become exchanges).
+    assert codec_summary.streams_refused == 1
+    assert codec_summary.streams_refused_reasons == %{"client_goaway" => 1}
 
     :gen_tcp.close(test_sock)
   end
