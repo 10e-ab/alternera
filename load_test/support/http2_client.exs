@@ -796,23 +796,36 @@ defmodule LoadTest.Http2Client do
   # Process any pending messages after connection to receive SETTINGS frame
   # This ensures we know the server's max_concurrent_streams before sending requests
   # Wait (bounded) until the SERVER's SETTINGS has actually been processed —
-  # detected by max_concurrent_streams changing from Mint's pre-SETTINGS
-  # default assumption. The whole point of this wait is to know the server's
+  # detected by the observed server settings changing from Mint's pre-SETTINGS
+  # default assumptions. The whole point of this wait is to know the server's
   # real stream limit before bursting requests; the previous fixed 100ms
   # timeout silently gave up under load (a 200-connection TLS storm pushes
   # the server's SETTINGS past 100ms), so workers blasted requests at Mint's
   # default limit (100/conn) against a server that had advertised 16 —
   # 20k instant streams → tenant-cap REFUSED_STREAM storm at scenario start.
+  #
+  # Detection watches BOTH max_concurrent_streams AND initial_window_size:
+  # MCS alone is blind when the server advertises exactly Mint's assumed
+  # default (100), stalling every connection for the full deadline. The proxy
+  # always sends SETTINGS_INITIAL_WINDOW_SIZE (4 MiB, nothing like Mint's
+  # 65535 default), so the pair makes detection deterministic.
   @initial_settings_wait_ms 3_000
 
   defp process_initial_settings(conn) do
     deadline = System.monotonic_time(:millisecond) + @initial_settings_wait_ms
-    await_server_settings(conn, Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams), deadline)
+    await_server_settings(conn, server_settings_snapshot(conn), deadline)
   end
 
-  defp await_server_settings(conn, pre_settings_mcs, deadline) do
+  defp server_settings_snapshot(conn) do
+    {
+      Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams),
+      Mint.HTTP2.get_server_setting(conn, :initial_window_size)
+    }
+  end
+
+  defp await_server_settings(conn, pre_settings, deadline) do
     cond do
-      Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams) != pre_settings_mcs ->
+      server_settings_snapshot(conn) != pre_settings ->
         {:ok, conn}
 
       System.monotonic_time(:millisecond) >= deadline ->
@@ -822,12 +835,22 @@ defmodule LoadTest.Http2Client do
         receive do
           message ->
             case Mint.HTTP.stream(conn, message) do
-              {:ok, conn, _responses} -> await_server_settings(conn, pre_settings_mcs, deadline)
-              {:error, conn, _reason, _responses} -> {:ok, conn}
-              :unknown -> await_server_settings(conn, pre_settings_mcs, deadline)
+              {:ok, conn, _responses} ->
+                await_server_settings(conn, pre_settings, deadline)
+
+              {:error, conn, reason, _responses} ->
+                IO.puts(
+                  "⚠️  connection error while waiting for server SETTINGS " <>
+                    "(proceeding with defaults): #{inspect(reason)}"
+                )
+
+                {:ok, conn}
+
+              :unknown ->
+                await_server_settings(conn, pre_settings, deadline)
             end
         after
-          50 -> await_server_settings(conn, pre_settings_mcs, deadline)
+          50 -> await_server_settings(conn, pre_settings, deadline)
         end
     end
   end
