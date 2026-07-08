@@ -18,7 +18,10 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   Uses AIMD (Additive Increase, Multiplicative Decrease) to adapt the H2 budget
   based on observed performance:
 
-  - **Additive increase**: Every tick, if utilization < 80%, recover by step (up to initial)
+  - **Additive increase**: Every tick with no recent decrease, probe upward by 10%
+    of the remaining deficit (floored at the configured step, up to initial) —
+    TCP-style: growth is gated on the absence of a loss signal, never on low
+    utilization, so a saturated tenant can still recover
   - **Multiplicative decrease**: On timeout report, halve the budget (floor at min)
 
   When the budget changes, proactively sends SETTINGS frames to all HTTP/2
@@ -43,6 +46,17 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   # Global warn-rate limiter: one log per second per tenant across all handler processes.
   # Key: {tenant_id, second_bucket}, value: true. Stale entries pruned each tick.
   @warn_rate_table :stream_budget_warn_rate
+  # Post-decrease grace: {tenant_id, grace_budget, expiry_mono_ms}. After an AIMD
+  # decrease, claims are still allowed up to the PRE-decrease budget, because
+  # clients legitimately act on the limit they were last told (RFC 7540 §6.5.2:
+  # let existing demand complete when reducing MAX_CONCURRENT_STREAMS). Without
+  # this, every decrease refuses streams that were within the advertised limit
+  # when the client sent them. The expiry is a liveness backstop, not the real
+  # boundary: the tick keeps EXTENDING it while the tenant's active count is
+  # still above the current budget (demand draining down is the compliance
+  # condition, and drain time is workload-dependent), and deletes the entry as
+  # soon as demand fits the budget.
+  @stream_grace_table :stream_budget_grace
 
   # Defaults (overridable via config)
   #
@@ -100,7 +114,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     # claim enforces the updated budget.
     new_count = increment_count(tenant_id)
 
-    if new_count > budget do
+    if new_count > budget and not within_grace?(tenant_id, new_count) do
       decrement_count(tenant_id)
 
       # Global rate-limit: one warning per second per tenant across all handler processes.
@@ -275,6 +289,15 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
       {:write_concurrency, true}
     ])
 
+    # Post-decrease grace windows. Read only on the would-refuse path, so it
+    # adds no cost to claims that are within budget.
+    :ets.new(@stream_grace_table, [
+      :named_table,
+      :set,
+      :public,
+      {:read_concurrency, true}
+    ])
+
     config = load_config()
     timer_ref = schedule_tick(config.tick_ms)
 
@@ -322,6 +345,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
       if new_budget != current_budget do
         set_budget_limit(tenant_id, new_budget)
+        open_grace_window(tenant_id, current_budget, config.tick_ms)
 
         Logger.warning(
           "[StreamBudget] Timeout for tenant #{String.slice(tenant_id, 0, 8)}..., " <>
@@ -363,8 +387,12 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
       if new_budget != current_budget do
         set_budget_limit(tenant_id, new_budget)
+        open_grace_window(tenant_id, current_budget, config.tick_ms)
 
-        Logger.debug(
+        # Info, not debug: budget decreases directly cause REFUSED_STREAM for
+        # clients, and the debug sink proved invisible when diagnosing the
+        # 2026-07-07 load-test refusal storms.
+        Logger.info(
           "[StreamBudget] Outbound pressure for tenant #{String.slice(tenant_id, 0, 8)}..., " <>
             "budget nudged down: #{current_budget} -> #{new_budget}"
         )
@@ -389,6 +417,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     # Prune stale warn-rate entries (older than 2 seconds) to bound ETS growth.
     # Done before the reduce so it runs unconditionally even if the reduce raises.
     prune_warn_rate_table()
+    prune_grace_table()
 
     # For each tenant with an active budget, try additive increase.
     # Use reduce to collect idle tenant_ids so we can prune them from the
@@ -401,7 +430,12 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
           {state.last_decrease, state.last_pressure, state.last_connection_counts},
           fn {tenant_id, current_budget}, {ld, lp, lcc} ->
             active = get_active_count(tenant_id)
-            utilization = if current_budget > 0, do: active / current_budget, else: 1.0
+
+            # Grace maintenance: while demand is still above the (decreased)
+            # budget, the client is mid-drain — keep the grace window alive so
+            # its in-flight-replacement streams aren't refused. Once demand
+            # fits the budget, compliance is reached: drop the grace.
+            maintain_grace_window(tenant_id, active, current_budget, config.tick_ms)
 
             cond do
               # Clean up tenants with no active streams — reset budget to initial for
@@ -424,12 +458,26 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
                 :ets.delete(@stream_config_table, tenant_id)
                 :ets.delete(@stream_counts_table, tenant_id)
+                :ets.delete(@stream_grace_table, tenant_id)
                 {Map.delete(ld, tenant_id), Map.delete(lp, tenant_id), Map.delete(lcc, tenant_id)}
 
-              # Additive increase: recover toward initial after AIMD decrease.
-              # Only grows when budget is below initial.
-              utilization < config.utilization_threshold and current_budget < config.initial ->
-                new_budget = min(config.initial, current_budget + config.increase_step)
+              # Additive increase: probe back toward initial after an AIMD
+              # decrease, TCP-style — grow whenever the wall (timeout /
+              # pool_full) hasn't been hit recently, NOT when utilization is
+              # low. Sustained demand instantly fills any budget, so a
+              # low-utilization gate could never pass and the budget stayed
+              # pinned at its decayed value for the rest of the burst
+              # (observed 2026-07-08: pinned at 4096 for a whole Overload run,
+              # refusing every replacement stream). Probing under load is the
+              # point: if capacity is really there, the budget recovers; if
+              # not, the next pool_full knocks it back down — a proper AIMD
+              # sawtooth around true capacity. The step is proportional to the
+              # remaining deficit (10% per tick, floored at the configured
+              # step) so recovery completes in ~10 ticks.
+              current_budget < config.initial and
+                  not decreased_recently?(ld, lp, tenant_id, config.tick_ms) ->
+                step = max(config.increase_step, div(config.initial - current_budget, 10))
+                new_budget = min(config.initial, current_budget + step)
                 set_budget_limit(tenant_id, new_budget)
 
                 :telemetry.execute(
@@ -453,12 +501,23 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
               # connection down from a high initial mid-burst.
               current_budget >= config.initial ->
                 count = connection_count(tenant_id)
+                {last_seen, last_broadcast} = lcc_entry(Map.get(lcc, tenant_id))
 
-                if count > 0 and count != Map.get(lcc, tenant_id) do
+                # Only push fair-share growth to a STABLE connection set (same
+                # count on two consecutive ticks). During a connection ramp the
+                # count a broadcast is computed against is instantly stale: an
+                # early tick that sees 50 of an incoming 200 connections hands
+                # each of them budget÷50 — 4× their eventual share — they fill
+                # it immediately (it's what we told them), the remaining 150
+                # join on top, and aggregate demand crosses the tenant cap →
+                # REFUSED_STREAM for clients that honored every SETTINGS frame.
+                # While ramping, connections stay at the conservative initial
+                # advertisement, which is safe at any fan-out.
+                if count > 0 and count == last_seen and count != last_broadcast do
                   broadcast_budget_update(tenant_id, current_budget, config.min_per_connection)
-                  {ld, lp, Map.put(lcc, tenant_id, count)}
+                  {ld, lp, Map.put(lcc, tenant_id, {count, count})}
                 else
-                  {ld, lp, lcc}
+                  {ld, lp, Map.put(lcc, tenant_id, {count, last_broadcast})}
                 end
 
               true ->
@@ -491,6 +550,84 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   end
 
   # Private
+
+  # last_connection_counts entry: {last_seen_count, last_broadcast_count}.
+  # Tolerates the pre-tuple integer shape from a hot-reloaded predecessor.
+  defp lcc_entry({seen, broadcast}), do: {seen, broadcast}
+  defp lcc_entry(count) when is_integer(count), do: {count, count}
+  defp lcc_entry(nil), do: {nil, nil}
+
+  # True if the claim is covered by a post-decrease grace window: the count is
+  # still within the PRE-decrease budget and the window hasn't expired. Runs
+  # only when a claim would otherwise be refused.
+  defp within_grace?(tenant_id, new_count) do
+    case :ets.lookup(@stream_grace_table, tenant_id) do
+      [{^tenant_id, grace_budget, expiry}] ->
+        new_count <= grace_budget and System.monotonic_time(:millisecond) < expiry
+
+      [] ->
+        false
+    end
+  rescue
+    ArgumentError -> false
+  end
+
+  # Open (or extend) the grace window for a tenant that just had its budget
+  # decreased from `old_budget`. Keeps the max of any still-active grace so
+  # back-to-back decreases don't shrink the window's ceiling.
+  defp open_grace_window(tenant_id, old_budget, tick_ms) do
+    now = System.monotonic_time(:millisecond)
+
+    grace_budget =
+      case :ets.lookup(@stream_grace_table, tenant_id) do
+        [{^tenant_id, existing, expiry}] when expiry > now -> max(existing, old_budget)
+        _ -> old_budget
+      end
+
+    :ets.insert(@stream_grace_table, {tenant_id, grace_budget, now + tick_ms * 2})
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Tick-driven grace lifecycle: extend while the tenant's demand is still
+  # above the current budget (client mid-drain after a decrease), drop as soon
+  # as demand fits. The prune-by-expiry in `prune_grace_table/0` is only the
+  # backstop for tenants that stop ticking (e.g. cleaned up mid-window).
+  defp maintain_grace_window(tenant_id, active, current_budget, tick_ms) do
+    case :ets.lookup(@stream_grace_table, tenant_id) do
+      [{^tenant_id, grace_budget, _expiry}] ->
+        if active > current_budget do
+          now = System.monotonic_time(:millisecond)
+          :ets.insert(@stream_grace_table, {tenant_id, grace_budget, now + tick_ms * 2})
+        else
+          :ets.delete(@stream_grace_table, tenant_id)
+        end
+
+      [] ->
+        :ok
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # True if either decrease lever (timeout halving or outbound-pressure nudge)
+  # fired for this tenant within the last two tick periods. Gates the additive
+  # increase so the sawtooth backs off before probing upward again.
+  defp decreased_recently?(last_decrease, last_pressure, tenant_id, tick_ms) do
+    now = System.monotonic_time(:millisecond)
+    cooldown = tick_ms * 2
+
+    recent = fn map ->
+      case Map.fetch(map, tenant_id) do
+        {:ok, ts} -> now - ts < cooldown
+        :error -> false
+      end
+    end
+
+    recent.(last_decrease) or recent.(last_pressure)
+  end
 
   defp get_active_count(tenant_id) do
     case :ets.lookup(@stream_counts_table, tenant_id) do
@@ -561,6 +698,16 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     ArgumentError -> :ok
   end
 
+  defp prune_grace_table do
+    now = System.monotonic_time(:millisecond)
+
+    :ets.select_delete(@stream_grace_table, [
+      {{:_, :_, :"$1"}, [{:"=<", :"$1", now}], [true]}
+    ])
+  rescue
+    ArgumentError -> :ok
+  end
+
   # Live count of a tenant's HTTP/2 codec connections (the same registry
   # `broadcast_budget_update/3` dispatches to). Drives the fair-share growth
   # broadcast in the tick; `count_match/3` avoids materializing the entry list.
@@ -579,7 +726,19 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     # Registry.lookup count goes stale before dispatch runs.
     Registry.dispatch(ReactiveProxy.Http2HandlerRegistry, tenant_id, fn entries ->
       connections = max(1, length(entries))
-      per_connection = max(min_per_connection, div(budget, connections))
+
+      # Advertise 80% of the fair share, not 100%: budget slots are released
+      # AFTER the codec drains its send queue, while a client sees a stream
+      # complete as soon as the final frame arrives. A greedy-but-compliant
+      # client that immediately opens a replacement stream therefore races the
+      # deferred release — with the aggregate advertisement equal to the
+      # budget, that race loses and the stream is refused even though the
+      # client honored every SETTINGS frame. The 20% headroom absorbs that
+      # phantom-claim gap plus the tail of a previous connection set still
+      # draining at a demand shift (10% was measured too thin at 200-conn
+      # full-fanout overload: the burst crossed the cap and refused ~11k
+      # streams in a ~3s window, 2026-07-08).
+      per_connection = max(min_per_connection, div(budget * 8, connections * 10))
 
       for {pid, _value} <- entries do
         send(pid, {:stream_budget_update, per_connection})

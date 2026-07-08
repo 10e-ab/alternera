@@ -49,7 +49,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   require Logger
 
   alias ReactiveProxy.Proxy.StreamBudget
-  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, H1PoolSweeper}
+  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
 
   ## ── public API ─────────────────────────────────────────────────────────
@@ -145,13 +145,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # retry) or the pool died AFTER `fun` began sending to the upstream (a retry
   # would re-send). The two are indistinguishable, so we retry only for
   # idempotent methods; non-idempotent requests fail the exchange instead.
-  # Effective H1 pool size when the tenant hasn't configured one — mirrors
-  # `H1ConnectionPool`'s own `@default_size`.
-  @h1_default_pool_size 16
-
   defp run_transaction(pool_pid, scheme, opts, idempotent?, fun) do
     tenant_id = Keyword.get(opts, :tenant_id)
-    maybe_report_pool_pressure(pool_pid, opts, tenant_id)
 
     # Honor the tenant's `http1_pool_timeout_ms` for the bridge pool checkout,
     # mirroring `H1PoolForwarder.tenant_pool_checkout_timeout_ms/1`. Without it
@@ -209,33 +204,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     end
   end
 
-  # Before adding our own checkout, feed the StreamBudget governor if the H1
-  # pool is already ≥80% of its configured workers checked out — the same
-  # utilization threshold the H2→H2 holder path uses. A UTILIZATION snapshot
-  # (busy ÷ size) is used rather than checkout wait time, because wait time
-  # conflates real contention with cold-connection setup on a lazy pool and
-  # scheduler jitter — which would fire spurious SETTINGS updates. Reporting
-  # here (before the pool overflows) shrinks the advertised MAX_CONCURRENT_STREAMS
-  # so the H2 client throttles cooperatively instead of the proxy absorbing the
-  # overrun as latency and then refusing at the wall. Debounced + no-op for a
-  # nil tenant, so this is safe to call per request.
-  defp maybe_report_pool_pressure(pool_pid, opts, tenant_id) do
-    pool_size = pool_size_for(opts)
-    busy = H1PoolSweeper.busy_count(pool_pid)
-
-    # busy / pool_size >= 4/5 (0.8), in integer math.
-    if pool_size > 0 and busy * 5 >= pool_size * 4 do
-      StreamBudget.report_outbound_pressure(tenant_id)
-    end
-  end
-
-  # Effective configured pool size for the tenant (or the H1 default).
-  defp pool_size_for(opts) do
-    case ReactiveProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do
-      %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> size
-      _ -> @h1_default_pool_size
-    end
-  end
+  # NOTE: no proactive pool-pressure feedback here — only the `:pool_full`
+  # checkout timeout above reports to StreamBudget. Two earlier proactive
+  # triggers were tried and removed (2026-07-07/08): pool utilization ≥80%
+  # (fires continuously at healthy saturation) and checkout wait ≥ half the
+  # timeout (fires on transient cold-start TLS ramps). Both decayed the budget
+  # under load it could serve fine, and under sustained demand the budget can
+  # never recover (additive increase requires utilization < 80%), so queueing
+  # latency degenerated into mass REFUSED_STREAM. The budget is the proxy's
+  # self-protection cap; the pool's own checkout queue + timeout is the
+  # upstream concurrency governor, and `:pool_full` is the real wall.
 
   # Single source of truth for the `H1ConnectionPool.acquire` options so the
   # initial checkout (`start/4`) and the `:noproc` re-acquire stay in lockstep
