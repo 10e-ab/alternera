@@ -385,6 +385,10 @@ defmodule LoadTest.Http2Client do
     end
   end
 
+  # NOTE: refused streams (RST_STREAM(REFUSED_STREAM)) are deliberately NOT
+  # retried here, even though RFC 7540 §8.1.4 permits it. This client is a
+  # regression detector: a proxy that refuses streams must show up as errors
+  # in the report, not be silently absorbed by retries.
   defp stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
@@ -437,6 +441,15 @@ defmodule LoadTest.Http2Client do
         )
     after
       wait_time ->
+        if System.get_env("H2_CLIENT_DEBUG") do
+          done_count = Enum.count(pending_responses, fn {_r, i} -> i.done end)
+
+          IO.puts(
+            "DBG loop: open=#{Mint.HTTP2.open_request_count(conn)} pending=#{map_size(pending_responses)} " <>
+              "done=#{done_count} deferred=#{length(deferred)}"
+          )
+        end
+
         stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline)
     end
   end
@@ -456,8 +469,8 @@ defmodule LoadTest.Http2Client do
   end
 
   # Try to send as many deferred requests as possible (until hitting max_concurrent_streams again)
-  defp try_send_deferred(conn, pending_bodies, pending_responses, []), do:
-    {conn, pending_bodies, pending_responses, []}
+  defp try_send_deferred(conn, pending_bodies, pending_responses, []),
+    do: {conn, pending_bodies, pending_responses, []}
 
   defp try_send_deferred(conn, pending_bodies, pending_responses, [req | rest] = deferred) do
     {method, path, headers, body, i} = req
@@ -493,7 +506,6 @@ defmodule LoadTest.Http2Client do
 
       {:error, conn, reason} ->
         # Record error for this request and try the next
-        {_method, _path, _headers, _body, i} = req
         IO.puts("⚠️  Deferred request ##{i} failed: #{inspect(reason)}")
         Tracker.increment_errors()
         try_send_deferred(conn, pending_bodies, pending_responses, rest)
@@ -783,16 +795,40 @@ defmodule LoadTest.Http2Client do
 
   # Process any pending messages after connection to receive SETTINGS frame
   # This ensures we know the server's max_concurrent_streams before sending requests
+  # Wait (bounded) until the SERVER's SETTINGS has actually been processed —
+  # detected by max_concurrent_streams changing from Mint's pre-SETTINGS
+  # default assumption. The whole point of this wait is to know the server's
+  # real stream limit before bursting requests; the previous fixed 100ms
+  # timeout silently gave up under load (a 200-connection TLS storm pushes
+  # the server's SETTINGS past 100ms), so workers blasted requests at Mint's
+  # default limit (100/conn) against a server that had advertised 16 —
+  # 20k instant streams → tenant-cap REFUSED_STREAM storm at scenario start.
+  @initial_settings_wait_ms 3_000
+
   defp process_initial_settings(conn) do
-    receive do
-      message ->
-        case Mint.HTTP.stream(conn, message) do
-          {:ok, conn, _responses} -> process_initial_settings(conn)
-          {:error, conn, _reason, _responses} -> {:ok, conn}
-          :unknown -> process_initial_settings(conn)
+    deadline = System.monotonic_time(:millisecond) + @initial_settings_wait_ms
+    await_server_settings(conn, Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams), deadline)
+  end
+
+  defp await_server_settings(conn, pre_settings_mcs, deadline) do
+    cond do
+      Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams) != pre_settings_mcs ->
+        {:ok, conn}
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        {:ok, conn}
+
+      true ->
+        receive do
+          message ->
+            case Mint.HTTP.stream(conn, message) do
+              {:ok, conn, _responses} -> await_server_settings(conn, pre_settings_mcs, deadline)
+              {:error, conn, _reason, _responses} -> {:ok, conn}
+              :unknown -> await_server_settings(conn, pre_settings_mcs, deadline)
+            end
+        after
+          50 -> await_server_settings(conn, pre_settings_mcs, deadline)
         end
-    after
-      100 -> {:ok, conn}
     end
   end
 
