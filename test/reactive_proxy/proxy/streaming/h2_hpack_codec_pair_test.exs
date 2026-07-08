@@ -72,6 +72,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
       {:ok, [{":status", "200"}, {"server", "nginx"}], _t} =
         HPAX.decode(block, HPAX.new(@default_table))
     end
+
+    test "encode coerces a nil header value to \"\" instead of crashing HPAX" do
+      # Regression: a nil value (e.g. a valueless `access-control-allow-origin`)
+      # raised FunctionClauseError in HPAX.encode_headers/3, crashing the whole
+      # H2 connection (every multiplexed stream).
+      headers = [
+        {":status", "200"},
+        {"access-control-allow-origin", nil},
+        {"content-length", "0"}
+      ]
+
+      {:ok, block, _enc} = H2HpackCodecPair.encode(pair(), headers)
+      {:ok, decoded, _dec} = H2HpackCodecPair.decode(paired_decoder(pair()), block)
+
+      assert decoded == [
+               {":status", "200"},
+               {"access-control-allow-origin", ""},
+               {"content-length", "0"}
+             ]
+    end
   end
 
   describe "independent dynamic tables (inbound vs outbound)" do
