@@ -47,11 +47,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   # `encode/2` is total on the `{:ok, ...}` shape. The spec reflects that: a
   # `{:error, _}` clause at a call site would be dead code (and the type
   # checker flags it as such).
-  @spec encode(t(), [{binary(), binary()}]) :: {:ok, binary(), t()}
+  @spec encode(t(), [{binary(), term()}]) :: {:ok, binary(), t()}
   def encode(%__MODULE__{} = state, headers) when is_list(headers) do
-    {iodata, new_encoder} = HPAX.encode(:store, headers, state.encoder)
+    {iodata, new_encoder} = HPAX.encode(:store, coerce_binary_values(headers), state.encoder)
     {:ok, IO.iodata_to_binary(iodata), %{state | encoder: new_encoder}}
   end
+
+  # `HPAX.encode/3` has NO function clause for a non-binary header name OR value
+  # — a single `nil` value (e.g. an upstream that emits a valueless
+  # `access-control-allow-origin`, whose value is nil/non-binary for reasons we
+  # can't fully attribute yet) raises `FunctionClauseError` and crashes the whole
+  # H2 connection, killing every multiplexed stream. Coerce both name and value
+  # to a binary so one odd header can never do that; this is a deliberate
+  # deviation from verbatim fidelity for otherwise-unencodable input. Fast-path
+  # the common all-binary case (no rebuild).
+  defp coerce_binary_values(headers) do
+    if Enum.all?(headers, fn {k, v} -> is_binary(k) and is_binary(v) end) do
+      headers
+    else
+      Enum.map(headers, fn {k, v} -> {to_binary(k), to_binary(v)} end)
+    end
+  end
+
+  defp to_binary(v) when is_binary(v), do: v
+  defp to_binary(nil), do: ""
+  defp to_binary(v), do: to_string(v)
 
   @doc """
   Apply a peer SETTINGS frame's `SETTINGS_HEADER_TABLE_SIZE`.
