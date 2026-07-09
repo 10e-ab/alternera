@@ -459,15 +459,18 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   defp record_inbound_h2_connection(socket, transport, tenant_id, client_ip, connection_id) do
     client_port = h2_peer_port(socket, transport)
 
-    ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_open(%{
-      connection_id: to_string(connection_id || "unknown"),
-      connection_type: :http2,
-      client_ip: client_ip,
-      client_port: client_port,
-      target_host: nil,
-      target_port: nil,
-      tenant_id: tenant_id
-    })
+    ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_open(
+      %{
+        connection_id: to_string(connection_id || "unknown"),
+        connection_type: :http2,
+        client_ip: client_ip,
+        client_port: client_port,
+        target_host: nil,
+        target_port: nil,
+        tenant_id: tenant_id
+      }
+      |> Map.merge(ReactiveProxy.Proxy.ConnectionRecorder.local_addr_attrs(socket))
+    )
   rescue
     e ->
       Logger.error("[Http2Handler] failed to record inbound H2 connection: #{inspect(e)}")

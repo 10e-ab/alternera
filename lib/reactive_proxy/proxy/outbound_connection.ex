@@ -307,6 +307,14 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
       default 0
     end
 
+    attribute :tcp_connect_duration_us, :integer do
+      description "TCP connect time in microseconds; handshake_duration_us covers the full establishment (TCP + TLS + protocol handshake), so TLS time is the difference"
+    end
+
+    attribute :goaway_error_code, :string do
+      description "GOAWAY error code received from the upstream (HTTP/2 only)"
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end

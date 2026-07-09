@@ -201,6 +201,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       "connection_type" => assigns[:conn_type] || "",
       "pool_type" => assigns[:pool_type] || "",
       "status" => assigns[:status] || "",
+      "close_reason" => assigns[:close_reason] || "",
       "connection_id" => connection_id
     }
   end
@@ -468,15 +469,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   defp validate_conn_filters(filters) do
     %{}
-    |> validate_conn_uuid_field(:connection_id, filters["connection_id"])
+    |> validate_conn_id_field(:connection_id, filters["connection_id"])
   end
 
-  defp validate_conn_uuid_field(errors, _key, value) when value in [nil, ""], do: errors
+  defp validate_conn_id_field(errors, _key, value) when value in [nil, ""], do: errors
 
-  defp validate_conn_uuid_field(errors, key, value) do
-    case QueryBuilder.validate_uuid_filter(value) do
-      :ok -> errors
-      {:error, msg} -> Map.put(errors, key, msg)
+  defp validate_conn_id_field(errors, key, value) do
+    value = String.trim(value)
+
+    # Accept the numeric Connection ID shown in the details panel (inbound)
+    # or the row UUID (inbound + outbound).
+    cond do
+      value =~ ~r/^\d+$/ -> errors
+      QueryBuilder.validate_uuid_filter(value) == :ok -> errors
+      true -> Map.put(errors, key, "Must be a numeric connection ID or a UUID")
     end
   end
 
@@ -512,6 +518,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       "connection_type" => "",
       "pool_type" => "",
       "status" => "",
+      "close_reason" => "",
       "connection_id" => ""
     }
   end
@@ -837,7 +844,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       bytes_sent: c.bytes_sent,
       bytes_received: c.bytes_received,
       streams_refused_count: c.streams_refused_count,
-      streams_refused_reasons: c.streams_refused_reasons
+      streams_refused_reasons: c.streams_refused_reasons,
+      local_ip: c.local_ip,
+      local_port: c.local_port,
+      time_to_first_request_ms: c.time_to_first_request_ms,
+      idle_ms_at_close: c.idle_ms_at_close,
+      client_max_concurrent_streams: c.client_max_concurrent_streams,
+      client_initial_window_size: c.client_initial_window_size,
+      close_initiator: c.close_initiator,
+      goaway_error_code: c.goaway_error_code
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)
@@ -881,7 +896,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       total_request_count: c.total_request_count,
       connection_reuse_count: c.connection_reuse_count,
       bytes_sent: c.bytes_sent,
-      bytes_received: c.bytes_received
+      bytes_received: c.bytes_received,
+      tcp_connect_duration_us: c.tcp_connect_duration_us,
+      goaway_error_code: c.goaway_error_code
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)
@@ -920,7 +937,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> maybe_filter_host(filters, :target_host)
     |> maybe_filter_connection_type(filters)
     |> maybe_filter_status(filters)
-    |> maybe_filter_connection_id(filters)
+    |> maybe_filter_close_reason(filters)
+    |> maybe_filter_connection_id(filters, :inbound)
   end
 
   defp apply_outbound_filters(query, filters) do
@@ -928,7 +946,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> maybe_filter_host(filters, :host)
     |> maybe_filter_pool_type(filters)
     |> maybe_filter_status(filters)
-    |> maybe_filter_connection_id(filters)
+    |> maybe_filter_close_reason(filters)
+    |> maybe_filter_connection_id(filters, :outbound)
   end
 
   defp maybe_filter_host(query, %{"host" => ""}, _field), do: query
@@ -1001,17 +1020,53 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   defp maybe_filter_status(query, _), do: query
 
-  defp maybe_filter_connection_id(query, %{"connection_id" => ""}), do: query
-  defp maybe_filter_connection_id(query, %{"connection_id" => nil}), do: query
+  defp maybe_filter_close_reason(query, %{"close_reason" => ""}), do: query
+  defp maybe_filter_close_reason(query, %{"close_reason" => nil}), do: query
 
-  defp maybe_filter_connection_id(query, %{"connection_id" => id}) do
-    case Ecto.UUID.cast(id) do
-      {:ok, _uuid} -> where(query, [c], c.id == type(^id, :binary_id))
-      :error -> where(query, [c], false)
+  defp maybe_filter_close_reason(query, %{"close_reason" => pattern}) do
+    case QueryBuilder.parse_or_terms(pattern) do
+      [] ->
+        query
+
+      [single] ->
+        p = "%#{QueryBuilder.escape_like_pattern(single)}%"
+        where(query, [c], ilike(c.close_reason, ^p))
+
+      multiple ->
+        condition =
+          Enum.reduce(multiple, dynamic(false), fn term, acc ->
+            p = "%#{QueryBuilder.escape_like_pattern(term)}%"
+            dynamic([c], ^acc or ilike(c.close_reason, ^p))
+          end)
+
+        where(query, ^condition)
     end
   end
 
-  defp maybe_filter_connection_id(query, _), do: query
+  defp maybe_filter_close_reason(query, _), do: query
+
+  defp maybe_filter_connection_id(query, %{"connection_id" => ""}, _subtab), do: query
+  defp maybe_filter_connection_id(query, %{"connection_id" => nil}, _subtab), do: query
+
+  defp maybe_filter_connection_id(query, %{"connection_id" => id}, subtab) do
+    id = String.trim(id)
+
+    cond do
+      # The Connection ID shown in the inbound details panel is the numeric
+      # per-connection id (stored as text). Outbound rows don't have one —
+      # a numeric search there can't match anything.
+      subtab == :inbound and id =~ ~r/^\d+$/ ->
+        where(query, [c], c.connection_id == ^id)
+
+      match?({:ok, _}, Ecto.UUID.cast(id)) ->
+        where(query, [c], c.id == type(^id, :binary_id))
+
+      true ->
+        where(query, [c], false)
+    end
+  end
+
+  defp maybe_filter_connection_id(query, _, _subtab), do: query
 
   defp put_time_range_params(params, socket) do
     time_range = socket.assigns.conn_time_range
@@ -1121,6 +1176,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     "pool_type" => "pool_type",
     "host" => "host",
     "status" => "status",
+    "close_reason" => "close_reason",
     "connection_id" => "connection_id"
   }
 

@@ -52,6 +52,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:server_cert_subject, attrs[:server_cert_subject])
       |> maybe_put(:server_cert_issuer, attrs[:server_cert_issuer])
       |> maybe_put(:auth_method, attrs[:auth_method])
+      |> maybe_put(:local_ip, attrs[:local_ip])
+      |> maybe_put(:local_port, attrs[:local_port])
 
     spawn_writer("inbound connection insert", fn ->
       TrafficRepo.insert_all("inbound_connections", [db_record])
@@ -80,6 +82,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          server_cert_issuer: attrs[:server_cert_issuer],
          handshake_duration_us: attrs[:handshake_duration_us],
          auth_method: attrs[:auth_method],
+         local_ip: attrs[:local_ip],
+         local_port: attrs[:local_port],
          connected_at: now,
          disconnected_at: nil,
          close_reason: nil
@@ -131,6 +135,13 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         |> maybe_add_stat(:bytes_received, stats[:bytes_received])
         |> maybe_add_stat(:streams_refused_count, stats[:streams_refused])
         |> maybe_add_refusal_reasons(stats[:streams_refused_reasons])
+        # Diagnostics: nil-skipping (not zero-skipping — 0ms is a real value)
+        |> maybe_add_field(:time_to_first_request_ms, stats[:time_to_first_request_ms])
+        |> maybe_add_field(:idle_ms_at_close, stats[:idle_ms_at_close])
+        |> maybe_add_field(:client_max_concurrent_streams, stats[:client_max_concurrent_streams])
+        |> maybe_add_field(:client_initial_window_size, stats[:client_initial_window_size])
+        |> maybe_add_field(:close_initiator, stats[:close_initiator])
+        |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
 
       from(c in "inbound_connections", where: c.id == ^dumped_id)
       |> TrafficRepo.update_all(set: updates)
@@ -153,6 +164,33 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         )
       end
     end)
+
+    :ok
+  end
+
+  @doc """
+  One-shot flush of the client-advertised HTTP/2 SETTINGS onto the inbound
+  row, as soon as the client's SETTINGS frame arrives — so ACTIVE
+  connections show them in the Monitor, not just closed ones (the close
+  write carries them again, harmlessly). Never touches a closed row.
+  """
+  @spec update_inbound_client_settings(binary(), integer() | nil, integer() | nil) :: :ok
+  def update_inbound_client_settings(id, max_streams, window_size) when is_binary(id) do
+    updates =
+      []
+      |> maybe_add_field(:client_max_concurrent_streams, max_streams)
+      |> maybe_add_field(:client_initial_window_size, window_size)
+
+    if updates != [] do
+      spawn_writer("inbound client-settings flush", fn ->
+        dumped_id = Ecto.UUID.dump!(id)
+
+        from(c in "inbound_connections",
+          where: c.id == ^dumped_id and is_nil(c.disconnected_at)
+        )
+        |> TrafficRepo.update_all(set: updates ++ [updated_at: DateTime.utc_now()])
+      end)
+    end
 
     :ok
   end
@@ -227,6 +265,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         updated_at: now
       }
       |> maybe_put(:initial_window_size, attrs[:initial_window_size])
+      |> maybe_put(:tcp_connect_duration_us, attrs[:tcp_connect_duration_us])
       |> maybe_put(:server_cert_san, attrs[:server_cert_san])
 
     spawn_writer("outbound connection insert", fn ->
@@ -301,6 +340,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
         |> maybe_add_stat(:bytes_received, stats[:bytes_received])
         |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
+        |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
 
       from(c in "outbound_connections", where: c.id == ^dumped_id)
       |> TrafficRepo.update_all(set: updates)
@@ -409,6 +449,85 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
+
+  # Like maybe_add_stat but only skips nil — 0 is a legitimate recorded value
+  # for timing fields (a request within the same millisecond as connect).
+  defp maybe_add_field(updates, _key, nil), do: updates
+  defp maybe_add_field(updates, key, value), do: updates ++ [{key, value}]
+
+  # RFC 9113 §7 error code names, for goaway_error_code recording (used by
+  # both the inbound codec and the upstream holder).
+  @h2_error_names %{
+    0x0 => "NO_ERROR",
+    0x1 => "PROTOCOL_ERROR",
+    0x2 => "INTERNAL_ERROR",
+    0x3 => "FLOW_CONTROL_ERROR",
+    0x4 => "SETTINGS_TIMEOUT",
+    0x5 => "STREAM_CLOSED",
+    0x6 => "FRAME_SIZE_ERROR",
+    0x7 => "REFUSED_STREAM",
+    0x8 => "CANCEL",
+    0x9 => "COMPRESSION_ERROR",
+    0xA => "CONNECT_ERROR",
+    0xB => "ENHANCE_YOUR_CALM",
+    0xC => "INADEQUATE_SECURITY",
+    0xD => "HTTP_1_1_REQUIRED"
+  }
+
+  @doc "RFC 9113 §7 name for an HTTP/2 error code (hex string for unknown codes)."
+  @spec h2_error_name(non_neg_integer()) :: String.t()
+  def h2_error_name(code) when is_integer(code) do
+    Map.get(@h2_error_names, code, "0x" <> Integer.to_string(code, 16))
+  end
+
+  @doc """
+  Local (proxy-side) address attrs for `record_inbound_open/1` — which
+  listener address the client actually connected to. Useful with IP-bound
+  tenants (multiple listener addresses on one host). `%{}` if unavailable.
+  """
+  @spec local_addr_attrs(term()) :: map()
+  def local_addr_attrs(nil), do: %{}
+
+  def local_addr_attrs(socket) do
+    sockname = if is_port(socket), do: :inet.sockname(socket), else: :ssl.sockname(socket)
+
+    case sockname do
+      {:ok, {ip, port}} -> %{local_ip: ip |> :inet.ntoa() |> to_string(), local_port: port}
+      _ -> %{}
+    end
+  end
+
+  @doc """
+  Kernel-maintained wire-level byte counters for an open socket, as a stats
+  map for `record_*_close/3` (`%{bytes_sent: n, bytes_received: n}`).
+
+  Must be called BEFORE the socket is closed. Returns `%{}` when the socket
+  is nil or already dead (the row then keeps its default, same as before).
+
+  For TLS sockets these are ciphertext bytes — TLS records and handshake
+  included — so they run slightly above payload-level counts.
+  """
+  @spec socket_byte_stats(term(), :tcp | :tls) :: map()
+  def socket_byte_stats(nil, _transport), do: %{}
+
+  def socket_byte_stats(socket, transport) do
+    result =
+      case transport do
+        :tcp -> :inet.getstat(socket, [:send_oct, :recv_oct])
+        :tls -> :ssl.getstat(socket, [:send_oct, :recv_oct])
+      end
+
+    case result do
+      {:ok, stats} ->
+        %{
+          bytes_sent: Keyword.get(stats, :send_oct, 0),
+          bytes_received: Keyword.get(stats, :recv_oct, 0)
+        }
+
+      {:error, _} ->
+        %{}
+    end
+  end
 
   defp maybe_add_stat(updates, _key, nil), do: updates
   defp maybe_add_stat(updates, _key, 0), do: updates

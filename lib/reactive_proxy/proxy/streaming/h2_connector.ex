@@ -112,7 +112,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   @spec open(binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, :gen_tcp.socket() | :ssl.sslsocket(), keyword(), non_neg_integer(),
-           [H2FrameRouter.frame()], binary()}
+           [H2FrameRouter.frame()], binary(), non_neg_integer()}
           | {:error, term()}
   def open(host, port, scheme, opts \\ []) do
     connect_timeout = Keyword.get(opts, :connect_timeout_ms, @default_connect_timeout)
@@ -132,10 +132,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       Keyword.get_lazy(opts, :stream_recv_window, &initial_stream_recv_window/0)
 
     with :ok <- ssrf_check(host, port, ssrf_allowlist),
-         {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout) do
+         {:ok, socket, tcp_connect_us} <- connect(host, port, scheme, opts, connect_timeout) do
       case finish_h2_handshake(socket, scheme, stream_recv_window, handshake_timeout) do
         {:ok, peer_settings, extra_conn_send, trailing_frames, leftover_bytes} ->
-          {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes}
+          {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes,
+           tcp_connect_us}
 
         {:error, _} = err ->
           # Close the connected socket on any post-connect handshake failure
@@ -212,8 +213,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   defp connect(host, port, :http, _opts, timeout) do
     host_charlist = String.to_charlist(host)
+    started = System.monotonic_time(:microsecond)
 
-    :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout)
+    case :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout) do
+      {:ok, socket} -> {:ok, socket, System.monotonic_time(:microsecond) - started}
+      {:error, _} = err -> err
+    end
   end
 
   defp connect(host, port, :https, opts, timeout) do
@@ -221,7 +226,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
     case build_tls_opts(host, opts) do
       {:ok, tls_opts} ->
-        :ssl.connect(host_charlist, port, tls_opts, timeout)
+        # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
+        # is measured separately from TLS negotiation for the outbound row's
+        # tcp_connect_duration_us. Equivalent to the one-call
+        # :ssl.connect/4 — SNI, verification, and mode are all explicit in
+        # tls_opts (see build_tls_opts/2).
+        started = System.monotonic_time(:microsecond)
+
+        case :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout) do
+          {:ok, tcp_socket} ->
+            tcp_us = System.monotonic_time(:microsecond) - started
+
+            case :ssl.connect(tcp_socket, tls_opts, timeout) do
+              {:ok, ssl_socket} ->
+                {:ok, ssl_socket, tcp_us}
+
+              {:error, reason} ->
+                _ = :gen_tcp.close(tcp_socket)
+                {:error, reason}
+            end
+
+          {:error, _} = err ->
+            err
+        end
 
       {:error, reason} ->
         # SECURITY (fail-closed TLS): tenant TLS policy unresolved — refuse

@@ -404,11 +404,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     connector_opts = Keyword.put_new(connector_opts, :stream_recv_window, window_target)
 
     case ReactiveProxy.Proxy.Streaming.H2Connector.open(host, port, scheme, connector_opts) do
-      {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes} ->
+      {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes,
+       tcp_connect_us} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
 
         record_id =
-          record_outbound_open(socket, scheme, tenant_id, host, port, peer_settings, handshake_us)
+          record_outbound_open(
+            socket,
+            scheme,
+            tenant_id,
+            host,
+            port,
+            peer_settings,
+            handshake_us,
+            tcp_connect_us
+          )
 
         holder_opts =
           [
@@ -471,7 +481,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  defp record_outbound_open(socket, scheme, tenant_id, host, port, peer_settings, handshake_us) do
+  defp record_outbound_open(
+         socket,
+         scheme,
+         tenant_id,
+         host,
+         port,
+         peer_settings,
+         handshake_us,
+         tcp_connect_us
+       ) do
     {tls_version, cipher_suite, alpn} = tls_info(socket, scheme)
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
@@ -485,6 +504,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       connection_type: scheme,
       tenant_id: tenant_id,
       handshake_duration_us: handshake_us,
+      tcp_connect_duration_us: tcp_connect_us,
       tls_version: tls_version,
       cipher_suite: cipher_suite,
       alpn_protocol: alpn,
@@ -497,13 +517,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     })
   end
 
-  defp record_outbound_close(nil, _tenant_id, _reason, _stream_count), do: :ok
+  defp record_outbound_close(id, tenant_id, reason, stream_count, byte_stats \\ %{})
 
-  defp record_outbound_close(id, tenant_id, reason, stream_count) do
-    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, reason, %{
-      tenant_id: tenant_id,
-      request_count: stream_count
-    })
+  defp record_outbound_close(nil, _tenant_id, _reason, _stream_count, _byte_stats), do: :ok
+
+  defp record_outbound_close(id, tenant_id, reason, stream_count, byte_stats) do
+    stats =
+      Map.merge(
+        %{tenant_id: tenant_id, request_count: stream_count},
+        byte_stats
+      )
+
+    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, reason, stats)
   end
 
   defp peer_setting_value(settings, key) when is_list(settings), do: Keyword.get(settings, key)
@@ -772,6 +797,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           # GOAWAY drain state
           draining?: false,
           peer_last_stream_id: nil,
+          # Upstream GOAWAY error-code name, recorded on the
+          # outbound_connections row at terminate (set-once).
+          goaway_error_code: nil,
+          # Last-known kernel byte counters, refreshed on every idle-timer
+          # re-arm (i.e. on activity). terminate/2 falls back to this when
+          # the socket is already dead (upstream closed first) — otherwise
+          # those connections would record 0 bytes.
+          byte_stats_snapshot: %{},
           # idle-close
           idle_close_ms: idle_close_ms,
           idle_timer_ref: nil,
@@ -1205,13 +1238,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # closed, transport error, fatal frame) are not double-notified.
     state = broadcast_close(state, :holder_terminated)
 
+    # Wire byte counters live in the kernel per socket — must be read
+    # BEFORE close_socket/1. When the socket is already dead (upstream
+    # closed first), fall back to the activity-time snapshot.
+    live_byte_stats =
+      ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(
+        state.upstream_socket,
+        state.upstream_transport
+      )
+
+    byte_stats =
+      if map_size(live_byte_stats) > 0,
+        do: live_byte_stats,
+        else: state.byte_stats_snapshot
+
+    extra_stats = Map.put(byte_stats, :goaway_error_code, state.goaway_error_code)
+
     close_socket(state)
 
     record_outbound_close(
       state.outbound_record_id,
       state.tenant_id,
       close_reason_atom(reason),
-      state.streams_total
+      state.streams_total,
+      extra_stats
     )
 
     :telemetry.execute(
@@ -1441,7 +1491,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
     # Mark draining; reject new streams; deliver synthetic RST to streams
     # whose id > last_stream_id; broadcast goaway event to live callers.
-    state = %{state | draining?: true, peer_last_stream_id: last_stream_id}
+    state = %{
+      state
+      | draining?: true,
+        peer_last_stream_id: last_stream_id,
+        # Recorded on the outbound_connections row at terminate (set-once).
+        goaway_error_code:
+          state.goaway_error_code ||
+            ReactiveProxy.Proxy.ConnectionRecorder.h2_error_name(error_code)
+    }
+
     broadcast_goaway(state, last_stream_id, error_code)
 
     over_limit_sids =
@@ -2303,7 +2362,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp arm_idle_timer(state) do
     if state.idle_timer_ref, do: Process.cancel_timer(state.idle_timer_ref)
     ref = Process.send_after(self(), :idle_close, state.idle_close_ms)
-    %{state | idle_timer_ref: ref}
+    refresh_byte_snapshot(%{state | idle_timer_ref: ref})
+  end
+
+  # Re-arm happens on activity, so the snapshot stays close to the final
+  # counters even when the upstream later closes the socket out from under
+  # us (getstat on a dead socket fails, keeping the previous snapshot).
+  defp refresh_byte_snapshot(state) do
+    case ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(
+           state.upstream_socket,
+           state.upstream_transport
+         ) do
+      stats when map_size(stats) > 0 -> %{state | byte_stats_snapshot: stats}
+      _ -> state
+    end
   end
 
   defp cancel_idle_timer(state) do

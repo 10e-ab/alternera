@@ -1580,16 +1580,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     {client_port, _} = ProxyHelpers.get_socket_peername_port(socket)
     auth_method = Map.get(auth_info, :method)
 
-    ConnectionRecorder.record_inbound_open(%{
-      connection_id: connection_id,
-      connection_type: :http,
-      client_ip: client_ip,
-      client_port: client_port,
-      target_host: nil,
-      target_port: nil,
-      tenant_id: tenant_id,
-      auth_method: ProxyHelpers.auth_method_to_string(auth_method)
-    })
+    ConnectionRecorder.record_inbound_open(
+      %{
+        connection_id: connection_id,
+        connection_type: :http,
+        client_ip: client_ip,
+        client_port: client_port,
+        target_host: nil,
+        target_port: nil,
+        tenant_id: tenant_id,
+        auth_method: ProxyHelpers.auth_method_to_string(auth_method)
+      }
+      |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
+    )
   rescue
     e ->
       Logger.error("[streaming] failed to record inbound connection: #{inspect(e)}")
@@ -1611,16 +1614,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         auth_method = get_in(request_data, [:auth_info, :method])
 
         id =
-          ConnectionRecorder.record_inbound_open(%{
-            connection_id: connection_id,
-            connection_type: :http,
-            client_ip: request_data.client_ip,
-            client_port: client_port,
-            target_host: nil,
-            target_port: nil,
-            tenant_id: tenant_id,
-            auth_method: ProxyHelpers.auth_method_to_string(auth_method)
-          })
+          ConnectionRecorder.record_inbound_open(
+            %{
+              connection_id: connection_id,
+              connection_type: :http,
+              client_ip: request_data.client_ip,
+              client_port: client_port,
+              target_host: nil,
+              target_port: nil,
+              tenant_id: tenant_id,
+              auth_method: ProxyHelpers.auth_method_to_string(auth_method)
+            }
+            |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
+          )
 
         id
 

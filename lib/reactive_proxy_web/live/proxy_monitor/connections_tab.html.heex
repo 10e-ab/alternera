@@ -255,7 +255,7 @@
                 label="Connection ID"
                 name="conn_filters[connection_id]"
                 value={@conn_filters["connection_id"] || ""}
-                placeholder="UUID..."
+                placeholder={if(@subtab == "inbound", do: "28898 or UUID...", else: "UUID...")}
                 id="conn-id-filter"
                 class={
                   if Map.has_key?(@filter_errors, :connection_id),
@@ -269,6 +269,13 @@
                 </p>
               <% end %>
             </div>
+            <%!-- Close Reason Filter --%>
+            <.reactive_filter_text_input
+              label="Close Reason"
+              name="conn_filters[close_reason]"
+              value={@conn_filters["close_reason"] || ""}
+              placeholder="timeout|preface"
+            />
             <%!-- Type Filter (inbound) / Pool Type Filter (outbound) --%>
             <%= if @subtab == "inbound" do %>
               <.reactive_filter_select

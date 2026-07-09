@@ -319,6 +319,38 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       default %{}
     end
 
+    attribute :local_ip, :string do
+      description "Proxy-side IP address the client connected to (listener bind address)"
+    end
+
+    attribute :local_port, :integer do
+      description "Proxy-side TCP port the client connected to"
+    end
+
+    attribute :time_to_first_request_ms, :integer do
+      description "Milliseconds from connect to the first request/stream; nil when the connection never carried a request (e.g. a browser speculative preconnect)"
+    end
+
+    attribute :idle_ms_at_close, :integer do
+      description "Milliseconds since the last request/stream activity when the connection closed"
+    end
+
+    attribute :client_max_concurrent_streams, :integer do
+      description "SETTINGS_MAX_CONCURRENT_STREAMS advertised by the client (HTTP/2 only)"
+    end
+
+    attribute :client_initial_window_size, :integer do
+      description "SETTINGS_INITIAL_WINDOW_SIZE advertised by the client (HTTP/2 only)"
+    end
+
+    attribute :close_initiator, :string do
+      description "Who initiated the close: client | proxy | upstream"
+    end
+
+    attribute :goaway_error_code, :string do
+      description "HTTP/2 GOAWAY error code observed on this connection (e.g. NO_ERROR, ENHANCE_YOUR_CALM)"
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end

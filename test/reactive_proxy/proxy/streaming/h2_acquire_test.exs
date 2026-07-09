@@ -209,7 +209,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
     # through the holder's normal frame handling at init) instead of being
     # pre-summed into the extra-credit slot — see "acquire/5 applies the
     # recovered grant" below for the end-to-end crediting assertion.
-    assert {:ok, socket, _peer_settings, 0, trailing, _leftover} =
+    assert {:ok, socket, _peer_settings, 0, trailing, _leftover, _tcp_us} =
              H2Connector.open("127.0.0.1", port, :http,
                connect_timeout_ms: 2_000,
                handshake_timeout_ms: 2_000
@@ -223,7 +223,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
   test "open/4 reports no extra window when SETTINGS arrives without a WINDOW_UPDATE" do
     {port, _server} = start_minimal_h2_server()
 
-    assert {:ok, socket, _peer_settings, 0, trailing, _leftover} =
+    assert {:ok, socket, _peer_settings, 0, trailing, _leftover, _tcp_us} =
              H2Connector.open("127.0.0.1", port, :http,
                connect_timeout_ms: 2_000,
                handshake_timeout_ms: 2_000

@@ -621,6 +621,7 @@ defmodule ReactiveProxy.Proxy.Connect do
           tenant_id: tenant_id
         }
         |> Map.merge(tls_info)
+        |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
       )
 
     inbound_id
@@ -1402,11 +1403,31 @@ defmodule ReactiveProxy.Proxy.Connect do
 
       {:ok, invalid_preface} ->
         Logger.error("[SSL] Invalid HTTP/2 preface for #{host}: #{inspect(invalid_preface)}")
-        ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
+        ProxyHelpers.close_connection(ssl_socket, inbound_id, :invalid_h2_preface)
+
+      {:error, :timeout} ->
+        # Expected client behavior, not an error: browsers open speculative
+        # preconnects (TLS+ALPN done, no request yet) — google.com et al.
+        # If nothing needed the socket within the window, reap it quietly.
+        # Chrome transparently reopens on demand.
+        Logger.warning(
+          "[SSL] No HTTP/2 preface from client for #{host} — closing idle connection " <>
+            "(likely a browser speculative preconnect)"
+        )
+
+        ProxyHelpers.close_connection(ssl_socket, inbound_id, :h2_preface_timeout)
+
+      {:error, :closed} ->
+        Logger.warning(
+          "[SSL] Client closed connection to #{host} before sending the HTTP/2 preface " <>
+            "(likely an abandoned preconnect)"
+        )
+
+        ProxyHelpers.close_connection(ssl_socket, inbound_id, :closed_before_preface)
 
       {:error, reason} ->
         Logger.error("[SSL] Failed to read HTTP/2 preface for #{host}: #{inspect(reason)}")
-        ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
+        ProxyHelpers.close_connection(ssl_socket, inbound_id, :h2_preface_error)
     end
   end
 
@@ -1821,6 +1842,7 @@ defmodule ReactiveProxy.Proxy.Connect do
         }
         |> Map.merge(tls_info)
         |> Map.merge(proxy_cert)
+        |> Map.merge(ConnectionRecorder.local_addr_attrs(ssl_socket))
       )
 
     inbound_id
@@ -2663,14 +2685,17 @@ defmodule ReactiveProxy.Proxy.Connect do
     connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
     {client_port, _} = ProxyHelpers.get_socket_peername_port(socket)
 
-    ConnectionRecorder.record_inbound_open(%{
-      connection_id: connection_id,
-      connection_type: :https,
-      client_ip: client_ip,
-      client_port: client_port,
-      target_host: host,
-      target_port: port,
-      tenant_id: tenant_id
-    })
+    ConnectionRecorder.record_inbound_open(
+      %{
+        connection_id: connection_id,
+        connection_type: :https,
+        client_ip: client_ip,
+        client_port: client_port,
+        target_host: host,
+        target_port: port,
+        tenant_id: tenant_id
+      }
+      |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
+    )
   end
 end

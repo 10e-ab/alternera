@@ -136,6 +136,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   @ctr_requests 1
   @ctr_bytes_in 2
   @ctr_bytes_out 3
+  # Absolute monotonic-microsecond stamps (written with :counters.put/3,
+  # not add): when the first request arrived and when request activity last
+  # happened. 0 = never (monotonic time is never exactly 0 in practice).
+  # Feed the time_to_first_request_ms / idle_ms_at_close diagnostics.
+  @ctr_first_req_us 4
+  @ctr_last_activity_us 5
 
   # Bump a connection-aggregate counter. Tolerates states that carry no
   # counters ref (the drain helpers' minimal unit-test state maps) — a
@@ -147,14 +153,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp incr_counter(_state, _idx, _n), do: :ok
 
+  # Stamp request activity for the timing diagnostics. Called when a parsed
+  # request enters the forwarding path (arrival, not completion — TTFR must
+  # not include upstream time). Tolerates counter-less test states.
+  defp note_request_activity(%{pool_counters: ref}) when not is_nil(ref) do
+    now = System.monotonic_time(:microsecond)
+
+    if :counters.get(ref, @ctr_first_req_us) == 0 do
+      :counters.put(ref, @ctr_first_req_us, now)
+    end
+
+    :counters.put(ref, @ctr_last_activity_us, now)
+    :ok
+  end
+
+  defp note_request_activity(_state), do: :ok
+
   defp flush_inbound_close(%{inbound_connection_id: nil}, _reason), do: :ok
 
   defp flush_inbound_close(state, reason) do
+    now = System.monotonic_time(:microsecond)
+    first_us = :counters.get(state.pool_counters, @ctr_first_req_us)
+    last_us = :counters.get(state.pool_counters, @ctr_last_activity_us)
+    conn_start = Map.get(state, :conn_start_mono)
+
+    time_to_first_request_ms =
+      if first_us != 0 and conn_start, do: div(first_us - conn_start, 1000)
+
+    idle_anchor = if last_us != 0, do: last_us, else: conn_start
+    idle_ms_at_close = if idle_anchor, do: div(now - idle_anchor, 1000)
+
     stats = %{
       request_count: :counters.get(state.pool_counters, @ctr_requests),
       bytes_received: :counters.get(state.pool_counters, @ctr_bytes_in),
       bytes_sent: :counters.get(state.pool_counters, @ctr_bytes_out),
-      tenant_id: state.tenant_id
+      tenant_id: state.tenant_id,
+      # nil-skipped by the recorder when the diagnostics are unavailable
+      time_to_first_request_ms: time_to_first_request_ms,
+      idle_ms_at_close: idle_ms_at_close
     }
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_close(
@@ -178,7 +214,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Per-connection aggregate counters (@ctr_requests / @ctr_bytes_in /
     # @ctr_bytes_out). Flushed to the `inbound_connections` row via
     # `flush_inbound_close/2`.
-    counters = :counters.new(3, [])
+    counters = :counters.new(5, [])
     # The dispatcher reads bytes off the inbound socket BEFORE handing
     # to us. Account for those in the connection-aggregate counter.
     :counters.add(counters, @ctr_bytes_in, byte_size(initial))
@@ -210,7 +246,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # setting and always waited the hardcoded default.
       read_timeout_ms: tenant_read_timeout_ms(Keyword.get(opts, :tenant_id)),
       recv_buffer: initial,
-      pool_counters: counters
+      pool_counters: counters,
+      # Anchor for the time-to-first-request / idle-at-close diagnostics.
+      conn_start_mono: System.monotonic_time(:microsecond)
     }
   end
 
@@ -219,6 +257,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp loop(state) do
     case read_request_head(state) do
       {:ok, parsed, state} ->
+        # A parsed request head is request ARRIVAL — the single stamp point
+        # for the time-to-first-request / idle-at-close diagnostics, covering
+        # every branch below (forward, mock, ws/h2c handoff).
+        note_request_activity(state)
+
         cond do
           parsed.ws_upgrade? ->
             handoff_to_legacy_for_ws(state, parsed)

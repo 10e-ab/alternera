@@ -51,6 +51,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     # as disconnected.
     :outbound_record_id,
     request_count: 0,
+    # Last-known kernel byte counters ({bytes_sent, bytes_received} map),
+    # refreshed at pool checkin. close/1 falls back to this when the socket
+    # is already dead at close time (upstream closed first) — otherwise
+    # those connections would record 0 bytes.
+    byte_stats_snapshot: %{},
     phase: :idle,
     request_body_mode: :none,
     response_body_mode: :none,
@@ -400,10 +405,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp record_outbound_close(%__MODULE__{outbound_record_id: nil}), do: :ok
 
   defp record_outbound_close(%__MODULE__{outbound_record_id: id} = conn) do
-    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, :normal, %{
-      tenant_id: conn.tenant_id,
-      request_count: conn.request_count
-    })
+    # Wire byte counters live in the kernel per socket — read them BEFORE
+    # close/1 closes the socket (this runs first). When the socket is
+    # already dead (upstream closed first), fall back to the last snapshot
+    # taken at pool checkin.
+    byte_stats =
+      case ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(conn.socket, conn.transport) do
+        stats when map_size(stats) > 0 -> stats
+        _ -> conn.byte_stats_snapshot
+      end
+
+    stats =
+      Map.merge(
+        %{tenant_id: conn.tenant_id, request_count: conn.request_count},
+        byte_stats
+      )
+
+    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, :normal, stats)
 
     :ok
   end
@@ -444,8 +462,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   Called by the NimblePool worker on checkin.
   """
   @spec mark_returned_to_pool(t()) :: t()
-  def mark_returned_to_pool(%__MODULE__{} = conn),
-    do: %{conn | idle_since_ms: System.monotonic_time(:millisecond)}
+  def mark_returned_to_pool(%__MODULE__{} = conn) do
+    # Post-request is the natural refresh point for the byte snapshot: the
+    # socket is alive and the counters include the request just served.
+    %{
+      conn
+      | idle_since_ms: System.monotonic_time(:millisecond),
+        byte_stats_snapshot: refresh_byte_snapshot(conn)
+    }
+  end
+
+  defp refresh_byte_snapshot(conn) do
+    case ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(conn.socket, conn.transport) do
+      stats when map_size(stats) > 0 -> stats
+      _ -> conn.byte_stats_snapshot
+    end
+  end
 
   @doc """
   Milliseconds this connection has been idle in the pool since its last
@@ -492,9 +524,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     started_us = System.monotonic_time(:microsecond)
 
     case connect_upstream(conn.connect_opts) do
-      {:ok, sock, transport} ->
+      {:ok, sock, transport, tcp_connect_us} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
-        record_id = record_outbound_open(conn, sock, transport, handshake_us)
+        record_id = record_outbound_open(conn, sock, transport, handshake_us, tcp_connect_us)
         {:ok, %{conn | socket: sock, transport: transport, outbound_record_id: record_id}}
 
       {:error, reason} ->
@@ -508,7 +540,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── outbound connection recording ─────────────────────────────────────
 
-  defp record_outbound_open(conn, socket, transport, handshake_us) do
+  defp record_outbound_open(conn, socket, transport, handshake_us, tcp_connect_us) do
     {tls_version, cipher_suite, alpn} = tls_info(socket, transport)
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
@@ -522,6 +554,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       connection_type: connection_type_for(conn.scheme),
       tenant_id: conn.tenant_id,
       handshake_duration_us: handshake_us,
+      tcp_connect_duration_us: tcp_connect_us,
       tls_version: tls_version,
       cipher_suite: cipher_suite,
       alpn_protocol: alpn
@@ -625,10 +658,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   defp connect_tcp(host, port, timeout) do
     opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
+    started = System.monotonic_time(:microsecond)
 
     case :gen_tcp.connect(String.to_charlist(host), port, opts, timeout) do
-      {:ok, socket} -> {:ok, socket, :tcp}
-      {:error, reason} -> {:error, {:connect_failed, reason}}
+      {:ok, socket} ->
+        {:ok, socket, :tcp, System.monotonic_time(:microsecond) - started}
+
+      {:error, reason} ->
+        {:error, {:connect_failed, reason}}
     end
   end
 
@@ -652,9 +689,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       {:ok, tenant_opts} ->
         opts = base_opts ++ tenant_opts ++ explicit_tls_opts
 
-        case :ssl.connect(String.to_charlist(host), port, opts, timeout) do
-          {:ok, socket} -> {:ok, socket, :tls}
-          {:error, reason} -> {:error, {:tls_connect_failed, reason}}
+        # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
+        # is measured separately from TLS negotiation for the outbound row's
+        # tcp_connect_duration_us. Equivalent to the one-call :ssl.connect/4
+        # — SNI, mode, and verification are all explicit in `opts`.
+        tcp_opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
+        started = System.monotonic_time(:microsecond)
+
+        case :gen_tcp.connect(String.to_charlist(host), port, tcp_opts, timeout) do
+          {:ok, tcp_socket} ->
+            tcp_us = System.monotonic_time(:microsecond) - started
+
+            case :ssl.connect(tcp_socket, opts, timeout) do
+              {:ok, socket} ->
+                {:ok, socket, :tls, tcp_us}
+
+              {:error, reason} ->
+                _ = :gen_tcp.close(tcp_socket)
+                {:error, {:tls_connect_failed, reason}}
+            end
+
+          {:error, reason} ->
+            {:error, {:connect_failed, reason}}
         end
 
       {:error, reason} ->

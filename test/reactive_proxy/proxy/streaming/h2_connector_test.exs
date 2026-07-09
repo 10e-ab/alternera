@@ -84,7 +84,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
         Process.sleep(2_000)
       end)
 
-      assert {:ok, socket, _peer_settings, _extra, _trailing, _leftover} =
+      assert {:ok, socket, _peer_settings, _extra, _trailing, _leftover, _tcp_us} =
                H2Connector.open("127.0.0.1", port, :http,
                  connect_timeout_ms: 2_000,
                  handshake_timeout_ms: 2_000
@@ -135,7 +135,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
         Process.sleep(2_000)
       end)
 
-      assert {:ok, socket, _peer_settings, extra, trailing, _leftover} =
+      assert {:ok, socket, _peer_settings, extra, trailing, _leftover, _tcp_us} =
                H2Connector.open("127.0.0.1", port, :http,
                  connect_timeout_ms: 2_000,
                  handshake_timeout_ms: 2_000

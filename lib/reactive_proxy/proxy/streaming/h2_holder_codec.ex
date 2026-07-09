@@ -362,7 +362,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       refusals_flushed_at: System.monotonic_time(:millisecond),
       close_reason: nil,
       open?: true,
-      start_mono: System.monotonic_time(:microsecond)
+      start_mono: System.monotonic_time(:microsecond),
+      # Connection diagnostics, recorded on the inbound_connections row at
+      # close: when the first request (HEADERS) arrived — nil means the
+      # connection never carried one (browser preconnect) — when request
+      # activity last happened, the client's advertised SETTINGS, and who
+      # initiated the close / which GOAWAY code was involved.
+      first_stream_mono: nil,
+      last_activity_mono: nil,
+      client_settings: %{},
+      close_initiator: nil,
+      goaway_error_code: nil
     }
   end
 
@@ -1931,6 +1941,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp handle_inbound_frame(_frame, %{open?: false} = state), do: state
 
   defp handle_inbound_frame({:headers, sid, end_stream?, end_headers?, header_block}, state) do
+    # Any HEADERS is request activity — even refused streams count for the
+    # time-to-first-request / idle-at-close diagnostics.
+    state = note_request_activity(state)
+
     cond do
       not end_headers? ->
         # HEADERS without END_HEADERS requires a CONTINUATION sequence we
@@ -2223,7 +2237,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           clamp_max_frame_size(Map.get(settings, :max_frame_size, state.peer_max_frame_size))
 
         send_inbound(state, encode_frame(0x4, 0x1, 0, <<>>))
-        state = %{state | flow: flow, hpack: hpack, peer_max_frame_size: peer_max_frame_size}
+
+        # Remember the client-advertised values for the connection row.
+        # Later SETTINGS frames overwrite earlier ones, matching RFC
+        # semantics. The FIRST frame carrying a value of interest is also
+        # flushed to the row immediately so ACTIVE connections show it in
+        # the Monitor (the close write repeats it, harmlessly).
+        client_settings = Map.merge(state.client_settings, settings)
+
+        first_settings_of_interest? =
+          state.client_settings[:max_concurrent_streams] == nil and
+            state.client_settings[:initial_window_size] == nil and
+            (client_settings[:max_concurrent_streams] != nil or
+               client_settings[:initial_window_size] != nil)
+
+        if first_settings_of_interest? and is_binary(state.inbound_connection_id) do
+          ReactiveProxy.Proxy.ConnectionRecorder.update_inbound_client_settings(
+            state.inbound_connection_id,
+            client_settings[:max_concurrent_streams],
+            client_settings[:initial_window_size]
+          )
+        end
+
+        state = %{
+          state
+          | flow: flow,
+            hpack: hpack,
+            peer_max_frame_size: peer_max_frame_size,
+            client_settings: client_settings
+        }
+
         # INITIAL_WINDOW_SIZE deltas applied above may have unblocked
         # streams with queued pending bytes; try draining everything.
         drain_all_pending(state)
@@ -2295,7 +2338,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp handle_inbound_frame({:ping, true, _}, state), do: state
 
-  defp handle_inbound_frame({:goaway, _last_id, _code, _debug}, state) do
+  defp handle_inbound_frame({:goaway, _last_id, code, _debug}, state) do
+    state = %{
+      state
+      | close_initiator: state.close_initiator || "client",
+        goaway_error_code: state.goaway_error_code || h2_error_name(code)
+    }
+
     # W8.10: the client's GOAWAY announces shutdown, but its in-flight
     # requests remain valid — RFC 9113 §6.8's last_stream_id constrains
     # streams WE initiated (server pushes, which we never make), not the
@@ -4296,6 +4345,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state
 
       {stream, streams} ->
+        # Stream completion is request activity for the idle-at-close metric.
+        state = %{state | last_activity_mono: System.monotonic_time(:microsecond)}
+
         # FR-016a: release the StreamBudget claim exactly once per
         # claimed stream. `claimed?` is set true by open_upstream_stream;
         # streams that never got a claim (e.g. cleanup paths for streams
@@ -4618,6 +4670,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp send_inbound_goaway(state, code) do
     last_id = last_processed_inbound_sid(state)
+
+    # We are telling the client to go away — record who initiated and with
+    # which code (set-once: a client GOAWAY seen earlier wins). Callers that
+    # don't rebind the return still get the initiator via the close-reason
+    # fallback in close_diagnostics/2.
+    state = %{
+      state
+      | close_initiator: state.close_initiator || "proxy",
+        goaway_error_code: state.goaway_error_code || h2_error_name(code)
+    }
+
     send_inbound(state, encode_frame(0x7, 0, 0, <<0::1, last_id::31, code::32>>))
   end
 
@@ -4725,21 +4788,71 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp record_connection_close(state, reason_override) do
     case state.inbound_connection_id do
       id when is_binary(id) ->
-        ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_close(
-          id,
-          reason_override || state.close_reason || :normal,
-          %{
-            request_count: state.streams_total,
-            bytes_sent: state.bytes_out,
-            bytes_received: state.bytes_in,
-            streams_refused: state.streams_refused,
-            streams_refused_reasons: state.streams_refused_reasons,
-            tenant_id: state.tenant_id
-          }
-        )
+        reason = reason_override || state.close_reason || :normal
+
+        stats =
+          Map.merge(
+            %{
+              request_count: state.streams_total,
+              bytes_sent: state.bytes_out,
+              bytes_received: state.bytes_in,
+              streams_refused: state.streams_refused,
+              streams_refused_reasons: state.streams_refused_reasons,
+              tenant_id: state.tenant_id
+            },
+            close_diagnostics(state, reason)
+          )
+
+        ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_close(id, reason, stats)
 
       _ ->
         :ok
     end
   end
+
+  # Timing/SETTINGS/GOAWAY diagnostics for the inbound_connections row.
+  defp close_diagnostics(state, reason) do
+    now = System.monotonic_time(:microsecond)
+
+    time_to_first_request_ms =
+      if state.first_stream_mono, do: div(state.first_stream_mono - state.start_mono, 1000)
+
+    idle_anchor = state.last_activity_mono || state.start_mono
+
+    %{
+      time_to_first_request_ms: time_to_first_request_ms,
+      idle_ms_at_close: div(now - idle_anchor, 1000),
+      client_max_concurrent_streams: state.client_settings[:max_concurrent_streams],
+      client_initial_window_size: state.client_settings[:initial_window_size],
+      close_initiator: state.close_initiator || initiator_from_reason(reason),
+      goaway_error_code: state.goaway_error_code
+    }
+  end
+
+  # Fallback initiator derivation for close paths that never stamped one
+  # explicitly (e.g. GOAWAY-send call sites that don't rebind state).
+  defp initiator_from_reason(:inbound_goaway), do: "client"
+  defp initiator_from_reason(:inbound_closed), do: "client"
+  defp initiator_from_reason(:idle_timeout), do: "proxy"
+  defp initiator_from_reason({:protocol_error, _}), do: "proxy"
+  defp initiator_from_reason({:hpack_error, _}), do: "proxy"
+  defp initiator_from_reason({:settings_error, _}), do: "proxy"
+
+  defp initiator_from_reason(reason) when is_atom(reason) do
+    case Atom.to_string(reason) do
+      "inbound_" <> _ -> "client"
+      "upstream_" <> _ -> "upstream"
+      _ -> nil
+    end
+  end
+
+  defp initiator_from_reason(_), do: nil
+
+  # Stamp request activity for the timing diagnostics.
+  defp note_request_activity(state) do
+    now = System.monotonic_time(:microsecond)
+    %{state | first_stream_mono: state.first_stream_mono || now, last_activity_mono: now}
+  end
+
+  defp h2_error_name(code), do: ReactiveProxy.Proxy.ConnectionRecorder.h2_error_name(code)
 end
