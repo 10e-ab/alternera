@@ -53,6 +53,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     SpyInjection
   }
 
+  alias ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator
+
   @recv_timeout_default 30_000
   @max_request_head_size 64 * 1024
 
@@ -1055,7 +1057,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `rule_request_to_h2_headers/2`). Only rebuilds when something actually
   # changed, keeping the line byte-faithful for header-only mutations.
   defp rule_request_to_h1_parsed(mutated_req, parsed) do
-    mutated_headers_map = mutated_req.headers || %{}
+    mutated_headers_map =
+      refuse_framing_header_mutations(mutated_req.headers || %{}, parsed)
 
     # `parse_headers/1` lowercases names, and the rule-engine map is keyed
     # lowercase too — so emitting either would downcase `User-Agent` →
@@ -1125,6 +1128,57 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     else
       base
     end
+  end
+
+  # Rules must not rewrite request framing headers: `parsed.body_mode` /
+  # `parsed.content_length` were derived from the ORIGINAL parse and the body
+  # pump streams by them, so a mutated Content-Length / Transfer-Encoding on
+  # the rebuilt wire block would desync framing on the pooled upstream
+  # connection (request smuggling on the next reuse). Pin both to the
+  # original parse and log when a rule tried to change them.
+  defp refuse_framing_header_mutations(mutated_headers_map, parsed) do
+    Enum.reduce(["content-length", "transfer-encoding"], mutated_headers_map, fn key, acc ->
+      original =
+        Enum.find_value(parsed.headers, fn {k, v} ->
+          if String.downcase(k) == key, do: v
+        end)
+
+      cond do
+        is_nil(original) and Map.has_key?(acc, key) ->
+          Logger.warning(
+            "[H1PoolForwarder] rule added framing header #{key}; ignored (framing is " <>
+              "derived from the original request and cannot be rule-mutated)"
+          )
+
+          Map.delete(acc, key)
+
+        is_nil(original) ->
+          acc
+
+        true ->
+          case Map.fetch(acc, key) do
+            {:ok, v} ->
+              if to_string(v) == original do
+                acc
+              else
+                Logger.warning(
+                  "[H1PoolForwarder] rule mutated framing header #{key}; restored original " <>
+                    "value (framing cannot be rule-mutated)"
+                )
+
+                Map.put(acc, key, original)
+              end
+
+            :error ->
+              Logger.warning(
+                "[H1PoolForwarder] rule removed framing header #{key}; restored original " <>
+                  "value (framing cannot be rule-mutated)"
+              )
+
+              Map.put(acc, key, original)
+          end
+      end
+    end)
   end
 
   # Copy a rule-rewritten upstream target (`:host` / `:port` / `:scheme`) from
@@ -1199,8 +1253,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Re-serialise a `[{name, value}]` list to an HTTP/1.1 header block
   # (each line is `Name: value\r\n`, block ends with `\r\n`).
+  #
+  # `reject_forbidden_octets/1`: these lists carry rule-mutated (and for the
+  # mock/spy builders, operator-configured) values interpolated straight into
+  # wire bytes — a CR/LF-bearing value would be a header-injection /
+  # response-splitting primitive on the shared keep-alive connection. Mirrors
+  # `HeaderTranslator.forbidden_octet?/1`'s guard on the HPACK side. Verbatim
+  # client headers never pass through here, so there is no fidelity cost.
   defp rebuild_headers_block(headers) do
-    Enum.map_join(headers, "", fn {k, v} -> "#{k}: #{v}\r\n" end) <> "\r\n"
+    Enum.map_join(reject_forbidden_octets(headers), "", fn {k, v} -> "#{k}: #{v}\r\n" end) <>
+      "\r\n"
+  end
+
+  defp reject_forbidden_octets(headers) do
+    Enum.reject(headers, fn {k, v} ->
+      if HeaderTranslator.forbidden_octet?(to_string(k)) or
+           HeaderTranslator.forbidden_octet?(to_string(v)) do
+        Logger.warning(
+          "[H1PoolForwarder] dropped header with CR/LF/NUL octet before wire serialization"
+        )
+
+        true
+      else
+        false
+      end
+    end)
   end
 
   # Stash the rule-engine bookkeeping on `parsed` so `do_emit_recording`
@@ -1573,7 +1650,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end)
 
     header_block =
-      Enum.map_join(filtered, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
+      Enum.map_join(reject_forbidden_octets(filtered), "", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
     conn_header = if keep_alive?, do: "keep-alive", else: "close"
 
@@ -2456,7 +2533,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     allowed = ReactiveProxy.Settings.get_allowed_outbound_protocols(tenant_id)
     is_list(allowed) and not Enum.any?([:http1, :https1], &(&1 in allowed))
   rescue
-    _ -> false
+    error ->
+      # Fail CLOSED for a policy check: treating "unknown" as "H1 allowed"
+      # would silently bypass an operator's H2-only outbound policy. In
+      # practice this rescue is defensive-only (the settings cache returns
+      # %{} on miss rather than raising).
+      Logger.error(
+        "[H1PoolForwarder] allowed_outbound_protocols lookup failed for tenant " <>
+          "#{tenant_id}: #{inspect(error)} — treating H1 outbound as disallowed"
+      )
+
+      true
   end
 
   defp h1_outbound_disallowed?(_), do: false
@@ -3585,8 +3672,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         recv_phase(state, conn, parsed, acc)
 
       {:error, reason, _conn} ->
-        emit_failure_recording(state, parsed, acc, 502)
-        {:error, reason}
+        # The whole body is buffer-resident (no inbound bytes consumed from
+        # the client socket), so replaying it on a fresh worker is safe —
+        # same rationale as the non-prebuffered clause's `body_mode == :none`
+        # retry below, where replayability comes from body-absence instead.
+        if transient_transport_error?(reason) do
+          {:retry, reason}
+        else
+          emit_failure_recording(state, parsed, acc, 502)
+          {:error, reason}
+        end
     end
   end
 
@@ -4009,7 +4104,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     conn_header =
       if keep_alive? and response_keep_alive?(resp_headers), do: "keep-alive", else: "close"
 
-    block = Enum.map_join(filtered ++ spy_lines, "", fn {k, v} -> "#{k}: #{v}\r\n" end)
+    block =
+      Enum.map_join(reject_forbidden_octets(filtered ++ spy_lines), "", fn {k, v} ->
+        "#{k}: #{v}\r\n"
+      end)
 
     "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
       "Transfer-Encoding: chunked\r\n" <>

@@ -263,17 +263,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   - `:method` ← request line method
   - `:path` ← request line path
   - `:scheme` ← `scheme` parameter (`:http` or `:https`)
-  - `:authority` ← Host header value
+  - `:authority` ← Host header value, or `authority_fallback` when the request
+    has no usable Host (e.g. absolute-form HTTP/1.0 without Host) — mirrors
+    `h2_to_h1/2`'s fallback so a bridged request never goes out with neither
+    `:authority` nor `host` (which strict H2 upstreams refuse)
   - Hop-by-hop headers (standard + Connection value-list) dropped
   - Host header consumed for `:authority`; not duplicated as a regular header
   - Remaining header names lowercased (HPACK requires lowercase)
   """
-  @spec h1_to_h2(request_line(), [h1_header_pair()], :http | :https) :: [h2_header_pair()]
-  def h1_to_h2({method, path, _version}, h1_headers, scheme) do
+  @spec h1_to_h2(request_line(), [h1_header_pair()], :http | :https, String.t()) ::
+          [h2_header_pair()]
+  def h1_to_h2({method, path, _version}, h1_headers, scheme, authority_fallback \\ "") do
     host_value =
       Enum.find_value(h1_headers, "", fn {k, v} ->
         if String.downcase(k) == "host", do: v
       end)
+
+    host_value = if host_value == "", do: authority_fallback, else: host_value
 
     hop_set = compute_hop_set(h1_headers)
 

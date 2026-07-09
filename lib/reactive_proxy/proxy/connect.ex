@@ -1031,7 +1031,7 @@ defmodule ReactiveProxy.Proxy.Connect do
         end
 
       {:error, reason} ->
-        Logger.error("Failed to get certificate for mocked #{host}: #{reason}")
+        Logger.error("Failed to get certificate for mocked #{host}: #{inspect(reason)}")
 
         # Send error to client with details
         headers = Map.get(request_data, :headers, [])
@@ -1742,9 +1742,11 @@ defmodule ReactiveProxy.Proxy.Connect do
 
   defp downcase_request_headers(%{headers: headers} = request_data)
        when is_list(headers) or is_map(headers) do
+    # Last occurrence wins on case-duplicate keys, matching the legacy
+    # normalize_request_headers/1 semantics this replaced.
     normalized =
       Enum.reduce(headers, %{}, fn {k, v}, acc ->
-        Map.put_new(acc, String.downcase(to_string(k)), v)
+        Map.put(acc, String.downcase(to_string(k)), v)
       end)
 
     %{request_data | headers: normalized}

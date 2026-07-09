@@ -610,10 +610,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   # The upstream connection target, used as the H1 `Host` when the inbound H2
   # request omitted `:authority` (valid in H2 — host via SNI — but H1/1.1 needs
-  # a non-empty Host). Default ports are elided.
-  defp authority_fallback(%H1Connection{host: host, port: port})
+  # a non-empty Host). Only the scheme's own default port is elided — eliding
+  # 443 on plain http (or 80 on https) would synthesize a Host that misroutes
+  # on virtual-host-sensitive upstreams.
+  defp authority_fallback(%H1Connection{host: host, port: port, scheme: scheme})
        when is_binary(host) and host != "" do
-    if is_nil(port) or port in [80, 443], do: host, else: "#{host}:#{port}"
+    default_port = if scheme == :https, do: 443, else: 80
+    if is_nil(port) or port == default_port, do: host, else: "#{host}:#{port}"
   end
 
   defp authority_fallback(_), do: ""

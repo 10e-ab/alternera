@@ -360,6 +360,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   Callers that skip the body recv for such responses must still mark the
   conn drained (`send_request_head/3` set `drained?: false`) or
   `confirm_drain/1` refuses the pool check-in.
+
+  Does NOT trust the upstream blindly: any bytes the upstream coalesced
+  after the response head (`recv_buffer` leftover) are a protocol violation
+  for a bodyless response — left in place, the next request reused on this
+  pooled connection would parse them as its own response head (cross-request
+  response smuggling, the same hazard the chunked-trailer leftover check
+  guards against). Flag the conn `discard?` so `confirm_drain/1` retires it.
   """
   @spec mark_response_bodyless(t()) :: t()
   def mark_response_bodyless(%__MODULE__{} = conn) do
@@ -367,6 +374,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       conn
       | phase: :response_done,
         drained?: true,
+        discard?: conn.discard? or conn.recv_buffer != <<>>,
         response_body_mode: :none,
         response_body_remaining: 0
     }

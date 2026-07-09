@@ -115,7 +115,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       Keyword.get(opts, :connect_timeout_ms) ||
         ReactiveProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
 
-    decoded_h2_headers = HeaderTranslator.h1_to_h2(request_line, h1_request_headers, scheme)
+    # `:authority` fallback for requests with no usable Host header
+    # (absolute-form HTTP/1.0, or a Host dropped by the translator's
+    # poisoned-value guard): the upstream target is already resolved, so use
+    # it rather than sending an H2 request with neither :authority nor host.
+    # Scheme's own default port elided, matching `H2ToH1Translator`'s
+    # `authority_fallback/1`.
+    default_port = if scheme == :https, do: 443, else: 80
+    authority_fallback = if port == default_port, do: host, else: "#{host}:#{port}"
+
+    decoded_h2_headers =
+      HeaderTranslator.h1_to_h2(request_line, h1_request_headers, scheme, authority_fallback)
+
     end_stream_on_headers? = request_end_stream? and byte_size(request_body) == 0
 
     parent = self()
@@ -549,33 +560,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp handle_outbound_event(state, {:headers, decoded_h2_headers, end_stream?}) do
     {status, h1_headers} = HeaderTranslator.response_h2_to_h1(decoded_h2_headers)
-    {h1_headers, state} = maybe_apply_response_transformations(state, status, h1_headers)
-    state = %{state | response_h2_headers: decoded_h2_headers}
 
-    if spy_needs_body_buffering?(state, status, end_stream?) do
-      # Body-assertion spy on a body-bearing response: hold the head, accumulate
-      # DATA up to the per-tenant cap, then emit head + buffered body + spy
-      # headers in one write (or fall back to overflow-passthrough). Mirrors
-      # `H1PoolForwarder.recv_spy_buffered_body/6`. `response_status` is set
-      # now so the `:exchange_done` summary still carries the real status even
-      # if the response aborts before the body completes.
-      cap = SpyInjection.body_cap(state.tenant_id)
+    if status in 100..199 and end_stream? do
+      # RFC 9113 §8.1: an interim (1xx) HEADERS frame must not carry
+      # END_STREAM. Falling through would write the 1xx head, leave
+      # `response_status` nil, and finalize as `:complete` — skipping the
+      # keep-alive veto while the forwarder waits for a next request the
+      # client (told `Connection: close` by the fallback 502) never sends.
+      Logger.warning(
+        "[H1ToH2Translator] interim #{status} HEADERS with END_STREAM; aborting stream"
+      )
 
-      %{
-        state
-        | spy_buffer: %{
-            buf: [],
-            size: 0,
-            cap: cap,
-            status: status,
-            h1_headers: h1_headers,
-            decoded_h2_headers: decoded_h2_headers,
-            head_sent?: false
-          },
-          response_status: status
-      }
+      do_abort_stream(state, {:protocol_violation, :interim_response_with_end_stream})
     else
-      emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?)
+      do_handle_response_headers(state, decoded_h2_headers, status, h1_headers, end_stream?)
     end
   end
 
@@ -591,7 +589,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           inbound_send(state, [size_hex, "\r\n", bytes, "\r\n"])
 
         :content_length when byte_size(bytes) > 0 ->
-          inbound_send(state, bytes)
+          # Running-total bound, mirroring the request-side check in
+          # `H2ToH1Translator.loop_request_body/8`: once the upstream exceeds
+          # its own declared Content-Length, refuse the whole chunk instead
+          # of forwarding bytes the client would read as the next response's
+          # head (client-side response smuggling). The end-of-stream
+          # `verify_response_content_length/1` can only veto reuse — it
+          # cannot recall bytes already delivered.
+          expected = state.response_content_length
+          total = state.response_body_size + byte_size(bytes)
+
+          if is_integer(expected) and total > expected do
+            Logger.warning(
+              "[H1ToH2Translator] response DATA exceeds declared content-length " <>
+                "(#{total} > #{expected}); aborting stream"
+            )
+
+            {:protocol_violation, {:response_content_length_overflow, expected, total}}
+          else
+            inbound_send(state, bytes)
+          end
 
         :unset when byte_size(bytes) > 0 ->
           # DATA before HEADERS — an upstream H2 protocol violation. The bytes
@@ -758,6 +775,37 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp handle_outbound_event(state, _other), do: state
+
+  defp do_handle_response_headers(state, decoded_h2_headers, status, h1_headers, end_stream?) do
+    {h1_headers, state} = maybe_apply_response_transformations(state, status, h1_headers)
+    state = %{state | response_h2_headers: decoded_h2_headers}
+
+    if spy_needs_body_buffering?(state, status, end_stream?) do
+      # Body-assertion spy on a body-bearing response: hold the head, accumulate
+      # DATA up to the per-tenant cap, then emit head + buffered body + spy
+      # headers in one write (or fall back to overflow-passthrough). Mirrors
+      # `H1PoolForwarder.recv_spy_buffered_body/6`. `response_status` is set
+      # now so the `:exchange_done` summary still carries the real status even
+      # if the response aborts before the body completes.
+      cap = SpyInjection.body_cap(state.tenant_id)
+
+      %{
+        state
+        | spy_buffer: %{
+            buf: [],
+            size: 0,
+            cap: cap,
+            status: status,
+            h1_headers: h1_headers,
+            decoded_h2_headers: decoded_h2_headers,
+            head_sent?: false
+          },
+          response_status: status
+      }
+    else
+      emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?)
+    end
+  end
 
   # Direct-emit path (URL/header-only spies and the no-spy case). Builds
   # framing per the current rules and appends `reactive-proxy-test-*` lines
@@ -1463,7 +1511,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # ERR_EMPTY_RESPONSE. Write a best-effort 502 so the client gets an actual
     # HTTP response. No-op when a head was already sent (`response_status` set)
     # or the socket is already closed (the send just errors harmlessly).
-    if is_nil(state.response_status) and not state.inbound_closed? do
+    wrote_fallback_502? = is_nil(state.response_status) and not state.inbound_closed?
+
+    if wrote_fallback_502? do
       _ =
         inbound_send(
           state,
@@ -1479,8 +1529,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # MUST close the inbound connection: reusing it would let the client read
     # the next response's bytes as the previous body's tail (response smuggling)
     # or hang waiting for a chunked terminator that never comes. Only `:complete`
-    # defers to the request-side keep-alive.
-    keep_alive_override = if reason == :complete, do: %{}, else: %{keep_alive?: false}
+    # defers to the request-side keep-alive — and even then, never after the
+    # fallback 502 announced `Connection: close` (a `:complete` with no real
+    # response head is by definition wire-inconsistent).
+    keep_alive_override =
+      if reason == :complete and not wrote_fallback_502?,
+        do: %{},
+        else: %{keep_alive?: false}
 
     summary = %{
       # `response_status` is nil until upstream HEADERS are processed. If the

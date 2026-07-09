@@ -2757,7 +2757,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp load_proxy_user_cached(exchange, current_user, tenant_id) do
-    cache_key = {:proxy_user, exchange.proxy_user_id}
+    # Actor-scoped key: RecordCache is a single shared ETS table, and the
+    # ProxyUser read policy is stricter than HttpExchange's (tenant_admin /
+    # test_admin only) — a key without the actor would serve one admin's
+    # authorized read to any same-tenant member for the TTL window,
+    # bypassing the Ash policy the cache fronts.
+    cache_key = {:proxy_user, exchange.proxy_user_id, current_user.id}
 
     case RecordCache.get(cache_key) do
       {:ok, proxy_user} ->
@@ -2782,9 +2787,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
   defp get_proxy_user_name(_), do: nil
 
-  # Get tenant with shared TTL caching to avoid repeated DB queries
+  # Get tenant with shared TTL caching to avoid repeated DB queries.
+  # Actor-scoped for the same policy-bypass reason as `load_proxy_user_cached/3`.
   defp get_tenant_cached(tenant_id, current_user) do
-    cache_key = {:tenant_full, tenant_id}
+    cache_key = {:tenant_full, tenant_id, current_user.id}
 
     case RecordCache.get(cache_key) do
       {:ok, result} ->

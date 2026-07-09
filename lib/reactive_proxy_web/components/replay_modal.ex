@@ -15,10 +15,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   hex preview) used by the exchange views.
 
   Masking is respected throughout, mirroring the exchange views' rule
-  (built-in sensitive patterns always masked, the tenant's configured mask
-  lists when masking is enabled): masked header/query-param values render as
-  the mask token in disabled inputs — the real value never leaves the server
-  — and the replay sends the recorded value. A request body containing
+  (a key is masked only when the tenant has masking enabled AND lists the
+  key in its configured mask lists — see `DataMasker.config_masked_key?/3`):
+  masked header/query-param values render as the mask token in disabled
+  inputs — the real value never leaves the server — and the replay sends
+  the recorded value. A request body containing
   maskable content is locked read-only (displayed masked) and replayed as
   recorded.
 

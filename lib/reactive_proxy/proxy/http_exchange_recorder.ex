@@ -1119,7 +1119,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             :capture_failed
         end
 
-      _ = File.rm(path)
+      case File.rm(path) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning(
+            "[HttpExchangeRecorder] failed to delete staged body #{path}: #{inspect(reason)}"
+          )
+      end
+
       result
     end
   end
@@ -1129,8 +1138,17 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp file_size(path) do
     case File.stat(path) do
-      {:ok, %{size: size}} -> size
-      _ -> nil
+      {:ok, %{size: size}} ->
+        size
+
+      {:error, reason} ->
+        # nil skips the too-large cap check; the subsequent File.read of the
+        # same path will surface the failure as :capture_failed.
+        Logger.warning(
+          "[HttpExchangeRecorder] failed to stat staged body #{path}: #{inspect(reason)}"
+        )
+
+        nil
     end
   end
 

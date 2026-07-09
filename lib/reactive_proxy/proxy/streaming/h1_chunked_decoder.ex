@@ -22,6 +22,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
             crlf_seen: 0,
             unwrap?: false
 
+  # Framing-buffer ceilings. A legitimate chunk-size line is tens of bytes
+  # (hex size + optional extensions) and a trailer section a few KiB at most —
+  # but a peer that never completes the terminating CRLF would otherwise grow
+  # `size_buf`/`trailer_buf` without bound (memory-exhaustion DoS), the same
+  # attack class the request-head reader caps with @max_request_head_size.
+  @max_size_line_bytes 4 * 1024
+  @max_trailer_bytes 16 * 1024
+
   @type t :: %__MODULE__{}
 
   @spec new() :: t()
@@ -56,6 +64,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
     full = d.size_buf <> bytes
 
     case :binary.match(full, "\r\n") do
+      :nomatch when byte_size(full) > @max_size_line_bytes ->
+        {:error, :chunk_size_line_too_long}
+
       :nomatch ->
         new_consumed = if d.unwrap?, do: consumed, else: consumed <> bytes
         {:more, new_consumed, %{d | size_buf: full}}
@@ -158,8 +169,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
 
       # Need more bytes to decide / find \r\n\r\n.
       :binary.match(full, "\r\n\r\n") == :nomatch ->
-        next_consumed = if d.unwrap?, do: consumed, else: consumed <> bytes
-        {:more, next_consumed, %{d | trailer_buf: full}}
+        if byte_size(full) > @max_trailer_bytes do
+          {:error, :trailer_section_too_long}
+        else
+          next_consumed = if d.unwrap?, do: consumed, else: consumed <> bytes
+          {:more, next_consumed, %{d | trailer_buf: full}}
+        end
 
       true ->
         {pos, 4} = :binary.match(full, "\r\n\r\n")

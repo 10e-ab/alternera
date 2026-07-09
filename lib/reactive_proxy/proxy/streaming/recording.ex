@@ -225,8 +225,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   @doc """
   Capture trailing HEADERS sent after the response body (HTTP/2
   trailing HEADERS, HTTP/1.1 chunked trailers). Appended to
-  `:response_trailers` verbatim; redaction happens at emit time
-  alongside regular response headers. Empty / nil inputs are no-ops.
+  `:response_trailers` verbatim; trailers are redacted downstream in the
+  recorder's async commit (regular response headers are redacted at emit
+  time). Empty / nil inputs are no-ops.
   """
   @spec capture_response_trailers(Accumulator.t(), [{binary(), binary()}] | nil) ::
           Accumulator.t()
@@ -398,7 +399,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     {_resp_pseudo, resp_regular} =
       Enum.split_with(acc.response_headers, fn {k, _} -> String.starts_with?(k, ":") end)
 
-    response_headers_map = headers_to_map(resp_regular)
+    # Redacted here too: the async commit path re-redacts (idempotent), but
+    # the synchronous thin view handed to auto-mock creation consumes this
+    # map directly and would otherwise persist unredacted response headers
+    # into mocks.
+    response_headers_map =
+      resp_regular
+      |> headers_to_map()
+      |> DataRedactor.redact_headers(ctx.tenant_id)
+
     response_status = acc.response_status || 0
 
     response_time_us = System.monotonic_time(:microsecond) - acc.started_mono
