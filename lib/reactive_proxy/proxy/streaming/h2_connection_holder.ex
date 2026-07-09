@@ -595,12 +595,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           {:ok, stream_handle()} | {:error, :no_capacity | :goaway | term()}
   def open_stream(holder, decoded_headers, end_stream?) when is_list(decoded_headers) do
     GenServer.call(holder, {:open_stream, self(), decoded_headers, end_stream?}, 30_000)
+  catch
+    :exit, reason ->
+      # The holder can die between selection and this call (idle close /
+      # crash). An uncaught exit would take the CALLER down — for
+      # H2HolderCodec that tears down the whole inbound H2 connection
+      # (every multiplexed stream) over one racing stream. Surface it as an
+      # error so only this stream fails; callers already handle `{:error, _}`.
+      Logger.warning("[H2ConnectionHolder] open_stream call exited: #{inspect(reason)}")
+      {:error, {:holder_unavailable, exit_call_reason(reason)}}
   end
 
   @doc "Send DATA on a stream."
   @spec send_data(stream_handle(), iodata(), boolean()) :: :ok | {:error, term()}
   def send_data(%{holder: holder, upstream_stream_id: sid}, bytes, end_stream? \\ false) do
     GenServer.call(holder, {:send_data, sid, IO.iodata_to_binary(bytes), end_stream?}, 30_000)
+  catch
+    :exit, reason ->
+      Logger.warning("[H2ConnectionHolder] send_data call exited: #{inspect(reason)}")
+      {:error, {:holder_unavailable, exit_call_reason(reason)}}
   end
 
   @doc """
@@ -654,7 +667,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def send_trailers(%{holder: holder, upstream_stream_id: sid}, trailers)
       when is_list(trailers) do
     GenServer.call(holder, {:send_trailers, sid, trailers}, 30_000)
+  catch
+    :exit, reason ->
+      Logger.warning("[H2ConnectionHolder] send_trailers call exited: #{inspect(reason)}")
+      {:error, {:holder_unavailable, exit_call_reason(reason)}}
   end
+
+  # Strip GenServer.call's `{reason, {GenServer, :call, args}}` wrapper so the
+  # error tuple carries `:noproc`/`:normal`/... rather than the full MFA echo.
+  defp exit_call_reason({reason, {GenServer, :call, _args}}), do: reason
+  defp exit_call_reason(reason), do: reason
 
   @doc "Send RST_STREAM with the given error code. Releases the stream slot."
   @spec reset_stream(stream_handle(), non_neg_integer()) :: :ok
