@@ -104,7 +104,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   Authenticate a request using either IP address or Proxy-Authorization header.
   Returns {:ok, proxy_user_id, auth_info} if authenticated, {:error, reason} otherwise.
   auth_info is a map with :method ("ip", "basic", or "both"), :ip (if IP auth was used),
-  :tenant_id, and :display_name.
+  :tenant_id, :display_name, and :proxy_user_id (same value as the tuple's second
+  element — carried in the map so downstream consumers that only thread auth_info
+  can attribute without a parallel positional parameter).
   """
   def authenticate(headers, client_ip \\ nil) do
     start_time = System.monotonic_time(:microsecond)
@@ -165,6 +167,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
        ip: ip,
        tenant_id: tenant_id,
        display_name: display_name,
+       proxy_user_id: proxy_user_id,
        mock_version: mock_version,
        spy_version: spy_version,
        rule_version: rule_version
@@ -193,6 +196,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
            ip: ip,
            tenant_id: tenant_id,
            display_name: display_name,
+           proxy_user_id: proxy_user_id,
            mock_version: mock_version,
            spy_version: spy_version,
            rule_version: rule_version
@@ -222,6 +226,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
            ip: nil,
            tenant_id: tenant_id,
            display_name: display_name,
+           proxy_user_id: proxy_user_id,
            mock_version: mock_version,
            spy_version: spy_version,
            rule_version: rule_version
@@ -295,6 +300,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
          ip: client_ip,
          tenant_id: tenant_id,
          display_name: "Internal",
+         proxy_user_id: nil,
          # Threaded into the recording ctx so the caller can opt the replay
          # out of being persisted as a new exchange.
          record_exchange: record_exchange,

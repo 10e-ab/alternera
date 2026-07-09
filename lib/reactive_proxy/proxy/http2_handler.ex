@@ -198,7 +198,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             transport,
             tenant_id,
             client_ip,
-            connection_id
+            connection_id,
+            Keyword.get(opts, :ip_auth_info, %{})
           )
       end
 
@@ -454,9 +455,24 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # `inbound_connection_id` — i.e. h2c prior-knowledge (HTTPS+ALPN records
   # during the TLS auth flow). Returns the new id or nil on tenant-less /
   # error paths so the holder can still run without linking exchanges.
-  defp record_inbound_h2_connection(_sock, _transport, nil, _client_ip, _connection_id), do: nil
+  defp record_inbound_h2_connection(
+         _sock,
+         _transport,
+         nil,
+         _client_ip,
+         _connection_id,
+         _auth_info
+       ),
+       do: nil
 
-  defp record_inbound_h2_connection(socket, transport, tenant_id, client_ip, connection_id) do
+  defp record_inbound_h2_connection(
+         socket,
+         transport,
+         tenant_id,
+         client_ip,
+         connection_id,
+         auth_info
+       ) do
     client_port = h2_peer_port(socket, transport)
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_open(
@@ -469,6 +485,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         target_port: nil,
         tenant_id: tenant_id
       }
+      |> Map.merge(ReactiveProxy.Proxy.ConnectionRecorder.proxy_user_attrs(auth_info))
       |> Map.merge(ReactiveProxy.Proxy.ConnectionRecorder.local_addr_attrs(socket))
     )
   rescue

@@ -351,6 +351,18 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       description "HTTP/2 GOAWAY error code observed on this connection (e.g. NO_ERROR, ENHANCE_YOUR_CALM)"
     end
 
+    attribute :tls_session_resumed, :boolean do
+      description "Whether the client's TLS handshake resumed a previous session (TLS 1.2 session ID / TLS 1.3 PSK) instead of a full handshake; nil when unknown (plain HTTP, passthrough)"
+    end
+
+    # Deliberately NOT a belongs_to/FK: connection rows are written by async
+    # fire-and-forget inserts that must not start failing when a proxy user
+    # is deleted, and the row is a historical record of who authenticated —
+    # it should survive the user's deletion.
+    attribute :proxy_user_id, :uuid do
+      description "Proxy user this connection authenticated as (auth_method says HOW, this says WHO); nil when auth never resolved a user"
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end

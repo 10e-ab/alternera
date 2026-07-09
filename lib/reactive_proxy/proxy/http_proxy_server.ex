@@ -446,10 +446,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # whether byte-faithful applies. We DO NOT propagate the authenticated
         # auth_info into the legacy handler — h2c expects auth_info == %{}
         # so its first-HEADERS auth flow runs (Http2Handler line 1394).
-        tenant_id =
+        {tenant_id, ip_auth_info} =
           case ReactiveProxy.Proxy.Authenticator.authenticate(%{}, client_ip) do
-            {:ok, _uid, %{tenant_id: tid}} -> tid
-            _ -> nil
+            {:ok, _uid, %{tenant_id: tid} = info} -> {tid, info}
+            _ -> {nil, %{}}
           end
 
         if tenant_id != nil and
@@ -479,6 +479,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             connection_id: connection_id,
             client_ip: client_ip,
             user_id: nil,
+            # Connection-level attribution from the IP auth above; per-stream
+            # auth still runs at first HEADERS (auth_info stays %{} for that).
+            ip_auth_info: ip_auth_info,
             auth_info: %{},
             socket_type: :gen_tcp,
             settings_sent: false
@@ -871,7 +874,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          initial_data,
          real_client_ip,
          tenant_id,
-         user_id,
+         _user_id,
          auth_info
        ) do
     case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, tenant_id, []) do
@@ -898,6 +901,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :ip,
             :tenant_id,
             :display_name,
+            :proxy_user_id,
             # Per-proxy-user dispatch overrides. Without these the BFF
             # rule engine never sees the user's pinned rule_version
             # (ProxyUserRuleVersionTest), and the mock/spy version
@@ -909,7 +913,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # rides into the codec's recording ctx.
             :record_exchange
           ])
-          |> Map.put(:proxy_user_id, user_id)
           |> Map.put(:inbound_connection_id, inbound_connection_id)
 
         ctx = %{
@@ -1512,7 +1515,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          socket,
          request_data,
          _request_data_with_user,
-         user_id,
+         _user_id,
          auth_info,
          tenant_id,
          _connection_id
@@ -1526,8 +1529,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     allowed_inbound = Settings.get_allowed_inbound_protocols_set(tenant_id)
 
     if MapSet.member?(allowed_inbound, :http1) do
-      # Record plain HTTP inbound connection (once per connection)
-      inbound_id = maybe_record_plain_http_connection(socket, request_data, tenant_id)
+      # Record plain HTTP inbound connection (once per connection). Attribution
+      # comes from the resolved auth_info in scope — request_data on this path
+      # is the ORIGINAL map (request_data_with_user is deliberately unused), so
+      # request_data[:auth_info] carries at most the streaming-handoff
+      # inbound_connection_id, never method/display_name.
+      inbound_id = maybe_record_plain_http_connection(socket, request_data, tenant_id, auth_info)
 
       # Legacy parse-reserialize forwarding was removed (feature 024). The
       # streaming path serves all plain HTTP/1.1 traffic; this clause is only
@@ -1535,7 +1542,6 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       # streaming auth dispatch returned `:continue` (CONNECT is handled by the
       # clause above). With no legacy forwarder to fall back to, refuse. This
       # measured zero under the legacy-removal soak.
-      _ = user_id
 
       Logger.warning(
         "[legacy-removed] plain HTTP/1.1 reached the retired parse-reserialize tail " <>
@@ -1591,6 +1597,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         tenant_id: tenant_id,
         auth_method: ProxyHelpers.auth_method_to_string(auth_method)
       }
+      |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   rescue
@@ -1605,13 +1612,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # auth, or threaded in by `do_handle_http1_connection_parse/5` on the
   # streaming `{:fallback, raw_bytes, id}` handoff).
   # Returns the inbound_connection_id (newly recorded or existing).
-  defp maybe_record_plain_http_connection(socket, request_data, tenant_id) do
+  defp maybe_record_plain_http_connection(socket, request_data, tenant_id, auth_info) do
     case get_in(request_data, [:auth_info, :inbound_connection_id]) do
       nil ->
         connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
         {client_port, _} = ProxyHelpers.get_socket_peername_port(socket)
 
-        auth_method = get_in(request_data, [:auth_info, :method])
+        auth_method = Map.get(auth_info, :method)
 
         id =
           ConnectionRecorder.record_inbound_open(
@@ -1625,6 +1632,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               tenant_id: tenant_id,
               auth_method: ProxyHelpers.auth_method_to_string(auth_method)
             }
+            |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
             |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
           )
 

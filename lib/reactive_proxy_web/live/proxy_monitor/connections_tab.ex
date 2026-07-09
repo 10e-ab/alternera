@@ -20,6 +20,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   @page_size 20
 
+  # Filters that only exist on one subtab. `conn_filters` is ONE map shared
+  # across subtab switches, so a value set on one side persists while its
+  # input is hidden on the other — every one-sided filter added to the heex
+  # subtab branch and the apply_*_filters pipeline MUST also appear here, or
+  # the other subtab's active-filter badge counts a control it doesn't render.
+  @inbound_only_filter_keys ["connection_type", "proxy_user_id"]
+  @outbound_only_filter_keys ["pool_type"]
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -45,6 +53,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:stats_collapsed, false)
      |> assign(:conn_stats, default_stats())
+     |> assign(:proxy_user_options, [])
      |> stream(:connections, [])}
   end
 
@@ -168,6 +177,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     socket =
       socket
       |> assign(:initialized, true)
+      |> assign(:proxy_user_options, load_proxy_user_options(socket.assigns.tenant_id))
       |> assign(:subtab, initial_params.subtab)
       |> assign(:conn_time_range, initial_params.time_range)
       |> assign(:conn_custom_range, initial_params.time_range == :custom)
@@ -202,9 +212,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       "pool_type" => assigns[:pool_type] || "",
       "status" => assigns[:status] || "",
       "close_reason" => assigns[:close_reason] || "",
-      "connection_id" => connection_id
+      "connection_id" => connection_id,
+      "proxy_user_id" => sanitize_proxy_user_param(assigns[:proxy_user])
     }
   end
+
+  # The form select only emits DB-sourced UUIDs, so a non-UUID value can only
+  # arrive via a hand-edited/truncated URL. Drop it HERE (with a log) instead
+  # of at query time, so the active-filter badge and the query always agree —
+  # silently ignoring it at query time would show "1 active filter" over
+  # unfiltered results.
+  defp sanitize_proxy_user_param(value) when is_binary(value) and value != "" do
+    case QueryBuilder.validate_uuid_filter(value) do
+      :ok ->
+        value
+
+      {:error, _} ->
+        Logger.warning("Ignoring invalid proxy_user URL filter param: #{inspect(value)}")
+        ""
+    end
+  end
+
+  defp sanitize_proxy_user_param(_), do: ""
 
   # Apply cross-tab filter when already initialized and connection_id or subtab changes via URL
   defp maybe_apply_cross_tab_filter(socket, assigns) do
@@ -512,6 +541,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   # --- Private functions ---
 
+  # Options for the inbound "Proxy User" filter select: the tenant's proxy
+  # users, including inactive ones — historical connections keep referencing
+  # a user after it's deactivated, and the filter must still find them.
+  defp load_proxy_user_options(nil), do: []
+
+  defp load_proxy_user_options(tenant_id) do
+    from(pu in "proxy_users",
+      where: pu.tenant_id == type(^tenant_id, :binary_id),
+      order_by: pu.display_name,
+      select: {pu.display_name, type(pu.id, :string)}
+    )
+    |> Repo.all()
+  rescue
+    error ->
+      Logger.error("Failed to load proxy user filter options: #{inspect(error)}")
+      []
+  end
+
   defp default_filters do
     %{
       "host" => "",
@@ -519,7 +566,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       "pool_type" => "",
       "status" => "",
       "close_reason" => "",
-      "connection_id" => ""
+      "connection_id" => "",
+      "proxy_user_id" => ""
     }
   end
 
@@ -651,7 +699,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         socket
 
       conn ->
-        stream_insert(socket, :connections, conn)
+        # Gate on the IMMUTABLE filters only: a row that never matched the
+        # filtered view must not be inserted by its close event, but status
+        # is deliberately not checked — a displayed row must still receive
+        # its close update even while filtering "active".
+        if connection_passes_immutable_filters?(
+             conn,
+             socket.assigns.subtab,
+             socket.assigns.conn_filters
+           ) do
+          stream_insert(socket, :connections, conn)
+        else
+          socket
+        end
     end
   rescue
     error ->
@@ -660,16 +720,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp connection_passes_filters?(conn, subtab, filters) do
-    # Only apply connection_type for inbound, pool_type for outbound
-    type_ok =
+    connection_passes_immutable_filters?(conn, subtab, filters) and
+      status_match?(conn, filters["status"])
+  end
+
+  # The filters whose answer can never change over a connection's lifetime
+  # (unlike status). Used both for live-open inserts and close updates.
+  defp connection_passes_immutable_filters?(conn, subtab, filters) do
+    # connection_type / proxy_user apply to inbound only, pool_type to outbound
+    subtab_ok =
       case subtab do
-        "inbound" -> type_match?(conn, filters["connection_type"])
-        "outbound" -> pool_type_match?(conn, filters["pool_type"])
+        "inbound" ->
+          type_match?(conn, filters["connection_type"]) and
+            proxy_user_match?(conn, filters["proxy_user_id"])
+
+        "outbound" ->
+          pool_type_match?(conn, filters["pool_type"])
       end
 
-    type_ok and
+    subtab_ok and
       host_match?(conn, subtab, filters["host"]) and
-      status_match?(conn, filters["status"]) and
       connection_id_match?(conn, filters["connection_id"])
   end
 
@@ -689,6 +759,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   defp pool_type_match?(conn, type) do
     Map.get(conn, :pool_type) == type
+  end
+
+  defp proxy_user_match?(_conn, nil), do: true
+  defp proxy_user_match?(_conn, ""), do: true
+
+  defp proxy_user_match?(conn, proxy_user_id) do
+    Map.get(conn, :proxy_user_id) == proxy_user_id
   end
 
   defp host_match?(_conn, _subtab, nil), do: true
@@ -724,6 +801,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp fetch_connection_by_id("inbound", id) do
     from(c in "inbound_connections",
       where: c.id == type(^id, :binary_id),
+      left_join: pu in "proxy_users",
+      on: pu.id == c.proxy_user_id,
       select: %{
         id: type(c.id, :string),
         connection_id: c.connection_id,
@@ -742,10 +821,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         server_cert_subject: c.server_cert_subject,
         server_cert_issuer: c.server_cert_issuer,
         handshake_duration_us: c.handshake_duration_us,
+        tls_session_resumed: c.tls_session_resumed,
         connected_at: c.connected_at,
         disconnected_at: c.disconnected_at,
         close_reason: c.close_reason,
         auth_method: c.auth_method,
+        proxy_user_id: type(c.proxy_user_id, :string),
+        proxy_user_display_name: pu.display_name,
         total_request_count: c.total_request_count,
         bytes_sent: c.bytes_sent,
         bytes_received: c.bytes_received,
@@ -779,6 +861,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         server_cert_key_size: c.server_cert_key_size,
         server_cert_san: c.server_cert_san,
         handshake_duration_us: c.handshake_duration_us,
+        tls_session_resumed: c.tls_session_resumed,
         max_concurrent_streams: c.max_concurrent_streams,
         initial_window_size: c.initial_window_size,
         connected_at: c.connected_at,
@@ -799,10 +882,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
   defp count_active_filters(filters, subtab) do
     # Only count filters that apply to the current subtab
-    skip_key = if subtab == "inbound", do: "pool_type", else: "connection_type"
+    skip_keys =
+      if subtab == "inbound",
+        do: @outbound_only_filter_keys,
+        else: @inbound_only_filter_keys
 
     Enum.count(filters, fn {key, value} ->
-      key != skip_key and value != "" and value != nil
+      key not in skip_keys and value != "" and value != nil
     end)
   end
 
@@ -818,7 +904,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> order_by([c], desc: c.connected_at)
     |> limit(^limit)
     |> offset(^offset)
-    |> select([c], %{
+    |> join(:left, [c], pu in "proxy_users", on: pu.id == c.proxy_user_id)
+    |> select([c, pu], %{
       id: type(c.id, :string),
       connection_id: c.connection_id,
       connection_type: c.connection_type,
@@ -852,7 +939,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       client_max_concurrent_streams: c.client_max_concurrent_streams,
       client_initial_window_size: c.client_initial_window_size,
       close_initiator: c.close_initiator,
-      goaway_error_code: c.goaway_error_code
+      goaway_error_code: c.goaway_error_code,
+      tls_session_resumed: c.tls_session_resumed,
+      proxy_user_id: type(c.proxy_user_id, :string),
+      proxy_user_display_name: pu.display_name
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)
@@ -898,7 +988,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       bytes_sent: c.bytes_sent,
       bytes_received: c.bytes_received,
       tcp_connect_duration_us: c.tcp_connect_duration_us,
-      goaway_error_code: c.goaway_error_code
+      goaway_error_code: c.goaway_error_code,
+      tls_session_resumed: c.tls_session_resumed
     })
     |> Repo.all()
     |> Enum.map(&normalize_datetimes/1)
@@ -939,6 +1030,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> maybe_filter_status(filters)
     |> maybe_filter_close_reason(filters)
     |> maybe_filter_connection_id(filters, :inbound)
+    |> maybe_filter_proxy_user(filters)
   end
 
   defp apply_outbound_filters(query, filters) do
@@ -1006,6 +1098,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp maybe_filter_pool_type(query, _), do: query
+
+  # Value is a proxy_users.id UUID — the select only emits DB-sourced values,
+  # and URL params are sanitized in build_initial_filters/2, so the :error
+  # branch is defense in depth for any future unvalidated write into
+  # conn_filters. It must not fail silently: dropping the predicate returns
+  # unfiltered results while the badge still counts the filter as active.
+  defp maybe_filter_proxy_user(query, %{"proxy_user_id" => id}) when is_binary(id) and id != "" do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} ->
+        where(query, [c], c.proxy_user_id == type(^uuid, :binary_id))
+
+      :error ->
+        Logger.warning("Ignoring invalid proxy_user_id filter value: #{inspect(id)}")
+        query
+    end
+  end
+
+  defp maybe_filter_proxy_user(query, _filters), do: query
 
   defp maybe_filter_status(query, %{"status" => ""}), do: query
   defp maybe_filter_status(query, %{"status" => nil}), do: query
@@ -1177,7 +1287,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     "host" => "host",
     "status" => "status",
     "close_reason" => "close_reason",
-    "connection_id" => "connection_id"
+    "connection_id" => "connection_id",
+    "proxy_user_id" => "proxy_user"
   }
 
   defp conn_filters_to_url_params(filters) do

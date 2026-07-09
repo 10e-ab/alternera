@@ -541,7 +541,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   ## ── outbound connection recording ─────────────────────────────────────
 
   defp record_outbound_open(conn, socket, transport, handshake_us, tcp_connect_us) do
-    {tls_version, cipher_suite, alpn} = tls_info(socket, transport)
+    {tls_version, cipher_suite, alpn, session_resumed} = tls_info(socket, transport)
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
       # Protocol-shape value the monitor / API consumers can filter on
@@ -557,29 +557,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       tcp_connect_duration_us: tcp_connect_us,
       tls_version: tls_version,
       cipher_suite: cipher_suite,
-      alpn_protocol: alpn
+      alpn_protocol: alpn,
+      tls_session_resumed: session_resumed
     })
   end
 
   defp connection_type_for(:http), do: :http
   defp connection_type_for(:https), do: :https1
 
-  defp tls_info(_socket, :tcp), do: {nil, nil, nil}
+  defp tls_info(_socket, :tcp), do: {nil, nil, nil, nil}
 
   defp tls_info(socket, :tls) do
     case :ssl.connection_information(socket, [
            :protocol,
            :selected_cipher_suite,
-           :alpn_negotiated_protocol
+           :alpn_negotiated_protocol,
+           :session_resumption
          ]) do
       {:ok, info} ->
         proto = info[:protocol] |> protocol_string()
         cipher = info[:selected_cipher_suite] |> cipher_string()
         alpn = info[:alpn_negotiated_protocol] |> alpn_string()
-        {proto, cipher, alpn}
+
+        resumed =
+          ReactiveProxy.Proxy.TlsInfoExtractor.normalize_session_resumption(
+            info[:session_resumption]
+          )
+
+        {proto, cipher, alpn, resumed}
 
       _ ->
-        {nil, nil, nil}
+        {nil, nil, nil, nil}
     end
   end
 

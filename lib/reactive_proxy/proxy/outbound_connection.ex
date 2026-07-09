@@ -315,6 +315,10 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
       description "GOAWAY error code received from the upstream (HTTP/2 only)"
     end
 
+    attribute :tls_session_resumed, :boolean do
+      description "Whether the upstream TLS handshake resumed a previous session (TLS 1.2 session ID / TLS 1.3 PSK) instead of a full handshake; nil when unknown (plain HTTP)"
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end

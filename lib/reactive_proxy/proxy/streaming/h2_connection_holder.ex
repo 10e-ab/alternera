@@ -491,7 +491,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
          handshake_us,
          tcp_connect_us
        ) do
-    {tls_version, cipher_suite, alpn} = tls_info(socket, scheme)
+    {tls_version, cipher_suite, alpn, session_resumed} = tls_info(socket, scheme)
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
       # Protocol-shape value the monitor / API consumers can filter on
@@ -508,6 +508,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       tls_version: tls_version,
       cipher_suite: cipher_suite,
       alpn_protocol: alpn,
+      tls_session_resumed: session_resumed,
       max_concurrent_streams: peer_setting_value(peer_settings, :max_concurrent_streams),
       # RFC 7540 §6.5.2: when a peer omits SETTINGS_INITIAL_WINDOW_SIZE
       # the default is 65,535. Record the effective value so the monitor
@@ -535,13 +536,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp peer_setting_value(settings, key) when is_map(settings), do: Map.get(settings, key)
   defp peer_setting_value(_, _), do: nil
 
-  defp tls_info(_socket, :http), do: {nil, nil, nil}
+  defp tls_info(_socket, :http), do: {nil, nil, nil, nil}
 
   defp tls_info(socket, :https) do
     case :ssl.connection_information(socket, [
            :protocol,
            :selected_cipher_suite,
-           :alpn_negotiated_protocol
+           :alpn_negotiated_protocol,
+           :session_resumption
          ]) do
       {:ok, info} ->
         proto =
@@ -566,10 +568,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             _ -> nil
           end
 
-        {proto, cipher, alpn}
+        resumed =
+          ReactiveProxy.Proxy.TlsInfoExtractor.normalize_session_resumption(
+            info[:session_resumption]
+          )
+
+        {proto, cipher, alpn, resumed}
 
       _ ->
-        {nil, nil, nil}
+        {nil, nil, nil, nil}
     end
   end
 

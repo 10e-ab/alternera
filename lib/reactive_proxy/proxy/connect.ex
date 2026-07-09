@@ -439,7 +439,8 @@ defmodule ReactiveProxy.Proxy.Connect do
                     port,
                     client_ip,
                     tenant_id,
-                    tls_info
+                    tls_info,
+                    auth_info
                   )
 
                 # Start tunnel for remaining traffic
@@ -605,7 +606,15 @@ defmodule ReactiveProxy.Proxy.Connect do
     end
   end
 
-  defp record_passthrough_connection(socket, host, port, client_ip, tenant_id, tls_info) do
+  defp record_passthrough_connection(
+         socket,
+         host,
+         port,
+         client_ip,
+         tenant_id,
+         tls_info,
+         auth_info
+       ) do
     connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
     {client_port, _} = ProxyHelpers.get_socket_peername_port(socket)
 
@@ -620,6 +629,7 @@ defmodule ReactiveProxy.Proxy.Connect do
           target_port: port,
           tenant_id: tenant_id
         }
+        |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
         |> Map.merge(tls_info)
         |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
       )
@@ -856,7 +866,7 @@ defmodule ReactiveProxy.Proxy.Connect do
             request_data.client_ip,
             tenant_id,
             handshake_duration,
-            Map.get(auth_info, :method)
+            auth_info
           )
 
         # Enrich auth_info so inbound_connection_id flows explicitly to exchange recording
@@ -894,7 +904,8 @@ defmodule ReactiveProxy.Proxy.Connect do
             reason,
             cert_file,
             socket,
-            request_data.client_ip
+            request_data.client_ip,
+            auth_info
           )
 
         fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip, inbound_id)
@@ -1175,7 +1186,8 @@ defmodule ReactiveProxy.Proxy.Connect do
               reason,
               cert_file,
               client_socket,
-              client_ip
+              client_ip,
+              auth_info
             )
 
           ProxyHelpers.close_connection(client_socket, inbound_id, :handshake_error)
@@ -1489,7 +1501,7 @@ defmodule ReactiveProxy.Proxy.Connect do
          ssl_socket,
          client_ip,
          tenant_id,
-         user_id,
+         _user_id,
          auth_info,
          connect_host,
          connect_port
@@ -1512,12 +1524,12 @@ defmodule ReactiveProxy.Proxy.Connect do
         case :ssl.recv(ssl_socket, 0, 30_000) do
           {:ok, initial_data} ->
             streaming_auth_info =
-              auth_info
-              |> Map.take([
+              Map.take(auth_info, [
                 :method,
                 :ip,
                 :tenant_id,
                 :display_name,
+                :proxy_user_id,
                 :inbound_connection_id,
                 # See plaintext path: BFF needs these for the rule engine.
                 :rule_version,
@@ -1526,7 +1538,6 @@ defmodule ReactiveProxy.Proxy.Connect do
                 # Internal-token replays may opt out of being recorded.
                 :record_exchange
               ])
-              |> Map.put(:proxy_user_id, user_id)
 
             ctx = %{
               decision: {:streaming, %{decision | transport: :tls}},
@@ -1809,10 +1820,11 @@ defmodule ReactiveProxy.Proxy.Connect do
          client_ip,
          tenant_id,
          handshake_duration_us,
-         auth_method
+         auth_info
        ) do
     connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
     {client_port, _} = ProxyHelpers.get_socket_peername_port(ssl_socket)
+    auth_method = Map.get(auth_info, :method)
 
     # Extract TLS info inline (fast, ~1-5μs)
     tls_info = TlsInfoExtractor.extract_tls_info(ssl_socket)
@@ -1840,6 +1852,7 @@ defmodule ReactiveProxy.Proxy.Connect do
           handshake_duration_us: handshake_duration_us,
           auth_method: auth_method
         }
+        |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
         |> Map.merge(tls_info)
         |> Map.merge(proxy_cert)
         |> Map.merge(ConnectionRecorder.local_addr_attrs(ssl_socket))
@@ -2619,13 +2632,21 @@ defmodule ReactiveProxy.Proxy.Connect do
          error_reason,
          cert_file,
          socket,
-         client_ip
+         client_ip,
+         auth_info
        ) do
     {error_type, error_message} = CertificateError.classify_ssl_error(error_reason)
 
     # Record inbound connection so the cert error can link to it
     inbound_id =
-      record_handshake_error_inbound_connection(socket, host, port, client_ip, tenant_id)
+      record_handshake_error_inbound_connection(
+        socket,
+        host,
+        port,
+        client_ip,
+        tenant_id,
+        auth_info
+      )
 
     # Read the certificate PEM if available
     certificate_pem =
@@ -2681,7 +2702,14 @@ defmodule ReactiveProxy.Proxy.Connect do
 
   # Record an inbound connection for a failed client handshake.
   # Returns the inbound_connection_id for the caller to pass to close_connection/3.
-  defp record_handshake_error_inbound_connection(socket, host, port, client_ip, tenant_id) do
+  defp record_handshake_error_inbound_connection(
+         socket,
+         host,
+         port,
+         client_ip,
+         tenant_id,
+         auth_info
+       ) do
     connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
     {client_port, _} = ProxyHelpers.get_socket_peername_port(socket)
 
@@ -2695,6 +2723,7 @@ defmodule ReactiveProxy.Proxy.Connect do
         target_port: port,
         tenant_id: tenant_id
       }
+      |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
       |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   end

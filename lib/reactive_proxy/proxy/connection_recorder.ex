@@ -54,6 +54,8 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:auth_method, attrs[:auth_method])
       |> maybe_put(:local_ip, attrs[:local_ip])
       |> maybe_put(:local_port, attrs[:local_port])
+      |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
+      |> maybe_put(:proxy_user_id, dump_uuid(attrs[:proxy_user_id]))
 
     spawn_writer("inbound connection insert", fn ->
       TrafficRepo.insert_all("inbound_connections", [db_record])
@@ -75,6 +77,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          cipher_suite: attrs[:cipher_suite],
          alpn_protocol: attrs[:alpn_protocol],
          sni_hostname: attrs[:sni_hostname],
+         tls_session_resumed: attrs[:tls_session_resumed],
          proxy_cert_fingerprint: attrs[:proxy_cert_fingerprint],
          proxy_cert_subject: attrs[:proxy_cert_subject],
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
@@ -82,6 +85,10 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          server_cert_issuer: attrs[:server_cert_issuer],
          handshake_duration_us: attrs[:handshake_duration_us],
          auth_method: attrs[:auth_method],
+         # display_name is broadcast-only (live rows show the name without a
+         # DB roundtrip); persisted rows resolve it via a proxy_users join.
+         proxy_user_id: attrs[:proxy_user_id],
+         proxy_user_display_name: attrs[:proxy_user_display_name],
          local_ip: attrs[:local_ip],
          local_port: attrs[:local_port],
          connected_at: now,
@@ -267,6 +274,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:initial_window_size, attrs[:initial_window_size])
       |> maybe_put(:tcp_connect_duration_us, attrs[:tcp_connect_duration_us])
       |> maybe_put(:server_cert_san, attrs[:server_cert_san])
+      |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
 
     spawn_writer("outbound connection insert", fn ->
       TrafficRepo.insert_all("outbound_connections", [db_record])
@@ -285,6 +293,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          tls_version: attrs[:tls_version],
          cipher_suite: attrs[:cipher_suite],
          alpn_protocol: attrs[:alpn_protocol],
+         tls_session_resumed: attrs[:tls_session_resumed],
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
          server_cert_subject: attrs[:server_cert_subject],
          server_cert_issuer: attrs[:server_cert_issuer],
@@ -496,6 +505,23 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       _ -> %{}
     end
   end
+
+  @doc """
+  Proxy-user attribution attrs for `record_inbound_open/1`, from the
+  Authenticator's `auth_info` map (which carries `:proxy_user_id` alongside
+  `:display_name`). Merge like `local_addr_attrs/1`. `%{}` when auth never
+  resolved a user, so the row's fields stay nil (unknown), never fabricated.
+  """
+  @spec proxy_user_attrs(map() | nil) :: map()
+  def proxy_user_attrs(%{proxy_user_id: proxy_user_id} = auth_info)
+      when is_binary(proxy_user_id) do
+    %{
+      proxy_user_id: proxy_user_id,
+      proxy_user_display_name: Map.get(auth_info, :display_name)
+    }
+  end
+
+  def proxy_user_attrs(_), do: %{}
 
   @doc """
   Kernel-maintained wire-level byte counters for an open socket, as a stats

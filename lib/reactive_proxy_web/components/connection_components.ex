@@ -96,6 +96,15 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 label="Auth Method"
                 value={String.upcase(to_string(conn.auth_method))}
               />
+              <%!-- display_name resolves via a proxy_users join (DB rows) or
+                    rides the open-broadcast (live rows); a deleted user's
+                    connections fall back to the raw id --%>
+              <.details_field
+                :if={conn[:proxy_user_id]}
+                label="Proxy User"
+                value={conn[:proxy_user_display_name] || conn.proxy_user_id}
+                monospace={is_nil(conn[:proxy_user_display_name])}
+              />
               <.details_field
                 :if={conn.close_reason}
                 label="Close Reason"
@@ -197,6 +206,13 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                   :if={conn.handshake_duration_us}
                   label="Handshake Duration"
                   value={"#{format_microseconds(conn.handshake_duration_us)}"}
+                />
+                <%!-- nil = unknown (e.g. passthrough rows, where we never
+                      terminate TLS) — omitted rather than shown as a claim --%>
+                <.details_field
+                  :if={is_boolean(conn[:tls_session_resumed])}
+                  label="Session Resumption"
+                  value={session_resumption_display(conn.tls_session_resumed)}
                 />
                 <.details_field
                   :if={conn.proxy_cert_subject}
@@ -411,6 +427,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                   value={"#{format_microseconds(conn.handshake_duration_us)}"}
                 />
                 <.details_field
+                  :if={is_boolean(conn[:tls_session_resumed])}
+                  label="Session Resumption"
+                  value={session_resumption_display(conn.tls_session_resumed)}
+                />
+                <.details_field
                   :if={conn.server_cert_subject}
                   label="Server Cert Subject"
                   value={conn.server_cert_subject}
@@ -584,6 +605,9 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   end
 
   defp format_microseconds(_), do: "-"
+
+  defp session_resumption_display(true), do: "Resumed (abbreviated handshake)"
+  defp session_resumption_display(false), do: "Full handshake"
 
   defp h2_connection?(conn) do
     to_string(conn[:connection_type] || "") == "http2" or conn[:alpn_protocol] == "h2"
