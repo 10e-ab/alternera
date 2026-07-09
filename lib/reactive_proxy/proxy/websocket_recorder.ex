@@ -60,12 +60,26 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   #             messages_sent, messages_received}
   @counters_table :websocket_recorder_counters
 
+  # Closes that arrived before their session row landed in the DB (the
+  # register cast was dropped during a recorder restart AND the buffered
+  # insert hadn't flushed yet). Parked here and re-applied by the periodic
+  # retry tick once the row exists — a close must never be lost just because
+  # it raced the session-buffer flush. Row shape:
+  #   {session_id, code, reason, stats, enqueued_at_ms}
+  @pending_closes_table :websocket_recorder_pending_closes
+  @pending_close_retry_ms 5_000
+  # Give up (loudly) after this long — a row that never lands can't be closed.
+  @pending_close_max_age_ms :timer.hours(1)
+
   @doc false
   # Consumed by RecordingBufferTables (see L1.4) — created before this
   # GenServer starts in the application tree; created as a fallback in
   # init/1 for standalone starts (tests).
   def ets_table_specs do
-    [{@counters_table, [:named_table, :public, :set, {:write_concurrency, true}]}]
+    [
+      {@counters_table, [:named_table, :public, :set, {:write_concurrency, true}]},
+      {@pending_closes_table, [:named_table, :public, :set]}
+    ]
   end
 
   # Client API
@@ -364,6 +378,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       end
     end
 
+    # Re-apply closes that a previous incarnation parked (the table is owned
+    # by RecordingBufferTables, so they survive recorder restarts).
+    schedule_pending_close_retry()
+
     # L3: per-session counters/stats moved to the @counters_table ETS —
     # this state holds session lifecycle tracking only.
     {:ok, %{sessions: %{}}}
@@ -507,12 +525,15 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     stats = counters_snapshot(session_id)
 
     # If not in memory, try to load from database
+    session = session || lookup_session_db(session_id)
+
+    # Both memory and DB missed: the row may be sitting unflushed in the
+    # session buffer (register cast dropped during a recorder restart).
+    # Flush the buffer and retry the lookup once before parking the close.
     session =
       session ||
-        case WebSocketSession.get_by_session_id(session_id,
-               actor: ReactiveProxy.SystemActor.new()
-             ) do
-          {:ok, db_session} -> db_session
+        case flush_session_buffer_safely() do
+          :ok -> lookup_session_db(session_id)
           _ -> nil
         end
 
@@ -528,11 +549,22 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
           {:noreply, state}
       end
     else
+      # Park the close for the retry tick: the buffered insert will land on
+      # its own cadence, and the close must not be lost to that race.
+      # Snapshot the counters now and drop the counters row, mirroring the
+      # success path.
       Logger.warning(
-        "Attempted to close session #{session_id} but it was not found in memory or database"
+        "Session #{session_id} not in memory or database at close time — " <>
+          "parking close for retry (buffered insert may not have landed yet)"
       )
 
-      {:noreply, state}
+      :ets.insert(
+        @pending_closes_table,
+        {session_id, code, reason, stats, System.monotonic_time(:millisecond)}
+      )
+
+      :ets.delete(@counters_table, session_id)
+      {:noreply, update_in(state, [:sessions], &Map.delete(&1, session_id))}
     end
   end
 
@@ -872,6 +904,67 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # whole load-test scenario. Recording may degrade; the data plane must not.
   # The buffer still lands its inserts on its own cadence, so skipping the
   # flush only delays (not loses) the row this caller wanted to update.
+  @impl true
+  def handle_info(:retry_pending_closes, state) do
+    if :ets.info(@pending_closes_table, :size) > 0 do
+      drain_pending_closes()
+    end
+
+    schedule_pending_close_retry()
+    {:noreply, state}
+  end
+
+  defp lookup_session_db(session_id) do
+    case WebSocketSession.get_by_session_id(session_id, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, db_session} -> db_session
+      _ -> nil
+    end
+  end
+
+  defp schedule_pending_close_retry do
+    Process.send_after(self(), :retry_pending_closes, @pending_close_retry_ms)
+  end
+
+  # Applies parked closes whose session row has since landed in the DB.
+  # Rows that never land are dropped LOUDLY after @pending_close_max_age_ms
+  # — at that point the insert itself failed, which the session buffer
+  # already reported.
+  defp drain_pending_closes do
+    now = System.monotonic_time(:millisecond)
+
+    for {session_id, code, reason, stats, enqueued_at} = row <-
+          :ets.tab2list(@pending_closes_table) do
+      cond do
+        session = lookup_session_db(session_id) ->
+          case close_session(session, code, reason, stats) do
+            {:ok, _} ->
+              Logger.info("[WebSocketRecorder] applied parked close for session #{session_id}")
+              :ets.delete_object(@pending_closes_table, row)
+
+            {:error, close_error} ->
+              Logger.error(
+                "[WebSocketRecorder] parked close for #{session_id} failed, keeping: " <>
+                  inspect(close_error)
+              )
+          end
+
+        now - enqueued_at > @pending_close_max_age_ms ->
+          Logger.error(
+            "[WebSocketRecorder] giving up on parked close for session #{session_id}: " <>
+              "session row never appeared in the database"
+          )
+
+          :ets.delete_object(@pending_closes_table, row)
+
+        true ->
+          # Row not in DB yet — keep waiting for the buffer to land it.
+          :ok
+      end
+    end
+
+    :ok
+  end
+
   defp flush_session_buffer_safely do
     WebSocketSessionBuffer.flush()
     :ok

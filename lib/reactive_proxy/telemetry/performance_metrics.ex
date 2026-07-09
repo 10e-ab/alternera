@@ -582,9 +582,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @impl true
   def init(_opts) do
-    # Attach telemetry handlers immediately - metrics are enabled by default
-    # since the performance impact is minimal (telemetry events are emitted anyway)
-    attach_handlers()
+    # Respect the operator's persisted enable/disable across restarts: this
+    # process lives in a one_for_one supervisor, so a crash-restart is
+    # invisible (no listener blip) and must not silently re-enable metrics
+    # an operator explicitly turned off. Defaults to enabled.
+    enabled = persisted_enabled?()
+
+    # Attach telemetry handlers (enabled by default — the performance impact
+    # is minimal since telemetry events are emitted anyway)
+    if enabled, do: attach_handlers()
 
     # Lower fullsweep_after so this process reclaims binary references more often.
     # Default is 65535 minor GCs before a fullsweep — too high for a process that
@@ -592,7 +598,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     Process.flag(:fullsweep_after, 20)
 
     # Start queue sampling
-    queue_timer = Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
+    queue_timer =
+      if enabled, do: Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
 
     # Start periodic DB flush timer (fire-and-forget, not stored in state)
     schedule_flush()
@@ -601,7 +608,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     schedule_pool_stats_broadcast()
 
     state = %__MODULE__{
-      enabled: true,
+      enabled: enabled,
       metrics: reset_metrics(),
       periodic_timer: nil,
       start_time: System.monotonic_time(:millisecond),
@@ -618,6 +625,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @impl true
   def handle_call(:enable, _from, state) do
+    persist_enabled(true)
+
     # Detach first to prevent duplicate handlers
     detach_handlers()
     attach_handlers()
@@ -640,6 +649,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   def handle_call(:disable, _from, state) do
+    persist_enabled(false)
+
     detach_handlers()
 
     if state.periodic_timer do
@@ -2531,6 +2542,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       pid ->
         send(pid, {:telemetry_event, event, measurements, metadata})
     end
+  end
+
+  # Operator enable/disable toggle, persisted across process restarts (the
+  # process state alone would silently revert to enabled on a crash-restart).
+  @enabled_key {__MODULE__, :operator_enabled}
+
+  defp persist_enabled(enabled?) when is_boolean(enabled?) do
+    :persistent_term.put(@enabled_key, enabled?)
+  end
+
+  defp persisted_enabled? do
+    :persistent_term.get(@enabled_key, true)
   end
 
   defp detach_handlers do

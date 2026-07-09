@@ -34,6 +34,12 @@ defmodule ReactiveProxy.Licensing do
   individually via config for future mid-tier or per-feature licensing.
 
       config :reactive_proxy, :features, %{compiled_rules: true}
+
+  ⚠️ Do NOT call this from a supervisor `init/1` — supervisor inits re-run
+  on every restart, so a licensing check there sits on the data plane's
+  restart path (a future implementation that can raise or block would make
+  the tree unstartable, and a runtime env flip silently changes the child
+  set mid-run). Use `feature_enabled_at_boot?/1` in supervisors instead.
   """
   @spec feature_enabled?(atom()) :: boolean()
   def feature_enabled?(feature) when feature in @valid_features do
@@ -58,5 +64,31 @@ defmodule ReactiveProxy.Licensing do
   def feature_enabled?(feature) do
     raise ArgumentError,
           "Unknown feature: #{inspect(feature)}. Valid features: #{inspect(@valid_features)}"
+  end
+
+  @boot_snapshot_key {__MODULE__, :boot_features}
+
+  @doc """
+  Snapshots `feature_enabled?/1` for every feature into `persistent_term`.
+  Called once from `ReactiveProxy.Application.start/2`.
+  """
+  @spec snapshot_features_at_boot() :: :ok
+  def snapshot_features_at_boot do
+    snapshot = Map.new(@valid_features, &{&1, feature_enabled?(&1)})
+    :persistent_term.put(@boot_snapshot_key, snapshot)
+  end
+
+  @doc """
+  Boot-time snapshot of `feature_enabled?/1`, for supervisor `init/1` paths:
+  stable across supervisor restarts and guaranteed not to raise or block.
+  Falls back to the live check when no snapshot exists (standalone/test
+  starts).
+  """
+  @spec feature_enabled_at_boot?(atom()) :: boolean()
+  def feature_enabled_at_boot?(feature) when feature in @valid_features do
+    case :persistent_term.get(@boot_snapshot_key, nil) do
+      nil -> feature_enabled?(feature)
+      snapshot -> Map.fetch!(snapshot, feature)
+    end
   end
 end

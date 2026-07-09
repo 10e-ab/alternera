@@ -27,7 +27,11 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
     ReactiveProxy.Testing.TestExecutionBuffer,
     # L3: per-session recording counters (seq/bytes/messages) — written
     # inline from relay processes, must survive recorder restarts.
-    ReactiveProxy.Proxy.WebSocketRecorder
+    ReactiveProxy.Proxy.WebSocketRecorder,
+    # Metrics table written by telemetry handlers that run in the EMITTING
+    # process (StreamBuffer's hot path) — must survive metrics-process
+    # restarts or the handlers badarg and permanently detach.
+    ReactiveProxy.Telemetry.StreamBufferMetrics
   ]
 
   def start_link(opts \\ []) do

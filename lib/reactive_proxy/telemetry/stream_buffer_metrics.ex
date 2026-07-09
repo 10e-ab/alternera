@@ -15,14 +15,28 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
   # Metric storage
   @ets_table :stream_buffer_metrics
 
+  @doc false
+  # Consumed by RecordingBufferTables — the table must survive a crash of
+  # this process: telemetry handlers run in the EMITTING process (StreamBuffer,
+  # a hot path) and write to this table, so an owner-dies-table-dies lifecycle
+  # means every event in a crash-restart window raises badarg in the emitter
+  # and permanently detaches the handler. Created as a fallback in init/1 for
+  # standalone starts (tests).
+  def ets_table_specs do
+    [{@ets_table, [:named_table, :public, :set]}]
+  end
+
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
   end
 
   @impl true
   def init(_state) do
-    # Create ETS table for metrics storage
-    :ets.new(@ets_table, [:named_table, :public, :set])
+    # Table is owned by RecordingBufferTables in the proxy tree; create it
+    # only when running standalone (tests).
+    if :ets.whereis(@ets_table) == :undefined do
+      :ets.new(@ets_table, [:named_table, :public, :set])
+    end
 
     # Attach telemetry handlers
     attach_handlers()
@@ -102,12 +116,14 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
     ]
 
     Enum.each(handlers, fn {event_name, handler} ->
-      :telemetry.attach(
-        "stream-buffer-#{inspect(event_name)}",
-        event_name,
-        handler,
-        nil
-      )
+      handler_id = "stream-buffer-#{inspect(event_name)}"
+
+      # Idempotent re-attach: on a restart of this process some handlers may
+      # still be attached (attach would return {:error, :already_exists} and
+      # a later handler failure would then detach them permanently).
+      :telemetry.detach(handler_id)
+
+      :telemetry.attach(handler_id, event_name, handler, nil)
     end)
 
     Logger.info("[StreamBufferMetrics] Telemetry handlers attached")

@@ -45,7 +45,24 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
   `broadcast_fn` is a 1-arity function called with the record_id after successful insert.
   """
   def record_async(execution_data, broadcast_fn) do
-    GenServer.cast(__MODULE__, {:record, execution_data, broadcast_fn})
+    # Caller-side write into the RecordingBufferTables-owned buffer table —
+    # survives a restart of this GenServer (the periodic flusher drains
+    # whatever is in the table). The cast only maintains a stats counter.
+    {record_id, db_record} = TestExecutionRecorder.build_db_record(execution_data)
+    # Capture time (wall clock) — gates the live-tail broadcast at flush so a
+    # backlog draining late doesn't stream stale "test executed" events as new.
+    ts = DateTime.utc_now()
+    :ets.insert(@buffer_table, {record_id, {db_record, execution_data, broadcast_fn, ts}})
+
+    GenServer.cast(__MODULE__, :note_recorded)
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.error(
+        "[TestExecutionBuffer] buffer table missing on insert — execution not buffered"
+      )
+
+      :ok
   end
 
   @doc """
@@ -90,13 +107,8 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
   end
 
   @impl true
-  def handle_cast({:record, execution_data, broadcast_fn}, state) do
-    {record_id, db_record} = TestExecutionRecorder.build_db_record(execution_data)
-    # Capture time (wall clock) — gates the live-tail broadcast at flush so a
-    # backlog draining late doesn't stream stale "test executed" events as new.
-    ts = DateTime.utc_now()
-    :ets.insert(@buffer_table, {record_id, {db_record, execution_data, broadcast_fn, ts}})
-
+  def handle_cast(:note_recorded, state) do
+    # Row already inserted caller-side in record_async/2; this only counts it.
     {:noreply, put_in(state, [:stats, :total], state.stats.total + 1)}
   end
 

@@ -65,11 +65,19 @@ defmodule ReactiveProxy.Application do
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()
 
+    # Settings ETS table owned here so cached settings survive SettingsCache
+    # restarts (stale-but-usable during a DB outage instead of empty)
+    ReactiveProxy.SettingsCache.init_cache()
+
     # Record this application start's boot time. ConnectionCleanupWorker uses
     # it as the sweep cutoff: only connection rows inserted BEFORE this boot
     # are orphans of a previous run; rows inserted after belong to live
     # connections and must never be swept.
     ReactiveProxy.Proxy.ConnectionCleanupWorker.record_boot_time()
+
+    # Snapshot licensing decisions so supervisor inits (which re-run on every
+    # restart) never sit on a live licensing check.
+    ReactiveProxy.Licensing.snapshot_features_at_boot()
 
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()

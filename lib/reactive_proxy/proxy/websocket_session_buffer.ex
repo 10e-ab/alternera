@@ -75,9 +75,24 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
   @doc """
   Async version - doesn't wait for result.
+
+  Writes the row into the RecordingBufferTables-owned buffer table from the
+  CALLER's process, so it survives a restart of this GenServer (leftover rows
+  drain at init — never dropped). The cast that follows only carries
+  rate-accounting and drain scheduling; losing it during a restart window is
+  harmless.
   """
   def record_session_async(db_record, session_attrs) do
-    GenServer.cast(__MODULE__, {:record, db_record, session_attrs})
+    buffer_record(db_record, session_attrs)
+    GenServer.cast(__MODULE__, :note_recorded)
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.error(
+        "[WebSocketSessionBuffer] buffer table missing on insert — session not buffered"
+      )
+
+      :ok
   end
 
   @doc """
@@ -216,8 +231,10 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
   end
 
   @impl true
-  def handle_cast({:record, db_record, session_attrs}, state) do
-    # Increment rate counter
+  def handle_cast(:note_recorded, state) do
+    # The row is already in the buffer table (caller-side insert in
+    # record_session_async/2). This cast only does rate accounting and
+    # decides how the row gets drained.
     increment_rate_counter()
 
     # Check current rate and decide mode
@@ -226,14 +243,13 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
     state =
       if state.buffering do
-        buffer_record(db_record, session_attrs)
+        # Flush timer drains on its own cadence
         update_stats(state, :buffered)
       else
-        case do_single_insert(db_record, session_attrs) do
-          :ok -> update_stats(state, :direct)
-          :buffered_for_retry -> state |> update_stats(:buffered) |> ensure_retry_scheduled()
-          {:error, _reason} -> state
-        end
+        # Direct mode: drain immediately so low-rate sessions keep their
+        # immediate visibility (the old single-insert semantics).
+        {_flushed, state} = do_flush(state)
+        state |> update_stats(:direct) |> maybe_schedule_retry()
       end
 
     {:noreply, state}

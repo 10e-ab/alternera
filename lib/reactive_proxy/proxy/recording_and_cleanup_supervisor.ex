@@ -1,55 +1,45 @@
 defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
   @moduledoc """
-  Supervisor for pure observability and cleanup children of the proxy tree.
+  One_for_one island for the recording, observability, and cleanup children
+  of the proxy tree. Nothing on the data plane depends on these processes
+  being alive, so a crash here restarts one child — never `HttpProxyServer`.
+  (Before this isolation, any such crash cascaded through the parent's
+  `:rest_for_one` to the listener, closing port 8888 — observed as ~24k
+  `connect_failed` errors after a WebSocketRecorder crash under post-load-test
+  DB saturation.)
 
-  These children record, measure, or clean up — nothing on the data plane
-  depends on them being alive. They used to sit directly in
-  `ReactiveProxy.Proxy.Supervisor`'s `:rest_for_one` child list, which meant
-  a crash in any of them restarted every later child, including
-  `HttpProxyServer` — closing the listen socket on port 8888 and refusing
-  client connections for the duration of the restart (observed as ~24k
-  `connect_failed` errors in a websocket_tls load test after a
-  WebSocketRecorder crash).
+  ## Membership contract
 
-  This supervisor isolates them: `:one_for_one`, so a crash restarts only
-  the crashed child. The supervisor itself is still a `:rest_for_one` child
-  of `Proxy.Supervisor`, placed BEFORE the listener, so cold-boot ordering
-  is preserved:
+  A child belongs here iff the data plane tolerates its brief absence:
+  its data-plane call-sites must be casts, whereis-guarded casts, or direct
+  writes to ETS tables owned OUTSIDE this island (by `RecordingBufferTables`),
+  and any sync caller must guard against exits. Adding a sync data-plane
+  dependency on an island child is a design error — either guard the call
+  site or move the child out. Policy for telemetry children: proxy-coupled
+  observers live here; app-wide ones (e.g. `ProxyMonitorMetrics`) stay in
+  the application supervisor.
 
-  - `ConnectionCleanupWorker`'s boot sweep (closes `disconnected_at IS NULL`
-    rows inserted before the current boot — anchored so a solo restart of
-    the worker can never close live connections' rows) completes before the
-    listener accepts new connections.
-  - `WebSocketRecorder` is registered before the first WebSocket session can
-    arrive, so no recording casts are dropped at startup (recording policy:
-    never drop).
+  ## Placement (do not move)
 
-  Degradation contract while a child is briefly down (verified call-sites):
+  The island sits inside `Proxy.Supervisor`, BEFORE the listener and AFTER
+  `RecordingBufferTables`:
 
-  - `WebSocketRecorder` — data-plane call-sites are casts
-    (`record_session_buffered/1`, `record_close/3`, `record_recording_*`)
-    or direct writes to the public counters ETS table owned by
-    `RecordingBufferTables` (`update_stats/3`), which lives OUTSIDE this
-    supervisor and survives. Casts during a restart window are dropped.
-    `WebSocketSessionCleanup` guards its sync `cleanup_stale_memory/1`
-    call with a catch-all exit handler (a mid-restart or DB-blocked
-    recorder exits the caller with `{:shutdown,_}`/`{:timeout,_}`, not
-    just `:noproc`).
-  - `PassthroughStatsCollector` — data plane records via cast; UI reads via
-    call (a LiveView read during the window crashes that LiveView render,
-    which remounts).
-  - `TempFileCleanup` — only sync caller is the admin storage tab's manual
-    "trigger cleanup" button.
-  - Telemetry children (`StreamBufferMetrics`, `PerformanceMetrics`,
-    `RecordingBufferDepth`, `SocketMonitor`) — observers only; `:telemetry`
-    detaches a handler that fails rather than crashing the emitter.
+  - Before the listener: `ConnectionCleanupWorker`'s boot sweep and
+    `WebSocketRecorder`/buffer registration complete before the first accept
+    (recording policy: never drop).
+  - After `RecordingBufferTables`: it owns the buffer/counter ETS tables the
+    children here write to. Several children have a fallback `:ets.new` in
+    init for standalone test starts; started above `RecordingBufferTables`
+    they would silently take table ownership, and their next crash would
+    delete the table out from under data-plane writers.
 
-  Escalation path (intentional): if this supervisor's restart intensity is
-  exhausted, it dies and `Proxy.Supervisor`'s `:rest_for_one` restarts it
-  and everything after it, including the listener. That is the standard OTP
-  ladder for persistent failure. The intensity below is therefore sized for
-  the realistic CORRELATED failure mode — DB saturation crashing several
-  DB-touching children at once — not just one slow-crashing child, so that
+  ## Escalation path (intentional)
+
+  If this supervisor's restart intensity is exhausted, it dies and the
+  parent's `:rest_for_one` restarts it and everything after it, including
+  the listener — the standard OTP ladder for persistent failure. The
+  intensity in `init/1` is sized for the realistic CORRELATED failure mode
+  (DB saturation crashing several DB-touching children at once), so that
   escalation means "truly broken", never "the DB is slow".
   """
   use Supervisor
@@ -62,10 +52,20 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
   def init(_init_arg) do
     children =
       [
-        # StreamBuffer telemetry metrics (observer of StreamBuffer, which
-        # stays in the parent tree)
-        ReactiveProxy.Telemetry.StreamBufferMetrics
+        # LiveView live-tail batching. UI-only and drop-tolerant by design
+        # (producers whereis-guard their casts; subscribers lose their
+        # subscription on ANY restart of this process, island or not).
+        ReactiveProxy.StreamBuffer
       ] ++
+        exchange_buffer_child() ++
+        websocket_session_buffer_child() ++
+        websocket_message_buffer_child() ++
+        test_execution_buffer_child() ++
+        [
+          # StreamBuffer telemetry metrics (its ETS table is owned by
+          # RecordingBufferTables in the parent tree)
+          ReactiveProxy.Telemetry.StreamBufferMetrics
+        ] ++
         performance_metrics_child() ++
         [
           # Observability for the recording queues (measure-first step of the
@@ -91,7 +91,7 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
           ReactiveProxy.TempFileCleanup
         ]
 
-    # Intensity is a SHARED budget across all 10 children, and the realistic
+    # Intensity is a SHARED budget across all children here, and the realistic
     # failure mode is correlated: DB saturation crashes several DB-touching
     # children together (recorder flush timeouts, aggregator rollups). 30 in
     # 10s absorbs a handful of children each crashing a few times per window;
@@ -101,10 +101,41 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
   end
 
   defp performance_metrics_child do
-    if ReactiveProxy.Licensing.feature_enabled?(:metrics) do
+    # Boot-time snapshot: this init re-runs on every restart of this
+    # supervisor, and a licensing check must not sit on that path (nor
+    # silently change the child set mid-run when config flips).
+    if ReactiveProxy.Licensing.feature_enabled_at_boot?(:metrics) do
       [ReactiveProxy.Telemetry.PerformanceMetrics]
     else
       []
     end
+  end
+
+  defp exchange_buffer_child do
+    # Only start ExchangeBuffer when adaptive buffering is enabled
+    if Application.get_env(:reactive_proxy, :exchange_buffer_enabled, false) do
+      buffer_config = Application.get_env(:reactive_proxy, :exchange_buffer, [])
+      [{ReactiveProxy.Proxy.ExchangeBuffer, buffer_config}]
+    else
+      []
+    end
+  end
+
+  defp websocket_session_buffer_child do
+    # WebSocketSessionBuffer is always enabled - handles batching under load
+    buffer_config = Application.get_env(:reactive_proxy, :websocket_session_buffer, [])
+    [{ReactiveProxy.Proxy.WebSocketSessionBuffer, buffer_config}]
+  end
+
+  defp websocket_message_buffer_child do
+    # WebSocketMessageBuffer is always enabled - handles batching under load
+    buffer_config = Application.get_env(:reactive_proxy, :websocket_message_buffer, [])
+    [{ReactiveProxy.Proxy.WebSocketMessageBuffer, buffer_config}]
+  end
+
+  defp test_execution_buffer_child do
+    # TestExecutionBuffer is always enabled - batches test execution inserts
+    buffer_config = Application.get_env(:reactive_proxy, :test_execution_buffer, [])
+    [{ReactiveProxy.Testing.TestExecutionBuffer, buffer_config}]
   end
 end
