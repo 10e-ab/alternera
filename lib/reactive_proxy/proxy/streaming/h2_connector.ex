@@ -237,7 +237,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
 
-            case :ssl.connect(tcp_socket, tls_opts, timeout) do
+            # The TCP phase spends part of the single connect budget and the
+            # TLS upgrade gets the remainder — the pre-split one-call
+            # `:ssl.connect/4` bounded BOTH phases by `timeout`.
+            tls_timeout = timeout - div(tcp_us, 1000)
+
+            tls_result =
+              if tls_timeout > 0 do
+                :ssl.connect(tcp_socket, tls_opts, tls_timeout)
+              else
+                {:error, :timeout}
+              end
+
+            case tls_result do
               {:ok, ssl_socket} ->
                 {:ok, ssl_socket, tcp_us}
 

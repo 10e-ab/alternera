@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   import Ecto.Query, except: [update: 3]
   import ReactiveProxyWeb.Components.ConnectionComponents
 
+  alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
@@ -177,7 +178,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     socket =
       socket
       |> assign(:initialized, true)
-      |> assign(:proxy_user_options, load_proxy_user_options(socket.assigns.tenant_id))
+      |> assign(
+        :proxy_user_options,
+        load_proxy_user_options(socket.assigns.tenant_id, socket.assigns.current_user)
+      )
       |> assign(:subtab, initial_params.subtab)
       |> assign(:conn_time_range, initial_params.time_range)
       |> assign(:conn_custom_range, initial_params.time_range == :custom)
@@ -544,19 +548,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # Options for the inbound "Proxy User" filter select: the tenant's proxy
   # users, including inactive ones — historical connections keep referencing
   # a user after it's deactivated, and the filter must still find them.
-  defp load_proxy_user_options(nil), do: []
+  #
+  # Read through the Ash resource so ProxyUser's read policy applies (roster
+  # visible to tenant_admin/test_admin only) — a raw proxy_users query here
+  # bypassed the policy the rest of the monitor deliberately honors
+  # (see http_tab.ex load_proxy_user_cached/3).
+  defp load_proxy_user_options(nil, _current_user), do: []
+  defp load_proxy_user_options(_tenant_id, nil), do: []
 
-  defp load_proxy_user_options(tenant_id) do
-    from(pu in "proxy_users",
-      where: pu.tenant_id == type(^tenant_id, :binary_id),
-      order_by: pu.display_name,
-      select: {pu.display_name, type(pu.id, :string)}
-    )
-    |> Repo.all()
-  rescue
-    error ->
-      Logger.error("Failed to load proxy user filter options: #{inspect(error)}")
-      []
+  defp load_proxy_user_options(tenant_id, current_user) do
+    case ProxyUser.read(actor: current_user, tenant: tenant_id) do
+      {:ok, users} ->
+        users
+        |> Enum.sort_by(& &1.display_name)
+        |> Enum.map(&{&1.display_name, &1.id})
+
+      {:error, error} ->
+        Logger.error("Failed to load proxy user filter options: #{inspect(error)}")
+        []
+    end
   end
 
   defp default_filters do
@@ -795,7 +805,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp connection_id_match?(_conn, ""), do: true
 
   defp connection_id_match?(conn, id) do
-    Map.get(conn, :id) == id
+    # Mirror maybe_filter_connection_id/3: the filter accepts either the row
+    # UUID or the numeric per-connection id (the value the details panel
+    # shows), so live events must match on both or a numeric filter would
+    # silently drop every open/close update for the row it displays.
+    id = String.trim(id)
+    Map.get(conn, :id) == id or Map.get(conn, :connection_id) == id
   end
 
   defp fetch_connection_by_id("inbound", id) do
@@ -832,7 +847,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         bytes_sent: c.bytes_sent,
         bytes_received: c.bytes_received,
         streams_refused_count: c.streams_refused_count,
-        streams_refused_reasons: c.streams_refused_reasons
+        streams_refused_reasons: c.streams_refused_reasons,
+        local_ip: c.local_ip,
+        local_port: c.local_port,
+        time_to_first_request_ms: c.time_to_first_request_ms,
+        idle_ms_at_close: c.idle_ms_at_close,
+        client_max_concurrent_streams: c.client_max_concurrent_streams,
+        client_initial_window_size: c.client_initial_window_size,
+        close_initiator: c.close_initiator,
+        goaway_error_code: c.goaway_error_code
       }
     )
     |> Repo.one()
@@ -870,7 +893,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         total_request_count: c.total_request_count,
         connection_reuse_count: c.connection_reuse_count,
         bytes_sent: c.bytes_sent,
-        bytes_received: c.bytes_received
+        bytes_received: c.bytes_received,
+        tcp_connect_duration_us: c.tcp_connect_duration_us,
+        goaway_error_code: c.goaway_error_code
       }
     )
     |> Repo.one()

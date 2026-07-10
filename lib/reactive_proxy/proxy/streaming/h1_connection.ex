@@ -744,20 +744,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   # Public (`@doc false`) so the unit tests can pin the gate's cap/drain/shed
   # behavior without a real TLS upstream.
+  #
+  # Slot acquisition and `fun` execution are deliberately separated: only the
+  # ETS bookkeeping is rescued (missing table → fail OPEN, dial ungated). A
+  # rescue spanning `fun.()` would swallow an ArgumentError raised by
+  # `:ssl.connect` itself and re-dial the same half-consumed socket ungated,
+  # blaming a nonexistent boot-ordering problem.
   @doc false
   def with_tls_connect_gate(fun) do
     deadline = System.monotonic_time(:millisecond) + tls_connect_gate_wait_ms()
-    acquire_tls_gate(tls_connect_gate_max(), deadline, fun)
-  rescue
-    ArgumentError ->
-      # Gate table missing (boot ordering / hot-reload edge). Fail OPEN —
-      # an ungated dial preserves traffic; the gate is an optimization
-      # against herds, not a correctness boundary.
-      Logger.warning("[H1Connection] TLS connect gate table missing — dialing ungated")
-      fun.()
+
+    case acquire_tls_gate(tls_connect_gate_max(), deadline) do
+      :acquired ->
+        try do
+          fun.()
+        after
+          release_tls_gate_slot()
+        end
+
+      :ungated ->
+        fun.()
+
+      {:error, :connect_gate_timeout} = shed ->
+        shed
+    end
   end
 
-  defp acquire_tls_gate(max, deadline, fun) do
+  defp acquire_tls_gate(max, deadline) do
     # Claim optimistically, then check: the insert makes this process's
     # claim visible before the size read, so concurrent claimers can
     # over-count (and back off) but never under-count past the cap.
@@ -766,11 +779,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
     cond do
       count <= max ->
-        try do
-          fun.()
-        after
-          :ets.delete(@tls_gate_table, self())
-        end
+        :acquired
 
       System.monotonic_time(:millisecond) >= deadline ->
         :ets.delete(@tls_gate_table, self())
@@ -792,8 +801,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         :ets.delete(@tls_gate_table, self())
         reclaim_dead_gate_slots()
         Process.sleep(@tls_gate_retry_sleep_ms)
-        acquire_tls_gate(max, deadline, fun)
+        acquire_tls_gate(max, deadline)
     end
+  rescue
+    ArgumentError ->
+      # Gate table missing (boot ordering / hot-reload edge). Fail OPEN —
+      # an ungated dial preserves traffic; the gate is an optimization
+      # against herds, not a correctness boundary.
+      Logger.warning("[H1Connection] TLS connect gate table missing — dialing ungated")
+      :ungated
+  end
+
+  defp release_tls_gate_slot do
+    :ets.delete(@tls_gate_table, self())
+    :ok
+  rescue
+    ArgumentError ->
+      # Table vanished mid-handshake (hot-reload edge) — nothing to release,
+      # and the dial result must not be masked by a bookkeeping crash.
+      Logger.warning("[H1Connection] TLS connect gate table missing at slot release")
+      :ok
   end
 
   # Sweep slot rows whose holder died without releasing (brutal kills skip
@@ -850,10 +877,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
 
+            # The TCP phase spends part of the single connect budget and the
+            # TLS upgrade gets the remainder — the pre-split one-call
+            # `:ssl.connect/4` bounded BOTH phases by `timeout`, and giving
+            # each phase the full budget would let one dial hold a checked-out
+            # pool worker for ~2× the configured connect timeout. Gate wait is
+            # excluded: it is bounded separately by tls_connect_gate_wait_ms,
+            # and a caller that waited for a slot still deserves a real
+            # handshake window.
+            tls_timeout = timeout - div(tcp_us, 1000)
+
             gated =
-              with_tls_connect_gate(fn ->
-                :ssl.connect(tcp_socket, opts, timeout)
-              end)
+              if tls_timeout > 0 do
+                with_tls_connect_gate(fn ->
+                  :ssl.connect(tcp_socket, opts, tls_timeout)
+                end)
+              else
+                {:error, :timeout}
+              end
 
             case gated do
               {:ok, socket} ->
