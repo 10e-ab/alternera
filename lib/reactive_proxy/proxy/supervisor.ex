@@ -31,6 +31,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
 
   @impl true
   def init(_init_arg) do
+    # Long-lived dial executors for the pools' async worker init.
+    # Ephemeral socket owners (dial-in-task) triggered VM segfaults
+    # under Overload churn — see H1Dialer's moduledoc. Started before
+    # the listener so the first lazily-spawned pool can dial.
     children =
       [
         # Owns the recording-buffer ETS tables so queued rows survive a
@@ -104,7 +108,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # Idle-pool sweeper. Owns the activity-tracking ETS table that
           # H1ConnectionPool.transaction/3 writes to on every checkout.
           ReactiveProxy.Proxy.Streaming.H1PoolSweeper
-        ] ++ proxy_server_child()
+        ] ++
+        ReactiveProxy.Proxy.Streaming.H1Dialer.pool_specs() ++ proxy_server_child()
 
     # Use :rest_for_one strategy:
     # If SettingsCache (or any earlier child) crashes and restarts,

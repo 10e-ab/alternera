@@ -3582,6 +3582,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, {:tls_alert, _} = reason, _conn} ->
         {:retry, reason}
 
+      {:error, {:tls_connect_failed, :connect_gate_timeout}, _conn} ->
+        # TLS connect gate shed — the node is at its outbound-handshake
+        # concurrency bound. A load-shed, not a TLS/certificate failure:
+        # no certificate_errors row, and the client gets the SAME retryable
+        # 503 the pool_full path sends — send_error/2 carries the
+        # Retry-After header (retry_after_headers/1 is its single source;
+        # send_inbound_status would silently omit it). A 502 via
+        # handle_tls_failure would read as an upstream fault and file a
+        # bogus cert error.
+        emit_failure_recording(state, parsed, acc, 503)
+        send_error(state, 503)
+        {:close, {:close, state, 503}}
+
       {:error, {:tls_connect_failed, _} = reason, _conn} ->
         handle_tls_failure(state, parsed, acc, reason)
 

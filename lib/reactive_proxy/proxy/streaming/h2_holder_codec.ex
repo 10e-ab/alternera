@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # Join the per-tenant budget registry so the StreamBudget governor can push
     # us `{:stream_budget_update, per_connection}` and we re-advertise
     # MAX_CONCURRENT_STREAMS. Auto-unregisters when this process exits.
-    register_for_budget_updates(state.tenant_id)
+    register_for_budget_updates(state.tenant_id, state.advertised_max_streams)
 
     # Trap exits so a `Process.exit(translator, :kill)` on inbound
     # RST_STREAM (or any other linked-process crash) lands as an `{:EXIT, _,
@@ -1318,6 +1318,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # queue. Defer it; the WINDOW_UPDATE drain path emits it when the queue
     # empties, then releases the stream.
     if end_stream? and not stream_fully_drained?(state, sid) do
+      # defer_end_stream_headers releases the budget claim itself (the
+      # exchange is complete; only the drain remains).
       defer_end_stream_headers(state, sid, decoded_with_spy)
     else
       case H2HpackCodecPair.encode(state.hpack, decoded_with_spy) do
@@ -1398,10 +1400,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       _ ->
         state = send_data_with_flow_control(state, sid, bytes, end_stream?)
         state = capture_response_data_in_rec(state, sid, bytes)
-
-        if end_stream? and stream_fully_drained?(state, sid),
-          do: release_stream(state, sid),
-          else: state
+        release_when_end_stream(state, sid, end_stream?)
     end
   end
 
@@ -1512,9 +1511,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             if end_stream?, do: send_data_with_flow_control(state, sid, <<>>, true), else: state
           end
 
-        if end_stream? and stream_fully_drained?(state, sid),
-          do: release_stream(state, sid),
-          else: state
+        release_when_end_stream(state, sid, end_stream?)
     end
   end
 
@@ -2506,6 +2503,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── stream open ────────────────────────────────────────────────────────
 
+  # NOTE (2026-07-10 review follow-up): per-connection enforcement of
+  # `advertised_max_streams` was implemented here (count claimed entries,
+  # refuse beyond the advertised value with a 10s reduction-grace window)
+  # to close the promise-sum bypass — a non-compliant client piling all of
+  # its N connections' promised streams onto one socket. It was REVERTED
+  # the same day: even with the transition grace it refused tens of
+  # thousands of streams from the COMPLIANT load-test client at Overload
+  # (claimed-entry counts diverge from the client's own open-stream view
+  # under bridge timing in a way that needs proper analysis first). The
+  # bypass remains a documented open finding; any retry needs an
+  # accounting that provably matches the client's view of open streams.
   defp open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?) do
     # FR-016a: claim a per-tenant StreamBudget slot before allocating
     # any upstream resources. On exhaustion, RST the inbound stream
@@ -3888,11 +3896,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # exchange that finalized without a clean end_stream), release here so the
     # entry + StreamBudget claim don't leak; release_stream is idempotent
     # (Map.pop no-ops if the final-DATA handler already released it).
-    if stream_fully_drained?(state, sid) do
-      release_stream(state, sid)
-    else
-      state
-    end
+    release_when_end_stream(state, sid, true)
   end
 
   # `:pool_full` — the H1 upstream pool checkout timed out. The request was
@@ -3904,8 +3908,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # transport error in non-retrying clients), carries a back-off hint, and
   # lands as a recorded exchange in the monitor. RST(REFUSED_STREAM) remains
   # reserved for admission-time refusals — streams we never accepted.
-  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, :pool_full}) do
-    Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: :pool_full")
+  # `{:tls_connect_failed, :connect_gate_timeout}` is the same event as
+  # `:pool_full` one layer deeper: the node hit its outbound-handshake
+  # concurrency bound (TLS connect gate) and the request never reached the
+  # upstream — so it gets the same retryable 503 + Retry-After, NOT an
+  # INTERNAL_ERROR RST (which tells the client the request failed
+  # permanently).
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason})
+       when reason == :pool_full or reason == {:tls_connect_failed, :connect_gate_timeout} do
+    Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
 
     body = "upstream pool exhausted\r\n"
 
@@ -4208,6 +4219,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp defer_end_stream_headers(state, sid, decoded) do
+    # Deferring the END_STREAM head means the exchange is COMPLETE and only
+    # the flow-control drain remains — release the budget claim here, at the
+    # choke point, so EVERY deferral path frees it (a hand-placed call at
+    # one caller missed the spy-buffered holder-trailers route and leaked
+    # phantom claims through the whole drain — 2026-07-10 review finding).
+    state = release_budget_claim_early(state, sid)
     %{state | pending_trailers: Map.put(state.pending_trailers, sid, decoded)}
   end
 
@@ -4290,6 +4307,50 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # end-of-stream HEADERS block is deferred behind that queue.
   defp stream_fully_drained?(state, sid) do
     pending_empty?(state, sid) and not Map.has_key?(state.pending_trailers, sid)
+  end
+
+  # Single decision point for "the response's END_STREAM has been produced":
+  # a fully-drained stream is torn down now; one still window-queued keeps
+  # its entry for the drain but frees its budget claim immediately (see
+  # release_budget_claim_early). Every end-stream-producing path MUST route
+  # through this (or through defer_end_stream_headers, which handles the
+  # deferred-HEADERS variant) — hand-encoding the decision at call sites is
+  # how the spy-trailers path leaked phantom claims (2026-07-10 review).
+  defp release_when_end_stream(state, _sid, false), do: state
+
+  defp release_when_end_stream(state, sid, true) do
+    if stream_fully_drained?(state, sid) do
+      release_stream(state, sid)
+    else
+      release_budget_claim_early(state, sid)
+    end
+  end
+
+  # Release ONLY the StreamBudget claim, keeping the stream entry alive.
+  #
+  # The claim counts client-driven concurrency the proxy is actively
+  # WORKING on (FR-016a). Once the exchange has produced its END_STREAM,
+  # the translator and pool worker are free — but the entry may outlive
+  # that moment by seconds while `pending_send` drains through the peer's
+  # flow-control window and a saturated codec's mailbox. Charging the
+  # budget through that tail inflates the active count with "phantom"
+  # streams (measured ~3k at 200-conn plaintext Overload, 2026-07-10:
+  # small responses + the client's default 64KiB connection window queue
+  # most final frames, and drain releases lag behind the wire), refusing
+  # replacement streams from compliant clients at exactly budget/budget.
+  #
+  # Idempotent with the final teardown: this flips the entry's `claimed?`
+  # to false, which `release_stream/3` checks before releasing — each
+  # claim is released exactly once whichever path runs first.
+  defp release_budget_claim_early(state, sid) do
+    case Map.get(state.streams, sid) do
+      %{claimed?: true} = stream ->
+        :ok = StreamBudget.release_stream(state.tenant_id)
+        %{state | streams: Map.put(state.streams, sid, Map.put(stream, :claimed?, false))}
+
+      _ ->
+        state
+    end
   end
 
   ## ── release ────────────────────────────────────────────────────────────
@@ -4599,13 +4660,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # registry (`:duplicate` keys — many connections per tenant). No-op for
   # pre-auth / IP-auth-miss connections (nil tenant): they don't participate in
   # per-tenant budgeting. The Registry drops the entry automatically on exit.
-  defp register_for_budget_updates(nil), do: :ok
+  #
+  # The registered VALUE is this connection's currently-advertised
+  # SETTINGS_MAX_CONCURRENT_STREAMS. StreamBudget sums these values as the
+  # tenant's "promise sum" — the aggregate concurrency we have told clients
+  # they may use — and admits claims up to it even beyond the raw budget
+  # (promise-sum admission: a compliant client must never be refused for
+  # using what we advertised). Keeping the value IN the registry entry makes
+  # the sum crash-consistent for free: a dead codec's promise disappears
+  # with its registration.
+  defp register_for_budget_updates(nil, _advertised), do: :ok
 
-  defp register_for_budget_updates(tenant_id) when is_binary(tenant_id) do
-    case Registry.register(ReactiveProxy.Http2HandlerRegistry, tenant_id, nil) do
+  defp register_for_budget_updates(tenant_id, advertised) when is_binary(tenant_id) do
+    case Registry.register(ReactiveProxy.Http2HandlerRegistry, tenant_id, advertised) do
       {:ok, _} -> :ok
       {:error, {:already_registered, _}} -> :ok
     end
+  end
+
+  # Refresh this codec's registered promise after a SETTINGS re-advertisement.
+  # `Registry.update_value/3` only supports unique registries, so on this
+  # :duplicate registry the entry is re-registered. The gap between the two
+  # calls errs in the SAFE direction (the promise sum momentarily shrinks —
+  # admission gets stricter, never looser); a concurrent budget broadcast can
+  # at worst skip this connection once, and the periodic rebroadcast repairs
+  # that within a few ticks.
+  defp update_registered_advertisement(nil, _new_advertised), do: :ok
+
+  defp update_registered_advertisement(tenant_id, new_advertised)
+       when is_binary(tenant_id) do
+    Registry.unregister(ReactiveProxy.Http2HandlerRegistry, tenant_id)
+    register_for_budget_updates(tenant_id, new_advertised)
   end
 
   # StreamBudget governor pushed a new per-connection stream ceiling for this
@@ -4621,6 +4706,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       state
     else
       state = send_inbound(state, encode_frame(0x4, 0, 0, <<0x3::16, new_max::32>>))
+      :ok = update_registered_advertisement(state.tenant_id, new_max)
 
       :telemetry.execute(
         [:reactive_proxy, :streaming, :h2_holder_codec, :max_streams_updated],

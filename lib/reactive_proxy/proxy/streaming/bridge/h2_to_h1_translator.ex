@@ -169,6 +169,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         StreamBudget.report_outbound_pressure(tenant_id)
         err
 
+      {:error, {:tls_connect_failed, :connect_gate_timeout}} = err ->
+        # A TLS connect-gate shed is pool pressure one layer deeper — the
+        # node is at its outbound-handshake concurrency bound — so it gets
+        # the same gentle, debounced budget feedback as `:pool_full` (the
+        # debounce makes any double-report from a same-window pool_full
+        # harmless).
+        StreamBudget.report_outbound_pressure(tenant_id)
+        err
+
       {:error, :noproc} when idempotent? ->
         # `:noproc` can mean the pool was stopped (e.g. tenant settings save →
         # stop_tenant/1) BEFORE checkout invoked `fun` (safe to retry) OR AFTER

@@ -515,6 +515,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   def close_message?(%__MODULE__{socket: sock}, {:ssl, sock, _}), do: true
   def close_message?(_, _), do: false
 
+  @doc """
+  Eagerly establish the upstream connection on a not-yet-connected conn.
+  Used by the pool's async worker init so the dial runs in a pool-owned
+  task instead of inside a caller's checkout — a caller dialing while
+  holding a pool worker turns slow handshakes into `pool_full` bursts
+  (the 2026-07-09 H2→H1 bridge 503s). No-op for connected conns.
+  """
+  @spec connect(t()) :: {:ok, t()} | {:error, term(), t()}
+  def connect(%__MODULE__{} = conn), do: ensure_connected(conn)
+
   ## ── lazy connect ─────────────────────────────────────────────────────
 
   defp ensure_connected(%__MODULE__{socket: socket} = conn) when not is_nil(socket),
@@ -677,6 +687,132 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
+  # ── TLS connect gate ───────────────────────────────────────────────────
+  #
+  # Bounds how many `:ssl.connect` handshakes run concurrently NODE-WIDE.
+  # Every outbound TLS connect serializes through OTP's singleton
+  # `tls_connection_sup`, whose `start_child` blocks in `proc_lib:sync_start`
+  # per child init. An unbounded cold-start herd (all pools lazy-connecting
+  # at burst start) queued 1,500+ connect requests on that supervisor
+  # (measured 2026-07-09), turning ~10ms handshakes into multi-second waits
+  # while each caller held a checked-out H1 pool worker — the root cause of
+  # the synchronized pool_full 503 bursts on the H2→H1 bridge scenarios.
+  #
+  # The gate is a public ETS table of slot rows keyed by holder PID (no
+  # gating process — a process-based gate would recreate the very bottleneck
+  # it fixes). Over the cap, callers wait in short sleeps until a slot frees
+  # or the deadline passes; at the deadline they shed with the existing
+  # `{:tls_connect_failed, _}` error shape. With the herd bounded, each
+  # handshake stays fast, so the queue drains in well under the pool checkout
+  # timeout instead of piling up behind slow, oversubscribed handshakes.
+  #
+  # Why pid-keyed rows and not an :atomics counter: a counter's release ran
+  # in an `after` block, and `Process.exit(pid, :kill)` (which H2HolderCodec
+  # sends to bridge translators on inbound RST_STREAM / teardown — exactly
+  # while they may be blocked in `:ssl.connect` here) performs NO unwinding,
+  # so `after` never ran and the slot leaked permanently; 48 leaked slots =
+  # every outbound TLS dial sheds until node restart. With pid-keyed rows a
+  # dead holder's slot is RECLAIMED by the waiters themselves: a caller that
+  # finds the gate saturated sweeps rows whose pid is no longer alive before
+  # sleeping (≤ cap rows, microseconds, and only paid under contention).
+  @tls_gate_table :tls_connect_gate_slots
+  @tls_gate_retry_sleep_ms 15
+
+  @doc """
+  Create the gate's slot table. Called once from `Application.start/2`
+  (same pattern as `CertificateManager.init/0` etc.) so the table exists —
+  owned by the long-lived application starter — before any traffic dials.
+  """
+  def init_tls_gate do
+    if :ets.whereis(@tls_gate_table) == :undefined do
+      :ets.new(@tls_gate_table, [
+        :named_table,
+        :set,
+        :public,
+        {:write_concurrency, true}
+      ])
+    end
+
+    :ok
+  end
+
+  defp tls_connect_gate_max,
+    do: Application.get_env(:reactive_proxy, :tls_connect_gate_max_concurrent, 48)
+
+  defp tls_connect_gate_wait_ms,
+    do: Application.get_env(:reactive_proxy, :tls_connect_gate_wait_ms, 4_000)
+
+  # Public (`@doc false`) so the unit tests can pin the gate's cap/drain/shed
+  # behavior without a real TLS upstream.
+  @doc false
+  def with_tls_connect_gate(fun) do
+    deadline = System.monotonic_time(:millisecond) + tls_connect_gate_wait_ms()
+    acquire_tls_gate(tls_connect_gate_max(), deadline, fun)
+  rescue
+    ArgumentError ->
+      # Gate table missing (boot ordering / hot-reload edge). Fail OPEN —
+      # an ungated dial preserves traffic; the gate is an optimization
+      # against herds, not a correctness boundary.
+      Logger.warning("[H1Connection] TLS connect gate table missing — dialing ungated")
+      fun.()
+  end
+
+  defp acquire_tls_gate(max, deadline, fun) do
+    # Claim optimistically, then check: the insert makes this process's
+    # claim visible before the size read, so concurrent claimers can
+    # over-count (and back off) but never under-count past the cap.
+    :ets.insert(@tls_gate_table, {self(), System.monotonic_time(:millisecond)})
+    count = :ets.info(@tls_gate_table, :size)
+
+    cond do
+      count <= max ->
+        try do
+          fun.()
+        after
+          :ets.delete(@tls_gate_table, self())
+        end
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        :ets.delete(@tls_gate_table, self())
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :tls_connect_gate, :shed],
+          %{count: 1},
+          %{in_flight: count - 1, max: max}
+        )
+
+        Logger.warning(
+          "[H1Connection] TLS connect gate timed out after #{tls_connect_gate_wait_ms()}ms " <>
+            "(#{count - 1} handshakes in flight, cap #{max}) — shedding connect"
+        )
+
+        {:error, :connect_gate_timeout}
+
+      true ->
+        :ets.delete(@tls_gate_table, self())
+        reclaim_dead_gate_slots()
+        Process.sleep(@tls_gate_retry_sleep_ms)
+        acquire_tls_gate(max, deadline, fun)
+    end
+  end
+
+  # Sweep slot rows whose holder died without releasing (brutal kills skip
+  # `after` blocks). Runs only in the saturated-waiter path; the table holds
+  # at most ~cap rows, so the scan is microseconds.
+  defp reclaim_dead_gate_slots do
+    for {pid, _claimed_at} <- :ets.tab2list(@tls_gate_table),
+        not Process.alive?(pid) do
+      Logger.warning(
+        "[H1Connection] reclaiming TLS gate slot from dead holder #{inspect(pid)} " <>
+          "(killed mid-dial)"
+      )
+
+      :ets.delete(@tls_gate_table, pid)
+    end
+
+    :ok
+  end
+
   defp connect_tls(host, port, timeout, tenant_id, explicit_tls_opts) do
     base_opts = [
       :binary,
@@ -701,6 +837,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         # is measured separately from TLS negotiation for the outbound row's
         # tcp_connect_duration_us. Equivalent to the one-call :ssl.connect/4
         # — SNI, mode, and verification are all explicit in `opts`.
+        #
+        # Only the TLS upgrade runs inside the connect gate: the gate bounds
+        # pressure on OTP's singleton tls_connection_sup, which plain TCP
+        # never touches — and doing TCP first keeps the gated section (and
+        # thus gate occupancy per dial) as short as possible. On a gate shed
+        # or TLS failure the TCP socket is closed, never leaked.
         tcp_opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
         started = System.monotonic_time(:microsecond)
 
@@ -708,7 +850,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
 
-            case :ssl.connect(tcp_socket, opts, timeout) do
+            gated =
+              with_tls_connect_gate(fn ->
+                :ssl.connect(tcp_socket, opts, timeout)
+              end)
+
+            case gated do
               {:ok, socket} ->
                 {:ok, socket, :tls, tcp_us}
 

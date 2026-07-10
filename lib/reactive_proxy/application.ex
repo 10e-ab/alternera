@@ -62,6 +62,11 @@ defmodule ReactiveProxy.Application do
     # Initialize MCP session store ETS table
     SessionStore.init()
 
+    # TLS connect gate slot table (pid-keyed, waiter-reclaimed) — owned here
+    # so slots survive pool/translator churn and the table exists before the
+    # first outbound dial.
+    ReactiveProxy.Proxy.Streaming.H1Connection.init_tls_gate()
+
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()
 

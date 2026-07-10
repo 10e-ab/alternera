@@ -133,6 +133,16 @@ config :reactive_proxy,
     # Directory for storing large request/response bodies
     body_storage_dir: "priv/body_storage"
   ],
+  # Eager (async) H1 pool worker dials: DISABLED. NimblePool's async-init
+  # path (`{ref, result}` completions + demonitor-flush in the pool under
+  # burst) triggered reproducible beam.smp segfaults in ERTS msgq
+  # receive-marker code — 21 node-killing crashes across OTP 27.3.4.14,
+  # 28.3.1 and 28.5.0.3 (2026-07-09/10); zero crashes and 100% success on
+  # every load tier after disabling. The TLS connect gate (see
+  # H1Connection) keeps the inline fallback dials fast, so lazy init costs
+  # nothing measurable. Do NOT flip to true without several full-tier
+  # `https2_https1` load runs + `dmesg | grep segfault` checks.
+  h1_eager_dial: false,
   # Proxy configuration defaults
   # These are the single source of truth for all proxy settings.
   # Runtime config (runtime.exs) only overrides when env vars are explicitly set.
