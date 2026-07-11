@@ -66,6 +66,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
 
           :exit, {{:shutdown, _}, _} ->
             retry_acquire(key, args, opts)
+
+          :exit, reason ->
+            # Coordinator crashed with a non-lifecycle reason (a genuine bug
+            # in do_acquire/spawn path). Letting the exit propagate would
+            # tear down the CALLER — for H2HolderCodec that's the whole
+            # multiplexed inbound connection, when only this one stream's
+            # acquire failed. Log loudly and degrade to a per-stream error.
+            Logger.error(
+              "[H2AcquireCoordinator] acquire crashed for #{inspect(key)}: #{inspect(reason)}"
+            )
+
+            {:error, {:acquire_crashed, reason}}
         end
 
       {:error, _} = err ->
@@ -87,6 +99,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
 
           :exit, {{:shutdown, _}, _} ->
             {:error, :acquire_retry_failed}
+
+          :exit, reason ->
+            Logger.error(
+              "[H2AcquireCoordinator] acquire retry crashed for #{inspect(key)}: #{inspect(reason)}"
+            )
+
+            {:error, {:acquire_crashed, reason}}
         end
 
       err ->

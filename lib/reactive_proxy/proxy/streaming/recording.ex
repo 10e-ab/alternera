@@ -316,20 +316,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # budget would deduct quota for traffic the proxy didn't actually
     # serve. Mirrors the legacy `should_record_based_on_rate_limit/1`
     # call sites in `HttpProxyServer`, which only gated success rows.
-    if rate_limit_admits?(ctx) do
-      try do
+    # The rate-limit gate runs INSIDE the protective block: the moduledoc
+    # promises a recorder failure can never affect forwarding, and the gate
+    # (a checker call into RateLimitManager) is part of the recorder, not
+    # the forwarder. `catch :exit` additionally covers a GenServer.call
+    # into a just-died manager, which `rescue` alone would let escape.
+    try do
+      if rate_limit_admits?(ctx) do
         do_emit(acc, ctx)
-      rescue
-        e ->
-          Logger.error(
-            "[Streaming.Recording] failed to record exchange: #{inspect(e)}\n" <>
-              Exception.format_stacktrace(__STACKTRACE__)
-          )
-
-          :noop
+      else
+        :noop
       end
-    else
-      :noop
+    rescue
+      e ->
+        Logger.error(
+          "[Streaming.Recording] failed to record exchange: #{inspect(e)}\n" <>
+            Exception.format_stacktrace(__STACKTRACE__)
+        )
+
+        :noop
+    catch
+      :exit, reason ->
+        Logger.error("[Streaming.Recording] exit while recording exchange: #{inspect(reason)}")
+        :noop
     end
   end
 

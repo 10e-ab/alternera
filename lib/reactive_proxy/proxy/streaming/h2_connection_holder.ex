@@ -1368,39 +1368,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
 
   defp handle_frame({:settings, false, settings_kw}, state) do
     settings = Map.new(settings_kw)
-    # Apply settings to our flow-control bookkeeping and HPACK tables.
-    flow = H2FlowControl.apply_settings(state.flow, settings)
-    codec = H2HpackCodecPair.apply_settings(state.codec, settings)
 
-    new_max_concurrent =
-      Map.get(settings, :max_concurrent_streams, state.peer_max_concurrent_streams)
+    case H2FrameRouter.validate_settings(settings) do
+      :ok ->
+        apply_peer_settings(settings, state)
 
-    new_max_frame =
-      Map.get(settings, :max_frame_size, state.peer_max_frame_size)
+      {:error, code, reason} ->
+        # RFC 9113 §6.5.2: out-of-range SETTINGS values are connection
+        # errors. Applying them raw is worse than non-compliance:
+        # `peer_max_frame_size` is used unclamped to size outgoing frames,
+        # where 0 crashes the encoder (FunctionClauseError killing every
+        # multiplexed stream, no GOAWAY) and > 2^24-1 wraps the 24-bit
+        # frame length field, corrupting the wire.
+        Logger.warning(
+          "[H2ConnectionHolder] invalid upstream SETTINGS: #{reason}; GOAWAY(#{code})"
+        )
 
-    new_init_window =
-      Map.get(settings, :initial_window_size, state.peer_initial_window_size)
+        send_frame(state, encode_goaway(0, code))
 
-    state = %{
-      state
-      | flow: flow,
-        codec: codec,
-        peer_max_concurrent_streams: new_max_concurrent,
-        peer_max_frame_size: new_max_frame,
-        peer_initial_window_size: new_init_window
-    }
-
-    # ACK the SETTINGS.
-    send_frame(state, encode_settings_ack())
-
-    # Broadcast settings change to all callers (per contract).
-    broadcast_settings_changed(state, %{
-      max_concurrent_streams: new_max_concurrent,
-      initial_window_size: new_init_window,
-      max_frame_size: new_max_frame
-    })
-
-    state
+        state
+        |> broadcast_close({:settings_error, reason})
+        |> Map.put(:closing?, true)
+    end
   end
 
   defp handle_frame({:settings, true, _}, state), do: state
@@ -1582,6 +1571,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp handle_frame({:altsvc, _sid, _payload}, state), do: state
   defp handle_frame({:origin, _payload}, state), do: state
   defp handle_frame({:priority_update, _sid, _payload}, state), do: state
+
+  defp apply_peer_settings(settings, state) do
+    # Apply settings to our flow-control bookkeeping and HPACK tables.
+    flow = H2FlowControl.apply_settings(state.flow, settings)
+    codec = H2HpackCodecPair.apply_settings(state.codec, settings)
+
+    new_max_concurrent =
+      Map.get(settings, :max_concurrent_streams, state.peer_max_concurrent_streams)
+
+    new_max_frame =
+      Map.get(settings, :max_frame_size, state.peer_max_frame_size)
+
+    new_init_window =
+      Map.get(settings, :initial_window_size, state.peer_initial_window_size)
+
+    state = %{
+      state
+      | flow: flow,
+        codec: codec,
+        peer_max_concurrent_streams: new_max_concurrent,
+        peer_max_frame_size: new_max_frame,
+        peer_initial_window_size: new_init_window
+    }
+
+    # ACK the SETTINGS.
+    send_frame(state, encode_settings_ack())
+
+    # Broadcast settings change to all callers (per contract).
+    broadcast_settings_changed(state, %{
+      max_concurrent_streams: new_max_concurrent,
+      initial_window_size: new_init_window,
+      max_frame_size: new_max_frame
+    })
+
+    state
+  end
 
   ## ── stream open/send helpers ───────────────────────────────────────────
 

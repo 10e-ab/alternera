@@ -36,6 +36,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   @type conn_type :: :pending | :http | :https | :http2 | :websocket
   @type shutdown_target ::
           nil
+          | {:http2, pid()}
           | {:websocket, pid()}
           | {:sync_socket, term(), :gen_tcp | :ssl}
 
@@ -446,10 +447,11 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   # Signal dispatch policy — returns updated counts.
 
   defp dispatch_signal(_conn_type, {:http2, h2_pid}, _tracking_pid, counts) do
-    # HTTP/2 handlers receive a `:graceful_shutdown` cast so they can emit a
-    # GOAWAY and drain in-flight streams before exiting. cast/2 to a dead pid
-    # silently drops, so no rescue is needed.
-    GenServer.cast(h2_pid, :graceful_shutdown)
+    # Streaming H2 codecs (`H2HolderCodec`, a plain receive loop — the legacy
+    # GenServer handler was deleted in 024 T074) receive `:graceful_shutdown`
+    # so they can emit GOAWAY(NO_ERROR) and drain in-flight streams before
+    # exiting. send/2 to a dead pid silently drops, so no rescue is needed.
+    send(h2_pid, :graceful_shutdown)
     Map.update!(counts, :http2, &(&1 + 1))
   end
 
@@ -533,7 +535,13 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
       )
 
       Process.demonitor(ref, [:flush])
-      Process.exit(pid, :shutdown)
+      # :kill, not :shutdown — this is the last resort for connections that
+      # ignored the graceful signal and the socket nudge. The streaming H2
+      # codec (and other trap_exit handlers) convert a :shutdown exit signal
+      # into an ignorable {:EXIT, _, :shutdown} message, so :shutdown here
+      # left them alive forever while shutdown_all counted them as killed.
+      # :kill cannot be trapped.
+      Process.exit(pid, :kill)
     end)
   end
 

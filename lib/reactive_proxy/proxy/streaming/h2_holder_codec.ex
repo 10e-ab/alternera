@@ -53,7 +53,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @bridge_retry_after_seconds 2
 
   @rfc_default_window 65_535
-  @max_window 2_147_483_647
   @h2_protocol_error 0x1
   @h2_internal_error 0x2
   @h2_flow_control_error 0x3
@@ -617,6 +616,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # stream ceiling (broadcast on every budget change). Update our
         # SETTINGS_MAX_CONCURRENT_STREAMS so the client throttles new streams.
         {:cont, apply_stream_budget_update(state, per_connection)}
+
+      :graceful_shutdown ->
+        # ConnectionTracker's phase-1 drain signal (proxy shutdown; target
+        # registered as `{:http2, self()}` by the dispatch sites). Reuse the
+        # client-GOAWAY drain machinery: announce GOAWAY(NO_ERROR), stop
+        # accepting new streams via `inbound_goaway?` (HEADERS gate), serve
+        # the in-flight ones, and close once `streams` empties
+        # (`release_stream/3` triggers it). The tracker's phase-5 force-kill
+        # and our idle timeout backstop a never-completing drain.
+        Logger.info(
+          "[H2HolderCodec] graceful shutdown requested — GOAWAY(NO_ERROR), " <>
+            "draining #{map_size(state.streams)} in-flight stream(s)"
+        )
+
+        state = send_inbound_goaway(state, @h2_no_error)
+        state = %{state | inbound_goaway?: true}
+
+        if map_size(state.streams) == 0 do
+          {:cont, close(state, :graceful_shutdown)}
+        else
+          {:cont, state}
+        end
     after
       state.idle_timeout_ms ->
         Logger.warning("[H2HolderCodec] idle timeout — no traffic for #{state.idle_timeout_ms}ms")
@@ -4140,24 +4161,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp clamp_max_frame_size(_), do: @rfc_min_max_frame_size
 
-  # RFC 9113 §6.5.2 value ranges. Returns `{:error, error_code, reason}` for the
-  # first violation, else `:ok`.
-  defp validate_settings(settings) do
-    cond do
-      (v = Map.get(settings, :initial_window_size)) && v > @max_window ->
-        {:error, @h2_flow_control_error, "SETTINGS_INITIAL_WINDOW_SIZE #{v} > 2^31-1"}
-
-      (v = Map.get(settings, :max_frame_size)) &&
-          (v < @rfc_min_max_frame_size or v > @rfc_max_max_frame_size) ->
-        {:error, @h2_protocol_error, "SETTINGS_MAX_FRAME_SIZE #{v} out of range"}
-
-      (v = Map.get(settings, :enable_push)) && v not in [0, 1] ->
-        {:error, @h2_protocol_error, "SETTINGS_ENABLE_PUSH #{v} not 0 or 1"}
-
-      true ->
-        :ok
-    end
-  end
+  # RFC 9113 §6.5.2 value ranges — shared with H2ConnectionHolder so both
+  # directions enforce the same ranges.
+  defp validate_settings(settings), do: H2FrameRouter.validate_settings(settings)
 
   defp enqueue_pending(state, sid, bytes, end_stream?) do
     bytes_queued = Map.get(state.pending_send_bytes, sid, 0) + byte_size(bytes)

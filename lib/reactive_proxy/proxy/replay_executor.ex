@@ -29,9 +29,12 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
       replays over HTTP/1.1, an HTTP/2 exchange over HTTP/2 (HPACK lowercases
       header names by spec, so casing preservation is an HTTP/1 concern).
 
-  TLS verification is skipped for https targets in both modes: in `:proxy`
-  mode the proxy presents a forged leaf, and `:direct` mode is a debugging
-  tool replaying recorded traffic.
+  TLS verification: `:proxy` mode uses `verify_none` (the proxy presents a
+  forged MITM leaf that can never verify). `:direct` mode verifies via the
+  tenant's `ReactiveProxy.SSL.CertificateVerifier.get_ssl_options/2`
+  (default `:verify_peer`), falling back to `verify_none` — with a logged
+  warning — only when those options are unavailable, and runs
+  `SsrfProtection.validate_connection/3` before dialing.
   """
 
   require Logger

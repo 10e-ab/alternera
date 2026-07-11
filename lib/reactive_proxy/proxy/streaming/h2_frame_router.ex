@@ -87,8 +87,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
           | {:origin, binary()}
           | {:priority_update, pos_integer, binary()}
 
+  # RFC 9113 §6.5.2 value ranges + error codes for validate_settings/1.
+  @max_window 2_147_483_647
+  @rfc_min_max_frame_size 16_384
+  @rfc_max_max_frame_size 16_777_215
+  @h2_protocol_error 0x1
+  @h2_flow_control_error 0x3
+
   @spec new() :: t()
   def new, do: %__MODULE__{}
+
+  @doc """
+  RFC 9113 §6.5.2 SETTINGS value-range validation, shared by the inbound
+  codec and the upstream connection holder so both directions enforce the
+  same ranges. Returns `{:error, error_code, reason}` (numeric H2 error
+  code) for the first violation, else `:ok`. Out-of-range values must be
+  treated as connection errors — notably `max_frame_size` is used raw to
+  size outgoing frames, where 0 crashes the encoder and > 2^24-1 wraps the
+  24-bit length field.
+  """
+  @spec validate_settings(map()) :: :ok | {:error, non_neg_integer(), String.t()}
+  def validate_settings(settings) when is_map(settings) do
+    cond do
+      (v = Map.get(settings, :initial_window_size)) && v > @max_window ->
+        {:error, @h2_flow_control_error, "SETTINGS_INITIAL_WINDOW_SIZE #{v} > 2^31-1"}
+
+      (v = Map.get(settings, :max_frame_size)) &&
+          (v < @rfc_min_max_frame_size or v > @rfc_max_max_frame_size) ->
+        {:error, @h2_protocol_error, "SETTINGS_MAX_FRAME_SIZE #{v} out of range"}
+
+      (v = Map.get(settings, :enable_push)) && v not in [0, 1] ->
+        {:error, @h2_protocol_error, "SETTINGS_ENABLE_PUSH #{v} not 0 or 1"}
+
+      true ->
+        :ok
+    end
+  end
 
   @doc "Bytes received but not yet parsed into a complete frame (partial-frame remainder)."
   @spec pending(t()) :: binary()
@@ -409,6 +443,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
 
   defp decode_frame(@goaway, _flags, 0, _payload), do: {:error, :frame_size_error}
   defp decode_frame(@goaway, _flags, _sid, _payload), do: {:error, :protocol_error}
+
+  # Stream-bound frame types on stream 0 are likewise connection errors, not
+  # unknown types to discard. RFC 9113 mandates PROTOCOL_ERROR:
+  #   §6.1 DATA sid = 0, §6.2 HEADERS sid = 0,
+  #   §6.10 CONTINUATION sid = 0, §6.6 PUSH_PROMISE sid = 0
+  # Silently skipping a stream-0 HEADERS would additionally desync our HPACK
+  # decoder from the peer's encoder dynamic table (the block is never decoded),
+  # deferring the failure to a confusing COMPRESSION_ERROR later.
+  defp decode_frame(@data, _flags, 0, _payload), do: {:error, :protocol_error}
+  defp decode_frame(@headers, _flags, 0, _payload), do: {:error, :protocol_error}
+  defp decode_frame(@continuation, _flags, 0, _payload), do: {:error, :protocol_error}
+  defp decode_frame(@push_promise, _flags, 0, _payload), do: {:error, :protocol_error}
 
   # Unknown / unsupported frame types: per RFC 7540 §4.1, discard.
   defp decode_frame(_type, _flags, _stream_id, _payload), do: :skip

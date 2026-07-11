@@ -1389,6 +1389,15 @@ defmodule ReactiveProxy.Proxy.Connect do
         Logger.debug("[SSL] HTTP/2 preface validated for #{host}, starting handler")
         connection_id = :erlang.unique_integer([:positive])
 
+        # The `connection_id` above is a fresh id for the dispatcher's
+        # logging/recording — NOT the tracker key (that's the outer CONNECT
+        # connection's id, in Logger metadata). Upgrade the outer entry's
+        # shutdown target from the phase-3 socket nudge to the codec's
+        # message-based drain: the streaming codec runs in THIS process and
+        # answers `:graceful_shutdown` with GOAWAY(NO_ERROR) + drain, which
+        # beats having the socket yanked mid-stream.
+        set_connection_shutdown_target({:http2, self()})
+
         # T044/T046: route through the byte-faithful dispatcher. PathSelector
         # consults the tenant's H2 outbound allowance; if granted, the H2
         # connection is forwarded byte-faithful (entry point :h2_alpn).

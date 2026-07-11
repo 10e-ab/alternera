@@ -422,6 +422,60 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       bin = frame(0xBF, 0, 3, "whatever")
       assert {:ok, [], _state} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
     end
+
+    # Stream-bound frame types on stream 0 (RFC 9113 §6.1/§6.2/§6.6/§6.10):
+    # previously fell through to the unknown-type catch-all and were silently
+    # skipped; a skipped stream-0 HEADERS additionally desyncs the HPACK
+    # decoder from the peer's encoder dynamic table.
+
+    test "DATA on stream 0 → :protocol_error" do
+      bin = frame(@data, 0, 0, "payload")
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "HEADERS on stream 0 → :protocol_error" do
+      bin = frame(@headers, @flag_end_headers, 0, <<0x82>>)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "CONTINUATION on stream 0 → :protocol_error" do
+      bin = frame(@continuation, @flag_end_headers, 0, <<0x84>>)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "PUSH_PROMISE on stream 0 → :protocol_error" do
+      payload = <<0::1, 2::31, 0x82>>
+      bin = frame(@push_promise, @flag_end_headers, 0, payload)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+  end
+
+  describe "validate_settings/1 (RFC 9113 §6.5.2)" do
+    test "accepts in-range values" do
+      assert :ok =
+               H2FrameRouter.validate_settings(%{
+                 initial_window_size: 2_147_483_647,
+                 max_frame_size: 16_384,
+                 enable_push: 0
+               })
+
+      assert :ok = H2FrameRouter.validate_settings(%{})
+    end
+
+    test "rejects INITIAL_WINDOW_SIZE > 2^31-1 with FLOW_CONTROL_ERROR" do
+      assert {:error, 0x3, _} =
+               H2FrameRouter.validate_settings(%{initial_window_size: 2_147_483_648})
+    end
+
+    test "rejects MAX_FRAME_SIZE out of range with PROTOCOL_ERROR" do
+      assert {:error, 0x1, _} = H2FrameRouter.validate_settings(%{max_frame_size: 0})
+      assert {:error, 0x1, _} = H2FrameRouter.validate_settings(%{max_frame_size: 16_383})
+      assert {:error, 0x1, _} = H2FrameRouter.validate_settings(%{max_frame_size: 16_777_216})
+    end
+
+    test "rejects ENABLE_PUSH outside 0/1 with PROTOCOL_ERROR" do
+      assert {:error, 0x1, _} = H2FrameRouter.validate_settings(%{enable_push: 2})
+    end
   end
 
   defp left ||| right, do: Bitwise.bor(left, right)

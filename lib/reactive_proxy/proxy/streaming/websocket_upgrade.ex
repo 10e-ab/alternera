@@ -105,8 +105,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       # inbound-side failure — the outer `else` arms never bind `upstream`.
       # Forward the 101 head + carryover inside a nested `with` so a failed
       # inbound send closes the upstream instead of leaking the FD.
+      client_carryover = Map.get(state, :recv_buffer, <<>>)
+
       with :ok <- send_to_inbound(state, head_bytes),
-           :ok <- maybe_send_carryover(state, rest) do
+           :ok <- maybe_send_carryover(state, rest),
+           :ok <- maybe_send_client_carryover(upstream, transport, client_carryover) do
         # T104 follow-up: WS-session recording. Build the session row + the
         # two per-direction frame recorders before handing the sockets to
         # the relay. On relay completion, finalize stats + close reason.
@@ -116,6 +119,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           state
           |> build_relay_recorders(parsed, response_headers)
           |> seed_u2c_carryover(rest)
+          |> seed_c2u_carryover(client_carryover)
 
         # Record the 101 handshake exchange BEFORE the relay starts so the
         # row lands even if the relay process crashes mid-session.
@@ -158,10 +162,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         end
       else
         {:error, reason} = err ->
-          # Inbound send failed after the upstream confirmed 101 — close the
-          # upstream socket we own so it isn't leaked.
+          # A post-101 send failed (101/carryover to inbound, or client
+          # carryover to upstream) — close the upstream socket we own so it
+          # isn't leaked. `close_upstream/2` on an already-closed socket is
+          # harmless, so the upstream-send helper having closed it first is
+          # fine.
           close_upstream(upstream, transport)
-          Logger.warning("[WebSocketUpgrade] inbound send after 101 failed: #{inspect(reason)}")
+          Logger.warning("[WebSocketUpgrade] post-101 send failed: #{inspect(reason)}")
           safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
           err
       end
@@ -668,6 +675,17 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp maybe_send_carryover(_state, <<>>), do: :ok
   defp maybe_send_carryover(state, rest), do: send_to_inbound(state, rest)
 
+  # Mirror of maybe_send_carryover/2 for the client→upstream direction: bytes
+  # the client pipelined in the same TCP read as the upgrade head (RFC 6455
+  # says wait for the 101, but a non-conforming client may not) sit in the
+  # forwarder's recv_buffer, which the relay never sees — it reads the socket
+  # only. Forward them after the 101 or they are silently dropped and the
+  # relay picks up mid-frame.
+  defp maybe_send_client_carryover(_upstream, _transport, <<>>), do: :ok
+
+  defp maybe_send_client_carryover(upstream, transport, bytes),
+    do: send_request_to_upstream(upstream, transport, bytes)
+
   defp send_error(state, code) do
     # `send_error` is called with 400 / 403 / 500 / 502; without explicit
     # phrases the catch-all emitted `HTTP/1.1 403 Error` (wrong RFC 7231
@@ -788,6 +806,27 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         Keyword.put(
           relay_opts,
           :u2c_recorder,
+          WebSocketFrameRecorder.feed(recorder, carryover)
+        )
+    end
+  end
+
+  # c2u mirror of seed_u2c_carryover/2: client bytes forwarded from the
+  # forwarder's recv_buffer by `maybe_send_client_carryover/3` bypass the
+  # relay's feed_recorder the same way the upstream's 101-coalesced bytes do.
+  @doc false
+  @spec seed_c2u_carryover(keyword(), binary()) :: keyword()
+  def seed_c2u_carryover(relay_opts, <<>>), do: relay_opts
+
+  def seed_c2u_carryover(relay_opts, carryover) do
+    case Keyword.get(relay_opts, :c2u_recorder) do
+      nil ->
+        relay_opts
+
+      recorder ->
+        Keyword.put(
+          relay_opts,
+          :c2u_recorder,
           WebSocketFrameRecorder.feed(recorder, carryover)
         )
     end
