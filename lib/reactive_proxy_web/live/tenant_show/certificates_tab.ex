@@ -5,7 +5,6 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   use ReactiveProxyWeb, :live_component
   require Logger
-  require Ash.Query
 
   alias ReactiveProxy.SSL.{CertificateHelper, CertificateManager, TenantCertificate}
 

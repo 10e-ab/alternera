@@ -1,0 +1,107 @@
+defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
+  @moduledoc """
+  Regression: locks the Phase-1 ↔ persistence link.
+
+  Snapshot-writing in `PerformanceMetrics.do_flush_to_db/3` keys ENTIRELY
+  off `total_request` — `get_unique_tenant_ids/1` only scans
+  `metrics.total_request` to decide which tenants get a DB snapshot. The
+  streaming path (now the default) emitted no `total_request`, so no
+  tenant was ever "with data", no snapshots were written, and historical
+  time-range queries came back empty (the "metrics lost when I change the
+  time range" symptom).
+
+  This test pins the chain that fix relies on:
+    total_request telemetry → in-memory aggregation → flush → DB snapshot
+    → readable for a historical range (DB-only, no in-memory).
+
+  `async: false` so the Repo sandbox is in shared mode (see
+  `DataCase.setup_sandbox/1`) — the singleton `PerformanceMetrics`
+  GenServer's snapshot write then lands in this test's transaction.
+  """
+  use ReactiveProxy.DataCase, async: false
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Telemetry.PerformanceMetrics
+
+  @total_request [:reactive_proxy, :hot_path, :total_request]
+
+  setup do
+    PerformanceMetrics.enable()
+    PerformanceMetrics.reset()
+    %{tenant: create_tenant(%{})}
+  end
+
+  defp emit_total_request(tenant_id, protocol) do
+    :telemetry.execute(@total_request, %{duration: 1234}, %{
+      tenant_id: tenant_id,
+      protocol: protocol
+    })
+
+    # The telemetry handler `send`s to the GenServer asynchronously; a
+    # synchronous call afterwards guarantees that message is processed
+    # first (mailbox is FIFO).
+    PerformanceMetrics.get_metrics()
+    :ok
+  end
+
+  defp range, do: [from: minutes_ago(60), to: minutes_ago(-1)]
+
+  defp minutes_ago(n), do: DateTime.add(DateTime.utc_now(), -n * 60, :second)
+
+  test "total_request telemetry is aggregated per tenant (in-memory)", %{tenant: tenant} do
+    emit_total_request(tenant.id, :http1)
+
+    aggregated =
+      PerformanceMetrics.get_metrics_for_tenant(
+        tenant.id,
+        range() ++ [include_current: true]
+      )
+
+    assert aggregated.total_requests >= 1
+  end
+
+  test "protocol split counts come from the inbound total_request tag (total == h1 + h2)",
+       %{tenant: tenant} do
+    # Regression: the HTTP/1.1 / HTTP/2 count tiles used to read the legacy
+    # outbound `[:pool, :request]` metric, which the streaming path doesn't
+    # emit — so they stuck at 0 while Total Requests was non-zero. They now
+    # source from the `total_request` `:protocol` tag.
+    emit_total_request(tenant.id, :http1)
+    emit_total_request(tenant.id, :http2)
+
+    aggregated =
+      PerformanceMetrics.get_metrics_for_tenant(
+        tenant.id,
+        range() ++ [include_current: true]
+      )
+
+    assert aggregated.http1_requests >= 1
+    assert aggregated.http2_requests >= 1
+    assert aggregated.total_requests == aggregated.http1_requests + aggregated.http2_requests
+  end
+
+  test "total_request data → tenant snapshotted → readable for a historical range (DB-only)",
+       %{tenant: tenant} do
+    emit_total_request(tenant.id, :http2)
+
+    # `do_flush_to_db` skips intervals < 1s; wait so the flush actually
+    # persists (production flushes every 60s, so this guard never bites
+    # there). It also only snapshots tenants found by
+    # `get_unique_tenant_ids/1`, which scans `total_request` — a non-zero
+    # count proves that coupling.
+    Process.sleep(1_100)
+    assert {:ok, count} = PerformanceMetrics.flush_to_db()
+    assert count >= 1
+
+    # include_current: false reads ONLY persisted snapshots — the exact
+    # path that was empty before Phase 1 (no snapshots written), i.e. the
+    # "metrics lost when I change the time range" symptom.
+    aggregated =
+      PerformanceMetrics.get_metrics_for_tenant(
+        tenant.id,
+        range() ++ [include_current: false]
+      )
+
+    assert aggregated.total_requests >= 1
+  end
+end

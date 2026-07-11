@@ -28,7 +28,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host ~c"127.0.0.1"
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @client_ip {127, 0, 0, 3}
   @default_timeout 10_000
 

@@ -19,8 +19,6 @@ defmodule ReactiveProxy.Testing.Scenario do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
-  require Logger
-
   postgres do
     table "scenarios"
     repo ReactiveProxy.Repo

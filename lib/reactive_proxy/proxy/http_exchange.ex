@@ -469,7 +469,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     defp round_up_to_end_of_minute(dt), do: dt
 
-    defp parse_datetime(nil), do: {:error, nil}
     defp parse_datetime(""), do: {:error, :empty}
 
     defp parse_datetime(datetime_str) do
@@ -509,7 +508,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
             :gt -> filter(query, request_body_size > ^size)
             :lt -> filter(query, request_body_size < ^size)
             :eq -> filter(query, request_body_size == ^size)
-            _ -> query
           end
 
         _ ->
@@ -529,7 +527,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
             :gt -> filter(query, response_body_size > ^size)
             :lt -> filter(query, response_body_size < ^size)
             :eq -> filter(query, response_body_size == ^size)
-            _ -> query
           end
 
         _ ->
@@ -544,7 +541,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       "GB" => 1024 * 1024 * 1024
     }
 
-    defp parse_body_size(nil), do: :error
     defp parse_body_size(""), do: :error
 
     defp parse_body_size(size_str) do
@@ -662,8 +658,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     attribute :request_storage_type, :atom do
-      description "How the request body is stored: inline_text, inline_binary, or file"
-      constraints one_of: [:inline_text, :inline_binary, :file]
+      description "How the request body is stored: inline_text, inline_binary, file, or capture_failed (the bytes were lost to a storage failure — stored content is empty but the size is honest, so a lost body is distinguishable from a genuinely empty one; see docs/WS_RECORDER_DROP_RETHINK.md L1.5)"
+      constraints one_of: [:inline_text, :inline_binary, :file, :capture_failed]
     end
 
     attribute :request_is_truncated, :boolean do
@@ -765,8 +761,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     attribute :response_storage_type, :atom do
-      description "How the response body is stored: inline_text, inline_binary, or file"
-      constraints one_of: [:inline_text, :inline_binary, :file]
+      description "How the response body is stored: inline_text, inline_binary, file, or capture_failed (the bytes were lost to a storage failure — stored content is empty but the size is honest, so a lost body is distinguishable from a genuinely empty one; see docs/WS_RECORDER_DROP_RETHINK.md L1.5)"
+      constraints one_of: [:inline_text, :inline_binary, :file, :capture_failed]
     end
 
     attribute :response_is_truncated, :boolean do

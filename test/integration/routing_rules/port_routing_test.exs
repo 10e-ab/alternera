@@ -222,5 +222,44 @@ defmodule ReactiveProxy.Integration.RoutingRules.PortRoutingTest do
       assert transformed.headers["Host"] == "backend.internal:9443"
       assert transformed.scheme == "https"
     end
+
+    test "preserves inbound https when rewriting to a TLS listener on a non-443 port",
+         %{tenant_id: tenant_id} do
+      # Regression (ACME mule.local:443 -> localhost:81xx): a local Mule HTTPS
+      # listener on a non-"x443" port (e.g. 8112). rewrite_host used to force
+      # internal-host targets on such ports to plaintext http, which made the
+      # proxy speak plaintext to a TLS upstream (connection closed -> 502). The
+      # inbound https scheme must be preserved so the proxy connects via TLS.
+      insert_routing_rule(%{
+        tenant_id: tenant_id,
+        name: "Mule HTTPS non-443 redirect",
+        host_pattern: "mule.local:443",
+        enabled: true,
+        priority: 5,
+        request_transformations: [
+          %{"type" => "rewrite_host", "target_host" => "localhost:8112"}
+        ]
+      })
+
+      request = %{
+        method: "GET",
+        url: "https://mule.local:443/translate-sapi/v1/health",
+        headers: %{"Host" => "mule.local:443", "X-Tenant-ID" => tenant_id},
+        path: "/translate-sapi/v1/health",
+        scheme: "https"
+      }
+
+      {:ok, transformed, _applied} = RoutingRuleEngine.apply_rules(request, tenant_id)
+
+      assert transformed.host == "localhost:8112"
+      assert transformed.port == 8112
+
+      assert transformed.scheme == "https",
+             "inbound https must be preserved across an internal non-443 rewrite " <>
+               "(regression: was downgraded to http)"
+
+      assert transformed.url == "https://localhost:8112/translate-sapi/v1/health"
+      assert transformed.headers["Host"] == "localhost:8112"
+    end
   end
 end

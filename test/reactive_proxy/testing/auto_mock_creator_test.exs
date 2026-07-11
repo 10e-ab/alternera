@@ -447,6 +447,52 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
       assert types == [:mock, :spy]
     end
 
+    test "same test_id + different URL creates a second mock (one mock per endpoint)",
+         %{tenant: tenant} do
+      # A single test_id groups a whole call flow (a primary request plus the
+      # upstream sub-calls it triggers). Each DISTINCT endpoint must get its
+      # own mock — dedup is per-request, not per-test_id. Regression for the
+      # bug where only the first sub-call created a mock.
+      exchange1 = create_exchange(tenant, %{url: "https://api.example.com/primary"})
+
+      {:ok, m1} =
+        AutoMockCreator.create_test(exchange1.id, "flow-id", tenant.id, types: [:mock])
+
+      assert m1.type == :mock
+
+      exchange2 =
+        create_exchange(tenant, %{
+          url: "https://api.example.com/sub-call",
+          request_headers: %{
+            "host" => "api.example.com",
+            "REACTIVE-PROXY-TEST-ID" => "flow-id"
+          }
+        })
+
+      request_data = %{
+        method: "GET",
+        scheme: "https",
+        host: "api.example.com",
+        path: "/sub-call",
+        headers: %{
+          "host" => "api.example.com",
+          "reactive-proxy-test-id" => "flow-id"
+        }
+      }
+
+      result =
+        AutoMockCreator.create_test(exchange2.id, "flow-id", tenant.id,
+          types: [:mock],
+          request_data: request_data
+        )
+
+      assert {:ok, m2} = result
+      assert m2.type == :mock
+
+      tests = Ash.read!(Test, actor: ReactiveProxy.SystemActor.new(), tenant: tenant.id)
+      assert length(tests) == 2, "expected two mocks (one per endpoint), got #{length(tests)}"
+    end
+
     test "existing spy blocks duplicate spy creation with same test_id", %{tenant: tenant} do
       # Create a spy
       exchange1 = create_exchange(tenant)
@@ -916,7 +962,12 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
           Ash.UUID.generate()
         )
 
-      assert {:error, :not_found} = result
+      # The exchange does not exist under the (also-nonexistent) tenant. Depending
+      # on the read path this surfaces either as the normalized `:not_found` tuple
+      # or as the underlying Ash NotFound error — both mean "no such exchange".
+      assert match?({:error, :not_found}, result) or
+               match?({:error, %Ash.Error.Invalid{}}, result),
+             "expected a not-found result, got: #{inspect(result)}"
     end
   end
 

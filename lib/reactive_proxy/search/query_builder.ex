@@ -639,17 +639,22 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   defp apply_headers_eq(query, _value, _negate), do: query
 
+  # Header NAMES are case-insensitive (RFC 9110 §5.1). Stored header keys keep
+  # their original casing, so key lookups match case-insensitively via
+  # `lower(key)` (the search `key` is already lowercased by the caller). This
+  # also matches legacy rows whose keys were stored lowercased. Header VALUES
+  # remain matched exactly, preserving prior semantics.
   defp apply_headers_key_value_filter(query, key, val, true) do
     filter(
       query,
       not (fragment(
-             "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+             "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
              request_headers,
              ^key,
              ^val
            ) or
              fragment(
-               "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+               "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
                response_headers,
                ^key,
                ^val
@@ -661,13 +666,13 @@ defmodule ReactiveProxy.Search.QueryBuilder do
     filter(
       query,
       fragment(
-        "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+        "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
         request_headers,
         ^key,
         ^val
       ) or
         fragment(
-          "(?)::jsonb @> jsonb_build_object(CAST(? AS text), CAST(? AS text))",
+          "EXISTS (SELECT 1 FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv(k, v) WHERE lower(kv.k) = ? AND kv.v = ?)",
           response_headers,
           ^key,
           ^val
@@ -678,16 +683,32 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   defp apply_headers_key_exists_filter(query, key, true) do
     filter(
       query,
-      not (fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key) or
-             fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key))
+      not (fragment(
+             "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
+             request_headers,
+             ^key
+           ) or
+             fragment(
+               "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
+               response_headers,
+               ^key
+             ))
     )
   end
 
   defp apply_headers_key_exists_filter(query, key, false) do
     filter(
       query,
-      fragment("jsonb_exists((?)::jsonb, ?)", request_headers, ^key) or
-        fragment("jsonb_exists((?)::jsonb, ?)", response_headers, ^key)
+      fragment(
+        "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
+        request_headers,
+        ^key
+      ) or
+        fragment(
+          "EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE((?)::jsonb, '{}'::jsonb)) AS k WHERE lower(k) = ?)",
+          response_headers,
+          ^key
+        )
     )
   end
 

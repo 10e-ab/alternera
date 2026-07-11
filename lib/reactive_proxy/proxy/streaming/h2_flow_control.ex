@@ -1,0 +1,333 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
+  @moduledoc """
+  Per-side connection-level + per-stream HTTP/2 flow-control window
+  bookkeeping.
+
+  `consume_send/3` is called before sending DATA; decrements both the
+  connection-level and per-stream send windows and returns
+  `{:error, :insufficient_window}` when either is exhausted (caller queues).
+  `apply_window_update/3` applies received WINDOW_UPDATE frames (stream_id 0
+  = connection). `record_recv/3` decrements recv windows.
+  `window_update_to_send/2` decides when to emit a WINDOW_UPDATE upstream.
+  `apply_settings/2` applies INITIAL_WINDOW_SIZE deltas to existing streams
+  per RFC 7540 §6.5.2.
+
+  Receive-side backpressure (credit-on-ack, used by `H2ConnectionHolder`):
+  `record_recv_unacked/3` records received bytes as dispatched-but-unacked —
+  the recv windows shrink but the drained counters that drive
+  `window_update_to_send/2` do NOT advance until `ack_recv/3` confirms the
+  consumer actually wrote (or bounded-queued) the bytes toward the inbound
+  side. `credit_unacked_on_release/2` folds a closing stream's outstanding
+  unacked bytes into the connection-level accounting so the shared
+  connection window can't leak when a stream dies mid-flight.
+
+  Used by `Streaming.H2Codec` (one instance per side).
+
+  See `specs/022-byte-faithful-http/contracts/internal-modules.md`.
+  """
+
+  @rfc_default_window 65_535
+  @max_window 2_147_483_647
+
+  defstruct connection_send: @rfc_default_window,
+            connection_recv: @rfc_default_window,
+            stream_send: %{},
+            stream_recv: %{},
+            connection_drained: 0,
+            stream_drained: %{},
+            connection_unacked: 0,
+            stream_unacked: %{},
+            initial_window_size: @rfc_default_window,
+            local_initial_window_size: @rfc_default_window
+
+  @opaque t :: %__MODULE__{
+            connection_send: integer,
+            connection_recv: non_neg_integer,
+            stream_send: %{pos_integer => integer},
+            stream_recv: %{pos_integer => integer},
+            connection_drained: non_neg_integer,
+            stream_drained: %{pos_integer => non_neg_integer},
+            connection_unacked: non_neg_integer,
+            stream_unacked: %{pos_integer => non_neg_integer},
+            initial_window_size: non_neg_integer,
+            local_initial_window_size: non_neg_integer
+          }
+
+  @doc """
+  `initial_window_size` is the PEER's advertised SETTINGS_INITIAL_WINDOW_SIZE
+  (sizes OUR per-stream send windows; later overwritten by `apply_settings/2`).
+  `local_initial_window_size` is the value WE advertised in our own SETTINGS
+  frame — it sizes OUR per-stream receive-window bookkeeping in
+  `record_recv/3`. Never derive our-side values from `initial_window_size`.
+  """
+  @spec new(non_neg_integer, non_neg_integer) :: t()
+  def new(initial_window_size, local_initial_window_size \\ @rfc_default_window)
+      when is_integer(initial_window_size) and initial_window_size >= 0 and
+             is_integer(local_initial_window_size) and local_initial_window_size >= 0 do
+    %__MODULE__{
+      connection_send: @rfc_default_window,
+      connection_recv: @rfc_default_window,
+      initial_window_size: initial_window_size,
+      local_initial_window_size: local_initial_window_size
+    }
+  end
+
+  @spec consume_send(t(), pos_integer, pos_integer) ::
+          {:ok, t()} | {:error, :insufficient_window}
+  def consume_send(%__MODULE__{} = fc, stream_id, bytes)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 do
+    case Map.fetch(fc.stream_send, stream_id) do
+      :error ->
+        {:error, :insufficient_window}
+
+      {:ok, stream_window} when stream_window < bytes ->
+        {:error, :insufficient_window}
+
+      {:ok, _stream_window} when fc.connection_send < bytes ->
+        {:error, :insufficient_window}
+
+      {:ok, stream_window} ->
+        {:ok,
+         %__MODULE__{
+           fc
+           | connection_send: fc.connection_send - bytes,
+             stream_send: Map.put(fc.stream_send, stream_id, stream_window - bytes)
+         }}
+    end
+  end
+
+  @doc """
+  Debit ONLY the connection-level send window for synthetic DATA (mock or
+  bridge-refusal responses) that is not gated by a per-stream send window.
+
+  These bytes still consume the peer's real connection-level receive window,
+  so we must account for them: otherwise, when the peer later credits them
+  back via `WINDOW_UPDATE(stream 0)`, `apply_window_update/3` inflates
+  `connection_send` above the peer's true window. The drift is cumulative
+  across every synthetic response on the connection and eventually lets a
+  proxied response overrun the peer's window → `GOAWAY(FLOW_CONTROL_ERROR)`,
+  killing every stream on the connection. The value may go negative (we have
+  transiently oversent the connection window); subsequent WINDOW_UPDATEs
+  restore it and `available_send/2` floors real sends at 0 until it does.
+  """
+  @spec consume_connection_send(t(), non_neg_integer) :: t()
+  def consume_connection_send(%__MODULE__{} = fc, bytes)
+      when is_integer(bytes) and bytes >= 0 do
+    %__MODULE__{fc | connection_send: fc.connection_send - bytes}
+  end
+
+  @doc """
+  Bytes that may be sent *right now* on `stream_id` — the lesser of the
+  per-stream and connection send windows, floored at 0. Callers send a partial
+  DATA frame of this size when a whole chunk doesn't fit (RFC 7540 §6.9), rather
+  than buffering the chunk and leaving the window unused.
+  """
+  @spec available_send(t(), pos_integer) :: non_neg_integer
+  def available_send(%__MODULE__{} = fc, stream_id) do
+    stream_window = Map.get(fc.stream_send, stream_id, 0)
+    max(0, min(stream_window, fc.connection_send))
+  end
+
+  @spec apply_window_update(t(), non_neg_integer, non_neg_integer) ::
+          {:ok, t()} | {:error, :overflow | :zero_increment}
+  def apply_window_update(%__MODULE__{}, stream_id, 0)
+      when is_integer(stream_id) and stream_id >= 0 do
+    # RFC 7540 §6.9: a WINDOW_UPDATE increment of 0 is a PROTOCOL_ERROR —
+    # stream error when stream_id > 0, connection error when stream_id == 0.
+    # Surfaced as an error tuple (alongside :overflow) so callers can RST
+    # the stream / GOAWAY the connection instead of crashing on a
+    # FunctionClauseError.
+    {:error, :zero_increment}
+  end
+
+  def apply_window_update(%__MODULE__{} = fc, 0, increment)
+      when is_integer(increment) and increment > 0 do
+    new_value = fc.connection_send + increment
+
+    if new_value > @max_window do
+      {:error, :overflow}
+    else
+      {:ok, %__MODULE__{fc | connection_send: new_value}}
+    end
+  end
+
+  def apply_window_update(%__MODULE__{} = fc, stream_id, increment)
+      when is_integer(stream_id) and stream_id > 0 and
+             is_integer(increment) and increment > 0 do
+    current = Map.get(fc.stream_send, stream_id, 0)
+    new_value = current + increment
+
+    if new_value > @max_window do
+      {:error, :overflow}
+    else
+      {:ok, %__MODULE__{fc | stream_send: Map.put(fc.stream_send, stream_id, new_value)}}
+    end
+  end
+
+  @spec record_recv(t(), pos_integer, pos_integer) :: t()
+  def record_recv(%__MODULE__{} = fc, stream_id, bytes)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 do
+    # OUR-side recv window starts from the value WE advertised
+    # (local_initial_window_size), NOT `fc.initial_window_size` — that field
+    # tracks the PEER's advertised value (see new/2 doc + apply_settings/2).
+    stream_recv = Map.get(fc.stream_recv, stream_id, fc.local_initial_window_size)
+    stream_drained = Map.get(fc.stream_drained, stream_id, 0)
+
+    %__MODULE__{
+      fc
+      | connection_recv: fc.connection_recv - bytes,
+        connection_drained: fc.connection_drained + bytes,
+        stream_recv: Map.put(fc.stream_recv, stream_id, stream_recv - bytes),
+        stream_drained: Map.put(fc.stream_drained, stream_id, stream_drained + bytes)
+    }
+  end
+
+  @doc """
+  Record bytes received on `stream_id` as dispatched-but-unacked. The recv
+  windows shrink immediately (the bytes ARE on our side of the wire) but —
+  unlike `record_recv/3` — the drained counters that drive
+  `window_update_to_send/2` only advance once `ack_recv/3` confirms the
+  consumer wrote (or bounded-queued) the bytes toward the inbound side.
+  This chains WINDOW_UPDATE crediting to the slowest consumer instead of
+  decoupling it from consumption (the unbounded-mailbox OOM).
+  """
+  @spec record_recv_unacked(t(), pos_integer, pos_integer) :: t()
+  def record_recv_unacked(%__MODULE__{} = fc, stream_id, bytes)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 do
+    stream_recv = Map.get(fc.stream_recv, stream_id, fc.local_initial_window_size)
+
+    %__MODULE__{
+      fc
+      | connection_recv: fc.connection_recv - bytes,
+        connection_unacked: fc.connection_unacked + bytes,
+        stream_recv: Map.put(fc.stream_recv, stream_id, stream_recv - bytes),
+        stream_unacked: Map.update(fc.stream_unacked, stream_id, bytes, &(&1 + bytes))
+    }
+  end
+
+  @doc """
+  Connection-level-only variant of `record_recv/3` for DATA arriving on a
+  stream we have already released (e.g. racing our own RST_STREAM). The bytes
+  still count against — and must be credited back to — the shared connection
+  window, but no consumer will ever ack them and the stream-level
+  bookkeeping is gone; resurrecting it would leak map entries per stream.
+  """
+  @spec record_recv_orphan(t(), pos_integer) :: t()
+  def record_recv_orphan(%__MODULE__{} = fc, bytes) when is_integer(bytes) and bytes > 0 do
+    %__MODULE__{
+      fc
+      | connection_recv: fc.connection_recv - bytes,
+        connection_drained: fc.connection_drained + bytes
+    }
+  end
+
+  @doc """
+  Acknowledge that `bytes` previously recorded via `record_recv_unacked/3`
+  have been consumed (written / bounded-queued toward the inbound side):
+  moves them from the unacked to the drained accounting so
+  `window_update_to_send/2` can credit the peer. Clamped to the stream's
+  outstanding unacked count — a late or duplicate ack can never inflate the
+  window. No-op when the stream has no unacked entry (it was already
+  credited by `credit_unacked_on_release/2`).
+  """
+  @spec ack_recv(t(), pos_integer, pos_integer) :: t()
+  def ack_recv(%__MODULE__{} = fc, stream_id, bytes)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(bytes) and bytes > 0 do
+    case Map.get(fc.stream_unacked, stream_id, 0) do
+      0 ->
+        fc
+
+      unacked ->
+        take = min(unacked, bytes)
+        stream_drained = Map.get(fc.stream_drained, stream_id, 0)
+
+        %__MODULE__{
+          fc
+          | connection_unacked: max(fc.connection_unacked - take, 0),
+            connection_drained: fc.connection_drained + take,
+            stream_unacked: Map.put(fc.stream_unacked, stream_id, unacked - take),
+            stream_drained: Map.put(fc.stream_drained, stream_id, stream_drained + take)
+        }
+    end
+  end
+
+  @doc """
+  Credit the CONNECTION-level accounting for a closing stream's
+  dispatched-but-unacked bytes and drop its unacked entry. The stream-level
+  window dies with the stream (no stream WINDOW_UPDATE can be sent for it),
+  but the bytes still occupy the shared connection window — without this
+  credit the connection window leaks on every stream torn down mid-flight
+  and the whole holder starves. Late `ack_recv/3` calls for the released
+  stream become no-ops.
+  """
+  @spec credit_unacked_on_release(t(), pos_integer) :: t()
+  def credit_unacked_on_release(%__MODULE__{} = fc, stream_id)
+      when is_integer(stream_id) and stream_id > 0 do
+    {unacked, stream_unacked} = Map.pop(fc.stream_unacked, stream_id, 0)
+
+    %__MODULE__{
+      fc
+      | stream_unacked: stream_unacked,
+        connection_unacked: max(fc.connection_unacked - unacked, 0),
+        connection_drained: fc.connection_drained + unacked
+    }
+  end
+
+  @spec window_update_to_send(t(), non_neg_integer) ::
+          {:ok, pos_integer} | :no_update_needed
+  def window_update_to_send(%__MODULE__{} = fc, 0) do
+    threshold = div(@rfc_default_window, 2)
+
+    if fc.connection_drained > threshold do
+      {:ok, fc.connection_drained}
+    else
+      :no_update_needed
+    end
+  end
+
+  def window_update_to_send(%__MODULE__{} = fc, stream_id)
+      when is_integer(stream_id) and stream_id > 0 do
+    # Use the RFC default as the threshold base, NOT `fc.initial_window_size`.
+    # `fc.initial_window_size` tracks the PEER's advertised initial window
+    # (what they accept on streams we send to) — irrelevant to when WE
+    # should send WINDOW_UPDATE for our recv side. The peer's send window
+    # was sized from OUR advertised initial window in SETTINGS; if we
+    # haven't advertised an override they assume RFC default 65,535.
+    # Triggering at half the RFC default keeps the peer's send window
+    # replenished frequently regardless of what they advertised on their
+    # side. (Real upstreams — e.g. Cloudflare-fronted hosts — advertise
+    # 1 MiB, which made the old threshold 512 KiB and stalled streams
+    # at exactly 65,535 bytes since we never drained enough to trigger
+    # an update under the peer's value.)
+    threshold = div(@rfc_default_window, 2)
+
+    case Map.get(fc.stream_drained, stream_id, 0) do
+      drained when drained > threshold -> {:ok, drained}
+      _ -> :no_update_needed
+    end
+  end
+
+  @spec apply_settings(t(), %{atom => integer}) :: t()
+  def apply_settings(%__MODULE__{} = fc, settings) when is_map(settings) do
+    case Map.fetch(settings, :initial_window_size) do
+      {:ok, new_init} when is_integer(new_init) and new_init >= 0 ->
+        delta = new_init - fc.initial_window_size
+        adjusted_stream_send = adjust_streams(fc.stream_send, delta)
+
+        %__MODULE__{
+          fc
+          | initial_window_size: new_init,
+            stream_send: adjusted_stream_send
+        }
+
+      _ ->
+        fc
+    end
+  end
+
+  defp adjust_streams(stream_send, 0), do: stream_send
+
+  defp adjust_streams(stream_send, delta) do
+    Map.new(stream_send, fn {stream_id, window} -> {stream_id, window + delta} end)
+  end
+end

@@ -37,6 +37,19 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsTest do
       end
     end
 
+    # Regression: this table is range-partitioned by `id`, which must be a
+    # time-ordered UUIDv7 supplied by the caller. If `:id` is not writable or
+    # not accepted on :create, Ash falls back to a random v4 and every row
+    # lands in the catch-all `*_default` partition (never reclaimed by
+    # retention). See passthrough_stats_aggregator.ex.
+    test "id is writable so a UUIDv7 can be supplied" do
+      assert Info.attribute(PassthroughStats, :id).writable?
+    end
+
+    test "create action accepts :id" do
+      assert :id in Info.action(PassthroughStats, :create).accept
+    end
+
     test "has correct stats_type constraints" do
       stats_type_attr =
         PassthroughStats

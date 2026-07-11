@@ -1,0 +1,436 @@
+defmodule ReactiveProxy.Proxy.ReplayExecutor do
+  @moduledoc """
+  Sends a (possibly edited) copy of a recorded HTTP exchange, in one of two
+  modes:
+
+    * `:proxy` (default) — loops the request back through the local proxy, so
+      it is authenticated, rule/mock/spy-processed, and (optionally) recorded
+      like any other client request. Tenant attribution and the
+      record-or-not decision ride in a single-use `Proxy-Authorization:
+      Internal <token>` minted by `ReactiveProxy.Proxy.InternalAuth` — NOT in
+      loopback IP auth (which would attribute to whatever tenant owns
+      `127.0.0.1`, not the exchange's tenant). The token is presented via
+      Mint's `:proxy_headers` so it rides the `CONNECT` for https and is
+      merged into the absolute-form request for http; the proxy consumes it
+      and never forwards it upstream.
+
+    * `:direct` — sends straight to the target upstream, bypassing the proxy
+      entirely (no rules, mocks, spies, or recording). A Postman-style raw
+      send for comparing the proxied path against the origin.
+
+  Uses Mint directly (not Req) so the request is as faithful as the recording
+  allows:
+
+    * `case_sensitive_headers: true` preserves header-name casing exactly
+      (Req force-lowercases — unacceptable here).
+    * Recorded `Host`/`User-Agent` ride through untouched (Mint only fills
+      them when absent); `Content-Length` is recomputed from the actual body.
+    * The replay matches the original inbound protocol — an HTTP/1.1 exchange
+      replays over HTTP/1.1, an HTTP/2 exchange over HTTP/2 (HPACK lowercases
+      header names by spec, so casing preservation is an HTTP/1 concern).
+
+  TLS verification: `:proxy` mode uses `verify_none` (the proxy presents a
+  forged MITM leaf that can never verify). `:direct` mode verifies via the
+  tenant's `ReactiveProxy.SSL.CertificateVerifier.get_ssl_options/2`
+  (default `:verify_peer`), falling back to `verify_none` — with a logged
+  warning — only when those options are unavailable, and runs
+  `SsrfProtection.validate_connection/3` before dialing.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.InternalAuth
+
+  @proxy_host "127.0.0.1"
+  # Generous default — replays can hit slow upstreams, and the user can abort
+  # from the modal at any time (the LiveComponent cancels the async task).
+  @default_timeout 120_000
+
+  # Known HTTP methods (RFC 9110 + RFC 5789).
+  @known_methods ~w(GET HEAD POST PUT DELETE OPTIONS TRACE PATCH)
+
+  # Headers Mint/the transport must own: framing and proxy-control headers.
+  # `host` and `user-agent` are intentionally NOT here — recorded values are
+  # preserved. `content-length` is dropped so Mint recomputes it for the
+  # (possibly edited) body. `proxy-authorization` is stripped so an edited
+  # header can't collide with the internal token Mint sends via proxy_headers.
+  @stripped_headers ~w(content-length transfer-encoding connection proxy-connection proxy-authorization keep-alive upgrade)
+
+  @doc "HTTP methods selectable in the Replay form."
+  def known_methods, do: @known_methods
+
+  @doc """
+  Replays a request.
+
+  `attrs` is a map with:
+  - `:method` - HTTP method string ("GET", "POST", ...)
+  - `:url` - absolute URL (http or https)
+  - `:headers` - list of `{name, value}` tuples (casing + order preserved)
+  - `:body` - binary or nil
+  - `:client_protocol` - original inbound protocol ("HTTP/1.1", "HTTP/2", ...)
+  - `:mode` - `:proxy` (default) or `:direct`
+  - `:tenant_id` - REQUIRED in `:proxy` mode; the tenant the replay is
+    attributed to (and whose rules/mocks apply)
+  - `:record_exchange` - `:proxy` mode only; persist the replay as a new
+    exchange (default `true`)
+
+  Returns `{:ok, %{status: integer, headers: [{name, value}], body: binary,
+  time_us: integer}}` or `{:error, message}`.
+  """
+  def replay(attrs, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    mode = Map.get(attrs, :mode, :proxy)
+    uri = URI.parse(attrs.url || "")
+
+    with {:ok, scheme} <- scheme_atom(uri.scheme),
+         {:ok, host} <- require_host(uri.host),
+         {:ok, proxy_headers} <- proxy_headers_for(mode, attrs) do
+      port = uri.port || URI.default_port(uri.scheme)
+      path = path_with_query(uri)
+      protocols = protocols_for(Map.get(attrs, :client_protocol), scheme)
+      headers = sanitize_headers(attrs.headers || [], :http2 in protocols)
+      body = normalize_body(attrs.body)
+
+      start_time = System.monotonic_time(:microsecond)
+
+      case run(
+             mode,
+             scheme,
+             host,
+             port,
+             protocols,
+             attrs.method,
+             path,
+             headers,
+             body,
+             proxy_headers,
+             timeout,
+             Map.get(attrs, :tenant_id)
+           ) do
+        {:ok, result} ->
+          {:ok, Map.put(result, :time_us, System.monotonic_time(:microsecond) - start_time)}
+
+        {:error, message} ->
+          {:error, message}
+      end
+    end
+  end
+
+  # `:proxy` mode mints a single-use token bound to the tenant + record
+  # preference, sent to the proxy via Mint's `:proxy_headers`. `:direct` mode
+  # talks to the upstream with no token.
+  defp proxy_headers_for(:direct, _attrs), do: {:ok, []}
+
+  defp proxy_headers_for(:proxy, attrs) do
+    case Map.get(attrs, :tenant_id) do
+      tenant_id when is_binary(tenant_id) and tenant_id != "" ->
+        token =
+          InternalAuth.issue(tenant_id,
+            record_exchange: Map.get(attrs, :record_exchange, true)
+          )
+
+        {:ok, [{"proxy-authorization", "Internal " <> token}]}
+
+      _ ->
+        {:error, "Replaying through the proxy needs a tenant"}
+    end
+  end
+
+  defp run(
+         mode,
+         scheme,
+         host,
+         port,
+         protocols,
+         method,
+         path,
+         headers,
+         body,
+         proxy_headers,
+         timeout,
+         tenant_id
+       ) do
+    with :ok <- validate_direct_target(mode, host, port) do
+      connect_opts =
+        connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host)
+
+      do_connect_and_run(
+        mode,
+        scheme,
+        host,
+        port,
+        connect_opts,
+        method,
+        path,
+        headers,
+        body,
+        timeout
+      )
+    end
+  end
+
+  # SECURITY (SSRF): `:direct` replay dials the user-supplied URL straight from
+  # the Phoenix host, with no rules/mocks/recording. Unlike every other outbound
+  # path it skipped `SsrfProtection`, so any monitor user could point it at an
+  # internal/link-local/metadata address. Validate before connecting. `:proxy`
+  # mode rides the proxy, which runs its own SSRF checks.
+  defp validate_direct_target(:proxy, _host, _port), do: :ok
+
+  defp validate_direct_target(:direct, host, port) do
+    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
+           allowlist: ssrf_allowlist
+         ) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ReplayExecutor] SSRF-blocked direct replay to #{host}:#{port}: #{inspect(reason)}"
+        )
+
+        {:error, "Destination not permitted"}
+    end
+  end
+
+  defp do_connect_and_run(
+         mode,
+         scheme,
+         host,
+         port,
+         connect_opts,
+         method,
+         path,
+         headers,
+         body,
+         timeout
+       ) do
+    case Mint.HTTP.connect(scheme, host, port, connect_opts) do
+      {:ok, conn} ->
+        try do
+          send_and_receive(conn, normalize_method(method), path, headers, body, timeout)
+        after
+          # best-effort close; ignore result
+          safe_close(conn)
+        end
+
+      {:error, reason} ->
+        {:error, unreachable_message(mode, format_reason(reason))}
+    end
+  end
+
+  defp unreachable_message(:proxy, reason), do: "Could not reach proxy: #{reason}"
+  defp unreachable_message(:direct, reason), do: "Could not reach upstream: #{reason}"
+
+  defp connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host) do
+    base = [
+      case_sensitive_headers: true,
+      skip_target_validation: true,
+      protocols: protocols,
+      mode: :passive
+    ]
+
+    base =
+      case mode do
+        :proxy ->
+          base ++
+            [
+              proxy: {:http, @proxy_host, HttpProxyServer.bound_port(), [timeout: timeout]},
+              proxy_headers: proxy_headers
+            ]
+
+        :direct ->
+          base
+      end
+
+    # `transport_opts` here apply to the inner/target connection. For http the
+    # transport is plain TCP and passing TLS-only options to :gen_tcp would
+    # error — so add them only for https.
+    if scheme == :https do
+      Keyword.put(base, :transport_opts, tls_transport_opts(mode, tenant_id, host))
+    else
+      base
+    end
+  end
+
+  # `:proxy` mode terminates the inner TLS at the proxy's forged leaf, so peer
+  # verification can't succeed — skip it. `:direct` mode hits the REAL origin, so
+  # match the proxy's normal upstream posture (per-tenant verification via
+  # `CertificateVerifier`, defaulting to `:verify_peer`) instead of blindly
+  # accepting any certificate, which would make a direct-vs-proxy comparison
+  # meaningless and mask a bad/forged origin cert.
+  defp tls_transport_opts(:proxy, _tenant_id, _host), do: [verify: :verify_none]
+
+  defp tls_transport_opts(:direct, tenant_id, host) do
+    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+      {:ok, ssl_opts} ->
+        ssl_opts
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ReplayExecutor] TLS verification options unavailable for #{host} " <>
+            "(#{inspect(reason)}); falling back to verify_none for this direct replay"
+        )
+
+        [verify: :verify_none]
+    end
+  end
+
+  defp send_and_receive(conn, method, path, headers, body, timeout) do
+    case Mint.HTTP.request(conn, method, path, headers, body) do
+      {:ok, conn, ref} ->
+        deadline = System.monotonic_time(:millisecond) + timeout
+        recv_loop(conn, ref, deadline, %{status: nil, headers: [], body: []})
+
+      {:error, _conn, reason} ->
+        {:error, "Request rejected: #{format_reason(reason)}"}
+    end
+  end
+
+  defp recv_loop(conn, ref, deadline, acc) do
+    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    if timeout == 0 do
+      {:error, "Request timed out"}
+    else
+      case Mint.HTTP.recv(conn, 0, timeout) do
+        {:ok, conn, responses} ->
+          case apply_responses(responses, ref, acc) do
+            {:done, acc} -> {:ok, finalize(acc)}
+            {:cont, acc} -> recv_loop(conn, ref, deadline, acc)
+            {:error, message} -> {:error, message}
+          end
+
+        {:error, _conn, %Mint.TransportError{reason: :timeout}, _responses} ->
+          {:error, "Request timed out"}
+
+        {:error, _conn, reason, _responses} ->
+          {:error, "Connection error: #{format_reason(reason)}"}
+      end
+    end
+  end
+
+  defp apply_responses([], _ref, acc), do: {:cont, acc}
+
+  defp apply_responses([resp | rest], ref, acc) do
+    case resp do
+      {:status, ^ref, status} ->
+        apply_responses(rest, ref, %{acc | status: status})
+
+      {:headers, ^ref, headers} ->
+        apply_responses(rest, ref, %{acc | headers: acc.headers ++ headers})
+
+      {:data, ^ref, data} ->
+        # O(1) iodata APPEND that preserves chunk order: `[acc.body | data]`
+        # nests the existing iodata as the head with the new binary as the
+        # (improper) tail — valid iodata, flattened once in `finalize/1`.
+        # NOT the same as `[data | acc.body]`, which would prepend and
+        # yield the body reversed since finalize never re-reverses.
+        apply_responses(rest, ref, %{acc | body: [acc.body | data]})
+
+      {:done, ^ref} ->
+        {:done, acc}
+
+      {:error, ^ref, reason} ->
+        {:error, "Upstream error: #{format_reason(reason)}"}
+
+      _other ->
+        # responses for other refs (shouldn't happen on a fresh conn)
+        apply_responses(rest, ref, acc)
+    end
+  end
+
+  defp finalize(acc) do
+    %{
+      status: acc.status,
+      headers: acc.headers,
+      body: IO.iodata_to_binary(acc.body)
+    }
+  end
+
+  defp safe_close(conn) do
+    Mint.HTTP.close(conn)
+  rescue
+    _ -> :ok
+  catch
+    _, _ -> :ok
+  end
+
+  defp scheme_atom("http"), do: {:ok, :http}
+  defp scheme_atom("https"), do: {:ok, :https}
+  defp scheme_atom(_), do: {:error, "URL must start with http:// or https://"}
+
+  defp require_host(host) when is_binary(host) and host != "", do: {:ok, host}
+  defp require_host(_), do: {:error, "URL is missing a host"}
+
+  defp path_with_query(%URI{path: path, query: query}) do
+    base = path || "/"
+    if query, do: base <> "?" <> query, else: base
+  end
+
+  defp normalize_method(method) do
+    upcased = String.upcase(method || "GET")
+    if upcased in @known_methods, do: upcased, else: "GET"
+  end
+
+  # Pick the ALPN offer to match the ORIGINAL inbound protocol as closely as
+  # possible:
+  #
+  #   * H1 original → `[:http1]` only. We must NOT also offer h2: the proxy's
+  #     MITM ALPN (or a direct origin) may *prefer* h2 and upgrade the replay
+  #     onto the HTTP/2 path, which is a different code path than the one that
+  #     served the original (e.g. it can hit rewrite_host `:missing_authority`
+  #     that the H1 path doesn't). `[:http1]` never raises
+  #     `:protocol_not_negotiated` — h1 is Mint's fallback when ALPN agrees on
+  #     nothing.
+  #   * H2 original → `[:http2, :http1]`. Prefer h2 (first in ALPN) but allow
+  #     fallback to h1, so a peer that won't ALPN-select h2 doesn't raise
+  #     `:protocol_not_negotiated` (offering h2-only did).
+  #
+  # Cleartext http is HTTP/1.1 only (no ALPN; the proxy absolute-form path and
+  # typical origins don't do h2c here).
+  defp protocols_for(client_protocol, :https) do
+    if h2?(client_protocol), do: [:http2, :http1], else: [:http1]
+  end
+
+  defp protocols_for(_client_protocol, _scheme), do: [:http1]
+
+  defp h2?(protocol) when is_binary(protocol) do
+    String.contains?(protocol, "2")
+  end
+
+  defp h2?(_), do: false
+
+  defp sanitize_headers(headers, http2?) do
+    headers
+    |> Enum.reject(fn {name, _value} -> stripped_header?(name, http2?) end)
+    |> Enum.map(fn {name, value} -> {to_string(name), to_string(value)} end)
+  end
+
+  defp stripped_header?(name, http2?) do
+    downcased = String.downcase(to_string(name))
+
+    # In HTTP/2 the host is carried by the :authority pseudo-header (Mint
+    # sets it from the connection); a redundant "host" header is dropped.
+    downcased in @stripped_headers or
+      String.starts_with?(downcased, "reactive-proxy-") or
+      (http2? and downcased == "host")
+  end
+
+  defp normalize_body(nil), do: nil
+  defp normalize_body(""), do: nil
+  defp normalize_body(body) when is_binary(body), do: body
+
+  defp format_reason(%{__struct__: mod} = error) do
+    cond do
+      function_exported?(mod, :message, 1) -> Exception.message(error)
+      true -> inspect(error)
+    end
+  rescue
+    _ -> inspect(error)
+  end
+
+  defp format_reason(reason), do: inspect(reason)
+end

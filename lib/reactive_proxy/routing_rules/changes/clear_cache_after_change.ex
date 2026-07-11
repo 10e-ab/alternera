@@ -38,6 +38,20 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
         # but we also call it directly for backward compatibility
         RoutingRuleEngine.clear_cache(tenant_id)
 
+        # Recompute body_inspection_required so PathSelector routes the
+        # next request for this tenant correctly. Without this, adding a
+        # body-inspecting rule wouldn't enable inspection buffering until
+        # the next explicit `compile_rules` action.
+        case ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id) do
+          {:ok, _} ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning(
+              "[TenantFlags] refresh failed after rule change for #{tenant_id}: #{inspect(reason)}"
+            )
+        end
+
         # Also clear from the ETS cache if it exists
         # Clear all cache key formats used by RoutingRuleEngine and Cache module
         try do

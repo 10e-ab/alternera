@@ -396,6 +396,41 @@ defmodule LoadTest.LargeFileClient do
     )
   end
 
+  # HTTP/2 cleartext (h2c) — prior-knowledge: plain TCP with HTTP/2 framing.
+  defp connect(:http2c, port, :direct) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    increment_new(:http2c)
+
+    Mint.HTTP.connect(:http, "localhost", port,
+      mode: :passive,
+      protocols: [:http2],
+      transport_opts: [ip: local_ip]
+    )
+  end
+
+  # h2c through the proxy: connect *directly* to the proxy with HTTP/2
+  # prior-knowledge, then route via the `host` header on each request.
+  # Mint's `proxy:` option doesn't support h2c — it downgrades to HTTP/1.1
+  # with absolute URIs, which an h2c-only tenant rejects as
+  # "Protocol not allowed: protocol=http1". Matches the small-payload
+  # h2c client in `http2_client.exs:768-776`.
+  defp connect(:http2c, port, :proxy) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    increment_new(:http2c)
+
+    case Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
+           mode: :passive,
+           transport_opts: [ip: local_ip]
+         ) do
+      {:ok, conn} ->
+        Process.put(:h2c_target_port, port)
+        {:ok, conn}
+
+      error ->
+        error
+    end
+  end
+
   defp download_file(nil, _path, _start_time, _verify), do: {:error, nil, :no_connection, nil}
 
   defp download_file(conn, path, start_time, verify_integrity) do
@@ -407,6 +442,15 @@ defmodule LoadTest.LargeFileClient do
       case Mint.HTTP.protocol(conn) do
         :http1 -> [{"connection", "keep-alive"} | base_headers]
         :http2 -> base_headers
+      end
+
+    # h2c-through-proxy: connection is to the proxy (port 8888), so Mint
+    # would default `host` to `localhost:8888`. Override with the real
+    # target so the proxy routes to the correct upstream mock server.
+    headers =
+      case Process.get(:h2c_target_port) do
+        nil -> headers
+        target_port -> [{"host", "localhost:#{target_port}"} | headers]
       end
 
     case Mint.HTTP.request(conn, "GET", path, headers, nil) do
@@ -520,10 +564,15 @@ defmodule LoadTest.LargeFileClient do
   # Protocol-aware tracker helpers
   # =============================================================================
 
-  defp reset_tracker(:http2), do: Http2Tracker.reset()
+  # `:http2c` shares the HTTP/2 tracker with `:http2` — the main runner only
+  # starts Http2Tracker for h2c, so falling through to Http1Tracker crashes
+  # with `no process` (Http1Tracker was never started).
+  @h2_protocols [:http2, :http2c]
+
+  defp reset_tracker(p) when p in @h2_protocols, do: Http2Tracker.reset()
   defp reset_tracker(_protocol), do: Http1Tracker.reset()
 
-  defp get_tracker_stats(:http2) do
+  defp get_tracker_stats(p) when p in @h2_protocols do
     stats = Http2Tracker.get_stats()
     # Normalize HTTP/2 stats to same format as HTTP/1.1
     %{
@@ -536,9 +585,9 @@ defmodule LoadTest.LargeFileClient do
   defp get_tracker_stats(_protocol), do: Http1Tracker.get_stats()
 
   # HTTP/2 uses different terminology: connections instead of "new", requests instead of "reused"
-  defp increment_new(:http2), do: Http2Tracker.increment_connections()
+  defp increment_new(p) when p in @h2_protocols, do: Http2Tracker.increment_connections()
   defp increment_new(_protocol), do: Http1Tracker.increment_new()
 
-  defp increment_reused(:http2), do: Http2Tracker.increment_requests()
+  defp increment_reused(p) when p in @h2_protocols, do: Http2Tracker.increment_requests()
   defp increment_reused(_protocol), do: Http1Tracker.increment_reused()
 end

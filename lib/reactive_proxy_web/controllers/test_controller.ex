@@ -205,7 +205,7 @@ defmodule ReactiveProxyWeb.TestController do
     protocol_str = params["protocol"] || params[:protocol]
 
     valid_protocols =
-      ~w(http https http2 websocket http1_http2 http2_http1 https1_https2 https2_https1 http_passthrough https_passthrough)
+      ~w(http https http2 http2c websocket websocket_tls http1_http2 http2_http1 https1_https2 https2_https1 http_passthrough https_passthrough)
 
     protocol =
       if protocol_str in valid_protocols do
@@ -450,8 +450,19 @@ defmodule ReactiveProxyWeb.TestController do
     status = params["status"]
     limit = min(parse_int(params["limit"], 100), 1000)
     offset = parse_int(params["offset"], 0)
+    # Time window cutoff. Defaults to last 5 minutes so the planner can use
+    # the (tenant_id, requested_at) index and skip older partitions instead
+    # of scanning every row in every weekly partition for the JSONB filter.
+    # Tests that need a wider window can pass `since_seconds` explicitly.
+    since_seconds = parse_int(params["since_seconds"], 300)
+    # Avoid DateTime.add/4's tz-database dependency by computing the cutoff
+    # via Unix seconds.
+    cutoff = DateTime.from_unix!(System.os_time(:second) - since_seconds)
 
-    query = from(e in HttpExchange, where: e.tenant_id == ^tenant_id)
+    query =
+      from(e in HttpExchange,
+        where: e.tenant_id == ^tenant_id and e.requested_at >= ^cutoff
+      )
 
     query =
       if test_id do
@@ -1124,6 +1135,11 @@ defmodule ReactiveProxyWeb.TestController do
 
     routing_rule_id = params["routing_rule_id"]
     limit = min(parse_int(params["limit"], 100), 500)
+    # Bound the scan via the indexed `inserted_at` so we don't full-scan all
+    # weekly partitions as the table grows. Mirrors the `since_seconds`
+    # parameter on `list_exchanges`.
+    since_seconds = parse_int(params["since_seconds"], 300)
+    cutoff = DateTime.from_unix!(System.os_time(:second) - since_seconds)
 
     query =
       if routing_rule_id do
@@ -1134,7 +1150,10 @@ defmodule ReactiveProxyWeb.TestController do
         |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
       end
 
-    query = Ash.Query.limit(query, limit)
+    query =
+      query
+      |> Ash.Query.filter(inserted_at >= ^cutoff)
+      |> Ash.Query.limit(limit)
 
     case Ash.read(query, authorize?: false, tenant: tenant_id) do
       {:ok, executions} ->

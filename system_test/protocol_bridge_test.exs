@@ -67,7 +67,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
         allowed_outbound_protocols: @all_outbound,
         protocol_bridging: :any,
         allowed_protocol_bridges: [],
-        outbound_protocol_preference: :http1
+        outbound_protocol_preference: :http1,
+        streaming_bridge_h1_to_h2: :auto
       })
 
     Process.sleep(300)
@@ -80,7 +81,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
         allowed_outbound_protocols: @all_outbound,
         protocol_bridging: :any,
         allowed_protocol_bridges: [],
-        outbound_protocol_preference: :http1
+        outbound_protocol_preference: :http1,
+        streaming_bridge_h1_to_h2: :auto
       })
 
       Process.sleep(200)
@@ -90,11 +92,18 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
   end
 
   describe "Outbound protocol restriction" do
-    test "rejects request when outbound http1 not in allowed list", %{tenant: tenant} do
-      # Only allow h2c and h2 outbound (no http1/https1)
-      # HTTP/1.1 client → upstream HTTP/1.1 will try outbound :http1, which is blocked
+    test "rejects request when outbound http1 not in allowed list and bridge disabled", %{
+      tenant: tenant
+    } do
+      # Only allow h2c and h2 outbound (no http1/https1). With the H1→H2
+      # bridge at :auto this shape is SERVED (bridged to h2c) — so disable
+      # the bridge to pin the refusal path: HTTP/1.1 inbound with no H1
+      # outbound and no bridge available must be rejected at the gate.
       {:ok, _} =
-        SystemTestHelper.update_tenant_allowed_outbound_protocols(tenant, [:h2c, :h2])
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          allowed_outbound_protocols: [:h2c, :h2],
+          streaming_bridge_h1_to_h2: :disabled
+        })
 
       Process.sleep(500)
 
@@ -414,14 +423,21 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
       Logger.info("Outbound :https1 only correctly rejects HTTP/1.1 cleartext (403)")
     end
 
-    test "rejects HTTP/1.1 cleartext when outbound only allows :h2", %{tenant: tenant} do
-      # Restrict outbound to only :h2 — cleartext :http1 not allowed
+    test "rejects HTTP/1.1 cleartext when outbound only allows :h2 and bridge disabled", %{
+      tenant: tenant
+    } do
+      # Restrict outbound to only :h2. With the H1→H2 bridge at :auto this
+      # is bridgeable (same shape the TLS ALPN gate serves), so disable the
+      # bridge to pin the refusal: no H1 outbound + no bridge → 403.
       {:ok, _} =
-        SystemTestHelper.update_tenant_allowed_outbound_protocols(tenant, [:h2])
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          allowed_outbound_protocols: [:h2],
+          streaming_bridge_h1_to_h2: :disabled
+        })
 
       Process.sleep(500)
 
-      # HTTP/1.1 cleartext → outbound :http1 → not in [:h2] → 403
+      # HTTP/1.1 cleartext → outbound :http1 → not in [:h2], bridge off → 403
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(
           to: "http://#{@proxy_host}:4000/test-outbound-h2-only"

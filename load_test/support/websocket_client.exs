@@ -18,7 +18,7 @@ defmodule LoadTest.WebSocketClient do
 
   def run_scenario(
         concurrency,
-        messages_per_conn,
+        total_messages,
         num_ports,
         iterations,
         mode,
@@ -33,8 +33,11 @@ defmodule LoadTest.WebSocketClient do
     # Calculate available ports for this scenario
     active_ports = Enum.take(ports, num_ports)
 
-    # Calculate messages per worker per iteration
-    messages_per_task = div(messages_per_conn, concurrency)
+    # total_messages is the scenario-wide total (like every other protocol's
+    # third tuple element); each worker sends total_messages/concurrency over
+    # its single connection. Scenario authors control messages-per-connection
+    # by keeping the total/concurrency ratio constant across tiers.
+    messages_per_task = div(total_messages, concurrency)
     actual_total = concurrency * messages_per_task * iterations
 
     IO.puts("      Running #{iterations} iteration(s) of #{messages_per_task} messages/worker...")
@@ -187,14 +190,28 @@ defmodule LoadTest.WebSocketClient do
     tcp_opts = [:binary, active: false, ip: local_ip]
 
     with {:ok, socket} <- :gen_tcp.connect(~c"localhost", port, tcp_opts, @default_timeout),
-         {:ok, conn} <- upgrade_to_websocket(socket, "localhost", port, "/") do
+         {:ok, conn} <- upgrade_to_websocket(wrap_tcp(socket), "localhost", port, "/") do
       {:ok, conn}
     else
       {:error, reason} -> {:error, reason}
     end
   end
 
-  # Connect through proxy using CONNECT tunnel
+  # Direct TLS WebSocket connection (no proxy in the path).
+  defp connect(port, :direct_tls) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    tcp_opts = [:binary, active: false, ip: local_ip]
+
+    with {:ok, raw_socket} <- :gen_tcp.connect(~c"localhost", port, tcp_opts, @default_timeout),
+         {:ok, ssl_socket} <- :ssl.connect(raw_socket, tls_client_opts(), @default_timeout),
+         {:ok, conn} <- upgrade_to_websocket(wrap_ssl(ssl_socket), "localhost", port, "/") do
+      {:ok, conn}
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Connect through proxy using CONNECT tunnel (plaintext WebSocket inside)
   defp connect(port, :proxy) do
     local_ip = LoadTest.Setup.load_test_ip_tuple()
     tcp_opts = [:binary, active: false, ip: local_ip]
@@ -203,11 +220,47 @@ defmodule LoadTest.WebSocketClient do
            :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, @default_timeout),
          :ok <- send_connect_request(socket, "localhost", port),
          {:ok, _response} <- receive_connect_response(socket),
-         {:ok, conn} <- upgrade_to_websocket(socket, "localhost", port, "/") do
+         {:ok, conn} <- upgrade_to_websocket(wrap_tcp(socket), "localhost", port, "/") do
       {:ok, conn}
     else
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  # Connect through proxy using CONNECT-MITM tunnel + inner TLS handshake,
+  # then send a WebSocket upgrade over the inner TLS stream. This is the
+  # WSS-through-proxy load-test path that exercises the byte-faithful
+  # WebSocket relay over an HTTPS-via-CONNECT-MITM tunnel (FR-019a + FR-019g).
+  defp connect(port, :proxy_tls) do
+    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    tcp_opts = [:binary, active: false, ip: local_ip]
+
+    with {:ok, socket} <-
+           :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, @default_timeout),
+         :ok <- send_connect_request(socket, "localhost", port),
+         {:ok, _response} <- receive_connect_response(socket),
+         {:ok, ssl_socket} <- :ssl.connect(socket, tls_client_opts(), @default_timeout),
+         {:ok, conn} <- upgrade_to_websocket(wrap_ssl(ssl_socket), "localhost", port, "/") do
+      {:ok, conn}
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Wrap a raw socket in the conn-map shape that send_data/recv_data
+  # dispatch on. The struct-y key is `:transport`; the actual socket
+  # value goes under `:socket` so existing consumers keep working.
+  defp wrap_tcp(socket), do: %{socket: socket, transport: :tcp}
+  defp wrap_ssl(socket), do: %{socket: socket, transport: :ssl}
+
+  defp tls_client_opts do
+    [
+      :binary,
+      {:active, false},
+      {:verify, :verify_none},
+      {:server_name_indication, ~c"localhost"},
+      {:alpn_advertised_protocols, ["http/1.1"]}
+    ]
   end
 
   # Send HTTP CONNECT request to proxy
@@ -233,8 +286,8 @@ defmodule LoadTest.WebSocketClient do
     end
   end
 
-  # Upgrade the connection to WebSocket
-  defp upgrade_to_websocket(socket, host, port, path) do
+  # Upgrade the connection to WebSocket. `conn_shape` is `%{socket, transport}`.
+  defp upgrade_to_websocket(conn_shape, host, port, path) do
     # Generate WebSocket key
     key = :crypto.strong_rand_bytes(16) |> Base.encode64()
 
@@ -254,8 +307,8 @@ defmodule LoadTest.WebSocketClient do
     \r
     """
 
-    with :ok <- :gen_tcp.send(socket, request),
-         {:ok, response} <- :gen_tcp.recv(socket, 0, @default_timeout) do
+    with :ok <- send_data(conn_shape, request),
+         {:ok, response} <- recv_data(conn_shape, 0, @default_timeout) do
       response_str = IO.iodata_to_binary(response)
 
       if String.contains?(response_str, "101") do
@@ -264,7 +317,15 @@ defmodule LoadTest.WebSocketClient do
         expected_accept = compute_accept_key(key)
 
         if accept_key == expected_accept do
-          {:ok, %{socket: socket, host: host, port: port, path: path, buffer: <<>>}}
+          {:ok,
+           %{
+             socket: conn_shape.socket,
+             transport: conn_shape.transport,
+             host: host,
+             port: port,
+             path: path,
+             buffer: <<>>
+           }}
         else
           {:error, {:invalid_accept_key, accept_key, expected_accept}}
         end
@@ -273,6 +334,17 @@ defmodule LoadTest.WebSocketClient do
       end
     end
   end
+
+  # ---- transport-tagged socket I/O ----
+
+  defp send_data(%{transport: :ssl, socket: s}, data), do: :ssl.send(s, data)
+  defp send_data(%{socket: s}, data), do: :gen_tcp.send(s, data)
+
+  defp recv_data(%{transport: :ssl, socket: s}, n, t), do: :ssl.recv(s, n, t)
+  defp recv_data(%{socket: s}, n, t), do: :gen_tcp.recv(s, n, t)
+
+  defp close_socket(%{transport: :ssl, socket: s}), do: :ssl.close(s)
+  defp close_socket(%{socket: s}), do: :gen_tcp.close(s)
 
   defp extract_accept_key(response) do
     case Regex.run(~r/Sec-WebSocket-Accept:\s*([^\r\n]+)/i, response) do
@@ -290,7 +362,7 @@ defmodule LoadTest.WebSocketClient do
   defp send_and_receive(conn, message) do
     frame = encode_text_frame(message)
 
-    case :gen_tcp.send(conn.socket, frame) do
+    case send_data(conn, frame) do
       :ok ->
         case receive_frame(conn) do
           {:ok, conn, {:text, _data}} ->
@@ -315,7 +387,7 @@ defmodule LoadTest.WebSocketClient do
   defp receive_frame(conn, timeout \\ 5000) do
     buffer = Map.get(conn, :buffer, <<>>)
 
-    case :gen_tcp.recv(conn.socket, 0, timeout) do
+    case recv_data(conn, 0, timeout) do
       {:ok, data} ->
         combined = buffer <> data
 
@@ -337,8 +409,8 @@ defmodule LoadTest.WebSocketClient do
   defp close_connection(conn) do
     # Send close frame
     close_frame = encode_close_frame()
-    :gen_tcp.send(conn.socket, close_frame)
-    :gen_tcp.close(conn.socket)
+    _ = send_data(conn, close_frame)
+    _ = close_socket(conn)
     :ok
   end
 
@@ -597,12 +669,15 @@ defmodule LoadTest.WebSocketClient do
     end
   end
 
-  # Send the payload request command and receive all binary data
+  # Send the payload request command and receive all binary data.
+  # `send_data/2` already dispatches on the `:transport` field — using the
+  # hardcoded `:gen_tcp.send/2` crashed with FunctionClauseError for the
+  # `wss` (TLS) variant because :gen_tcp doesn't accept an :sslsocket tuple.
   defp request_and_receive_payload(conn, size_bytes, start_time) do
     command = "payload:#{size_bytes}"
     frame = encode_text_frame(command)
 
-    case :gen_tcp.send(conn.socket, frame) do
+    case send_data(conn, frame) do
       :ok ->
         receive_large_payload(conn, size_bytes, start_time)
 

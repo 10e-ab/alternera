@@ -7,7 +7,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   use ReactiveProxyWeb, :live_view
   use ReactiveProxyWeb.PaletteAction
   require Logger
-  require Ash.Query
 
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.PassthroughStatsCollector

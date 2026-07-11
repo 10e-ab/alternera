@@ -6,8 +6,6 @@ defmodule ReactiveProxy.RoutingRules.Cache do
   reducing database queries during request processing.
   """
 
-  require Logger
-
   # ETS table for caching rules per tenant
   @rules_cache_table :routing_rules_cache
 
@@ -64,6 +62,10 @@ defmodule ReactiveProxy.RoutingRules.Cache do
 
   @doc """
   Gets cached rules or fetches and caches them using the provided function.
+
+  `fetch_fn` must return `{:ok, rules}` (cached) or `{:error, reason}` (NOT
+  cached — the call returns `[]` for this request and the next request retries
+  the fetch, so a transient failure is never remembered as "tenant has no rules").
   """
   def get_or_fetch(tenant_id, fetch_fn, opts \\ []) do
     force_refresh = Keyword.get(opts, :force_refresh, false)
@@ -79,9 +81,15 @@ defmodule ReactiveProxy.RoutingRules.Cache do
   end
 
   defp fetch_and_cache(tenant_id, fetch_fn) do
-    rules = fetch_fn.()
-    cached_at = System.system_time(:millisecond)
-    :ets.insert(@rules_cache_table, {tenant_id, rules, cached_at})
-    rules
+    case fetch_fn.() do
+      {:ok, rules} ->
+        cached_at = System.system_time(:millisecond)
+        :ets.insert(@rules_cache_table, {tenant_id, rules, cached_at})
+        rules
+
+      # Fetch failed (logged by the fetch_fn, which has the error context).
+      {:error, _reason} ->
+        []
+    end
   end
 end

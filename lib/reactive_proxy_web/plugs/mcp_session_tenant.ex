@@ -14,8 +14,6 @@ defmodule ReactiveProxyWeb.Plugs.McpSessionTenant do
 
   @behaviour Plug
 
-  require Logger
-
   alias ReactiveProxy.Mcp.SessionStore
 
   @impl true

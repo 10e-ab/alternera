@@ -29,7 +29,7 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host ~c"127.0.0.1"
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @client_ip {127, 0, 0, 3}
   @default_timeout 10_000
 
@@ -1026,9 +1026,14 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
     end
   end
 
+  # RFC 7230 §6.3: HTTP/1.1 connections are persistent by default. A response
+  # is considered keep-alive unless `Connection: close` is explicitly present.
+  # The streaming proxy relays the upstream response verbatim and does not
+  # inject a `Connection: keep-alive` header (FR-002), so the assertion has
+  # to match what the protocol actually promises.
   defp has_keepalive_header?(headers) do
-    connection = Map.get(headers, "connection", "")
-    String.downcase(connection) == "keep-alive"
+    connection = headers |> Map.get("connection", "") |> String.downcase()
+    not String.contains?(connection, "close")
   end
 end
 

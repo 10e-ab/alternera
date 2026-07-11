@@ -694,6 +694,44 @@
               </p>
             </div>
 
+            <div class="border-t border-gray-200 dark:border-gray-700 pt-4 mt-4 space-y-4">
+              <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                Streaming body inspection
+              </h4>
+
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Body inspection cap (bytes)
+                </label>
+                <input
+                  type="number"
+                  name="form[body_inspect_max_bytes]"
+                  value={@form_data["body_inspect_max_bytes"]}
+                  min="0"
+                  step="1024"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  Per-tenant cap on how many decoded body bytes the streaming path will buffer for matchers, body predicates, and inline assertions. Above the cap, body inspection is skipped but forwarding still proceeds. Default 1,048,576 (1&nbsp;MiB). See <code>docs/STREAMING_TENANT_SETTINGS.md</code>.
+                </p>
+              </div>
+
+              <div>
+                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Body inspection required
+                  <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+                    derived
+                  </span>
+                </label>
+                <div class="px-3 py-2 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md text-gray-700 dark:text-gray-300">
+                  {@form_data["body_inspection_required"]}
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  Derived flag — true when any rule, mock, or test reads the request body. Written by the rule compiler; read-only here.
+                </p>
+              </div>
+            </div>
+
             <div :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Protocol Bridging
@@ -889,6 +927,103 @@
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 ml-6">
                 When enabled, compressed responses (gzip/deflate/brotli) are decompressed for storage and inspection.
                 This allows searching and viewing response body content. Disable if you want to store raw compressed data.
+              </p>
+            </div>
+
+            <%!-- T112: Bridge operator controls (FR-013) --%>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                H2 → H1 Streaming Bridge
+              </label>
+              <select
+                name="form[streaming_bridge_h2_to_h1]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option
+                  value="auto"
+                  selected={@form_data["streaming_bridge_h2_to_h1"] == "auto"}
+                >
+                  Auto - bridge engages automatically based on protocol settings (default)
+                </option>
+                <option
+                  value="force_on"
+                  selected={@form_data["streaming_bridge_h2_to_h1"] == "force_on"}
+                >
+                  Force On - always route through H2→H1 translator on protocol mismatch
+                </option>
+                <option
+                  value="disabled"
+                  selected={@form_data["streaming_bridge_h2_to_h1"] == "disabled"}
+                >
+                  Disabled - treat H2→H1 mismatch as bridge refusal
+                </option>
+              </select>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Controls the streaming bridge for HTTP/2 inbound → HTTP/1.1 outbound connections.
+                "Auto" preserves the current automatic behaviour. "Disabled" returns an error or RST_STREAM
+                depending on the Bridge Refusal Action setting below.
+              </p>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                H1 → H2 Streaming Bridge
+              </label>
+              <select
+                name="form[streaming_bridge_h1_to_h2]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option
+                  value="auto"
+                  selected={@form_data["streaming_bridge_h1_to_h2"] == "auto"}
+                >
+                  Auto - bridge engages automatically based on protocol settings (default)
+                </option>
+                <option
+                  value="force_on"
+                  selected={@form_data["streaming_bridge_h1_to_h2"] == "force_on"}
+                >
+                  Force On - always route through H1→H2 bridge on protocol mismatch
+                </option>
+                <option
+                  value="disabled"
+                  selected={@form_data["streaming_bridge_h1_to_h2"] == "disabled"}
+                >
+                  Disabled - treat H1→H2 mismatch as bridge refusal
+                </option>
+              </select>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Controls the streaming bridge for HTTP/1.1 inbound → HTTP/2 outbound connections.
+                "Auto" preserves the current automatic behaviour. "Disabled" returns 403 and closes the connection.
+                Note: the Bridge Refusal Action setting below does not apply to H1 inbound — H1 always returns 403 on refusal.
+              </p>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Bridge Refusal Action
+              </label>
+              <select
+                name="form[bridge_refusal_action]"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option
+                  value="error"
+                  selected={@form_data["bridge_refusal_action"] == "error"}
+                >
+                  Error - return 502 Bad Gateway on bridge refusal (default)
+                </option>
+                <option
+                  value="retry_on_h1"
+                  selected={@form_data["bridge_refusal_action"] == "retry_on_h1"}
+                >
+                  Retry on H1 - emit RST_STREAM(HTTP_1_1_REQUIRED) for H2 inbound, prompting client retry on HTTP/1.1
+                </option>
+              </select>
+              <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                Action taken when a bridge request is refused (H2 inbound only). "Retry on H1" emits
+                RST_STREAM with code HTTP_1_1_REQUIRED per RFC 7540 §11.4 — use only with clients known
+                to support automatic HTTP/1.1 retry. For H1 inbound, this setting always behaves as "Error".
               </p>
             </div>
 
@@ -1101,6 +1236,52 @@
             >
               {if @tenant.enable_response_decompression != false, do: "Enabled", else: "Disabled"}
             </.reactive_badge>
+          </:item>
+          <:item label="Body inspection cap">
+            <.reactive_badge color="blue" variant="small">
+              {format_bytes(@tenant.body_inspect_max_bytes || 1_048_576)}
+            </.reactive_badge>
+          </:item>
+          <:item label="Body inspection required (derived)">
+            <.reactive_badge
+              color={if @tenant.body_inspection_required, do: "purple", else: "gray"}
+              variant="small"
+            >
+              {if @tenant.body_inspection_required,
+                do: "Active — buffering bodies for matchers/predicates",
+                else: "Inactive — no body buffering"}
+            </.reactive_badge>
+          </:item>
+          <%!-- T112: Bridge operator controls (FR-013) --%>
+          <:item label="H2 → H1 Streaming Bridge">
+            <%= case @tenant.streaming_bridge_h2_to_h1 || :auto do %>
+              <% :auto -> %>
+                <.reactive_badge color="blue" variant="small">Auto</.reactive_badge>
+              <% :force_on -> %>
+                <.reactive_badge color="green" variant="small">Force On</.reactive_badge>
+              <% :disabled -> %>
+                <.reactive_badge color="yellow" variant="small">Disabled</.reactive_badge>
+            <% end %>
+          </:item>
+          <:item label="H1 → H2 Streaming Bridge">
+            <%= case @tenant.streaming_bridge_h1_to_h2 || :auto do %>
+              <% :auto -> %>
+                <.reactive_badge color="blue" variant="small">Auto</.reactive_badge>
+              <% :force_on -> %>
+                <.reactive_badge color="green" variant="small">Force On</.reactive_badge>
+              <% :disabled -> %>
+                <.reactive_badge color="yellow" variant="small">Disabled</.reactive_badge>
+            <% end %>
+          </:item>
+          <:item label="Bridge Refusal Action">
+            <%= case @tenant.bridge_refusal_action || :error do %>
+              <% :error -> %>
+                <.reactive_badge color="gray" variant="small">Error (502)</.reactive_badge>
+              <% :retry_on_h1 -> %>
+                <.reactive_badge color="purple" variant="small">
+                  Retry on H1 (RST_STREAM)
+                </.reactive_badge>
+            <% end %>
           </:item>
           <:item label="Recording Mode">
             <.reactive_badge
@@ -1657,6 +1838,23 @@
                 </div>
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Streaming H1 Pool Size
+                  </label>
+                  <input
+                    type="number"
+                    name="form[streaming_h1_pool_size]"
+                    value={@form_data["streaming_h1_pool_size"]}
+                    placeholder="16 (default)"
+                    min="1"
+                    max="32"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    Streaming H1 pool workers per (host, port, scheme) (1-32)
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                     Pool Timeout (ms)
                   </label>
                   <input
@@ -1886,6 +2084,23 @@
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
                     Timeout between receiving data chunks
+                  </p>
+                </div>
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Upstream Connect Timeout (ms)
+                  </label>
+                  <input
+                    type="number"
+                    name="form[upstream_connect_timeout_ms]"
+                    value={@form_data["upstream_connect_timeout_ms"]}
+                    placeholder={"#{@defaults.upstream_connect_timeout_ms} (default)"}
+                    min="100"
+                    max="120000"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    TCP/TLS/H2 handshake timeout when opening a new upstream connection (100-120000)
                   </p>
                 </div>
               </div>

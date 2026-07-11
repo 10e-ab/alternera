@@ -104,10 +104,15 @@ config :reactive_proxy,
     ReactiveProxy.SSL,
     ReactiveProxy.RoutingRules,
     ReactiveProxy.Monitoring,
+    ReactiveProxy.Search,
     ReactiveProxy.Testing,
     ReactiveProxy.Telemetry,
     ReactiveProxy.Observatory
   ],
+  # Note: the legacy `streaming_h1_via_pool` and `streaming_h2_via_holder`
+  # levers were removed in 024 — `H1PoolForwarder` is the sole H1 forwarding
+  # path and `H2HolderCodec` + `H2ConnectionHolder` the sole H2 path; both
+  # flags had zero readers in `lib/`.
   # Show LiveView process memory in the navbar (useful for debugging)
   show_navbar_memory: true,
   # Delay before allowing LiveView hibernation when tab becomes hidden (milliseconds)
@@ -129,6 +134,16 @@ config :reactive_proxy,
     # Directory for storing large request/response bodies
     body_storage_dir: "priv/body_storage"
   ],
+  # Eager (async) H1 pool worker dials: DISABLED. NimblePool's async-init
+  # path (`{ref, result}` completions + demonitor-flush in the pool under
+  # burst) triggered reproducible beam.smp segfaults in ERTS msgq
+  # receive-marker code — 21 node-killing crashes across OTP 27.3.4.14,
+  # 28.3.1 and 28.5.0.3 (2026-07-09/10); zero crashes and 100% success on
+  # every load tier after disabling. The TLS connect gate (see
+  # H1Connection) keeps the inline fallback dials fast, so lazy init costs
+  # nothing measurable. Do NOT flip to true without several full-tier
+  # `https2_https1` load runs + `dmesg | grep segfault` checks.
+  h1_eager_dial: false,
   # Proxy configuration defaults
   # These are the single source of truth for all proxy settings.
   # Runtime config (runtime.exs) only overrides when env vars are explicitly set.
@@ -167,7 +182,7 @@ config :reactive_proxy,
     # Limits concurrent connections in handshake phase to prevent CPU exhaustion
     max_pending_handshakes: 500,
     # Total connection limit across all tenants
-    max_total_connections: 10_000,
+    max_total_connections: 5_000,
 
     # Inbound timeouts (client -> proxy) in milliseconds
     inbound_initial_request_timeout_ms: 30_000,
@@ -300,10 +315,6 @@ config :reactive_proxy,
     api_key_cache_ttl_ms: 60_000,
     # Settings cache refresh interval (SettingsCache GenServer)
     settings_refresh_ms: 300_000,
-    # Protocol negotiation result cache (ProtocolCache)
-    protocol_cache_ttl_ms: 86_400_000,
-    # Protocol blacklist cache - hosts that failed negotiation (ProtocolCache)
-    protocol_blacklist_ttl_ms: 3_600_000,
     # LiveView tenant membership cache (LiveUserAuth)
     tenant_membership_cache_ttl_ms: 300_000
   ],
@@ -469,7 +480,9 @@ config :reactive_proxy,
       "api-key",
       "access-token",
       "authentication",
-      "proxy-authorization"
+      "proxy-authorization",
+      "client-secret",
+      "client_secret"
     ],
     mask_query_params: [
       "token",
@@ -483,7 +496,8 @@ config :reactive_proxy,
       "auth",
       "session_id",
       "sid",
-      "client_secret"
+      "client_secret",
+      "client-secret"
     ],
     mask_body_patterns: [
       # JSON password patterns

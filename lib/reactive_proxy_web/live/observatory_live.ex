@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @pubsub_topic "observatory:runs"
   @page_size 25
 
-  @load_test_protocols ~w(http https http2 http1_http2 http2_http1 https1_https2 https2_https1 websocket http_passthrough https_passthrough)
+  @load_test_protocols ~w(http https http2 http2c http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
 
   @scenario_labels %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
   @valid_scenarios ~w(1 2 3 4 5)

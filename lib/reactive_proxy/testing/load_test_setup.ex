@@ -103,11 +103,13 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
              :http,
              :https,
              :http2,
+             :http2c,
              :http1_http2,
              :http2_http1,
              :https1_https2,
              :https2_https1,
              :websocket,
+             :websocket_tls,
              :http_passthrough,
              :https_passthrough
            ] do
@@ -125,7 +127,14 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         # - HTTP/1.1 outbound protocols (:http2_http1, :https2_https1): fallback is irrelevant
         #   since outbound is already HTTP/1.1, but disable to prevent stale cache edge cases
         disable_fallback =
-          protocol in [:http2, :http1_http2, :http2_http1, :https1_https2, :https2_https1]
+          protocol in [
+            :http2,
+            :http2c,
+            :http1_http2,
+            :http2_http1,
+            :https1_https2,
+            :https2_https1
+          ]
 
         result =
           Tenant.update(
@@ -137,7 +146,12 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               allowed_protocol_bridges: [],
               http2_fallback_to_http1: !disable_fallback,
               outbound_protocol_preference: derive_outbound_preference(allowed_outbound),
-              inbound_protocol_preference: derive_inbound_preference(allowed_inbound)
+              inbound_protocol_preference: derive_inbound_preference(allowed_inbound),
+              # Phase B (feature 024): force the H2→H1 bridge via the
+              # tenant-level setting. The app-env fallback is unreachable for
+              # cached tenants (SettingsCache coalesces nil to :auto), so an
+              # Application.put_env here would be a silent no-op.
+              streaming_bridge_h2_to_h1: bridge_h2_to_h1_from_env()
             },
             authorize?: false
           )
@@ -352,6 +366,10 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # HTTP/2: all protocols both directions
   defp protocol_settings(:http2), do: {@all_inbound_protocols, @all_outbound_protocols}
 
+  # HTTP/2 cleartext (h2c): only h2c on both sides — no TLS in the picture.
+  # Used to isolate HTTP/2 protocol cost from TLS handshake/state-machine cost.
+  defp protocol_settings(:http2c), do: {[:h2c], [:h2c]}
+
   # HTTP1_HTTP2: HTTP/1.1 inbound, all outbound (tests proxy's HTTP/2 upstream capability with H1 client)
   defp protocol_settings(:http1_http2), do: {[:http1, :https1], @all_outbound_protocols}
 
@@ -367,12 +385,22 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # WebSocket: HTTP/1.1 + WS protocols inbound, HTTP/1.1 outbound
   defp protocol_settings(:websocket), do: {[:http1, :https1, :ws, :wss], [:http1, :https1]}
 
+  # WebSocket TLS (wss): same shape as :websocket — both inbound HTTPS
+  # (CONNECT-MITM) and outbound HTTPS need to be allowed for the relay
+  # to connect to the TLS upstream. The actual transport switch is
+  # driven by the client doing CONNECT then `:ssl.connect`.
+  defp protocol_settings(:websocket_tls), do: {[:http1, :https1, :ws, :wss], [:http1, :https1]}
+
   # Passthrough protocols: same as regular HTTP/HTTPS
   defp protocol_settings(:http_passthrough), do: {[:http1], [:http1]}
   defp protocol_settings(:https_passthrough), do: {[:https1], [:https1]}
 
   # Derive outbound_protocol_preference from allowed_outbound_protocols.
   # The proxy code still reads this field for protocol selection and pool sizing.
+  defp bridge_h2_to_h1_from_env do
+    if System.get_env("LOAD_TEST_BRIDGE_H2_TO_H1") == "true", do: :force_on, else: :auto
+  end
+
   defp derive_outbound_preference(allowed_outbound) do
     has_h2 = :h2 in allowed_outbound or :h2c in allowed_outbound
 
@@ -626,7 +654,14 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
         # Disable HTTP/1.1 fallback for load testing (see configure_for_protocol/1 for details)
         disable_fallback =
-          protocol in [:http2, :http1_http2, :http2_http1, :https1_https2, :https2_https1]
+          protocol in [
+            :http2,
+            :http2c,
+            :http1_http2,
+            :http2_http1,
+            :https1_https2,
+            :https2_https1
+          ]
 
         result =
           Tenant.update(

@@ -16,8 +16,6 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.H2DirectWriter
-  alias ReactiveProxy.Proxy.HPAXWriterAgent
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Telemetry.PassthroughMetrics
@@ -53,21 +51,38 @@ defmodule ReactiveProxy.Application do
     # Initialize routing rules cache (ETS table)
     ReactiveProxy.RoutingRules.start_cache()
 
-    # Initialize HTTP/2 direct writer ETS table for bypassing GenServer mailbox
-    H2DirectWriter.init()
-
-    # Initialize per-stream writer ETS table for async socket writes
-    alias ReactiveProxy.Proxy.StreamWriter
-    StreamWriter.init()
-
-    # Initialize HPAX writer registry for per-connection HPACK encoding agents
-    HPAXWriterAgent.start_registry()
+    # Initialize tenant streaming-flags cache (ETS table) — owned by this
+    # application supervisor process so it persists for the proxy's lifetime
+    # instead of being created lazily by short-lived proxy workers.
+    ReactiveProxy.Settings.TenantFlags.init_cache()
 
     # Initialize Observatory live output ETS table for streaming test output
     LiveOutput.init()
 
     # Initialize MCP session store ETS table
     SessionStore.init()
+
+    # TLS connect gate slot table (pid-keyed, waiter-reclaimed) — owned here
+    # so slots survive pool/translator churn and the table exists before the
+    # first outbound dial.
+    ReactiveProxy.Proxy.Streaming.H1Connection.init_tls_gate()
+
+    # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
+    ReactiveProxy.RecordCache.init()
+
+    # Settings ETS table owned here so cached settings survive SettingsCache
+    # restarts (stale-but-usable during a DB outage instead of empty)
+    ReactiveProxy.SettingsCache.init_cache()
+
+    # Record this application start's boot time. ConnectionCleanupWorker uses
+    # it as the sweep cutoff: only connection rows inserted BEFORE this boot
+    # are orphans of a previous run; rows inserted after belong to live
+    # connections and must never be swept.
+    ReactiveProxy.Proxy.ConnectionCleanupWorker.record_boot_time()
+
+    # Snapshot licensing decisions so supervisor inits (which re-run on every
+    # restart) never sit on a live licensing check.
+    ReactiveProxy.Licensing.snapshot_features_at_boot()
 
     # Setup file logging with rotation using Erlang's built-in :logger_std_h
     setup_file_logging()

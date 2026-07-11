@@ -1,0 +1,464 @@
+defmodule ReactiveProxy.Proxy.BodyTee do
+  @moduledoc """
+  Sink-only body capture for the byte-faithful forwarding paths.
+
+  The byte-faithful paths (`ByteFaithfulForward` for HTTP/1.1 and
+  `Streaming.H2Codec` for HTTP/2) forward bytes to the peer via direct
+  socket writes; the bytes captured here are used **only** for recording.
+
+  Three storage modes, picked at `init/1` time:
+
+    * `:memory` — buffer in iodata; default for bodies expected to be small.
+      Once the buffer reaches `:threshold`, transitions automatically to one
+      of the next two modes based on `:on_overflow`.
+    * `:file` — once `:threshold` bytes have been captured, the in-memory
+      buffer is flushed to a file at `BodyStorage`'s canonical path and
+      subsequent bytes go straight to the file. Used when the request's
+      domain is in the tenant's `save_large_payload_to_file_domains`
+      allowlist.
+    * `:truncate` — once `:threshold` bytes have been captured, further
+      bytes are dropped from the recording (forwarding to the peer is
+      independent and continues unimpeded). The recording is marked as
+      truncated, with `total_size` reflecting the true byte count.
+
+  A fourth mode, `:discard`, captures no bytes at all (for tenants with
+  recording disabled or per-stream opt-out).
+
+  This module **does not** read from sockets, decompress, or redact. Those
+  concerns live with the recorder and `BodyStorage`. BodyTee is a pure
+  byte sink with deterministic, threshold-driven mode transitions.
+
+  ## Usage
+
+      tee =
+        BodyTee.init(
+          tenant_id: tenant_id,
+          record_id: record_id,
+          url: url,
+          content_type: content_type,
+          on_overflow: :spill_to_file,           # or :truncate or :discard
+          threshold: BodyStorage.inline_threshold()
+        )
+
+      tee = BodyTee.capture(tee, chunk1)
+      tee = BodyTee.capture(tee, chunk2)
+      ...
+
+      case BodyTee.finalize(tee) do
+        {:inline, body, size, false} -> ...      # in-memory, complete
+        {:inline, body, size, true}  -> ...      # in-memory, truncated
+        {:file, path, size}          -> ...      # spilled to disk
+        {:discarded, size}           -> ...      # nothing captured
+        {:capture_failed, size}      -> ...      # file write failed mid-stream
+      end
+
+  On crash paths where `finalize/1` is not reached, call `discard/1` to
+  close any open file descriptor and remove the partial file.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.HeaderUtils
+
+  @type on_overflow :: :spill_to_file | :truncate | :discard
+
+  @type result ::
+          {:inline, binary(), non_neg_integer(), boolean()}
+          | {:file, String.t(), non_neg_integer()}
+          | {:discarded, non_neg_integer()}
+          | {:capture_failed, non_neg_integer()}
+
+  defstruct [
+    :mode,
+    :on_overflow,
+    :threshold,
+    :tenant_id,
+    :record_id,
+    :url,
+    :content_type,
+    :file_path,
+    :fd,
+    acc: [],
+    acc_size: 0,
+    total_size: 0,
+    truncated?: false,
+    capture_failed?: false
+  ]
+
+  @type t :: %__MODULE__{
+          mode: :memory | :file | :discard,
+          on_overflow: on_overflow(),
+          threshold: non_neg_integer(),
+          tenant_id: String.t() | nil,
+          record_id: String.t() | nil,
+          url: String.t() | nil,
+          content_type: String.t() | nil,
+          file_path: String.t() | nil,
+          fd: :file.io_device() | nil,
+          acc: iodata(),
+          acc_size: non_neg_integer(),
+          total_size: non_neg_integer(),
+          truncated?: boolean(),
+          capture_failed?: boolean()
+        }
+
+  @doc """
+  Initialize a fresh capture.
+
+  Required option: `:on_overflow`. The remaining options are required only
+  for the `:spill_to_file` overflow path:
+
+    * `:tenant_id`     — used for the on-disk path scheme
+    * `:record_id`     — used for the on-disk filename
+    * `:url`           — used for the on-disk filename + extension
+    * `:content_type`  — used for the on-disk extension
+    * `:threshold`     — defaults to `BodyStorage.inline_threshold()`
+
+  When `on_overflow: :discard`, captures nothing — `capture/2` is a no-op
+  except for size accounting and `finalize/1` returns `{:discarded, size}`.
+  """
+  @spec init(keyword()) :: t()
+  def init(opts) do
+    on_overflow = Keyword.fetch!(opts, :on_overflow)
+
+    case on_overflow do
+      :discard ->
+        %__MODULE__{
+          mode: :discard,
+          on_overflow: :discard,
+          threshold: 0
+        }
+
+      mode when mode in [:spill_to_file, :truncate] ->
+        %__MODULE__{
+          mode: :memory,
+          on_overflow: mode,
+          threshold: Keyword.get(opts, :threshold, BodyStorage.inline_threshold()),
+          tenant_id: Keyword.get(opts, :tenant_id),
+          record_id: Keyword.get(opts, :record_id),
+          url: Keyword.get(opts, :url),
+          content_type: Keyword.get(opts, :content_type)
+        }
+    end
+  end
+
+  @doc """
+  Append bytes to the capture. Always updates `total_size`. Below the
+  threshold the bytes are appended to the in-memory accumulator. At the
+  threshold boundary the tee transitions to its overflow mode (`:file`
+  for `:spill_to_file`, marks `truncated?` for `:truncate`, no-op for
+  `:discard`).
+  """
+  @spec capture(t(), binary() | iodata()) :: t()
+  def capture(tee, bytes) when is_binary(bytes), do: capture_binary(tee, bytes)
+
+  def capture(tee, iodata) do
+    capture_binary(tee, IO.iodata_to_binary(iodata))
+  end
+
+  defp capture_binary(tee, <<>>), do: tee
+
+  defp capture_binary(%__MODULE__{mode: :discard, total_size: total} = tee, bytes) do
+    %{tee | total_size: total + byte_size(bytes)}
+  end
+
+  defp capture_binary(%__MODULE__{mode: :file, fd: fd, total_size: total} = tee, bytes) do
+    # :file.write/2 (not IO.binwrite/2): the fd is a :raw device, and
+    # IO.binwrite raises ErlangError on write failure instead of
+    # returning an error tuple — which would crash the capture instead
+    # of degrading it.
+    case :file.write(fd, bytes) do
+      :ok ->
+        %{tee | total_size: total + byte_size(bytes)}
+
+      {:error, reason} ->
+        Logger.error(
+          "[BodyTee] file write failed for #{tee.file_path}: #{inspect(reason)} — " <>
+            "body capture failed; removing partial file"
+        )
+
+        # Close the broken FD and remove the partial file. The in-memory
+        # accumulator was cleared when file mode opened, so there is no
+        # retrievable prefix left — keeping the partial file would only
+        # orphan it on disk, and reporting it as a truncated-inline body
+        # would fabricate a plausible-looking empty capture. Mark the tee
+        # as capture-failed: subsequent bytes are only counted
+        # (`truncated?` short-circuits the memory path), and `finalize/1`
+        # reports `{:capture_failed, total_size}` so recorders store an
+        # honest "no content captured" result. total_size still reflects
+        # true size.
+        _ = File.close(fd)
+        _ = File.rm(tee.file_path)
+
+        %{
+          tee
+          | mode: :memory,
+            fd: nil,
+            file_path: nil,
+            truncated?: true,
+            capture_failed?: true,
+            total_size: total + byte_size(bytes)
+        }
+    end
+  end
+
+  defp capture_binary(%__MODULE__{mode: :memory} = tee, bytes) do
+    bytes_size = byte_size(bytes)
+    new_total = tee.total_size + bytes_size
+
+    cond do
+      tee.truncated? ->
+        # We've already overflowed in :truncate mode. Just account size.
+        %{tee | total_size: new_total}
+
+      tee.acc_size + bytes_size <= tee.threshold ->
+        # Fits entirely in memory.
+        %{
+          tee
+          | acc: [tee.acc, bytes],
+            acc_size: tee.acc_size + bytes_size,
+            total_size: new_total
+        }
+
+      true ->
+        # Crossing the threshold mid-chunk. Split the chunk: the prefix
+        # (first `room` bytes) fills the in-memory accumulator exactly,
+        # the suffix triggers the overflow handler.
+        room = tee.threshold - tee.acc_size
+
+        {prefix, suffix} =
+          if room > 0,
+            do: {binary_part(bytes, 0, room), binary_part(bytes, room, bytes_size - room)},
+            else: {<<>>, bytes}
+
+        tee = %{
+          tee
+          | acc: if(room > 0, do: [tee.acc, prefix], else: tee.acc),
+            acc_size: tee.acc_size + room,
+            total_size: new_total
+        }
+
+        handle_overflow(tee, suffix)
+    end
+  end
+
+  defp handle_overflow(%__MODULE__{on_overflow: :truncate} = tee, _suffix) do
+    %{tee | truncated?: true}
+  end
+
+  defp handle_overflow(%__MODULE__{on_overflow: :spill_to_file} = tee, suffix) do
+    case open_overflow_file(tee) do
+      {:ok, fd, path} ->
+        # Flush the in-memory accumulator (which is now exactly `threshold`
+        # bytes) to the file, then write the suffix that triggered overflow.
+        # :file.write/2 rather than IO.binwrite/2 — see capture_binary/2.
+        with :ok <- :file.write(fd, tee.acc),
+             :ok <- :file.write(fd, suffix) do
+          %{tee | mode: :file, fd: fd, file_path: path, acc: [], acc_size: 0}
+        else
+          {:error, reason} ->
+            Logger.error(
+              "[BodyTee] failed to write to overflow file #{path}: #{inspect(reason)} — degrading to truncate"
+            )
+
+            _ = File.close(fd)
+            _ = File.rm(path)
+            %{tee | truncated?: true}
+        end
+
+      {:error, reason} ->
+        Logger.error(
+          "[BodyTee] failed to open overflow file: #{inspect(reason)} — degrading to truncate"
+        )
+
+        %{tee | truncated?: true}
+    end
+  end
+
+  defp open_overflow_file(tee) do
+    path =
+      BodyStorage.generate_file_path(
+        tee.record_id || "no_record",
+        tee.tenant_id,
+        tee.url || "",
+        tee.content_type || "application/octet-stream"
+      )
+
+    case File.open(path, [:write, :binary, :raw]) do
+      {:ok, fd} -> {:ok, fd, path}
+      {:error, reason} -> {:error, reason}
+    end
+  rescue
+    e ->
+      Logger.error(
+        "[BodyTee] generate_file_path/open raised: #{Exception.format(:error, e, __STACKTRACE__)}"
+      )
+
+      {:error, :path_generation_failed}
+  end
+
+  @doc """
+  Account for bytes that crossed the wire but were never fed through
+  `capture/2` — for bridge paths that forward bytes directly to the peer
+  socket and only hand the recorder a bounded prefix (e.g. the H1→H2
+  translator's `response_body_recorded` capped at `body_inspect_max_bytes`).
+
+  Bumps `total_size` by `size`. When the tee holds inline content
+  (`:memory` mode), the captured bytes are now a strict prefix of the real
+  body, so the capture is also marked truncated — `finalize/1` then
+  returns `{:inline, body, total, true}` and `to_recording_result/2`
+  emits the `is_truncated` storage marker, exactly as if the extra bytes
+  had overflowed a `:truncate` capture. `:discard` and `:file` modes only
+  count the bytes (their results carry no inline-truncation marker).
+  """
+  @spec add_uncaptured_size(t(), non_neg_integer()) :: t()
+  def add_uncaptured_size(%__MODULE__{} = tee, 0), do: tee
+
+  def add_uncaptured_size(%__MODULE__{} = tee, size) when is_integer(size) and size > 0 do
+    tee = %{tee | total_size: tee.total_size + size}
+
+    case tee.mode do
+      :memory -> %{tee | truncated?: true}
+      _ -> tee
+    end
+  end
+
+  @doc """
+  Finalize the capture. Closes the file descriptor if one was opened.
+  Returns one of:
+
+    * `{:inline, body, total_size, truncated?}`
+    * `{:file, path, total_size}`
+    * `{:discarded, total_size}`
+    * `{:capture_failed, total_size}` — a mid-stream file write failed;
+      no captured bytes are retrievable, but `total_size` is the true
+      byte count that crossed the wire
+  """
+  @spec finalize(t()) :: result()
+  def finalize(%__MODULE__{capture_failed?: true, total_size: total}) do
+    {:capture_failed, total}
+  end
+
+  def finalize(%__MODULE__{mode: :discard, total_size: total}) do
+    {:discarded, total}
+  end
+
+  def finalize(%__MODULE__{mode: :file, fd: fd, file_path: path, total_size: total}) do
+    _ = File.close(fd)
+    {:file, path, total}
+  end
+
+  def finalize(%__MODULE__{mode: :memory} = tee) do
+    {:inline, IO.iodata_to_binary(tee.acc), tee.total_size, tee.truncated?}
+  end
+
+  @doc """
+  Release any open file descriptor and remove the partial file. Use on
+  crash / abort paths where `finalize/1` is not reached.
+  """
+  @spec discard(t()) :: :ok
+  def discard(%__MODULE__{mode: :file, fd: fd, file_path: path}) do
+    _ = File.close(fd)
+    _ = File.rm(path)
+    :ok
+  end
+
+  def discard(%__MODULE__{}), do: :ok
+
+  @doc """
+  Finalize a tee and shape the result for the recording pipeline.
+
+  Returns `{body, size, body_storage, content_type}`:
+
+    * `body` — inline bytes (empty for file/discarded modes)
+    * `size` — true byte count that crossed the wire
+    * `body_storage` — `nil` for the common inline-not-truncated case
+      (so the recorder runs the regular pipeline), or `{:ok, map}` for
+      truncated-inline / file / cases where the byte-faithful path
+      already has a complete `BodyStorage.storage_result()`
+    * `content_type` — pulled from the headers map; `nil` if absent
+
+  `headers_map` is the request- or response-headers map. Keys preserve
+  original casing, so content-type / content-encoding hints are looked up
+  case-insensitively (RFC 9110 §5.1). `nil` tee shapes as zero-length empty
+  inline.
+  """
+  @spec to_recording_result(t() | nil, map()) ::
+          {binary(), non_neg_integer(), {:ok, map()} | nil, String.t() | nil}
+  def to_recording_result(nil, _headers_map), do: {<<>>, 0, nil, nil}
+
+  def to_recording_result(%__MODULE__{} = tee, headers_map) do
+    content_type = HeaderUtils.get_header_case_insensitive(headers_map, "content-type")
+    content_encoding = HeaderUtils.get_header_case_insensitive(headers_map, "content-encoding")
+
+    case finalize(tee) do
+      {:inline, body, size, false} ->
+        {body, size, nil, content_type}
+
+      {:inline, body, size, true} ->
+        storage = %{
+          storage_type: detect_inline_storage_type(body),
+          content: body,
+          file_path: nil,
+          content_type: content_type || "application/octet-stream",
+          size: size,
+          is_truncated: true,
+          was_decompressed: false,
+          content_encoding: content_encoding
+        }
+
+        {body, size, {:ok, storage}, content_type}
+
+      {:file, path, size} ->
+        storage = %{
+          storage_type: :file,
+          content: nil,
+          file_path: path,
+          content_type: content_type || "application/octet-stream",
+          size: size,
+          is_truncated: false,
+          was_decompressed: false,
+          content_encoding: content_encoding
+        }
+
+        {<<>>, size, {:ok, storage}, content_type}
+
+      {:discarded, size} ->
+        {<<>>, size, nil, content_type}
+
+      {:capture_failed, size} ->
+        # A mid-stream file write failure lost the captured bytes. Pre-bake
+        # a `:capture_failed` storage map (L1.5,
+        # docs/WS_RECORDER_DROP_RETHINK.md): empty stored content with the
+        # honest size AND an explicit marker, so the lost body is
+        # distinguishable in the DB from a genuinely empty one — NOT a
+        # truncated-inline map that claims an empty prefix was captured.
+        Logger.warning(
+          "[BodyTee] body capture failed mid-stream — recording #{size} byte(s) " <>
+            "with no stored content (marked capture_failed)"
+        )
+
+        storage = %{
+          storage_type: :capture_failed,
+          content: nil,
+          file_path: nil,
+          content_type: content_type || "application/octet-stream",
+          size: size,
+          is_truncated: true,
+          was_decompressed: false,
+          content_encoding: content_encoding
+        }
+
+        {<<>>, size, {:ok, storage}, content_type}
+    end
+  end
+
+  defp detect_inline_storage_type(body) when is_binary(body) do
+    cond do
+      String.contains?(body, <<0>>) -> :inline_binary
+      String.printable?(body) -> :inline_text
+      true -> :inline_binary
+    end
+  end
+end

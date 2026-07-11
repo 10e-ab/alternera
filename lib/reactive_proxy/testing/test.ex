@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Testing.Test do
   """
 
   require Logger
+  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxy.Testing.TestMatcher
 
@@ -144,6 +145,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -187,6 +189,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -231,6 +234,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -489,6 +493,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -536,6 +541,7 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:ok, record}, _context ->
                  TestMatcher.invalidate_host_no_match_cache(record.tenant_id)
                  TestMatcher.invalidate_test_list_cache(record.tenant_id)
+                 refresh_tenant_flags(record.tenant_id)
                  {:ok, record}
 
                _changeset, {:error, error}, _context ->
@@ -613,6 +619,29 @@ defmodule ReactiveProxy.Testing.Test do
 
   defp filter_illegal_headers(_), do: %{}
 
+  # Recompute body_inspection_required for the tenant after a Test
+  # resource change, so PathSelector routes the next request correctly.
+  # Without this, adding/removing a body matcher wouldn't flip the
+  # streaming inspection decision until the next explicit test compile.
+  defp refresh_tenant_flags(tenant_id) when is_binary(tenant_id) do
+    case TenantFlags.refresh_for_tenant(tenant_id) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[TenantFlags] refresh failed after test change for #{tenant_id}: #{inspect(reason)}"
+        )
+
+        :ok
+    end
+  end
+
+  # tenant_id may be nil or `%Ash.NotLoaded{}` — e.g. a destroy whose record
+  # didn't load the attribute (AutoMockCreator.delete_mocks). Nothing to
+  # refresh; skip gracefully instead of crashing the action's after_transaction.
+  defp refresh_tenant_flags(_), do: :ok
+
   # Check if response_text_body exceeds threshold and store to file if needed
   # This enables chunked streaming for large mock response bodies
   defp maybe_store_large_response_body_to_file(changeset) do
@@ -620,8 +649,11 @@ defmodule ReactiveProxy.Testing.Test do
     tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
     cond do
-      # No text body provided
-      is_nil(response_text_body) or response_text_body == "" ->
+      # No concrete text body to evaluate — nil, empty, or an unloaded
+      # attribute (`%Ash.NotLoaded{}`) when the record was fetched with a
+      # restricted `select`. `byte_size/1` would raise on NotLoaded, so guard
+      # on `is_binary/1` before measuring.
+      not is_binary(response_text_body) or response_text_body == "" ->
         changeset
 
       # Body is under threshold - keep inline

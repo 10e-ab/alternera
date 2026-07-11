@@ -15,12 +15,22 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Testing.TestExecutionRecorder
-  alias ReactiveProxy.TrafficRepo
 
   @buffer_table :test_execution_buffer
   @default_flush_interval 200
   @default_flush_batch_size 50
+
+  @doc false
+  # Consumed by RecordingBufferTables, which creates (and owns) this table
+  # before this buffer starts so buffered rows survive a crash of this process.
+  def ets_table_specs do
+    [
+      {@buffer_table,
+       [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]}
+    ]
+  end
 
   # Client API
 
@@ -35,7 +45,24 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
   `broadcast_fn` is a 1-arity function called with the record_id after successful insert.
   """
   def record_async(execution_data, broadcast_fn) do
-    GenServer.cast(__MODULE__, {:record, execution_data, broadcast_fn})
+    # Caller-side write into the RecordingBufferTables-owned buffer table —
+    # survives a restart of this GenServer (the periodic flusher drains
+    # whatever is in the table). The cast only maintains a stats counter.
+    {record_id, db_record} = TestExecutionRecorder.build_db_record(execution_data)
+    # Capture time (wall clock) — gates the live-tail broadcast at flush so a
+    # backlog draining late doesn't stream stale "test executed" events as new.
+    ts = DateTime.utc_now()
+    :ets.insert(@buffer_table, {record_id, {db_record, execution_data, broadcast_fn, ts}})
+
+    GenServer.cast(__MODULE__, :note_recorded)
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.error(
+        "[TestExecutionBuffer] buffer table missing on insert — execution not buffered"
+      )
+
+      :ok
   end
 
   @doc """
@@ -56,14 +83,12 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
 
   @impl true
   def init(opts) do
-    if :ets.whereis(@buffer_table) == :undefined do
-      :ets.new(@buffer_table, [
-        :named_table,
-        :public,
-        :set,
-        {:write_concurrency, true},
-        {:read_concurrency, true}
-      ])
+    # Fallback for standalone starts (tests) — in the application tree the
+    # table already exists, created by RecordingBufferTables.
+    for {name, opts} <- ets_table_specs() do
+      if :ets.whereis(name) == :undefined do
+        :ets.new(name, opts)
+      end
     end
 
     config = %{
@@ -82,11 +107,8 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
   end
 
   @impl true
-  def handle_cast({:record, execution_data, broadcast_fn}, state) do
-    {record_id, db_record} = TestExecutionRecorder.build_db_record(execution_data)
-    ts = System.monotonic_time(:millisecond)
-    :ets.insert(@buffer_table, {record_id, {db_record, execution_data, broadcast_fn, ts}})
-
+  def handle_cast(:note_recorded, state) do
+    # Row already inserted caller-side in record_async/2; this only counts it.
     {:noreply, put_in(state, [:stats, :total], state.stats.total + 1)}
   end
 
@@ -138,81 +160,80 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
   end
 
   defp flush_batch(batch, state) do
+    batch_size = length(batch)
+
     db_records =
       Enum.map(batch, fn {_id, {db_record, _data, _broadcast_fn, _ts}} -> db_record end)
 
-    try do
-      case TrafficRepo.insert_all("test_executions", db_records) do
-        {n, _} when n > 0 ->
-          Enum.each(batch, fn {record_id, {_db_record, execution_data, broadcast_fn, _ts}} ->
-            :ets.delete(@buffer_table, record_id)
+    # Rows are only ever removed from the buffer table when they are durable
+    # in the DB or individually quarantined as poison — never deleted
+    # wholesale on failure (docs/WS_RECORDER_DROP_RETHINK.md). Transient
+    # failures leave the rows for the next flush tick (always scheduled).
+    case RecordingRetry.insert_classified("test_executions", db_records) do
+      {:ok, _inserted} ->
+        Enum.each(batch, fn {record_id, {_db_record, execution_data, broadcast_fn, ts}} ->
+          :ets.delete(@buffer_table, record_id)
+          run_broadcast(broadcast_fn, record_id, execution_data, ts)
+        end)
 
-            try do
-              broadcast_fn.(record_id, execution_data)
-            rescue
-              error ->
-                Logger.error("[TestExecutionBuffer] Broadcast failed: #{inspect(error)}")
-            end
-          end)
+        state = put_in(state, [:stats, :flushed], state.stats.flushed + batch_size)
+        state = put_in(state, [:stats, :flushes], state.stats.flushes + 1)
+        {batch_size, state}
 
-          state = put_in(state, [:stats, :flushed], state.stats.flushed + n)
-          state = put_in(state, [:stats, :flushes], state.stats.flushes + 1)
-          {n, state}
-
-        error ->
-          Logger.error("[TestExecutionBuffer] Bulk insert failed: #{inspect(error)}")
-          {0, state}
-      end
-    rescue
-      e in Postgrex.Error ->
+      {:error, :retriable, e} ->
         Logger.warning(
-          "[TestExecutionBuffer] Batch insert failed, retrying individually: #{inspect(e)}"
+          "[TestExecutionBuffer] Bulk insert of #{batch_size} records hit a transient " <>
+            "error, keeping for retry: #{Exception.message(e)}"
         )
 
-        flush_individually(batch, state)
+        {0, state}
+
+      {:error, :poison, e} ->
+        Logger.warning(
+          "[TestExecutionBuffer] Bulk insert of #{batch_size} records rejected " <>
+            "(#{Exception.message(e)}) — salvaging row-by-row"
+        )
+
+        by_id = Map.new(batch)
+        rows = Enum.map(batch, fn {id, {db_record, _data, _fn, _ts}} -> {id, db_record} end)
+
+        %{durable: durable} =
+          RecordingRetry.salvage_row_by_row("test_executions", rows, "[TestExecutionBuffer]", %{
+            durable: fn id ->
+              {_db_record, execution_data, broadcast_fn, ts} = Map.fetch!(by_id, id)
+              :ets.delete(@buffer_table, id)
+              run_broadcast(broadcast_fn, id, execution_data, ts)
+            end,
+            quarantine: fn id, _e ->
+              :ets.delete(@buffer_table, id)
+            end
+          })
+
+        state =
+          if durable > 0 do
+            state
+            |> put_in([:stats, :flushed], state.stats.flushed + durable)
+            |> put_in([:stats, :flushes], state.stats.flushes + 1)
+          else
+            state
+          end
+
+        {durable, state}
     end
   end
 
-  defp flush_individually(batch, state) do
-    Enum.reduce(batch, {0, state}, fn {record_id, {db_record, execution_data, broadcast_fn, _ts}},
-                                      {flushed, acc_state} ->
-      try do
-        case TrafficRepo.insert_all("test_executions", [db_record]) do
-          {1, _} ->
-            :ets.delete(@buffer_table, record_id)
-
-            try do
-              broadcast_fn.(record_id, execution_data)
-            rescue
-              error ->
-                Logger.error("[TestExecutionBuffer] Broadcast failed: #{inspect(error)}")
-            end
-
-            acc_state = put_in(acc_state, [:stats, :flushed], acc_state.stats.flushed + 1)
-            {flushed + 1, acc_state}
-
-          _ ->
-            :ets.delete(@buffer_table, record_id)
-            {flushed, acc_state}
-        end
-      rescue
-        e in Postgrex.Error ->
-          Logger.error(
-            "[TestExecutionBuffer] Discarding record #{record_id}: #{inspect(e.postgres[:detail])}"
-          )
-
-          :ets.delete(@buffer_table, record_id)
-          {flushed, acc_state}
-      end
-    end)
-    |> then(fn {flushed, state} ->
-      if flushed > 0 do
-        put_in(state, [:stats, :flushes], state.stats.flushes + 1)
-      else
-        state
-      end
-      |> then(&{flushed, &1})
-    end)
+  # Live-tail freshness gate (StreamBuffer.fresh?/1): a backlog draining
+  # after a DB stall must not stream stale "test executed" events as new —
+  # the rows are recorded and visible in history regardless.
+  defp run_broadcast(broadcast_fn, record_id, execution_data, captured_at) do
+    if ReactiveProxy.StreamBuffer.fresh?(captured_at) do
+      broadcast_fn.(record_id, execution_data)
+    else
+      :ok
+    end
+  rescue
+    error ->
+      Logger.error("[TestExecutionBuffer] Broadcast failed: #{inspect(error)}")
   end
 
   defp schedule_flush(interval) do

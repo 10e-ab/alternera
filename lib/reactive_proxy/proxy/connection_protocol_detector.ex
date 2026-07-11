@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.Streaming.H2PrefaceDetector
+
   # HTTP/2 connection preface that clients send with prior knowledge
   @http2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
   @http2_preface_length byte_size(@http2_preface)
@@ -36,13 +38,7 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
         # We need at least 5 bytes for TLS or the HTTP/2 preface start
         case :gen_tcp.recv(socket, 0, 1000) do
           {:ok, data} when byte_size(data) > 0 ->
-            protocol = identify_protocol(data)
-
-            Logger.debug(
-              "[Conn #{connection_id}] Detected protocol: #{inspect(protocol)} from first bytes: #{inspect(binary_part(data, 0, min(10, byte_size(data))))}"
-            )
-
-            {:ok, protocol, data}
+            finish_detection(socket, data, connection_id)
 
           {:error, :timeout} ->
             Logger.warning("[Conn #{connection_id}] Timeout waiting for initial data")
@@ -62,26 +58,65 @@ defmodule ReactiveProxy.Proxy.ConnectionProtocolDetector do
     end
   end
 
+  # `identify_protocol/1` can return `:need_more_bytes` when the data so far
+  # is a true prefix of the H2 preface — keep reading (bounded: the detector
+  # decides definitively once 24 bytes are in, and any divergence is
+  # `:preface_absent` immediately) until a real classification lands.
+  defp finish_detection(socket, data, connection_id) do
+    case identify_protocol(data) do
+      :need_more_bytes ->
+        case :gen_tcp.recv(socket, 0, 1000) do
+          {:ok, more} ->
+            finish_detection(socket, data <> more, connection_id)
+
+          {:error, reason} ->
+            Logger.warning(
+              "[Conn #{connection_id}] Connection ended mid-preface after " <>
+                "#{byte_size(data)} byte(s): #{inspect(reason)}"
+            )
+
+            {:error, reason}
+        end
+
+      protocol ->
+        Logger.debug(
+          "[Conn #{connection_id}] Detected protocol: #{inspect(protocol)} from first bytes: #{inspect(binary_part(data, 0, min(10, byte_size(data))))}"
+        )
+
+        {:ok, protocol, data}
+    end
+  end
+
   @doc """
   Identifies the protocol from the data bytes.
+
+  Returns `:http2_cleartext`, `:tls`, `:http1`, or `:need_more_bytes` when
+  the bytes so far are a true prefix of the HTTP/2 connection preface —
+  callers holding the socket must read more bytes before deciding
+  (`detect_protocol/2` does this internally).
   """
   def identify_protocol(data) when is_binary(data) do
-    cond do
-      # Check for HTTP/2 preface
-      String.starts_with?(data, "PRI * HTTP/2.0") ->
+    case H2PrefaceDetector.detect(data) do
+      :preface_present ->
         :http2_cleartext
 
-      # Check for TLS handshake
-      tls_handshake?(data) ->
-        :tls
+      :need_more_bytes ->
+        :need_more_bytes
 
-      # Check for HTTP/1.x methods
-      http1_request?(data) ->
-        :http1
+      :preface_absent ->
+        cond do
+          # Check for TLS handshake
+          tls_handshake?(data) ->
+            :tls
 
-      # Default to HTTP/1.1 if we can't determine
-      true ->
-        :http1
+          # Check for HTTP/1.x methods
+          http1_request?(data) ->
+            :http1
+
+          # Default to HTTP/1.1 if we can't determine
+          true ->
+            :http1
+        end
     end
   end
 

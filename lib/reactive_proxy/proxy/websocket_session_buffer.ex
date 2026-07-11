@@ -27,9 +27,9 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
-  alias ReactiveProxy.TrafficRepo
 
   # Configuration defaults - lower than ExchangeBuffer since WS sessions are less frequent
   defp default_buffer_threshold,
@@ -51,6 +51,10 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
   @buffer_table :websocket_session_buffer
   @rate_table :websocket_session_rate_counter
 
+  # Interval between retry flushes while failed rows are parked in the buffer
+  # table outside buffering mode (transient DB errors — see RecordingRetry).
+  @retry_interval_ms 1_000
+
   # Client API
 
   def start_link(opts \\ []) do
@@ -71,9 +75,24 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
   @doc """
   Async version - doesn't wait for result.
+
+  Writes the row into the RecordingBufferTables-owned buffer table from the
+  CALLER's process, so it survives a restart of this GenServer (leftover rows
+  drain at init — never dropped). The cast that follows only carries
+  rate-accounting and drain scheduling; losing it during a restart window is
+  harmless.
   """
   def record_session_async(db_record, session_attrs) do
-    GenServer.cast(__MODULE__, {:record, db_record, session_attrs})
+    buffer_record(db_record, session_attrs)
+    GenServer.cast(__MODULE__, :note_recorded)
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.error(
+        "[WebSocketSessionBuffer] buffer table missing on insert — session not buffered"
+      )
+
+      :ok
   end
 
   @doc """
@@ -117,6 +136,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
       config: config,
       buffering: false,
       flush_timer: nil,
+      retry_timer: nil,
       stats: %{
         total_inserts: 0,
         buffered_inserts: 0,
@@ -133,6 +153,21 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
       "[WebSocketSessionBuffer] Started with threshold=#{config.buffer_threshold}/sec, " <>
         "flush_interval=#{config.flush_interval}ms, batch_size=#{config.flush_batch_size}"
     )
+
+    # Rows can survive a crash of this process (the table is owned by
+    # RecordingBufferTables) — drain anything a previous incarnation left.
+    state =
+      case :ets.info(@buffer_table, :size) do
+        0 ->
+          state
+
+        leftover ->
+          Logger.info(
+            "[WebSocketSessionBuffer] #{leftover} buffered records survived a restart, draining"
+          )
+
+          ensure_retry_scheduled(state, 0)
+      end
 
     {:ok, state}
   end
@@ -154,8 +189,14 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
       else
         # Direct insert
         case do_single_insert(db_record, session_attrs) do
-          :ok -> {{:ok, :inserted}, update_stats(state, :direct)}
-          {:error, reason} -> {{:error, reason}, state}
+          :ok ->
+            {{:ok, :inserted}, update_stats(state, :direct)}
+
+          :buffered_for_retry ->
+            {{:ok, :buffered}, state |> update_stats(:buffered) |> ensure_retry_scheduled()}
+
+          {:error, reason} ->
+            {{:error, reason}, state}
         end
       end
 
@@ -181,7 +222,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
   @impl true
   def handle_call(:flush, _from, state) do
     {flushed, state} = do_flush(state)
-    {:reply, {:ok, flushed}, state}
+    {:reply, {:ok, flushed}, maybe_schedule_retry(state)}
   end
 
   @impl true
@@ -190,8 +231,10 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
   end
 
   @impl true
-  def handle_cast({:record, db_record, session_attrs}, state) do
-    # Increment rate counter
+  def handle_cast(:note_recorded, state) do
+    # The row is already in the buffer table (caller-side insert in
+    # record_session_async/2). This cast only does rate accounting and
+    # decides how the row gets drained.
     increment_rate_counter()
 
     # Check current rate and decide mode
@@ -200,13 +243,13 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
     state =
       if state.buffering do
-        buffer_record(db_record, session_attrs)
+        # Flush timer drains on its own cadence
         update_stats(state, :buffered)
       else
-        case do_single_insert(db_record, session_attrs) do
-          :ok -> update_stats(state, :direct)
-          {:error, _reason} -> state
-        end
+        # Direct mode: drain immediately so low-rate sessions keep their
+        # immediate visibility (the old single-insert semantics).
+        {_flushed, state} = do_flush(state)
+        state |> update_stats(:direct) |> maybe_schedule_retry()
       end
 
     {:noreply, state}
@@ -224,7 +267,14 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
         %{state | flush_timer: nil}
       end
 
-    {:noreply, state}
+    {:noreply, maybe_schedule_retry(state)}
+  end
+
+  @impl true
+  def handle_info(:retry_timer, state) do
+    state = %{state | retry_timer: nil}
+    {_flushed, state} = do_flush(state)
+    {:noreply, maybe_schedule_retry(state)}
   end
 
   @impl true
@@ -248,26 +298,26 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
   # Private Functions
 
-  defp create_ets_tables do
-    # Buffer table: stores {id, {db_record, session_attrs, timestamp}}
-    if :ets.whereis(@buffer_table) == :undefined do
-      :ets.new(@buffer_table, [
-        :named_table,
-        :public,
-        :set,
-        {:write_concurrency, true},
-        {:read_concurrency, true}
-      ])
-    end
+  @doc false
+  # Consumed by RecordingBufferTables, which creates (and owns) these tables
+  # before this buffer starts so buffered rows survive a crash of this process.
+  def ets_table_specs do
+    [
+      # Buffer table: stores {id, {db_record, session_attrs, timestamp}}
+      {@buffer_table,
+       [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]},
+      # Rate counter: stores {second_timestamp, count}
+      {@rate_table, [:named_table, :public, :set, {:write_concurrency, true}]}
+    ]
+  end
 
-    # Rate counter: stores {second_timestamp, count}
-    if :ets.whereis(@rate_table) == :undefined do
-      :ets.new(@rate_table, [
-        :named_table,
-        :public,
-        :set,
-        {:write_concurrency, true}
-      ])
+  defp create_ets_tables do
+    # Fallback for standalone starts (tests) — in the application tree the
+    # tables already exist, created by RecordingBufferTables.
+    for {name, opts} <- ets_table_specs() do
+      if :ets.whereis(name) == :undefined do
+        :ets.new(name, opts)
+      end
     end
   end
 
@@ -343,6 +393,9 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
             flush_timer: nil,
             stats: Map.update!(state.stats, :mode_switches, &(&1 + 1))
         }
+        # If the final flush failed (transient DB error), the rows are still
+        # in the table — keep the retry tick alive in direct mode.
+        |> maybe_schedule_retry()
 
       true ->
         state
@@ -365,28 +418,36 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
   defp do_single_insert(db_record, session_attrs) do
     start_time = System.monotonic_time(:microsecond)
 
-    result =
-      case TrafficRepo.insert_all("websocket_sessions", [db_record]) do
-        {1, _} ->
-          duration = System.monotonic_time(:microsecond) - start_time
-          emit_insert_telemetry(:direct, 1, duration)
+    case RecordingRetry.insert_classified("websocket_sessions", [db_record]) do
+      {:ok, _} ->
+        duration = System.monotonic_time(:microsecond) - start_time
+        emit_insert_telemetry(:direct, 1, duration)
 
-          # Broadcast session created
-          broadcast_session_created(session_attrs)
-          :ok
+        # Broadcast session created
+        broadcast_session_created(session_attrs)
+        :ok
 
-        {0, _} ->
-          Logger.error("[WebSocketSessionBuffer] Single insert returned 0 rows")
-          emit_error_telemetry(:no_rows_inserted)
-          {:error, :no_rows_inserted}
+      {:error, :retriable, e} ->
+        # Transient failure — park the row in the buffer table so the retry
+        # tick lands it later. Never dropped (docs/WS_RECORDER_DROP_RETHINK.md).
+        Logger.warning(
+          "[WebSocketSessionBuffer] Single insert hit a transient error, buffering for retry: " <>
+            Exception.message(e)
+        )
 
-        error ->
-          Logger.error("[WebSocketSessionBuffer] Single insert failed: #{inspect(error)}")
-          emit_error_telemetry(:insert_failed)
-          {:error, error}
-      end
+        emit_error_telemetry(:insert_retrying)
+        buffer_record(db_record, session_attrs)
+        :buffered_for_retry
 
-    result
+      {:error, :poison, e} ->
+        Logger.error(
+          "[WebSocketSessionBuffer] QUARANTINED poison session row — the database rejected it " <>
+            "permanently and it will NOT be recorded: #{Exception.message(e)}"
+        )
+
+        emit_error_telemetry(:poison_row_quarantined)
+        {:error, e}
+    end
   end
 
   defp do_flush(state) do
@@ -422,9 +483,11 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
     avg_buffer_latency = Enum.sum(buffer_latencies) / max(batch_size, 1)
     max_buffer_latency = Enum.max(buffer_latencies, fn -> 0 end)
 
-    # Bulk insert
-    case TrafficRepo.insert_all("websocket_sessions", db_records) do
-      {inserted, _} when inserted > 0 ->
+    # Bulk insert. Rows are only ever removed from the buffer table when they
+    # are durable in the DB or individually quarantined as poison — never
+    # deleted wholesale on failure (docs/WS_RECORDER_DROP_RETHINK.md).
+    case RecordingRetry.insert_classified("websocket_sessions", db_records) do
+      {:ok, _inserted} ->
         duration = System.monotonic_time(:microsecond) - start_time
 
         # Remove from buffer and broadcast each session
@@ -433,20 +496,66 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
           broadcast_session_created(session_attrs)
         end)
 
-        emit_insert_telemetry(:bulk, inserted, duration)
-        emit_flush_telemetry(inserted, avg_buffer_latency, max_buffer_latency)
+        emit_insert_telemetry(:bulk, batch_size, duration)
+        emit_flush_telemetry(batch_size, avg_buffer_latency, max_buffer_latency)
 
         state = %{state | stats: Map.update!(state.stats, :flushes, &(&1 + 1))}
-        {inserted, state}
+        {batch_size, state}
 
-      error ->
-        Logger.error("[WebSocketSessionBuffer] Bulk insert failed: #{inspect(error)}")
-        emit_error_telemetry(:bulk_insert_failed)
+      {:error, :retriable, e} ->
+        Logger.warning(
+          "[WebSocketSessionBuffer] Bulk insert of #{batch_size} records hit a transient " <>
+            "error, keeping for retry: #{Exception.message(e)}"
+        )
+
+        emit_error_telemetry(:bulk_insert_retrying)
         {0, state}
+
+      {:error, :poison, e} ->
+        Logger.warning(
+          "[WebSocketSessionBuffer] Bulk insert of #{batch_size} records rejected " <>
+            "(#{Exception.message(e)}) — salvaging row-by-row"
+        )
+
+        emit_error_telemetry(:bulk_insert_rejected)
+
+        by_id = Map.new(batch)
+        rows = Enum.map(batch, fn {id, {db_record, _session_attrs, _ts}} -> {id, db_record} end)
+
+        %{durable: durable} =
+          RecordingRetry.salvage_row_by_row(
+            "websocket_sessions",
+            rows,
+            "[WebSocketSessionBuffer]",
+            %{
+              durable: fn id ->
+                {_db_record, session_attrs, _ts} = Map.fetch!(by_id, id)
+                :ets.delete(@buffer_table, id)
+                broadcast_session_created(session_attrs)
+              end,
+              quarantine: fn id, _e ->
+                :ets.delete(@buffer_table, id)
+                emit_error_telemetry(:poison_row_quarantined)
+              end
+            }
+          )
+
+        {durable, state}
     end
   end
 
+  # Live-tail freshness gate — see WebSocketMessageBuffer's twin and
+  # StreamBuffer.fresh?/1: late-landing rows (backlog drain) are recorded
+  # but not broadcast as news.
   defp broadcast_session_created(session_attrs) do
+    if StreamBuffer.fresh?(session_attrs[:connected_at]) do
+      do_broadcast_session_created(session_attrs)
+    else
+      :ok
+    end
+  end
+
+  defp do_broadcast_session_created(session_attrs) do
     tenant_id = session_attrs.tenant_id
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
     stream_type = ReactiveProxy.StreamTypes.websocket_sessions(tenant_id_str)
@@ -485,6 +594,25 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionBuffer do
 
   defp schedule_rate_cleanup(interval) do
     Process.send_after(self(), :rate_cleanup, interval)
+  end
+
+  # Retry-tick management: while failed rows are parked in the buffer table
+  # and buffering mode is off (no flush timer running), a retry timer keeps
+  # draining them. In buffering mode the flush timer already retries.
+  defp ensure_retry_scheduled(state, delay \\ @retry_interval_ms)
+
+  defp ensure_retry_scheduled(%{retry_timer: nil} = state, delay) do
+    %{state | retry_timer: Process.send_after(self(), :retry_timer, delay)}
+  end
+
+  defp ensure_retry_scheduled(state, _delay), do: state
+
+  defp maybe_schedule_retry(state) do
+    if not state.buffering and :ets.info(@buffer_table, :size) > 0 do
+      ensure_retry_scheduled(state)
+    else
+      state
+    end
   end
 
   defp update_stats(state, :buffered) do

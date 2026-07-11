@@ -474,6 +474,4 @@ defmodule ReactiveProxyWeb.UserShowLive do
     uri = URI.parse(current_uri)
     if uri.query, do: "?" <> uri.query, else: ""
   end
-
-  defp get_query_string(_), do: ""
 end

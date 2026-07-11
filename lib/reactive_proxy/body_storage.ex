@@ -14,7 +14,13 @@ defmodule ReactiveProxy.BodyStorage do
 
   # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
   # HttpProxyServer.init/1 caches this value into persistent_term for zero-cost hot-path reads.
-  defp inline_threshold do
+  @doc """
+  Returns the inline-vs-file storage threshold in bytes. Bodies below this
+  size are stored inline in the database; bodies at or above are either
+  stored to disk (allowlisted domains) or truncated to this size.
+  """
+  @spec inline_threshold() :: non_neg_integer()
+  def inline_threshold do
     :persistent_term.get(
       {ReactiveProxy.Proxy.HttpProxyServer, :streaming_threshold},
       Defaults.body_inline_threshold_bytes()
@@ -135,19 +141,33 @@ defmodule ReactiveProxy.BodyStorage do
     # was_decompressed flag is passed in to track this
     body_to_store = body
 
-    # Use original_body_size if provided (for streaming uploads where body is a placeholder)
-    # Otherwise calculate from actual body
-    size = original_body_size || byte_size(body_to_store)
+    # The inline-vs-file decision uses the DECODED body size (what we're
+    # actually going to store), so that a 700-byte gzip wire body that
+    # decodes to 70 KB still spills to file. `original_body_size` is the
+    # wire (pre-decompression) size — kept for the reported `size` field
+    # only. For streaming uploads where `body` is a placeholder (no bytes
+    # buffered), the caller passes the real size via `original_body_size`
+    # and `byte_size(body_to_store)` is 0; the decoded_size fallback
+    # below preserves the legacy "placeholder + size" contract.
+    decoded_size = byte_size(body_to_store)
+    reported_size = original_body_size || decoded_size
+
+    decision_size =
+      cond do
+        decoded_size > 0 -> decoded_size
+        true -> reported_size
+      end
+
     threshold = inline_threshold()
 
     cond do
       # limit=0 means "no limit" — skip size check, fall through to inline/file storage.
-      (limit = max_body_size(tenant_id)) > 0 and size > limit ->
+      (limit = max_body_size(tenant_id)) > 0 and reported_size > limit ->
         {:error, :body_too_large}
 
-      size <= threshold ->
+      decision_size <= threshold ->
         # Small payloads always stored inline
-        store_inline(body_to_store, content_type, size, headers, false, was_decompressed)
+        store_inline(body_to_store, content_type, reported_size, headers, false, was_decompressed)
 
       # Large payload - check if domain is allowed to store to file
       should_store_to_file?(url, tenant) ->
@@ -156,7 +176,7 @@ defmodule ReactiveProxy.BodyStorage do
           content_type,
           record_id,
           tenant_id,
-          size,
+          reported_size,
           url,
           was_decompressed,
           get_content_encoding(headers)
@@ -168,7 +188,7 @@ defmodule ReactiveProxy.BodyStorage do
         truncate_size = min(byte_size(body_to_store), threshold)
         truncated_body = binary_part(body_to_store, 0, truncate_size)
         # Pass original size and mark as truncated
-        store_inline(truncated_body, content_type, size, headers, true, was_decompressed)
+        store_inline(truncated_body, content_type, reported_size, headers, true, was_decompressed)
     end
   end
 
@@ -489,7 +509,15 @@ defmodule ReactiveProxy.BodyStorage do
     end
   end
 
-  defp generate_file_path(record_id, tenant_id, url, content_type) do
+  @doc """
+  Generates the canonical on-disk path for a body file based on tenant,
+  record id, url, and content type. Creates parent directories as needed.
+
+  Public so callers that stream bodies to disk (e.g. `BodyTee`) write to
+  the same path scheme that `store_body/9` would use.
+  """
+  @spec generate_file_path(String.t(), String.t() | nil, String.t(), String.t()) :: String.t()
+  def generate_file_path(record_id, tenant_id, url, content_type) do
     # Create tenant-based directory structure with date subdirectories
     date = Date.utc_today()
     year = to_string(date.year)
@@ -685,6 +713,34 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   @doc """
+  Decides the overflow strategy for a body whose recording-buffer crosses
+  the inline threshold, given the request URL and tenant id. Returns
+  `:spill_to_file` if the URL's host matches a pattern in the tenant's
+  `save_large_payload_to_file_domains`, otherwise `:truncate`.
+
+  Used by `ReactiveProxy.Proxy.BodyTee.init/1` callers in the byte-faithful
+  paths so they consume the same allowlist as the legacy parse-reserialize
+  path. tenant_id may be nil — returns `:truncate` in that case.
+  """
+  @spec overflow_strategy_for(String.t(), String.t() | nil) :: :spill_to_file | :truncate
+  def overflow_strategy_for(_url, nil), do: :truncate
+
+  def overflow_strategy_for(url, tenant_id) when is_binary(url) and is_binary(tenant_id) do
+    patterns = ReactiveProxy.Settings.get_save_large_payload_to_file_domains(tenant_id)
+    if matches_any_pattern?(url, patterns), do: :spill_to_file, else: :truncate
+  end
+
+  def overflow_strategy_for(_, _), do: :truncate
+
+  defp matches_any_pattern?(_url, []), do: false
+  defp matches_any_pattern?(_url, nil), do: false
+
+  defp matches_any_pattern?(url, patterns) when is_list(patterns) do
+    host = URI.parse(url).host || ""
+    Enum.any?(patterns, &match_domain_pattern?(host, &1))
+  end
+
+  @doc """
   Checks if a URL matches any of the tenant's file storage domain patterns.
   Returns true if the URL should be stored to file based on domain patterns.
   """
@@ -765,9 +821,24 @@ defmodule ReactiveProxy.BodyStorage do
         {body, false}
 
       encoding when encoding in ["gzip", "x-gzip", "deflate", "br", "zstd"] ->
-        case ReactiveProxy.Compression.decompress(body, encoding) do
+        # Capped: a compressed body under the inline threshold can be a
+        # decompression bomb inflating to gigabytes — the storage path must
+        # never materialize unbounded output (docs/WS_RECORDER_DROP_RETHINK.md
+        # audit). Over the ceiling we store the compressed bytes as-is, same
+        # as any other decompression failure.
+        cap = ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+
+        case ReactiveProxy.Compression.decompress_capped(body, encoding, cap) do
           {:ok, decompressed} ->
             {decompressed, true}
+
+          {:error, :decompressed_too_large} ->
+            Logger.warning(
+              "Body (#{encoding}) decompresses past the #{cap}-byte storage ceiling — " <>
+                "storing compressed as-is"
+            )
+
+            {body, false}
 
           {:error, reason} ->
             Logger.warning("Failed to decompress body (#{encoding}): #{inspect(reason)}")
@@ -780,20 +851,17 @@ defmodule ReactiveProxy.BodyStorage do
     end
   end
 
-  defp maybe_decompress_body(body, _headers) when is_binary(body) do
-    {body, false}
-  end
-
   defp get_content_encoding(headers) when is_map(headers) do
-    Enum.find_value(
-      ["content-encoding", "Content-Encoding", "CONTENT-ENCODING"],
-      fn key ->
-        case Map.get(headers, key) do
-          value when is_binary(value) and value != "" -> String.downcase(value)
-          _ -> nil
-        end
+    # Header keys are stored original-case (project convention), so match the
+    # field name case-INSENSITIVELY rather than guessing a fixed set of casings —
+    # an upstream sending e.g. `Content-encoding: gzip` would otherwise skip
+    # storage-side decompression entirely.
+    Enum.find_value(headers, fn {key, value} ->
+      if is_binary(key) and String.downcase(key) == "content-encoding" and
+           is_binary(value) and value != "" do
+        String.downcase(value)
       end
-    )
+    end)
   end
 
   defp get_content_encoding(_), do: nil

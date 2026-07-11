@@ -5,7 +5,6 @@ defmodule Mix.Tasks.TestSsl do
   Usage: mix test_ssl [hostname]
   """
   use Mix.Task
-  require Logger
 
   alias ReactiveProxy.SSL.CertificateManager
 
@@ -48,10 +47,8 @@ defmodule Mix.Tasks.TestSsl do
 
   defp test_certificate_generation(host) do
     # Initialize certificate manager
-    case CertificateManager.init() do
-      :ok -> IO.puts("   ✓ Certificate manager initialized")
-      error -> IO.puts("   ✗ Failed to init cert manager: #{inspect(error)}")
-    end
+    :ok = CertificateManager.init()
+    IO.puts("   ✓ Certificate manager initialized")
 
     # Get certificate for the host
     case CertificateManager.get_certificate_for_domain(host) do

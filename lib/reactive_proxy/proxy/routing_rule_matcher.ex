@@ -284,13 +284,14 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
         true
 
       {port_str, port} when is_binary(port_str) and is_integer(port) ->
-        String.to_integer(port_str) == port
+        case Integer.parse(port_str) do
+          {parsed, ""} -> parsed == port
+          _ -> false
+        end
 
       _ ->
         false
     end
-  rescue
-    _ -> false
   end
 
   defp evaluate_condition_object(%{"type" => "client_ip"} = condition, request) do
@@ -578,7 +579,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   defp get_boolean_field("has_query_params", request) do
     # Check if request has query parameters
-    query_string = request[:query_string] || ""
+    query_string = request[:query_string]
     query_string != nil and query_string != ""
   end
 

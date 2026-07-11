@@ -15,8 +15,6 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   proxy shutdown. It is one of:
 
   - `nil` — no protocol-aware shutdown registered yet (pending connection)
-  - `{:http2, genserver_pid}` — HTTP/2 GenServer pid; receives a `:graceful_shutdown`
-    cast that triggers a GOAWAY frame and drains in-flight streams
   - `{:websocket, loop_pid}` — WebSocket relay loop pid; receives a `:graceful_shutdown`
     message that triggers a Close(1001) frame
   - `{:sync_socket, socket, :gen_tcp | :ssl}` — HTTP/1.1 or HTTPS socket owned by a
@@ -29,7 +27,6 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
 
   require Logger
 
-  alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Settings.Defaults
 
   @table :proxy_connections
@@ -450,14 +447,11 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   # Signal dispatch policy — returns updated counts.
 
   defp dispatch_signal(_conn_type, {:http2, h2_pid}, _tracking_pid, counts) do
-    if Process.alive?(h2_pid) do
-      try do
-        Http2Handler.graceful_shutdown(h2_pid)
-      catch
-        :exit, _ -> :ok
-      end
-    end
-
+    # Streaming H2 codecs (`H2HolderCodec`, a plain receive loop — the legacy
+    # GenServer handler was deleted in 024 T074) receive `:graceful_shutdown`
+    # so they can emit GOAWAY(NO_ERROR) and drain in-flight streams before
+    # exiting. send/2 to a dead pid silently drops, so no rescue is needed.
+    send(h2_pid, :graceful_shutdown)
     Map.update!(counts, :http2, &(&1 + 1))
   end
 
@@ -481,8 +475,8 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
     # No protocol negotiated yet — nothing to drain, kill now.
     # The _target wildcard handles the nil case (normal) and the edge case
     # where set_shutdown_target was called before set_type transitioned away
-    # from :pending. Note: if a :pending connection somehow has a {:http2,...}
-    # or {:websocket,...} target, the target-specific clauses above match
+    # from :pending. Note: if a :pending connection somehow has a
+    # {:websocket,...} target, the target-specific clauses above match
     # first (Elixir dispatches on the most specific pattern), so this clause
     # only fires for nil or unrecognized target shapes.
     Process.exit(tracking_pid, :shutdown)
@@ -541,7 +535,13 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
       )
 
       Process.demonitor(ref, [:flush])
-      Process.exit(pid, :shutdown)
+      # :kill, not :shutdown — this is the last resort for connections that
+      # ignored the graceful signal and the socket nudge. The streaming H2
+      # codec (and other trap_exit handlers) convert a :shutdown exit signal
+      # into an ignorable {:EXIT, _, :shutdown} message, so :shutdown here
+      # left them alive forever while shutdown_all counted them as killed.
+      # :kill cannot be trapped.
+      Process.exit(pid, :kill)
     end)
   end
 

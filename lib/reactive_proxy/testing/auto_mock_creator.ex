@@ -80,6 +80,39 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
+  @doc """
+  Same contract as `create_test/4`, but accepts the in-memory exchange
+  view (a map shaped like `Ash.get(HttpExchange, _, ...)` would
+  return) instead of an `exchange_id` — produced by
+  `HttpExchangeRecorder.build_and_record_async/4` and threaded
+  through `Recording.emit/2`.
+
+  Used by the streaming H1 pool's `maybe_trigger_auto_mock/4` so the
+  caller doesn't need to poll the DB waiting for the async commit to
+  land. The exchange view carries every field the downstream
+  `create_test_from_exchange/*` helpers read (method, url, headers,
+  bodies, storage metadata, response_time_us, ...) — see
+  `HttpExchangeRecorder.build_exchange_from_attrs/3`.
+  """
+  def create_test_from_view(exchange_view, test_id, tenant_id, opts \\ [])
+      when is_map(exchange_view) do
+    actor = SystemActor.new()
+    exchange_id = Map.get(exchange_view, :id)
+
+    result = do_create_test(exchange_view, exchange_id, test_id, tenant_id, actor, opts)
+
+    case result do
+      {:ok, _} ->
+        TestMatcher.invalidate_host_no_match_cache(tenant_id)
+        TestMatcher.invalidate_test_list_cache(tenant_id)
+
+      _ ->
+        :ok
+    end
+
+    result
+  end
+
   defp do_create_test(exchange, exchange_id, test_id, tenant_id, actor, opts) do
     include_url = Keyword.get(opts, :include_url)
     exclude_url = Keyword.get(opts, :exclude_url)
@@ -227,11 +260,47 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     )
 
     actor = SystemActor.new()
+
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
+           actor: actor,
+           tenant: tenant_id
+         ) do
+      {:ok, exchange} when not is_nil(exchange) ->
+        do_update_mock_from_exchange(exchange, exchange_id, test_id, tenant_id, actor, opts)
+
+      {:ok, nil} ->
+        Logger.error("[AutoMockCreator] Exchange #{exchange_id} not found for update")
+        {:error, :exchange_not_found}
+
+      {:error, error} ->
+        Logger.error("[AutoMockCreator] Failed to fetch exchange for update: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Same contract as `update_mock/4`, but accepts the in-memory
+  exchange view directly — see `create_test_from_view/4` for the
+  rationale. Threaded from `Recording.emit/2` so the streaming H1
+  pool's `maybe_trigger_auto_mock/4` doesn't need to poll the DB.
+  """
+  def update_mock_from_view(exchange_view, test_id, tenant_id, opts \\ [])
+      when is_map(exchange_view) do
+    exchange_id = Map.get(exchange_view, :id)
+
+    Logger.info(
+      "[AutoMockCreator] Updating test with test_id=#{test_id} from in-memory exchange #{exchange_id}"
+    )
+
+    actor = SystemActor.new()
+    do_update_mock_from_exchange(exchange_view, exchange_id, test_id, tenant_id, actor, opts)
+  end
+
+  defp do_update_mock_from_exchange(exchange, exchange_id, test_id, tenant_id, actor, opts) do
     labels = Keyword.get(opts, :labels, %{})
     types = Keyword.get(opts, :types)
     delay = Keyword.get(opts, :delay)
 
-    # Find all tests by test_id header condition (direct DB lookup, bypasses compiled module cache)
     tests = find_all_tests_by_test_id(test_id, tenant_id)
 
     tests =
@@ -250,49 +319,27 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         {:error, :not_found}
 
       tests ->
-        # Fetch exchange once to avoid N+1 queries
-        case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id,
-               actor: actor,
-               tenant: tenant_id
-             ) do
-          {:ok, exchange} when not is_nil(exchange) ->
-            # Find the specific test that matches this request using the
-            # full matching logic (conditions, URL, method, headers, etc.)
-            # Without this, ALL tests with the same test_id get overwritten
-            # with one exchange's response data.
-            request_data = Keyword.get(opts, :request_data)
-            matched_test = find_matching_test_for_update(request_data, tests, tenant_id)
+        request_data = Keyword.get(opts, :request_data)
+        matched_test = find_matching_test_for_update(request_data, tests, tenant_id)
 
-            results =
-              Enum.map(matched_test, fn test ->
-                apply_exchange_update(
-                  test,
-                  exchange,
-                  exchange_id,
-                  tenant_id,
-                  actor,
-                  labels,
-                  test_id,
-                  delay
-                )
-              end)
-
-            Enum.find(results, List.first(results), fn
-              {:ok, _} -> true
-              _ -> false
-            end)
-
-          {:ok, nil} ->
-            Logger.error("[AutoMockCreator] Exchange #{exchange_id} not found for update")
-            {:error, :exchange_not_found}
-
-          {:error, error} ->
-            Logger.error(
-              "[AutoMockCreator] Failed to fetch exchange for update: #{inspect(error)}"
+        results =
+          Enum.map(matched_test, fn test ->
+            apply_exchange_update(
+              test,
+              exchange,
+              exchange_id,
+              tenant_id,
+              actor,
+              labels,
+              test_id,
+              delay
             )
+          end)
 
-            {:error, error}
-        end
+        Enum.find(results, List.first(results), fn
+          {:ok, _} -> true
+          _ -> false
+        end)
     end
   end
 
@@ -401,16 +448,25 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   # Type-aware: a mock existing won't block spy creation and vice versa.
   # Caches are invalidated once in create_test before this is called.
   defp test_of_type_already_exists?(request_data, tenant_id, test_type) do
-    # First try direct DB lookup by test_id header (reliable, bypasses compiled module cache)
     test_id = get_test_id_from_request(request_data)
 
     if test_id do
-      case find_test_by_test_id_and_type(test_id, tenant_id, test_type) do
-        nil -> false
-        _test -> true
-      end
+      # A single test_id can group MANY tests of the same type — e.g. one mock
+      # per upstream endpoint in a call flow (a primary request plus the
+      # downstream sub-calls it triggers, all tagged with the same
+      # REACTIVE-PROXY-TEST-ID). A duplicate therefore exists only when an
+      # existing test of this id+type actually MATCHES this request's
+      # URL/method/body — NOT merely when ANY test with this id exists.
+      # (Keying on id alone made only the first sub-call create a mock and
+      # skipped all the rest.) Loading by id straight from the DB avoids the
+      # compiled-matcher cache being stale for tests created earlier in the
+      # same flow.
+      test_id
+      |> find_all_tests_by_test_id(tenant_id)
+      |> Enum.filter(&(&1.type == test_type))
+      |> Enum.any?(&TestMatcher.matches?(&1, request_data))
     else
-      # Fall back to full matching if no test_id header
+      # No test_id header — fall back to full pattern matching.
       case TestMatcher.find_matching_test(request_data, tenant_id) do
         {:ok, test, _match_info} -> test.type == test_type
         _ -> false
@@ -427,9 +483,12 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   defp find_all_tests_by_test_id(test_id, tenant_id) do
     actor = SystemActor.new()
 
+    # Load full records (no restrictive `select`): the matched tests are fed
+    # straight into `Ash.update/3`, whose `:update` change reads
+    # `response_text_body` — a restricted select leaves it `%Ash.NotLoaded{}`
+    # and the change crashes (`byte_size(NotLoaded)`).
     query =
       Test
-      |> Ash.Query.select([:id, :type, :conditions, :assertions, :labels, :tenant_id])
       |> Ash.Query.filter(
         fragment(
           "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",
@@ -451,37 +510,17 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
-  defp find_test_by_test_id_and_type(test_id, tenant_id, test_type) do
-    actor = SystemActor.new()
-
-    query =
-      Test
-      |> Ash.Query.select([:id, :type, :conditions, :assertions, :labels, :tenant_id])
-      |> Ash.Query.filter(
-        fragment(
-          "EXISTS (SELECT 1 FROM jsonb_each(?) c WHERE c.value->>'type' = 'header' AND upper(c.value->>'field') = 'REACTIVE-PROXY-TEST-ID' AND c.value->>'value' = ?)",
-          conditions,
-          ^test_id
-        )
-      )
-      |> Ash.Query.filter(type == ^test_type)
-
-    case Ash.read_one(query, actor: actor, tenant: tenant_id) do
-      {:ok, test} ->
-        test
-
-      {:error, error} ->
-        Logger.error(
-          "[AutoMockCreator] Failed to read test for test_id=#{test_id}, type=#{test_type}: #{inspect(error)}"
-        )
-
-        nil
-    end
-  end
-
   # Find the specific test that matches this request using TestMatcher's
   # condition evaluation. Returns a list with the single matched test,
   # or all tests as fallback if request_data is unavailable.
+  # A single test-id-matched candidate is unambiguous — update it directly.
+  # `find_all_tests_by_test_id/2` already matched on the REACTIVE-PROXY-TEST-ID
+  # header condition, so re-running the full `TestMatcher.find_matching_test/2`
+  # here is both redundant and fragile (compiled-rule/mock cache misses make it
+  # intermittently return `[]`, silently dropping the update).
+  defp find_matching_test_for_update(_request_data, [single_test], _tenant_id),
+    do: [single_test]
+
   defp find_matching_test_for_update(nil, _tests, _tenant_id) do
     Logger.warning("[AutoMockCreator] No request_data for update, skipping")
     []
@@ -793,8 +832,6 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       String.downcase(to_string(k)) in @sensitive_headers
     end)
   end
-
-  defp strip_sensitive_headers(headers), do: headers
 
   defp strip_query_string(url) do
     uri = URI.parse(url)

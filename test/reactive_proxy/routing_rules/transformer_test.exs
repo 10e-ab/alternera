@@ -64,6 +64,39 @@ defmodule ReactiveProxy.RoutingRules.TransformerTest do
       assert result.headers["Host"] == "backend.internal"
     end
 
+    test "host rewrite replaces the existing host header in place, preserving its case" do
+      # Real inbound HTTP/1.1 requests carry a lowercase "host" header. The
+      # rewrite must replace its VALUE without (a) leaving a duplicate key that
+      # coalesces on the wire into `Host: original, target` (RFC 7230 §3.2.2),
+      # or (b) rewriting the header-name casing the client sent.
+      request = %{
+        url: "https://mule.local:443/test",
+        host: "mule.local:443",
+        headers: %{"host" => "mule.local:443"}
+      }
+
+      rules = [
+        %{
+          request_transformations: [
+            %{"type" => "rewrite_host", "target_host" => "localhost:8110"}
+          ]
+        }
+      ]
+
+      result = RoutingRuleTransformer.apply_request_transformations(request, rules)
+
+      host_keys =
+        result.headers
+        |> Map.keys()
+        |> Enum.filter(&(String.downcase(to_string(&1)) == "host"))
+
+      assert host_keys == ["host"],
+             "expected exactly one Host header preserving original case, got #{inspect(host_keys)}"
+
+      assert result.headers["host"] == "localhost:8110"
+      assert result.host == "localhost:8110"
+    end
+
     test "applies host rewrite with port" do
       request = %{
         url: "http://frontend.com:8080/test",

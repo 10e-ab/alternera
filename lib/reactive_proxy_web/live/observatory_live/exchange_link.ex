@@ -101,6 +101,4 @@ defmodule ReactiveProxyWeb.ObservatoryLive.ExchangeLink do
     |> DateTime.truncate(:second)
     |> Calendar.strftime("%Y-%m-%dT%H:%M:%S")
   end
-
-  defp local_iso(_, _), do: ""
 end

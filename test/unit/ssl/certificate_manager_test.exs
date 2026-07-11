@@ -288,6 +288,25 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert output =~ "OK"
     end
 
+    test "regenerates an empty/corrupt cached cert instead of serving it" do
+      # Regression: a failed signing (e.g. the wedged-serial incident) can leave
+      # a 0-byte `.pem`. The cache checked only `File.exists?`, so it returned the
+      # empty file and every TLS handshake failed with `{:certfile, _, :no_certs}`.
+      {:ok, cert_path, _key} = CertificateManager.get_certificate_for_domain("empty-regen.com")
+      assert File.read!(cert_path) =~ "BEGIN CERTIFICATE"
+
+      # Simulate the corruption + the handshake-failure recovery that evicts the
+      # broken cert from the ETS fast-path cache.
+      File.write!(cert_path, "")
+      assert File.stat!(cert_path).size == 0
+      CertificateManager.invalidate_cert_file(cert_path)
+
+      # Next request must NOT hand back the empty file — it must regenerate.
+      {:ok, cert_path2, _key2} = CertificateManager.get_certificate_for_domain("empty-regen.com")
+      assert File.read!(cert_path2) =~ "BEGIN CERTIFICATE"
+      assert File.stat!(cert_path2).size > 0
+    end
+
     test "certificates have correct validity period" do
       {:ok, cert_path, _key_path} = CertificateManager.get_certificate_for_domain("validity.com")
 
@@ -334,32 +353,29 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     test "private keys match certificates" do
       {:ok, cert_path, key_path} = CertificateManager.get_certificate_for_domain("keypair.com")
 
-      # Get modulus from certificate
-      {cert_mod, 0} =
+      # Compare public keys (works for any key type, unlike -modulus which is RSA-only)
+      {cert_pub, 0} =
         System.cmd("openssl", [
           "x509",
           "-in",
           cert_path,
           "-noout",
-          "-modulus"
+          "-pubkey"
         ])
 
-      # Get modulus from key
-      {key_mod, 0} =
+      {key_pub, 0} =
         System.cmd(
           "openssl",
           [
-            "rsa",
+            "pkey",
             "-in",
             key_path,
-            "-noout",
-            "-modulus"
+            "-pubout"
           ],
           stderr_to_stdout: true
         )
 
-      # Moduli should match
-      assert cert_mod == key_mod
+      assert cert_pub == key_pub
     end
   end
 
@@ -446,6 +462,46 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       # Serial file should be valid again
       content = File.read!(serial_file)
       assert content =~ ~r/^[0-9A-F]+$/
+    end
+
+    test "serial hex is always even length (OpenSSL requires it)" do
+      # Regression: serials whose natural hex is odd-length (e.g. 0x110 -> "110")
+      # were written verbatim, and `openssl x509 -CAserial` rejects them with
+      # "a2i_ASN1_INTEGER: odd number of chars", wedging all cert signing.
+      for {n, expected} <- [
+            {1, "01"},
+            {15, "0F"},
+            {16, "10"},
+            {255, "FF"},
+            {256, "0100"},
+            {272, "0110"},
+            {273, "0111"}
+          ] do
+        hex = CertificateManager.even_length_serial_hex(n)
+        assert hex == expected
+        assert rem(String.length(hex), 2) == 0, "#{n} -> #{hex} is odd length"
+      end
+    end
+
+    test "repairs an odd-length (but valid hex) serial by padding, preserving value" do
+      {:ok, pid} = CertificateManager.start_link()
+      ref = Process.monitor(pid)
+      GenServer.stop(pid, :normal)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _} -> :ok
+      after
+        1000 -> :ok
+      end
+
+      serial_file = Path.join(@test_ca_dir, "ca-cert.srl")
+      File.write!(serial_file, "110\n")
+
+      {:ok, _pid2} = CertificateManager.start_link()
+
+      content = String.trim(File.read!(serial_file))
+      assert content == "0110"
+      assert rem(String.length(content), 2) == 0
     end
   end
 end

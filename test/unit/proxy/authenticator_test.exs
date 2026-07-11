@@ -323,4 +323,152 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       assert auth_info2.tenant_id == tenant2.id
     end
   end
+
+  describe "internal token auth" do
+    alias ReactiveProxy.Proxy.InternalAuth
+
+    test "a valid token on loopback authenticates to the token's tenant" do
+      token = InternalAuth.issue("tenant-from-token", record_exchange: true)
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, info} = Authenticator.authenticate(headers, "127.0.0.1")
+      assert info.method == "internal"
+      assert info.tenant_id == "tenant-from-token"
+      assert info.record_exchange == true
+    end
+
+    test "carries record_exchange: false" do
+      token = InternalAuth.issue("tenant-from-token", record_exchange: false)
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{record_exchange: false}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+    end
+
+    test "the token wins over loopback IP attribution", %{tenant: tenant} do
+      # Map 127.0.0.1 to a real tenant via IP auth; the token must still take
+      # precedence and name its own tenant, not the IP-mapped one.
+      proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
+      _ip = create_proxy_ip(proxy_user, tenant, "127.0.0.1")
+
+      token = InternalAuth.issue("tenant-from-token")
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{method: "internal", tenant_id: "tenant-from-token"}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+    end
+
+    test "a token from a non-loopback client is NOT honored (and stays unspent)" do
+      token = InternalAuth.issue("tenant-from-token")
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      # Non-loopback: token path is skipped, falls through to IP/basic auth,
+      # which has no mapping for this IP -> error. Crucially NOT "internal".
+      assert {:error, _} = Authenticator.authenticate(headers, "203.0.113.5")
+
+      # The token was not consumed by the rejected attempt — it still works
+      # on a subsequent loopback request.
+      assert {:ok, nil, %{method: "internal"}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+    end
+
+    test "an already-spent token on loopback falls through (single-use)" do
+      token = InternalAuth.issue("tenant-from-token")
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{method: "internal"}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+
+      # Second use: token spent -> not internal. No loopback IP mapping here,
+      # so it errors rather than returning an internal result.
+      refute match?(
+               {:ok, _, %{method: "internal"}},
+               Authenticator.authenticate(headers, "127.0.0.1")
+             )
+    end
+  end
+
+  describe "internal token auth — security boundary" do
+    alias ReactiveProxy.Proxy.InternalAuth
+
+    @loopback_ips ["127.0.0.1", "127.0.0.5", "::1", "::ffff:127.0.0.1"]
+    # Public/remote + IPs crafted to slip past a naive prefix check.
+    @non_loopback_ips [
+      "203.0.113.5",
+      "10.0.0.3",
+      "0.0.0.0",
+      "unknown",
+      # suffix-injection attempts — must NOT be treated as loopback
+      "127.0.0.1.evil.com",
+      "127.0.0.1 ",
+      "127.0.0.1\t",
+      "1270.0.0.1",
+      # an attacker-controlled host header value can't make us loopback either
+      "127.0.0.1;127.0.0.1"
+    ]
+
+    test "a valid token is honored from every loopback form" do
+      for ip <- @loopback_ips do
+        token = InternalAuth.issue("tenant-sec")
+        headers = %{"proxy-authorization" => "Internal " <> token}
+
+        assert {:ok, nil, %{method: "internal", tenant_id: "tenant-sec"}} =
+                 Authenticator.authenticate(headers, ip),
+               "expected #{ip} to be treated as loopback"
+      end
+    end
+
+    test "a valid token is REJECTED and NOT consumed from non-loopback / spoofed IPs" do
+      for ip <- @non_loopback_ips do
+        token = InternalAuth.issue("tenant-sec")
+        headers = %{"proxy-authorization" => "Internal " <> token}
+
+        # Not honored as internal from a non-loopback peer...
+        refute match?(
+                 {:ok, _, %{method: "internal"}},
+                 Authenticator.authenticate(headers, ip)
+               ),
+               "#{ip} must NOT be accepted as loopback"
+
+        # ...and the token survives (the rejected remote attempt didn't spend
+        # it), so a legitimate loopback caller can still use it.
+        assert {:ok, nil, %{method: "internal"}} =
+                 Authenticator.authenticate(headers, "127.0.0.1"),
+               "#{ip} rejection must not consume the token"
+      end
+    end
+
+    test "remote brute-force can't guess a token (random unknown tokens fail)" do
+      for _ <- 1..50 do
+        guess = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
+        headers = %{"proxy-authorization" => "Internal " <> guess}
+
+        # Even on loopback, an unissued token is rejected.
+        refute match?(
+                 {:ok, _, %{method: "internal"}},
+                 Authenticator.authenticate(headers, "127.0.0.1")
+               )
+      end
+    end
+
+    test "a non-internal scheme is never treated as a token" do
+      token = InternalAuth.issue("tenant-sec")
+
+      for value <- ["Basic " <> token, "Bearer " <> token, token, "internalish " <> token] do
+        headers = %{"proxy-authorization" => value}
+
+        refute match?(
+                 {:ok, _, %{method: "internal"}},
+                 Authenticator.authenticate(headers, "127.0.0.1")
+               ),
+               "scheme in #{inspect(value)} must not authenticate as internal"
+      end
+
+      # The token was never consumed by those malformed attempts.
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{method: "internal"}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+    end
+  end
 end

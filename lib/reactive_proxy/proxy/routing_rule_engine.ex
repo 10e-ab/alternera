@@ -144,6 +144,62 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
     end
   end
 
+  @doc """
+  Applies routing rules and returns an explicit `ForwardingDecision` per
+  contract `specs/021-implement-a-byte/contracts/internal-modules.md` §
+  RuleEngine. Used by the byte-faithful forwarding path (FR-013) to detect
+  whether rules left the request untouched.
+
+  Returns one of:
+    - `{:unchanged, tracked_request, applied_rules}` — no rules matched or
+      rules were read-only. `tracked_request` carries the engine's
+      bookkeeping (`:rule_evaluation_mode`, `:rule_evaluation_time_us`,
+      `:compiled_rules_version`, `:record_execution`) even when no rule
+      mutation happened, so the recorder can still surface "engine ran in
+      mode X". `applied_rules` is `[]` in this case.
+    - `{:transformed, transformed_request, applied_rules}` — rules
+      mutated the request. `applied_rules` is the list of rules that
+      fired (used by the recorder to populate `applied_rule_ids`).
+    - `{:mock, mock_response}` — a mock rule fired.
+  """
+  @spec apply_with_decision(map, term, keyword()) ::
+          {:unchanged, map, [map]} | {:transformed, map, [map]} | {:mock, term}
+  def apply_with_decision(request, tenant_id, opts \\ []) do
+    case apply_rules(request, tenant_id, opts) do
+      {:ok, %{mock_response: mock} = _transformed, _applied} when not is_nil(mock) ->
+        {:mock, mock}
+
+      {:ok, transformed, applied_rules}
+      when applied_rules == [] ->
+        {:unchanged, transformed, []}
+
+      {:ok, transformed, applied_rules} ->
+        if transformed_equivalent?(transformed, request) do
+          {:unchanged, transformed, applied_rules}
+        else
+          {:transformed, transformed, applied_rules}
+        end
+    end
+  end
+
+  # The engine annotates `transformed` with bookkeeping fields
+  # (`:rule_evaluation_mode`, `:rule_evaluation_time_us`, etc.) that the
+  # original `request` doesn't have, so `transformed == request` is
+  # almost never true even when no semantically-meaningful change
+  # happened. Compare only the fields the wire form is derived from.
+  @rule_meta_fields [
+    :compiled_rules_version,
+    :rule_evaluation_time_us,
+    :rule_evaluation_mode,
+    :record_execution,
+    :routing_rules_applied,
+    :matching_rules
+  ]
+
+  defp transformed_equivalent?(transformed, request) do
+    Map.drop(transformed, @rule_meta_fields) == Map.drop(request, @rule_meta_fields)
+  end
+
   # NOTE: Admission control functions were removed as HTTP/2 pools
   # have their own backpressure (queue wait, retry logic).
   # The ETS table setup is kept for monitoring via get_admission_stats/0.
@@ -295,10 +351,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           end)
 
         {:ok, transformed_request, applied_rules_with_execution}
-
-      error ->
-        Logger.error("Rule evaluation failed for tenant #{tenant_id}: #{inspect(error)}")
-        {:ok, request, []}
     end
   end
 
@@ -757,11 +809,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           end)
 
         {:ok, transformed_request, applied_rules_with_execution}
-
-      error ->
-        Logger.error("Rule evaluation failed for tenant #{tenant_id}: #{inspect(error)}")
-        # Return original request on error
-        {:ok, request, []}
     end
   end
 

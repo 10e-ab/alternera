@@ -344,18 +344,22 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
          }}
       end
     else
-      {:error, :invalid_json} ->
-        # Include a preview of the actual body to help debug why it's not valid JSON
-        body_preview = truncate_for_error(actual_body, 200)
-        {:error, "Response body is not valid JSON. Body preview: #{body_preview}"}
-
-      {:error, :path_not_found} ->
-        {:error, "JSONPath '#{json_path}' not found in response body"}
-
       {:error, reason} ->
-        {:error, "JSONPath evaluation failed: #{inspect(reason)}"}
+        json_path_error(reason, actual_body, json_path)
     end
   end
+
+  defp json_path_error(:invalid_json, actual_body, _json_path) do
+    # Include a preview of the actual body to help debug why it's not valid JSON
+    body_preview = truncate_for_error(actual_body, 200)
+    {:error, "Response body is not valid JSON. Body preview: #{body_preview}"}
+  end
+
+  defp json_path_error(:path_not_found, _actual_body, json_path),
+    do: {:error, "JSONPath '#{json_path}' not found in response body"}
+
+  defp json_path_error(reason, _actual_body, _json_path),
+    do: {:error, "JSONPath evaluation failed: #{inspect(reason)}"}
 
   defp truncate_for_error(nil, _max_len), do: "(nil)"
 
@@ -381,17 +385,19 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
          schema_type: Map.get(schema, "type", "object")
        }}
     else
-      {:error, :invalid_json} ->
-        {:error, "Response body is not valid JSON"}
-
-      {:error, :schema_validation_failed, errors} ->
-        error_messages = format_schema_errors(errors)
-        {:error, "Validation failed: #{error_messages}"}
-
       {:error, reason} ->
-        {:error, "Schema validation error: #{inspect(reason)}"}
+        json_schema_error(reason)
     end
   end
+
+  defp json_schema_error(:invalid_json), do: {:error, "Response body is not valid JSON"}
+
+  defp json_schema_error({:schema_validation_failed, errors}) do
+    error_messages = format_schema_errors(errors)
+    {:error, "Validation failed: #{error_messages}"}
+  end
+
+  defp json_schema_error(reason), do: {:error, "Schema validation error: #{inspect(reason)}"}
 
   # Private validation helpers
 
@@ -609,7 +615,7 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseBodyAssertion do
         {:ok, :valid}
 
       {:error, errors} ->
-        {:error, :schema_validation_failed, errors}
+        {:error, {:schema_validation_failed, errors}}
     end
   end
 

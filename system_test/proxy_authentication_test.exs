@@ -36,7 +36,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do
     # Start the resource tracker (handle already started)

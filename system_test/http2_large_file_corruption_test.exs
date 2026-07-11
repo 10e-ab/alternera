@@ -45,7 +45,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_host "127.0.0.1"
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @client_ip {127, 0, 0, 3}
 
   # Test payload sizes

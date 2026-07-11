@@ -345,6 +345,40 @@ defmodule ReactiveProxy.Testing.TestMatcherConditionDetailsTest do
       assert details[:expected] == "8080"
       assert details[:actual] == 443
     end
+
+    test "returns no_match (without raising) for a non-numeric port value" do
+      condition = %{
+        "type" => "port",
+        "operator" => "equals",
+        "value" => "not-a-port"
+      }
+
+      request = %{
+        method: "GET",
+        path: "/",
+        port: 8080
+      }
+
+      assert {:no_match, _details} =
+               TestMatcher.evaluate_condition_with_details(condition, request)
+    end
+
+    test "returns no_match for a port value with trailing garbage" do
+      condition = %{
+        "type" => "port",
+        "operator" => "equals",
+        "value" => "8080x"
+      }
+
+      request = %{
+        method: "GET",
+        path: "/",
+        port: 8080
+      }
+
+      assert {:no_match, _details} =
+               TestMatcher.evaluate_condition_with_details(condition, request)
+    end
   end
 
   describe "evaluate_condition_with_details/2 - Header conditions" do

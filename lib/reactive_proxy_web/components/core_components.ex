@@ -509,4 +509,21 @@ defmodule ReactiveProxyWeb.CoreComponents do
     Logger.warning("format_integer/1 received unexpected value: #{inspect(n)}")
     ""
   end
+
+  @doc """
+  Formats a byte count for display ("512 bytes", "1.5 KB", "2.25 MB").
+
+  Shared home for the byte formatter — several components still carry
+  private `format_bytes`/`format_size` copies with per-context nil
+  rendering; migrate them here as they're touched.
+  """
+  def format_bytes(bytes) when is_integer(bytes) do
+    cond do
+      bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
+      bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
+      true -> "#{bytes} bytes"
+    end
+  end
+
+  def format_bytes(_), do: "0 bytes"
 end

@@ -114,14 +114,12 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                   <span
                     x-text="group.name"
                     class="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider"
-                  >
-                  </span>
+                  ></span>
                   <kbd
                     x-show="group.shortcut"
                     x-text="group.shortcut"
                     class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-400 rounded border border-gray-200 dark:border-gray-700 whitespace-nowrap"
-                  >
-                  </kbd>
+                  ></kbd>
                 </div>
                 <template x-for="item in group.items">
                   <div
@@ -140,8 +138,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                         x-show="item.iconClass"
                         x-bind:class="(item.iconClass || '') + ' w-4 h-4 flex-shrink-0'"
                         aria-hidden="true"
-                      >
-                      </span>
+                      ></span>
                       <%!-- Pencil icon for input fields --%>
                       <svg
                         x-show="!item.iconClass && item.kind === 'field'"
@@ -243,14 +240,12 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                         x-show="item.shortcut"
                         x-text="item.shortcut"
                         class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-400 rounded border border-gray-200 dark:border-gray-700 whitespace-nowrap flex-shrink-0"
-                      >
-                      </kbd>
+                      ></kbd>
                       <span
                         x-show="!item.shortcut"
                         x-text="item.inputType"
                         class="text-xs text-gray-400 font-mono flex-shrink-0"
-                      >
-                      </span>
+                      ></span>
                     </button>
                   </div>
                 </template>

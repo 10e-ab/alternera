@@ -3,6 +3,43 @@ defmodule ReactiveProxy.CompressionTest do
 
   alias ReactiveProxy.Compression
 
+  describe "decompress_capped/3 (storage-path bomb guard)" do
+    test "roundtrips under the cap for every encoding" do
+      data = String.duplicate("hello capped world ", 100)
+
+      for encoding <- ["gzip", "deflate", "br", "zstd"] do
+        {:ok, compressed} = Compression.compress(data, encoding)
+
+        assert {:ok, ^data} = Compression.decompress_capped(compressed, encoding, 1_000_000),
+               "roundtrip failed for #{encoding}"
+      end
+    end
+
+    test "identity passes through regardless of size" do
+      data = String.duplicate("x", 1000)
+      assert {:ok, ^data} = Compression.decompress_capped(data, "identity", 10)
+    end
+
+    test "a decompression bomb aborts at the ceiling instead of materializing" do
+      # 1 MiB of zeros compresses to ~1 KB; with a 64 KB ceiling the capped
+      # variant must abort, never producing the full megabyte.
+      bomb_plain = :binary.copy(<<0>>, 1024 * 1024)
+
+      for encoding <- ["gzip", "deflate", "br", "zstd"] do
+        {:ok, bomb} = Compression.compress(bomb_plain, encoding)
+        assert byte_size(bomb) < 64 * 1024, "bomb setup failed for #{encoding}"
+
+        assert {:error, :decompressed_too_large} =
+                 Compression.decompress_capped(bomb, encoding, 64 * 1024),
+               "ceiling not enforced for #{encoding}"
+      end
+    end
+
+    test "corrupted input returns an error, not a crash" do
+      assert {:error, _} = Compression.decompress_capped("not gzip", "gzip", 1000)
+    end
+  end
+
   describe "zstd compress/decompress" do
     test "compresses and decompresses a binary" do
       data = "hello from zstd compression test"

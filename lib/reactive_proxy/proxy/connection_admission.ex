@@ -30,6 +30,12 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @tenant_connections_table :tenant_connection_counts
   # ETS table for tracking which PIDs have claimed which tenant slots
   @tenant_pid_table :tenant_connection_pids
+  # Reverse index of @tenant_pid_table (pid -> tenant_id). A pid holds at most
+  # one tenant slot (claim_tenant_slot releases any other tenant's slot first),
+  # so this is a plain set keyed by pid. It exists because the open/close hot
+  # path releases by pid alone — matching {{:"$1", pid}, :_} on the composite
+  # key can't use the key hash and degrades to a full-table scan.
+  @pid_tenant_table :tenant_connection_pid_index
   # ETS table for per-IP connection counts (pre-auth flood protection)
   @ip_connection_counts_table :ip_connection_counts
   # ETS table for tracking which PIDs have claimed which IP slots
@@ -122,19 +128,27 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
         get_config(:max_connections_per_ip)
       )
 
-    current = get_ip_connection_count(ip_key)
+    # Optimistic atomic claim — same pattern as claim_tenant_slot/2: increment
+    # first (atomic), reject and roll back on overshoot. Closes the
+    # check-then-act TOCTOU where a burst from one IP could all read the same
+    # pre-increment count and all pass the limit check. (A non-integer return
+    # means the counter table is gone — degrade to allowing rather than
+    # rejecting, matching get_ip_connection_count's missing-table behavior.)
+    case increment_ip_count(ip_key) do
+      new_count when is_integer(new_count) and new_count > max_per_ip ->
+        decrement_ip_count(ip_key)
 
-    if current >= max_per_ip do
-      Logger.warning(
-        "[ConnectionAdmission] Per-IP limit exceeded for #{ip_key}: #{current}/#{max_per_ip}"
-      )
+        Logger.warning(
+          "[ConnectionAdmission] Per-IP limit exceeded for #{ip_key}: " <>
+            "#{new_count - 1}/#{max_per_ip}"
+        )
 
-      emit_ip_rejection_telemetry(ip_key, current, max_per_ip)
-      {:error, :ip_limit_exceeded}
-    else
-      increment_ip_count(ip_key)
-      register_ip_pid(ip_key, pid)
-      :ok
+        emit_ip_rejection_telemetry(ip_key, new_count - 1, max_per_ip)
+        {:error, :ip_limit_exceeded}
+
+      _ ->
+        register_ip_pid(ip_key, pid)
+        :ok
     end
   end
 
@@ -216,31 +230,53 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   def claim_tenant_slot(nil, _pid), do: :ok
 
   def claim_tenant_slot(tenant_id, pid) when is_binary(tenant_id) and is_pid(pid) do
-    # Get tenant's max connections setting
-    max_connections = get_tenant_max_connections(tenant_id)
-
-    # nil or 0 means unlimited
-    if is_nil(max_connections) or max_connections == 0 do
-      # Still track the connection even if unlimited
-      increment_tenant_count(tenant_id)
-      register_tenant_pid(tenant_id, pid)
-      :ok
-    else
-      # Atomically check and increment
-      current = get_tenant_connection_count(tenant_id)
-
-      if current >= max_connections do
-        Logger.warning(
-          "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: #{current}/#{max_connections}"
-        )
-
-        emit_tenant_rejection_telemetry(tenant_id, current, max_connections)
-        {:error, :tenant_quota_exceeded}
-      else
-        increment_tenant_count(tenant_id)
-        register_tenant_pid(tenant_id, pid)
+    cond do
+      # Keep-alive reuse: this process already holds a slot for this tenant.
+      # Idempotent — never double-count a connection that re-authenticates as
+      # the same tenant across multiple requests on the same socket.
+      pid_holds_tenant_slot?(tenant_id, pid) ->
         :ok
-      end
+
+      true ->
+        # If this process previously claimed a slot for a *different* tenant on
+        # the same connection (keep-alive across an auth change), release that
+        # one first so a connection only ever counts against one tenant.
+        release_other_tenant_slots(tenant_id, pid)
+
+        max_connections = get_tenant_max_connections(tenant_id)
+
+        cond do
+          # nil or 0 means unlimited — still track the connection.
+          is_nil(max_connections) or max_connections == 0 ->
+            increment_tenant_count(tenant_id)
+            register_tenant_pid(tenant_id, pid)
+            :ok
+
+          true ->
+            # Optimistic atomic claim. `:ets.update_counter` is atomic, so N
+            # concurrent claims each observe a distinct post-increment value;
+            # any that overshoot the cap roll back and reject. This closes the
+            # check-then-act TOCTOU where a burst could all read the same
+            # pre-increment count, all pass a `< max` check, and all increment
+            # past `max_connections`. (A non-integer return means the counter
+            # table is gone — degrade to allowing rather than rejecting.)
+            case increment_tenant_count(tenant_id) do
+              new_count when is_integer(new_count) and new_count > max_connections ->
+                decrement_tenant_count(tenant_id)
+
+                Logger.warning(
+                  "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: " <>
+                    "#{new_count - 1}/#{max_connections}"
+                )
+
+                emit_tenant_rejection_telemetry(tenant_id, new_count - 1, max_connections)
+                {:error, :tenant_quota_exceeded}
+
+              _ ->
+                register_tenant_pid(tenant_id, pid)
+                :ok
+            end
+        end
     end
   end
 
@@ -268,6 +304,20 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     end
 
     :ok
+  end
+
+  @doc """
+  Release any tenant slot(s) held by a process, looked up from the PID registry.
+
+  Used on graceful connection close, where the caller no longer threads the
+  tenant_id — slot ownership now lives entirely in this module's ETS, keyed by
+  pid. The DOWN monitor remains the backstop if this is never called (e.g. the
+  process is killed). Both paths are idempotent: `unregister_tenant_pid/2` gates
+  the decrement, so a double release is a no-op.
+  """
+  @spec release_all_tenant_slots(pid()) :: :ok
+  def release_all_tenant_slots(pid \\ self()) when is_pid(pid) do
+    release_pid_tenant_slots(pid, nil)
   end
 
   @doc """
@@ -350,6 +400,17 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       {:read_concurrency, true}
     ])
 
+    # Reverse index: pid -> tenant_id (see attribute comment). Maintained in
+    # register_tenant_pid/unregister_tenant_pid; @tenant_pid_table stays the
+    # source of truth (the monitor ref lives there).
+    :ets.new(@pid_tenant_table, [
+      :named_table,
+      :set,
+      :public,
+      {:write_concurrency, true},
+      {:read_concurrency, true}
+    ])
+
     # Create ETS table for per-IP connection counts (pre-auth flood protection)
     :ets.new(@ip_connection_counts_table, [
       :named_table,
@@ -384,7 +445,10 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     state = %{
       max_pending_handshakes: max_pending,
       max_total_connections: max_total,
-      pending_handshakes: MapSet.new(),
+      # token => {monitored_pid, monitor_ref}. The ref is kept so we can
+      # demonitor on transfer/release — otherwise the monitor on the
+      # long-lived AcceptWorker (the original caller) leaks forever.
+      pending_handshakes: %{},
       total_admitted: 0,
       total_rejected: 0,
       total_released: 0,
@@ -396,7 +460,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @impl true
   def handle_call(:request_admission, {from_pid, _}, state) do
-    current_pending = MapSet.size(state.pending_handshakes)
+    current_pending = map_size(state.pending_handshakes)
     total_connections = ConnectionTracker.count()
 
     cond do
@@ -425,12 +489,14 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       true ->
         # Admit the connection
         token = make_ref()
-        # Monitor the caller to auto-release if it crashes
-        Process.monitor(from_pid)
+        # Monitor the caller to auto-release if it crashes. Keep the ref so
+        # transfer_to_handler/release can demonitor it — otherwise this
+        # monitor on the long-lived AcceptWorker leaks (one per connection).
+        ref = Process.monitor(from_pid)
 
         emit_admission_telemetry(current_pending + 1, state.max_pending_handshakes)
 
-        new_pending = MapSet.put(state.pending_handshakes, {token, from_pid})
+        new_pending = Map.put(state.pending_handshakes, token, {from_pid, ref})
 
         {:reply, {:ok, token},
          %{state | pending_handshakes: new_pending, total_admitted: state.total_admitted + 1}}
@@ -440,7 +506,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @impl true
   def handle_call(:stats, _from, state) do
     stats = %{
-      pending_handshakes: MapSet.size(state.pending_handshakes),
+      pending_handshakes: map_size(state.pending_handshakes),
       max_pending_handshakes: state.max_pending_handshakes,
       max_total_connections: state.max_total_connections,
       total_admitted: state.total_admitted,
@@ -459,13 +525,17 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @impl true
   def handle_cast({:release_handshake, token}, state) do
-    new_pending =
-      Enum.reduce(state.pending_handshakes, MapSet.new(), fn
-        {^token, _pid}, acc -> acc
-        entry, acc -> MapSet.put(acc, entry)
-      end)
+    {popped, new_pending} = Map.pop(state.pending_handshakes, token)
 
-    released = MapSet.size(state.pending_handshakes) - MapSet.size(new_pending)
+    released =
+      case popped do
+        {_pid, ref} ->
+          Process.demonitor(ref, [:flush])
+          1
+
+        nil ->
+          0
+      end
 
     {:noreply,
      %{state | pending_handshakes: new_pending, total_released: state.total_released + released}}
@@ -473,34 +543,31 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
   @impl true
   def handle_cast({:transfer_to_handler, token, handler_pid}, state) do
-    # Find and replace the entry for this token with the handler PID
-    {found, new_pending} =
-      Enum.reduce(state.pending_handshakes, {false, MapSet.new()}, fn
-        {^token, _old_pid}, {_found, acc} ->
-          {true, MapSet.put(acc, {token, handler_pid})}
+    new_pending =
+      case Map.fetch(state.pending_handshakes, token) do
+        {:ok, {_old_pid, old_ref}} ->
+          # Stop monitoring the original caller (the AcceptWorker) — it never
+          # dies, so leaving that monitor in place leaks one ref per connection.
+          # Monitor the handler instead so its DOWN auto-releases the token.
+          Process.demonitor(old_ref, [:flush])
+          new_ref = Process.monitor(handler_pid)
+          Map.put(state.pending_handshakes, token, {handler_pid, new_ref})
 
-        entry, {found, acc} ->
-          {found, MapSet.put(acc, entry)}
-      end)
-
-    if found do
-      # Monitor the handler process so DOWN auto-releases the token
-      Process.monitor(handler_pid)
-    end
+        :error ->
+          state.pending_handshakes
+      end
 
     {:noreply, %{state | pending_handshakes: new_pending}}
   end
 
   @impl true
   def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
-    # Remove any pending handshakes for this process
+    # Remove any pending handshakes for this process. The monitor that fired
+    # is already gone, so no demonitor is needed here.
     new_pending =
-      Enum.reduce(state.pending_handshakes, MapSet.new(), fn
-        {_token, ^pid}, acc -> acc
-        entry, acc -> MapSet.put(acc, entry)
-      end)
+      :maps.filter(fn _token, {entry_pid, _ref} -> entry_pid != pid end, state.pending_handshakes)
 
-    released = MapSet.size(state.pending_handshakes) - MapSet.size(new_pending)
+    released = map_size(state.pending_handshakes) - map_size(new_pending)
 
     # Also check if this was a tenant slot monitor
     release_tenant_slot_by_monitor(ref, pid)
@@ -599,6 +666,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
           # Monitor the process via GenServer to handle DOWN
           ref = GenServer.call(__MODULE__, {:monitor_tenant_pid, pid}, 5000)
           :ets.insert(@tenant_pid_table, {{tenant_id, pid}, ref})
+          :ets.insert(@pid_tenant_table, {pid, tenant_id})
 
         _ ->
           # Already registered
@@ -618,6 +686,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       case :ets.lookup(@tenant_pid_table, {tenant_id, pid}) do
         [{{^tenant_id, ^pid}, ref}] ->
           :ets.delete(@tenant_pid_table, {tenant_id, pid})
+          delete_pid_index(tenant_id, pid)
           # Demonitor (best effort)
           Process.demonitor(ref, [:flush])
           true
@@ -632,22 +701,71 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     _ -> false
   end
 
+  # True if this pid already holds a slot for this tenant (keep-alive reuse).
+  defp pid_holds_tenant_slot?(tenant_id, pid) do
+    if tenant_pid_table_exists?() do
+      :ets.lookup(@tenant_pid_table, {tenant_id, pid}) != []
+    else
+      false
+    end
+  rescue
+    _ -> false
+  end
+
+  # Release the slot for any *other* tenant this pid holds (the keep-alive
+  # tenant-switch case), keeping `keep_tenant_id`.
+  defp release_other_tenant_slots(keep_tenant_id, pid) do
+    release_pid_tenant_slots(pid, keep_tenant_id)
+  end
+
+  # Release the tenant slot held by `pid`, unless it is for `except` (nil =
+  # release regardless). O(1) via the pid -> tenant reverse index — this runs
+  # on every connection open (first claim) and close, so a full-table
+  # :ets.match scan here would be a scalability hazard under churn.
+  defp release_pid_tenant_slots(pid, except) do
+    if tenant_pid_table_exists?() do
+      case :ets.lookup(@pid_tenant_table, pid) do
+        [{^pid, tenant_id}] when tenant_id != except ->
+          if unregister_tenant_pid(tenant_id, pid) do
+            decrement_tenant_count(tenant_id)
+          end
+
+        _ ->
+          :ok
+      end
+    end
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  # Delete the reverse-index entry, but only if it still points at this
+  # tenant — a racing claim for another tenant may already have overwritten it.
+  defp delete_pid_index(tenant_id, pid) do
+    :ets.select_delete(@pid_tenant_table, [{{pid, tenant_id}, [], [true]}])
+  rescue
+    _ -> :ok
+  end
+
   # Release tenant slot when a monitored process dies
   defp release_tenant_slot_by_monitor(ref, pid) do
     if tenant_pid_table_exists?() do
       # Find and remove entries for this pid
       # The ETS table stores {{tenant_id, pid}, monitor_ref}
-      case :ets.match(@tenant_pid_table, {{:"$1", pid}, ref}) do
-        [[tenant_id]] ->
-          :ets.delete(@tenant_pid_table, {tenant_id, pid})
-          decrement_tenant_count(tenant_id)
+      # O(1) via the reverse index; verify the monitor ref against the source
+      # of truth so a stale DOWN (slot already re-claimed) can't double-release.
+      with [{^pid, tenant_id}] <- :ets.lookup(@pid_tenant_table, pid),
+           [{{^tenant_id, ^pid}, ^ref}] <- :ets.lookup(@tenant_pid_table, {tenant_id, pid}) do
+        :ets.delete(@tenant_pid_table, {tenant_id, pid})
+        delete_pid_index(tenant_id, pid)
+        decrement_tenant_count(tenant_id)
 
-          Logger.debug(
-            "[ConnectionAdmission] Auto-released tenant slot for #{String.slice(tenant_id, 0, 8)}... (process died)"
-          )
-
-        _ ->
-          :ok
+        Logger.debug(
+          "[ConnectionAdmission] Auto-released tenant slot for #{String.slice(tenant_id, 0, 8)}... (process died)"
+        )
+      else
+        _ -> :ok
       end
     end
   rescue

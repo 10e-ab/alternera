@@ -10,7 +10,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   """
 
   use ReactiveProxyWeb, :live_component
-  require Logger
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
@@ -334,30 +333,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_recorded_host_added(socket, host)}
     else
-      {:error, :invalid_host} ->
-        {:noreply, notify_with_event(socket, :error, "Invalid host")}
-
-      {:error, :no_tenant} ->
-        {:noreply,
-         notify_with_event(
-           socket,
-           :error,
-           "No tenant found",
-           "No tenant found. Please contact support."
-         )}
-
-      {:error, {:already_in_list, host}} ->
-        {:noreply,
-         notify_with_event(socket, :info, "Host #{host} is already in the recorded list")}
-
-      {:error, _reason} ->
-        {:noreply,
-         notify_with_event(
-           socket,
-           :error,
-           "Failed to update recorded hosts",
-           "Failed to update recorded hosts. Please try again."
-         )}
+      {:error, reason} ->
+        {:noreply, notify_passthrough_error(socket, reason, %{entity: "Host", scope: :recorded})}
     end
   end
 
@@ -372,30 +349,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_recorded_domain_added(socket, domain)}
     else
-      {:error, :no_domain} ->
-        {:noreply, notify_with_event(socket, :error, "Could not extract domain from host")}
-
-      {:error, :no_tenant} ->
+      {:error, reason} ->
         {:noreply,
-         notify_with_event(
-           socket,
-           :error,
-           "No tenant found",
-           "No tenant found. Please contact support."
-         )}
-
-      {:error, {:already_in_list, domain}} ->
-        {:noreply,
-         notify_with_event(socket, :info, "Domain #{domain} is already in the recorded list")}
-
-      {:error, _reason} ->
-        {:noreply,
-         notify_with_event(
-           socket,
-           :error,
-           "Failed to update recorded hosts",
-           "Failed to update recorded hosts. Please try again."
-         )}
+         notify_passthrough_error(socket, reason, %{entity: "Domain", scope: :recorded})}
     end
   end
 
@@ -410,29 +366,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_stopped_ignoring(socket, matching_entry)}
     else
-      {:error, :invalid_host} ->
-        {:noreply, notify_with_event(socket, :error, "Invalid host")}
-
-      {:error, :no_tenant} ->
+      {:error, reason} ->
         {:noreply,
-         notify_with_event(
-           socket,
-           :error,
-           "No tenant found",
-           "No tenant found. Please contact support."
-         )}
-
-      {:error, :not_in_list} ->
-        {:noreply, notify_with_event(socket, :info, "Host #{host} is not in the ignored list")}
-
-      {:error, _reason} ->
-        {:noreply,
-         notify_with_event(
-           socket,
-           :error,
-           "Failed to update ignored hosts",
-           "Failed to update ignored hosts. Please try again."
-         )}
+         notify_passthrough_error(socket, reason, %{
+           entity: "Host",
+           scope: :ignored,
+           subject: host
+         })}
     end
   end
 
@@ -447,29 +387,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_stopped_ignoring(socket, matching_entry)}
     else
-      {:error, :no_domain} ->
-        {:noreply, notify_with_event(socket, :error, "Could not extract domain from host")}
-
-      {:error, :no_tenant} ->
-        {:noreply,
-         notify_with_event(
-           socket,
-           :error,
-           "No tenant found",
-           "No tenant found. Please contact support."
-         )}
-
-      {:error, :not_in_list} ->
-        {:noreply, notify_with_event(socket, :info, "Domain is not in the ignored list")}
-
-      {:error, _reason} ->
-        {:noreply,
-         notify_with_event(
-           socket,
-           :error,
-           "Failed to update ignored hosts",
-           "Failed to update ignored hosts. Please try again."
-         )}
+      {:error, reason} ->
+        {:noreply, notify_passthrough_error(socket, reason, %{entity: "Domain", scope: :ignored})}
     end
   end
 
@@ -830,6 +749,54 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   end
 
   # Recorded hosts helper functions
+  # Normalises a failed `with` step from the four passthrough record/stop-ignoring
+  # handlers into a flash event, so each handler keeps a single `{:error, reason}`
+  # else clause instead of enumerating step-specific error atoms. `ctx` carries the
+  # only wording that varies between handlers: `:entity` ("Host"/"Domain"), `:scope`
+  # (:recorded/:ignored, used by the generic fallback) and, for the host
+  # stop-ignoring case, `:subject` (the host named in the message).
+  defp notify_passthrough_error(socket, :invalid_host, _ctx),
+    do: notify_with_event(socket, :error, "Invalid host")
+
+  defp notify_passthrough_error(socket, :no_domain, _ctx),
+    do: notify_with_event(socket, :error, "Could not extract domain from host")
+
+  defp notify_passthrough_error(socket, :no_tenant, _ctx),
+    do:
+      notify_with_event(
+        socket,
+        :error,
+        "No tenant found",
+        "No tenant found. Please contact support."
+      )
+
+  defp notify_passthrough_error(socket, {:already_in_list, value}, %{entity: entity}),
+    do: notify_with_event(socket, :info, "#{entity} #{value} is already in the recorded list")
+
+  defp notify_passthrough_error(socket, :not_in_list, %{entity: "Host", subject: subject}),
+    do: notify_with_event(socket, :info, "Host #{subject} is not in the ignored list")
+
+  defp notify_passthrough_error(socket, :not_in_list, %{entity: "Domain"}),
+    do: notify_with_event(socket, :info, "Domain is not in the ignored list")
+
+  defp notify_passthrough_error(socket, _reason, %{scope: :recorded}),
+    do:
+      notify_with_event(
+        socket,
+        :error,
+        "Failed to update recorded hosts",
+        "Failed to update recorded hosts. Please try again."
+      )
+
+  defp notify_passthrough_error(socket, _reason, %{scope: :ignored}),
+    do:
+      notify_with_event(
+        socket,
+        :error,
+        "Failed to update ignored hosts",
+        "Failed to update ignored hosts. Please try again."
+      )
+
   defp validate_host(nil), do: {:error, :invalid_host}
   defp validate_host(""), do: {:error, :invalid_host}
   defp validate_host(host), do: {:ok, host}

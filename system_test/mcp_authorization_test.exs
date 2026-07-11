@@ -156,7 +156,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
 
       case mcp_request(
              "tools/call",
-             %{name: "get_rule", arguments: %{rule_id: fake_rule_id}},
+             %{name: "get_rule", arguments: %{input: %{rule_id: fake_rule_id}}},
              api_key
            ) do
         {:ok, resp} ->
@@ -171,10 +171,11 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
                 first_content = List.first(content)
                 text = first_content["text"] || ""
                 # Should indicate not found or error
-                assert String.contains?(text, "not found") or
+                assert result["isError"] == true or
+                         String.contains?(text, "not found") or
                          String.contains?(text, "error") or
                          String.contains?(text, "Error"),
-                       "Should not be able to access other tenant's resources"
+                       "Should not be able to access other tenant's resources, got: #{text}"
               end
             end
           end

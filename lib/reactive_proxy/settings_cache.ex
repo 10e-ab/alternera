@@ -20,7 +20,6 @@ defmodule ReactiveProxy.SettingsCache do
   """
   use GenServer
   require Logger
-  require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings.Defaults
@@ -31,6 +30,10 @@ defmodule ReactiveProxy.SettingsCache do
   # Default ETS table for concurrent settings lookups (hot path)
   @default_table :settings_cache_ets
   @default_server __MODULE__
+
+  # Retry cadence after a failed settings load (DB outage) — much shorter
+  # than the normal refresh interval so a recovered DB repopulates quickly.
+  @retry_refresh_ms 5_000
 
   # Process dictionary keys for test isolation
   @pdict_server_key :settings_cache_server
@@ -226,52 +229,100 @@ defmodule ReactiveProxy.SettingsCache do
 
   # Server Callbacks
 
+  @doc """
+  Creates the default settings ETS table, owned by the caller.
+
+  Called from `ReactiveProxy.Application.start/2` (before the supervision
+  tree) so the table — and the settings in it — survive restarts of this
+  GenServer. Without this, a SettingsCache crash-restart under DB outage
+  would leave the proxy with an EMPTY cache instead of stale-but-usable
+  settings.
+  """
+  def init_cache do
+    if :ets.whereis(@default_table) == :undefined do
+      :ets.new(@default_table, [
+        :set,
+        :public,
+        :named_table,
+        {:read_concurrency, true}
+      ])
+    end
+
+    :ok
+  end
+
   @impl true
   def init(opts) do
     table = Keyword.get(opts, :table_name, @default_table)
     skip_initial_load = Keyword.get(opts, :skip_initial_load, false)
 
-    # Create ETS table for concurrent reads
-    # :set for unique keys, :public for access from any process,
-    # :named_table for global access, :read_concurrency for fast concurrent reads
-    :ets.new(table, [
-      :set,
-      :public,
-      :named_table,
-      {:read_concurrency, true}
-    ])
-
-    # Load settings immediately on startup (unless skipped for tests)
-    tenant_settings =
-      if skip_initial_load do
-        %{}
-      else
-        load_tenant_settings()
-      end
-
-    populate_ets(table, tenant_settings)
-
-    # Schedule periodic refresh as a safety measure (skip for test instances)
-    unless skip_initial_load do
-      schedule_refresh()
+    # In the application tree the default table already exists (created by
+    # init_cache/0 from Application.start, so cached settings survive a
+    # restart of this process). Create it here only for standalone starts
+    # (tests use custom table names).
+    if :ets.whereis(table) == :undefined do
+      :ets.new(table, [
+        :set,
+        :public,
+        :named_table,
+        {:read_concurrency, true}
+      ])
     end
 
+    # Load settings immediately on startup (unless skipped for tests).
+    # A failed load (DB outage) must NOT crash this init: this process is a
+    # rest_for_one dependency of the listener, and repeated init failures
+    # walk the restart-intensity ladder up to full application exit
+    # (observed 2026-07-08). Instead: keep serving whatever survived in the
+    # ETS table and retry on a short timer.
+    tenant_count =
+      cond do
+        skip_initial_load ->
+          0
+
+        true ->
+          case safe_load_tenant_settings() do
+            {:ok, tenant_settings} ->
+              populate_ets(table, tenant_settings)
+              schedule_refresh()
+              map_size(tenant_settings)
+
+            :error ->
+              Logger.error(
+                "Settings cache initial load failed — serving " <>
+                  "#{:ets.info(table, :size)} surviving cached entries and retrying " <>
+                  "in #{@retry_refresh_ms}ms"
+              )
+
+              schedule_refresh(@retry_refresh_ms)
+              0
+          end
+      end
+
     Logger.info(
-      "Settings cache initialized with settings for #{map_size(tenant_settings)} tenants (using ETS table: #{table})"
+      "Settings cache initialized with settings for #{tenant_count} tenants (using ETS table: #{table})"
     )
 
     # GenServer state tracks table name and tenant count
-    {:ok, %{table: table, tenant_count: map_size(tenant_settings)}}
+    {:ok, %{table: table, tenant_count: tenant_count}}
   end
 
   @impl true
   def handle_cast(:refresh, %{table: table} = state) do
-    tenant_settings = load_tenant_settings()
-    populate_ets(table, tenant_settings)
+    case safe_load_tenant_settings() do
+      {:ok, tenant_settings} ->
+        populate_ets(table, tenant_settings)
 
-    Logger.info("Settings cache refreshed with settings for #{map_size(tenant_settings)} tenants")
+        Logger.info(
+          "Settings cache refreshed with settings for #{map_size(tenant_settings)} tenants"
+        )
 
-    {:noreply, %{state | tenant_count: map_size(tenant_settings)}}
+        {:noreply, %{state | tenant_count: map_size(tenant_settings)}}
+
+      :error ->
+        # Keep serving the current cache; the periodic refresh will retry.
+        {:noreply, state}
+    end
   end
 
   @impl true
@@ -322,10 +373,18 @@ defmodule ReactiveProxy.SettingsCache do
 
   @impl true
   def handle_info(:scheduled_refresh, %{table: table} = state) do
-    tenant_settings = load_tenant_settings()
-    populate_ets(table, tenant_settings)
-    schedule_refresh()
-    {:noreply, %{state | tenant_count: map_size(tenant_settings)}}
+    case safe_load_tenant_settings() do
+      {:ok, tenant_settings} ->
+        populate_ets(table, tenant_settings)
+        schedule_refresh()
+        {:noreply, %{state | tenant_count: map_size(tenant_settings)}}
+
+      :error ->
+        # Keep serving the current (stale) cache and retry sooner than the
+        # normal refresh interval.
+        schedule_refresh(@retry_refresh_ms)
+        {:noreply, state}
+    end
   end
 
   # Populate ETS table with tenant settings
@@ -445,7 +504,14 @@ defmodule ReactiveProxy.SettingsCache do
       protocol_bridging: tenant.protocol_bridging || :any,
       allowed_protocol_bridges: tenant.allowed_protocol_bridges || [],
       allowed_inbound_protocols_set: MapSet.new(allowed_inbound),
-      allowed_outbound_protocols_set: MapSet.new(allowed_outbound)
+      allowed_outbound_protocols_set: MapSet.new(allowed_outbound),
+      # Spec 023-streaming-proxy: derived streaming flags + inspection cap
+      body_inspect_max_bytes: tenant.body_inspect_max_bytes || 1_048_576,
+      body_inspection_required: tenant.body_inspection_required || false,
+      # T109: Bridge operator controls (FR-013). Nil from DB → :auto/:error default.
+      streaming_bridge_h2_to_h1: tenant.streaming_bridge_h2_to_h1 || :auto,
+      streaming_bridge_h1_to_h2: tenant.streaming_bridge_h1_to_h2 || :auto,
+      bridge_refusal_action: tenant.bridge_refusal_action || :error
     }
   end
 
@@ -521,7 +587,11 @@ defmodule ReactiveProxy.SettingsCache do
       # Connection quota - nil or 0 means unlimited
       max_concurrent_connections: tenant.max_concurrent_connections,
       # Inbound HTTP/2 max concurrent streams per connection - nil means use global default
-      inbound_http2_max_concurrent_streams: tenant.inbound_http2_max_concurrent_streams
+      inbound_http2_max_concurrent_streams: tenant.inbound_http2_max_concurrent_streams,
+      # Streaming H1 NimblePool worker count per (host, port, scheme) - nil means use global default of 16
+      streaming_h1_pool_size: tenant.streaming_h1_pool_size,
+      # Upstream connect (TCP/TLS/H2 handshake) timeout - nil means use global default of 10s
+      upstream_connect_timeout_ms: tenant.upstream_connect_timeout_ms
     }
   end
 
@@ -534,8 +604,22 @@ defmodule ReactiveProxy.SettingsCache do
     }
   end
 
-  defp schedule_refresh do
-    Process.send_after(self(), :scheduled_refresh, refresh_interval())
+  defp schedule_refresh(interval \\ nil) do
+    Process.send_after(self(), :scheduled_refresh, interval || refresh_interval())
+  end
+
+  # A DB outage during load must degrade (stale cache + retry), not crash
+  # this process — it is a rest_for_one dependency of the listener.
+  defp safe_load_tenant_settings do
+    {:ok, load_tenant_settings()}
+  rescue
+    error ->
+      Logger.error("Settings cache load failed (keeping current cache): #{inspect(error)}")
+      :error
+  catch
+    :exit, reason ->
+      Logger.error("Settings cache load exited (keeping current cache): #{inspect(reason)}")
+      :error
   end
 
   # Helper function to get active certificate ID from database for a specific tenant

@@ -4,7 +4,6 @@ defmodule ReactiveProxyWeb.Search.SimpleSearchTab do
   Handles filter form display, updates, and search triggering.
   """
   use ReactiveProxyWeb, :live_component
-  require Logger
 
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 

@@ -199,7 +199,7 @@ defmodule SetupHelper do
       {:ok, content} ->
         api_key = String.trim(content)
 
-        if String.api_key != [] do
+        if api_key != "" do
           IO.puts("  API key (#{role}) already exists in #{file_path}")
           api_key
         else

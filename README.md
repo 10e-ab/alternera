@@ -214,6 +214,15 @@ Key timeout settings:
 
 See [Timeout Configuration Documentation](docs/TIMEOUT_CONFIGURATION.md) for detailed configuration options and examples.
 
+### Forwarding paths (HTTP/1.1)
+
+ReactiveProxy can forward HTTP/1.1 traffic in two modes:
+
+- **Parse-and-reserialize (default)** — every request is parsed, recorded, and reserialized to the upstream. All recording, redaction, and routing-rule features apply.
+- **Byte-faithful (opt-in per tenant)** — the proxy parses just enough for routing decisions but copies the original client bytes to the upstream verbatim. Useful for upstreams that enforce header case, ordering, or signed canonical-headers schemes.
+
+Toggle via the tenant settings page: uncheck "Force parse-and-reserialize for HTTP/1.1". Some recording-related settings become no-ops on the byte-faithful path; no `X-Forwarded-For` is injected. See [docs/BYTE_FAITHFUL_FORWARDING.md](docs/BYTE_FAITHFUL_FORWARDING.md) and the spec at [`specs/021-implement-a-byte/`](specs/021-implement-a-byte/) for details.
+
 ## 📝 Development
 
 For the project todo list and upcoming features, see [TODO.md](TODO.md).

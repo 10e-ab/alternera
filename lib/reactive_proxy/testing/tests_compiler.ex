@@ -105,6 +105,20 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     with {:ok, result} <- compile_tests(tenant_id, tests, opts),
          :ok <- store_result(tenant_id, version, result),
          {:ok, _} <- record_compilation_by_type(tenant_id, test_type, version, result, tests) do
+      # Refresh derived streaming flags from the new test set (FR-029c).
+      # Failure is logged but not fatal: compilation already succeeded.
+      case ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id) do
+        {:ok, _flags} ->
+          :ok
+
+        {:error, reason} ->
+          require Logger
+
+          Logger.warning(
+            "[TenantFlags] refresh failed after test compile for #{tenant_id}: #{inspect(reason)}"
+          )
+      end
+
       {:ok, result}
     end
   end
@@ -798,8 +812,6 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       end
     end)
   end
-
-  defp get_in_map(map, key), do: Map.get(map, key)
 
   defp extract_tests_metadata(tests) do
     Enum.map(tests, fn test ->

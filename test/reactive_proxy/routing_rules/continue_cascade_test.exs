@@ -181,8 +181,10 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       assert transformed.headers["X-API-Version"] == "v2"
       assert transformed.headers["Content-Type"] == "application/json"
       assert transformed.host == "backend.internal"
-      # URL protocol is based on transformed host, not original
-      assert transformed.url == "http://backend.internal/users"
+      # The inbound https scheme is preserved across an internal-host rewrite —
+      # rewrite_host no longer downgrades to http for non-443 internal targets
+      # (which previously broke TLS listeners on ports like 8112).
+      assert transformed.url == "https://backend.internal/users"
     end
 
     test "all continue rules apply when no terminal rule exists", %{tenant: tenant} do
@@ -388,8 +390,9 @@ defmodule ReactiveProxy.RoutingRules.ContinueCascadeTest do
       # Check transformations applied in sequence
       assert transformed.path == "/api/v2/users"
       assert transformed.host == "backend.local"
-      # URL is rebuilt with transformed components, including query string
-      assert transformed.url == "http://backend.local/api/v2/users?page=1"
+      # URL is rebuilt with transformed components, including query string;
+      # the inbound https scheme is preserved across the internal-host rewrite.
+      assert transformed.url == "https://backend.local/api/v2/users?page=1"
       # Query string preserved
       assert transformed.query_string == "page=1"
     end

@@ -135,6 +135,22 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
   end
 
   @doc """
+  Clear all failed-auth rate-limit state for every IP. Used by the
+  system-test bootstrap to make per-IP block state independent across
+  test files — without this, a test file that intentionally provokes
+  failed-auth attempts (to exercise 407 paths) can leave a 429 block on
+  its source IP that bleeds into the next file's setup.
+  """
+  @spec clear_all() :: :ok
+  def clear_all do
+    if table_exists?() do
+      :ets.delete_all_objects(@failed_auth_table)
+    end
+
+    :ok
+  end
+
+  @doc """
   Get the current failure count for an IP.
   """
   @spec get_failure_count(tuple() | binary()) :: non_neg_integer()

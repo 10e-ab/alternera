@@ -4,36 +4,24 @@ defmodule ReactiveProxy.Proxy.Supervisor do
 
   Uses :rest_for_one strategy to ensure that if a critical dependency fails,
   all dependent processes (including the proxy server) are restarted in order.
-
   This prevents race conditions where the proxy server accepts connections
-  before its dependencies (like SettingsCache, StreamBuffer, etc.) are ready.
+  before its dependencies (like SettingsCache) are ready. The children list
+  in `init/1` is the authoritative startup order; per-child comments state
+  the ordering constraints.
 
-  Child startup order:
-  1. StreamBuffer - batches high-frequency updates
-  1b. ExchangeBuffer - adaptive bulk insert buffering for HTTP exchanges (optional)
-  1c. WebSocketSessionBuffer - adaptive bulk insert buffering for WebSocket sessions
-  1d. WebSocketMessageBuffer - adaptive bulk insert buffering for WebSocket messages
-  1e. TestExecutionBuffer - batch insert buffering for test executions
-  2. ProtocolCache - caches HTTP/2 protocol detection results
-  3. MintPoolHttpClient - HTTP client with connection pooling
-  4. SocketMonitor - monitors for socket leaks
-  5. PassthroughStatsCollector - collects proxy statistics
-  6. PassthroughStatsAggregator - aggregates stats for reporting
-  7. RoutingRuleEngine - processes routing rule transformations
-  8. Runtime - manages compiled routing rules
-  9. CompilationSupervisor - compiles routing rules
-  10. TestsRuntime - manages compiled tests/mocks
-  11. WebSocketRecorder - records WebSocket sessions
-  12. WebSocketSessionCleanupWorker - cleans up stale sessions
-  13. TempFileCleanup - removes orphaned temp files
-  14. RateLimitManager - manages rate limiting counters and mode state
-  15. MemoryPressure - adaptive H2 inbound window based on system RAM
-  16. SettingsCache - caches tenant settings
-  17. AcceptWorkerSupervisor - DynamicSupervisor for accept workers
-  18. HttpProxyServer - LAST (depends on all of the above)
+  Direct children are ONLY processes the data plane depends on. Everything
+  that merely records, measures, or cleans up lives one level down in
+  `RecordingAndCleanupSupervisor` (a one_for_one island), so its crashes
+  restart one child instead of the listener — see that module's moduledoc
+  for the full isolation and degradation contract.
 
-  If any child from 1-16 crashes and restarts, children 17+ (including the proxy server)
-  will also restart, ensuring they never operate with stale or missing dependencies.
+  ⚠️ Ordering constraint: RecordingBufferTables must start BEFORE the island.
+  It owns the recording-buffer/counter ETS tables the island's children write
+  to; several of those children have a fallback `:ets.new` in init for
+  standalone test starts, and if one of them ever starts first it silently
+  BECOMES the table owner — after which that child's next crash deletes the
+  table out from under data-plane writers. Do not hoist the island (or its
+  children) above RecordingBufferTables or out of this tree.
   """
   use Supervisor
 
@@ -43,31 +31,24 @@ defmodule ReactiveProxy.Proxy.Supervisor do
 
   @impl true
   def init(_init_arg) do
+    # Long-lived dial executors for the pools' async worker init.
+    # Ephemeral socket owners (dial-in-task) triggered VM segfaults
+    # under Overload churn — see H1Dialer's moduledoc. Started before
+    # the listener so the first lazily-spawned pool can dial.
     children =
       [
-        # StreamBuffer for batching high-frequency LiveView updates
-        ReactiveProxy.StreamBuffer,
-        # StreamBuffer telemetry metrics
-        ReactiveProxy.Telemetry.StreamBufferMetrics
+        # Owns the recording-buffer ETS tables so queued rows survive a
+        # buffer crash — MUST start before the buffer children below.
+        ReactiveProxy.Proxy.RecordingBufferTables
       ] ++
-        performance_metrics_child() ++
-        exchange_buffer_child() ++
-        websocket_session_buffer_child() ++
-        websocket_message_buffer_child() ++
-        test_execution_buffer_child() ++
         [
-          # Protocol detection and caching
-          ReactiveProxy.Proxy.ProtocolCache,
-          # Mint-based HTTP client with direct protocol detection
-          ReactiveProxy.Proxy.MintPoolHttpClient,
+          # One-for-one island for recording, observability, and cleanup
+          # children. Placed before the listener (boot ordering) and after
+          # RecordingBufferTables (table ownership — see moduledoc warning).
+          # Crashes inside it CANNOT restart the proxy server.
+          ReactiveProxy.Proxy.RecordingAndCleanupSupervisor,
           # Pool manager for graceful pool recreation when settings change
           ReactiveProxy.Proxy.PoolManager,
-          # Socket monitor to detect leaks
-          ReactiveProxy.Proxy.SocketMonitor,
-          # Passthrough stats collector for aggregating proxy statistics
-          ReactiveProxy.Proxy.PassthroughStatsCollector,
-          # Passthrough stats aggregator for hourly/daily rollups and cleanup
-          ReactiveProxy.Proxy.PassthroughStatsAggregator,
           # Routing rule engine for processing request transformations
           ReactiveProxy.Proxy.RoutingRuleEngine,
           # Compiled rules runtime manager for hot-code reloading
@@ -76,14 +57,6 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.RoutingRules.CompilationSupervisor,
           # Compiled tests runtime manager for hot-code reloading of mocks/spies
           ReactiveProxy.Testing.TestsRuntime,
-          # WebSocket recorder for tracking WebSocket sessions and messages
-          ReactiveProxy.Proxy.WebSocketRecorder,
-          # WebSocket session cleanup worker for periodic stale session removal
-          ReactiveProxy.Proxy.WebSocketSessionCleanupWorker,
-          # Connection cleanup worker for marking orphaned connections as closed on restart
-          ReactiveProxy.Proxy.ConnectionCleanupWorker,
-          # Temp file cleanup worker for removing orphaned streaming body files
-          ReactiveProxy.TempFileCleanup,
           # Rate limit manager for tracking counters and mode state
           ReactiveProxy.RateLimiting.RateLimitManager,
           # Registry for broadcasting stream budget SETTINGS updates to Http2Handlers
@@ -95,7 +68,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # Per-tenant HTTP/2 stream budget (AIMD adaptive limiting).
           # Placed before SettingsCache so that under :rest_for_one, a StreamBudget
           # crash restarts SettingsCache and the proxy server (ensuring clean state),
-          # but does not restart earlier children (WebSocketRecorder, RateLimitManager, etc.).
+          # but does not restart earlier children (RecordingAndCleanupSupervisor,
+          # RateLimitManager, etc.).
           # StreamBudget is designed to be recoverable:
           # ETS tables are recreated in init, and in-flight streams gracefully degrade.
           ReactiveProxy.Proxy.StreamBudget,
@@ -106,52 +80,51 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.Proxy.ConnectionAdmission,
           # Auth rate limiter for blocking IPs with too many failed auth attempts
           ReactiveProxy.Proxy.AuthRateLimiter,
+          # Single-use loopback auth tokens for the replay/probe executors.
+          # Must start before HttpProxyServer so the Authenticator can consume
+          # tokens on the first request.
+          ReactiveProxy.Proxy.InternalAuth,
+          # Reaps per-connection handler processes for ConnectionTracker cleanup.
+          # Must start before AcceptWorkerSupervisor so workers can hand off
+          # handler monitoring to it instead of blocking their own accept loops.
+          ReactiveProxy.Proxy.ConnectionReaper,
           # Accept worker supervisor - manages the pool of accept workers
           # Must start before HttpProxyServer so it's ready to receive workers
-          ReactiveProxy.Proxy.AcceptWorkerSupervisor
-        ] ++ proxy_server_child()
+          ReactiveProxy.Proxy.AcceptWorkerSupervisor,
+          # Streaming-path upstream connection registries/supervisors (FR-017a/b).
+          # Must come before HttpProxyServer so codecs can acquire holders.
+          ReactiveProxy.Proxy.Streaming.H2HolderRegistry,
+          ReactiveProxy.Proxy.Streaming.H2HolderSupervisor,
+          # Per-key acquire serializer registry + supervisor — closes
+          # the race that previously let concurrent `acquire/5` calls
+          # spawn duplicate upstream holders for the same key.
+          ReactiveProxy.Proxy.Streaming.H2AcquireRegistry,
+          ReactiveProxy.Proxy.Streaming.H2AcquireSupervisor,
+          # H1 streaming-path connection pools (FR-017a). One poolboy
+          # pool per (tenant_id, host, port, scheme), spawned lazily by
+          # H1ConnectionPool.acquire/5 and named via H1PoolRegistry.
+          ReactiveProxy.Proxy.Streaming.H1PoolRegistry,
+          ReactiveProxy.Proxy.Streaming.H1PoolSupervisor,
+          # Idle-pool sweeper. Owns the activity-tracking ETS table that
+          # H1ConnectionPool.transaction/3 writes to on every checkout.
+          ReactiveProxy.Proxy.Streaming.H1PoolSweeper
+        ] ++
+        ReactiveProxy.Proxy.Streaming.H1Dialer.pool_specs() ++ proxy_server_child()
 
     # Use :rest_for_one strategy:
     # If SettingsCache (or any earlier child) crashes and restarts,
     # HttpProxyServer will also restart to ensure it doesn't operate
     # with stale cached data or missing dependencies.
-    Supervisor.init(children, strategy: :rest_for_one)
-  end
-
-  defp performance_metrics_child do
-    if ReactiveProxy.Licensing.feature_enabled?(:metrics) do
-      [ReactiveProxy.Telemetry.PerformanceMetrics]
-    else
-      []
-    end
-  end
-
-  defp exchange_buffer_child do
-    # Only start ExchangeBuffer when adaptive buffering is enabled
-    if Application.get_env(:reactive_proxy, :exchange_buffer_enabled, false) do
-      buffer_config = Application.get_env(:reactive_proxy, :exchange_buffer, [])
-      [{ReactiveProxy.Proxy.ExchangeBuffer, buffer_config}]
-    else
-      []
-    end
-  end
-
-  defp websocket_session_buffer_child do
-    # WebSocketSessionBuffer is always enabled - handles batching under load
-    buffer_config = Application.get_env(:reactive_proxy, :websocket_session_buffer, [])
-    [{ReactiveProxy.Proxy.WebSocketSessionBuffer, buffer_config}]
-  end
-
-  defp websocket_message_buffer_child do
-    # WebSocketMessageBuffer is always enabled - handles batching under load
-    buffer_config = Application.get_env(:reactive_proxy, :websocket_message_buffer, [])
-    [{ReactiveProxy.Proxy.WebSocketMessageBuffer, buffer_config}]
-  end
-
-  defp test_execution_buffer_child do
-    # TestExecutionBuffer is always enabled - batches test execution inserts
-    buffer_config = Application.get_env(:reactive_proxy, :test_execution_buffer, [])
-    [{ReactiveProxy.Testing.TestExecutionBuffer, buffer_config}]
+    #
+    # Intensity is chosen explicitly (default would be 3 in 5s). Each
+    # cascade through the listener costs ~10s of graceful drain, so slow
+    # cascades can never trip any small-window limit — this ceiling only
+    # matters for fast-failing restarts (a child crashing in init, e.g.
+    # SettingsCache's initial DB load during an outage). 10 in 10s rides
+    # out a brief DB blip instead of giving up after ~3 quick failures,
+    # while still escalating to the application supervisor (and app exit,
+    # which ops will notice) if the tree genuinely cannot come up.
+    Supervisor.init(children, strategy: :rest_for_one, max_restarts: 10, max_seconds: 10)
   end
 
   defp proxy_server_child do

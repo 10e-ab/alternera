@@ -1120,15 +1120,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {from_date, to_date}
   end
 
-  defp calculate_date_range(time_range_minutes, _date_from, _date_to, _timezone)
-       when is_integer(time_range_minutes) do
-    now = DateTime.utc_now()
-    from_date = DateTime.add(now, -time_range_minutes, :minute)
-    {from_date, now}
-  end
-
-  defp calculate_date_range(_, _, _, _), do: {nil, nil}
-
   defp parse_datetime("", _timezone), do: nil
   defp parse_datetime(nil, _timezone), do: nil
 

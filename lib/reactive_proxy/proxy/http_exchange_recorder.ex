@@ -19,7 +19,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.ExchangeBuffer
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings
@@ -196,6 +198,238 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   @doc """
+  Build the exchange view synchronously, then async-queue the DB commit.
+
+  Used by the streaming `Recording.emit/2` path so the in-memory
+  exchange map can be handed directly to `AutoMockCreator` without
+  waiting on the async commit to land in the DB.
+
+  Returns `{:ok, exchange_view}` on success, `{:error, reason}` on
+  build failure. The `exchange_view` shape is identical to what
+  `build_exchange_from_attrs/3` produces — same keys an `Ash.get(
+  HttpExchange, _, ...)` row would carry after the recorder finished
+  its work.
+
+  The body-storage helpers short-circuit on prepared_request /
+  response that already carry `body_storage: {:ok, _}` (the streaming
+  path's `BodyTee` shape), so the synchronous phase is essentially a
+  map-builder for that caller. Legacy callers should keep using
+  `record_exchange_async/4`.
+  """
+  def build_and_record_async(prepared_request, response, response_time_us, retry_count \\ 0) do
+    # Build the in-memory view synchronously, but ONLY from the raw
+    # `prepared_request` + `response` fields — no `store_request_body`
+    # / `store_response_body` calls on the caller's process. Those run
+    # decompression, redaction, and `BodyStorage.store_body` (file I/O
+    # for spilled bodies), which under sweep stress blocks the codec
+    # process long enough to queue up subsequent requests on the same
+    # codec — manifesting as 502s in unrelated tests because their
+    # streams couldn't be served on time.
+    #
+    # The view we return is what `AutoMockCreator.create_*_from_view`
+    # needs: request/response bodies inline as binaries, content-type
+    # derived from headers, content-length-derived sizes. `storage_type`
+    # is stamped `:inline_text`/`:inline_binary` to match the inline body
+    # (file_path/is_truncated stay nil) — auto-mock UPDATE copies it into the
+    # mock, and the mock-serve path (`TestExecutor.retrieve_response_body/1`)
+    # keys on it; leaving it nil made updated mocks serve an EMPTY body.
+    # The full storage+DB commit still runs in the async `commit_fn`
+    # so the persisted `http_exchanges` row has correct storage metadata.
+    record_id = prepared_request.record_id
+    exchange = build_thin_view(prepared_request, response, response_time_us, retry_count)
+
+    headers = prepared_request[:headers] || %{}
+    scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
+
+    commit_fn = fn ->
+      try do
+        tenant_id = prepared_request.tenant_id
+        tenant = load_tenant_settings(tenant_id)
+
+        request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
+
+        response_storage =
+          store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
+
+        attrs =
+          build_exchange_attrs(
+            prepared_request,
+            request_storage,
+            response,
+            response_storage,
+            response_time_us,
+            retry_count
+          )
+
+        now = DateTime.utc_now()
+        db_record = attrs_to_db_record(attrs, record_id, now)
+        full_exchange = build_exchange_from_attrs(attrs, record_id, now)
+        buffer_opts = build_buffer_opts(prepared_request, attrs)
+
+        if exchange_buffer_enabled?() do
+          ExchangeBuffer.record_exchange_async(db_record, full_exchange, buffer_opts)
+        else
+          do_direct_insert(db_record, full_exchange, prepared_request, attrs)
+        end
+      rescue
+        error ->
+          Logger.error("Error committing HTTP exchange: #{inspect(error)}")
+          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+      end
+    end
+
+    if scenario_execution_id do
+      commit_fn.()
+    else
+      Task.start(commit_fn)
+    end
+
+    {:ok, exchange}
+  rescue
+    error ->
+      Logger.error("Failed to build HTTP exchange view: #{inspect(error)}")
+      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+      {:error, error}
+  end
+
+  # Minimal exchange map shaped like `build_exchange_from_attrs/3`
+  # would produce — enough for `AutoMockCreator.create_*_from_view`
+  # consumers, none of the heavy storage work. Body content comes
+  # straight from `prepared_request.body` / `response.body` (binaries
+  # set by `BodyTee.to_recording_result/2` in the streaming `Recording`
+  # path). Size comes from `original_body_size` if the caller stashed
+  # it (the discard-tee shape).
+  defp build_thin_view(prepared_request, response, response_time_us, _retry_count) do
+    request_body = thin_body(prepared_request[:body])
+    request_size = thin_body_size(prepared_request[:body], prepared_request[:original_body_size])
+    {request_text, request_binary} = split_text_binary(request_body, prepared_request[:headers])
+
+    response_body = thin_body(response.body)
+
+    response_size =
+      thin_body_size(response.body, get_in(response.private, [:original_body_size]))
+
+    {response_text, response_binary} = split_text_binary(response_body, response.headers)
+
+    private = Map.get(response, :private) || %{}
+
+    %{
+      id: prepared_request.record_id,
+      tenant_id: prepared_request.tenant_id,
+      method: prepared_request.method,
+      url: prepared_request.url,
+      request_headers: prepared_request.headers,
+      query_params: prepared_request.query_params,
+      client_ip: prepared_request.client_ip,
+      user_agent: prepared_request.user_agent,
+      requested_at: prepared_request.requested_at,
+      auth_method: prepared_request.auth_method,
+      auth_ip: prepared_request.auth_ip,
+      client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
+      status_code: response.status,
+      response_headers: response.headers,
+      response_time_us: Map.get(prepared_request, :response_time_us, response_time_us),
+      outbound_time_us: response_time_us,
+      retry_count: 0,
+      protocol_version: Map.get(private, :protocol_version, "HTTP/1.1"),
+      protocol_negotiated: Map.get(private, :protocol_negotiated, false),
+      alpn_protocol: Map.get(private, :alpn_protocol),
+      http2_stream_id: Map.get(private, :http2_stream_id),
+      http2_multiplexed: Map.get(private, :http2_multiplexed, false),
+      outbound_connection_id: Map.get(private, :outbound_connection_id),
+      inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
+      proxy_user_id: prepared_request.proxy_user_id,
+      request_text_body: request_text,
+      request_binary_body: request_binary,
+      request_body_file_path: nil,
+      request_content_type:
+        HeaderUtils.get_header_case_insensitive(prepared_request.headers, "content-type"),
+      request_body_size: request_size,
+      request_storage_type: inline_storage_type(request_text, request_binary),
+      request_is_truncated: false,
+      request_body_decompressed: false,
+      response_text_body: response_text,
+      response_binary_body: response_binary,
+      response_body_file_path: nil,
+      response_content_type: extract_response_content_type(response.headers),
+      response_body_size: response_size,
+      response_storage_type: inline_storage_type(response_text, response_binary),
+      response_is_truncated: false,
+      response_body_decompressed: false,
+      test_executed: false,
+      executed_test_id: nil,
+      test_execution_id: nil,
+      test_assertion_failed: false
+    }
+  end
+
+  # The thin view stores bodies inline (no file staging). Stamp the storage
+  # type to match the body present, so downstream consumers — chiefly mock
+  # serving via `TestExecutor.retrieve_response_body/1`, which keys on it —
+  # can locate the body. Leaving it `nil` made streaming/bridge-recorded
+  # mocks serve an EMPTY body despite holding the bytes inline.
+  defp inline_storage_type(text, binary) do
+    cond do
+      is_binary(text) and text != "" -> :inline_text
+      is_binary(binary) and binary != "" -> :inline_binary
+      true -> nil
+    end
+  end
+
+  defp thin_body(nil), do: nil
+  defp thin_body(<<>>), do: nil
+  defp thin_body(body) when is_binary(body), do: body
+  defp thin_body(_), do: nil
+
+  defp thin_body_size(_body, original_size)
+       when is_integer(original_size) and original_size > 0,
+       do: original_size
+
+  defp thin_body_size(body, _) when is_binary(body), do: byte_size(body)
+  defp thin_body_size(_, _), do: 0
+
+  # Naive text-vs-binary split for the thin view: if the content-type
+  # header looks textual we route the body into `_text_body`; otherwise
+  # into `_binary_body`. The full storage path in the async commit
+  # runs the real `ContentTypeDetector` against the body bytes, so the
+  # persisted row's classification is authoritative — this is only the
+  # in-memory shape that `AutoMockCreator` reads to seed a new mock.
+  defp split_text_binary(nil, _), do: {nil, nil}
+  defp split_text_binary(<<>>, _), do: {nil, nil}
+
+  defp split_text_binary(body, headers) when is_binary(body) do
+    if text_content_type?(headers), do: {body, nil}, else: {nil, body}
+  end
+
+  defp text_content_type?(headers) when is_map(headers) do
+    case HeaderUtils.get_header_case_insensitive(headers, "content-type") do
+      ct when is_binary(ct) ->
+        ct = String.downcase(ct)
+
+        String.starts_with?(ct, "text/") or
+          String.contains?(ct, "json") or
+          String.contains?(ct, "xml") or
+          String.contains?(ct, "javascript") or
+          String.contains?(ct, "urlencoded")
+
+      _ ->
+        # Assume text when no content-type — auto-mock creation cases
+        # typically deal with small text bodies; misclassifying binary
+        # data as text only affects the in-memory view, the async
+        # commit's `ContentTypeDetector` fixes the persisted row.
+        true
+    end
+  end
+
+  defp text_content_type?(_), do: true
+
+  defp extract_response_content_type(headers) when is_map(headers) do
+    HeaderUtils.get_header_case_insensitive(headers, "content-type")
+  end
+
+  defp extract_response_content_type(_), do: nil
+
+  @doc """
   Record a failed exchange when the request fails without a proper HTTP response.
   """
   def record_failed_exchange_async(
@@ -366,15 +600,45 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   rescue
     error ->
       Logger.error("Failed to record HTTP exchange: #{inspect(error)}")
+      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
       {:error, error}
   end
 
-  # Direct insert path (original behavior)
+  # Direct insert path (original behavior). Runs in the async commit task —
+  # retrying with backoff here blocks nothing. The old version had only a
+  # `{1, _}` clause, so any failed insert raised CaseClauseError into the
+  # caller's rescue and the row was lost with just a log line (L1.6,
+  # docs/WS_RECORDER_DROP_RETHINK.md).
+  @direct_insert_backoffs_ms [50, 150, 400, 1000]
+
   defp do_direct_insert(db_record, exchange, prepared_request, attrs) do
+    do_direct_insert(db_record, exchange, prepared_request, attrs, @direct_insert_backoffs_ms)
+  end
+
+  defp do_direct_insert(db_record, exchange, prepared_request, attrs, backoffs) do
     tenant_id = exchange.tenant_id
 
-    case TrafficRepo.insert_all("http_exchanges", [db_record]) do
-      {1, _} ->
+    case RecordingRetry.insert_classified("http_exchanges", [db_record]) do
+      {:error, :retriable, error} ->
+        case backoffs do
+          [delay | rest] ->
+            Process.sleep(delay)
+            do_direct_insert(db_record, exchange, prepared_request, attrs, rest)
+
+          [] ->
+            Logger.error(
+              "[HttpExchangeRecorder] direct exchange insert failed after retries — " <>
+                "row lost: #{inspect(error)}"
+            )
+        end
+
+      {:error, :poison, error} ->
+        Logger.error(
+          "[HttpExchangeRecorder] direct exchange insert permanently rejected by the " <>
+            "database — row lost: #{inspect(error)}"
+        )
+
+      {:ok, _} ->
         # Create test execution with exchange ID if this was a spy test
         if spy_test_info = prepared_request[:spy_test_info] do
           create_test_execution_for_assertion(
@@ -578,14 +842,72 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   defp store_request_body(prepared_request, record_id, tenant_id, tenant) do
-    do_store_request_body(prepared_request.body, prepared_request, record_id, tenant_id, tenant)
+    # Mirror the response-side `body_storage` short-circuit (see
+    # handle_response_body_storage/2). Byte-faithful paths build the
+    # storage_result themselves via BodyTee — file spills are already on
+    # disk at the canonical path, truncated inline bodies already carry
+    # the is_truncated flag — so we use the prebuilt result verbatim
+    # rather than rerunning BodyStorage.store_body/9 on a placeholder.
+    case Map.get(prepared_request, :body_storage) do
+      {:ok, %{realize_before_store: true} = storage_info} ->
+        # 7.3: `Streaming.Recording` deferred a file-spilled body that needs
+        # this pipeline (compressed / body redaction). We're in the async
+        # commit task here — safe place for the blocking read the codec
+        # process must not do. Load the staged bytes, drop the staging file
+        # (store_body writes its own at the canonical path), run the full
+        # pipeline.
+        case realize_staged_body(storage_info) do
+          {:ok, body} ->
+            prepared_request
+            |> Map.put(:body_storage, nil)
+            |> Map.put(:body, body)
+            |> store_request_body(record_id, tenant_id, tenant)
+
+          :too_large ->
+            # Past the realization ceiling: store the staged file verbatim
+            # (full bytes on disk, compressed as captured) instead of
+            # materializing it in RAM for decompression/redaction.
+            Map.delete(storage_info, :realize_before_store)
+
+          :capture_failed ->
+            capture_failed_storage_result(storage_info[:size])
+        end
+
+      {:ok, storage_info} when is_map(storage_info) ->
+        storage_info
+
+      _ ->
+        do_store_request_body(
+          prepared_request[:body],
+          prepared_request,
+          record_id,
+          tenant_id,
+          tenant
+        )
+    end
   end
 
-  defp do_store_request_body(nil, _prepared_request, _record_id, _tenant_id, _tenant),
-    do: create_empty_storage_result()
+  # Streaming paths discard request bytes for inspection (`BodyTee.init(
+  # on_overflow: :discard)`) and pass `body: <<>>` plus
+  # `original_body_size: <real-byte-count>` on prepared_request. We have
+  # no body to store, but we MUST preserve the original size on the
+  # recording — otherwise `request_body_size` reads 0 even when the
+  # client uploaded data.
+  defp empty_storage_with_original_size(prepared_request) do
+    case Map.get(prepared_request, :original_body_size) do
+      size when is_integer(size) and size > 0 ->
+        Map.put(create_empty_storage_result(), :size, size)
 
-  defp do_store_request_body("", _prepared_request, _record_id, _tenant_id, _tenant),
-    do: create_empty_storage_result()
+      _ ->
+        create_empty_storage_result()
+    end
+  end
+
+  defp do_store_request_body(nil, prepared_request, _record_id, _tenant_id, _tenant),
+    do: empty_storage_with_original_size(prepared_request)
+
+  defp do_store_request_body("", prepared_request, _record_id, _tenant_id, _tenant),
+    do: empty_storage_with_original_size(prepared_request)
 
   # Handle new 8-element streaming tuple format
   # {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms, initial_bytes_read, buffer}
@@ -714,7 +1036,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       {:error, error} ->
         Logger.error("Failed to store request body for record #{record_id}: #{inspect(error)}")
-        %{create_empty_storage_result() | size: original_body_size || 0}
+        capture_failed_storage_result(original_body_size)
     end
   end
 
@@ -728,12 +1050,103 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       url: url,
       tenant: tenant,
       headers: redacted_headers,
-      normalized_headers: normalized_headers
+      normalized_headers: normalized_headers,
+      # Streaming path stashes the original (wire) body size on
+      # `response.private.original_body_size` so we can recover it
+      # when `body: <<>>` (the discard-tee shape) — see
+      # `empty_response_storage_with_original_size/1`.
+      response_original_body_size: get_in(response.private, [:original_body_size])
     }
 
     case Map.get(response, :body_storage) do
-      {:ok, storage_info} -> storage_info
-      _ -> handle_response_body_storage(response, storage_context)
+      {:ok, %{realize_before_store: true} = storage_info} ->
+        # 7.3: deferred file-spilled response body (see the request-side
+        # twin in store_request_body/4) — read it here in the async commit
+        # task and run the regular decompression/redaction/storage pipeline.
+        case realize_staged_body(storage_info) do
+          {:ok, body} ->
+            store_regular_response_body(body, storage_context)
+
+          # Past the realization ceiling: store the staged file verbatim —
+          # see the request-side twin above.
+          :too_large ->
+            Map.delete(storage_info, :realize_before_store)
+
+          :capture_failed ->
+            capture_failed_storage_result(storage_info[:size])
+        end
+
+      {:ok, storage_info} ->
+        storage_info
+
+      _ ->
+        handle_response_body_storage(response, storage_context)
+    end
+  end
+
+  # 7.3: load the bytes of a body the streaming path staged to file and
+  # deferred (`realize_before_store: true`), deleting the staging file —
+  # the pipeline below writes its own file at the canonical path when the
+  # body is large enough to spill again.
+  defp realize_staged_body(%{storage_type: :file, file_path: path} = storage_info)
+       when is_binary(path) do
+    # Defense-in-depth twin of Streaming.Recording's staged_too_large?/1:
+    # never read a staged file past the realization ceiling back into
+    # memory — callers store the file verbatim instead
+    # (docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size,
+    # fall back to stat.
+    cap = ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+    size = Map.get(storage_info, :size) || file_size(path)
+
+    if is_integer(size) and size > cap do
+      :too_large
+    else
+      result =
+        case File.read(path) do
+          {:ok, content} ->
+            {:ok, content}
+
+          {:error, reason} ->
+            # The staged bytes are gone — mark the body capture_failed (L1.5)
+            # so the lost body is distinguishable from a genuinely empty one.
+            Logger.error(
+              "[HttpExchangeRecorder] failed to read staged body #{path}: " <>
+                "#{inspect(reason)} — marking body capture_failed"
+            )
+
+            :capture_failed
+        end
+
+      case File.rm(path) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning(
+            "[HttpExchangeRecorder] failed to delete staged body #{path}: #{inspect(reason)}"
+          )
+      end
+
+      result
+    end
+  end
+
+  defp realize_staged_body(%{content: content}) when is_binary(content), do: {:ok, content}
+  defp realize_staged_body(_), do: :capture_failed
+
+  defp file_size(path) do
+    case File.stat(path) do
+      {:ok, %{size: size}} ->
+        size
+
+      {:error, reason} ->
+        # nil skips the too-large cap check; the subsequent File.read of the
+        # same path will surface the failure as :capture_failed.
+        Logger.warning(
+          "[HttpExchangeRecorder] failed to stat staged body #{path}: #{inspect(reason)}"
+        )
+
+        nil
     end
   end
 
@@ -772,12 +1185,39 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_regular_response_body(nil, _storage_context), do: create_empty_storage_result()
-  defp store_regular_response_body("", _storage_context), do: create_empty_storage_result()
+  # Mirror of `empty_storage_with_original_size/1` for the request side.
+  # Streaming paths discard response bytes via `BodyTee :discard`; the
+  # `Streaming.Recording` codec stashes the real size on
+  # `response.private.original_body_size` so we can recover it here
+  # rather than recording 0.
+  defp empty_response_storage_with_original_size(storage_context) do
+    case Map.get(storage_context, :response_original_body_size) do
+      size when is_integer(size) and size > 0 ->
+        Map.put(create_empty_storage_result(), :size, size)
+
+      _ ->
+        create_empty_storage_result()
+    end
+  end
+
+  defp store_regular_response_body(nil, storage_context),
+    do: empty_response_storage_with_original_size(storage_context)
+
+  defp store_regular_response_body("", storage_context),
+    do: empty_response_storage_with_original_size(storage_context)
 
   defp store_regular_response_body(body, storage_context) when is_binary(body) do
-    # CRITICAL: Capture original (wire) size BEFORE decompression
-    original_body_size = byte_size(body)
+    # Prefer the wire size stashed by the streaming path on
+    # `response.private.original_body_size`. The streaming substrate may
+    # hand back a truncated inline body (the first 64 KB of a 1 MB
+    # response) for redaction reprocessing — falling back to
+    # `byte_size(body)` here would under-report `response_body_size` as
+    # 65 536 instead of the true 1 048 576.
+    original_body_size =
+      case Map.get(storage_context, :response_original_body_size) do
+        size when is_integer(size) and size > 0 -> size
+        _ -> byte_size(body)
+      end
 
     decompression_enabled = get_decompression_enabled(storage_context.tenant)
 
@@ -809,7 +1249,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
           "Failed to store response body for record #{storage_context.record_id}: #{inspect(error)}"
         )
 
-        create_empty_storage_result()
+        capture_failed_storage_result(original_body_size)
     end
   end
 
@@ -832,7 +1272,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       {:error, error} ->
         Logger.error("Failed to store error body for record #{record_id}: #{inspect(error)}")
-        create_empty_storage_result()
+        capture_failed_storage_result(byte_size(error_body))
     end
   end
 
@@ -863,7 +1303,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       client_ip: prepared_request.client_ip,
       user_agent: prepared_request.user_agent,
       requested_at: prepared_request.requested_at,
-      auth_method: prepared_request.auth_method,
+      auth_method: stringify_auth_method(prepared_request.auth_method),
       auth_ip: prepared_request.auth_ip,
       # Protocol information
       client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
@@ -926,7 +1366,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       client_ip: prepared_request.client_ip,
       user_agent: prepared_request.user_agent,
       requested_at: prepared_request.requested_at,
-      auth_method: prepared_request.auth_method,
+      auth_method: stringify_auth_method(prepared_request.auth_method),
       auth_ip: prepared_request.auth_ip,
       # Protocol information
       client_protocol: Map.get(prepared_request, :client_protocol, "HTTP/1.1"),
@@ -1018,15 +1458,31 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     }
   end
 
+  # L1.5 (docs/WS_RECORDER_DROP_RETHINK.md): a body whose bytes were LOST by
+  # a storage failure must be distinguishable from a genuinely empty body —
+  # `storage_type: :capture_failed` + `is_truncated: true` with the honest
+  # original size. Never use plain create_empty_storage_result/0 on a
+  # failure path.
+  defp capture_failed_storage_result(size) do
+    %{
+      create_empty_storage_result()
+      | size: size || 0,
+        storage_type: :capture_failed,
+        is_truncated: true
+    }
+  end
+
   defp normalize_response_headers(headers) when is_map(headers) do
     Map.new(headers, fn
-      {"set-cookie", values} when is_list(values) ->
-        # For Set-Cookie, keep as list - each cookie must be a separate header
-        {"set-cookie", values}
-
-      {key, value} when is_list(value) ->
-        # For other headers, join with comma (standard HTTP header combining)
-        {key, Enum.join(value, ", ")}
+      {key, values} when is_list(values) ->
+        if String.downcase(to_string(key)) == "set-cookie" do
+          # Set-Cookie must stay a list — each cookie is a separate header
+          # (RFC 6265 §3; original key casing is preserved).
+          {key, values}
+        else
+          # Other multi-value headers: join with comma (RFC 7230 §3.2.2)
+          {key, Enum.join(values, ", ")}
+        end
 
       {key, value} ->
         {key, to_string(value)}
@@ -1043,8 +1499,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   def trailers_to_map(trailers) when is_list(trailers) do
     Enum.reduce(trailers, %{}, fn {k, v}, acc ->
-      key = String.downcase(to_string(k))
-      Map.update(acc, key, to_string(v), fn existing -> "#{existing}, #{v}" end)
+      k = to_string(k)
+      lower = String.downcase(k)
+
+      case Enum.find(Map.keys(acc), fn ek -> String.downcase(ek) == lower end) do
+        nil -> Map.put(acc, k, to_string(v))
+        existing -> Map.update!(acc, existing, fn cur -> "#{cur}, #{v}" end)
+      end
     end)
   end
 
@@ -1083,7 +1544,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp extract_query_params_and_clean_url(url), do: {%{}, to_string(url)}
 
+  # Live-tail freshness gate (twin of ExchangeBuffer's — this is the DEFAULT
+  # path when the exchange buffer is disabled): an exchange landing long
+  # after it completed (retry backoff, commit-task lag) is recorded and
+  # visible in history views, but not broadcast as news.
   defp broadcast_complete_exchange(exchange) do
+    if ReactiveProxy.StreamBuffer.fresh?(
+         Map.get(exchange, :responded_at) || Map.get(exchange, :requested_at)
+       ) do
+      do_broadcast_complete_exchange(exchange)
+    else
+      :ok
+    end
+  end
+
+  defp do_broadcast_complete_exchange(exchange) do
     tenant_id = exchange.tenant_id
 
     unless tenant_id do
@@ -1175,10 +1650,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     []
   end
 
+  # Same vocabulary as Streaming.Recording.stringify_auth_method/1 —
+  # the column is varchar, so atom auth methods must not reach the insert.
+  defp stringify_auth_method(nil), do: nil
+  defp stringify_auth_method("unknown"), do: nil
+  defp stringify_auth_method(value) when is_atom(value), do: Atom.to_string(value)
+  defp stringify_auth_method(value) when is_binary(value), do: value
+  defp stringify_auth_method(_), do: nil
+
   # Extract protocol information from response
   defp extract_protocol_info(%Response{} = response) do
-    # Check if response has private data with protocol info
-    private = Map.get(response, :private, %{})
+    # Check if response has private data with protocol info.
+    # Map.get/3 returns the stored nil when the struct field is unset,
+    # so the default must come from || instead.
+    private = Map.get(response, :private) || %{}
 
     # Use || to handle both missing keys AND nil values
     %{
@@ -1213,36 +1698,53 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   defp get_header_value(_headers, _key), do: nil
 
-  # Helper functions to extract test execution info from prepared_request
+  # Helper functions to extract test execution info from prepared_request.
+  #
+  # Two sources:
+  #   * Spies — `spy_test_info` carries the matched test's id + assertion
+  #     result (threaded by the spy-eval path).
+  #   * Mocks — a direct `executed_test_id` is threaded by the mock-serve
+  #     path (streaming H1/H2). Mocks have no `spy_test_info`, so without
+  #     this a matched mock recorded `test_executed: false`.
   defp has_test_execution?(prepared_request) do
-    case Map.get(prepared_request, :spy_test_info) do
-      nil ->
-        false
+    cond do
+      Map.get(prepared_request, :executed_test_id) != nil ->
+        true
 
-      assert_info when is_map(assert_info) ->
-        # A spy matched if we have spy_test_info with a test_id
-        # Don't require test_execution_id as it's created after exchange recording
-        case Map.get(assert_info, :test_id) do
-          nil -> false
-          _ -> true
+      true ->
+        case Map.get(prepared_request, :spy_test_info) do
+          assert_info when is_map(assert_info) ->
+            # A spy matched if we have spy_test_info with a test_id.
+            # Don't require test_execution_id as it's created after exchange
+            # recording.
+            Map.get(assert_info, :test_id) != nil
+
+          _ ->
+            false
         end
-
-      _ ->
-        false
     end
   end
 
   defp get_executed_test_id(prepared_request) do
-    case Map.get(prepared_request, :spy_test_info) do
-      %{test_id: test_id} -> test_id
-      _ -> nil
+    case Map.get(prepared_request, :executed_test_id) do
+      nil ->
+        case Map.get(prepared_request, :spy_test_info) do
+          %{test_id: test_id} -> test_id
+          _ -> nil
+        end
+
+      test_id ->
+        test_id
     end
   end
 
   defp get_test_execution_id(prepared_request) do
     case Map.get(prepared_request, :spy_test_info) do
-      %{test_execution_id: test_execution_id} -> test_execution_id
-      _ -> nil
+      %{test_execution_id: test_execution_id} ->
+        test_execution_id
+
+      _ ->
+        Map.get(prepared_request, :test_execution_id)
     end
   end
 

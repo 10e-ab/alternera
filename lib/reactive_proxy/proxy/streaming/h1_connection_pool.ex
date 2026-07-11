@@ -1,0 +1,239 @@
+defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
+  @moduledoc """
+  Pool-of-pools facade for `H1Connection`. Closes FR-017a from feature 023.
+
+  Cut #2 (this version) uses `NimblePool`. The `transaction/3` fn
+  receives an **`H1Connection` struct** (not a worker pid), and runs
+  inside the caller process — every operation on the conn is a normal
+  function call doing direct socket I/O. No GenServer.call hops on the
+  hot path.
+
+  Contract: `specs/023-streaming-proxy/contracts/h1-connection-pool.md`.
+
+  ## Race semantics
+
+  Pools register via `{:via, Registry, {H1PoolRegistry, key}}` as their
+  NimblePool `:name`. When two callers race to spawn a pool for the
+  same key, the loser sees `{:error, {:already_started, pid}}` from
+  `DynamicSupervisor.start_child/2` and returns the winner's pid — no
+  separate coordinator GenServer needed.
+  """
+
+  alias ReactiveProxy.Proxy.Streaming.{
+    H1Connection,
+    H1NimbleWorker,
+    H1PoolRegistry,
+    H1PoolSupervisor,
+    H1PoolSweeper
+  }
+
+  @default_size 16
+  @default_checkout_timeout_ms 5_000
+
+  @type key ::
+          {tenant_id :: binary() | nil, host :: binary(), port :: pos_integer(),
+           scheme :: :http | :https}
+
+  @type fun_result :: {:ok, term(), H1Connection.t()} | {:close, term()} | {:error, term()}
+
+  ## ── public API ─────────────────────────────────────────────────────────
+
+  @spec acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
+          {:ok, pid()} | {:error, term()}
+  def acquire(tenant_id, host, port, scheme, opts \\ [])
+      when scheme in [:http, :https] and is_integer(port) do
+    key = {tenant_id, host, port, scheme}
+
+    case Registry.lookup(H1PoolRegistry, key) do
+      [{pid, _}] -> {:ok, pid}
+      [] -> spawn_pool(key, host, port, scheme, opts)
+    end
+  end
+
+  @doc """
+  Enumerate every H1 pool currently registered. Returns one map per
+  pool — used by the UI/API observability surfaces to render the
+  streaming substrate's pool inventory.
+  """
+  @spec list_pools() :: [
+          %{
+            tenant_id: binary() | nil,
+            host: binary(),
+            port: pos_integer(),
+            scheme: :http | :https,
+            pid: pid()
+          }
+        ]
+  def list_pools do
+    Registry.select(H1PoolRegistry, [
+      {{{:"$1", :"$2", :"$3", :"$4"}, :"$5", :_}, [],
+       [
+         %{
+           tenant_id: :"$1",
+           host: :"$2",
+           port: :"$3",
+           scheme: :"$4",
+           pid: :"$5"
+         }
+       ]}
+    ])
+  end
+
+  @doc """
+  Forcibly terminate every H1 pool for `tenant_id`. Used by the
+  pool-recreation flow (`PoolManager`) when settings change in a way
+  that requires fresh pools — matches the legacy
+  `MintPoolHttpClient.remove_pools/1` contract. Returns the count of
+  pools terminated.
+  """
+  @spec stop_tenant(binary() | nil) :: non_neg_integer()
+  def stop_tenant(tenant_id) do
+    pids =
+      Registry.select(H1PoolRegistry, [
+        {{{:"$1", :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+      ])
+
+    Enum.each(pids, fn pid ->
+      _ = DynamicSupervisor.terminate_child(H1PoolSupervisor, pid)
+    end)
+
+    length(pids)
+  end
+
+  @doc """
+  Run `fun` with a checked-out `H1Connection` struct. The fun MUST
+  return one of:
+
+    * `{:ok, result, conn}` — keep the (updated) conn in the pool;
+      the pool wraps the result as `{:ok, result}`.
+    * `{:close, result}` — drop the conn from the pool (drain failed,
+      close-delimited body, etc.); the pool wraps as `{:ok, result}`.
+    * `{:retry, reason}` — drop the conn AND re-run the fun once with
+      a fresh worker. Used for stale-connection errors detected before
+      any inbound bytes were consumed (mirrors legacy
+      `ByteFaithfulForward`'s `:retry_with_fresh_upstream`).
+    * `{:error, reason}` — drop the conn; the pool returns `{:error, reason}`.
+
+  On checkout timeout: `{:error, :pool_full}`. On no pool: `{:error, :noproc}`.
+  """
+  @spec transaction(pid(), (H1Connection.t() -> fun_result()), pos_integer()) ::
+          {:ok, term()} | {:error, :pool_full | :noproc | term()}
+  def transaction(pool_pid, fun, checkout_timeout_ms \\ @default_checkout_timeout_ms)
+      when is_function(fun, 1) do
+    do_transaction(pool_pid, fun, checkout_timeout_ms, _retries_left = 1)
+  end
+
+  defp do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left) do
+    H1PoolSweeper.mark_activity(pool_pid)
+    H1PoolSweeper.mark_busy(pool_pid)
+
+    try do
+      result =
+        NimblePool.checkout!(
+          pool_pid,
+          :checkout,
+          fn _from, %H1Connection{} = conn ->
+            fun_result = fun.(conn)
+
+            # Before handing back to the pool, transfer socket
+            # ownership to the pool process. Required for the next
+            # checkout to be able to use the socket — passive recv
+            # from a non-owner returns :einval.
+            #
+            # Only matters when keeping the conn (`:ok` shape). For
+            # `:close`/`:retry`/`:error`, the worker is dropped and
+            # the socket gets closed by NimblePool's terminate.
+            case fun_result do
+              {:ok, result, %H1Connection{} = updated_conn} ->
+                _ = H1Connection.transfer_to(updated_conn, pool_pid)
+                {{:ok, result}, {:ok, updated_conn}}
+
+              {:close, result} ->
+                {{:ok, result}, :close}
+
+              {:retry, reason} ->
+                {{:retry, reason}, :close}
+
+              {:error, reason} ->
+                {{:error, reason}, :close}
+
+              other ->
+                {{:error, {:unexpected_fun_result, other}}, :close}
+            end
+          end,
+          checkout_timeout_ms
+        )
+
+      H1PoolSweeper.mark_activity(pool_pid)
+
+      case result do
+        {:retry, _reason} when retries_left > 0 ->
+          # Worker we just used was already removed (we returned :close
+          # to NimblePool). A fresh checkout will spawn or pick a
+          # different (warm or fresh-connect) worker. The recursive
+          # call's mark_busy/idle balances on its own; the OUTER after
+          # block still decrements once, balancing this scope's
+          # mark_busy from above.
+          do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left - 1)
+
+        {:retry, reason} ->
+          {:error, {:retry_exhausted, reason}}
+
+        other ->
+          other
+      end
+    catch
+      :exit, {:timeout, _} -> {:error, :pool_full}
+      :exit, {:noproc, _} -> {:error, :noproc}
+      :exit, reason -> {:error, reason}
+    after
+      H1PoolSweeper.mark_idle(pool_pid)
+    end
+  end
+
+  ## ── internals ─────────────────────────────────────────────────────────
+
+  defp spawn_pool(key, host, port, scheme, opts) do
+    {tenant_id, _, _, _} = key
+
+    worker_args =
+      [
+        tenant_id: tenant_id,
+        host: host,
+        port: port,
+        scheme: scheme
+      ]
+      |> maybe_put(:connect_timeout_ms, Keyword.get(opts, :connect_timeout_ms))
+      |> maybe_put(:tls_opts, Keyword.get(opts, :tls_opts))
+
+    pool_opts = [
+      worker: {H1NimbleWorker, worker_args},
+      pool_size: Keyword.get(opts, :size, @default_size),
+      max_idle_time: :infinity,
+      lazy: true,
+      name: {:via, Registry, {H1PoolRegistry, key}}
+    ]
+
+    child_spec = %{
+      id: {:h1_pool, key},
+      start: {NimblePool, :start_link, [pool_opts]},
+      restart: :temporary,
+      type: :worker,
+      shutdown: 5_000
+    }
+
+    case DynamicSupervisor.start_child(H1PoolSupervisor, child_spec) do
+      {:ok, pid} ->
+        {:ok, pid}
+
+      {:error, {:already_started, pid}} ->
+        {:ok, pid}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp maybe_put(kw, _key, nil), do: kw
+  defp maybe_put(kw, key, value), do: Keyword.put(kw, key, value)
+end

@@ -236,17 +236,14 @@ defmodule ReactiveProxy.DataRedactorTest do
       assert result =~ ~s("data": "value")
     end
 
-    test "handles invalid regex patterns gracefully", %{tenant: tenant} do
-      update_tenant_and_sync(tenant, %{
-        redaction_enabled: true,
-        # Invalid regex
-        redact_body_patterns: ["[invalid(regex"]
-      })
-
-      body = "test body with [invalid(regex pattern"
-      # Should not crash, returns original
-      result = DataRedactor.redact_body(body, tenant.id)
-      assert result == body
+    # Invalid patterns are now rejected at write time by the Tenant resource
+    # (see tenant_test.exs "body pattern regex validations"), so they can no
+    # longer reach the redaction path via settings. This exercises the runtime
+    # safety net directly: a bad pattern must not crash — the body passes through
+    # unchanged (and a warning is logged; see DataRedactor.apply_regex_redaction/2).
+    test "invalid regex pattern via the direct pattern path returns the body unchanged" do
+      body = ~s({"password": "secret"})
+      assert DataRedactor.redact_body_with_patterns(body, ["[invalid(regex"]) == body
     end
 
     test "handles nil and empty bodies", %{tenant: tenant} do

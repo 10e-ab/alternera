@@ -14,6 +14,9 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
 
   require Logger
 
+  @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
+  @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
+
   def start do
     # Set log level to info to reduce noise during tests
     Logger.configure(level: :info)
@@ -94,9 +97,6 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     end
   end
 
-  @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
-  @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
-
   defp reset_tenant_defaults do
     alias ReactiveProxy.SystemTest.SystemTestHelper
 
@@ -125,8 +125,13 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
             Node.set_cookie(cookie)
             Logger.info("[SystemTest] Started distributed node as #{Node.self()}")
 
-            # Connect to the proxy node
-            proxy_node = :"reactive_proxy@127.0.0.1"
+            # Connect to the proxy node — env-overridable so the
+            # 024 worktree (rp024@127.0.0.1) is reachable.
+            proxy_node =
+              case System.get_env("PROXY_NODE") do
+                nil -> :"reactive_proxy@127.0.0.1"
+                val -> String.to_atom(val)
+              end
 
             case Node.connect(proxy_node) do
               true ->

@@ -32,6 +32,15 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
   @xml_name_pattern ~r/^[a-zA-Z_][a-zA-Z0-9_\-\.]*$/
   @max_xml_name_length 128
 
+  # Feature 024 / FR-027: body-mutating transformations are retired.
+  # See `docs/BODY_MUTATION_DEPRECATION.md` for migration guidance.
+  # Refused at changeset time so rules can't be saved.
+  @body_mutating_actions ~w(replace append prepend regex_replace)
+  @body_mutating_dotted_types ~w(body.replace body.append body.prepend
+                                 body.regex_replace body.json_set
+                                 body.json_remove body.json_merge)
+  @body_mutating_xml_types ~w(xml_set xml_remove xml_add_element xml_set_attribute)
+
   @doc """
   Types of transformations that can be applied.
   """
@@ -114,6 +123,44 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
     |> validate_required([:type])
     |> validate_xml_name(:element)
     |> validate_xml_name(:attribute)
+    |> refuse_body_mutation()
+  end
+
+  # Feature 024 / FR-027: refuse body-mutating transformations.
+  # See `docs/BODY_MUTATION_DEPRECATION.md`.
+  defp refuse_body_mutation(changeset) do
+    type = get_change(changeset, :type) || get_field(changeset, :type)
+    action = get_change(changeset, :action) || get_field(changeset, :action)
+
+    cond do
+      is_binary(type) and type in @body_mutating_dotted_types ->
+        add_error(
+          changeset,
+          :type,
+          "body-mutating transformations are retired (feature 024 / FR-027). " <>
+            "Type '#{type}' is no longer supported — see docs/BODY_MUTATION_DEPRECATION.md."
+        )
+
+      is_binary(type) and type in @body_mutating_xml_types ->
+        add_error(
+          changeset,
+          :type,
+          "XML body-mutating transformations are retired (feature 024 / FR-027). " <>
+            "Type '#{type}' is no longer supported — see docs/BODY_MUTATION_DEPRECATION.md."
+        )
+
+      type == "body" and is_binary(action) and action in @body_mutating_actions ->
+        add_error(
+          changeset,
+          :action,
+          "body-mutating transformations are retired (feature 024 / FR-027). " <>
+            "action '#{action}' on type 'body' is no longer supported — see " <>
+            "docs/BODY_MUTATION_DEPRECATION.md."
+        )
+
+      true ->
+        changeset
+    end
   end
 
   # Validates that XML element/attribute names follow XML naming rules.

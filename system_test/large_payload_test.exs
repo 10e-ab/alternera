@@ -32,6 +32,8 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
   """
   use ExUnit.Case, async: false
 
+  @moduletag :system_test
+
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.SystemTest.Http2Client

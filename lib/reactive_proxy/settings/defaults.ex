@@ -404,6 +404,12 @@ defmodule ReactiveProxy.Settings.Defaults do
           :read_timeout_ms,
           Keyword.get(proxy_defaults, :outbound_read_timeout_ms, 30_000)
         ),
+      upstream_connect_timeout_ms:
+        Keyword.get(
+          outbound_config,
+          :upstream_connect_timeout_ms,
+          Keyword.get(proxy_defaults, :outbound_connect_timeout_ms, 10_000)
+        ),
       # Inbound setting — read from :inbound config (env var overrides), not :outbound
       inbound_http2_max_concurrent_streams:
         Keyword.get(
@@ -465,6 +471,9 @@ defmodule ReactiveProxy.Settings.Defaults do
   def inbound_http2_max_concurrent_streams,
     do: pool_defaults().inbound_http2_max_concurrent_streams
 
+  @doc "Get default upstream connect (TCP/TLS/H2 handshake) timeout in ms"
+  def upstream_connect_timeout_ms, do: pool_defaults().upstream_connect_timeout_ms
+
   # Monitor defaults
 
   @doc "Default maximum rows the monitor will scan when column filters are active"
@@ -482,6 +491,18 @@ defmodule ReactiveProxy.Settings.Defaults do
   def body_max_size_bytes do
     proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
     Keyword.get(proxy_defaults, :body_max_size_bytes, 104_857_600)
+  end
+
+  @doc """
+  Output ceiling for storage-side body decompression AND the size past which
+  a staged (spilled-to-disk) body is stored verbatim instead of being read
+  back into memory for the decompress/redact pipeline. Bounds the gzip-bomb /
+  whole-body-in-RAM exposure on the recording path
+  (docs/WS_RECORDER_DROP_RETHINK.md audit). Default 32 MiB.
+  """
+  def max_decompressed_body_bytes do
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    Keyword.get(proxy_defaults, :max_decompressed_body_bytes, 33_554_432)
   end
 
   @doc "Maximum WebSocket message body size to store (bytes)"
@@ -507,9 +528,11 @@ defmodule ReactiveProxy.Settings.Defaults do
   def auth_cache_ttl_ms, do: cache_ttl(:auth_cache_ttl_ms, 300_000)
   def api_key_cache_ttl_ms, do: cache_ttl(:api_key_cache_ttl_ms, 60_000)
   def settings_refresh_ms, do: cache_ttl(:settings_refresh_ms, 300_000)
-  def protocol_cache_ttl_ms, do: cache_ttl(:protocol_cache_ttl_ms, 86_400_000)
-  def protocol_blacklist_ttl_ms, do: cache_ttl(:protocol_blacklist_ttl_ms, 3_600_000)
   def tenant_membership_cache_ttl_ms, do: cache_ttl(:tenant_membership_cache_ttl_ms, 300_000)
+  # Short-lived memoization of DB records while rendering monitor rows
+  # (proxy user / tenant / rule lookups). Kept small so renamed records refresh
+  # quickly in the monitor UI.
+  def monitor_record_cache_ttl_ms, do: cache_ttl(:monitor_record_cache_ttl_ms, 30_000)
 
   # Exchange buffer defaults
 

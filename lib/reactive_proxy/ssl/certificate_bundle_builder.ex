@@ -194,14 +194,16 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilder do
       "Building certificate bundle for #{length(domains)} domains (tenant: #{tenant_id})"
     )
 
-    domains
-    |> Enum.map(&get_or_generate_domain_cert(tenant_id, &1))
-    |> Enum.reduce({:ok, []}, fn
-      {:ok, cert}, {:ok, acc} -> {:ok, [cert | acc]}
-      {:error, reason}, _acc -> {:error, reason}
-      _result, {:error, _} = error -> error
-    end)
-    |> case do
+    reduce_result =
+      domains
+      |> Enum.map(&get_or_generate_domain_cert(tenant_id, &1))
+      |> Enum.reduce({:ok, []}, fn
+        {:ok, cert}, {:ok, acc} -> {:ok, [cert | acc]}
+        {:error, reason}, _acc -> {:error, reason}
+        _result, {:error, _} = error -> error
+      end)
+
+    case reduce_result do
       {:ok, certs} ->
         bundle = Enum.join(Enum.reverse(certs), "\n\n")
         Logger.info("Successfully built certificate bundle with #{length(certs)} certificates")

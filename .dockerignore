@@ -48,6 +48,7 @@ erl_crash.dump
 # Logs and data directories
 /logs/
 /proxy_data/
+/priv/body_storage/
 *.log
 
 # Docker files themselves

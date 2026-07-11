@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
   use GenServer, restart: :transient
   require Logger
   alias ReactiveProxy.Proxy.ConnectionAdmission
+  alias ReactiveProxy.Proxy.ConnectionReaper
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HttpProxyServer
 
@@ -76,6 +77,17 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
   @impl true
   def handle_info(:continue_accepting, state) do
     accept_connection(state)
+  end
+
+  # Handler monitoring (and the ConnectionTracker cleanup it drives) now lives in
+  # ConnectionReaper — see `handle_admitted_connection/3`. This worker no longer
+  # monitors handlers, so it should not normally receive `:DOWN` messages. We
+  # keep a defensive clause that performs the same cleanup, so a stray DOWN can
+  # never crash the accept loop with a `function_clause`.
+  @impl true
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
+    ConnectionTracker.cleanup_by_pid(pid)
+    {:noreply, state}
   end
 
   @impl true
@@ -242,6 +254,15 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
     # ConnectionTracker.cleanup_stale/0), the DOWN monitor fires and the
     # admission token is automatically released.
     ConnectionAdmission.transfer_to_handler(admission_token, handler_pid)
+
+    # Watch the handler so that any exit (including link-propagated crashes
+    # from a sub-process like Http2Handler that bypass the handler's
+    # `try/.../after`) triggers immediate ConnectionTracker cleanup. We delegate
+    # this to ConnectionReaper instead of monitoring here: this worker spends
+    # most of its life blocked in `:gen_tcp.accept(_, 5000)` and cannot service
+    # its mailbox while parked, so monitoring here let `:DOWN`s back up (100+
+    # deep) and delayed cleanup. The reaper is never blocked.
+    ConnectionReaper.watch(handler_pid)
 
     # Transfer socket ownership to the handler process
     case :gen_tcp.controlling_process(client_socket, handler_pid) do

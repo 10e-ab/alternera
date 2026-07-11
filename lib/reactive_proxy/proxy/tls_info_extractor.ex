@@ -39,21 +39,23 @@ defmodule ReactiveProxy.Proxy.TlsInfoExtractor do
   @doc """
   Extract TLS connection information from an SSL socket.
 
-  Returns a map with `:tls_version`, `:cipher_suite`, and `:sni_hostname`.
-  Returns an empty map if extraction fails.
+  Returns a map with `:tls_version`, `:cipher_suite`, `:sni_hostname`, and
+  `:tls_session_resumed`. Returns an empty map if extraction fails.
   """
   @spec extract_tls_info(:ssl.sslsocket()) :: map()
   def extract_tls_info(ssl_socket) do
     case :ssl.connection_information(ssl_socket, [
            :protocol,
            :selected_cipher_suite,
-           :sni_hostname
+           :sni_hostname,
+           :session_resumption
          ]) do
       {:ok, info} ->
         %{
           tls_version: format_tls_version(info[:protocol]),
           cipher_suite: format_cipher_suite(info[:selected_cipher_suite]),
-          sni_hostname: format_sni_hostname(info[:sni_hostname])
+          sni_hostname: format_sni_hostname(info[:sni_hostname]),
+          tls_session_resumed: normalize_session_resumption(info[:session_resumption])
         }
 
       {:error, reason} ->
@@ -61,6 +63,19 @@ defmodule ReactiveProxy.Proxy.TlsInfoExtractor do
         %{}
     end
   end
+
+  @doc """
+  Normalize `:ssl.connection_information`'s `:session_resumption` value for
+  recording: a boolean passes through (TLS 1.2 session-ID reuse or TLS 1.3
+  PSK); anything else means the runtime couldn't say — nil (unknown), never
+  a fabricated false. The nil-vs-false distinction is load-bearing: the
+  Monitor renders the field only for booleans, so "unknown" must not read
+  as "full handshake". Shared by the inbound MITM path and both outbound
+  codecs (H1Connection, H2ConnectionHolder).
+  """
+  @spec normalize_session_resumption(term()) :: boolean() | nil
+  def normalize_session_resumption(resumed) when is_boolean(resumed), do: resumed
+  def normalize_session_resumption(_), do: nil
 
   @doc """
   Extract the ALPN negotiated protocol from an SSL socket.

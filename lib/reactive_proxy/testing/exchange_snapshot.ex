@@ -32,22 +32,36 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
         ...
       }
   """
-  @spec build_snapshot(HttpExchange.t()) :: map()
+  @spec build_snapshot(HttpExchange.t() | map()) :: map()
   def build_snapshot(%HttpExchange{} = exchange) do
+    build_snapshot_from(exchange)
+  end
+
+  # In-memory exchange view (same shape as the Ash row, built by
+  # `HttpExchangeRecorder.build_and_record_async/4`) — handed in by
+  # the streaming auto-mock path so we can avoid a DB roundtrip.
+  def build_snapshot(exchange) when is_map(exchange) do
+    build_snapshot_from(exchange)
+  end
+
+  defp build_snapshot_from(exchange) do
     %{
-      "method" => exchange.method,
-      "url" => exchange.url,
-      "request_headers" => exchange.request_headers || %{},
-      "response_headers" => exchange.response_headers || %{},
-      "query_params" => exchange.query_params || %{},
-      "request_text_body" => truncate_body(exchange.request_text_body),
-      "response_text_body" => truncate_body(exchange.response_text_body),
-      "status_code" => exchange.status_code,
-      "response_time_us" => exchange.response_time_us,
-      "client_ip" => exchange.client_ip,
-      "requested_at" => format_datetime(exchange.requested_at)
+      "method" => fetch(exchange, :method),
+      "url" => fetch(exchange, :url),
+      "request_headers" => fetch(exchange, :request_headers) || %{},
+      "response_headers" => fetch(exchange, :response_headers) || %{},
+      "query_params" => fetch(exchange, :query_params) || %{},
+      "request_text_body" => truncate_body(fetch(exchange, :request_text_body)),
+      "response_text_body" => truncate_body(fetch(exchange, :response_text_body)),
+      "status_code" => fetch(exchange, :status_code),
+      "response_time_us" => fetch(exchange, :response_time_us),
+      "client_ip" => fetch(exchange, :client_ip),
+      "requested_at" => format_datetime(fetch(exchange, :requested_at))
     }
   end
+
+  defp fetch(%HttpExchange{} = exchange, key), do: Map.get(exchange, key)
+  defp fetch(exchange, key) when is_map(exchange), do: Map.get(exchange, key)
 
   @doc """
   Converts a snapshot map back to the format expected by the test editor.

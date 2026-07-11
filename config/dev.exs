@@ -22,6 +22,14 @@ config :reactive_proxy,
     scenarios_enabled: false,
     observatory_enabled: System.get_env("OBSERVATORY_ENABLED") == "true"
   },
+  # Observatory runner-script targets — follow whichever ports this
+  # BEAM was started with (PORT for Phoenix, REACTIVE_PROXY_PORT for
+  # the proxy) so a 024-worktree Observatory hits its own proxy
+  # instead of the main repo's defaults at 8888/4000.
+  observatory_proxy_host: System.get_env("OBSERVATORY_PROXY_HOST", "127.0.0.1"),
+  observatory_proxy_port: String.to_integer(System.get_env("REACTIVE_PROXY_PORT") || "8888"),
+  observatory_phoenix_host: System.get_env("OBSERVATORY_PHOENIX_HOST", "127.0.0.1"),
+  observatory_phoenix_port: String.to_integer(System.get_env("PORT") || "4000"),
   # Enable TLS debug logging in development
   tls: [
     log_level: :debug,

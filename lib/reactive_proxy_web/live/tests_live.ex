@@ -1084,46 +1084,42 @@ defmodule ReactiveProxyWeb.TestsLive do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
     selected_test = socket.assigns.selected_test
+    updating? = selected_test && Map.has_key?(selected_test, :id)
 
     # Prepare test params
     test_params = prepare_test_params(test_params)
 
     result =
-      if selected_test && Map.has_key?(selected_test, :id) do
+      if updating? do
         # For update, don't include tenant_id in params
-        Test.update!(selected_test.id, test_params, actor: current_user, tenant: tenant_id)
+        Test.update(selected_test.id, test_params, actor: current_user, tenant: tenant_id)
       else
         # For create, include tenant_id in params
-        Test.create!(Map.put(test_params, :tenant_id, tenant_id),
+        Test.create(Map.put(test_params, :tenant_id, tenant_id),
           actor: current_user,
           tenant: tenant_id
         )
       end
 
     case result do
-      test when not is_nil(test) ->
+      {:ok, _test} ->
         return_path = get_return_path(socket)
 
         socket =
           socket
-          |> notify_success(
-            if(selected_test && Map.has_key?(selected_test, :id),
-              do: "Test updated",
-              else: "Test created"
-            )
-          )
+          |> notify_success(if(updating?, do: "Test updated", else: "Test created"))
           |> assign(:show_editor, false)
           |> assign(:selected_test, nil)
           |> load_tests()
           |> push_navigate(to: return_path)
 
         {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to save test: #{inspect(error)}")
+        socket = notify_error(socket, "Failed to save test: #{format_ash_error(error)}")
+        {:noreply, socket}
     end
-  rescue
-    error ->
-      Logger.error("Failed to save test: #{inspect(error)}")
-      socket = notify_error(socket, "Failed to save test")
-      {:noreply, socket}
   end
 
   def handle_event("refresh_executions", %{"test-id" => test_id}, socket) do
@@ -2373,11 +2369,35 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp prepare_test_params(params) do
     params
     |> Map.update("enabled", true, fn v -> v == "true" end)
-    |> Map.update("priority", 100, &String.to_integer/1)
-    |> Map.update("status_code", 200, &String.to_integer/1)
-    |> Map.update("response_delay_ms", 0, &String.to_integer/1)
+    |> Map.update("priority", 100, &parse_int_param(&1, 100))
+    |> Map.update("status_code", 200, &parse_int_param(&1, 200))
+    |> Map.update("response_delay_ms", 0, &parse_int_param(&1, 0))
     |> decode_json_fields()
   end
+
+  defp parse_int_param(value, _default) when is_integer(value), do: value
+
+  defp parse_int_param(value, default) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, ""} -> int
+      _ -> default
+    end
+  end
+
+  defp parse_int_param(_value, default), do: default
+
+  defp format_ash_error(%Ash.Error.Invalid{errors: errors}) do
+    Enum.map_join(errors, ", ", fn
+      %{field: field, message: message} when not is_nil(field) -> "#{field}: #{message}"
+      %{message: message} -> message
+      err -> inspect(err)
+    end)
+  end
+
+  defp format_ash_error(%Ash.Error.Forbidden{}), do: "not authorized"
+  defp format_ash_error(error) when is_binary(error), do: error
+  defp format_ash_error(error) when is_exception(error), do: Exception.message(error)
+  defp format_ash_error(error), do: inspect(error)
 
   defp decode_json_fields(params) do
     params

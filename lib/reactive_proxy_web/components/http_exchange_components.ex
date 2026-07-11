@@ -12,6 +12,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.RecordCache
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
@@ -63,6 +65,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
       >
         <div class="py-1">
+          <button
+            :if={replayable_exchange?(@exchange)}
+            type="button"
+            phx-click={
+              push_event_with_target("replay_exchange", %{request_id: @exchange.id}, @target)
+              |> JS.hide(to: "#actions_menu_#{@id_prefix}_#{@exchange.id}")
+            }
+            class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+          >
+            <.icon
+              name="hero-arrow-path-rounded-square"
+              class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
+            />
+            <span>Replay</span>
+          </button>
+
           <button
             :if={Map.get(@exchange, :status_code)}
             type="button"
@@ -249,6 +267,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </div>
     </div>
     """
+  end
+
+  # Replay is offered only for HTTP-family exchanges (HTTP/1.x and HTTP/2,
+  # over http or https). WebSocket upgrades (status 101) and CONNECT tunnels
+  # carry no replayable request/response shape, so they're excluded.
+  defp replayable_exchange?(exchange) do
+    method = exchange |> Map.get(:method) |> to_string() |> String.upcase()
+    status = Map.get(exchange, :status_code)
+
+    method != "CONNECT" and status != 101
   end
 
   # Helper to build JS.push with optional target
@@ -530,30 +558,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             show_filter_buttons={@show_filter_buttons}
           />
 
-          <div :if={
-            Map.get(@full_exchange, :client_protocol) || Map.get(@full_exchange, :protocol_version)
-          }>
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
-            <div class="mt-1 flex items-center gap-2">
-              <div :if={Map.get(@full_exchange, :client_protocol)} class="flex items-center gap-2">
-                <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
-                <.protocol_badge protocol={Map.get(@full_exchange, :client_protocol, "HTTP/1.1")} />
-              </div>
-              <span
-                :if={
-                  Map.get(@full_exchange, :client_protocol) &&
-                    Map.get(@full_exchange, :protocol_version)
-                }
-                class="text-xs text-gray-400 dark:text-gray-500"
-              >
-                →
-              </span>
-              <div :if={Map.get(@full_exchange, :protocol_version)} class="flex items-center gap-2">
-                <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
-                <.protocol_badge protocol={Map.get(@full_exchange, :protocol_version, "HTTP/1.1")} />
-              </div>
-            </div>
-          </div>
+          <.protocol_flow exchange={@full_exchange} />
 
           <.details_field
             :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
@@ -590,8 +595,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             outbound_connection_id={Map.get(@full_exchange, :outbound_connection_id)}
             target={@target}
           />
-          
-    <!-- Applied Rules Section with Metrics -->
+
+          <!-- Applied Rules Section with Metrics -->
           <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
           applied_rules_info = get_applied_rules_info(@full_exchange, @tenant_id)
 
@@ -776,20 +781,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             />
 
             <.details_field
-              :if={
-                @response &&
-                  Map.has_key?(@response, :outbound_time_us) &&
-                  @response.outbound_time_us
-              }
+              :if={Map.has_key?(@response, :outbound_time_us) && @response.outbound_time_us}
               label="Outbound Time"
               value={format_response_time(@response.outbound_time_us)}
             />
 
-            <div :if={
-              @response &&
-                Map.has_key?(@response, :proxy_overhead_us) &&
-                @response.proxy_overhead_us
-            }>
+            <div :if={Map.has_key?(@response, :proxy_overhead_us) && @response.proxy_overhead_us}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Proxy Overhead:
                 <span
@@ -808,8 +805,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <.details_field
               :if={
-                @response &&
-                  Map.has_key?(@response, :retry_count) &&
+                Map.has_key?(@response, :retry_count) &&
                   not match?(%Ash.NotLoaded{}, @response.retry_count) &&
                   @response.retry_count > 0
               }
@@ -821,8 +817,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <.details_kv_list
               :if={
-                @response &&
-                  Map.has_key?(@response, :headers) &&
+                Map.has_key?(@response, :headers) &&
                   not match?(%Ash.NotLoaded{}, @response.headers) &&
                   @response.headers &&
                   map_size(@response.headers) > 0
@@ -844,8 +839,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <.details_kv_list
               :if={
-                @response &&
-                  Map.has_key?(@response, :trailing_headers) &&
+                Map.has_key?(@response, :trailing_headers) &&
                   @response.trailing_headers &&
                   map_size(@response.trailing_headers) > 0
               }
@@ -916,6 +910,70 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
+  Renders the protocol flow for an exchange — `Client → Upstream` — derived
+  entirely from `client_protocol` (the inbound side) and `protocol_version`
+  (which holds the upstream protocol). This replaces the old standalone
+  "Forwarding Mode" field: the topology *is* the forwarding mode, and showing
+  both protocols makes bridges self-evident (the two sides differ).
+
+    * client == upstream  → passthrough (HTTP/1.1 or HTTP/2)
+    * client != upstream  → bridge (tagged)
+    * no upstream         → "no upstream" (e.g. mock-served or pre-connect error)
+    * status_code 101     → WebSocket (upgraded)
+
+  Whether an exchange was mock-served is shown separately by the
+  test-execution section (`test_executed` / `executed_test_id`), so it is not
+  inferred here — a mock and a real H1→H1 forward can carry identical protocols.
+  """
+  attr :exchange, :map, required: true
+
+  def protocol_flow(assigns) do
+    client = Map.get(assigns.exchange, :client_protocol)
+    upstream = Map.get(assigns.exchange, :protocol_version)
+    websocket? = Map.get(assigns.exchange, :status_code) == 101
+    has_upstream? = is_binary(upstream) and upstream != ""
+
+    assigns =
+      assigns
+      |> assign(:client, client)
+      |> assign(:upstream, upstream)
+      |> assign(:websocket?, websocket?)
+      |> assign(:show_upstream_badge?, not websocket? and has_upstream?)
+      |> assign(:show_no_upstream?, not websocket? and not has_upstream?)
+      |> assign(
+        :bridge?,
+        not websocket? and is_binary(client) and has_upstream? and
+          protocol_family(client) != protocol_family(upstream)
+      )
+
+    ~H"""
+    <div :if={@client || @upstream || @websocket?}>
+      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Protocol Flow:</span>
+      <div class="mt-1 flex items-center gap-2">
+        <div :if={@client} class="flex items-center gap-2">
+          <span class="text-xs text-gray-500 dark:text-gray-400">Client →</span>
+          <.protocol_badge protocol={@client} />
+        </div>
+        <span class="text-xs text-gray-400 dark:text-gray-500">→</span>
+        <div class="flex items-center gap-2">
+          <span class="text-xs text-gray-500 dark:text-gray-400">Upstream</span>
+          <.badge :if={@websocket?} color="green" variant="solid" class="text-xs">
+            WebSocket (upgraded)
+          </.badge>
+          <.protocol_badge :if={@show_upstream_badge?} protocol={@upstream} />
+          <span :if={@show_no_upstream?} class="text-xs text-gray-400 dark:text-gray-500">
+            — (no upstream)
+          </span>
+        </div>
+        <.badge :if={@bridge?} color="blue" variant="solid" class="text-xs">
+          bridge
+        </.badge>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
   Renders a status code badge with appropriate coloring.
   """
   attr :status_code, :integer, required: true
@@ -931,6 +989,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </.badge>
     """
   end
+
+  # Compare protocol *family*, not the raw string, so a same-family forward
+  # isn't mislabelled a bridge. e.g. an h2c (cleartext H2) inbound forwarded to
+  # a TLS H2 upstream is `"h2c"` vs `"HTTP/2"` — different strings, same H2
+  # family, no H1↔H2 translation. Unknown strings fall back to themselves so a
+  # genuine version difference still reads as a bridge.
+  defp protocol_family(p) when is_binary(p) do
+    cond do
+      p in ["HTTP/2", "h2", "h2c"] -> :h2
+      p in ["HTTP/1.1", "HTTP/1.0", "http/1.1"] -> :h1
+      true -> p
+    end
+  end
+
+  defp protocol_family(p), do: p
 
   # Helper functions
   defp method_color("CONNECT"), do: "purple"
@@ -1019,8 +1092,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
   end
 
-  defp format_duration(nil), do: "-"
-
   defp format_duration(us) when is_number(us) do
     cond do
       us < 1000 -> "#{round(us)}µs"
@@ -1037,11 +1108,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_response_time(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
   defp format_response_time(us), do: "#{Float.round(us / 1_000_000, 2)}s"
 
-  defp format_overhead_us(nil), do: ""
   defp format_overhead_us(us) when us < 1000, do: "#{us}µs"
   defp format_overhead_us(us), do: "#{Float.round(us / 1000, 1)}ms"
-
-  defp format_evaluation_time(nil), do: "-"
 
   defp format_evaluation_time(microseconds) when is_number(microseconds) do
     cond do
@@ -1104,40 +1172,26 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_file_size(_), do: "0 bytes"
 
   defp mask_sensitive_data_with_list(data, masking_enabled, mask_list, _type) when is_map(data) do
-    # Always mask sensitive keys (secret, password, token, etc.) regardless of masking settings
-    # Additionally mask configured keys when masking is enabled
+    # Masking follows the TENANT'S configured mask list only — a key is masked
+    # iff the tenant listed it (case-insensitive). The built-in always-on
+    # sensitive-key patterns are intentionally NOT applied: a tenant that
+    # configures no masking sees its data in the clear (data is stored in full
+    # regardless). Matches the replay modal's `masked_key?/3`.
     mask_value = DataMasker.mask_value()
 
     Enum.reduce(data, %{}, fn {key, value}, acc ->
       key_str = to_string(key)
 
       masked_value =
-        cond do
-          # Always mask sensitive patterns (secret, password, token, auth, etc.)
-          DataMasker.sensitive_key?(key_str) ->
-            mask_value
-
-          # When masking enabled, also mask configured keys
-          masking_enabled and key_in_mask_list?(key_str, mask_list) ->
-            mask_value
-
-          true ->
-            value
+        if DataMasker.config_masked_key?(key_str, masking_enabled, mask_list) do
+          mask_value
+        else
+          value
         end
 
       Map.put(acc, key, masked_value)
     end)
   end
-
-  defp mask_sensitive_data_with_list(data, _, _, _), do: data
-
-  defp key_in_mask_list?(key, mask_list) when is_list(mask_list) do
-    normalized_key = String.downcase(key)
-    normalized_list = Enum.map(mask_list, &String.downcase/1)
-    normalized_key in normalized_list
-  end
-
-  defp key_in_mask_list?(_, _), do: false
 
   defp masked_value?(value) do
     value == DataMasker.mask_value()
@@ -1293,45 +1347,32 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp fetch_rule_info(rule_id, tenant_id) do
-    # Try to fetch the rule info from cache or database
-    case get_cached_rule_info(rule_id) do
-      nil ->
-        # If not in cache, try to fetch from database
+    # Shared TTL cache (tenant-scoped key) to avoid repeated DB queries when
+    # rendering exchange details; TTL bounds staleness after a rule is renamed.
+    cache_key = {:rule_info, tenant_id, rule_id}
+
+    case RecordCache.get(cache_key) do
+      {:ok, rule_info} ->
+        rule_info
+
+      :miss ->
         case ReactiveProxy.RoutingRules.get_rule(rule_id,
                actor: ReactiveProxy.SystemActor.new(),
                tenant: tenant_id
              ) do
           {:ok, rule} ->
             rule_info = %{id: rule_id, name: rule.name, description: rule.description}
-            cache_rule_info(rule_id, rule_info)
-            rule_info
+            RecordCache.put(cache_key, rule_info, Defaults.monitor_record_cache_ttl_ms())
 
           {:error, error} ->
             # Log warning for deleted/missing rule, show fallback in UI
-            require Logger
-
             Logger.warning(
               "Rule not found when loading exchange details: rule_id=#{rule_id}, error=#{inspect(error)}"
             )
 
             %{id: nil, name: "Rule #{String.slice(rule_id, 0, 8)}...", description: nil}
         end
-
-      rule_info ->
-        rule_info
     end
-  end
-
-  # Simple in-process cache for rule info
-  defp get_cached_rule_info(rule_id) do
-    key = {:rule_info, rule_id}
-    Process.get(key)
-  end
-
-  defp cache_rule_info(rule_id, rule_info) do
-    key = {:rule_info, rule_id}
-    Process.put(key, rule_info)
-    rule_info
   end
 
   # Helper functions to check for body content in HttpExchange
@@ -1352,8 +1393,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         false
     end
   end
-
-  defp has_request_body?(_), do: false
 
   defp has_response_body?(exchange) when is_map(exchange) do
     storage_type = Map.get(exchange, :response_storage_type)
@@ -1626,7 +1665,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
 
               <%!-- Individual Assertion Results --%>
-              <%= if @test_execution.assertion_results && @test_execution.assertion_results["assertions"] do %>
+              <%= if @test_execution.assertion_results["assertions"] do %>
                 <div class="mt-2 space-y-2">
                   <div class="flex items-center justify-between mb-1">
                     <span class="text-xs font-medium text-gray-600 dark:text-gray-400">

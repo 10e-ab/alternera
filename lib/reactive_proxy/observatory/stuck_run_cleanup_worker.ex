@@ -108,7 +108,7 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
 
       jobs ->
         Enum.each(jobs, fn job ->
-          case Oban.cancel_job(job.id) do
+          case Oban.cancel_job(job) do
             :ok ->
               :ok
 

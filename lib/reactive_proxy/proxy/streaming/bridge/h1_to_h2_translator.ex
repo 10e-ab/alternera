@@ -1,0 +1,1643 @@
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
+  @moduledoc """
+  Translate one bridged exchange from an inbound HTTP/1.1 connection to an
+  outbound HTTP/2 stream and back. Symmetric inverse of `H2ToH1Translator`.
+
+  ## Process model
+
+  The translator runs in its own process. The caller (H1 codec) hands over:
+
+    * The inbound H1 socket (ownership transferred via
+      `:gen_tcp.controlling_process/2` before start)
+    * The parsed request line + decoded H1 headers
+    * The pre-read request body (if any) — the codec already consumed it
+      from the socket before deciding the route. For chunked / streaming
+      requests, the caller can use `feed_request_body/3` to push more
+      chunks; for the simple length-framed case the body fits in one feed.
+
+  The translator then:
+
+    1. Acquires an outbound H2 connection via `H2ConnectionHolder.acquire/4`
+    2. Opens a stream with the translated H2 HEADERS
+    3. Writes the request body as H2 DATA frames
+    4. Receives `{:h2_stream, ref, event}` messages from the holder
+    5. Translates them back to H1 response bytes on the inbound socket
+    6. On end_stream both ways, exits cleanly
+
+  See `specs/024-streaming-bridging/contracts/h1-to-h2-translator.md`.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, ResponseRuleTransforms, SpyInjection}
+  alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
+
+  # RFC 7540 §7 error code — stream no longer needed.
+  @h2_cancel 0x8
+
+  # Components of the `start/5` init backstop: the child's
+  # `H2ConnectionHolder.open_stream/3` is a GenServer.call with an EXPLICIT
+  # 30s timeout (`h2_connection_holder.ex` — not the OTP 5s default), plus
+  # slack so a slow-but-progressing start under a loaded holder isn't killed
+  # spuriously. Keep this in sync with `open_stream`'s call timeout.
+  @h2_open_stream_call_timeout_ms 30_000
+  @start_backstop_slack_ms 2_000
+
+  ## ── public API ─────────────────────────────────────────────────────────
+
+  @type request_line :: {method :: String.t(), target :: String.t(), version :: String.t()}
+
+  @type handle :: %{pid: pid(), ref: reference()}
+
+  @doc """
+  Start a translator for one H1→H2 bridged exchange.
+
+  Arguments:
+    * `inbound_socket` — already-owned-by-caller H1 socket (`:gen_tcp` or `:ssl`)
+    * `request_line` — `{method, target, version}` parsed from the H1 request
+    * `h1_request_headers` — the H1 header list (with `Host`)
+    * `target` — `{host, port, scheme}` for the upstream H2 connection
+    * `opts`:
+        * `:tenant_id`
+        * `:owner_pid` — pid that owns the inbound socket; receives translator
+          completion notifications (default: caller)
+        * `:request_body` — pre-read body bytes if already consumed (default `<<>>`)
+        * `:request_end_stream?` — whether request is complete after request_body
+        * `:transport` — `:tcp` (default) or `:tls` — controls socket write
+        * `:spy_info` — `%{}` (or `nil`) of spy match info from
+          `H1PoolForwarder.maybe_serve_url_header_mock/2`. When set, the
+          translator evaluates assertions against the upstream response
+          headers at H2 `:headers` time and appends `reactive-proxy-test-*`
+          result lines onto the H1 response head before serializing.
+          Returned via `:exchange_done` summary as `:spy_result` so the
+          owner can persist `test_executions` (T098 parity with H1→H1).
+          MVP scope: response-body assertions evaluate against `<<>>` — full
+          body buffering on the bridge is a future task; spies with body
+          assertions on H1→H2 are best-effort today.
+        * `:request_seq` — `REACTIVE-PROXY-TEST-SEQ` request header value;
+          echoed on the spy response when present (parity with the H1→H1
+          path's `request_test_seq/1`).
+        * `:applied_rules` — list of applied routing rules (the subset
+          of `parsed.rule_meta.applied_rules` that carry
+          `response_transformations`). Mirrors the H1→H1 path's
+          `maybe_apply_response_transformations/4`: header mutations
+          are applied to the H1 response header list before the head is
+          serialized and emitted. Summary carries the transformed list
+          back to the owner as `:response_h1_headers` so the recording
+          reflects what the inbound client saw (FR-020 parity).
+  """
+  @spec start(
+          inbound_socket :: term(),
+          request_line(),
+          [{String.t(), String.t()}],
+          {String.t(), pos_integer(), :http | :https},
+          keyword()
+        ) :: {:ok, handle()} | {:error, term()}
+  def start(inbound_socket, request_line, h1_request_headers, {host, port, scheme}, opts) do
+    tenant_id = Keyword.get(opts, :tenant_id)
+    owner_pid = Keyword.get(opts, :owner_pid, self())
+    request_body = Keyword.get(opts, :request_body, <<>>)
+    request_end_stream? = Keyword.get(opts, :request_end_stream?, true)
+    transport = Keyword.get(opts, :transport, :tcp)
+    spy_info = Keyword.get(opts, :spy_info)
+    request_seq = Keyword.get(opts, :request_seq)
+    applied_rules = Keyword.get(opts, :applied_rules, [])
+    # Idle timeout for the response loop. Mirrors `H2ToH1Translator`'s
+    # per-tenant `recv_timeout_ms` so a tenant can tune the bridged H1→H2
+    # path the same way; defaults to 60s to preserve prior behavior.
+    recv_timeout_ms = Keyword.get(opts, :recv_timeout_ms, 60_000)
+    # Must match `H2ConnectionHolder.acquire`'s own connect timeout so the
+    # parent's `after` guard below always outlives a cold TCP+TLS+H2 handshake;
+    # a shorter guard would kill the translator mid-connect and force a
+    # spurious `:translator_start_timeout` → H1 fallback. Resolve the per-tenant
+    # `upstream_connect_timeout_ms` (default 10s) unless a caller pinned it.
+    connect_timeout =
+      Keyword.get(opts, :connect_timeout_ms) ||
+        ReactiveProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
+
+    # `:authority` fallback for requests with no usable Host header
+    # (absolute-form HTTP/1.0, or a Host dropped by the translator's
+    # poisoned-value guard): the upstream target is already resolved, so use
+    # it rather than sending an H2 request with neither :authority nor host.
+    # Scheme's own default port elided, matching `H2ToH1Translator`'s
+    # `authority_fallback/1`.
+    default_port = if scheme == :https, do: 443, else: 80
+    authority_fallback = if port == default_port, do: host, else: "#{host}:#{port}"
+
+    decoded_h2_headers =
+      HeaderTranslator.h1_to_h2(request_line, h1_request_headers, scheme, authority_fallback)
+
+    end_stream_on_headers? = request_end_stream? and byte_size(request_body) == 0
+
+    parent = self()
+    init_ref = make_ref()
+
+    # Spawn FIRST so that acquire/open_stream run inside the translator
+    # process — H2ConnectionHolder dispatches `{:h2_stream, ref, _}` events
+    # to whichever pid called open_stream, so it must be the loop owner.
+    #
+    # `spawn` (NOT `spawn_link`): the owner is `H1PoolForwarder`, which does not
+    # trap exits and coordinates the translator purely via the init handshake +
+    # `:exchange_done`/`abort` messages. A `spawn_link` would propagate ANY
+    # translator crash (init OR loop) straight into the forwarder, tearing down
+    # the inbound connection as a TCP RST. With plain `spawn`: an init crash
+    # dies silently and the owner falls back via the start guard below; a loop
+    # crash is caught by `run/1`'s try/rescue and finalized as a clean 502.
+    pid =
+      spawn(fn ->
+        # The init phase must ALWAYS answer the parent's handshake: an
+        # exception raised inside acquire/open_stream (as opposed to a
+        # returned `{:error, _}`) would otherwise kill this unlinked process
+        # silently, leaving the parent blocking in the `receive` below for
+        # the full backstop (~42s at defaults) while holding the inbound
+        # socket and a StreamBudget slot. `run/3` has its own try/rescue
+        # once the handshake has succeeded.
+        init =
+          try do
+            # Each step logs + tags its own failure, so the `with` needs no
+            # `else`: a non-`{:ok, _}` short-circuits to the already-normalised
+            # `{:error, {…_failed, reason}}` tuple.
+            with {:ok, holder} <-
+                   acquire_holder(tenant_id, host, port, scheme, connect_timeout),
+                 {:ok, stream_handle} <-
+                   open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port) do
+              {:ok, stream_handle}
+            end
+          rescue
+            e ->
+              # Log with the stacktrace while it's still in scope — by the time
+              # this surfaces in H2HolderCodec only Exception.message survives,
+              # making init crashes hard to diagnose (mirrors run/3's rescue).
+              Logger.error(
+                "[H1ToH2Translator] init crash: " <>
+                  Exception.format(:error, e, __STACKTRACE__)
+              )
+
+              {:error, {:translator_init_crash, Exception.message(e)}}
+          catch
+            kind, reason ->
+              Logger.error("[H1ToH2Translator] init crash: #{inspect({kind, reason})}")
+              {:error, {:translator_init_crash, {kind, reason}}}
+          end
+
+        case init do
+          {:error, _} = err ->
+            send(parent, {init_ref, err})
+
+          {:ok, stream_handle} ->
+            send(parent, {init_ref, {:ok, %{pid: self(), ref: stream_handle.ref}}})
+
+            state = %{
+              ref: stream_handle.ref,
+              owner_pid: owner_pid,
+              inbound_socket: inbound_socket,
+              transport: transport,
+              stream_handle: stream_handle,
+              request_line: request_line,
+              h1_request_headers: h1_request_headers,
+              response_framing: :unset,
+              # Declared response Content-Length (integer) when framing is
+              # :content_length; nil otherwise. Enforced against the actual
+              # forwarded body byte count at end-of-stream so an upstream that
+              # over/under-delivers vs its Content-Length can't desync the
+              # reused inbound H1 connection (response smuggling).
+              response_content_length: nil,
+              response_status: nil,
+              recv_timeout_ms: recv_timeout_ms,
+              # Captured upstream response info, signaled back to the
+              # owner via `:exchange_done` so the forwarder can emit
+              # an `http_exchanges` row with the correct
+              # `protocol_version = HTTP/2` plus response headers and
+              # body size. Without this the bridge produces a working
+              # response on the wire but leaves no recorder row.
+              response_h2_headers: [],
+              response_h2_trailers: [],
+              response_body_size: 0,
+              response_done?: false,
+              request_done?: end_stream_on_headers?,
+              # Optional spy state (T103 bridge spy injection). When
+              # `spy_info` is set, the headers-emit handler appends
+              # `reactive-proxy-test-*` result lines onto the H1 head
+              # before serializing, and stashes `spy_result` so it
+              # rides home on the `:exchange_done` summary for
+              # `test_executions` persistence in the owner.
+              spy_info: spy_info,
+              request_seq: request_seq,
+              spy_result: nil,
+              tenant_id: tenant_id,
+              applied_rules: applied_rules,
+              # Set on the `{:headers, ...}` event when
+              # `applied_rules` carries response transformations;
+              # ridden back to the owner via `:exchange_done` so the
+              # recording reflects the transformed headers
+              # (`emit_bridge_recording` prefers `response_h1_headers`
+              # over `response_h2_headers` when present).
+              response_h1_headers: nil,
+              # Bounded in-memory capture of the response body bytes
+              # for the recording side (FR-020 parity with the H1→H1
+              # `response_body_tee` path). Cap = per-tenant
+              # `body_inspect_max_bytes`. Bytes beyond the cap are
+              # forwarded to inbound but not captured — exchange row
+              # then stores the prefix with `response_body_size`
+              # set to the full upstream count (the forwarder bumps
+              # `tee.total_size` for the un-captured remainder).
+              recording_buffer: %{
+                bytes: [],
+                size: 0,
+                cap: SpyInjection.body_cap(tenant_id)
+              },
+              # Bridge body-assertion buffering (T103 post-T095 follow-up).
+              # `nil` when not buffering; a `%{buf, size, cap, status,
+              # h1_headers, decoded_h2_headers, head_sent?}` map while a
+              # spy with `response_body`/`response_binary_body`
+              # assertions is held pending its full upstream body.
+              # Mirrors `H1PoolForwarder.recv_spy_buffered_body/6`'s
+              # under-cap / over-cap legs.
+              spy_buffer: nil,
+              # Set true once an inbound write returns `{:error, _}` (client
+              # closed the socket mid-exchange). We then stop forwarding,
+              # RST the upstream stream, and drive to finalize with a
+              # non-`:complete` reason instead of burying the failure and
+              # recording the exchange as a success.
+              inbound_closed?: false,
+              # Drives the terminal `finalize/2` reason from the loop guard.
+              # `nil` → `:complete`; set to `{:send_error, _}`,
+              # `{:inbound_closed, _}`, etc. by the error paths so the
+              # owner's recording reflects the real outcome.
+              finalize_reason: nil
+            }
+
+            run(state, request_body, request_end_stream?)
+        end
+      end)
+
+    receive do
+      {^init_ref, {:ok, handle}} -> {:ok, handle}
+      {^init_ref, {:error, _} = err} -> err
+    after
+      # Must outlive a cold acquire (`connect_timeout`) PLUS the holder's
+      # `open_stream` GenServer.call (30s default) — a shorter guard would kill
+      # a slow-but-progressing start under a loaded holder and force a spurious
+      # `:translator_start_timeout` → H1 fallback. `spawn` (not linked), so the
+      # kill can't touch the caller.
+      connect_timeout + @h2_open_stream_call_timeout_ms + @start_backstop_slack_ms ->
+        Process.exit(pid, :kill)
+
+        # `Process.exit/2` is async — the child may have already enqueued its
+        # `{init_ref, _}` reply before the kill lands. Drain it (non-blocking) so
+        # the orphan doesn't sit unmatched in the caller's mailbox forever, one
+        # leaked message per timeout race.
+        receive do
+          {^init_ref, _} -> :ok
+        after
+          0 -> :ok
+        end
+
+        {:error, :translator_start_timeout}
+    end
+  end
+
+  # Acquire the pooled H2 holder, logging + tagging its failure so the caller's
+  # `with` can stay `else`-free.
+  defp acquire_holder(tenant_id, host, port, scheme, connect_timeout) do
+    case H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
+           connect_timeout_ms: connect_timeout
+         ) do
+      {:ok, holder} ->
+        {:ok, holder}
+
+      {:error, reason} ->
+        Logger.error(
+          "[H1ToH2Translator] failed to acquire H2 holder for #{host}:#{port}: #{inspect(reason)}"
+        )
+
+        {:error, {:holder_acquire_failed, reason}}
+    end
+  end
+
+  # Open the outbound H2 stream on an acquired holder, logging + tagging failure.
+  defp open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port) do
+    case H2ConnectionHolder.open_stream(holder, decoded_h2_headers, end_stream_on_headers?) do
+      {:ok, stream_handle} ->
+        {:ok, stream_handle}
+
+      {:error, reason} ->
+        Logger.error(
+          "[H1ToH2Translator] failed to open H2 stream to #{host}:#{port}: #{inspect(reason)}"
+        )
+
+        {:error, {:open_stream_failed, reason}}
+    end
+  end
+
+  @doc "Push an additional H1 request body chunk to the outbound H2 DATA."
+  @spec feed_body(handle(), binary(), boolean()) :: :ok
+  def feed_body(%{pid: pid}, bytes, end_stream?) do
+    send(pid, {:feed_body, bytes, end_stream?})
+    :ok
+  end
+
+  @doc "Push H1 chunked trailers to the outbound H2 trailing HEADERS."
+  @spec feed_trailers(handle(), [{String.t(), String.t()}]) :: :ok
+  def feed_trailers(%{pid: pid}, h1_trailers) do
+    send(pid, {:feed_trailers, h1_trailers})
+    :ok
+  end
+
+  @doc "Abort the bridged exchange (e.g. inbound socket closed mid-stream)."
+  @spec abort(handle(), term()) :: :ok
+  def abort(%{pid: pid}, reason) do
+    send(pid, {:abort, reason})
+    :ok
+  end
+
+  ## ── translator loop ────────────────────────────────────────────────────
+
+  defp run(state, request_body, request_end_stream?) do
+    # Feed any pre-read body, then run the loop — all under try/rescue so an
+    # unhandled crash becomes a well-formed 502 (via finalize/2) instead of a
+    # bare TCP RST. The process is unlinked (`spawn`), so a crash here can't
+    # touch H1PoolForwarder regardless; finalize notifies the owner so it can
+    # record the exchange and the inbound client gets an actual response.
+    try do
+      state =
+        if byte_size(request_body) > 0 do
+          forward_request_body(state, request_body, request_end_stream?)
+        else
+          state
+        end
+
+      loop(state)
+    rescue
+      e ->
+        Logger.error("[H1ToH2Translator] crash: " <> Exception.format(:error, e, __STACKTRACE__))
+
+        finalize(state, {:crash, Exception.message(e)})
+    catch
+      kind, reason ->
+        Logger.error("[H1ToH2Translator] crash: #{inspect({kind, reason})}")
+        finalize(state, {:crash, {kind, reason}})
+    end
+  end
+
+  defp loop(%{response_done?: true, request_done?: true} = state) do
+    finalize(state, state.finalize_reason || :complete)
+  end
+
+  defp loop(state) do
+    # The recursive `loop/1` call MUST stay here, outside `step/1`'s try, so a
+    # large streaming response (many `{:h2_stream, …}` events) doesn't grow the
+    # stack per chunk.
+    case step(state) do
+      {:cont, state} -> loop(state)
+      {:done, result} -> result
+    end
+  end
+
+  # One receive+dispatch cycle, wrapped in try/catch. A handler crash
+  # (`handle_outbound_event` mid-response, etc.) is finalized here with the LIVE
+  # `state` — `run/3`'s outer rescue would see the pre-loop binding (Elixir
+  # doesn't expose try-rebound vars to rescue/catch), and `finalize/2` keys its
+  # best-effort 502 on `response_status`: a stale `nil` would inject a spurious
+  # 502 on top of an already-started response and record the wrong status.
+  defp step(state) do
+    receive do
+      {:feed_body, bytes, end_stream?} ->
+        {:cont, forward_request_body(state, bytes, end_stream?)}
+
+      {:feed_trailers, h1_trailers} ->
+        {:cont, forward_request_trailers(state, h1_trailers)}
+
+      {:h2_stream, ref, event} when ref == state.ref ->
+        {:cont, handle_outbound_event(state, event)}
+
+      # Holder-level broadcasts (`H2ConnectionHolder.broadcast_close/2` /
+      # `broadcast_goaway/3`). Without these clauses the messages sit
+      # unmatched in the mailbox and a dead upstream stalls the translator
+      # for the full `recv_timeout_ms`, holding the inbound socket and a
+      # StreamBudget slot. Finalize immediately instead — `finalize/2`
+      # writes a best-effort 502 when no response head went out yet.
+      {:h2_holder, _holder_pid, {:closed, reason}} ->
+        Logger.warning("[H1ToH2Translator] holder closed mid-exchange: #{inspect(reason)}")
+        {:done, finalize(state, {:upstream_closed, reason})}
+
+      {:h2_holder, _holder_pid, {:goaway, last_id, code}} ->
+        # GOAWAY is a broadcast to ALL of the holder's callers, but per
+        # RFC 7540 §6.8 the upstream still completes streams with id <=
+        # last_stream_id — only streams ABOVE it were refused. The holder
+        # mirrors that: it keeps serving streams <= last_id and delivers a
+        # synthetic `{:rst_stream, REFUSED_STREAM}` to streams > last_id.
+        # Finalizing indiscriminately here turned every in-flight bridged
+        # exchange into a 502 (pre-headers) or a truncated body (mid-body)
+        # the moment the upstream began a graceful drain.
+        if state.stream_handle.upstream_stream_id <= last_id do
+          Logger.debug(
+            "[H1ToH2Translator] holder GOAWAY (last_id=#{last_id}, " <>
+              "code=0x#{Integer.to_string(code, 16)}) does not refuse our stream " <>
+              "#{state.stream_handle.upstream_stream_id}; continuing"
+          )
+
+          {:cont, state}
+        else
+          Logger.warning(
+            "[H1ToH2Translator] holder GOAWAY refused our stream " <>
+              "#{state.stream_handle.upstream_stream_id} (last_id=#{last_id}, " <>
+              "code=0x#{Integer.to_string(code, 16)})"
+          )
+
+          # Our stream id > last_id: the upstream provably never processed
+          # the request, so use a REFUSED-style (retry-safe) reason. The
+          # holder's synthetic `{:rst_stream, REFUSED_STREAM}` for this
+          # stream is moot — finalize exits the process and the message is
+          # dropped.
+          {:done, finalize(state, {:goaway_refused, code})}
+        end
+
+      {:h2_holder, _holder_pid, {:settings_changed, _diff}} ->
+        # Informational — the holder already applied the new peer settings.
+        {:cont, state}
+
+      {:abort, reason} ->
+        {:done, finalize(state, {:aborted, reason})}
+    after
+      state.recv_timeout_ms ->
+        Logger.warning(
+          "[H1ToH2Translator] idle_timeout response_done?=#{state.response_done?} " <>
+            "request_done?=#{state.request_done?}"
+        )
+
+        {:done, finalize(state, :idle_timeout)}
+    end
+  rescue
+    e ->
+      Logger.error("[H1ToH2Translator] crash: " <> Exception.format(:error, e, __STACKTRACE__))
+      {:done, finalize(state, {:crash, Exception.message(e)})}
+  catch
+    kind, reason ->
+      Logger.error("[H1ToH2Translator] crash: #{inspect({kind, reason})}")
+      {:done, finalize(state, {:crash, {kind, reason}})}
+  end
+
+  defp forward_request_body(%{request_done?: true} = state, _bytes, _end?), do: state
+
+  defp forward_request_body(state, bytes, false = _end_stream?) do
+    # Non-final chunks ride the async cast: the sync call buys nothing — the
+    # holder never blocks it either (window-blocked bytes buffer into
+    # `pending`, bounded by its `@max_pending_send_per_stream`, identically
+    # for both variants), so the round-trip only head-of-line blocks this
+    # loop. Failures surface on the event channel as
+    # `{:h2_stream, ref, {:send_error, reason}}` — handled in
+    # `handle_outbound_event/2` with the same RST-and-finalize semantics as
+    # the sync error leg below. Backpressure signaling is unchanged:
+    # `:flow_paused` / `:flow_resumed` already arrive as holder events, never
+    # via the sync reply.
+    H2ConnectionHolder.send_data_async(state.stream_handle, bytes, false)
+    state
+  end
+
+  defp forward_request_body(state, bytes, true = _end_stream?) do
+    # The FINAL frame stays on the synchronous call: the holder has no
+    # request-side completion event, so the sync `:ok` is the only positive
+    # confirmation END_STREAM was accepted before `request_done?` flips —
+    # and its error return is the only immediate signal when the stream
+    # vanished before the body completed. Ordering with the async chunks
+    # above is safe: casts and calls from one process to one GenServer are
+    # delivered in order.
+    case H2ConnectionHolder.send_data(state.stream_handle, bytes, true) do
+      :ok ->
+        %{state | request_done?: true}
+
+      {:error, reason} ->
+        Logger.warning("[H1ToH2Translator] outbound send_data failed: #{inspect(reason)}")
+
+        # We can't complete the request body, so the upstream stream must
+        # not be left half-open waiting for DATA that will never arrive
+        # (it would hold a holder stream slot until the idle timer fires).
+        # RST_STREAM(CANCEL) releases it immediately. Mirrors the holder's
+        # own caller-down / send-failure teardown.
+        _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+
+        # Drive to finalize NOW. Previously only `request_done?` was set, so
+        # the loop fell back to waiting for `{:h2_stream, ref, _}` events that
+        # never arrive (the holder drops the stream after RST), stalling the
+        # translator — and the inbound socket + a StreamBudget slot — until
+        # `recv_timeout_ms` (default 60s) fired.
+        %{
+          state
+          | request_done?: true,
+            response_done?: true,
+            finalize_reason: {:send_error, reason}
+        }
+    end
+  end
+
+  defp forward_request_trailers(state, h1_trailers) do
+    h2_trailers = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
+
+    case H2ConnectionHolder.send_trailers(state.stream_handle, h2_trailers) do
+      :ok ->
+        %{state | request_done?: true}
+
+      {:error, reason} ->
+        Logger.warning("[H1ToH2Translator] outbound send_trailers failed: #{inspect(reason)}")
+
+        # Symmetric with the send_data failure path: the upstream stream is
+        # half-open (it never saw END_STREAM), so RST it and finalize now
+        # instead of holding the holder slot + inbound socket until the idle
+        # timeout fires.
+        _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+
+        %{
+          state
+          | request_done?: true,
+            response_done?: true,
+            finalize_reason: {:send_error, reason}
+        }
+    end
+  end
+
+  ## ── handle outbound H2 events → write H1 to inbound socket ───────────
+
+  defp handle_outbound_event(state, {:headers, decoded_h2_headers, end_stream?}) do
+    {status, h1_headers} = HeaderTranslator.response_h2_to_h1(decoded_h2_headers)
+
+    if status in 100..199 and end_stream? do
+      # RFC 9113 §8.1: an interim (1xx) HEADERS frame must not carry
+      # END_STREAM. Falling through would write the 1xx head, leave
+      # `response_status` nil, and finalize as `:complete` — skipping the
+      # keep-alive veto while the forwarder waits for a next request the
+      # client (told `Connection: close` by the fallback 502) never sends.
+      Logger.warning(
+        "[H1ToH2Translator] interim #{status} HEADERS with END_STREAM; aborting stream"
+      )
+
+      do_abort_stream(state, {:protocol_violation, :interim_response_with_end_stream})
+    else
+      do_handle_response_headers(state, decoded_h2_headers, status, h1_headers, end_stream?)
+    end
+  end
+
+  defp handle_outbound_event(%{spy_buffer: %{}} = state, {:data, bytes, end_stream?}) do
+    handle_spy_buffer_data(state, bytes, end_stream?)
+  end
+
+  defp handle_outbound_event(state, {:data, bytes, end_stream?}) do
+    send_result =
+      case state.response_framing do
+        :chunked when byte_size(bytes) > 0 ->
+          size_hex = Integer.to_string(byte_size(bytes), 16)
+          inbound_send(state, [size_hex, "\r\n", bytes, "\r\n"])
+
+        :content_length when byte_size(bytes) > 0 ->
+          # Running-total bound, mirroring the request-side check in
+          # `H2ToH1Translator.loop_request_body/8`: once the upstream exceeds
+          # its own declared Content-Length, refuse the whole chunk instead
+          # of forwarding bytes the client would read as the next response's
+          # head (client-side response smuggling). The end-of-stream
+          # `verify_response_content_length/1` can only veto reuse — it
+          # cannot recall bytes already delivered.
+          expected = state.response_content_length
+          total = state.response_body_size + byte_size(bytes)
+
+          if is_integer(expected) and total > expected do
+            Logger.warning(
+              "[H1ToH2Translator] response DATA exceeds declared content-length " <>
+                "(#{total} > #{expected}); aborting stream"
+            )
+
+            {:protocol_violation, {:response_content_length_overflow, expected, total}}
+          else
+            inbound_send(state, bytes)
+          end
+
+        :unset when byte_size(bytes) > 0 ->
+          # DATA before HEADERS — an upstream H2 protocol violation. The bytes
+          # cannot be framed (no response head decided yet), so they can never
+          # reach the inbound client. Abort the stream rather than dropping the
+          # bytes and crediting flow control for them: acking undeliverable
+          # bytes inflates the shared holder's connection window, letting the
+          # upstream outrun the inbound drain across all streams on the holder.
+          Logger.warning(
+            "[H1ToH2Translator] DATA before HEADERS; aborting stream " <>
+              "(#{byte_size(bytes)} bytes undeliverable)"
+          )
+
+          {:protocol_violation, :data_before_headers}
+
+        :no_body when byte_size(bytes) > 0 ->
+          # DATA on a stream we framed as bodyless (HEAD / 204 / 304 / 1xx). A
+          # conformant upstream sets END_STREAM on such HEADERS; a non-conformant
+          # one sending DATA here would otherwise hit the `_ -> :ok` ack path,
+          # crediting flow control for bytes never written to the inbound socket
+          # (same window-inflation pathology as the `:unset` leg).
+          Logger.warning(
+            "[H1ToH2Translator] DATA on :no_body stream; aborting " <>
+              "(#{byte_size(bytes)} bytes undeliverable)"
+          )
+
+          {:protocol_violation, :data_on_no_body_stream}
+
+        _ ->
+          :ok
+      end
+
+    case send_result do
+      {:error, reason} ->
+        # Client closed mid-download: stop forwarding the rest of the body and
+        # finalize now rather than streaming megabytes into a dead socket. No
+        # ack — abort_inbound_closed RSTs the stream and the holder folds the
+        # unacked bytes into its connection accounting on release.
+        abort_inbound_closed(state, reason)
+
+      {:protocol_violation, reason} ->
+        # Do NOT ack: the bytes were never delivered to the inbound client.
+        do_abort_stream(state, {:protocol_violation, reason})
+
+      _ok ->
+        # The chunk is on the inbound wire (or deliberately dropped on the
+        # `:unset` protocol-violation leg — consumed either way): confirm
+        # consumption so the holder's WINDOW_UPDATE crediting advances.
+        # The write above is a synchronous gen_tcp/ssl send, so acking here
+        # ties the upstream's send rate to the inbound client's drain rate.
+        ack_upstream_recv(state, byte_size(bytes))
+
+        state =
+          state
+          |> capture_for_recording(bytes)
+          |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
+
+        if end_stream? do
+          complete_or_close_content_length(state, maybe_send_chunked_terminator(state, nil))
+        else
+          state
+        end
+    end
+  end
+
+  defp handle_outbound_event(%{spy_buffer: %{}} = state, {:trailers, decoded_trailers}) do
+    # Upstream sent trailers (a trailing HEADERS frame) while a body-assertion
+    # spy is still buffering the response head + body. Without this guard the
+    # head sits unsent in `spy_buffer` forever and the inbound H1 client hangs.
+    # Treat the trailers as end-of-body: flush the buffered response (head +
+    # body + spy headers + chunked terminator) via the existing end_stream leg.
+    # H1 chunked trailers from the buffered path are dropped — consistent with
+    # the non-chunked trailer-drop below; the re-framed chunked body already
+    # carries its own terminator.
+    state = handle_spy_buffer_data(state, <<>>, true)
+    %{state | response_h2_trailers: decoded_trailers}
+  end
+
+  defp handle_outbound_event(state, {:trailers, decoded_trailers}) do
+    state = %{state | response_h2_trailers: decoded_trailers}
+
+    case state.response_framing do
+      :chunked ->
+        h1_trailers = TrailerTranslator.h2_trailers_to_chunked(decoded_trailers)
+        # Route the terminator+trailers write result through finalize_after_
+        # terminator/2 so a failed write (client closed mid-stream) records the
+        # exchange as inbound-closed rather than a clean completion — same as
+        # the {:data} end-stream path.
+        finalize_after_terminator(state, maybe_send_chunked_terminator(state, h1_trailers))
+
+      _ ->
+        # The response head is already on the wire framed as content-length/
+        # no-body, so we can't retroactively switch to chunked to carry these.
+        # They survive in `response_h2_trailers` for the recording, but the H1
+        # client never sees them — warn so a missing `grpc-status`/`grpc-message`
+        # (or other semantic trailer) is diagnosable rather than silent.
+        Logger.warning(
+          "[H1ToH2Translator] H2 response trailers received but framing is " <>
+            "#{inspect(state.response_framing)}; trailers dropped (HTTP/1.1 " <>
+            "cannot convey trailers without chunked encoding)"
+        )
+
+        # A trailing HEADERS frame can terminate a content-length response with
+        # no END_STREAM DATA frame. The length check only runs on the {:data,
+        # end_stream} path, so without this a SHORT content-length body would be
+        # marked complete and the inbound H1 connection kept alive for reuse —
+        # a response-smuggling desync. Verify + force-close on mismatch (a no-op
+        # `:ok` for :no_body framing, which has nothing to check).
+        complete_or_close_content_length(state, maybe_send_chunked_terminator(state, nil))
+    end
+  end
+
+  defp handle_outbound_event(state, {:rst_stream, code}) do
+    # Log the upstream RST_STREAM code — without it, abort patterns
+    # (ENHANCE_YOUR_CALM rate-limiting, CANCEL, INTERNAL_ERROR) are invisible
+    # when diagnosing truncated/empty bridged responses.
+    Logger.warning(
+      "[H1ToH2Translator] upstream RST_STREAM received: 0x#{Integer.to_string(code, 16)}"
+    )
+
+    # Carry the RST code into the finalize reason — otherwise the loop guard
+    # falls back to `:complete` and the recorded exchange shows a clean
+    # completion for what was actually an upstream abort.
+    %{
+      state
+      | response_done?: true,
+        request_done?: true,
+        finalize_reason: state.finalize_reason || {:rst_stream, code}
+    }
+  end
+
+  # Async request-DATA send failure (`send_data_async/3` in
+  # `forward_request_body/3`). The holder has ALREADY sent RST_STREAM and
+  # released the stream slot before emitting this event (see its
+  # `send_data_async` doc), so no `reset_stream/2` here — otherwise mirror
+  # the sync error leg: log and drive both directions to finalize so the
+  # failure surfaces now. Without this clause the catch-all below would
+  # swallow the event and the failure would degrade to a `recv_timeout_ms`
+  # (default 60s) idle timeout while holding the inbound socket.
+  defp handle_outbound_event(state, {:send_error, reason}) do
+    Logger.error("[H1ToH2Translator] outbound async send_data failed: #{inspect(reason)}")
+
+    %{
+      state
+      | request_done?: true,
+        response_done?: true,
+        finalize_reason: state.finalize_reason || {:send_error, reason}
+    }
+  end
+
+  # T045: H2 holder backpressure events. Forward to the inbound-side
+  # owner (the H1PoolForwarder) so it can suspend / resume reads on
+  # the inbound socket. The translator itself does nothing — its
+  # `forward_request_body` already returns :ok even when the holder
+  # buffers internally, but unbounded buffering is a memory risk.
+  defp handle_outbound_event(state, :flow_paused) do
+    send(state.owner_pid, {:h1_to_h2_translator, state.ref, :flow_paused})
+    state
+  end
+
+  defp handle_outbound_event(state, :flow_resumed) do
+    send(state.owner_pid, {:h1_to_h2_translator, state.ref, :flow_resumed})
+    state
+  end
+
+  defp handle_outbound_event(state, _other), do: state
+
+  defp do_handle_response_headers(state, decoded_h2_headers, status, h1_headers, end_stream?) do
+    {h1_headers, state} = maybe_apply_response_transformations(state, status, h1_headers)
+    state = %{state | response_h2_headers: decoded_h2_headers}
+
+    if spy_needs_body_buffering?(state, status, end_stream?) do
+      # Body-assertion spy on a body-bearing response: hold the head, accumulate
+      # DATA up to the per-tenant cap, then emit head + buffered body + spy
+      # headers in one write (or fall back to overflow-passthrough). Mirrors
+      # `H1PoolForwarder.recv_spy_buffered_body/6`. `response_status` is set
+      # now so the `:exchange_done` summary still carries the real status even
+      # if the response aborts before the body completes.
+      cap = SpyInjection.body_cap(state.tenant_id)
+
+      %{
+        state
+        | spy_buffer: %{
+            buf: [],
+            size: 0,
+            cap: cap,
+            status: status,
+            h1_headers: h1_headers,
+            decoded_h2_headers: decoded_h2_headers,
+            head_sent?: false
+          },
+          response_status: status
+      }
+    else
+      emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?)
+    end
+  end
+
+  # Direct-emit path (URL/header-only spies and the no-spy case). Builds
+  # framing per the current rules and appends `reactive-proxy-test-*` lines
+  # when a spy matched but body assertions aren't present (or the response
+  # has no body to assert on, e.g. 204/304/HEAD).
+  defp emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?) do
+    {method, _target, _version} = state.request_line
+    # Upcase to match `spy_needs_body_buffering?/3`'s HEAD check — keep the two
+    # HEAD gates consistent so a lowercase `head` can't buffer-exclude on one
+    # path while framing as chunked on the other. `decide_response_framing`
+    # also returns a sanitized header list (duplicate/malformed Content-Length
+    # deduped/re-framed) so those never reach the H1 client's wire.
+    {framing, h1_headers} =
+      decide_response_framing(status, String.upcase(method), h1_headers, end_stream?)
+
+    response_line = "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n"
+
+    h1_headers_out =
+      case framing do
+        :no_body ->
+          h1_headers
+
+        :content_length ->
+          h1_headers
+
+        :chunked ->
+          if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "transfer-encoding" end) do
+            h1_headers
+          else
+            h1_headers ++ [{"transfer-encoding", "chunked"}]
+          end
+      end
+
+    {h1_headers_out, state} =
+      maybe_inject_bridge_spy_headers(state, status, decoded_h2_headers, h1_headers_out)
+
+    head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
+
+    # `inbound_send/2` → `:gen_tcp.send/2` / `:ssl.send/2` accept iodata
+    # natively; flattening to a binary here would copy the whole head for no
+    # reason (cf. the chunked-data path which sends iodata directly).
+    case inbound_send(state, head_iodata) do
+      {:error, reason} ->
+        # Client closed before we could deliver the response head — it
+        # received nothing. Abort instead of forwarding body bytes into a
+        # dead socket and recording the exchange as a success. We leave
+        # `response_status` unset so `finalize/2` records the conventional
+        # 502 (same as other pre-response aborts).
+        abort_inbound_closed(state, reason)
+
+      _ok ->
+        # 1xx interim responses keep `response_status` nil: a head was sent,
+        # but not the FINAL one. If the upstream drops between the 1xx and
+        # the real response, `finalize/2`'s `is_nil(response_status)` guard
+        # must still fire so the client gets a `502` after its
+        # `100 Continue` instead of a bare FIN, and the recorded exchange
+        # shows 502 rather than a misleading interim 100.
+        final_status = if status in 100..199, do: state.response_status, else: status
+
+        state = %{
+          state
+          | response_framing: framing,
+            response_status: final_status,
+            response_content_length: declared_content_length(framing, h1_headers)
+        }
+
+        if end_stream? do
+          complete_or_close_content_length(state, maybe_send_chunked_terminator(state, nil))
+        else
+          state
+        end
+    end
+  end
+
+  # Content-Length framing only: the last transfer-coding is self-delimiting for
+  # :chunked, so only :content_length needs the actual body byte count checked
+  # against the upstream's declared length. A mismatch (over- or under-delivery)
+  # means the inbound H1 connection is now framed wrong; force it closed so the
+  # client never reads the next response's bytes as this body's tail.
+  defp complete_or_close_content_length(state, terminator_result) do
+    case verify_response_content_length(state) do
+      :ok ->
+        finalize_after_terminator(state, terminator_result)
+
+      {:error, reason} ->
+        Logger.warning("[H1ToH2Translator] response #{inspect(reason)}; forcing inbound close")
+
+        %{state | response_done?: true, request_done?: true, finalize_reason: reason}
+    end
+  end
+
+  defp verify_response_content_length(%{
+         response_framing: :content_length,
+         response_content_length: expected,
+         response_body_size: actual
+       })
+       when is_integer(expected) and actual != expected do
+    {:error, {:response_content_length_mismatch, expected, actual}}
+  end
+
+  defp verify_response_content_length(_state), do: :ok
+
+  defp declared_content_length(:content_length, h1_headers) do
+    case Enum.find(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end) do
+      {_k, v} ->
+        case Integer.parse(String.trim(v)) do
+          {n, ""} when n >= 0 -> n
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp declared_content_length(_framing, _h1_headers), do: nil
+
+  # Inbound socket closed mid-exchange: stop forwarding, release the upstream
+  # H2 stream, and drive the loop to finalize with a non-`:complete` reason so
+  # the failure is never buried as a recorded success.
+  defp abort_inbound_closed(state, reason) do
+    Logger.warning(
+      "[H1ToH2Translator] inbound send failed (#{inspect(reason)}); aborting exchange"
+    )
+
+    do_abort_stream(state, {:inbound_closed, reason})
+  end
+
+  # Reset the outbound H2 stream and drive the loop to a non-`:complete`
+  # finalize. Shared by the inbound-closed and protocol-violation abort paths.
+  defp do_abort_stream(state, finalize_reason) do
+    _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+
+    %{
+      state
+      | inbound_closed?: true,
+        response_done?: true,
+        request_done?: true,
+        spy_buffer: nil,
+        finalize_reason: finalize_reason
+    }
+  end
+
+  # Returns `:ok` or `{:error, reason}` so the caller can mark the exchange as
+  # inbound-closed rather than recording a clean `:complete` when the final
+  # terminator write fails (client closed after the body but before the 0-chunk).
+  defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, nil) do
+    log_inbound_send(state, "0\r\n\r\n", "chunked terminator")
+  end
+
+  defp maybe_send_chunked_terminator(%{response_framing: :chunked} = state, h1_trailers)
+       when is_list(h1_trailers) do
+    iodata = ["0\r\n", serialize_h1_headers(h1_trailers), "\r\n"]
+    log_inbound_send(state, IO.iodata_to_binary(iodata), "chunked trailers terminator")
+  end
+
+  defp maybe_send_chunked_terminator(_state, _), do: :ok
+
+  # Finalize after a terminator send: if the write failed the client closed, so
+  # record the exchange as inbound-closed instead of a clean completion.
+  defp finalize_after_terminator(state, :ok), do: %{state | response_done?: true}
+
+  defp finalize_after_terminator(state, {:error, reason}) do
+    %{
+      state
+      | response_done?: true,
+        request_done?: true,
+        inbound_closed?: true,
+        finalize_reason: {:inbound_closed, reason}
+    }
+  end
+
+  ## ── response-header rule transformations (FR-020 bridge parity) ───────
+
+  # When the request's matched rules carry response-side transformations,
+  # apply them to the decoded H1 header list BEFORE framing / spy
+  # injection / serialization. Mirrors
+  # `H1PoolForwarder.maybe_apply_response_transformations/4`. The
+  # transformed list is also stashed on state for `finalize/2` to
+  # forward to the recording.
+  defp maybe_apply_response_transformations(%{applied_rules: []} = state, _status, h1_headers) do
+    {h1_headers, state}
+  end
+
+  defp maybe_apply_response_transformations(state, _status, h1_headers) do
+    rules_with_resp =
+      Enum.filter(state.applied_rules, fn rule ->
+        case Map.get(rule, :response_transformations) do
+          nil -> false
+          [] -> false
+          %{} = m when map_size(m) == 0 -> false
+          _ -> true
+        end
+      end)
+
+    if rules_with_resp == [] do
+      {h1_headers, state}
+    else
+      # Duplicate- and casing-preserving application lives in
+      # `ResponseRuleTransforms` (extracted from here) so the H1→H1 path
+      # and the holder codec share the exact same semantics — see that
+      # module for the first-wins map + adopt-only-changed-keys rationale
+      # (`Set-Cookie` is the victim of a naive list→map→list collapse).
+      new_headers = ResponseRuleTransforms.apply(h1_headers, rules_with_resp)
+      {new_headers, %{state | response_h1_headers: new_headers}}
+    end
+  end
+
+  ## ── spy injection (T103 bridge parity with H1→H1) ──────────────────────
+
+  # Direct-emit injection path (URL/header-only assertions). Body assertions
+  # are routed to the buffering path BEFORE this is called, so reaching this
+  # function with a body-touching spy means the response has no body to
+  # assert on (HEAD / 204 / 304 / end_stream-on-headers); eval against `<<>>`
+  # is correct in that case.
+  defp maybe_inject_bridge_spy_headers(
+         %{spy_info: nil} = state,
+         _status,
+         _h2_headers,
+         h1_headers_out
+       ) do
+    {h1_headers_out, state}
+  end
+
+  defp maybe_inject_bridge_spy_headers(state, status, decoded_h2_headers, h1_headers_out) do
+    spy_info = state.spy_info
+
+    {spy_status, assertion_results} =
+      SpyInjection.evaluate(spy_info, headers_for_eval(decoded_h2_headers, status), 0, <<>>)
+
+    spy_lines =
+      SpyInjection.build_header_lines(
+        spy_info,
+        spy_status,
+        assertion_results,
+        state.request_seq
+      )
+
+    emit_evaluated_telemetry(state, spy_info)
+
+    {h1_headers_out ++ spy_lines,
+     stash_spy_result(state, spy_info, spy_status, assertion_results)}
+  end
+
+  # True when the spy needs the response body buffered before evaluation:
+  # body assertion(s) present AND the response actually carries a body.
+  # Mirrors `H1PoolForwarder.spy_needs_response_body?/4`.
+  defp spy_needs_body_buffering?(%{spy_info: nil}, _status, _end?), do: false
+
+  defp spy_needs_body_buffering?(_state, _status, true), do: false
+
+  # 1xx interim responses (e.g. 103 Early Hints) carry no body and arrive with
+  # end_stream?: false. Without this guard a spy with body assertions would
+  # buffer the 1xx head instead of emitting it — silently swallowing the interim
+  # response. They flow straight to `emit_response_head_immediately/5`, which
+  # already forwards 1xx correctly and keeps `response_status` nil.
+  defp spy_needs_body_buffering?(_state, status, _end?) when status in 100..199, do: false
+
+  defp spy_needs_body_buffering?(_state, status, _end?) when status in [204, 304], do: false
+
+  defp spy_needs_body_buffering?(state, _status, _end?) do
+    {method, _target, _version} = state.request_line
+    String.upcase(method) != "HEAD" and SpyInjection.assertions_touch_body?(state.spy_info)
+  end
+
+  # Per-DATA-frame handler while `state.spy_buffer` holds an unfinished body
+  # eval. Three legs, matching `H1PoolForwarder.spy_collect_chunk/8`:
+  #
+  #   * `head_sent?: true` — already overflowed and emitted head + spy lines;
+  #     stream the tail as chunks (and terminate on `end_stream?`).
+  #   * over-cap — evaluate against `<<>>`, emit `:body_truncated` telemetry,
+  #     send chunked head + buffered + current bytes, switch to passthrough.
+  #   * under-cap — accumulate. On `end_stream?` evaluate against the full
+  #     buffered body and send head + chunked body + terminator in one write.
+  defp handle_spy_buffer_data(state, bytes, end_stream?) do
+    # A buffered-head/body flush is a single multi-part write; if any part
+    # fails because the client closed, the inner legs `throw` and we abort
+    # the whole exchange rather than leaving a half-written response.
+    try do
+      do_handle_spy_buffer_data(state, bytes, end_stream?)
+    catch
+      # The thrower passes the state to abort with: each throwing send is fed an
+      # already-enriched state (evaluated spy_result + framing + size), so an
+      # inbound close mid-flush still records the spy execution and framing
+      # rather than the pre-flush snapshot the outer binding would carry.
+      {:inbound_closed, reason, st} -> abort_inbound_closed(st, reason)
+    end
+  end
+
+  # Send the final chunked terminator; on a write failure the client closed
+  # mid-response, so `throw` to the `handle_spy_buffer_data` catch which routes
+  # to `abort_inbound_closed/2` (matches the head-send failure handling).
+  defp send_terminator_or_abort(state) do
+    case inbound_send(state, "0\r\n\r\n") do
+      {:error, reason} -> throw({:inbound_closed, reason, state})
+      _ok -> :ok
+    end
+  end
+
+  defp do_handle_spy_buffer_data(state, bytes, end_stream?) do
+    sb = state.spy_buffer
+    new_size = sb.size + byte_size(bytes)
+
+    cond do
+      sb.head_sent? ->
+        send_chunk_or_abort(state, bytes)
+        # Written to the inbound socket — ack so the holder keeps crediting.
+        ack_upstream_recv(state, byte_size(bytes))
+
+        state =
+          state
+          |> capture_for_recording(bytes)
+          |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
+
+        if end_stream? do
+          send_terminator_or_abort(state)
+          %{state | response_done?: true, spy_buffer: nil}
+        else
+          %{state | spy_buffer: %{sb | size: new_size}}
+        end
+
+      new_size > sb.cap ->
+        emit_body_truncated_telemetry(state, new_size)
+
+        {spy_status, results} =
+          SpyInjection.evaluate(
+            state.spy_info,
+            headers_for_eval(sb.decoded_h2_headers, sb.status),
+            0,
+            <<>>
+          )
+
+        spy_lines =
+          SpyInjection.build_header_lines(state.spy_info, spy_status, results, state.request_seq)
+
+        emit_evaluated_telemetry(state, state.spy_info)
+
+        head =
+          build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
+
+        buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
+
+        # Enrich BEFORE the multi-part flush so an inbound close mid-write aborts
+        # with the evaluated spy result + chunked framing + the size we are
+        # flushing — not the pre-flush snapshot. Each throwing send below is fed
+        # this enriched `state`, so the `:inbound_closed` throw carries it to the
+        # catch. `response_body_size` is set to `new_size` here (the bytes being
+        # flushed); during buffering it stayed 0 with totals in `sb.size`.
+        state =
+          state
+          |> stash_spy_result(state.spy_info, spy_status, results)
+          |> Map.put(:response_framing, :chunked)
+          |> Map.put(:response_body_size, new_size)
+
+        case inbound_send(state, head) do
+          {:error, reason} ->
+            throw({:inbound_closed, reason, state})
+
+          _ok ->
+            send_chunk_or_abort(state, buffered)
+            send_chunk_or_abort(state, bytes)
+        end
+
+        # The buffered prefix was acked chunk-by-chunk as it accumulated;
+        # only the current chunk (consumed directly by this leg) is
+        # outstanding.
+        ack_upstream_recv(state, byte_size(bytes))
+
+        # Capture the current chunk for recording — `recording_buffer` already
+        # holds the prior `sb.buf` content because the under-cap accumulate leg
+        # mirrored each chunk as it arrived. (Skipped on an abort throw above:
+        # the client never received this chunk.)
+        state = capture_for_recording(state, bytes)
+
+        sb = %{sb | size: new_size, head_sent?: true, buf: []}
+
+        if end_stream? do
+          send_terminator_or_abort(state)
+          %{state | response_done?: true, spy_buffer: nil}
+        else
+          %{state | spy_buffer: sb}
+        end
+
+      end_stream? ->
+        body =
+          [bytes | sb.buf]
+          |> Enum.reverse()
+          |> IO.iodata_to_binary()
+
+        {spy_status, results} =
+          SpyInjection.evaluate(
+            state.spy_info,
+            headers_for_eval(sb.decoded_h2_headers, sb.status),
+            0,
+            body
+          )
+
+        spy_lines =
+          SpyInjection.build_header_lines(state.spy_info, spy_status, results, state.request_seq)
+
+        emit_evaluated_telemetry(state, state.spy_info)
+
+        head =
+          build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
+
+        payload =
+          [head] ++
+            if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
+            ["0\r\n\r\n"]
+
+        # Enrich BEFORE the single flush write so an inbound close aborts with
+        # the evaluated spy result + framing + size (the throw carries this
+        # `state` to the catch), not the pre-flush snapshot.
+        state =
+          state
+          |> stash_spy_result(state.spy_info, spy_status, results)
+          |> Map.put(:response_framing, :chunked)
+          |> Map.put(:response_body_size, byte_size(body))
+
+        case inbound_send(state, payload) do
+          {:error, reason} -> throw({:inbound_closed, reason, state})
+          _ok -> :ok
+        end
+
+        # Prior `sb.buf` chunks were acked as they accumulated; only the
+        # final chunk is outstanding. Usually a holder-side no-op anyway —
+        # END_STREAM already released the upstream stream and folded its
+        # unacked bytes into the connection accounting — but harmless
+        # (acks are clamped) and correct if the release raced us.
+        ack_upstream_recv(state, byte_size(bytes))
+
+        # Capture the current chunk for recording — `recording_buffer` already
+        # mirrors the prior `sb.buf` chunks via the under-cap accumulate leg.
+        # (Skipped on an abort throw above: the client never received it.)
+        state
+        |> capture_for_recording(bytes)
+        |> Map.put(:response_done?, true)
+        |> Map.put(:spy_buffer, nil)
+
+      true ->
+        # Under-cap accumulation: mirror the chunk into `recording_buffer`
+        # so the recording side captures it too. Without this, the
+        # final-chunk leg (and the spy_buffer-overflow leg) would have to
+        # re-walk `sb.buf` for recording — adds duplication, and overflow
+        # bytes that arrived during buffering would be lost since `sb.buf`
+        # is reset to `[]` on overflow.
+        #
+        # Ack on accumulation: the chunk is consumed into a buffer bounded
+        # by `sb.cap`, so withholding credit buys no backpressure — and a
+        # tenant `body_inspect_max_bytes` at or above the holder's 4 MiB
+        # advertised windows would stall the upstream before the buffer
+        # could ever fill/flush. Memory stays bounded by the cap.
+        ack_upstream_recv(state, byte_size(bytes))
+        state = capture_for_recording(state, bytes)
+        %{state | spy_buffer: %{sb | buf: [bytes | sb.buf], size: new_size}}
+    end
+  end
+
+  # Rebuild an HTTP/1.1 response head re-framed as chunked, with the spy
+  # result headers appended. Mirrors
+  # `H1PoolForwarder.build_buffered_response_head/4`. Strips upstream
+  # framing/connection/pseudo headers — we own the framing now.
+  defp build_buffered_response_head(status, h1_headers, spy_lines) do
+    # We re-own framing (chunked, below), so drop the upstream's framing +
+    # hop-by-hop headers. `compute_hop_set/1` is the single source of truth for
+    # the hop-by-hop set (transfer-encoding, connection, the Connection
+    # value-list, …); content-length is framing, not hop-by-hop, so add it.
+    hop_set = HeaderTranslator.compute_hop_set(h1_headers)
+
+    filtered =
+      Enum.reject(h1_headers, fn {k, _} ->
+        dk = String.downcase(to_string(k))
+
+        dk == "content-length" or dk in hop_set or String.starts_with?(dk, ":")
+      end)
+
+    # `serialize/1` already returns iodata; let the single outer
+    # `IO.iodata_to_binary/1` flatten the whole nested structure once rather
+    # than flattening the header block separately first.
+    IO.iodata_to_binary([
+      "HTTP/1.1 ",
+      Integer.to_string(status),
+      " ",
+      reason_phrase(status),
+      "\r\nTransfer-Encoding: chunked\r\n",
+      HeaderTranslator.serialize(filtered ++ spy_lines),
+      "\r\n"
+    ])
+  end
+
+  defp chunk_frame(bytes) do
+    [Integer.to_string(byte_size(bytes), 16), "\r\n", bytes, "\r\n"]
+  end
+
+  # Send a chunked body frame; a write failure means the inbound client
+  # closed mid-response, so `throw` to the `handle_spy_buffer_data` catch
+  # which routes to `abort_inbound_closed/2` — matching the head-send and
+  # terminator failure handling. Silently discarding the error here would
+  # keep writing into a dead socket and record the exchange as `:complete`.
+  # No-op for empty chunks (an empty chunk frame would be the terminator).
+  defp send_chunk_or_abort(_state, <<>>), do: :ok
+
+  defp send_chunk_or_abort(state, bytes) do
+    case inbound_send(state, chunk_frame(bytes)) do
+      {:error, reason} -> throw({:inbound_closed, reason, state})
+      _ok -> :ok
+    end
+  end
+
+  # Append `bytes` into `recording_buffer` up to the per-tenant cap.
+  # Truncates without complaint when the cap is reached — the forwarder
+  # uses the captured prefix as the recording body and bumps
+  # `tee.total_size` for the un-captured remainder, so the http_exchange
+  # row carries the full upstream size with a possibly-truncated body
+  # (FR-020 parity with H1→H1's BodyTee threshold behavior).
+  defp capture_for_recording(state, <<>>), do: state
+
+  defp capture_for_recording(state, bytes) do
+    rb = state.recording_buffer
+
+    cond do
+      rb.size >= rb.cap ->
+        state
+
+      rb.size + byte_size(bytes) <= rb.cap ->
+        %{
+          state
+          | recording_buffer: %{rb | bytes: [bytes | rb.bytes], size: rb.size + byte_size(bytes)}
+        }
+
+      true ->
+        take = rb.cap - rb.size
+        # `:binary.copy/1` so the cap-sized prefix doesn't retain the whole
+        # parent DATA frame (a sub-binary from `binary_part/3` keeps its parent
+        # alive) for the stream's lifetime when `take` is small but the frame
+        # is large.
+        prefix = :binary.copy(binary_part(bytes, 0, take))
+        %{state | recording_buffer: %{rb | bytes: [prefix | rb.bytes], size: rb.cap}}
+    end
+  end
+
+  defp headers_for_eval(decoded_h2_headers, status) do
+    # `decoded_h2_headers` already carries `{":status", ...}` from the
+    # holder; guard for the defensive case where a future H2 lib variant
+    # strips it (mirrors the H1→H1 `status_pseudo/1` prepend).
+    case Enum.any?(decoded_h2_headers, fn {k, _} -> to_string(k) == ":status" end) do
+      true -> decoded_h2_headers
+      false -> [{":status", Integer.to_string(status)} | decoded_h2_headers]
+    end
+  end
+
+  defp stash_spy_result(state, spy_info, spy_status, results) do
+    duration =
+      if is_map(results), do: Map.get(results, :evaluation_duration_us, 0), else: 0
+
+    %{
+      state
+      | spy_result: %{
+          spy_info: spy_info,
+          status: spy_status,
+          assertion_results: results,
+          evaluation_duration_us: duration
+        }
+    }
+  end
+
+  defp emit_evaluated_telemetry(state, spy_info) do
+    :telemetry.execute(
+      [:reactive_proxy, :streaming, :bridge, :spy, :evaluated],
+      %{system_time: System.system_time()},
+      %{tenant_id: state.tenant_id, test_id: Map.get(spy_info, :test_id)}
+    )
+  end
+
+  defp emit_body_truncated_telemetry(state, buffered_bytes) do
+    {_method, target, _version} = state.request_line
+
+    SpyInjection.emit_body_truncated(
+      state.tenant_id,
+      target,
+      buffered_bytes,
+      SpyInjection.body_cap(state.tenant_id)
+    )
+  end
+
+  ## ── helpers ────────────────────────────────────────────────────────────
+
+  # 204/304 carry no body by definition (RFC 7230 §3.3.1-2). This must NOT
+  # depend on `end_stream?`: a conformant H2 upstream may send the 204/304
+  # HEADERS without END_STREAM (the END_STREAM rides a trailing empty DATA),
+  # in which case keying on `end_stream? == true` would fall through to the
+  # catch-all and frame a bodyless response as chunked — corrupting the H1
+  # wire (spurious Transfer-Encoding + a 0-chunk the client waits on).
+  # A response to HEAD never carries a message body (RFC 7231 §4.3.2),
+  # whatever the status or any Content-Length the upstream advertises. Checked
+  # before the chunked/content-length default: otherwise a HEAD response with
+  # no Content-Length would be framed chunked, emitting a spurious
+  # `Transfer-Encoding: chunked` + `0\r\n\r\n` that strict clients reject.
+  defp decide_response_framing(_status, "HEAD", h1_headers, _end?), do: {:no_body, h1_headers}
+
+  defp decide_response_framing(status, _method, h1_headers, _end?) when status in [204, 304],
+    do: {:no_body, h1_headers}
+
+  # 1xx informational responses are interim and carry no body. They normally
+  # arrive with `end_stream? == false` (the final response follows), so this
+  # must NOT depend on `end_stream?` — otherwise a 1xx falls through to the
+  # catch-all and gets framed as chunked/content-length, corrupting the head.
+  defp decide_response_framing(status, _method, h1_headers, _end?) when status in 100..199,
+    do: {:no_body, h1_headers}
+
+  # Mirrors the request direction (`H2ToH1Translator.decide_request_framing/3`):
+  # duplicate or malformed `content-length` on an H2 upstream response is
+  # ambiguous framing (RFC 7230 §3.3.3) and a response-splitting/desync vector,
+  # so re-frame as self-delimiting chunked rather than forwarding the raw
+  # header(s) to the H1 client. A single valid value is rewritten to its
+  # canonical decimal so a lenient client can't read a different byte count than
+  # our own accounting expects.
+  defp decide_response_framing(_status, _method, h1_headers, _end?) do
+    case content_length_values(h1_headers) do
+      [] ->
+        {:chunked, h1_headers}
+
+      [single] ->
+        case canonical_content_length(single) do
+          {:ok, n} ->
+            rewritten =
+              Enum.map(h1_headers, fn {k, _v} = pair ->
+                if String.downcase(k) == "content-length",
+                  do: {k, Integer.to_string(n)},
+                  else: pair
+              end)
+
+            {:content_length, rewritten}
+
+          :error ->
+            reframe_response_as_chunked(h1_headers)
+        end
+
+      _multiple ->
+        reframe_response_as_chunked(h1_headers)
+    end
+  end
+
+  defp content_length_values(h1_headers) do
+    for {k, v} <- h1_headers, String.downcase(k) == "content-length", do: v
+  end
+
+  # Parse a Content-Length to its canonical non-negative integer, or :error.
+  # Rejects comma-lists (`5, 10`), `0x10`, negatives, empty, trailing junk.
+  defp canonical_content_length(value) do
+    case Integer.parse(String.trim(value)) do
+      {n, ""} when n >= 0 -> {:ok, n}
+      _ -> :error
+    end
+  end
+
+  # Strip Content-Length and fall back to chunked; `emit_response_head_immediately`
+  # adds the `transfer-encoding: chunked` header for the :chunked framing.
+  defp reframe_response_as_chunked(h1_headers) do
+    cleaned = Enum.reject(h1_headers, fn {k, _} -> String.downcase(k) == "content-length" end)
+    {:chunked, cleaned}
+  end
+
+  defp inbound_send(%{inbound_socket: socket, transport: :tls}, bytes),
+    do: :ssl.send(socket, bytes)
+
+  defp inbound_send(%{inbound_socket: socket}, bytes), do: :gen_tcp.send(socket, bytes)
+
+  # Receive-side backpressure ack (see `H2ConnectionHolder.ack_recv/2`):
+  # confirm that dispatched response DATA bytes were actually written to the
+  # inbound socket so the holder's WINDOW_UPDATE crediting advances. The
+  # holder no longer credits on receipt — without these acks a slow inbound
+  # client would stall the upstream at the advertised windows; WITH them, the
+  # upstream's send rate is chained to our synchronous inbound writes.
+  defp ack_upstream_recv(_state, 0), do: :ok
+
+  defp ack_upstream_recv(state, nbytes) when is_integer(nbytes) and nbytes > 0 do
+    H2ConnectionHolder.ack_recv(state.stream_handle, nbytes)
+  end
+
+  # Like inbound_send/2 but logs a send failure instead of silently dropping
+  # it — a failed terminator leaves the inbound client with a truncated body,
+  # which operators need to see when diagnosing half-closed connections.
+  defp log_inbound_send(state, bytes, what) do
+    case inbound_send(state, bytes) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[H1ToH2Translator] #{what} send failed: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  defp serialize_h1_headers(headers), do: HeaderTranslator.serialize(headers)
+
+  defp finalize(state, reason) do
+    {state, reason, summary_extra} = fail_unflushed_spy_buffer(state, reason)
+
+    # If we're finalizing before any response head reached the wire (upstream
+    # RST_STREAM before HEADERS, idle timeout, send error, or a crash), the
+    # inbound H1 client has received zero bytes — a bare FIN reads as
+    # ERR_EMPTY_RESPONSE. Write a best-effort 502 so the client gets an actual
+    # HTTP response. No-op when a head was already sent (`response_status` set)
+    # or the socket is already closed (the send just errors harmlessly).
+    wrote_fallback_502? = is_nil(state.response_status) and not state.inbound_closed?
+
+    if wrote_fallback_502? do
+      _ =
+        inbound_send(
+          state,
+          "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    end
+
+    # Connection reuse safety: only a clean `:complete` leaves the inbound H1
+    # connection in a well-framed state. Any failure reason means either (a) we
+    # wrote the best-effort 502 with `Connection: close` (no head yet), or (b) a
+    # response head was sent but the body was truncated / left unterminated
+    # (upstream RST/close/idle mid-body, CL mismatch). In both cases the owner
+    # MUST close the inbound connection: reusing it would let the client read
+    # the next response's bytes as the previous body's tail (response smuggling)
+    # or hang waiting for a chunked terminator that never comes. Only `:complete`
+    # defers to the request-side keep-alive — and even then, never after the
+    # fallback 502 announced `Connection: close` (a `:complete` with no real
+    # response head is by definition wire-inconsistent).
+    keep_alive_override =
+      if reason == :complete and not wrote_fallback_502?,
+        do: %{},
+        else: %{keep_alive?: false}
+
+    summary = %{
+      # `response_status` is nil until upstream HEADERS are processed. If the
+      # exchange aborts first (timeout, upstream reset, inbound close), default
+      # to 502 so the owner's recording/formatting never sees a nil status.
+      status: state.response_status || 502,
+      response_h2_headers: state.response_h2_headers,
+      response_h2_trailers: state.response_h2_trailers,
+      response_body_size: state.response_body_size,
+      reason: reason,
+      # T103 bridge spy: forward the evaluated spy result so the owner
+      # (`H1PoolForwarder.emit_bridge_recording/4`) can persist a
+      # `test_executions` row via `spy_test_info` (T098 parity). `nil` when
+      # no spy matched or when the response never reached the headers-emit
+      # handler (e.g. translator aborted before upstream replied).
+      spy_result: state.spy_result,
+      # FR-020 bridge parity: when response-side rule transformations
+      # ran, this list is the post-transformation H1 header list (what
+      # the inbound client actually saw). `nil` when no transformations
+      # applied — `emit_bridge_recording` falls back to
+      # `response_h2_headers`.
+      response_h1_headers: state.response_h1_headers,
+      # FR-020 bridge parity: bounded in-memory capture of the response
+      # body bytes for the recording side. May be a strict prefix of the
+      # full upstream body (`< response_body_size`) when the body
+      # exceeded `body_inspect_max_bytes`; the forwarder bumps
+      # `tee.total_size` for the remainder so the http_exchange row
+      # shows the full upstream count with a truncated body content.
+      response_body_recorded:
+        state.recording_buffer.bytes |> Enum.reverse() |> IO.iodata_to_binary()
+    }
+
+    send(
+      state.owner_pid,
+      {:h1_to_h2_translator, state.ref,
+       {:exchange_done, summary |> Map.merge(keep_alive_override) |> Map.merge(summary_extra)}}
+    )
+
+    :ok
+  end
+
+  # Exchange aborted while a body-assertion spy was still buffering the
+  # response head + body (`spy_buffer` set, `head_sent?: false`): the head and
+  # every body byte sit unsent in `spy_buffer`, so the inbound client has
+  # received ZERO bytes even though `response_status` carries the buffered
+  # upstream status — without this step, finalize/2's `is_nil(response_status)`
+  # guard skips the best-effort 502 (bare FIN → ERR_EMPTY_RESPONSE) while the
+  # summary reports the buffered 200 and the owner even honors keep-alive.
+  # Reaches here from every abort path that can leave the buffer unflushed:
+  # upstream `{:rst_stream, _}`, holder `{:closed, _}` / `{:goaway_refused, _}`,
+  # idle timeout, owner `{:abort, _}`, and request-side send errors. The
+  # completed paths are untouched: every flush leg clears `spy_buffer`, and a
+  # flush whose inbound write failed routed through `abort_inbound_closed/2`
+  # (clears `spy_buffer` and sets `inbound_closed?`).
+  #
+  # Convention follows the `is_nil(response_status)` 502 path: write the same
+  # best-effort 502, summary reflects what the CLIENT saw (502, no headers, no
+  # body) — the upstream status survives in the failure reason for the
+  # recording. `keep_alive?: false` rides the summary so the owner closes the
+  # inbound connection (the 502 already announced `Connection: close`).
+  defp fail_unflushed_spy_buffer(
+         %{spy_buffer: %{head_sent?: false} = sb, inbound_closed?: false} = state,
+         reason
+       ) do
+    Logger.warning(
+      "[H1ToH2Translator] exchange aborted while spy body-buffering " <>
+        "(upstream status #{sb.status}, #{sb.size} bytes buffered, none delivered): " <>
+        "#{inspect(reason)}; responding 502"
+    )
+
+    _ =
+      inbound_send(
+        state,
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+      )
+
+    state = %{
+      state
+      | spy_buffer: nil,
+        response_status: 502,
+        response_h2_headers: [],
+        response_h1_headers: nil,
+        response_body_size: 0,
+        recording_buffer: %{state.recording_buffer | bytes: [], size: 0}
+    }
+
+    {state, {:spy_buffer_aborted, reason, [upstream_status: sb.status]}, %{keep_alive?: false}}
+  end
+
+  defp fail_unflushed_spy_buffer(state, reason), do: {state, reason, %{}}
+
+  ## ── reason phrase mapping ──────────────────────────────────────────────
+
+  # Delegate to Plug's status table (the project's single source for reason
+  # phrases) instead of carrying a local ~55-clause copy — the local table
+  # and `H1PoolForwarder`'s had already drifted on 422 ("Unprocessable
+  # Content" vs "Unprocessable Entity"). `Plug.Conn.Status.reason_phrase/1`
+  # raises for unregistered codes; keep the prior conventional fallback
+  # (nginx/Cowboy use the same).
+  defp reason_phrase(status) do
+    Plug.Conn.Status.reason_phrase(status)
+  rescue
+    _ -> "Unknown"
+  end
+end
