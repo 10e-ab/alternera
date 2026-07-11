@@ -1113,7 +1113,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           true
 
         {port_str, port} when is_binary(port_str) and is_integer(port) ->
-          String.to_integer(port_str) == port
+          case Integer.parse(port_str) do
+            {parsed, ""} -> parsed == port
+            _ -> false
+          end
 
         _ ->
           false
@@ -1124,8 +1127,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     else
       :no_match
     end
-  rescue
-    _ -> :no_match
   end
 
   defp evaluate_condition(%{"type" => "client_ip"} = condition, request) do

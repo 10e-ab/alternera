@@ -3,6 +3,8 @@ defmodule ReactiveProxy.DataMasker do
   Utilities for masking data in headers, query parameters, and request/response bodies based on user settings.
   """
 
+  require Logger
+
   alias ReactiveProxy.Settings
 
   @mask_value Settings.default_mask_value()
@@ -176,8 +178,16 @@ defmodule ReactiveProxy.DataMasker do
       when is_binary(body) and is_list(patterns) do
     Enum.any?(patterns, fn pattern ->
       case compile_regex_pattern(pattern) do
-        {:ok, regex} -> Regex.match?(regex, body)
-        {:error, _} -> false
+        {:ok, regex} ->
+          Regex.match?(regex, body)
+
+        {:error, reason} ->
+          Logger.warning(
+            "[DataMasker] Mask regex failed to compile; contains-masked-data check " <>
+              "skipped for pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
+          )
+
+          false
       end
     end)
   end
@@ -211,8 +221,14 @@ defmodule ReactiveProxy.DataMasker do
           end
         end)
 
-      {:error, _reason} ->
-        # If regex compilation fails, return body unchanged
+      {:error, reason} ->
+        # SECURITY: a bad mask pattern means the body is stored UNMASKED.
+        # Never let this fail silently — surface it so operators can fix the pattern.
+        Logger.warning(
+          "[DataMasker] Mask regex failed to compile; body stored UNMASKED. " <>
+            "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
+        )
+
         body
     end
   end
@@ -245,8 +261,13 @@ defmodule ReactiveProxy.DataMasker do
           end
         end)
 
-      {:error, _reason} ->
-        # If regex compilation fails, return body unchanged
+      {:error, reason} ->
+        # SECURITY: a bad mask pattern means sensitive values stay searchable.
+        Logger.warning(
+          "[DataMasker] Mask regex failed to compile; body left unmasked for search. " <>
+            "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
+        )
+
         body
     end
   end
@@ -254,9 +275,7 @@ defmodule ReactiveProxy.DataMasker do
   defp apply_regex_pattern_with_empty_replacement(body, _pattern), do: body
 
   defp compile_regex_pattern(pattern) when is_binary(pattern) do
-    {:ok, Regex.compile!(pattern)}
-  rescue
-    _error -> {:error, :invalid_regex}
+    Regex.compile(pattern)
   end
 
   @doc """
