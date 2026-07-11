@@ -595,8 +595,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             outbound_connection_id={Map.get(@full_exchange, :outbound_connection_id)}
             target={@target}
           />
-          
-    <!-- Applied Rules Section with Metrics -->
+
+          <!-- Applied Rules Section with Metrics -->
           <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
           applied_rules_info = get_applied_rules_info(@full_exchange, @tenant_id)
 

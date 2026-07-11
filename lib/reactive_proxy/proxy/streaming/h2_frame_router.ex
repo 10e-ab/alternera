@@ -133,7 +133,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   defp split_block(bin, chunk_size) when byte_size(bin) <= chunk_size, do: [bin]
 
   defp split_block(bin, chunk_size) do
-    <<head::binary-size(chunk_size), tail::binary>> = bin
+    <<head::binary-size(^chunk_size), tail::binary>> = bin
     [head | split_block(tail, chunk_size)]
   end
 
@@ -263,7 +263,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
          _max_frame_size
        )
        when byte_size(rest) >= length do
-    <<payload::binary-size(length), tail::binary>> = rest
+    <<payload::binary-size(^length), tail::binary>> = rest
 
     case decode_frame(type, flags, stream_id, payload) do
       {:ok, frame} -> {:ok, frame, tail}
@@ -422,7 +422,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
       case payload do
         <<pad_length::8, rest::binary>> when byte_size(rest) >= pad_length ->
           data_length = byte_size(rest) - pad_length
-          <<data::binary-size(data_length), _padding::binary>> = rest
+          <<data::binary-size(^data_length), _padding::binary>> = rest
           {:ok, data}
 
         _ ->

@@ -104,6 +104,7 @@ config :reactive_proxy,
     ReactiveProxy.SSL,
     ReactiveProxy.RoutingRules,
     ReactiveProxy.Monitoring,
+    ReactiveProxy.Search,
     ReactiveProxy.Testing,
     ReactiveProxy.Telemetry,
     ReactiveProxy.Observatory

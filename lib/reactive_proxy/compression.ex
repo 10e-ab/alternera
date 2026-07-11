@@ -191,7 +191,7 @@ defmodule ReactiveProxy.Compression do
 
   defp capped_decompress_loop(data, stream, acc, size, max_bytes) do
     slice = min(byte_size(data), @capped_decompress_slice)
-    <<chunk::binary-size(slice), rest::binary>> = data
+    <<chunk::binary-size(^slice), rest::binary>> = data
 
     case streaming_decompress_chunk(stream, chunk) do
       {:ok, out, stream} ->

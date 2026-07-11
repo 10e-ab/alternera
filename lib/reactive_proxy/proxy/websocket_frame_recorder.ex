@@ -196,7 +196,7 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
 
       true ->
         take = min(frame.remaining, byte_size(buf))
-        <<raw::binary-size(take), rest::binary>> = buf
+        <<raw::binary-size(^take), rest::binary>> = buf
         {chunk, mask} = unmask_chunk(raw, frame.mask)
         frame = %{frame | remaining: frame.remaining - take, mask: mask}
         state = %{state | buffer: rest, frame: frame}

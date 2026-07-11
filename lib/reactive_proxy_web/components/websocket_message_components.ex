@@ -6,8 +6,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
 
-  require Logger
-
   use ReactiveProxyWeb.Components.MishkaComponents
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.JsonFormatter

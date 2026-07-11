@@ -7,8 +7,6 @@ defmodule ReactiveProxy.Proxy.TlsHandshakeParser do
   in cleartext before encryption begins.
   """
 
-  require Logger
-
   alias ReactiveProxy.SSL.CertificateExtractor
 
   # TLS content types
@@ -131,15 +129,15 @@ defmodule ReactiveProxy.Proxy.TlsHandshakeParser do
 
     # Session ID
     <<sid_len, rest::binary>> = rest
-    <<_sid::binary-size(sid_len), rest::binary>> = rest
+    <<_sid::binary-size(^sid_len), rest::binary>> = rest
 
     # Cipher suites
     <<cs_len::16, rest::binary>> = rest
-    <<_cipher_suites::binary-size(cs_len), rest::binary>> = rest
+    <<_cipher_suites::binary-size(^cs_len), rest::binary>> = rest
 
     # Compression methods
     <<comp_len, rest::binary>> = rest
-    <<_comp::binary-size(comp_len), rest::binary>> = rest
+    <<_comp::binary-size(^comp_len), rest::binary>> = rest
 
     # Extensions
     extensions =
@@ -166,7 +164,7 @@ defmodule ReactiveProxy.Proxy.TlsHandshakeParser do
 
     # Session ID
     <<sid_len, rest::binary>> = rest
-    <<_sid::binary-size(sid_len), rest::binary>> = rest
+    <<_sid::binary-size(^sid_len), rest::binary>> = rest
 
     # Cipher suite (2 bytes)
     <<cipher_byte1, cipher_byte2, rest::binary>> = rest

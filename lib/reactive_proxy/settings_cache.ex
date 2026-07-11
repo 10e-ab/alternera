@@ -20,7 +20,6 @@ defmodule ReactiveProxy.SettingsCache do
   """
   use GenServer
   require Logger
-  require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings.Defaults

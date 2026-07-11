@@ -34,7 +34,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           else → loop again
   """
 
-  require Ash.Query
   require Logger
 
   alias ReactiveProxy.BodyStorage
@@ -1731,7 +1730,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp chunk_binary(bin, size, acc) do
-    <<chunk::binary-size(size), rest::binary>> = bin
+    <<chunk::binary-size(^size), rest::binary>> = bin
     chunk_binary(rest, size, [chunk | acc])
   end
 

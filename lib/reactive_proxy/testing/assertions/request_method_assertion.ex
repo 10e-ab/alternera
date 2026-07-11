@@ -42,8 +42,6 @@ defmodule ReactiveProxy.Testing.Assertions.RequestMethodAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
-  require Logger
-
   @impl true
   def evaluate(config, request, _response) do
     method = Map.get(request, :method)

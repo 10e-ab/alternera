@@ -45,8 +45,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   otherwise.
   """
 
-  require Logger
-
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Proxy.Streaming.InspectionBuffer

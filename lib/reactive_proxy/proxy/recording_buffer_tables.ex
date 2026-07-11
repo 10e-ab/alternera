@@ -18,8 +18,6 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
 
   use GenServer
 
-  require Logger
-
   @buffer_modules [
     ReactiveProxy.Proxy.ExchangeBuffer,
     ReactiveProxy.Proxy.WebSocketMessageBuffer,

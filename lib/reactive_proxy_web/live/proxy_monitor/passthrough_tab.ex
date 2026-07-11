@@ -10,7 +10,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   """
 
   use ReactiveProxyWeb, :live_component
-  require Logger
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PassthroughStatsCollector

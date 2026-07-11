@@ -66,8 +66,6 @@ defmodule ReactiveProxy.Testing.Assertions.RequestQueryAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
-  require Logger
-
   @impl true
   def evaluate(config, request, _response) do
     query_params = get_query_params(request)

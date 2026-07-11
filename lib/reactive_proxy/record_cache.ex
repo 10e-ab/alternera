@@ -20,8 +20,6 @@ defmodule ReactiveProxy.RecordCache do
   strong consistency should read through to the database.
   """
 
-  require Logger
-
   @table :record_cache
 
   @doc """

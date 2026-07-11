@@ -12,7 +12,6 @@ defmodule Mix.Tasks.TestLiveviewLoad do
 
   """
   use Mix.Task
-  require Logger
   import Ecto.Query
 
   alias ReactiveProxy.Partition.UUIDv7

@@ -1887,7 +1887,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp send_mock_body_chunks(state, sid, bytes, cap) do
-    <<chunk::binary-size(cap), rest::binary>> = bytes
+    <<chunk::binary-size(^cap), rest::binary>> = bytes
 
     state =
       state
@@ -4030,7 +4030,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp try_send_data_chunks(state, sid, bytes, end_stream?) do
     cap = max_data_frame_size(state)
     chunk_size = min(byte_size(bytes), cap)
-    <<chunk::binary-size(chunk_size), rest::binary>> = bytes
+    <<chunk::binary-size(^chunk_size), rest::binary>> = bytes
     last? = byte_size(rest) == 0
     flags = if end_stream? and last?, do: end_stream_flag(), else: 0
 

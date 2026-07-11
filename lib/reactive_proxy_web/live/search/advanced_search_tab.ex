@@ -5,7 +5,6 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   """
   use ReactiveProxyWeb, :live_component
   require Logger
-  require Ash.Query
 
   alias ReactiveProxy.Search.{QueryHelper, SavedSearch}
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers

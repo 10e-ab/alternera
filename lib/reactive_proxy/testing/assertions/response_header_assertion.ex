@@ -70,8 +70,6 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseHeaderAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
-  require Logger
-
   @impl true
   def evaluate(config, _request, response) do
     headers = Map.get(response, :headers, %{})

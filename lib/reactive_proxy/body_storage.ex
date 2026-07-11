@@ -851,10 +851,6 @@ defmodule ReactiveProxy.BodyStorage do
     end
   end
 
-  defp maybe_decompress_body(body, _headers) when is_binary(body) do
-    {body, false}
-  end
-
   defp get_content_encoding(headers) when is_map(headers) do
     # Header keys are stored original-case (project convention), so match the
     # field name case-INSENSITIVELY rather than guessing a fixed set of casings —

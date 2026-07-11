@@ -6,8 +6,6 @@ defmodule ReactiveProxy.RoutingRules.Cache do
   reducing database queries during request processing.
   """
 
-  require Logger
-
   # ETS table for caching rules per tenant
   @rules_cache_table :routing_rules_cache
 

@@ -388,8 +388,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp import_rules(%{rules: rules}, tenant_id, mode, actor, results) do
-    require Ash.Query
-
     existing_rules =
       case Ash.read(RoutingRule, authorize?: false, tenant: tenant_id) do
         {:ok, rules} ->

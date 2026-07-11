@@ -295,8 +295,6 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
   end
 
   defp load_environment_variables(tenant_id, environment_id) do
-    require Ash.Query
-
     case ReactiveProxy.Testing.Variable
          |> Ash.Query.for_read(:list_by_environment, %{environment_id: environment_id})
          |> Ash.read(tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do

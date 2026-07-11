@@ -20,7 +20,6 @@ defmodule ReactiveProxy.Proxy.ConnectionReaper do
   """
 
   use GenServer
-  require Logger
 
   alias ReactiveProxy.Proxy.ConnectionTracker
 
