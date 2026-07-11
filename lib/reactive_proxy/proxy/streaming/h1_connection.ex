@@ -739,8 +739,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp tls_connect_gate_max,
     do: Application.get_env(:reactive_proxy, :tls_connect_gate_max_concurrent, 48)
 
+  # 20s, not the original 4s: a shed here surfaces as a client-visible 503,
+  # while waiting only delays one request that the client is still happy to
+  # wait for (load-test client patience 60s; production clients similar).
+  # After any idle period every pooled upstream socket is dead (upstreams FIN
+  # idle keep-alives — Bandit/ThousandIsland default 60s), so a traffic burst
+  # makes EVERY checkout dial at once: up to pool_size × ports (~640)
+  # handshakes, all serialized through OTP's singleton tls_connection_sup,
+  # whose per-child service time degrades to ~8.5ms under load (measured
+  # 2026-07-09). Draining a full cold herd takes 15–25s; a 4s cutoff turned
+  # that transient into hundreds of 503s per tier start (the 2026-07-11
+  # nightly https2_https1 failures), while every request it shed also landed
+  # on a still-cold worker and re-joined the herd. Waiting is strictly
+  # better: the herd converges, nominal tiers see a one-off latency hump
+  # instead of errors, and genuine overload is still bounded upstream by
+  # StreamBudget admission.
   defp tls_connect_gate_wait_ms,
-    do: Application.get_env(:reactive_proxy, :tls_connect_gate_wait_ms, 4_000)
+    do: Application.get_env(:reactive_proxy, :tls_connect_gate_wait_ms, 20_000)
 
   # Public (`@doc false`) so the unit tests can pin the gate's cap/drain/shed
   # behavior without a real TLS upstream.
