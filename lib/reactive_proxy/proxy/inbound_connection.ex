@@ -187,7 +187,7 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_v7_primary_key :id
 
     attribute :connection_id, :string do
       description "Internal connection ID from ConnectionTracker"

@@ -218,19 +218,21 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     default_table = Naming.default_partition(table_type)
 
     # Query distinct tenant/date groups from the default partition.
-    # Most tables encode insertion time in a UUIDv7 id, but a few use a
-    # different timestamp column because their ids aren't time-ordered
-    # (e.g. Ash's `uuid_primary_key` generates UUIDv4, and aggregate records
-    # have ids encoding creation time, not the period they represent).
-    # Rows whose computed date is NULL are filtered — Period.from_date/2 would
-    # crash on nil, so without the filter a single such row poisons the whole
-    # maintenance run.
-    date_expr =
-      case table_type do
-        :passthrough_stats -> "period_start::date"
-        :performance_metrics -> "snapshot_at::date"
-        _ -> "uuid_extract_timestamp(id)::date"
-      end
+    #
+    # The date MUST be derived from `id`: since the 20260321171500 repartition,
+    # every traffic table's sub-partitions are RANGE (id) with UUIDv7-derived
+    # bounds, and `move_partition_rows/3` selects rows by an id range computed
+    # from this date. Grouping by any other column (a previous revision used
+    # `snapshot_at`/`period_start` for two tables) mislabels the period: a row
+    # whose timestamp-period differs from its id-period gets an id-range sweep
+    # that excludes it, so it is counted as "0 rows to move" and stays in the
+    # default partition forever.
+    #
+    # Rows whose id is not UUIDv7 (`uuid_extract_timestamp` returns NULL) are
+    # fundamentally unplaceable in the id-ranged partitions — they are filtered
+    # here (Period.from_date/2 would crash on nil) and reported loudly by
+    # `warn_stranded_rows/2` below so they can't strand silently.
+    date_expr = "uuid_extract_timestamp(id)::date"
 
     sql = """
     SELECT DISTINCT tenant_id::text,
@@ -239,6 +241,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     WHERE #{date_expr} IS NOT NULL
     LIMIT 1000
     """
+
+    warn_stranded_rows(table_type, default_table)
 
     case Repo.query(sql) do
       {:ok, %{rows: []}} ->
@@ -260,6 +264,45 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   end
 
   # Private helpers
+
+  # Rows with a non-UUIDv7 id (uuid_extract_timestamp returns NULL) cannot be
+  # derived to a period and cannot live in the id-ranged partitions at all —
+  # they sit in the default partition and block `create_time_partition` with
+  # check_violation whenever a new partition's id range happens to contain
+  # them. The mover has to skip them, but silently skipping turns that into an
+  # invisible, permanent maintenance stall — so count and warn every run.
+  # The fix for the source is minting UUIDv7 ids on every insert path (see
+  # WebSocketSession / TestExecution primary keys).
+  defp warn_stranded_rows(table_type, default_table) do
+    sql = """
+    SELECT tenant_id::text, COUNT(*)
+    FROM #{default_table}
+    WHERE uuid_extract_timestamp(id) IS NULL
+    GROUP BY tenant_id
+    """
+
+    case Repo.query(sql) do
+      {:ok, %{rows: []}} ->
+        :ok
+
+      {:ok, %{rows: rows}} ->
+        Enum.each(rows, fn [tenant_id, count] ->
+          Logger.warning(
+            "#{count} misrouted #{table_type} row(s) for tenant #{tenant_id} have " <>
+              "non-UUIDv7 ids and cannot be moved out of #{default_table} — they " <>
+              "will block partition creation for overlapping id ranges until " <>
+              "remediated (rewrite ids to UUIDv7 derived from their timestamp)"
+          )
+        end)
+
+      {:error, %Postgrex.Error{postgres: %{code: :undefined_table}}} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to count stranded rows in #{default_table}: #{inspect(reason)}")
+        :ok
+    end
+  end
 
   defp get_active_tenants do
     Tenant

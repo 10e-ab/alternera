@@ -240,7 +240,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
     # `*_default` partition where it lingers forever. The aggregator supplies a
     # `Uniq.UUID.uuid7()` id (`writable?: true` + accepted on :create); the DB
     # column/default is left unchanged so no migration is needed.
-    uuid_primary_key :id, writable?: true
+    uuid_v7_primary_key :id, writable?: true
 
     # REQUIRED tenant isolation field
     attribute :tenant_id, :uuid do

@@ -392,7 +392,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_v7_primary_key :id
 
     # Denormalized tenant_id for partitioning purposes
     # Auto-populated from session.tenant_id on create
