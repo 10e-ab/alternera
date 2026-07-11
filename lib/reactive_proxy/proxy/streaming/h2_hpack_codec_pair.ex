@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   `H2ConnectionHolder` (outbound).
   """
 
+  require Logger
+
   defstruct [:decoder, :encoder]
 
   @type t :: %__MODULE__{
@@ -65,6 +67,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
     if Enum.all?(headers, fn {k, v} -> is_binary(k) and is_binary(v) end) do
       headers
     else
+      # Log which headers needed coercion — this branch is rare, and the
+      # attribution question in the comment above can only be answered from
+      # these occurrences.
+      coerced = for {k, v} <- headers, not (is_binary(k) and is_binary(v)), do: {k, inspect(v)}
+
+      Logger.warning(
+        "[H2HpackCodecPair] coercing non-binary header name/value before HPACK " <>
+          "encode: #{inspect(coerced)}"
+      )
+
       Enum.map(headers, fn {k, v} -> {to_binary(k), to_binary(v)} end)
     end
   end

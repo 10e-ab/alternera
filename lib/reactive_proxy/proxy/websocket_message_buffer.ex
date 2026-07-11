@@ -134,7 +134,15 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
     {drained, state} = drain(state, max_rows)
 
     emit_buffer_telemetry()
-    remaining = :ets.info(@buffer_table, :size)
+    # :ets.info/2 returns the atom :undefined if the table is missing, and
+    # `:undefined > 0` is TRUE under Erlang term ordering (atom > integer) —
+    # guard so a missing table falls to the normal idle cadence instead of
+    # pinning the flusher in the retry branch forever.
+    remaining =
+      case :ets.info(@buffer_table, :size) do
+        n when is_integer(n) -> n
+        _ -> 0
+      end
 
     delay =
       cond do
@@ -252,7 +260,12 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
       :"$end_of_table" -> []
     end
   rescue
-    ArgumentError -> []
+    ArgumentError ->
+      Logger.error(
+        "[WebSocketMessageBuffer] buffer table missing on select_batch — nothing to flush"
+      )
+
+      []
   end
 
   # Apply one chunk's insert RESULT — the DB round-trip already ran in the Task.

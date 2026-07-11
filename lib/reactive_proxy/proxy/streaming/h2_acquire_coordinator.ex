@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
           GenServer.call(pid, {:acquire, args}, acquire_timeout(opts))
         catch
           :exit, {:timeout, _} ->
+            Logger.warning("[H2AcquireCoordinator] acquire timed out for #{inspect(key)}")
             {:error, :acquire_timeout}
 
           :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] ->
@@ -94,12 +95,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
           GenServer.call(pid, {:acquire, args}, acquire_timeout(opts))
         catch
           :exit, {:timeout, _} ->
+            Logger.warning("[H2AcquireCoordinator] acquire retry timed out for #{inspect(key)}")
             {:error, :acquire_timeout}
 
           :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] ->
+            Logger.warning(
+              "[H2AcquireCoordinator] acquire retry failed for #{inspect(key)}: " <>
+                "coordinator terminated again (#{inspect(reason)})"
+            )
+
             {:error, :acquire_retry_failed}
 
           :exit, {{:shutdown, _}, _} ->
+            Logger.warning(
+              "[H2AcquireCoordinator] acquire retry failed for #{inspect(key)}: " <>
+                "coordinator shut down again"
+            )
+
             {:error, :acquire_retry_failed}
 
           :exit, reason ->

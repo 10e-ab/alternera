@@ -30,6 +30,12 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @tenant_connections_table :tenant_connection_counts
   # ETS table for tracking which PIDs have claimed which tenant slots
   @tenant_pid_table :tenant_connection_pids
+  # Reverse index of @tenant_pid_table (pid -> tenant_id). A pid holds at most
+  # one tenant slot (claim_tenant_slot releases any other tenant's slot first),
+  # so this is a plain set keyed by pid. It exists because the open/close hot
+  # path releases by pid alone — matching {{:"$1", pid}, :_} on the composite
+  # key can't use the key hash and degrades to a full-table scan.
+  @pid_tenant_table :tenant_connection_pid_index
   # ETS table for per-IP connection counts (pre-auth flood protection)
   @ip_connection_counts_table :ip_connection_counts
   # ETS table for tracking which PIDs have claimed which IP slots
@@ -122,19 +128,27 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
         get_config(:max_connections_per_ip)
       )
 
-    current = get_ip_connection_count(ip_key)
+    # Optimistic atomic claim — same pattern as claim_tenant_slot/2: increment
+    # first (atomic), reject and roll back on overshoot. Closes the
+    # check-then-act TOCTOU where a burst from one IP could all read the same
+    # pre-increment count and all pass the limit check. (A non-integer return
+    # means the counter table is gone — degrade to allowing rather than
+    # rejecting, matching get_ip_connection_count's missing-table behavior.)
+    case increment_ip_count(ip_key) do
+      new_count when is_integer(new_count) and new_count > max_per_ip ->
+        decrement_ip_count(ip_key)
 
-    if current >= max_per_ip do
-      Logger.warning(
-        "[ConnectionAdmission] Per-IP limit exceeded for #{ip_key}: #{current}/#{max_per_ip}"
-      )
+        Logger.warning(
+          "[ConnectionAdmission] Per-IP limit exceeded for #{ip_key}: " <>
+            "#{new_count - 1}/#{max_per_ip}"
+        )
 
-      emit_ip_rejection_telemetry(ip_key, current, max_per_ip)
-      {:error, :ip_limit_exceeded}
-    else
-      increment_ip_count(ip_key)
-      register_ip_pid(ip_key, pid)
-      :ok
+        emit_ip_rejection_telemetry(ip_key, new_count - 1, max_per_ip)
+        {:error, :ip_limit_exceeded}
+
+      _ ->
+        register_ip_pid(ip_key, pid)
+        :ok
     end
   end
 
@@ -379,6 +393,17 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     # Key: {tenant_id, pid}, Value: monitor_ref
     # This allows automatic cleanup when a process dies
     :ets.new(@tenant_pid_table, [
+      :named_table,
+      :set,
+      :public,
+      {:write_concurrency, true},
+      {:read_concurrency, true}
+    ])
+
+    # Reverse index: pid -> tenant_id (see attribute comment). Maintained in
+    # register_tenant_pid/unregister_tenant_pid; @tenant_pid_table stays the
+    # source of truth (the monitor ref lives there).
+    :ets.new(@pid_tenant_table, [
       :named_table,
       :set,
       :public,
@@ -641,6 +666,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
           # Monitor the process via GenServer to handle DOWN
           ref = GenServer.call(__MODULE__, {:monitor_tenant_pid, pid}, 5000)
           :ets.insert(@tenant_pid_table, {{tenant_id, pid}, ref})
+          :ets.insert(@pid_tenant_table, {pid, tenant_id})
 
         _ ->
           # Already registered
@@ -660,6 +686,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
       case :ets.lookup(@tenant_pid_table, {tenant_id, pid}) do
         [{{^tenant_id, ^pid}, ref}] ->
           :ets.delete(@tenant_pid_table, {tenant_id, pid})
+          delete_pid_index(tenant_id, pid)
           # Demonitor (best effort)
           Process.demonitor(ref, [:flush])
           true
@@ -691,22 +718,32 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     release_pid_tenant_slots(pid, keep_tenant_id)
   end
 
-  # Release every tenant slot held by `pid`, except `except` (nil = all).
-  # Mirrors the {{tenant_id, pid}, ref} layout used by the DOWN monitor path.
+  # Release the tenant slot held by `pid`, unless it is for `except` (nil =
+  # release regardless). O(1) via the pid -> tenant reverse index — this runs
+  # on every connection open (first claim) and close, so a full-table
+  # :ets.match scan here would be a scalability hazard under churn.
   defp release_pid_tenant_slots(pid, except) do
     if tenant_pid_table_exists?() do
-      @tenant_pid_table
-      |> :ets.match({{:"$1", pid}, :_})
-      |> List.flatten()
-      |> Enum.reject(fn tenant_id -> tenant_id == except end)
-      |> Enum.each(fn tenant_id ->
-        if unregister_tenant_pid(tenant_id, pid) do
-          decrement_tenant_count(tenant_id)
-        end
-      end)
+      case :ets.lookup(@pid_tenant_table, pid) do
+        [{^pid, tenant_id}] when tenant_id != except ->
+          if unregister_tenant_pid(tenant_id, pid) do
+            decrement_tenant_count(tenant_id)
+          end
+
+        _ ->
+          :ok
+      end
     end
 
     :ok
+  rescue
+    _ -> :ok
+  end
+
+  # Delete the reverse-index entry, but only if it still points at this
+  # tenant — a racing claim for another tenant may already have overwritten it.
+  defp delete_pid_index(tenant_id, pid) do
+    :ets.select_delete(@pid_tenant_table, [{{pid, tenant_id}, [], [true]}])
   rescue
     _ -> :ok
   end
@@ -716,17 +753,19 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     if tenant_pid_table_exists?() do
       # Find and remove entries for this pid
       # The ETS table stores {{tenant_id, pid}, monitor_ref}
-      case :ets.match(@tenant_pid_table, {{:"$1", pid}, ref}) do
-        [[tenant_id]] ->
-          :ets.delete(@tenant_pid_table, {tenant_id, pid})
-          decrement_tenant_count(tenant_id)
+      # O(1) via the reverse index; verify the monitor ref against the source
+      # of truth so a stale DOWN (slot already re-claimed) can't double-release.
+      with [{^pid, tenant_id}] <- :ets.lookup(@pid_tenant_table, pid),
+           [{{^tenant_id, ^pid}, ^ref}] <- :ets.lookup(@tenant_pid_table, {tenant_id, pid}) do
+        :ets.delete(@tenant_pid_table, {tenant_id, pid})
+        delete_pid_index(tenant_id, pid)
+        decrement_tenant_count(tenant_id)
 
-          Logger.debug(
-            "[ConnectionAdmission] Auto-released tenant slot for #{String.slice(tenant_id, 0, 8)}... (process died)"
-          )
-
-        _ ->
-          :ok
+        Logger.debug(
+          "[ConnectionAdmission] Auto-released tenant slot for #{String.slice(tenant_id, 0, 8)}... (process died)"
+        )
+      else
+        _ -> :ok
       end
     end
   rescue

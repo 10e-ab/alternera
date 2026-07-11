@@ -403,6 +403,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
                {"content-length", "5"}
              ])
     end
+
+    test "strips duplicate/conflicting content-length (RFC 9113 §8.2.1)" do
+      decoded =
+        HeaderTranslator.response_h1_to_h2(200, [
+          {"content-length", "5"},
+          {"Content-Length", "10"},
+          {"content-type", "text/plain"}
+        ])
+
+      refute Enum.any?(decoded, fn {k, _} -> k == "content-length" end)
+      assert {"content-type", "text/plain"} in decoded
+    end
+
+    test "strips malformed content-length (comma-list, hex, junk)" do
+      for bad <- ["5, 10", "0x10", "abc", "-1", ""] do
+        decoded = HeaderTranslator.response_h1_to_h2(200, [{"content-length", bad}])
+        refute Enum.any?(decoded, fn {k, _} -> k == "content-length" end)
+      end
+    end
+
+    test "rewrites a single valid content-length to canonical decimal" do
+      decoded = HeaderTranslator.response_h1_to_h2(200, [{"content-length", " 0007 "}])
+      assert {"content-length", "7"} in decoded
+    end
   end
 
   describe "response_h2_to_h1/1 — H2 response headers → H1 status + headers" do

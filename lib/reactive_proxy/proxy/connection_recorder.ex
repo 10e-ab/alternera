@@ -58,7 +58,10 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:proxy_user_id, dump_uuid(attrs[:proxy_user_id]))
 
     spawn_writer("inbound connection insert", fn ->
-      TrafficRepo.insert_all("inbound_connections", [db_record])
+      # on_conflict: :nothing — the id is client-generated (UUIDv7), so a retry
+      # after an insert that landed but whose ack was lost must be a no-op, not
+      # a unique_violation misclassified as poison.
+      TrafficRepo.insert_all("inbound_connections", [db_record], on_conflict: :nothing)
     end)
 
     # Broadcast for real-time UI — include all fields the table select expects
@@ -277,7 +280,9 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
 
     spawn_writer("outbound connection insert", fn ->
-      TrafficRepo.insert_all("outbound_connections", [db_record])
+      # on_conflict: :nothing — same retry-idempotence rationale as the inbound
+      # insert above.
+      TrafficRepo.insert_all("outbound_connections", [db_record], on_conflict: :nothing)
     end)
 
     # Broadcast for real-time UI — include all fields the table select expects

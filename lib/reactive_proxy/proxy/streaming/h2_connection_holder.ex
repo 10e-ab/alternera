@@ -977,6 +977,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
+  # Defensive catch-all: an unmatched call would otherwise FunctionClauseError
+  # and kill the shared upstream connection for every multiplexed stream on it.
+  def handle_call(msg, _from, state) do
+    Logger.warning("[H2ConnectionHolder] unexpected call: #{inspect(msg)}")
+    {:reply, {:error, :unexpected_call}, state}
+  end
+
   # W5.4: connection recv-window target for a given per-stream target — a
   # multiple, so one stalled consumer can't pin the whole shared window,
   # capped at @max_conn_window_target. Public (`@doc false`) so the unit test
@@ -1135,6 +1142,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # folded into the connection accounting by release_stream/3).
     state = %{state | flow: H2FlowControl.ack_recv(state.flow, sid, nbytes)}
     {:noreply, state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)}
+  end
+
+  # Defensive catch-all — same rationale as the handle_call catch-all above.
+  def handle_cast(msg, state) do
+    Logger.warning("[H2ConnectionHolder] unexpected cast: #{inspect(msg)}")
+    {:noreply, state}
   end
 
   ## ── socket data ─────────────────────────────────────────────────────────

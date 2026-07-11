@@ -213,6 +213,12 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
 
       :shutdown ->
         close_recorder(recorder)
+        # :shutdown is only sent to the survivor after the peer direction has
+        # already finished, so nothing should still be writing to `from` — but
+        # hand it back anyway (same pattern as :source_closed above) so an
+        # early exit here can never auto-close a socket out from under the
+        # parent's final drain/close sequencing.
+        give_socket_back(from, parent)
         send(parent, {:direction_done, label, :shutdown, bytes})
     end
   end

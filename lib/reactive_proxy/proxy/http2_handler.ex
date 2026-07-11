@@ -114,6 +114,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           {:ok, summary} ->
             summary
 
+          {:error, _reason} = err ->
+            # Codec-level failure: H2HolderCodec already logged, sent GOAWAY
+            # where applicable, and cleaned up — just propagate.
+            err
+
           {:fallback, reason} ->
             refuse_connection(socket, opts, reason)
 
@@ -467,7 +472,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     case ReactiveProxy.Proxy.Streaming.H2HolderCodec.handle_connection(inbound_sock, opts) do
       {:ok, summary} when is_map(summary) -> {:ok, summary}
-      other -> {:ok, %{summary: other}}
+      # The codec logged and cleaned up before returning — forward the error
+      # faithfully instead of burying it inside a success tuple.
+      {:error, _} = err -> err
     end
   end
 

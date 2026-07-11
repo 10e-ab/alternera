@@ -387,8 +387,44 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       # answers with a connection-level PROTOCOL_ERROR. Mirrors response_h2_to_h1.
       |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+      |> canonicalize_content_length()
 
     [{":status", Integer.to_string(status_code)} | regular]
+  end
+
+  # RFC 9113 §8.2.1 / RFC 9110 §8.6: duplicate or malformed `content-length`
+  # makes an H2 message malformed — a strict client answers with a stream
+  # error, and a lenient one may read a different byte count than the bridge
+  # actually relays (H1Connection frames the wire read off the FIRST value
+  # only). The H2 response body is self-delimiting (DATA + END_STREAM), so
+  # drop the ambiguous header(s) entirely rather than forward them; a single
+  # valid value is rewritten to its canonical decimal. Mirrors
+  # `H1ToH2Translator.decide_response_framing/4` on the opposite direction.
+  # Runs after the downcase step, so names match "content-length" exactly.
+  defp canonicalize_content_length(headers) do
+    case for {"content-length", v} <- headers, do: v do
+      [] ->
+        headers
+
+      [single] ->
+        case Integer.parse(String.trim(single)) do
+          {n, ""} when n >= 0 ->
+            Enum.map(headers, fn
+              {"content-length", _} -> {"content-length", Integer.to_string(n)}
+              pair -> pair
+            end)
+
+          _ ->
+            strip_content_length(headers)
+        end
+
+      _multiple ->
+        strip_content_length(headers)
+    end
+  end
+
+  defp strip_content_length(headers) do
+    Enum.reject(headers, fn {k, _} -> k == "content-length" end)
   end
 
   # RFC 9110 §6.4.1 / §6.1: a server MUST NOT send `content-length` or
