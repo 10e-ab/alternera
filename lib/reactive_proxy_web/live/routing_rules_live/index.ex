@@ -1027,50 +1027,6 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
-  # Handle compilation result
-  def handle_info({ref, :ok}, socket) when is_reference(ref) do
-    # Compilation succeeded
-    Process.demonitor(ref, [:flush])
-
-    socket =
-      socket
-      |> assign(:compiling, false)
-      |> put_flash(:info, "Rules compiled successfully!")
-      |> load_compilation_status()
-
-    {:noreply, socket}
-  end
-
-  def handle_info({ref, {:ok, _compilation_result}}, socket) when is_reference(ref) do
-    # Compilation succeeded (alternative format)
-    Process.demonitor(ref, [:flush])
-
-    socket = load_compilation_status(socket)
-
-    socket =
-      socket
-      |> assign(:compiling, false)
-      |> push_event("notification", %{
-        type: "success",
-        message:
-          "✅ Rules compiled successfully! Version #{socket.assigns.active_version} is now ready to be used."
-      })
-
-    {:noreply, socket}
-  end
-
-  def handle_info({ref, {:error, reason}}, socket) when is_reference(ref) do
-    # Compilation failed
-    Process.demonitor(ref, [:flush])
-
-    socket =
-      socket
-      |> assign(:compiling, false)
-      |> put_flash(:error, "Compilation failed: #{inspect(reason)}")
-
-    {:noreply, socket}
-  end
-
   def handle_info({:compilation_completed, payload}, socket) do
     # Handle the compilation completed broadcast
     socket =

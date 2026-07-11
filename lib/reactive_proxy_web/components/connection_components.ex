@@ -571,8 +571,6 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
 
   # --- Helpers ---
 
-  defp format_duration(_connected_at, nil), do: "-"
-
   defp format_duration(connected_at, disconnected_at) do
     diff_seconds = DateTime.diff(disconnected_at, connected_at, :second)
 

@@ -781,20 +781,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             />
 
             <.details_field
-              :if={
-                @response &&
-                  Map.has_key?(@response, :outbound_time_us) &&
-                  @response.outbound_time_us
-              }
+              :if={Map.has_key?(@response, :outbound_time_us) && @response.outbound_time_us}
               label="Outbound Time"
               value={format_response_time(@response.outbound_time_us)}
             />
 
-            <div :if={
-              @response &&
-                Map.has_key?(@response, :proxy_overhead_us) &&
-                @response.proxy_overhead_us
-            }>
+            <div :if={Map.has_key?(@response, :proxy_overhead_us) && @response.proxy_overhead_us}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Proxy Overhead:
                 <span
@@ -813,8 +805,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <.details_field
               :if={
-                @response &&
-                  Map.has_key?(@response, :retry_count) &&
+                Map.has_key?(@response, :retry_count) &&
                   not match?(%Ash.NotLoaded{}, @response.retry_count) &&
                   @response.retry_count > 0
               }
@@ -826,8 +817,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <.details_kv_list
               :if={
-                @response &&
-                  Map.has_key?(@response, :headers) &&
+                Map.has_key?(@response, :headers) &&
                   not match?(%Ash.NotLoaded{}, @response.headers) &&
                   @response.headers &&
                   map_size(@response.headers) > 0
@@ -849,8 +839,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <.details_kv_list
               :if={
-                @response &&
-                  Map.has_key?(@response, :trailing_headers) &&
+                Map.has_key?(@response, :trailing_headers) &&
                   @response.trailing_headers &&
                   map_size(@response.trailing_headers) > 0
               }
@@ -1103,8 +1092,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
   end
 
-  defp format_duration(nil), do: "-"
-
   defp format_duration(us) when is_number(us) do
     cond do
       us < 1000 -> "#{round(us)}µs"
@@ -1121,11 +1108,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp format_response_time(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
   defp format_response_time(us), do: "#{Float.round(us / 1_000_000, 2)}s"
 
-  defp format_overhead_us(nil), do: ""
   defp format_overhead_us(us) when us < 1000, do: "#{us}µs"
   defp format_overhead_us(us), do: "#{Float.round(us / 1000, 1)}ms"
-
-  defp format_evaluation_time(nil), do: "-"
 
   defp format_evaluation_time(microseconds) when is_number(microseconds) do
     cond do
@@ -1208,8 +1192,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       Map.put(acc, key, masked_value)
     end)
   end
-
-  defp mask_sensitive_data_with_list(data, _, _, _), do: data
 
   defp masked_value?(value) do
     value == DataMasker.mask_value()
@@ -1411,8 +1393,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         false
     end
   end
-
-  defp has_request_body?(_), do: false
 
   defp has_response_body?(exchange) when is_map(exchange) do
     storage_type = Map.get(exchange, :response_storage_type)
@@ -1685,7 +1665,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
 
               <%!-- Individual Assertion Results --%>
-              <%= if @test_execution.assertion_results && @test_execution.assertion_results["assertions"] do %>
+              <%= if @test_execution.assertion_results["assertions"] do %>
                 <div class="mt-2 space-y-2">
                   <div class="flex items-center justify-between mb-1">
                     <span class="text-xs font-medium text-gray-600 dark:text-gray-400">

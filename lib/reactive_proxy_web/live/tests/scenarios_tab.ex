@@ -649,12 +649,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     # Generate new token
     new_token = generate_webhook_token()
 
-    updated_scenario =
-      if is_map(selected_scenario) do
-        Map.put(selected_scenario, :webhook_token, new_token)
-      else
-        %{selected_scenario | webhook_token: new_token}
-      end
+    updated_scenario = Map.put(selected_scenario, :webhook_token, new_token)
 
     {:noreply, assign(socket, :selected_scenario, updated_scenario)}
   end
@@ -970,8 +965,6 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
       end
     end)
   end
-
-  defp extract_url_from_conditions(_), do: nil
 
   # Step editor helpers
 

@@ -94,7 +94,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       case state.inbound_transport do
         :tcp -> :inet.setopts(inbound_socket, packet: :raw)
         :tls -> :ssl.setopts(inbound_socket, packet: :raw)
-        _ -> :ok
       end
 
     try do

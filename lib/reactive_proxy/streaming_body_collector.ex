@@ -579,12 +579,18 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     # Subsequent chunk-by-chunk redaction would miss boundary patterns anyway
     case ensure_file_open(collector) do
       {:ok, updated_collector} ->
-        case IO.binwrite(updated_collector.file_handle, chunk) do
-          :ok ->
-            {:ok, %{updated_collector | current_size: new_total_size}}
+        # IO.binwrite raises on device errors (it never returns an error tuple),
+        # so convert back to a tagged error to keep body collection best-effort.
+        try do
+          :ok = IO.binwrite(updated_collector.file_handle, chunk)
+          {:ok, %{updated_collector | current_size: new_total_size}}
+        rescue
+          e ->
+            Logger.error(
+              "Failed to write body chunk to #{updated_collector.temp_file_path}: #{inspect(e)}"
+            )
 
-          {:error, reason} ->
-            {:error, reason}
+            {:error, e}
         end
 
       {:error, reason} ->
@@ -608,28 +614,27 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     # Buffer size: 64KB write buffer, flush after 2000ms if buffer not full
     case File.open(temp_path, [:write, :binary, {:delayed_write, 64 * 1024, 2000}]) do
       {:ok, file} ->
-        # File opened successfully, now try to write redacted data
-        write_result =
-          with :ok <- IO.binwrite(file, redacted_buffer) do
-            IO.binwrite(file, redacted_chunk)
-          end
+        # File opened successfully, now try to write redacted data.
+        # IO.binwrite raises on device errors (it never returns an error tuple),
+        # so rescue to close the file and clean up on write failure.
+        try do
+          :ok = IO.binwrite(file, redacted_buffer)
+          :ok = IO.binwrite(file, redacted_chunk)
 
-        case write_result do
-          :ok ->
-            {:ok,
-             %{
-               collector
-               | storage_mode: :file,
-                 buffer: nil,
-                 file_handle: file,
-                 temp_file_path: temp_path
-             }}
-
-          {:error, reason} ->
-            # Write failed, close file and cleanup
+          {:ok,
+           %{
+             collector
+             | storage_mode: :file,
+               buffer: nil,
+               file_handle: file,
+               temp_file_path: temp_path
+           }}
+        rescue
+          e ->
+            Logger.error("Failed to write body buffer to #{temp_path}: #{inspect(e)}")
             File.close(file)
             File.rm(temp_path)
-            {:error, reason}
+            {:error, e}
         end
 
       {:error, reason} ->

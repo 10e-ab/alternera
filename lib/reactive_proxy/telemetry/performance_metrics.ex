@@ -4303,7 +4303,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     }
   end
 
-  defp calculate_sample_duration([]), do: 0
   defp calculate_sample_duration([_single]), do: 0
 
   defp calculate_sample_duration(samples) do

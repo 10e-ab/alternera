@@ -332,13 +332,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         {"", "", "https", nil}
 
       url ->
-        case URI.parse(url) do
-          %URI{path: p, host: h, scheme: s, port: port} ->
-            {p || "/", h || "", s || "https", port}
-
-          _ ->
-            {"", "", "https", nil}
-        end
+        %URI{path: p, host: h, scheme: s, port: port} = URI.parse(url)
+        {p || "/", h || "", s || "https", port}
     end
   end
 
@@ -386,13 +381,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         {Map.get(exchange, :path, ""), "", "https", nil}
 
       url ->
-        case URI.parse(url) do
-          %URI{path: p, host: h, scheme: s, port: port} ->
-            {p || "/", h || "", s || "https", port}
-
-          _ ->
-            {Map.get(exchange, :path, ""), "", "https", nil}
-        end
+        %URI{path: p, host: h, scheme: s, port: port} = URI.parse(url)
+        {p || "/", h || "", s || "https", port}
     end
   end
 
@@ -704,7 +694,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {exchange_data, condition_match_status, available_variables, available_environments} =
       if should_update_test do
         ed = get_exchange_data(socket.assigns.test, assigns.tenant_id, assigns.current_user)
-        cms = build_condition_match_status(socket, ed, should_update_test)
+        cms = build_condition_match_status(socket, ed)
         av = load_available_variables(assigns.tenant_id, test, assigns.current_user)
         ae = load_available_environments(assigns.tenant_id, assigns.current_user)
         {ed, cms, av, ae}
@@ -917,7 +907,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> assign_new(:add_request_assertion_select, fn -> "" end)
   end
 
-  defp build_condition_match_status(socket, exchange_data, true) do
+  defp build_condition_match_status(socket, exchange_data) do
     conditions = Map.get(socket.assigns.test, :conditions, %{})
 
     Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
@@ -928,10 +918,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         acc
       end
     end)
-  end
-
-  defp build_condition_match_status(socket, _exchange_data, false) do
-    socket.assigns[:condition_match_status] || %{}
   end
 
   @impl true
@@ -1697,7 +1683,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
 
     Logger.debug(
-      "[TestEditor] Exchange data loaded - request_body: #{String.length(exchange_data.request_body || "")} bytes, response_body: #{String.length(exchange_data.response_body || "")} bytes, status: #{inspect(exchange_data.status_code)}, method: #{inspect(exchange_data.method)}"
+      "[TestEditor] Exchange data loaded - request_body: #{String.length(exchange_data.request_body)} bytes, response_body: #{String.length(exchange_data.response_body)} bytes, status: #{inspect(exchange_data.status_code)}, method: #{inspect(exchange_data.method)}"
     )
 
     new_assertion =
@@ -1741,7 +1727,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           "id" => Ecto.UUID.generate(),
           "type" => "response_body",
           "operator" => "equals",
-          "value" => exchange_data.response_body || "",
+          "value" => exchange_data.response_body,
           "enabled" => true,
           "description" => ""
         }
@@ -2902,7 +2888,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Helper functions
 
-  defp count_ignore_rules(nil), do: 0
   defp count_ignore_rules(rules) when not is_map(rules), do: 0
 
   defp count_ignore_rules(rules) do

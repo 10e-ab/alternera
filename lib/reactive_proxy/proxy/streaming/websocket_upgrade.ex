@@ -757,13 +757,6 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           c2u_recorder: WebSocketFrameRecorder.new(session_id, :client_to_server, recorder_opts),
           u2c_recorder: WebSocketFrameRecorder.new(session_id, :server_to_client, recorder_opts)
         ]
-
-      err ->
-        Logger.error(
-          "[WebSocketUpgrade] WebSocketRecorder.record_session_buffered failed: #{inspect(err)}"
-        )
-
-        []
     end
   rescue
     e ->

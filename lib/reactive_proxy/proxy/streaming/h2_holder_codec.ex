@@ -1113,9 +1113,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         {:transformed, mutated_req, applied} ->
           {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers),
            build_rule_meta(mutated_req, applied)}
-
-        _other ->
-          {:unchanged, empty_rule_meta()}
       end
     rescue
       e ->
@@ -2889,7 +2886,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp refused_body(:protocol_not_allowed), do: "outbound protocol not allowed\r\n"
   defp refused_body(:bridge_not_allowed), do: "bridge_not_allowed\r\n"
-  defp refused_body(_), do: "forbidden\r\n"
 
   defp do_open_holder_stream(
          state,
@@ -3580,8 +3576,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp absolute_uri_path?(path) when is_binary(path) do
     String.starts_with?(path, "http://") or String.starts_with?(path, "https://")
   end
-
-  defp absolute_uri_path?(_), do: false
 
   defp default_port_for_scheme("https"), do: 443
   defp default_port_for_scheme(_), do: 80

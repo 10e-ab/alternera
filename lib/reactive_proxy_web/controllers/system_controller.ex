@@ -80,8 +80,6 @@ defmodule ReactiveProxyWeb.SystemController do
     %{http2_stats | hosts: Enum.map(hosts, &stringify_host_pools/1)}
   end
 
-  defp stringify_http2_pool_names(http2_stats), do: http2_stats
-
   defp stringify_host_pools(%{pools: pools} = host) do
     %{host | pools: Enum.map(pools, &stringify_pool_name/1)}
   end

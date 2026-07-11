@@ -1142,10 +1142,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp extract_query_from_url(nil), do: nil
 
   defp extract_query_from_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{query: query} -> query
-      _ -> nil
-    end
+    %URI{query: query} = URI.parse(url)
+    query
   end
 
   defp extract_scheme_from_url(nil), do: nil

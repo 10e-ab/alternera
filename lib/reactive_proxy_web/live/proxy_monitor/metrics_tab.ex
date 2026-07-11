@@ -754,8 +754,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     build_perf_metrics_from_aggregated(aggregated)
   end
 
-  defp format_perf_metrics(_), do: empty_perf_metrics()
-
   # Shared builder: converts aggregated metrics map into the template-expected structure.
   # Used by both load_performance_metrics (from DB) and format_perf_metrics (from broadcast).
   defp build_perf_metrics_from_aggregated(nil), do: empty_perf_metrics()

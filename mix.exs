@@ -159,7 +159,7 @@ defmodule ReactiveProxy.MixProject do
         "esbuild reactive_proxy --minify",
         "phx.digest"
       ],
-      precommit: ["compile --warning-as-errors", "deps.unlock --unused", "format", "test"],
+      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"],
       "test.system": [
         "cmd bash system_test/support/setup_test_network.sh",
         "cmd elixir scripts/run_integration_tests.exs"

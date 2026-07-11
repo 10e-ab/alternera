@@ -1588,7 +1588,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp map_to_search_string(map) when is_map(map), do: Jason.encode!(map)
   defp map_to_search_string(_other), do: ""
 
-  defp parse_integer(nil), do: nil
   defp parse_integer(""), do: nil
 
   defp parse_integer(value) when is_binary(value) do

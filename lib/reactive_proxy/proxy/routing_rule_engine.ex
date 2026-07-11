@@ -351,10 +351,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           end)
 
         {:ok, transformed_request, applied_rules_with_execution}
-
-      error ->
-        Logger.error("Rule evaluation failed for tenant #{tenant_id}: #{inspect(error)}")
-        {:ok, request, []}
     end
   end
 
@@ -813,11 +809,6 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngine do
           end)
 
         {:ok, transformed_request, applied_rules_with_execution}
-
-      error ->
-        Logger.error("Rule evaluation failed for tenant #{tenant_id}: #{inspect(error)}")
-        # Return original request on error
-        {:ok, request, []}
     end
   end
 

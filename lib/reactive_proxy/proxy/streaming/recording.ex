@@ -704,8 +704,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     end
   end
 
-  defp realize_body_if_needed(passthrough, _headers, _tenant_id, _sync_view?), do: passthrough
-
   defp staged_too_large?(storage) do
     (Map.get(storage, :size) || 0) > ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
   end

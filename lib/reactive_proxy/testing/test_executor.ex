@@ -272,28 +272,24 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       end
 
     # Always return mock response, but include assertion failure metadata
-    case execute_mock_response(test) do
-      {:ok, response} ->
-        # Extract request headers for response correlation
-        seq_value = get_request_header_case_insensitive(request, "reactive-proxy-test-seq")
-        request_test_id = get_request_header_case_insensitive(request, "reactive-proxy-test-id")
+    {:ok, response} = execute_mock_response(test)
 
-        # Add metadata about assertion results and execution
-        updated_metadata =
-          response.metadata
-          |> Map.put(:assertion_failed, assertion_failed)
-          |> Map.put(:assertion_results, assertion_results)
-          |> Map.put(:test_execution_id, test_execution_id)
-          |> Map.put(:test_seq, seq_value)
-          |> Map.put(:request_test_id, request_test_id)
+    # Extract request headers for response correlation
+    seq_value = get_request_header_case_insensitive(request, "reactive-proxy-test-seq")
+    request_test_id = get_request_header_case_insensitive(request, "reactive-proxy-test-id")
 
-        updated_response = Map.put(response, :metadata, updated_metadata)
+    # Add metadata about assertion results and execution
+    updated_metadata =
+      response.metadata
+      |> Map.put(:assertion_failed, assertion_failed)
+      |> Map.put(:assertion_results, assertion_results)
+      |> Map.put(:test_execution_id, test_execution_id)
+      |> Map.put(:test_seq, seq_value)
+      |> Map.put(:request_test_id, request_test_id)
 
-        {:ok, updated_response}
+    updated_response = Map.put(response, :metadata, updated_metadata)
 
-      error ->
-        error
-    end
+    {:ok, updated_response}
   end
 
   # Execute the actual mock response (after assertions pass)

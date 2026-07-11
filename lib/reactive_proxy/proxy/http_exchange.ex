@@ -469,7 +469,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     defp round_up_to_end_of_minute(dt), do: dt
 
-    defp parse_datetime(nil), do: {:error, nil}
     defp parse_datetime(""), do: {:error, :empty}
 
     defp parse_datetime(datetime_str) do
@@ -509,7 +508,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
             :gt -> filter(query, request_body_size > ^size)
             :lt -> filter(query, request_body_size < ^size)
             :eq -> filter(query, request_body_size == ^size)
-            _ -> query
           end
 
         _ ->
@@ -529,7 +527,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
             :gt -> filter(query, response_body_size > ^size)
             :lt -> filter(query, response_body_size < ^size)
             :eq -> filter(query, response_body_size == ^size)
-            _ -> query
           end
 
         _ ->
@@ -544,7 +541,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       "GB" => 1024 * 1024 * 1024
     }
 
-    defp parse_body_size(nil), do: :error
     defp parse_body_size(""), do: :error
 
     defp parse_body_size(size_str) do

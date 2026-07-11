@@ -833,8 +833,6 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end)
   end
 
-  defp strip_sensitive_headers(headers), do: headers
-
   defp strip_query_string(url) do
     uri = URI.parse(url)
     %{uri | query: nil, fragment: nil} |> URI.to_string()

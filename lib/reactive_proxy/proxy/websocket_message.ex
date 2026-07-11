@@ -529,6 +529,4 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
       "[Binary data: #{byte_size(payload)} bytes]"
     end
   end
-
-  defp generate_payload_preview(_), do: nil
 end

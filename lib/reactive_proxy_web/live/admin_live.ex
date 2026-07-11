@@ -357,8 +357,6 @@ defmodule ReactiveProxyWeb.AdminLive do
     if uri.query, do: "?" <> uri.query, else: ""
   end
 
-  defp get_query_string(_), do: ""
-
   # Allowed sort fields for users
   @user_sort_fields ~w(email name inserted_at last_signed_in_at)a
 

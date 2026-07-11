@@ -280,8 +280,6 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
   end
 
   defp load_global_variables(tenant_id) do
-    require Ash.Query
-
     case ReactiveProxy.Testing.Variable
          |> Ash.Query.for_read(:list_global)
          |> Ash.read(tenant: tenant_id, actor: ReactiveProxy.SystemActor.new()) do

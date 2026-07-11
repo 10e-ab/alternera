@@ -401,8 +401,6 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     if text_content_type?(headers), do: {body, nil}, else: {nil, body}
   end
 
-  defp split_text_binary(_, _), do: {nil, nil}
-
   defp text_content_type?(headers) when is_map(headers) do
     case HeaderUtils.get_header_case_insensitive(headers, "content-type") do
       ct when is_binary(ct) ->
@@ -1274,7 +1272,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
       {:error, error} ->
         Logger.error("Failed to store error body for record #{record_id}: #{inspect(error)}")
-        capture_failed_storage_result(byte_size(error_body || <<>>))
+        capture_failed_storage_result(byte_size(error_body))
     end
   end
 

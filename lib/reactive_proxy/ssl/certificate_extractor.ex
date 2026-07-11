@@ -204,11 +204,11 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
     for <<bit::1 <- key_bits>>, into: <<>>, do: <<bit::1>>
   end
 
+  defp normalize_public_key_binary(key_binary) when is_binary(key_binary), do: key_binary
+
   defp normalize_public_key_binary(key_bits) when is_bitstring(key_bits) do
     for <<bit::1 <- key_bits>>, into: <<>>, do: <<bit::1>>
   end
-
-  defp normalize_public_key_binary(key_binary) when is_binary(key_binary), do: key_binary
 
   defp extract_ec_key_size({:namedCurve, curve_oid}, _public_key) do
     Map.get(@ec_curves, curve_oid) || 0

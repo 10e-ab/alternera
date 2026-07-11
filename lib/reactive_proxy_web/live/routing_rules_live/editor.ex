@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       {:noreply, socket}
     else
       rule = socket.assigns.rule
-      updated_labels = Map.put(rule.labels || %{}, trimmed_key, value || "")
+      updated_labels = Map.put(rule.labels || %{}, trimmed_key, value)
       updated_rule = Map.put(rule, :labels, updated_labels)
 
       {:noreply,

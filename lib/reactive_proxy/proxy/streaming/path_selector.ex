@@ -162,11 +162,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
   defp protocol_compatible?(:http2, allowed),
     do: has_any?(allowed, [:h2, :h2c, :http2, :https2, :http1, :https1])
 
-  defp protocol_compatible?(:h2c_upgrade, allowed),
-    do: has_any?(allowed, [:h2, :h2c, :http2, :https2, :http1, :https1])
-
-  defp protocol_compatible?(_other, _allowed), do: false
-
   defp has_any?(allowed, candidates) when is_list(allowed) do
     Enum.any?(candidates, &(&1 in allowed))
   end
@@ -277,8 +272,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelector do
       body_inspect_max_bytes: Map.get(settings, :body_inspect_max_bytes, 1_048_576)
     }
   end
-
-  defp safe_get_settings(nil), do: %{}
 
   defp safe_get_settings(tenant_id) when is_binary(tenant_id) do
     if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do

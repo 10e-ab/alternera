@@ -813,8 +813,6 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     end)
   end
 
-  defp get_in_map(map, key), do: Map.get(map, key)
-
   defp extract_tests_metadata(tests) do
     Enum.map(tests, fn test ->
       %{

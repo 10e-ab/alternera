@@ -1697,17 +1697,6 @@ defmodule ReactiveProxy.Proxy.Connect do
 
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
-
-      {:error, reason} ->
-        Logger.error("❌ Test failed with error: #{inspect(reason)}")
-
-        error_response =
-          TestExecutor.create_error_response(500, "Test execution failed", test_id)
-
-        send_ssl_response_to_client(ssl_socket, error_response)
-
-        # Continue handling more requests
-        handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
     end
   end
 
@@ -2228,10 +2217,6 @@ defmodule ReactiveProxy.Proxy.Connect do
     end
   end
 
-  defp parse_raw_http_request(raw_request, _client_ip) do
-    {:error, {:invalid_request, raw_request}}
-  end
-
   defp parse_complete_raw_http_request(raw_data, client_ip) when is_binary(raw_data) do
     # Split the raw data into lines
     lines = String.split(raw_data, "\r\n")
@@ -2278,10 +2263,6 @@ defmodule ReactiveProxy.Proxy.Connect do
         Logger.error("Empty or invalid HTTP request")
         {:error, {:invalid_request, raw_data}}
     end
-  end
-
-  defp parse_complete_raw_http_request(_raw_data, _client_ip) do
-    {:error, :invalid_request}
   end
 
   defp parse_headers_and_body(lines) do

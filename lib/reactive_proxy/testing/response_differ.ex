@@ -370,8 +370,6 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     |> Map.new()
   end
 
-  defp filter_stable_headers(_), do: %{}
-
   # Count changes in JSON with detailed categorization
   defp count_json_changes(old_body, new_body) do
     with {:ok, old_json} <- decode_json(old_body),

@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   use Oban.Worker,
     queue: :observatory,
     max_attempts: 3,
-    unique: [period: 300, states: [:available, :scheduled, :executing]]
+    unique: [period: 300, states: :incomplete]
 
   require Logger
 

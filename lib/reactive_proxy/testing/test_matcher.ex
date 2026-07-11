@@ -503,8 +503,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   # Returns true if any test in the list could potentially match this host.
   # A test with no host/URL condition is treated as matching any host.
-  defp has_tests_for_host?([], _host), do: false
-
   defp has_tests_for_host?(tests, host) do
     Enum.any?(tests, fn test ->
       conditions = Map.values(test.conditions || %{})
@@ -634,10 +632,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     else
       {:no_match, %{type: "invalid", error: "Condition missing required 'type' field"}}
     end
-  end
-
-  defp extract_condition_details(condition, _request) when not is_map(condition) do
-    %{type: "invalid", error: "Condition is not a map", raw: inspect(condition)}
   end
 
   defp extract_condition_details(condition, request) do
@@ -1469,7 +1463,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp get_boolean_field("has_query_params", request) do
     # Check if request has query parameters
-    query_string = request[:query_string] || ""
+    query_string = request[:query_string]
     query_string != nil and query_string != ""
   end
 
@@ -1589,8 +1583,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         matched =
           case operator do
             "json_path" when expected_value == nil ->
-              # Just check that path exists and has a non-nil value
-              actual_value != nil
+              # Path exists with a non-nil value ({:ok, nil} is handled above)
+              true
 
             "json_path" ->
               # Check if value matches expected value
