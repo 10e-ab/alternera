@@ -276,27 +276,25 @@ defmodule ReactiveProxy.SettingsCache do
     # (observed 2026-07-08). Instead: keep serving whatever survived in the
     # ETS table and retry on a short timer.
     tenant_count =
-      cond do
-        skip_initial_load ->
-          0
+      if skip_initial_load do
+        0
+      else
+        case safe_load_tenant_settings() do
+          {:ok, tenant_settings} ->
+            populate_ets(table, tenant_settings)
+            schedule_refresh()
+            map_size(tenant_settings)
 
-        true ->
-          case safe_load_tenant_settings() do
-            {:ok, tenant_settings} ->
-              populate_ets(table, tenant_settings)
-              schedule_refresh()
-              map_size(tenant_settings)
+          :error ->
+            Logger.error(
+              "Settings cache initial load failed — serving " <>
+                "#{:ets.info(table, :size)} surviving cached entries and retrying " <>
+                "in #{@retry_refresh_ms}ms"
+            )
 
-            :error ->
-              Logger.error(
-                "Settings cache initial load failed — serving " <>
-                  "#{:ets.info(table, :size)} surviving cached entries and retrying " <>
-                  "in #{@retry_refresh_ms}ms"
-              )
-
-              schedule_refresh(@retry_refresh_ms)
-              0
-          end
+            schedule_refresh(@retry_refresh_ms)
+            0
+        end
       end
 
     Logger.info(

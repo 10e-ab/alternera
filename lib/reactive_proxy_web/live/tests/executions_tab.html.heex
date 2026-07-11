@@ -16,7 +16,7 @@
     filter_errors={@filter_errors}
   >
     <:collapsed_extra>
-      <form phx-change="change_time_range" phx-target={@myself}>
+      <form id="executions-time-range-form" phx-change="change_time_range" phx-target={@myself}>
         <select
           name="time_range"
           aria-label="Time Range"
@@ -29,6 +29,7 @@
       </form>
       <form
         :if={@time_range == :custom}
+        id="executions-date-range-form"
         phx-change="change_date_range"
         phx-target={@myself}
         class="flex items-center gap-2"

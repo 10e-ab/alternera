@@ -33,7 +33,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
 
   require Logger
 
-  alias ReactiveProxy.Proxy.Streaming.H1Connection
+  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1Dialer}
+  alias ReactiveProxy.Settings
 
   ## ── NimblePool callbacks ──────────────────────────────────────────────
 
@@ -97,7 +98,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
   # upstream becomes a hot dial loop.
   @doc false
   def eager_connect(%H1Connection{} = conn, pool_pid, connect_opts) do
-    case ReactiveProxy.Proxy.Streaming.H1Dialer.dial(conn, pool_pid) do
+    case H1Dialer.dial(conn, pool_pid) do
       {:ok, connected} ->
         # Arm the idle stamp so the checkout staleness guard covers time
         # spent unused in the pool.
@@ -189,9 +190,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
 
   defp idle_reuse_cap_ms(pool_state) do
     tenant_id = Keyword.get(pool_state, :tenant_id)
-    ReactiveProxy.Settings.get_pool_setting(tenant_id, :http1_idle_timeout_ms)
+    Settings.get_pool_setting(tenant_id, :http1_idle_timeout_ms)
   rescue
-    _ -> ReactiveProxy.Settings.Defaults.http1_idle_timeout_ms()
+    _ -> Settings.Defaults.http1_idle_timeout_ms()
   end
 
   @impl true

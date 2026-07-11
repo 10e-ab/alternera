@@ -152,11 +152,7 @@ defmodule ReactiveProxy.BodyStorage do
     decoded_size = byte_size(body_to_store)
     reported_size = original_body_size || decoded_size
 
-    decision_size =
-      cond do
-        decoded_size > 0 -> decoded_size
-        true -> reported_size
-      end
+    decision_size = if decoded_size > 0, do: decoded_size, else: reported_size
 
     threshold = inline_threshold()
 
@@ -826,7 +822,7 @@ defmodule ReactiveProxy.BodyStorage do
         # never materialize unbounded output (docs/WS_RECORDER_DROP_RETHINK.md
         # audit). Over the ceiling we store the compressed bytes as-is, same
         # as any other decompression failure.
-        cap = ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+        cap = Defaults.max_decompressed_body_bytes()
 
         case ReactiveProxy.Compression.decompress_capped(body, encoding, cap) do
           {:ok, decompressed} ->

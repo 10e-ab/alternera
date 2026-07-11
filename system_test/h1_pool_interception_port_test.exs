@@ -30,6 +30,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
   @moduletag :streaming
 
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.SystemTest.Bootstrap
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
@@ -42,7 +43,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     unless proxy_running, do: raise("Proxy server must be running on port 8888")
     unless phoenix_running, do: raise("Phoenix server must be running on port 4000")
 
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
+    Bootstrap.start_distributed()
 
     unless Node.alive?() and Node.connect(@proxy_node) do
       raise """

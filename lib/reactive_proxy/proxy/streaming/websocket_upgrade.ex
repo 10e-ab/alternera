@@ -52,11 +52,15 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
-  alias ReactiveProxy.Proxy.WebSocketFrameRecorder
+  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
+  alias ReactiveProxy.Proxy.WebSocketFrameRecorder
   alias ReactiveProxy.Proxy.WebSocketRecorder
+  alias ReactiveProxy.SSL.CertificateVerifier
 
   @upstream_handshake_recv_timeout_ms 10_000
   @max_response_head_bytes 64 * 1024
@@ -400,7 +404,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp find_header(headers, name) do
-    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(headers, name)
+    HeaderUtils.get_header_case_insensitive(headers, name)
   end
 
   # Rebuild the request head with an ORIGIN-form request line before
@@ -454,9 +458,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp ssrf_check(host, port) do
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
-           allowlist: ssrf_allowlist
-         ) do
+    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
       :ok ->
         :ok
 
@@ -524,7 +526,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp tenant_tls_opts(nil, _host), do: {:ok, [{:verify, :verify_none}]}
 
   defp tenant_tls_opts(tenant_id, host) do
-    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+    case CertificateVerifier.get_ssl_options(tenant_id, host) do
       {:ok, opts} ->
         {:ok, opts}
 
@@ -636,21 +638,17 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   defp normalize_upstream(sock, _transport), do: sock
 
-  defp close_upstream(sock, :tcp),
-    do:
-      (try do
-         :gen_tcp.close(sock)
-       catch
-         _, _ -> :ok
-       end)
+  defp close_upstream(sock, :tcp) do
+    :gen_tcp.close(sock)
+  catch
+    _, _ -> :ok
+  end
 
-  defp close_upstream(sock, :tls),
-    do:
-      (try do
-         :ssl.close(sock)
-       catch
-         _, _ -> :ok
-       end)
+  defp close_upstream(sock, :tls) do
+    :ssl.close(sock)
+  catch
+    _, _ -> :ok
+  end
 
   # ── send on inbound ───────────────────────────────────────────────────
 
@@ -861,26 +859,24 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         rest
         |> String.split("\r\n", trim: true)
         |> Enum.reduce({%{}, nil}, fn line, {acc, last_key} ->
-          cond do
-            # RFC 7230 §3.2.4 obs-fold: a line beginning with SP/HTAB is a
-            # continuation of the previous header's value. Append it (rather
-            # than dropping it via the catch-all) so multi-line values like a
-            # folded Sec-WebSocket-Extensions aren't silently truncated.
-            last_key != nil and String.match?(line, ~r/^[ \t]/) ->
-              {fold_into_last(acc, last_key, String.trim(line)), last_key}
+          # RFC 7230 §3.2.4 obs-fold: a line beginning with SP/HTAB is a
+          # continuation of the previous header's value. Append it (rather
+          # than dropping it via the fallback) so multi-line values like a
+          # folded Sec-WebSocket-Extensions aren't silently truncated.
+          if last_key != nil and String.match?(line, ~r/^[ \t]/) do
+            {fold_into_last(acc, last_key, String.trim(line)), last_key}
+          else
+            case String.split(line, ":", parts: 2) do
+              [k, v] ->
+                # Preserve original key casing (first-seen casing wins),
+                # matching `headers_list_to_map/1` on the request side.
+                key = String.trim(k)
+                stored_key = ci_existing_key(acc, String.downcase(key)) || key
+                {put_response_header(acc, stored_key, String.trim(v)), stored_key}
 
-            true ->
-              case String.split(line, ":", parts: 2) do
-                [k, v] ->
-                  # Preserve original key casing (first-seen casing wins),
-                  # matching `headers_list_to_map/1` on the request side.
-                  key = String.trim(k)
-                  stored_key = ci_existing_key(acc, String.downcase(key)) || key
-                  {put_response_header(acc, stored_key, String.trim(v)), stored_key}
-
-                _ ->
-                  {acc, last_key}
-              end
+              _ ->
+                {acc, last_key}
+            end
           end
         end)
         |> elem(0)
@@ -948,7 +944,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp header_value_ci(map, name) do
-    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(map, name)
+    HeaderUtils.get_header_case_insensitive(map, name)
   end
 
   defp split_path_and_query(target) do
@@ -957,7 +953,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         {p, %{}}
 
       [p, q] ->
-        {p, ReactiveProxy.Proxy.HttpUtils.parse_query_string(q)}
+        {p, HttpUtils.parse_query_string(q)}
     end
   end
 

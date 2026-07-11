@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
+  alias ReactiveProxy.SSL.CertificateVerifier
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
   @default_connect_timeout 10_000
@@ -341,7 +342,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   defp tenant_tls_opts(nil, _host), do: {:ok, [verify: :verify_none]}
 
   defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
-    ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host)
+    CertificateVerifier.get_ssl_options(tenant_id, host)
   end
 
   ## ── preface + initial SETTINGS ──────────────────────────────────────────

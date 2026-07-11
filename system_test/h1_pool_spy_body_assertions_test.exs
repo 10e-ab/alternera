@@ -37,6 +37,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.SystemTest.Bootstrap
   alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
@@ -55,7 +56,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
     {proxy_running, _} = SystemTestHelper.verify_services_running()
     unless proxy_running, do: raise("Proxy server must be running")
 
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
+    Bootstrap.start_distributed()
 
     unless Node.alive?() and Node.connect(@proxy_node) do
       raise """

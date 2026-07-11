@@ -19,8 +19,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgrade do
   require Logger
   import Bitwise
 
-  alias ReactiveProxy.Proxy.Streaming.{H2HolderCodec, H2HpackCodecPair}
   alias ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator
+  alias ReactiveProxy.Proxy.Streaming.{H2HolderCodec, H2HpackCodecPair}
 
   @http2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 

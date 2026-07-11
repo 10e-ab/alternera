@@ -26,8 +26,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   use GenServer
   require Logger
 
-  alias ReactiveProxy.Proxy.Streaming.{H2FlowControl, H2FrameRouter, H2HpackCodecPair}
+  alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.StreamBudget
+
+  alias ReactiveProxy.Proxy.Streaming.{
+    H2AcquireCoordinator,
+    H2Connector,
+    H2FlowControl,
+    H2FrameRouter,
+    H2HolderSupervisor,
+    H2HpackCodecPair
+  }
+
+  alias ReactiveProxy.Proxy.TlsInfoExtractor
 
   @rfc_default_window 65_535
   @default_max_frame_size 16_384
@@ -164,7 +175,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         # Route through the per-key acquire coordinator so concurrent acquires
         # for the same key share one connect+handshake instead of racing to
         # spawn duplicate holders.
-        ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator.acquire(
+        H2AcquireCoordinator.acquire(
           tenant_id,
           host,
           port,
@@ -247,7 +258,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     Enum.each(pids, fn pid ->
       _ =
         DynamicSupervisor.terminate_child(
-          ReactiveProxy.Proxy.Streaming.H2HolderSupervisor,
+          H2HolderSupervisor,
           pid
         )
     end)
@@ -400,10 +411,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # are fixed for the connection's lifetime — live connections are never
     # shrunk (matches the legacy pool's expansion-time snapshot); under RAM
     # pressure only NEW connections come up with smaller windows.
-    window_target = ReactiveProxy.Proxy.Streaming.H2Connector.initial_stream_recv_window()
+    window_target = H2Connector.initial_stream_recv_window()
     connector_opts = Keyword.put_new(connector_opts, :stream_recv_window, window_target)
 
-    case ReactiveProxy.Proxy.Streaming.H2Connector.open(host, port, scheme, connector_opts) do
+    case H2Connector.open(host, port, scheme, connector_opts) do
       {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes,
        tcp_connect_us} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
@@ -456,7 +467,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         holder_opts =
           Keyword.put(holder_opts, :registry_key, {tenant_id, host, port, scheme})
 
-        case ReactiveProxy.Proxy.Streaming.H2HolderSupervisor.start_holder(holder_opts) do
+        case H2HolderSupervisor.start_holder(holder_opts) do
           {:ok, holder} ->
             case transfer_socket_and_activate(socket, scheme, holder) do
               :ok ->
@@ -493,7 +504,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
        ) do
     {tls_version, cipher_suite, alpn, session_resumed} = tls_info(socket, scheme)
 
-    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
+    ConnectionRecorder.record_outbound_open(%{
       # Protocol-shape value the monitor / API consumers can filter on
       # (`http1` / `http2`). The streaming-substrate's holder implementation
       # is observable via telemetry; the connection row only needs the
@@ -529,7 +540,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         byte_stats
       )
 
-    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, reason, stats)
+    ConnectionRecorder.record_outbound_close(id, reason, stats)
   end
 
   defp peer_setting_value(settings, key) when is_list(settings), do: Keyword.get(settings, key)
@@ -569,9 +580,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           end
 
         resumed =
-          ReactiveProxy.Proxy.TlsInfoExtractor.normalize_session_resumption(
-            info[:session_resumption]
-          )
+          TlsInfoExtractor.normalize_session_resumption(info[:session_resumption])
 
         {proto, cipher, alpn, resumed}
 
@@ -1262,7 +1271,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # BEFORE close_socket/1. When the socket is already dead (upstream
     # closed first), fall back to the activity-time snapshot.
     live_byte_stats =
-      ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(
+      ConnectionRecorder.socket_byte_stats(
         state.upstream_socket,
         state.upstream_transport
       )
@@ -1507,7 +1516,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         # Recorded on the outbound_connections row at terminate (set-once).
         goaway_error_code:
           state.goaway_error_code ||
-            ReactiveProxy.Proxy.ConnectionRecorder.h2_error_name(error_code)
+            ConnectionRecorder.h2_error_name(error_code)
     }
 
     broadcast_goaway(state, last_stream_id, error_code)
@@ -2414,7 +2423,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   # counters even when the upstream later closes the socket out from under
   # us (getstat on a dead socket fails, keeping the previous snapshot).
   defp refresh_byte_snapshot(state) do
-    case ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(
+    case ConnectionRecorder.socket_byte_stats(
            state.upstream_socket,
            state.upstream_transport
          ) do

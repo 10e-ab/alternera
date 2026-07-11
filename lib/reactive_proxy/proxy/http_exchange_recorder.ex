@@ -1095,7 +1095,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # memory — callers store the file verbatim instead
     # (docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size,
     # fall back to stat.
-    cap = ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+    cap = Defaults.max_decompressed_body_bytes()
     size = Map.get(storage_info, :size) || file_size(path)
 
     if is_integer(size) and size > cap do
@@ -1707,21 +1707,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   #     path (streaming H1/H2). Mocks have no `spy_test_info`, so without
   #     this a matched mock recorded `test_executed: false`.
   defp has_test_execution?(prepared_request) do
-    cond do
-      Map.get(prepared_request, :executed_test_id) != nil ->
-        true
+    if Map.get(prepared_request, :executed_test_id) != nil do
+      true
+    else
+      case Map.get(prepared_request, :spy_test_info) do
+        assert_info when is_map(assert_info) ->
+          # A spy matched if we have spy_test_info with a test_id.
+          # Don't require test_execution_id as it's created after exchange
+          # recording.
+          Map.get(assert_info, :test_id) != nil
 
-      true ->
-        case Map.get(prepared_request, :spy_test_info) do
-          assert_info when is_map(assert_info) ->
-            # A spy matched if we have spy_test_info with a test_id.
-            # Don't require test_execution_id as it's created after exchange
-            # recording.
-            Map.get(assert_info, :test_id) != nil
-
-          _ ->
-            false
-        end
+        _ ->
+          false
+      end
     end
   end
 

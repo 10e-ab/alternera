@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
     :ok
   end
 
+  alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Repo
@@ -89,10 +90,12 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
       tenant = create_tenant!()
       insert_perf_metrics_row!(tenant.id)
 
+      # The warning fires from the run-level sweep (once per table per run),
+      # not from move_misrouted_rows_for_table/1 — the check_violation retry
+      # calls the latter and must not re-scan/re-warn.
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          assert {:ok, _} =
-                   PartitionMaintenanceWorker.move_misrouted_rows_for_table(:performance_metrics)
+          assert {:ok, _} = PartitionMaintenanceWorker.move_misrouted_rows()
         end)
 
       assert log =~ "non-UUIDv7 ids"
@@ -163,7 +166,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
 
     test "every partitioned resource's :id default generates a version-7 UUID" do
       for resource <- @partitioned_resources do
-        attribute = Ash.Resource.Info.attribute(resource, :id)
+        attribute = Info.attribute(resource, :id)
 
         assert is_function(attribute.default, 0),
                "#{inspect(resource)} :id has no generator default"
@@ -241,7 +244,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
 
   # --- Helpers ---
 
-  defp create_tenant!() do
+  defp create_tenant! do
     Tenant
     |> Ash.Changeset.for_create(:create, %{
       name: "Partition Maintenance Test #{System.unique_integer([:positive])}"

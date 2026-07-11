@@ -289,7 +289,7 @@ case :gen_tcp.connect(String.to_charlist(proxy_host), proxy_port,
       end
     end)
 
-    if length(errors) > 0 do
+    if errors != [] do
       errors
       |> Enum.take(5)
       |> Enum.each(fn e ->
@@ -302,7 +302,7 @@ case :gen_tcp.connect(String.to_charlist(proxy_host), proxy_port,
     IO.puts("and no recorded outbound connection. Forwarded requests reuse one")
     IO.puts("upstream connection per FR-010.")
 
-    if length(errors) > 0, do: System.halt(1), else: System.halt(0)
+    if errors != [], do: System.halt(1), else: System.halt(0)
 
   {:error, reason} ->
     IO.puts("ERROR connecting to proxy: #{inspect(reason)}")

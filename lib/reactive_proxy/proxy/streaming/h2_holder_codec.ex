@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.BodyStorage
 
   alias ReactiveProxy.Proxy.Streaming.{
+    H1PoolForwarder,
     H2ConnectionHolder,
     H2FlowControl,
     H2FrameRouter,
@@ -40,9 +41,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   }
 
   alias ReactiveProxy.Proxy.BridgePolicy
+  alias ReactiveProxy.Proxy.CertificateErrorRecorder
+  alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Testing.AutoMockDispatch
+  alias ReactiveProxy.Testing.TestExecutor
 
   @h2_refused_stream 0x7
   # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
@@ -433,7 +440,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `SettingsCache` so a tenant settings update propagates without
   # restarting the holder.
   defp resolve_inbound_max_concurrent_streams(nil),
-    do: ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+    do: Defaults.inbound_http2_max_concurrent_streams()
 
   defp resolve_inbound_max_concurrent_streams(tenant_id) when is_binary(tenant_id) do
     if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
@@ -446,7 +453,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         case tenant_value do
           n when is_integer(n) and n > 0 -> n
-          _ -> ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+          _ -> Defaults.inbound_http2_max_concurrent_streams()
         end
       rescue
         e ->
@@ -454,10 +461,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             "[H2HolderCodec] resolve_inbound_max_concurrent_streams failed: #{Exception.message(e)}"
           )
 
-          ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+          Defaults.inbound_http2_max_concurrent_streams()
       end
     else
-      ReactiveProxy.Settings.Defaults.inbound_http2_max_concurrent_streams()
+      Defaults.inbound_http2_max_concurrent_streams()
     end
   end
 
@@ -774,7 +781,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp dispatch_after_rules(state, sid, decoded, end_stream?) do
     case run_test_executor(state, decoded, <<>>) do
       {:mock, mock_response} ->
-        test_response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+        test_response = TestExecutor.create_response(mock_response)
         payload = response_to_mock_payload(test_response)
         serve_mock_stream(state, sid, decoded, payload, end_stream?)
 
@@ -987,7 +994,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         case run_test_executor(state, headers, body) do
           {:mock, mock_response} ->
-            test_response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+            test_response = TestExecutor.create_response(mock_response)
             payload = response_to_mock_payload(test_response)
             # Drop the deferred entry; serve_mock_stream rebuilds it.
             state = %{state | streams: Map.delete(state.streams, sid)}
@@ -1107,43 +1114,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp run_rule_engine(%{tenant_id: nil}, _headers), do: {:unchanged, empty_rule_meta()}
 
   defp run_rule_engine(state, decoded_headers) do
-    try do
-      rule_request = build_rule_request(state, decoded_headers)
+    rule_request = build_rule_request(state, decoded_headers)
 
-      # Per-proxy-user rule-version override — parity with
-      # `H1PoolForwarder.run_rule_engine/2`: a proxy user with a pinned
-      # `rule_version` must resolve to that compiled version (or interpreted
-      # mode with `0`) on H2 inbound connections too, not just H1.
-      rule_opts =
-        case get_in(state.auth_info || %{}, [:rule_version]) do
-          nil -> []
-          override -> [rule_version_override: override]
-        end
-
-      case ReactiveProxy.Proxy.RoutingRuleEngine.apply_with_decision(
-             rule_request,
-             state.tenant_id,
-             rule_opts
-           ) do
-        {:unchanged, tracked, applied} ->
-          {:unchanged, build_rule_meta(tracked, applied)}
-
-        {:mock, mock} ->
-          {:mock, mock, empty_rule_meta()}
-
-        {:transformed, mutated_req, applied} ->
-          {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers),
-           build_rule_meta(mutated_req, applied)}
+    # Per-proxy-user rule-version override — parity with
+    # `H1PoolForwarder.run_rule_engine/2`: a proxy user with a pinned
+    # `rule_version` must resolve to that compiled version (or interpreted
+    # mode with `0`) on H2 inbound connections too, not just H1.
+    rule_opts =
+      case get_in(state.auth_info || %{}, [:rule_version]) do
+        nil -> []
+        override -> [rule_version_override: override]
       end
-    rescue
-      e ->
-        Logger.warning(
-          "[H2HolderCodec] RoutingRuleEngine error: " <>
-            Exception.format(:error, e, __STACKTRACE__)
-        )
 
-        {:unchanged, empty_rule_meta()}
+    case RoutingRuleEngine.apply_with_decision(
+           rule_request,
+           state.tenant_id,
+           rule_opts
+         ) do
+      {:unchanged, tracked, applied} ->
+        {:unchanged, build_rule_meta(tracked, applied)}
+
+      {:mock, mock} ->
+        {:mock, mock, empty_rule_meta()}
+
+      {:transformed, mutated_req, applied} ->
+        {:transformed, rule_request_to_h2_headers(mutated_req, decoded_headers),
+         build_rule_meta(mutated_req, applied)}
     end
+  rescue
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] RoutingRuleEngine error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:unchanged, empty_rule_meta()}
   end
 
   defp empty_rule_meta do
@@ -1701,7 +1706,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       |> Map.put(:body, body)
 
     try do
-      case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+      case TestExecutor.execute(rule_request, state.tenant_id) do
         {:ok, mock_response} ->
           {:mock, mock_response}
 
@@ -2267,7 +2272,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                client_settings[:initial_window_size] != nil)
 
         if first_settings_of_interest? and is_binary(state.inbound_connection_id) do
-          ReactiveProxy.Proxy.ConnectionRecorder.update_inbound_client_settings(
+          ConnectionRecorder.update_inbound_client_settings(
             state.inbound_connection_id,
             client_settings[:max_concurrent_streams],
             client_settings[:initial_window_size]
@@ -2569,96 +2574,97 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # lost; body and other headers are preserved.
     decoded_headers = rewrite_absolute_uri_path(decoded_headers)
 
-    with {:ok, host, port, scheme} <- extract_upstream_target(decoded_headers, state) do
-      # Two outbound atoms in play:
-      #
-      #   * `h1_atom` (`:http1`/`:https1`) — what the wire would speak
-      #     if the H2→H1 bridge engages. Also drives the `:explicit`
-      #     bridge-key lookup in `explicit_cross_protocol_allowed?`
-      #     (which names pairs like `:h2c_http1`).
-      #   * `h2_atom` (`:h2`/`:h2c`) — what the wire speaks when the
-      #     holder fires (proxy speaks H2 to upstream).
-      #
-      # The policy check has to use the atom that matches what the
-      # downstream dispatch will actually put on the wire:
-      #
-      #   * Bridge will fire (operator opted in, explicit cross-protocol
-      #     rule, or tenant has no H2 outbound) → check `h1_atom`.
-      #   * Tenant has BOTH H1 and H2 outbound allowed → check `h1_atom`
-      #     too, because that's where cross-protocol bridge policies
-      #     (`:same_only`, `:upgrade_only`, `:explicit` with cross keys)
-      #     express their refusals. Operators using those modes want a
-      #     clean 403 when a (h2-in, h1-out) attempt would violate
-      #     policy — regardless of whether the holder could ALSO serve
-      #     the request via h2-out.
-      #   * Tenant has only H2 outbound (no H1 in allowed) → only the
-      #     holder path is viable; check `h2_atom`. This is the case
-      #     that the 2de83de4 hardcoded-H1 check got wrong (it refused
-      #     h2c-only tenants with `:protocol_not_allowed`).
-      h1_atom = h1_outbound_atom_for(scheme)
-      h2_atom = h2_outbound_atom_for(scheme)
-      inbound_atom = if scheme == :https, do: :h2, else: :h2c
+    case extract_upstream_target(decoded_headers, state) do
+      {:ok, host, port, scheme} ->
+        # Two outbound atoms in play:
+        #
+        #   * `h1_atom` (`:http1`/`:https1`) — what the wire would speak
+        #     if the H2→H1 bridge engages. Also drives the `:explicit`
+        #     bridge-key lookup in `explicit_cross_protocol_allowed?`
+        #     (which names pairs like `:h2c_http1`).
+        #   * `h2_atom` (`:h2`/`:h2c`) — what the wire speaks when the
+        #     holder fires (proxy speaks H2 to upstream).
+        #
+        # The policy check has to use the atom that matches what the
+        # downstream dispatch will actually put on the wire:
+        #
+        #   * Bridge will fire (operator opted in, explicit cross-protocol
+        #     rule, or tenant has no H2 outbound) → check `h1_atom`.
+        #   * Tenant has BOTH H1 and H2 outbound allowed → check `h1_atom`
+        #     too, because that's where cross-protocol bridge policies
+        #     (`:same_only`, `:upgrade_only`, `:explicit` with cross keys)
+        #     express their refusals. Operators using those modes want a
+        #     clean 403 when a (h2-in, h1-out) attempt would violate
+        #     policy — regardless of whether the holder could ALSO serve
+        #     the request via h2-out.
+        #   * Tenant has only H2 outbound (no H1 in allowed) → only the
+        #     holder path is viable; check `h2_atom`. This is the case
+        #     that the 2de83de4 hardcoded-H1 check got wrong (it refused
+        #     h2c-only tenants with `:protocol_not_allowed`).
+        h1_atom = h1_outbound_atom_for(scheme)
+        h2_atom = h2_outbound_atom_for(scheme)
+        inbound_atom = if scheme == :https, do: :h2, else: :h2c
 
-      bridge_setting = bridge_h2_to_h1_setting(state.tenant_id)
+        bridge_setting = bridge_h2_to_h1_setting(state.tenant_id)
 
-      bridge_will_fire? =
-        bridge_setting == :force_on or
-          (bridge_setting != :disabled and
-             (explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, h1_atom) or
-                h2_outbound_disallowed?(state.tenant_id)))
+        bridge_will_fire? =
+          bridge_setting == :force_on or
+            (bridge_setting != :disabled and
+               (explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, h1_atom) or
+                  h2_outbound_disallowed?(state.tenant_id)))
 
-      policy_atom =
-        cond do
-          bridge_will_fire? -> h1_atom
-          h1_in_allowed_outbound?(state.tenant_id, h1_atom) -> h1_atom
-          true -> h2_atom
+        policy_atom =
+          cond do
+            bridge_will_fire? -> h1_atom
+            h1_in_allowed_outbound?(state.tenant_id, h1_atom) -> h1_atom
+            true -> h2_atom
+          end
+
+        case check_h2_outbound_policy(state, policy_atom) do
+          :ok ->
+            dispatch_to_bridge_or_holder(
+              state,
+              inbound_sid,
+              decoded_headers,
+              end_stream?,
+              claimed?,
+              host,
+              port,
+              scheme,
+              h1_atom
+            )
+
+          {:error, reason} ->
+            # BridgePolicy already logged. Default refusal mirrors H1's 403
+            # (legacy parity — see the 403/502 reconciliation note in the
+            # handoff doc). FR-013: tenants who opted into :retry_on_h1 still
+            # get RST_STREAM(HTTP_1_1_REQUIRED) here — the action is honored on
+            # the policy-refusal path, not only on the :disabled kill-switch.
+            :telemetry.execute(
+              [:reactive_proxy, :streaming, :bridge, :refused],
+              %{system_time: System.system_time()},
+              %{
+                tenant_id: state.tenant_id,
+                inbound_stream_id: inbound_sid,
+                bridge_key: BridgePolicy.bridge_key("HTTP/2", policy_atom),
+                reason: reason,
+                source: :h2_holder_codec
+              }
+            )
+
+            if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+
+            send_bridge_refused_by_action(state, inbound_sid, %{
+              decoded_headers: decoded_headers,
+              host: host,
+              port: port,
+              scheme: scheme,
+              upstream_protocol: upstream_protocol_for(policy_atom),
+              error_status: 403,
+              error_body: refused_body(reason)
+            })
         end
 
-      case check_h2_outbound_policy(state, policy_atom) do
-        :ok ->
-          dispatch_to_bridge_or_holder(
-            state,
-            inbound_sid,
-            decoded_headers,
-            end_stream?,
-            claimed?,
-            host,
-            port,
-            scheme,
-            h1_atom
-          )
-
-        {:error, reason} ->
-          # BridgePolicy already logged. Default refusal mirrors H1's 403
-          # (legacy parity — see the 403/502 reconciliation note in the
-          # handoff doc). FR-013: tenants who opted into :retry_on_h1 still
-          # get RST_STREAM(HTTP_1_1_REQUIRED) here — the action is honored on
-          # the policy-refusal path, not only on the :disabled kill-switch.
-          :telemetry.execute(
-            [:reactive_proxy, :streaming, :bridge, :refused],
-            %{system_time: System.system_time()},
-            %{
-              tenant_id: state.tenant_id,
-              inbound_stream_id: inbound_sid,
-              bridge_key: BridgePolicy.bridge_key("HTTP/2", policy_atom),
-              reason: reason,
-              source: :h2_holder_codec
-            }
-          )
-
-          if claimed?, do: StreamBudget.release_stream(state.tenant_id)
-
-          send_bridge_refused_by_action(state, inbound_sid, %{
-            decoded_headers: decoded_headers,
-            host: host,
-            port: port,
-            scheme: scheme,
-            upstream_protocol: upstream_protocol_for(policy_atom),
-            error_status: 403,
-            error_body: refused_body(reason)
-          })
-      end
-    else
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
@@ -3503,10 +3509,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp maybe_record_upstream_tls_error(state, host, port, {:tls_alert, _} = reason) do
     if state.tenant_id do
       {error_type, error_message} =
-        ReactiveProxy.Proxy.Streaming.H1PoolForwarder.classify_upstream_tls_error(reason)
+        H1PoolForwarder.classify_upstream_tls_error(reason)
 
       _ =
-        ReactiveProxy.Proxy.CertificateErrorRecorder.create(%{
+        CertificateErrorRecorder.create(%{
           tenant_id: state.tenant_id,
           host: host,
           port: port,
@@ -4617,7 +4623,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # `:path`, etc.) — TestMatcher.check_test_header uppercases
         # keys and only matches the REACTIVE-PROXY-TEST-* names, so
         # the pseudos are harmless.
-        ReactiveProxy.Testing.AutoMockDispatch.dispatch(
+        AutoMockDispatch.dispatch(
           view,
           rec.request_headers,
           state.tenant_id,
@@ -4854,7 +4860,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp flush_refusals_now(%{inbound_connection_id: id, streams_refused: refused} = state)
        when is_binary(id) and refused > 0 do
-    ReactiveProxy.Proxy.ConnectionRecorder.update_inbound_stream_refusals(
+    ConnectionRecorder.update_inbound_stream_refusals(
       id,
       state.streams_refused,
       state.streams_refused_reasons
@@ -4889,7 +4895,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             close_diagnostics(state, reason)
           )
 
-        ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_close(id, reason, stats)
+        ConnectionRecorder.record_inbound_close(id, reason, stats)
 
       _ ->
         :ok
@@ -4940,5 +4946,5 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     %{state | first_stream_mono: state.first_stream_mono || now, last_activity_mono: now}
   end
 
-  defp h2_error_name(code), do: ReactiveProxy.Proxy.ConnectionRecorder.h2_error_name(code)
+  defp h2_error_name(code), do: ConnectionRecorder.h2_error_name(code)
 end

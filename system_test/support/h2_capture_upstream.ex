@@ -48,6 +48,7 @@ defmodule ReactiveProxy.SystemTest.H2CaptureUpstream do
   import Bitwise, only: [bor: 2]
 
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
+  alias X509.Certificate.Extension
 
   @preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -251,32 +252,30 @@ defmodule ReactiveProxy.SystemTest.H2CaptureUpstream do
   end
 
   defp loop(state) do
-    cond do
-      done?(state) ->
-        finish(state)
+    if done?(state) do
+      finish(state)
+    else
+      case sock_recv_any(state.sock, state.cfg.idle_timeout) do
+        {:ok, bytes} ->
+          case H2FrameRouter.feed(state.router, bytes) do
+            {:ok, frames, router1} ->
+              state = %{state | router: router1}
+              state = Enum.reduce(frames, state, &handle_frame/2)
+              loop(state)
 
-      true ->
-        case sock_recv_any(state.sock, state.cfg.idle_timeout) do
-          {:ok, bytes} ->
-            case H2FrameRouter.feed(state.router, bytes) do
-              {:ok, frames, router1} ->
-                state = %{state | router: router1}
-                state = Enum.reduce(frames, state, &handle_frame/2)
-                loop(state)
+            {:error, reason} ->
+              finish(%{state | frames: state.frames ++ [{:parse_error, reason}]})
+          end
 
-              {:error, reason} ->
-                finish(%{state | frames: state.frames ++ [{:parse_error, reason}]})
-            end
+        {:error, :closed} ->
+          finish(state)
 
-          {:error, :closed} ->
-            finish(state)
+        {:error, :timeout} ->
+          finish(state)
 
-          {:error, :timeout} ->
-            finish(state)
-
-          {:error, reason} ->
-            finish(%{state | frames: state.frames ++ [{:recv_error, reason}]})
-        end
+        {:error, reason} ->
+          finish(%{state | frames: state.frames ++ [{:recv_error, reason}]})
+      end
     end
   end
 
@@ -623,7 +622,7 @@ defmodule ReactiveProxy.SystemTest.H2CaptureUpstream do
       X509.Certificate.self_signed(key, "/CN=#{cn}",
         validity: 365,
         extensions: [
-          subject_alt_name: X509.Certificate.Extension.subject_alt_name([cn, "127.0.0.1"])
+          subject_alt_name: Extension.subject_alt_name([cn, "127.0.0.1"])
         ]
       )
 

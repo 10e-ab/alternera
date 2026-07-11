@@ -15,6 +15,14 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Proxy.ProxyHelpers
+
+  alias ReactiveProxy.Proxy.Streaming.{
+    Forwarder,
+    H1PoolForwarder,
+    Http1RequestParser,
+    PathSelector
+  }
+
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
 
@@ -447,7 +455,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # auth_info into the legacy handler — h2c expects auth_info == %{}
         # so its first-HEADERS auth flow runs (Http2Handler line 1394).
         {tenant_id, ip_auth_info} =
-          case ReactiveProxy.Proxy.Authenticator.authenticate(%{}, client_ip) do
+          case Authenticator.authenticate(%{}, client_ip) do
             {:ok, _uid, %{tenant_id: tid} = info} -> {tid, info}
             _ -> {nil, %{}}
           end
@@ -595,7 +603,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
     # mode tenants.
     case peek_request_headers(initial_data) do
       {:ok, headers} ->
-        case ReactiveProxy.Proxy.Authenticator.authenticate(headers, real_client_ip) do
+        case Authenticator.authenticate(headers, real_client_ip) do
           {:ok, user_id, %{tenant_id: tenant_id} = info} ->
             {tenant_id, user_id, info}
 
@@ -604,7 +612,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
 
       :incomplete ->
-        case ReactiveProxy.Proxy.Authenticator.authenticate(%{}, real_client_ip) do
+        case Authenticator.authenticate(%{}, real_client_ip) do
           {:ok, user_id, %{tenant_id: tenant_id} = info} ->
             {tenant_id, user_id, info}
 
@@ -643,9 +651,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # are downcased so callers can do `Map.get(headers, "proxy-authorization")`
   # regardless of how the client cased the original header.
   def peek_request_headers(initial_data) do
-    parser = ReactiveProxy.Proxy.Streaming.Http1RequestParser.new()
+    parser = Http1RequestParser.new()
 
-    case ReactiveProxy.Proxy.Streaming.Http1RequestParser.feed(parser, initial_data) do
+    case Http1RequestParser.feed(parser, initial_data) do
       {:complete, %{headers: headers}, _rest} ->
         max_count = get_security_config(:max_header_count, 100)
         max_size = get_security_config(:max_header_size_bytes, 8192)
@@ -819,7 +827,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
     bridgeable? =
       (MapSet.member?(set, :h2c) or MapSet.member?(set, :h2)) and
-        ReactiveProxy.Proxy.Streaming.H1PoolForwarder.bridge_h1_to_h2_setting(tenant_id) !=
+        H1PoolForwarder.bridge_h1_to_h2_setting(tenant_id) !=
           :disabled
 
     h1_allowed? or bridgeable?
@@ -877,7 +885,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          _user_id,
          auth_info
        ) do
-    case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, tenant_id, []) do
+    case PathSelector.select_streaming(:http1, tenant_id, []) do
       {:streaming, decision} ->
         Logger.debug(
           "[streaming] dispatching HTTP/1.1 connection from #{real_client_ip} (tenant=#{tenant_id})"
@@ -924,7 +932,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         }
 
         result =
-          ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection(
+          Forwarder.handle_connection(
             socket,
             ctx,
             initial_data: initial_data

@@ -36,9 +36,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   require Logger
 
+  alias Plug.Conn.Status
+
   alias ReactiveProxy.BodyStorage
-  alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.BodyTee
+  alias ReactiveProxy.Proxy.BridgePolicy
+  alias ReactiveProxy.Proxy.CertificateErrorRecorder
+  alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
+  alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
 
@@ -46,13 +53,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     H1ChunkedDecoder,
     H1Connection,
     H1ConnectionPool,
+    H2cUpgrade,
     InspectionBuffer,
+    PathSelector,
     Recording,
     ResponseRuleTransforms,
-    SpyInjection
+    SpyInjection,
+    WebSocketUpgrade
   }
 
-  alias ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator
+  alias ReactiveProxy.Proxy.Streaming.Bridge.{H1ToH2Translator, HeaderTranslator}
+
+  alias ReactiveProxy.Testing.{AutoMockDispatch, TestExecutor, TestMatcher}
 
   @recv_timeout_default 30_000
   @max_request_head_size 64 * 1024
@@ -191,7 +203,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       idle_ms_at_close: idle_ms_at_close
     }
 
-    ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_close(
+    ConnectionRecorder.record_inbound_close(
       state.inbound_connection_id,
       reason,
       stats
@@ -270,7 +282,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # gate on the inbound socket actually being plaintext; an `Upgrade:
           # h2c` inside a TLS tunnel falls through to plain H1 forwarding.
           state.inbound_transport == :tcp and
-            ReactiveProxy.Proxy.Streaming.H2cUpgrade.detect_upgrade?(parsed.headers) and
+            H2cUpgrade.detect_upgrade?(parsed.headers) and
               tenant_allows_h2c_inbound?(state.tenant_id) ->
             # Feature 024 Phase D (T058): h2c upgrade dispatch. The
             # upgrade module owns the socket from here — sends 101,
@@ -439,7 +451,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp auto_mock_mutation?(headers_list) do
     headers_map = Map.new(headers_list, fn {k, v} -> {k, v} end)
 
-    case ReactiveProxy.Testing.TestMatcher.check_test_header(headers_map) do
+    case TestMatcher.check_test_header(headers_map) do
       {:auto_create, _, _} -> true
       {:auto_update, _, _} -> true
       {:auto_delete, _, _} -> true
@@ -630,7 +642,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # forwarded), so unlike `serve_url_header_mock/3` there's no drain step.
   # Returns `:keep_alive` or `:close`.
   defp serve_body_matcher_mock(state, parsed, mock_response, raw_body) do
-    response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+    response = TestExecutor.create_response(mock_response)
 
     %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
       response
@@ -701,7 +713,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     rule_request = build_rule_request(state, parsed)
 
     try do
-      case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+      case TestExecutor.execute(rule_request, state.tenant_id) do
         {:ok, mock_response} ->
           serve_url_header_mock(state, parsed, mock_response)
 
@@ -823,7 +835,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # tagged recording and fire the AutoMockDispatch hook against the
   # synthesized exchange view. Mirrors `H2HolderCodec.serve_mock_stream/5`.
   defp serve_url_header_mock(state, parsed, mock_response) do
-    response = ReactiveProxy.Testing.TestExecutor.create_response(mock_response)
+    response = TestExecutor.create_response(mock_response)
 
     %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
       response
@@ -1038,52 +1050,50 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp run_rule_engine(%{tenant_id: nil}, parsed), do: {:unchanged, parsed}
 
   defp run_rule_engine(state, parsed) do
-    try do
-      rule_request = build_rule_request(state, parsed)
+    rule_request = build_rule_request(state, parsed)
 
-      # Per-proxy-user rule-version override (FR: proxy_user.rule_version):
-      # pin the compiled version this user resolves to, or force interpreted
-      # mode with `0`. Mirrors the legacy `apply_routing_rules/2`
-      # (`http_proxy_server.ex`), which threads `auth_info.rule_version`
-      # into the engine as `:rule_version_override`. Without this the pool
-      # always uses the tenant's active compiled version.
-      rule_opts =
-        case get_in(state.auth_info || %{}, [:rule_version]) do
-          nil -> []
-          override -> [rule_version_override: override]
-        end
-
-      case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id, rule_opts) do
-        {:mock, mock_response} ->
-          emit_rule_applied_telemetry(state, parsed, :mock)
-          {:rule_mock, mock_response}
-
-        {:transformed, mutated_req, applied} ->
-          emit_rule_applied_telemetry(state, parsed, :transformed, length(applied))
-
-          parsed =
-            mutated_req
-            |> rule_request_to_h1_parsed(parsed)
-            |> stash_rule_meta(mutated_req, applied)
-
-          {:transformed, parsed}
-
-        {:unchanged, tracked, applied} ->
-          # Rules may match without mutating the request — e.g. a
-          # response-only transformation. Stash the meta so the recording
-          # gets `rules_applied`/`matching_rules` and the response path can
-          # apply `response_transformations`.
-          {:unchanged, stash_rule_meta(parsed, tracked, applied)}
+    # Per-proxy-user rule-version override (FR: proxy_user.rule_version):
+    # pin the compiled version this user resolves to, or force interpreted
+    # mode with `0`. Mirrors the legacy `apply_routing_rules/2`
+    # (`http_proxy_server.ex`), which threads `auth_info.rule_version`
+    # into the engine as `:rule_version_override`. Without this the pool
+    # always uses the tenant's active compiled version.
+    rule_opts =
+      case get_in(state.auth_info || %{}, [:rule_version]) do
+        nil -> []
+        override -> [rule_version_override: override]
       end
-    rescue
-      e ->
-        Logger.warning(
-          "[H1PoolForwarder] RoutingRuleEngine error: " <>
-            Exception.format(:error, e, __STACKTRACE__)
-        )
 
-        {:unchanged, parsed}
+    case RoutingRuleEngine.apply_with_decision(rule_request, state.tenant_id, rule_opts) do
+      {:mock, mock_response} ->
+        emit_rule_applied_telemetry(state, parsed, :mock)
+        {:rule_mock, mock_response}
+
+      {:transformed, mutated_req, applied} ->
+        emit_rule_applied_telemetry(state, parsed, :transformed, length(applied))
+
+        parsed =
+          mutated_req
+          |> rule_request_to_h1_parsed(parsed)
+          |> stash_rule_meta(mutated_req, applied)
+
+        {:transformed, parsed}
+
+      {:unchanged, tracked, applied} ->
+        # Rules may match without mutating the request — e.g. a
+        # response-only transformation. Stash the meta so the recording
+        # gets `rules_applied`/`matching_rules` and the response path can
+        # apply `response_transformations`.
+        {:unchanged, stash_rule_meta(parsed, tracked, applied)}
     end
+  rescue
+    e ->
+      Logger.warning(
+        "[H1PoolForwarder] RoutingRuleEngine error: " <>
+          Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:unchanged, parsed}
   end
 
   # Rebuild `parsed` from a (possibly mutated) rule_request. Updates:
@@ -1230,9 +1240,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # rewrite should downgrade an inbound-TLS request to plaintext upstream).
   defp apply_upstream_target_rewrite(base, mutated_req, parsed) do
     {host, port} =
-      case ReactiveProxy.Proxy.HttpUtils.parse_host_port(
-             to_string(Map.get(mutated_req, :host) || parsed.host)
-           ) do
+      case HttpUtils.parse_host_port(to_string(Map.get(mutated_req, :host) || parsed.host)) do
         {nil, _} -> {parsed.host, parsed.port}
         {h, nil} -> {h, Map.get(mutated_req, :port) || parsed.port}
         {h, p} -> {h, p}
@@ -1758,7 +1766,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # We signal that by returning `:hijacked` so the existing dispatch
   # table at line ~96 leaves inbound alone.
   defp handoff_to_legacy_for_ws(state, parsed) do
-    case ReactiveProxy.Proxy.Streaming.WebSocketUpgrade.upgrade_and_relay(state, parsed) do
+    case WebSocketUpgrade.upgrade_and_relay(state, parsed) do
       :ok ->
         # Relay completed; inbound is closed by the relay. Tell the
         # outer try/case to skip its own flush_inbound_close — the
@@ -2171,19 +2179,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # page path resolves 443 via `:authority`, so only the h1/WS path hit this).
     default_port = default_port_for_transport(inbound_transport)
 
-    cond do
-      String.starts_with?(target, "http://") or String.starts_with?(target, "https://") ->
-        # Absolute-form (proxy-style request line).
-        case URI.parse(target) do
-          %URI{host: host, port: port} when is_binary(host) ->
-            {host, port || default_port_for_uri(target)}
+    if String.starts_with?(target, "http://") or String.starts_with?(target, "https://") do
+      # Absolute-form (proxy-style request line).
+      case URI.parse(target) do
+        %URI{host: host, port: port} when is_binary(host) ->
+          {host, port || default_port_for_uri(target)}
 
-          _ ->
-            host_from_value(host_header, default_port)
-        end
-
-      true ->
-        host_from_value(host_header, default_port)
+        _ ->
+          host_from_value(host_header, default_port)
+      end
+    else
+      host_from_value(host_header, default_port)
     end
   end
 
@@ -2327,7 +2333,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Compute the PathSelector decision here (the holder can't derive it) so
     # body-matcher mocks/spies/rules fire for h2c-upgraded requests with a body.
     streaming_decision =
-      case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(
+      case PathSelector.select_streaming(
              :http1_h2c_upgrade,
              state.tenant_id,
              []
@@ -2336,7 +2342,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         :legacy -> nil
       end
 
-    case ReactiveProxy.Proxy.Streaming.H2cUpgrade.execute_upgrade(
+    case H2cUpgrade.execute_upgrade(
            state.inbound_socket,
            parsed_for_upgrade,
            pending_body,
@@ -2367,136 +2373,134 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp forward(state, parsed) do
-    cond do
-      parsed.host == "" ->
-        case send_error(state, 400) do
-          {:error, reason} ->
-            Logger.error("[H1PoolForwarder] failed to send 400 (empty host): #{inspect(reason)}")
+    if parsed.host == "" do
+      case send_error(state, 400) do
+        {:error, reason} ->
+          Logger.error("[H1PoolForwarder] failed to send 400 (empty host): #{inspect(reason)}")
 
-          _ ->
-            :ok
-        end
+        _ ->
+          :ok
+      end
 
-        {:ok, :close, state}
+      {:ok, :close, state}
+    else
+      bridge_setting = bridge_h1_to_h2_setting(state.tenant_id)
 
-      true ->
-        bridge_setting = bridge_h1_to_h2_setting(state.tenant_id)
+      # Would the bridge be the selected path for this request? These are
+      # the auto-engage conditions (#2/#3 in the dispatch comment below):
+      # the operator prefers H2 outbound, or the allowed-outbound list
+      # excludes H1 so only the bridge can serve.
+      bridge_required? =
+        h2_outbound_preferred?(state.tenant_id) or h1_outbound_disallowed?(state.tenant_id)
 
-        # Would the bridge be the selected path for this request? These are
-        # the auto-engage conditions (#2/#3 in the dispatch comment below):
-        # the operator prefers H2 outbound, or the allowed-outbound list
-        # excludes H1 so only the bridge can serve.
-        bridge_required? =
-          h2_outbound_preferred?(state.tenant_id) or h1_outbound_disallowed?(state.tenant_id)
+      # T110: :disabled → refuse the H1→H2 bridge without even attempting
+      # upstream — but ONLY when the bridge would actually be the selected
+      # path. Plain H1→H1 traffic must proceed normally for a :disabled
+      # tenant (a blanket `bridge_setting == :disabled` refusal here used
+      # to 403 EVERY H1 request for such tenants). Note the dispatch gate
+      # in HttpProxyServer lets h2c-only-outbound tenants through to this
+      # forwarder expecting the bridge — `h1_outbound_disallowed?` makes
+      # `bridge_required?` true for those, so they still get refused.
+      # T111 asymmetry: :retry_on_h1 (bridge_refusal_action) has no meaning for H1
+      # inbound (there is no RST_STREAM mechanism on HTTP/1.1). If an operator has
+      # configured :retry_on_h1, we log a warning and downgrade to :error (403 + close).
+      if bridge_setting == :disabled and bridge_required? do
+        refusal_action = tenant_setting(state.tenant_id, :bridge_refusal_action) || :error
 
-        # T110: :disabled → refuse the H1→H2 bridge without even attempting
-        # upstream — but ONLY when the bridge would actually be the selected
-        # path. Plain H1→H1 traffic must proceed normally for a :disabled
-        # tenant (a blanket `bridge_setting == :disabled` refusal here used
-        # to 403 EVERY H1 request for such tenants). Note the dispatch gate
-        # in HttpProxyServer lets h2c-only-outbound tenants through to this
-        # forwarder expecting the bridge — `h1_outbound_disallowed?` makes
-        # `bridge_required?` true for those, so they still get refused.
-        # T111 asymmetry: :retry_on_h1 (bridge_refusal_action) has no meaning for H1
-        # inbound (there is no RST_STREAM mechanism on HTTP/1.1). If an operator has
-        # configured :retry_on_h1, we log a warning and downgrade to :error (403 + close).
-        if bridge_setting == :disabled and bridge_required? do
-          refusal_action = tenant_setting(state.tenant_id, :bridge_refusal_action) || :error
-
-          if refusal_action == :retry_on_h1 do
-            Logger.warning(
-              "[H1PoolForwarder] bridge_refusal_action: :retry_on_h1 is not applicable " <>
-                "for H1 inbound connections (no RST_STREAM mechanism). " <>
-                "Downgrading to :error (403 + close). tenant_id=#{inspect(state.tenant_id)}"
-            )
-          end
-
-          outbound_protocol = resolve_outbound_protocol(state, true)
-
-          emit_bridge_decided(state, parsed, outbound_protocol, {:refused, :bridge_not_allowed},
-            setting_source: :tenant_flag
+        if refusal_action == :retry_on_h1 do
+          Logger.warning(
+            "[H1PoolForwarder] bridge_refusal_action: :retry_on_h1 is not applicable " <>
+              "for H1 inbound connections (no RST_STREAM mechanism). " <>
+              "Downgrading to :error (403 + close). tenant_id=#{inspect(state.tenant_id)}"
           )
-
-          # FR-012: record the refused exchange so operators see a row in the
-          # monitor, not just `[:bridge, :decided]` telemetry. No upstream was
-          # contacted; `emit_failure_recording` synthesizes the 403 response.
-          emit_failure_recording(state, parsed, start_recording(state, parsed), 403)
-          send_error(state, 403)
-          {:ok, :close, state}
-        else
-          # When bridge_setting == :disabled we only reach here with
-          # `bridge_required?` false (the refusal branch above caught the
-          # rest), so `bridging?` correctly evaluates false and the plain
-          # H1→H1 pool path serves the request.
-          bridging? = bridge_setting == :force_on or bridge_required?
-
-          outbound_protocol = resolve_outbound_protocol(state, bridging?)
-
-          case check_outbound_policy(state, outbound_protocol) do
-            :ok ->
-              # FR-016a parity: claim a per-tenant StreamBudget slot before
-              # contacting upstream. H2 inbound claims one slot per stream in
-              # `H2HolderCodec`; H1 is one request-at-a-time per connection, so
-              # we claim once per in-flight upstream request here and release it
-              # on completion (success, failure, or crash via `after`). This
-              # makes the per-tenant concurrency cap span BOTH protocols — a
-              # tenant saturating its H2 budget can no longer push unlimited
-              # concurrent H1 requests. The H1 pool's poolboy already bounds real
-              # upstream concurrency, so this is the tenant-fairness ceiling, the
-              # H1 analog of H2's REFUSED_STREAM. `claim_stream(nil)` is a no-op,
-              # so untenanted (IP-auth-miss) traffic is unaffected. Note: H1 does
-              # not feed AIMD (no timeout/pressure reports, no SETTINGS broadcast
-              # — those are H2-only); it only consumes/releases slots against the
-              # shared budget.
-              case StreamBudget.claim_stream(state.tenant_id) do
-                :ok ->
-                  try do
-                    if bridging? do
-                      # Feature 024 Phase C (T044): H1-in/H2-out bridge dispatch.
-                      setting_source =
-                        if bridge_setting == :force_on, do: :tenant_flag, else: :auto_engage
-
-                      emit_bridge_decided(state, parsed, outbound_protocol, :allowed,
-                        setting_source: setting_source
-                      )
-
-                      do_forward_via_bridge(state, parsed, outbound_protocol)
-                    else
-                      do_forward(state, parsed)
-                    end
-                  after
-                    StreamBudget.release_stream(state.tenant_id)
-                  end
-
-                {:error, :budget_exhausted} ->
-                  # Per-tenant concurrency cap reached. 503 + close is the H1
-                  # analog of H2's RST_STREAM(REFUSED_STREAM); no upstream is
-                  # contacted. We deliberately do NOT emit `[:bridge, :decided]`
-                  # here — budget exhaustion is an orthogonal capacity gate that
-                  # also fires for plain H1→H1 traffic, so routing it through
-                  # bridge telemetry would inflate "bridge refusal" counts. The
-                  # canonical signal is `[:reactive_proxy, :stream_budget,
-                  # :exhausted]`, already emitted by `claim_stream/1`. FR-012:
-                  # record the refused exchange so operators see a row in the
-                  # monitor, mirroring the policy-refusal legs above and the
-                  # `:pool_full` 503 in `run_transaction/4`.
-                  emit_failure_recording(state, parsed, start_recording(state, parsed), 503)
-                  send_error(state, 503)
-                  {:ok, :close, state}
-              end
-
-            {:error, reason} ->
-              # `BridgePolicy` already logged the warning. Mirror legacy
-              # parse-reserialize behaviour (`HttpProxyServer.determine_error_status/1`):
-              # outbound / bridge refusal returns 403, not 502.
-              emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
-              # FR-012: record the refused exchange (row in the monitor, not
-              # just telemetry). No upstream contacted; synthesize the 403.
-              emit_failure_recording(state, parsed, start_recording(state, parsed), 403)
-              send_error(state, 403)
-              {:ok, :close, state}
-          end
         end
+
+        outbound_protocol = resolve_outbound_protocol(state, true)
+
+        emit_bridge_decided(state, parsed, outbound_protocol, {:refused, :bridge_not_allowed},
+          setting_source: :tenant_flag
+        )
+
+        # FR-012: record the refused exchange so operators see a row in the
+        # monitor, not just `[:bridge, :decided]` telemetry. No upstream was
+        # contacted; `emit_failure_recording` synthesizes the 403 response.
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 403)
+        send_error(state, 403)
+        {:ok, :close, state}
+      else
+        # When bridge_setting == :disabled we only reach here with
+        # `bridge_required?` false (the refusal branch above caught the
+        # rest), so `bridging?` correctly evaluates false and the plain
+        # H1→H1 pool path serves the request.
+        bridging? = bridge_setting == :force_on or bridge_required?
+
+        outbound_protocol = resolve_outbound_protocol(state, bridging?)
+
+        case check_outbound_policy(state, outbound_protocol) do
+          :ok ->
+            # FR-016a parity: claim a per-tenant StreamBudget slot before
+            # contacting upstream. H2 inbound claims one slot per stream in
+            # `H2HolderCodec`; H1 is one request-at-a-time per connection, so
+            # we claim once per in-flight upstream request here and release it
+            # on completion (success, failure, or crash via `after`). This
+            # makes the per-tenant concurrency cap span BOTH protocols — a
+            # tenant saturating its H2 budget can no longer push unlimited
+            # concurrent H1 requests. The H1 pool's poolboy already bounds real
+            # upstream concurrency, so this is the tenant-fairness ceiling, the
+            # H1 analog of H2's REFUSED_STREAM. `claim_stream(nil)` is a no-op,
+            # so untenanted (IP-auth-miss) traffic is unaffected. Note: H1 does
+            # not feed AIMD (no timeout/pressure reports, no SETTINGS broadcast
+            # — those are H2-only); it only consumes/releases slots against the
+            # shared budget.
+            case StreamBudget.claim_stream(state.tenant_id) do
+              :ok ->
+                try do
+                  if bridging? do
+                    # Feature 024 Phase C (T044): H1-in/H2-out bridge dispatch.
+                    setting_source =
+                      if bridge_setting == :force_on, do: :tenant_flag, else: :auto_engage
+
+                    emit_bridge_decided(state, parsed, outbound_protocol, :allowed,
+                      setting_source: setting_source
+                    )
+
+                    do_forward_via_bridge(state, parsed, outbound_protocol)
+                  else
+                    do_forward(state, parsed)
+                  end
+                after
+                  StreamBudget.release_stream(state.tenant_id)
+                end
+
+              {:error, :budget_exhausted} ->
+                # Per-tenant concurrency cap reached. 503 + close is the H1
+                # analog of H2's RST_STREAM(REFUSED_STREAM); no upstream is
+                # contacted. We deliberately do NOT emit `[:bridge, :decided]`
+                # here — budget exhaustion is an orthogonal capacity gate that
+                # also fires for plain H1→H1 traffic, so routing it through
+                # bridge telemetry would inflate "bridge refusal" counts. The
+                # canonical signal is `[:reactive_proxy, :stream_budget,
+                # :exhausted]`, already emitted by `claim_stream/1`. FR-012:
+                # record the refused exchange so operators see a row in the
+                # monitor, mirroring the policy-refusal legs above and the
+                # `:pool_full` 503 in `run_transaction/4`.
+                emit_failure_recording(state, parsed, start_recording(state, parsed), 503)
+                send_error(state, 503)
+                {:ok, :close, state}
+            end
+
+          {:error, reason} ->
+            # `BridgePolicy` already logged the warning. Mirror legacy
+            # parse-reserialize behaviour (`HttpProxyServer.determine_error_status/1`):
+            # outbound / bridge refusal returns 403, not 502.
+            emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
+            # FR-012: record the refused exchange (row in the monitor, not
+            # just telemetry). No upstream contacted; synthesize the 403.
+            emit_failure_recording(state, parsed, start_recording(state, parsed), 403)
+            send_error(state, 403)
+            {:ok, :close, state}
+        end
+      end
     end
   end
 
@@ -2519,7 +2523,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         ReactiveProxy.Settings.get_allowed_protocol_bridges(state.tenant_id)
     ]
 
-    ReactiveProxy.Proxy.BridgePolicy.check_outbound_policy(
+    BridgePolicy.check_outbound_policy(
       outbound_protocol,
       opts,
       state.tenant_id
@@ -2619,7 +2623,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp emit_bridge_decided(state, parsed, outbound_protocol, outcome, opts \\ []) do
     base_meta = %{
       tenant_id: state.tenant_id,
-      bridge_key: ReactiveProxy.Proxy.BridgePolicy.bridge_key("HTTP/1.1", outbound_protocol),
+      bridge_key: BridgePolicy.bridge_key("HTTP/1.1", outbound_protocol),
       outcome: outcome,
       host: parsed.host,
       port: parsed.port
@@ -2662,7 +2666,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # row with `protocol_version = HTTP/2`.
     rec_acc = start_recording(state, parsed)
 
-    case ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.start(
+    case H1ToH2Translator.start(
            state.inbound_socket,
            request_line,
            parsed.headers,
@@ -2749,7 +2753,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
                 {:content_length, parsed.content_length}
 
               :chunked ->
-                {:chunked, ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)}
+                {:chunked, H1ChunkedDecoder.new(unwrap: true)}
             end
 
           drain_inbound_body_to_translator(state, handle, rec_acc, feed_init, %{paused?: false})
@@ -2774,7 +2778,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           "[H1PoolForwarder] H1→H2 bridge body forwarding failed: #{inspect(reason)}"
         )
 
-        ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.abort(handle, reason)
+        H1ToH2Translator.abort(handle, reason)
         # A backpressure timeout is a proxy-side gateway stall (translator never
         # resumed flow) → 504, not 400 which would wrongly blame the client.
         # A translator crash mid-drain is a pure proxy-side failure → 502, same
@@ -2952,7 +2956,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # body chunk to the translator. `:done` flushes the rest and EOF;
   # `:more` waits for more inbound bytes.
   defp do_drain_step(state, handle, rec_acc, {:chunked, decoder}, bp) do
-    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, state.recv_buffer) do
+    case H1ChunkedDecoder.feed(decoder, state.recv_buffer) do
       {:done, body, leftover, request_trailers} ->
         rec_acc =
           if byte_size(body) > 0 do
@@ -3036,9 +3040,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          rec_acc,
          raw_body
        ) do
-    decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)
+    decoder = H1ChunkedDecoder.new(unwrap: true)
 
-    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, raw_body) do
+    case H1ChunkedDecoder.feed(decoder, raw_body) do
       {:done, body, _leftover, request_trailers} ->
         rec_acc =
           if byte_size(body) > 0 do
@@ -3068,11 +3072,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp feed_body(handle, bytes, end_stream?) do
-    ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.feed_body(handle, bytes, end_stream?)
+    H1ToH2Translator.feed_body(handle, bytes, end_stream?)
   end
 
   defp feed_trailers(handle, trailers) do
-    ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.feed_trailers(handle, trailers)
+    H1ToH2Translator.feed_trailers(handle, trailers)
   end
 
   # Owner-side backstop for a bridge translator that never sends
@@ -3139,7 +3143,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # stream slot immediately — otherwise the orphaned translator holds
         # the slot until its own idle timer (~recv_timeout_ms) fires. Mirrors
         # the body-forwarding error path's abort/2 call.
-        ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator.abort(handle, :owner_timeout)
+        H1ToH2Translator.abort(handle, :owner_timeout)
         emit_bridge_failure_recording(state, parsed, rec_acc, 504)
         {:ok, :close, state}
     end
@@ -3287,13 +3291,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # so the row carries the same `is_truncated` marker as a capture that
     # crossed the tee threshold.
     tee = acc.response_body_tee || init_zero_tee(acc)
-    bumped = ReactiveProxy.Proxy.BodyTee.add_uncaptured_size(tee, size)
+    bumped = BodyTee.add_uncaptured_size(tee, size)
     %{acc | response_body_tee: bumped}
   end
 
   defp append_response_size(acc, _), do: acc
 
-  defp init_zero_tee(_acc), do: ReactiveProxy.Proxy.BodyTee.init(on_overflow: :discard)
+  defp init_zero_tee(_acc), do: BodyTee.init(on_overflow: :discard)
 
   defp append_response_trailers(acc, list) when is_list(list) and list != [] do
     Recording.capture_response_trailers(acc, list)
@@ -3422,7 +3426,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     do_drain_chunked(
       state,
-      ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true),
+      H1ChunkedDecoder.new(unwrap: true),
       acc,
       deadline
     )
@@ -3460,7 +3464,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp do_drain_chunked(state, decoder, acc, deadline) do
-    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, state.recv_buffer) do
+    case H1ChunkedDecoder.feed(decoder, state.recv_buffer) do
       {:done, decoded, leftover, _trailers} ->
         acc =
           if byte_size(decoded) > 0,
@@ -3629,7 +3633,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     if state.tenant_id do
       _ =
-        ReactiveProxy.Proxy.CertificateErrorRecorder.create(%{
+        CertificateErrorRecorder.create(%{
           tenant_id: state.tenant_id,
           host: parsed.host,
           port: parsed.port,
@@ -3822,7 +3826,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> Map.put(:body, body)
 
     try do
-      case ReactiveProxy.Testing.TestExecutor.execute(rule_request, state.tenant_id) do
+      case TestExecutor.execute(rule_request, state.tenant_id) do
         {:ok, mock_response} ->
           # Body-matcher mock fired. Stash on parsed for
           # `inspect_body_then_forward/2` to serve pre-upstream.
@@ -3866,53 +3870,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         acc = Recording.capture_response_headers(acc, status_pseudo(status) ++ resp_headers)
 
-        cond do
-          # T103: spy with a response-body assertion. Hold the response
-          # head, buffer the decoded body (to the per-tenant cap), then
-          # evaluate against the real bytes — mirrors H2HolderCodec's
-          # `begin_spy_buffering`/`flush_spy_buffer` path.
-          spy_needs_response_body?(parsed, conn, status, parsed.method) ->
-            recv_spy_buffered_body(state, conn, parsed, acc, status, resp_headers)
-
-          true ->
-            # T103: a spy matched but asserts only on URL/headers (or no
-            # spy at all). Inject the `reactive-proxy-test-*` result headers
-            # into `raw_resp_head` BEFORE sending it so the client sees them
-            # as part of the response head — matches the H2HolderCodec
-            # `inject_spy_result_headers/4` flow — then stream the body.
-            do_recv_phase_streaming(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
+        # T103: spy with a response-body assertion. Hold the response
+        # head, buffer the decoded body (to the per-tenant cap), then
+        # evaluate against the real bytes — mirrors H2HolderCodec's
+        # `begin_spy_buffering`/`flush_spy_buffer` path.
+        if spy_needs_response_body?(parsed, conn, status, parsed.method) do
+          recv_spy_buffered_body(state, conn, parsed, acc, status, resp_headers)
+        else
+          # T103: a spy matched but asserts only on URL/headers (or no
+          # spy at all). Inject the `reactive-proxy-test-*` result headers
+          # into `raw_resp_head` BEFORE sending it so the client sees them
+          # as part of the response head — matches the H2HolderCodec
+          # `inject_spy_result_headers/4` flow — then stream the body.
+          do_recv_phase_streaming(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
         end
 
       {:error, :timeout, _conn} ->
-        cond do
-          # Backstop for a reused connection silently reaped INSIDE the
-          # `http1_idle_timeout_ms` window (a race the checkout staleness
-          # guard can't catch): a half-open keep-alive swallows the request
-          # and never answers, timing out at `read_timeout_ms`. For an
-          # idempotent method with no forwarded body (RFC 9110 §9.2.2 — safe
-          # to repeat, and nothing on the inbound pipe was consumed) retry
-          # ONCE on a fresh worker rather than surfacing a 120s 504. A FRESH
-          # connection timing out is a genuinely slow upstream → 504.
-          H1Connection.reused?(conn) and idempotent?(parsed.method) and
-              parsed.body_mode == :none ->
-            Logger.warning(
-              "[H1PoolForwarder] read timeout on reused upstream connection " <>
-                "(#{parsed.method} #{parsed.host}) — retrying once on a fresh connection"
-            )
+        # Backstop for a reused connection silently reaped INSIDE the
+        # `http1_idle_timeout_ms` window (a race the checkout staleness
+        # guard can't catch): a half-open keep-alive swallows the request
+        # and never answers, timing out at `read_timeout_ms`. For an
+        # idempotent method with no forwarded body (RFC 9110 §9.2.2 — safe
+        # to repeat, and nothing on the inbound pipe was consumed) retry
+        # ONCE on a fresh worker rather than surfacing a 120s 504. A FRESH
+        # connection timing out is a genuinely slow upstream → 504.
+        if H1Connection.reused?(conn) and idempotent?(parsed.method) and
+             parsed.body_mode == :none do
+          Logger.warning(
+            "[H1PoolForwarder] read timeout on reused upstream connection " <>
+              "(#{parsed.method} #{parsed.host}) — retrying once on a fresh connection"
+          )
 
-            {:retry, :timeout_on_reused_conn}
-
-          true ->
-            # Upstream took longer than the tenant's `read_timeout_ms` to
-            # produce a response head. Report as 504 Gateway Timeout (not
-            # 502) so monitors can distinguish "upstream slow" from
-            # "upstream broken". Return the `{:close, ...}` shape so the
-            # outer `run_transaction` records status 504 and drops the
-            # upstream worker without re-sending a generic 502 error
-            # (which would double-write on the inbound socket).
-            emit_failure_recording(state, parsed, acc, 504)
-            send_error(state, 504)
-            {:close, {:close, state, 504}}
+          {:retry, :timeout_on_reused_conn}
+        else
+          # Upstream took longer than the tenant's `read_timeout_ms` to
+          # produce a response head. Report as 504 Gateway Timeout (not
+          # 502) so monitors can distinguish "upstream slow" from
+          # "upstream broken". Return the `{:close, ...}` shape so the
+          # outer `run_transaction` records status 504 and drops the
+          # upstream worker without re-sending a generic 502 error
+          # (which would double-write on the inbound socket).
+          emit_failure_recording(state, parsed, acc, 504)
+          send_error(state, 504)
+          {:close, {:close, state, 504}}
         end
 
       {:error, reason, _conn} ->
@@ -4669,7 +4669,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # re-create duplicates.
     request_data = with_original_identity(build_rule_request(state, parsed), parsed)
 
-    ReactiveProxy.Testing.AutoMockDispatch.dispatch(
+    AutoMockDispatch.dispatch(
       exchange_view,
       parsed.headers,
       state.tenant_id,
@@ -5258,7 +5258,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Mirrors `Bridge.H1ToH2Translator.reason_phrase/1`, including the
   # conventional fallback for unregistered codes (`reason_phrase/1` raises).
   defp http_status_reason(status) do
-    Plug.Conn.Status.reason_phrase(status)
+    Status.reason_phrase(status)
   rescue
     _ -> "Unknown"
   end

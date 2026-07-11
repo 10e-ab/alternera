@@ -58,8 +58,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.MemoryPressure
-  alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
   alias ReactiveProxy.StreamBuffer
 

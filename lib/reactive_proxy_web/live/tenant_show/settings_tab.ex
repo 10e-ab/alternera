@@ -8,8 +8,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Proxy.PoolManager
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers

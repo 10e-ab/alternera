@@ -315,7 +315,7 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     end
 
     attribute :streams_refused_reasons, :map do
-      description "Refusal breakdown by reason, e.g. %{\"budget\" => 12, \"no_capacity\" => 3}"
+      description ~s(Refusal breakdown by reason, e.g. %{"budget" => 12, "no_capacity" => 3})
       default %{}
     end
 

@@ -188,20 +188,18 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
       {:ok, data} ->
         new_acc = acc <> data
 
-        cond do
-          not String.contains?(new_acc, "\r\n\r\n") ->
-            recv_full_request(sock, new_acc, timeout, expected_body_bytes)
+        if String.contains?(new_acc, "\r\n\r\n") do
+          [headers, body] = :binary.split(new_acc, "\r\n\r\n")
+          cl = content_length(headers)
+          need = max(cl, expected_body_bytes)
 
-          true ->
-            [headers, body] = :binary.split(new_acc, "\r\n\r\n")
-            cl = content_length(headers)
-            need = max(cl, expected_body_bytes)
-
-            if byte_size(body) >= need do
-              new_acc
-            else
-              recv_full_request(sock, new_acc, timeout, need)
-            end
+          if byte_size(body) >= need do
+            new_acc
+          else
+            recv_full_request(sock, new_acc, timeout, need)
+          end
+        else
+          recv_full_request(sock, new_acc, timeout, expected_body_bytes)
         end
 
       {:error, :closed} ->
@@ -503,15 +501,13 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
              sock,
              "CONNECT #{target_host}:#{target_port} HTTP/1.1\r\nHost: #{target_host}:#{target_port}\r\n\r\n"
            ),
-         {:ok, _connect_response} <- recv_connect_response(sock, timeout),
-         {:ok, ssl_sock} <-
-           :ssl.connect(sock, [
-             {:active, false},
-             {:verify, :verify_none},
-             {:server_name_indication, String.to_charlist(target_host)},
-             {:alpn_advertised_protocols, alpn}
-           ]) do
-      {:ok, ssl_sock}
+         {:ok, _connect_response} <- recv_connect_response(sock, timeout) do
+      :ssl.connect(sock, [
+        {:active, false},
+        {:verify, :verify_none},
+        {:server_name_indication, String.to_charlist(target_host)},
+        {:alpn_advertised_protocols, alpn}
+      ])
     end
   end
 

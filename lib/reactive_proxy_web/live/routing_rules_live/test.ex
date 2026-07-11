@@ -246,7 +246,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Test do
         Test Rule: {@rule.name}
       </h3>
 
-      <form phx-change="update_test" phx-target={@myself} class="space-y-4">
+      <form id="rule-test-form" phx-change="update_test" phx-target={@myself} class="space-y-4">
         <div class="grid grid-cols-2 gap-4">
           <div>
             <label

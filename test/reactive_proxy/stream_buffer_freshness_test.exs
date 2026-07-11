@@ -15,6 +15,8 @@ defmodule ReactiveProxy.StreamBufferFreshnessTest do
 
   alias ReactiveProxy.Proxy.WebSocketMessageBuffer
   alias ReactiveProxy.StreamBuffer
+  alias ReactiveProxy.Testing.TestExecutionBuffer
+  alias ReactiveProxy.Testing.TestExecutionRecorder
   alias ReactiveProxy.TrafficRepo
 
   describe "fresh?/2" do
@@ -92,7 +94,7 @@ defmodule ReactiveProxy.StreamBufferFreshnessTest do
       # The buffer table is a shared global — other tests running in the same
       # suite can land their own execution rows in it. Drain whatever is
       # already there so their rows don't inflate our flush count.
-      {:ok, _} = ReactiveProxy.Testing.TestExecutionBuffer.flush()
+      {:ok, _} = TestExecutionBuffer.flush()
 
       # Seed the buffer table directly with the stored tuple shape — a fresh
       # capture and one 8 minutes old (backlog-drain shape).
@@ -105,7 +107,7 @@ defmodule ReactiveProxy.StreamBufferFreshnessTest do
           broadcast_fn
         )
 
-      {:ok, flushed} = ReactiveProxy.Testing.TestExecutionBuffer.flush()
+      {:ok, flushed} = TestExecutionBuffer.flush()
 
       # >= not ==: a concurrent test can still insert between our drain and
       # this flush; the property under test is that BOTH our rows flushed
@@ -122,7 +124,7 @@ defmodule ReactiveProxy.StreamBufferFreshnessTest do
     # recorder passes attrs verbatim); the broadcast payload (execution_data)
     # is free-form and carries the test marker.
     {record_id, db_record} =
-      ReactiveProxy.Testing.TestExecutionRecorder.build_db_record(%{
+      TestExecutionRecorder.build_db_record(%{
         test_id: Ecto.UUID.generate(),
         tenant_id: Ecto.UUID.generate(),
         execution_type: "mock",

@@ -183,7 +183,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     {:ok, conn} = open_h2_through_connect_mitm("localhost", upstream_port)
 
     exotic_signature =
-      "keyId=\"test-key\",algorithm=\"hmac-sha256\",signature=\"" <>
+      ~s(keyId="test-key",algorithm="hmac-sha256",signature=") <>
         Base.encode64(:crypto.strong_rand_bytes(32)) <>
         "\""
 
@@ -323,30 +323,28 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
   end
 
   defp do_drain(conn, expected, deadline, refs, done_set) do
-    cond do
-      MapSet.size(done_set) >= expected ->
-        {:ok, conn}
+    if MapSet.size(done_set) >= expected do
+      {:ok, conn}
+    else
+      remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
-      true ->
-        remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+      if remaining <= 0 do
+        {:timeout, conn}
+      else
+        case Mint.HTTP2.recv(conn, 0, remaining) do
+          {:ok, conn, responses} ->
+            new_done =
+              Enum.reduce(responses, done_set, fn
+                {:done, ref}, acc -> MapSet.put(acc, ref)
+                _, acc -> acc
+              end)
 
-        if remaining <= 0 do
-          {:timeout, conn}
-        else
-          case Mint.HTTP2.recv(conn, 0, remaining) do
-            {:ok, conn, responses} ->
-              new_done =
-                Enum.reduce(responses, done_set, fn
-                  {:done, ref}, acc -> MapSet.put(acc, ref)
-                  _, acc -> acc
-                end)
+            do_drain(conn, expected, deadline, refs, new_done)
 
-              do_drain(conn, expected, deadline, refs, new_done)
-
-            {:error, _conn, _reason, _responses} ->
-              {:error, conn}
-          end
+          {:error, _conn, _reason, _responses} ->
+            {:error, conn}
         end
+      end
     end
   end
 

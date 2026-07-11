@@ -31,6 +31,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.WebSocketFrameRecorder
+
   @drain_timeout_ms 2_000
 
   @type socket :: :gen_tcp.socket() | :ssl.sslsocket()
@@ -226,13 +228,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   defp feed_recorder(nil, _data), do: nil
 
   defp feed_recorder(recorder, data) do
-    ReactiveProxy.Proxy.WebSocketFrameRecorder.feed(recorder, data)
+    WebSocketFrameRecorder.feed(recorder, data)
   end
 
   defp close_recorder(nil), do: :ok
 
   defp close_recorder(recorder) do
-    _ = ReactiveProxy.Proxy.WebSocketFrameRecorder.close(recorder)
+    _ = WebSocketFrameRecorder.close(recorder)
     :ok
   end
 
@@ -436,28 +438,24 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   end
 
   defp shutdown_write(sock) do
-    try do
-      case transport(sock) do
-        # True write-half shutdown in both cases: the peer sees end-of-stream
-        # while the survivor direction keeps reading its own in-flight bytes.
-        # `:ssl.shutdown(_, :write)` exists — the old `:ssl.close` fully tore
-        # the socket down, dropping the survivor's in-flight wss data.
-        :tcp -> :gen_tcp.shutdown(sock, :write)
-        :tls -> :ssl.shutdown(sock, :write)
-      end
-    catch
-      _, _ -> :ok
+    case transport(sock) do
+      # True write-half shutdown in both cases: the peer sees end-of-stream
+      # while the survivor direction keeps reading its own in-flight bytes.
+      # `:ssl.shutdown(_, :write)` exists — the old `:ssl.close` fully tore
+      # the socket down, dropping the survivor's in-flight wss data.
+      :tcp -> :gen_tcp.shutdown(sock, :write)
+      :tls -> :ssl.shutdown(sock, :write)
     end
+  catch
+    _, _ -> :ok
   end
 
   defp close_socket(sock) do
-    try do
-      case transport(sock) do
-        :tcp -> :gen_tcp.close(sock)
-        :tls -> :ssl.close(sock)
-      end
-    catch
-      _, _ -> :ok
+    case transport(sock) do
+      :tcp -> :gen_tcp.close(sock)
+      :tls -> :ssl.close(sock)
     end
+  catch
+    _, _ -> :ok
   end
 end

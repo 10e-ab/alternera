@@ -591,7 +591,6 @@ defmodule ReactiveProxy.SystemTest.RoutingTransformationsTest do
     end
   end
 
-
   describe "response transformations" do
     test "adds header to response", %{tenant: tenant, api_key: api_key} do
       {:ok, rule} =

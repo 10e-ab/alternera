@@ -29,8 +29,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   require Logger
 
-  alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, ResponseRuleTransforms, SpyInjection}
+  alias Plug.Conn.Status
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
+  alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, ResponseRuleTransforms, SpyInjection}
 
   # RFC 7540 §7 error code — stream no longer needed.
   @h2_cancel 0x8
@@ -158,10 +159,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             # `else`: a non-`{:ok, _}` short-circuits to the already-normalised
             # `{:error, {…_failed, reason}}` tuple.
             with {:ok, holder} <-
-                   acquire_holder(tenant_id, host, port, scheme, connect_timeout),
-                 {:ok, stream_handle} <-
-                   open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port) do
-              {:ok, stream_handle}
+                   acquire_holder(tenant_id, host, port, scheme, connect_timeout) do
+              open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port)
             end
           rescue
             e ->
@@ -353,31 +352,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   ## ── translator loop ────────────────────────────────────────────────────
 
+  # Feed any pre-read body, then run the loop — all under the function-level
+  # rescue/catch so an unhandled crash becomes a well-formed 502 (via
+  # finalize/2) instead of a bare TCP RST. The process is unlinked (`spawn`),
+  # so a crash here can't touch H1PoolForwarder regardless; finalize notifies
+  # the owner so it can record the exchange and the inbound client gets an
+  # actual response.
   defp run(state, request_body, request_end_stream?) do
-    # Feed any pre-read body, then run the loop — all under try/rescue so an
-    # unhandled crash becomes a well-formed 502 (via finalize/2) instead of a
-    # bare TCP RST. The process is unlinked (`spawn`), so a crash here can't
-    # touch H1PoolForwarder regardless; finalize notifies the owner so it can
-    # record the exchange and the inbound client gets an actual response.
-    try do
-      state =
-        if byte_size(request_body) > 0 do
-          forward_request_body(state, request_body, request_end_stream?)
-        else
-          state
-        end
+    state =
+      if byte_size(request_body) > 0 do
+        forward_request_body(state, request_body, request_end_stream?)
+      else
+        state
+      end
 
-      loop(state)
-    rescue
-      e ->
-        Logger.error("[H1ToH2Translator] crash: " <> Exception.format(:error, e, __STACKTRACE__))
+    loop(state)
+  rescue
+    e ->
+      Logger.error("[H1ToH2Translator] crash: " <> Exception.format(:error, e, __STACKTRACE__))
 
-        finalize(state, {:crash, Exception.message(e)})
-    catch
-      kind, reason ->
-        Logger.error("[H1ToH2Translator] crash: #{inspect({kind, reason})}")
-        finalize(state, {:crash, {kind, reason}})
-    end
+      finalize(state, {:crash, Exception.message(e)})
+  catch
+    kind, reason ->
+      Logger.error("[H1ToH2Translator] crash: #{inspect({kind, reason})}")
+      finalize(state, {:crash, {kind, reason}})
   end
 
   defp loop(%{response_done?: true, request_done?: true} = state) do
@@ -1080,19 +1078,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   #     send chunked head + buffered + current bytes, switch to passthrough.
   #   * under-cap — accumulate. On `end_stream?` evaluate against the full
   #     buffered body and send head + chunked body + terminator in one write.
+  # A buffered-head/body flush is a single multi-part write; if any part
+  # fails because the client closed, the inner legs `throw` and we abort
+  # the whole exchange rather than leaving a half-written response.
   defp handle_spy_buffer_data(state, bytes, end_stream?) do
-    # A buffered-head/body flush is a single multi-part write; if any part
-    # fails because the client closed, the inner legs `throw` and we abort
-    # the whole exchange rather than leaving a half-written response.
-    try do
-      do_handle_spy_buffer_data(state, bytes, end_stream?)
-    catch
-      # The thrower passes the state to abort with: each throwing send is fed an
-      # already-enriched state (evaluated spy_result + framing + size), so an
-      # inbound close mid-flush still records the spy execution and framing
-      # rather than the pre-flush snapshot the outer binding would carry.
-      {:inbound_closed, reason, st} -> abort_inbound_closed(st, reason)
-    end
+    do_handle_spy_buffer_data(state, bytes, end_stream?)
+  catch
+    # The thrower passes the state to abort with: each throwing send is fed an
+    # already-enriched state (evaluated spy_result + framing + size), so an
+    # inbound close mid-flush still records the spy execution and framing
+    # rather than the pre-flush snapshot the outer binding would carry.
+    {:inbound_closed, reason, st} -> abort_inbound_closed(st, reason)
   end
 
   # Send the final chunked terminator; on a write failure the client closed
@@ -1636,7 +1632,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # raises for unregistered codes; keep the prior conventional fallback
   # (nginx/Cowboy use the same).
   defp reason_phrase(status) do
-    Plug.Conn.Status.reason_phrase(status)
+    Status.reason_phrase(status)
   rescue
     _ -> "Unknown"
   end

@@ -37,6 +37,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
+  alias ReactiveProxy.Settings.TenantFlags
 
   @compilation_timeout 60_000
 
@@ -283,7 +284,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
       # Refresh derived streaming flags from the new rule set (FR-029c, FR-029d).
       # Failure is logged but not fatal: compilation already succeeded.
-      case ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id) do
+      case TenantFlags.refresh_for_tenant(tenant_id) do
         {:ok, _flags} ->
           :ok
 

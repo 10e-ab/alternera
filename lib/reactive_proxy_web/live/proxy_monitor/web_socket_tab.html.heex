@@ -58,7 +58,7 @@
     filter_errors={@filter_errors}
   >
     <:collapsed_extra>
-      <form phx-change="change_ws_time_range" phx-target={@myself}>
+      <form id="ws-time-range-form" phx-change="change_ws_time_range" phx-target={@myself}>
         <select
           name="time_range"
           aria-label="Time Range"
@@ -71,6 +71,7 @@
       </form>
       <form
         :if={@ws_time_range == :custom}
+        id="ws-date-range-form"
         phx-change="change_ws_date_range"
         phx-target={@myself}
         class="flex items-center gap-2"

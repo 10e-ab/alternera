@@ -3,14 +3,14 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
   import ExUnit.CaptureLog
   require Logger
 
+  # All call sites pass binaries (metadata.tenant_id), so no fallback clause —
+  # the type checker flags one as unreachable.
   defp valid_uuid?(string) when is_binary(string) do
     case Ecto.UUID.cast(string) do
       {:ok, _} -> true
       :error -> false
     end
   end
-
-  defp valid_uuid?(_), do: false
 
   describe "tenant_id in all passthrough telemetry events" do
     setup do

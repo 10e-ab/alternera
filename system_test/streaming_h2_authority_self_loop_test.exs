@@ -93,7 +93,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
     # mock — the test would fail above with no response or a non-200.
     captured = Task.await(server_task, 8_000)
 
-    assert is_list(captured) and length(captured) >= 1,
+    assert is_list(captured) and captured != [],
            """
            Mock upstream did not receive any streams — the proxy did not
            forward via the host header. Got: #{inspect(captured)}

@@ -205,7 +205,12 @@
           Filter HTTP exchanges with multiple criteria
         </p>
       </button>
-      <form :if={@filters_collapsed} phx-change="change_http_time_range" phx-target={@myself}>
+      <form
+        :if={@filters_collapsed}
+        id="http-time-range-form"
+        phx-change="change_http_time_range"
+        phx-target={@myself}
+      >
         <select
           name="time_range"
           aria-label="Time Range"
@@ -227,6 +232,7 @@
       </form>
       <form
         :if={@filters_collapsed and @http_time_range == :custom}
+        id="http-date-range-form"
         phx-change="change_date_range"
         phx-target={@myself}
         class="flex items-center gap-2"

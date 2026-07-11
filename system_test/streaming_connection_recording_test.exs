@@ -33,8 +33,8 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.InboundConnection
   alias ReactiveProxy.Proxy.OutboundConnection
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.H2CaptureUpstream
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @tenant_id BF.system_test_tenant_id()

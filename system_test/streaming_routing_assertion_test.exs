@@ -34,6 +34,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
 
   require Ash.Query
   alias ReactiveProxy.SystemTest.{StreamingRawUpstreamHelper, SystemTestHelper}
+  alias X509.Certificate.Extension
 
   @proxy_host "127.0.0.1"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -271,7 +272,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
         validity: 1,
         extensions: [
           subject_alt_name:
-            X509.Certificate.Extension.subject_alt_name(["localhost", "127.0.0.1"])
+            Extension.subject_alt_name(["localhost", "127.0.0.1"])
         ]
       )
 

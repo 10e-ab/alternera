@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.RegexCache
+  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.{TestsRuntime, VariableSubstitutor}
 
   # Header names for test identification (normalized to uppercase for comparison)
@@ -152,7 +153,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   """
   def invalidate_test_list_cache(tenant_id) do
     if is_binary(tenant_id) do
-      _ = ReactiveProxy.Settings.TenantFlags.invalidate(tenant_id)
+      _ = TenantFlags.invalidate(tenant_id)
     end
 
     case :ets.info(@test_list_cache) do

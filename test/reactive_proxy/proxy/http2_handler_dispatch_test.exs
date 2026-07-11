@@ -2,6 +2,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.Http2Handler
+  alias ReactiveProxy.Proxy.Streaming.PathSelector
 
   defp attach(events) do
     parent = self()
@@ -42,9 +43,7 @@ defmodule ReactiveProxy.Proxy.Http2HandlerDispatchTest do
 
       # Even without driving Http2Handler, this confirms the telemetry surface
       # is intact and can be observed once T042+T044 land.
-      ReactiveProxy.Proxy.Streaming.PathSelector.select(:tls_alpn_h2, nil,
-        allowed_outbound_protocols: [:h2]
-      )
+      PathSelector.select(:tls_alpn_h2, nil, allowed_outbound_protocols: [:h2])
 
       assert_receive {:telemetry_event, [:reactive_proxy, :path_selector, :decision],
                       _measurements, metadata},

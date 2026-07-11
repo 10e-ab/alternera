@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeTest do
   defp parse_frames(<<>>), do: []
 
   defp parse_frames(<<len::24, type::8, flags::8, _r::1, _sid::31, rest::binary>>) do
-    <<payload::binary-size(len), tail::binary>> = rest
+    <<payload::binary-size(^len), tail::binary>> = rest
     [{type, flags, payload} | parse_frames(tail)]
   end
 
@@ -160,7 +160,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeTest do
       # END_HEADERS only (no END_STREAM since body follows)
       assert flags == 0x4
 
-      <<_header_block::binary-size(headers_len), data_frame::binary>> = rest
+      <<_header_block::binary-size(^headers_len), data_frame::binary>> = rest
 
       <<data_len::24, dtype::8, dflags::8, _r2::1, dsid::31, payload::binary>> = data_frame
       assert dtype == 0x0, "expected DATA frame"
@@ -226,12 +226,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeTest do
 
       # Decode the HEADERS payload to verify upgrade headers are absent.
       <<header_len::24, _type::8, _flags::8, _r::1, _sid::31, rest::binary>> = bytes
-      <<header_block::binary-size(header_len), _::binary>> = rest
+      <<header_block::binary-size(^header_len), _::binary>> = rest
 
-      hpack = ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.new(4096, 4096)
+      hpack = H2HpackCodecPair.new(4096, 4096)
 
       {:ok, decoded, _} =
-        ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.decode(hpack, header_block)
+        H2HpackCodecPair.decode(hpack, header_block)
 
       header_names = Enum.map(decoded, fn {k, _} -> k end)
 
@@ -254,11 +254,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeTest do
 
       decode = fn bytes ->
         <<header_len::24, _type::8, _flags::8, _r::1, _sid::31, rest::binary>> = bytes
-        <<header_block::binary-size(header_len), _::binary>> = rest
-        hpack = ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.new(4096, 4096)
+        <<header_block::binary-size(^header_len), _::binary>> = rest
+        hpack = H2HpackCodecPair.new(4096, 4096)
 
         {:ok, decoded, _} =
-          ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.decode(hpack, header_block)
+          H2HpackCodecPair.decode(hpack, header_block)
 
         decoded
       end

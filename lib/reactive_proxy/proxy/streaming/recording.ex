@@ -52,8 +52,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.BodyTee
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.RateLimiting.RateLimitChecker
+  alias ReactiveProxy.Settings.Defaults
 
   defmodule Accumulator do
     @moduledoc false
@@ -372,7 +376,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   defp rate_limit_admits?(%{failure?: true}), do: true
 
   defp rate_limit_admits?(%{tenant_id: tenant_id}) do
-    case ReactiveProxy.RateLimiting.RateLimitChecker.check_http_limit(tenant_id) do
+    case RateLimitChecker.check_http_limit(tenant_id) do
       {:ok, :record} -> true
       {:error, :rate_limited, _reason} -> false
     end
@@ -619,7 +623,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   # Case-insensitive header lookup over an original-cased header map.
   defp header_value_ci(map, name) do
-    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(map, name)
+    HeaderUtils.get_header_case_insensitive(map, name)
   end
 
   defp build_url(scheme, authority, path), do: "#{scheme}://#{authority}#{path}"
@@ -634,7 +638,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # Delegates to the shared parser so streaming-recorded query_params match
   # the legacy recorder path (tolerant of bare keys / malformed pairs, which
   # `URI.decode_query` + blanket rescue dropped wholesale).
-  defp parse_query_string(q), do: ReactiveProxy.Proxy.HttpUtils.parse_query_string(q)
+  defp parse_query_string(q), do: HttpUtils.parse_query_string(q)
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
@@ -714,7 +718,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   end
 
   defp staged_too_large?(storage) do
-    (Map.get(storage, :size) || 0) > ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+    (Map.get(storage, :size) || 0) > Defaults.max_decompressed_body_bytes()
   end
 
   # A TRUNCATED compressed capture must NOT be rerouted through the recorder

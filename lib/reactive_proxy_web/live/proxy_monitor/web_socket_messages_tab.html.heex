@@ -20,7 +20,11 @@
     filter_errors={@filter_errors}
   >
     <:collapsed_extra>
-      <form phx-change="update_ws_message_filters" phx-target={@myself}>
+      <form
+        id="ws-message-filters-form"
+        phx-change="update_ws_message_filters"
+        phx-target={@myself}
+      >
         <select
           name="ws_message_filters[time_range]"
           aria-label="Time Range"
@@ -35,6 +39,7 @@
       </form>
       <form
         :if={@ws_message_filters["time_range"] == "custom"}
+        id="ws-message-date-range-form"
         phx-change="update_ws_message_filters"
         phx-target={@myself}
         class="flex items-center gap-2"

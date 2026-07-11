@@ -408,11 +408,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
   end
 
   defp try_close(sock) do
-    try do
-      :gen_tcp.close(sock)
-    catch
-      _, _ -> :ok
-    end
+    :gen_tcp.close(sock)
+  catch
+    _, _ -> :ok
   end
 
   # Spawn an owner process for the proxy_inbound socket, transfer it,

@@ -28,8 +28,8 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   @moduletag :streaming
 
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.RemoteTelemetry
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @tenant_id BF.system_test_tenant_id()

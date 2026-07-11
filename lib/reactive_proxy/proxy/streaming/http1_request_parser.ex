@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   Pure functional API: no processes, no side effects.
   """
 
+  alias ReactiveProxy.Proxy.HeaderUtils
+
   defstruct state: :awaiting_request_line,
             buffer: <<>>,
             raw_request_line: nil,
@@ -220,7 +222,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   defp default_port_for(_), do: 80
 
   defp find_header(headers, lower_name) do
-    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(headers, lower_name)
+    HeaderUtils.get_header_case_insensitive(headers, lower_name)
   end
 
   defp parse_content_length(nil), do: nil
@@ -292,10 +294,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   defp normalize_path(path) when is_binary(path), do: path
 
   defp normalize_path(other) do
-    try do
-      to_string(other)
-    rescue
-      _ -> ""
-    end
+    to_string(other)
+  rescue
+    _ -> ""
   end
 end

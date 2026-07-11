@@ -748,13 +748,11 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
       [{^tenant_id, grace_budget, _expiry, deadline}] ->
         now = System.monotonic_time(:millisecond)
 
-        cond do
-          active <= current_budget or now >= deadline ->
-            :ets.delete(@stream_grace_table, tenant_id)
-
-          true ->
-            expiry = min(now + tick_ms * 2, deadline)
-            :ets.insert(@stream_grace_table, {tenant_id, grace_budget, expiry, deadline})
+        if active <= current_budget or now >= deadline do
+          :ets.delete(@stream_grace_table, tenant_id)
+        else
+          expiry = min(now + tick_ms * 2, deadline)
+          :ets.insert(@stream_grace_table, {tenant_id, grace_budget, expiry, deadline})
         end
 
       [] ->

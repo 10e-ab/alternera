@@ -26,6 +26,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.Streaming.H2AcquireSupervisor
+  alias ReactiveProxy.Proxy.Streaming.H2ConnectionHolder
+
   @idle_terminate_ms 5_000
 
   @type acquire_args ::
@@ -138,7 +141,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
         {:ok, pid}
 
       [] ->
-        ReactiveProxy.Proxy.Streaming.H2AcquireSupervisor.start_coordinator(key)
+        H2AcquireSupervisor.start_coordinator(key)
     end
   end
 
@@ -183,7 +186,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
     # calls are serialized so we can safely pick_holder + spawn_new
     # without worrying about concurrent racers for the same key.
     result =
-      ReactiveProxy.Proxy.Streaming.H2ConnectionHolder.do_acquire(
+      H2ConnectionHolder.do_acquire(
         tenant_id,
         host,
         port,

@@ -16,7 +16,10 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.ConnectionCleanupWorker
+  alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
+  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
@@ -54,7 +57,7 @@ defmodule ReactiveProxy.Application do
     # Initialize tenant streaming-flags cache (ETS table) — owned by this
     # application supervisor process so it persists for the proxy's lifetime
     # instead of being created lazily by short-lived proxy workers.
-    ReactiveProxy.Settings.TenantFlags.init_cache()
+    TenantFlags.init_cache()
 
     # Initialize Observatory live output ETS table for streaming test output
     LiveOutput.init()
@@ -65,7 +68,7 @@ defmodule ReactiveProxy.Application do
     # TLS connect gate slot table (pid-keyed, waiter-reclaimed) — owned here
     # so slots survive pool/translator churn and the table exists before the
     # first outbound dial.
-    ReactiveProxy.Proxy.Streaming.H1Connection.init_tls_gate()
+    H1Connection.init_tls_gate()
 
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()
@@ -78,7 +81,7 @@ defmodule ReactiveProxy.Application do
     # it as the sweep cutoff: only connection rows inserted BEFORE this boot
     # are orphans of a previous run; rows inserted after belong to live
     # connections and must never be swept.
-    ReactiveProxy.Proxy.ConnectionCleanupWorker.record_boot_time()
+    ConnectionCleanupWorker.record_boot_time()
 
     # Snapshot licensing decisions so supervisor inits (which re-run on every
     # restart) never sit on a live licensing check.

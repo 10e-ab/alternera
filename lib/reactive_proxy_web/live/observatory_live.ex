@@ -1296,7 +1296,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           filter_errors={@filter_errors}
         >
           <:collapsed_extra>
-            <form phx-change="change_time_range">
+            <form id="observatory-time-range-form" phx-change="change_time_range">
               <select
                 name="time_range"
                 aria-label="Time Range"
@@ -1309,6 +1309,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             </form>
             <form
               :if={@time_range == "custom"}
+              id="observatory-date-range-form"
               phx-change="change_date_range"
               class="flex items-center gap-2"
             >

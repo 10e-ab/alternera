@@ -264,7 +264,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
         H2HpackCodecPair.encode(peer_hpack, [{":status", "200"}, {"x-extra", "v"}])
 
       split = div(byte_size(block), 2)
-      <<frag1::binary-size(split), frag2::binary>> = block
+      <<frag1::binary-size(^split), frag2::binary>> = block
       :ok = :gen_tcp.send(peer, encode_frame(0x1, 0x0, sid, frag1))
       :ok = :gen_tcp.send(peer, encode_frame(0x9, 0x4, sid, frag2))
 
@@ -534,7 +534,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
     case :gen_tcp.recv(sock, 0, 200) do
       {:ok, bytes} ->
         {:ok, frames, new_router} =
-          ReactiveProxy.Proxy.Streaming.H2FrameRouter.feed(ps.router, bytes)
+          H2FrameRouter.feed(ps.router, bytes)
 
         {acc, sid} =
           Enum.reduce(frames, {acc, sid}, fn

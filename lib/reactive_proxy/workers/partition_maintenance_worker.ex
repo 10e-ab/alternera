@@ -198,6 +198,12 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     total_moved =
       Enum.reduce(@table_types, 0, fn table_type, acc ->
         if Manager.parent_table_exists?(table_type) do
+          # Once per table per run — move_misrouted_rows_for_table/1 is also
+          # called from the per-tenant check_violation retry, and re-scanning /
+          # re-warning about the same stranded rows on every retry would be
+          # wasted work and log spam.
+          warn_stranded_rows(table_type, Naming.default_partition(table_type))
+
           case move_misrouted_rows_for_table(table_type) do
             {:ok, count} -> acc + count
             {:error, _} -> acc
@@ -230,8 +236,9 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     #
     # Rows whose id is not UUIDv7 (`uuid_extract_timestamp` returns NULL) are
     # fundamentally unplaceable in the id-ranged partitions — they are filtered
-    # here (Period.from_date/2 would crash on nil) and reported loudly by
-    # `warn_stranded_rows/2` below so they can't strand silently.
+    # here (Period.from_date/2 would crash on nil) and reported loudly once per
+    # run by `warn_stranded_rows/2` (from `move_misrouted_rows/0`) so they
+    # can't strand silently.
     date_expr = "uuid_extract_timestamp(id)::date"
 
     sql = """
@@ -241,8 +248,6 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     WHERE #{date_expr} IS NOT NULL
     LIMIT 1000
     """
-
-    warn_stranded_rows(table_type, default_table)
 
     case Repo.query(sql) do
       {:ok, %{rows: []}} ->

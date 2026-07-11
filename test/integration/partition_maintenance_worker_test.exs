@@ -55,6 +55,11 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
 
           # The undatable row cannot be assigned to a period, so nothing moves.
           assert moved == 0
+
+          # The stranded-row warning fires once per table per run, from the
+          # run-level sweep (not from move_misrouted_rows_for_table/1, which
+          # the check_violation retry also calls).
+          assert {:ok, _} = PartitionMaintenanceWorker.move_misrouted_rows()
         end)
 
       assert log =~ "non-UUIDv7 ids"

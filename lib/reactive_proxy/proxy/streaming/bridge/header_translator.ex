@@ -214,7 +214,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         headers
 
       {cookies, others} ->
-        merged = cookies |> Enum.map(fn {_, v} -> v end) |> Enum.join("; ")
+        merged = Enum.map_join(cookies, "; ", fn {_, v} -> v end)
         # Preserve the position of the first cookie header in the list. The
         # original-list index equals the count of preceding NON-cookie headers
         # (nothing before the first cookie is itself a cookie), so it is also
@@ -289,6 +289,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         lower = String.downcase(k)
 
         cond do
+          # Drop any field whose name/value carries CR/LF/NUL before it reaches
+          # HPACK. RFC 9113 §8.2.1 forbids these octets in H2 field values; a strict
+          # upstream (or validating intermediary) answers with a connection-level
+          # GOAWAY(PROTOCOL_ERROR), and because the holder is shared across streams
+          # (and tenants) a single poisoned request would tear down every in-flight
+          # stream. Mirrors `validate_request_pseudo/1`'s request-direction guard.
+          forbidden_octet?(k) or forbidden_octet?(v) ->
+            true
+
           # RFC 7540 §8.1.2.2: `te` is hop-by-hop EXCEPT the value `trailers` —
           # the only TE value permitted in an H2 request. Preserve `TE: trailers`
           # so the client's trailer intent survives the bridge (matching the
@@ -318,13 +327,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
             lower in hop_set or lower == "host"
         end
       end)
-      # Drop any field whose name/value carries CR/LF/NUL before it reaches
-      # HPACK. RFC 9113 §8.2.1 forbids these octets in H2 field values; a strict
-      # upstream (or validating intermediary) answers with a connection-level
-      # GOAWAY(PROTOCOL_ERROR), and because the holder is shared across streams
-      # (and tenants) a single poisoned request would tear down every in-flight
-      # stream. Mirrors `validate_request_pseudo/1`'s request-direction guard.
-      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
       |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
 
     pseudo =

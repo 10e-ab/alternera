@@ -1,8 +1,6 @@
 defmodule ReactiveProxy.SSL.CertificateExtractorTest do
   use ReactiveProxy.DataCase, async: true
 
-  require Ash.Query
-
   alias ReactiveProxy.Accounts.{CaCertificate, Tenant}
   alias ReactiveProxy.SSL.CertificateExtractor
 

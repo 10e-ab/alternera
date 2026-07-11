@@ -8,6 +8,7 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
   require Logger
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Settings.TenantFlags
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -42,7 +43,7 @@ defmodule ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange do
         # next request for this tenant correctly. Without this, adding a
         # body-inspecting rule wouldn't enable inspection buffering until
         # the next explicit `compile_rules` action.
-        case ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id) do
+        case TenantFlags.refresh_for_tenant(tenant_id) do
           {:ok, _} ->
             :ok
 
