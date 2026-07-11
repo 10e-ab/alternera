@@ -54,17 +54,25 @@ defmodule ReactiveProxy.SystemTest.McpAuthenticationTest do
       # MCP uses Server-Sent Events or JSON-RPC
       url = "#{@base_url}/mcp"
 
+      # With a valid key the server opens a long-lived SSE stream, so stream the
+      # response (into: :self) to assert on the status without waiting for a
+      # body that never ends.
       response =
         Req.get(url,
           headers: [
             {"authorization", "Bearer #{api_key}"},
             {"accept", "text/event-stream"}
-          ]
+          ],
+          into: :self,
+          receive_timeout: 10_000
         )
 
       case response do
         {:ok, resp} ->
-          # MCP endpoint should respond - may return 200, redirect, or 405 (needs POST)
+          if match?(%Req.Response.Async{}, resp.body), do: Req.cancel_async_response(resp)
+
+          # MCP endpoint should respond - may return 200 (SSE stream), redirect,
+          # or 405 (needs POST)
           assert resp.status in [200, 301, 302, 405, 415],
                  "Expected valid response from MCP endpoint with valid key, got #{resp.status}"
 
