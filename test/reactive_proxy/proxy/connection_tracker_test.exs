@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
       assert result.drained_by_type == %{websocket: 1}
     end
 
-    test "casts :graceful_shutdown to {:http2, pid} targets" do
+    test "sends :graceful_shutdown to {:http2, pid} targets" do
       conn_id = unique_id()
       test_pid = self()
 
@@ -108,7 +108,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
 
       result = ConnectionTracker.shutdown_all(1_000)
 
-      # The handler receives the cast and notifies us; the cast → send →
+      # The handler receives the message and notifies us; the send →
       # notify hop is async relative to shutdown_all returning, so wait for
       # the message rather than requiring it already be in the mailbox.
       assert_receive :h2_graceful_shutdown, 1_000
@@ -300,7 +300,7 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
     def init(notify_pid), do: {:ok, notify_pid}
 
     @impl true
-    def handle_cast(:graceful_shutdown, notify_pid) do
+    def handle_info(:graceful_shutdown, notify_pid) do
       send(notify_pid, :h2_graceful_shutdown)
       {:stop, :normal, notify_pid}
     end

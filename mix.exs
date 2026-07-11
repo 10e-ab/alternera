@@ -97,8 +97,13 @@ defmodule ReactiveProxy.MixProject do
       {:gen_smtp, "~> 1.2"},
       {:req, "~> 0.5"},
 
-      # mint_web_socket pulls in Mint transitively; we no longer use Mint
-      # outside of the WebSocket bridging path.
+      # Mint is used by the legacy WebSocket bridging path (via
+      # mint_web_socket) and directly by ReplayExecutor, which needs
+      # `case_sensitive_headers: true` for casing-faithful replays (Req
+      # force-lowercases header names). Declared explicitly so deleting
+      # mint_web_socket with the legacy WS path doesn't silently drop
+      # ReplayExecutor's dependency.
+      {:mint, "~> 1.4"},
       {:mint_web_socket, "~> 1.0"},
       {:nimble_pool, "~> 1.0"},
       {:castore, "~> 1.0"},

@@ -4026,7 +4026,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # body prefix was captured before the failure.
         emit_failure_recording_with_status(state, parsed, fold.rec)
 
-        if fold.head_sent? do
+        # `{:head_sent, _}` is spy_collect_chunk's overflow-leg signal that
+        # the chunked head hit the wire in the same collector call that then
+        # failed — fold.head_sent? is stale (pre-call) in that case.
+        {head_sent?, reason} =
+          case reason do
+            {:head_sent, inner} -> {true, inner}
+            other -> {fold.head_sent?, other}
+          end
+
+        if head_sent? do
           # The overflow leg already put the chunked head + leading chunks on
           # the inbound socket. A bare {:error, _} would make run_transaction
           # splice a 502 after them — return the close shape instead (no
@@ -4075,10 +4084,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         head = build_buffered_response_head(status, resp_headers, spy_lines, parsed.keep_alive?)
         buffered = fold.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
-        with :ok <- send_inbound(state, head),
-             :ok <- send_chunk_if_any(state, buffered),
-             :ok <- send_chunk_if_any(state, bytes) do
-          {:ok, %{fold | head_sent?: true, size: new_size, buf: [], rec: rec}}
+        case send_inbound(state, head) do
+          {:error, _} = err ->
+            err
+
+          :ok ->
+            # The head is on the wire from here on. On a chunk-send failure
+            # the collector's error fold is the PRE-call one (H1Connection
+            # contract: "the acc is the value from before the failing
+            # call"), i.e. head_sent?: false — so a bare {:error, _} would
+            # make the recv error branch misclassify this as "nothing sent
+            # yet" and splice a 502 after the head. Tag the reason instead.
+            with :ok <- send_chunk_if_any(state, buffered),
+                 :ok <- send_chunk_if_any(state, bytes) do
+              {:ok, %{fold | head_sent?: true, size: new_size, buf: [], rec: rec}}
+            else
+              {:error, reason} -> {:error, {:head_sent, reason}}
+            end
         end
 
       true ->

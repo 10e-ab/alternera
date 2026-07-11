@@ -133,7 +133,15 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # tenant still pinned to the retired path) the only correct outcome is
   # to close the inbound socket.
   defp refuse_connection(socket, opts, reason) do
-    Logger.info(fn ->
+    # Level split: `:legacy_path_retired` is an operator signal (a tenant is
+    # configured for a forwarding path that no longer exists — every H2
+    # connection for that tenant is refused until the setting is fixed), so
+    # it warrants `warning`. The rest is untrusted-client noise (malformed
+    # frames, HPACK garbage, probes); per-connection `warning` there would
+    # hand a hostile peer a log-spam amplifier, so it stays `info`.
+    level = if reason == :legacy_path_retired, do: :warning, else: :info
+
+    Logger.log(level, fn ->
       "[Http2Handler] refusing H2 connection: #{inspect(reason)} " <>
         "(legacy parse-reserialize path retired, T074)"
     end)
@@ -175,6 +183,19 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     client_ip = Keyword.get(opts, :client_ip)
     auth_info = Keyword.get(opts, :auth_info, %{})
     connection_id = Keyword.get(opts, :connection_id)
+
+    # Register a message-based drain target: the streaming codec runs in THIS
+    # process, and ConnectionTracker's phase-1 graceful shutdown sends it
+    # `:graceful_shutdown` (codec answers with GOAWAY(NO_ERROR) + drain).
+    # Without a target, streaming H2 connections fell through to the
+    # tracker's force-kill catch-all — whose `:shutdown` exit the codec's
+    # trap_exit loop swallowed, leaving them undrainable AND unkillable.
+    if connection_id do
+      ReactiveProxy.Proxy.ConnectionTracker.set_shutdown_target(
+        connection_id,
+        {:http2, self()}
+      )
+    end
 
     Logger.debug(fn ->
       "[StreamingH2Forward] attempt: entry_point=#{inspect(entry_point)} " <>

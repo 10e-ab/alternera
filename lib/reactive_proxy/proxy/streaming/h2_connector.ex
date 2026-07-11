@@ -418,7 +418,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
                 # be lost.
                 extra_conn_send = acc_conn_send + sum_conn_window_credit(pre)
 
-                {:ok, kw, extra_conn_send, trailing, H2FrameRouter.pending(new_router)}
+                # RFC 9113 §6.5.2: the holder stores these values raw (it
+                # sizes outgoing frames from peer_max_frame_size), so an
+                # out-of-range handshake SETTINGS must fail the connect
+                # rather than poison the holder's state.
+                case H2FrameRouter.validate_settings(Map.new(kw)) do
+                  :ok ->
+                    {:ok, kw, extra_conn_send, trailing, H2FrameRouter.pending(new_router)}
+
+                  {:error, code, reason} ->
+                    Logger.warning(
+                      "[H2Connector] invalid handshake SETTINGS from upstream: #{reason} (code=#{code})"
+                    )
+
+                    {:error, {:invalid_peer_settings, reason}}
+                end
 
               [] ->
                 # No SETTINGS in this batch (whole batch is pre-SETTINGS frames,

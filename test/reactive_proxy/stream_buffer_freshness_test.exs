@@ -89,6 +89,11 @@ defmodule ReactiveProxy.StreamBufferFreshnessTest do
         send(test_pid, {:test_broadcast, record_id, data.marker})
       end
 
+      # The buffer table is a shared global — other tests running in the same
+      # suite can land their own execution rows in it. Drain whatever is
+      # already there so their rows don't inflate our flush count.
+      {:ok, _} = ReactiveProxy.Testing.TestExecutionBuffer.flush()
+
       # Seed the buffer table directly with the stored tuple shape — a fresh
       # capture and one 8 minutes old (backlog-drain shape).
       fresh_id = seed_execution(DateTime.utc_now(), %{marker: :fresh}, broadcast_fn)
@@ -101,7 +106,11 @@ defmodule ReactiveProxy.StreamBufferFreshnessTest do
         )
 
       {:ok, flushed} = ReactiveProxy.Testing.TestExecutionBuffer.flush()
-      assert flushed == 2
+
+      # >= not ==: a concurrent test can still insert between our drain and
+      # this flush; the property under test is that BOTH our rows flushed
+      # (fresh broadcasts, stale doesn't), not the exact global count.
+      assert flushed >= 2
 
       assert_receive {:test_broadcast, ^fresh_id, :fresh}, 1_000
       refute_receive {:test_broadcast, _, :stale}, 100

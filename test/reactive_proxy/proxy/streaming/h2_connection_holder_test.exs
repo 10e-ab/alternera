@@ -420,6 +420,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
     end
   end
 
+  describe "upstream SETTINGS validation (RFC 9113 §6.5.2)" do
+    test "out-of-range SETTINGS from the peer → GOAWAY + closed broadcast, no crash" do
+      {holder, peer} = loopback_pair_with_holder()
+
+      # Open a stream so this process is a registered caller and receives
+      # the close broadcast.
+      {:ok, _handle} =
+        H2ConnectionHolder.open_stream(holder, [{":method", "GET"}, {":path", "/"}], true)
+
+      ps = peer_state()
+      {_headers, ps} = recv_one_frame(peer, ps)
+
+      # SETTINGS_MAX_FRAME_SIZE = 0, below the RFC minimum of 16_384.
+      # Applying it raw would poison peer_max_frame_size and crash the
+      # holder (FunctionClauseError) at the next frame-sized send.
+      :ok = :gen_tcp.send(peer, encode_frame(0x4, 0, 0, <<5::16, 0::32>>))
+
+      # The holder answers with GOAWAY(PROTOCOL_ERROR) instead of an ACK.
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:goaway, _last_id, 0x1, _debug} = frame
+
+      assert_receive {:h2_holder, ^holder, {:closed, {:settings_error, _}}}, 1_000
+    end
+  end
+
   describe "reset_stream/2" do
     test "sends RST_STREAM upstream and releases slot" do
       {holder, peer} = loopback_pair_with_holder()
