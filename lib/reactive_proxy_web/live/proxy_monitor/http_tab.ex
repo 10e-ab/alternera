@@ -20,8 +20,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.RecordCache
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -873,20 +875,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_ssl_skip_added(socket, host)}
     else
-      {:error, :no_host} ->
-        {:noreply, notify_with_push(socket, :error, "Could not extract host from URL")}
-
-      {:error, :no_tenant} ->
-        {:noreply, notify_with_push(socket, :error, "SSL configuration requires tenant context")}
-
-      {:error, {:already_in_list, host}} ->
-        {:noreply, notify_with_push(socket, :info, "Host #{host} already skips SSL verification")}
-
       {:error, reason} ->
-        Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
-
-        {:noreply,
-         notify_with_push(socket, :error, "Failed to update SSL skip verification list")}
+        {:noreply, notify_ssl_skip_error(socket, reason, %{entity: "Host"})}
     end
   end
 
@@ -902,21 +892,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_ssl_domain_skip_added(socket, domain)}
     else
-      {:error, :no_domain} ->
-        {:noreply, notify_with_push(socket, :error, "Could not extract domain from URL")}
-
-      {:error, :no_tenant} ->
-        {:noreply, notify_with_push(socket, :error, "SSL configuration requires tenant context")}
-
-      {:error, {:already_in_list, domain}} ->
-        {:noreply,
-         notify_with_push(socket, :info, "Domain #{domain} already skips SSL verification")}
-
       {:error, reason} ->
-        Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
-
-        {:noreply,
-         notify_with_push(socket, :error, "Failed to update SSL skip verification list")}
+        {:noreply, notify_ssl_skip_error(socket, reason, %{entity: "Domain"})}
     end
   end
 
@@ -1001,6 +978,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Handle create_mock - creates a test with type :mock
+  # Handle replay - opens the Postman-style Replay modal for an exchange
+  def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
+    send_update(ReactiveProxyWeb.Components.ReplayModal,
+      id: "monitor-replay-modal",
+      open_exchange: request_id,
+      current_user: socket.assigns[:current_user],
+      tenant_id: socket.assigns[:tenant_id],
+      # Pass masking config explicitly so the modal never falls back to
+      # "unmasked" defaults if the component hasn't retained these assigns.
+      masking_enabled: socket.assigns[:masking_enabled],
+      mask_headers: socket.assigns[:mask_headers],
+      mask_query_params: socket.assigns[:mask_query_params]
+    )
+
+    {:noreply, socket}
+  end
+
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do
     handle_create_test(request_id, :mock, socket)
   end
@@ -1594,7 +1588,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp map_to_search_string(map) when is_map(map), do: Jason.encode!(map)
   defp map_to_search_string(_other), do: ""
 
-  defp parse_integer(nil), do: nil
   defp parse_integer(""), do: nil
 
   defp parse_integer(value) when is_binary(value) do
@@ -2323,24 +2316,44 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
          {:ok, created_test} <- create_test_record(test_params, current_user, tenant_id) do
       finalize_test_creation(created_test, exchange, test_type, current_user, tenant_id, socket)
     else
-      {:error, :no_response} ->
-        test_type_name = test_type_display_name(test_type, :lowercase)
-
-        socket =
-          notify_error(socket, "Request must have a response to create a #{test_type_name}")
-
-        {:noreply, socket}
-
-      {:error, :not_found} ->
-        socket = notify_error(socket, "Request not found")
-        {:noreply, socket}
-
-      {:error, error} ->
-        test_type_name = test_type_display_name(test_type, :lowercase)
-        Logger.error("[HttpTab] Failed to create #{test_type_name}: #{inspect(error)}")
-        socket = notify_error(socket, "Failed to create #{test_type_name}")
-        {:noreply, socket}
+      {:error, reason} ->
+        {:noreply, notify_create_test_error(socket, reason, test_type)}
     end
+  end
+
+  # Normalises a failed `with` step from the SSL-skip host/domain handlers into a
+  # flash event; the handlers keep a single `{:error, reason}` else clause.
+  # `ctx.entity` ("Host"/"Domain") is the only per-handler wording difference.
+  defp notify_ssl_skip_error(socket, :no_host, _ctx),
+    do: notify_with_push(socket, :error, "Could not extract host from URL")
+
+  defp notify_ssl_skip_error(socket, :no_domain, _ctx),
+    do: notify_with_push(socket, :error, "Could not extract domain from URL")
+
+  defp notify_ssl_skip_error(socket, :no_tenant, _ctx),
+    do: notify_with_push(socket, :error, "SSL configuration requires tenant context")
+
+  defp notify_ssl_skip_error(socket, {:already_in_list, value}, %{entity: entity}),
+    do: notify_with_push(socket, :info, "#{entity} #{value} already skips SSL verification")
+
+  defp notify_ssl_skip_error(socket, reason, _ctx) do
+    Logger.error("Failed to update SSL skip verification list: #{inspect(reason)}")
+    notify_with_push(socket, :error, "Failed to update SSL skip verification list")
+  end
+
+  # Normalises a failed `with` step from `handle_create_test/3` into a flash event.
+  defp notify_create_test_error(socket, :no_response, test_type) do
+    test_type_name = test_type_display_name(test_type, :lowercase)
+    notify_error(socket, "Request must have a response to create a #{test_type_name}")
+  end
+
+  defp notify_create_test_error(socket, :not_found, _test_type),
+    do: notify_error(socket, "Request not found")
+
+  defp notify_create_test_error(socket, error, test_type) do
+    test_type_name = test_type_display_name(test_type, :lowercase)
+    Logger.error("[HttpTab] Failed to create #{test_type_name}: #{inspect(error)}")
+    notify_error(socket, "Failed to create #{test_type_name}")
   end
 
   defp validate_exchange_has_response(exchange, _test_type) do
@@ -2736,55 +2749,62 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # Extract proxy user name from loaded association (only used for expanded rows)
-  # Load proxy_user with process dictionary caching to avoid repeated DB queries
+  # Load proxy_user with shared TTL caching to avoid repeated DB queries
   defp load_proxy_user_cached(exchange, _current_user, _tenant_id)
        when is_nil(exchange.proxy_user_id) do
     exchange
   end
 
   defp load_proxy_user_cached(exchange, current_user, tenant_id) do
-    cache_key = {:proxy_user_cache, exchange.proxy_user_id}
+    # Actor-scoped key: RecordCache is a single shared ETS table, and the
+    # ProxyUser read policy is stricter than HttpExchange's (tenant_admin /
+    # test_admin only) — a key without the actor would serve one admin's
+    # authorized read to any same-tenant member for the TTL window,
+    # bypassing the Ash policy the cache fronts.
+    cache_key = {:proxy_user, exchange.proxy_user_id, current_user.id}
 
-    case Process.get(cache_key) do
-      nil ->
-        # Not cached, load from DB
+    case RecordCache.get(cache_key) do
+      {:ok, proxy_user} ->
+        Map.put(exchange, :proxy_user, proxy_user)
+
+      :miss ->
         case Ash.get(ProxyUser, exchange.proxy_user_id, actor: current_user, tenant: tenant_id) do
           {:ok, proxy_user} ->
-            Process.put(cache_key, proxy_user)
+            RecordCache.put(cache_key, proxy_user, Defaults.monitor_record_cache_ttl_ms())
             Map.put(exchange, :proxy_user, proxy_user)
 
-          {:error, _} ->
+          {:error, error} ->
+            Logger.warning(
+              "[HttpTab] Failed to load proxy_user #{exchange.proxy_user_id}: #{inspect(error)}"
+            )
+
             exchange
         end
-
-      cached_proxy_user ->
-        # Use cached proxy_user
-        Map.put(exchange, :proxy_user, cached_proxy_user)
     end
   end
 
   defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
   defp get_proxy_user_name(_), do: nil
 
-  # Get tenant with process dictionary caching to avoid repeated DB queries
+  # Get tenant with shared TTL caching to avoid repeated DB queries.
+  # Actor-scoped for the same policy-bypass reason as `load_proxy_user_cached/3`.
   defp get_tenant_cached(tenant_id, current_user) do
-    cache_key = {:tenant_full_cache, tenant_id}
+    cache_key = {:tenant_full, tenant_id, current_user.id}
 
-    case Process.get(cache_key) do
-      nil ->
-        # Not cached, load from DB
+    case RecordCache.get(cache_key) do
+      {:ok, result} ->
+        result
+
+      :miss ->
         case Tenant.get_by_id(%{id: tenant_id}, actor: current_user) do
           {:ok, _tenant} = result ->
-            Process.put(cache_key, result)
+            RecordCache.put(cache_key, result, Defaults.monitor_record_cache_ttl_ms())
             result
 
           error ->
+            Logger.warning("[HttpTab] Failed to load tenant #{tenant_id}: #{inspect(error)}")
             error
         end
-
-      cached_result ->
-        # Use cached tenant
-        cached_result
     end
   end
 end

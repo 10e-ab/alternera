@@ -26,7 +26,6 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
 
   @moduletag :system_test
 
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
@@ -126,6 +125,15 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
 
           Logger.info("h2c correctly rejected with 421 Misdirected Request")
 
+        {:ok, %{status: nil, error: error}} ->
+          # Mint.HTTP2.request succeeded but the response read failed
+          # because the proxy sent GOAWAY + closed the connection.
+          # `receive_h2_response/3` surfaces this as
+          # `%{status: nil, error: reason}` and `try_h2c_request/2`
+          # wraps it in `{:ok, _}`; treat it the same as a connection
+          # error (the legitimate GOAWAY case below).
+          Logger.info("h2c correctly rejected via GOAWAY: #{inspect(error)}")
+
         {:error, reason} ->
           # Connection error (GOAWAY) is also acceptable
           Logger.info("h2c correctly rejected with connection error: #{inspect(reason)}")
@@ -207,6 +215,184 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
 
       # Cleanup SSL skip hosts
       {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+    end
+  end
+
+  describe "HTTPS ALPN with H2-in / H1-out (bridge auto-engagement)" do
+    # T099 regression pin: with the streaming H2 holder's H2→H1 bridge
+    # always-on (commit `dae49bcc`), a tenant with `:h2` allowed inbound
+    # but only `:http1`/`:https1` outbound must still advertise `h2` on
+    # the MITM ALPN — the holder transparently bridges H2 inbound to H1
+    # outbound. The pre-T099 `min(allowed_inbound, allowed_outbound)`
+    # rule stripped `h2` from this shape and caused the `https2_https1`
+    # load test to fail 100% with `connect_failed: :not_http2`.
+    test "advertises h2 ALPN when inbound has :h2 but outbound is h1-only", %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_allowed_inbound_protocols(tenant, @all_inbound)
+
+      {:ok, _} =
+        SystemTestHelper.update_tenant_allowed_outbound_protocols(
+          tenant,
+          [:http1, :https1]
+        )
+
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+      Process.sleep(500)
+
+      on_exit(fn ->
+        tenant = SystemTestHelper.get_system_test_tenant()
+
+        {:ok, _} =
+          SystemTestHelper.update_tenant_allowed_outbound_protocols(
+            tenant,
+            [:http1, :https1, :h2c, :h2]
+          )
+
+        {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+        Process.sleep(200)
+      end)
+
+      TestServer.start(
+        scheme: :https,
+        http_server: {TestServer.HTTPServer.Bandit, []}
+      )
+
+      TestServer.add("/test-bridge-alpn",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK from bridge ALPN test") end
+      )
+
+      uri = URI.parse(TestServer.url("/test-bridge-alpn"))
+      test_id = "bridge-alpn-#{System.unique_integer([:positive])}"
+      proxy = {:http, @proxy_host, @proxy_port, [transport_opts: [ip: @system_test_ip]]}
+
+      result =
+        Mint.HTTP.connect(:https, uri.host, uri.port,
+          proxy: proxy,
+          protocols: [:http2, :http1],
+          transport_opts: [
+            verify: :verify_none,
+            verify_fun: {fn _, _, state -> {:valid, state} end, []},
+            alpn_advertised_protocols: ["h2", "http/1.1"]
+          ]
+        )
+
+      case result do
+        {:ok, conn} ->
+          protocol = if conn.__struct__ == Mint.HTTP2, do: :http2, else: :http1
+
+          assert protocol == :http2,
+                 "Expected h2 ALPN when bridge can serve, but got #{protocol} (T099 regression)"
+
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"x-test-request-id", test_id}
+          ]
+
+          {:ok, conn, _ref} = Mint.HTTP.request(conn, "GET", uri.path || "/", headers, nil)
+          response = receive_active_response(conn, 10_000)
+          Mint.HTTP.close(conn)
+
+          assert response.status == 200,
+                 "Expected 200 from bridged upstream, got #{inspect(response.status)}"
+
+          Logger.info("ALPN correctly advertises h2 for h2-in/h1-out tenant (bridge engaged)")
+
+        {:error, error} ->
+          flunk(
+            "Expected h2 to negotiate via bridge, but TLS/ALPN failed: #{inspect(error)} (T099 regression)"
+          )
+      end
+    end
+  end
+
+  describe "HTTPS ALPN with H1-in / H2-out (bridge auto-engagement)" do
+    # Symmetric regression pin to the T099 h2 case: a tenant with `:https1`
+    # allowed inbound but only `:h2`/`:h2c` outbound MUST still advertise
+    # `http/1.1` on the MITM ALPN — the holder transparently bridges H1
+    # inbound to H2 outbound. The pre-fix `http/1.1` gate required an
+    # h1-capable outbound, so an h2-only-outbound tenant advertised only `h2`
+    # and a browser WebSocket (an h1-inbound TLS upgrade offering `http/1.1`)
+    # failed the TLS handshake with `no_application_protocol` — i.e.
+    # "WebSockets not working at all". The client below offers ONLY
+    # `http/1.1` so the test actually exercises the fixed gate (offering h2
+    # too would just negotiate h2 and never prove http/1.1 is advertised).
+    test "advertises http/1.1 ALPN when inbound has :https1 but outbound is h2-only",
+         %{tenant: tenant} do
+      {:ok, _} =
+        SystemTestHelper.update_tenant_allowed_inbound_protocols(tenant, @all_inbound)
+
+      {:ok, _} =
+        SystemTestHelper.update_tenant_allowed_outbound_protocols(tenant, [:h2, :h2c])
+
+      {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+      Process.sleep(500)
+
+      on_exit(fn ->
+        tenant = SystemTestHelper.get_system_test_tenant()
+
+        {:ok, _} =
+          SystemTestHelper.update_tenant_allowed_outbound_protocols(
+            tenant,
+            [:http1, :https1, :h2c, :h2]
+          )
+
+        {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, [])
+        Process.sleep(200)
+      end)
+
+      TestServer.start(
+        scheme: :https,
+        http_server: {TestServer.HTTPServer.Bandit, []}
+      )
+
+      TestServer.add("/test-bridge-alpn-h1in",
+        via: :get,
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK from h1-in/h2-out bridge ALPN test") end
+      )
+
+      uri = URI.parse(TestServer.url("/test-bridge-alpn-h1in"))
+      test_id = "bridge-alpn-h1in-#{System.unique_integer([:positive])}"
+      proxy = {:http, @proxy_host, @proxy_port, [transport_opts: [ip: @system_test_ip]]}
+
+      result =
+        Mint.HTTP.connect(:https, uri.host, uri.port,
+          proxy: proxy,
+          protocols: [:http1],
+          transport_opts: [
+            verify: :verify_none,
+            verify_fun: {fn _, _, state -> {:valid, state} end, []},
+            # Offer ONLY http/1.1 — the handshake fails outright (no_application_protocol)
+            # if the proxy doesn't advertise it for this h2-only-outbound tenant.
+            alpn_advertised_protocols: ["http/1.1"]
+          ]
+        )
+
+      case result do
+        {:ok, conn} ->
+          assert conn.__struct__ == Mint.HTTP1,
+                 "Expected http/1.1 to negotiate for https1-in/h2-out tenant, got #{inspect(conn.__struct__)}"
+
+          headers = [
+            {"host", "#{uri.host}:#{uri.port}"},
+            {"x-test-request-id", test_id}
+          ]
+
+          {:ok, conn, _ref} = Mint.HTTP.request(conn, "GET", uri.path || "/", headers, nil)
+          response = receive_active_response(conn, 10_000)
+          Mint.HTTP.close(conn)
+
+          assert response.status == 200,
+                 "Expected 200 from H1-in→H2-out bridged upstream, got #{inspect(response.status)}"
+
+          Logger.info("ALPN correctly advertises http/1.1 for https1-in/h2-out tenant (bridge engaged)")
+
+        {:error, error} ->
+          flunk(
+            "Expected http/1.1 to negotiate via bridge, but TLS/ALPN failed: #{inspect(error)} " <>
+              "(h2-only-outbound tenant must still advertise http/1.1 — WebSocket regression)"
+          )
+      end
     end
   end
 

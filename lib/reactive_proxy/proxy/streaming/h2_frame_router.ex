@@ -8,15 +8,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   the input allows. Header blocks are returned un-decoded (raw HPACK bytes);
   HPACK decoding is `H2HpackCodecPair`'s responsibility.
 
+  HEADERS / PUSH_PROMISE frames without END_HEADERS are reassembled here:
+  the fragment is buffered, subsequent CONTINUATION frames for the same
+  stream are appended, and ONE logical `:headers` / `:push_promise` frame
+  with the concatenated block is emitted once END_HEADERS arrives (RFC 7540
+  §6.10). Interleaved frames or a CONTINUATION with no preceding fragment
+  are protocol errors; `:continuation` frames never escape `feed/2`.
+
   Used by `Streaming.H2Codec` to parse both inbound and upstream byte
   streams.
 
   See `specs/022-byte-faithful-http/contracts/internal-modules.md`.
   """
 
-  defstruct buffer: <<>>, max_frame_size: 16_384
+  defstruct buffer: <<>>, max_frame_size: 16_384, header_acc: nil
 
-  @opaque t :: %__MODULE__{buffer: binary(), max_frame_size: pos_integer()}
+  # While a HEADERS/PUSH_PROMISE → CONTINUATION sequence is in flight,
+  # `header_acc` holds the partial header block:
+  #   %{kind: :headers | :push_promise, stream_id: sid,
+  #     end_stream?: boolean, promised_id: pos_integer | nil,
+  #     fragments: iodata, size: bytes-accumulated}
+  @opaque t :: %__MODULE__{
+            buffer: binary(),
+            max_frame_size: pos_integer(),
+            header_acc: map() | nil
+          }
+
+  # Sanity cap on a reassembled header block. A peer can otherwise stream
+  # CONTINUATION frames forever and grow the accumulator unbounded.
+  @max_header_block_size 1_048_576
 
   # Frame type codes (RFC 7540 §6 + RFC 9218 PRIORITY_UPDATE).
   @data 0x0
@@ -50,10 +70,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
     0x6 => :max_header_list_size
   }
 
+  # NOTE: `:headers` frames emitted by `feed/2` always carry a COMPLETE
+  # header block (end_headers is always true) — CONTINUATION reassembly
+  # happens inside the router. The 5-tuple shape is kept for caller
+  # compatibility.
   @type frame ::
-          {:data, pos_integer, boolean, binary()}
+          {:data, pos_integer, boolean, binary(), non_neg_integer}
           | {:headers, pos_integer, boolean, boolean, binary()}
-          | {:continuation, pos_integer, boolean, binary()}
           | {:settings, boolean, keyword()}
           | {:window_update, non_neg_integer, pos_integer}
           | {:rst_stream, pos_integer, non_neg_integer}
@@ -64,18 +87,104 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
           | {:origin, binary()}
           | {:priority_update, pos_integer, binary()}
 
+  # RFC 9113 §6.5.2 value ranges + error codes for validate_settings/1.
+  @max_window 2_147_483_647
+  @rfc_min_max_frame_size 16_384
+  @rfc_max_max_frame_size 16_777_215
+  @h2_protocol_error 0x1
+  @h2_flow_control_error 0x3
+
   @spec new() :: t()
   def new, do: %__MODULE__{}
+
+  @doc """
+  RFC 9113 §6.5.2 SETTINGS value-range validation, shared by the inbound
+  codec and the upstream connection holder so both directions enforce the
+  same ranges. Returns `{:error, error_code, reason}` (numeric H2 error
+  code) for the first violation, else `:ok`. Out-of-range values must be
+  treated as connection errors — notably `max_frame_size` is used raw to
+  size outgoing frames, where 0 crashes the encoder and > 2^24-1 wraps the
+  24-bit length field.
+  """
+  @spec validate_settings(map()) :: :ok | {:error, non_neg_integer(), String.t()}
+  def validate_settings(settings) when is_map(settings) do
+    cond do
+      (v = Map.get(settings, :initial_window_size)) && v > @max_window ->
+        {:error, @h2_flow_control_error, "SETTINGS_INITIAL_WINDOW_SIZE #{v} > 2^31-1"}
+
+      (v = Map.get(settings, :max_frame_size)) &&
+          (v < @rfc_min_max_frame_size or v > @rfc_max_max_frame_size) ->
+        {:error, @h2_protocol_error, "SETTINGS_MAX_FRAME_SIZE #{v} out of range"}
+
+      (v = Map.get(settings, :enable_push)) && v not in [0, 1] ->
+        {:error, @h2_protocol_error, "SETTINGS_ENABLE_PUSH #{v} not 0 or 1"}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc "Bytes received but not yet parsed into a complete frame (partial-frame remainder)."
+  @spec pending(t()) :: binary()
+  def pending(%__MODULE__{buffer: buffer}), do: buffer
 
   @spec feed(t(), binary()) :: {:ok, [frame()], t()} | {:error, term()}
   def feed(%__MODULE__{} = state, bytes) when is_binary(bytes) do
     parse_loop(%__MODULE__{state | buffer: state.buffer <> bytes}, [])
   end
 
+  @doc """
+  Encode a header block as one HEADERS frame plus as many CONTINUATION
+  frames as needed so no single frame payload exceeds `max_frame_size`
+  (RFC 7540 §6.2/§6.10).
+
+  END_STREAM (if `end_stream?`) is set on the HEADERS frame only; END_HEADERS
+  is set on the last frame of the sequence (the HEADERS frame itself when the
+  block fits in one frame).
+  """
+  @spec encode_headers_with_continuation(pos_integer(), iodata(), boolean(), pos_integer()) ::
+          iodata()
+  def encode_headers_with_continuation(stream_id, header_block, end_stream?, max_frame_size)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(max_frame_size) and
+             max_frame_size > 0 do
+    [first | rest] = split_block(IO.iodata_to_binary(header_block), max_frame_size)
+    end_stream_flag = if end_stream?, do: @flag_end_stream, else: 0
+
+    case rest do
+      [] ->
+        [encode_frame(@headers, end_stream_flag ||| @flag_end_headers, stream_id, first)]
+
+      _ ->
+        {middle, [last]} = Enum.split(rest, -1)
+
+        [
+          encode_frame(@headers, end_stream_flag, stream_id, first)
+          | Enum.map(middle, &encode_frame(@continuation, 0, stream_id, &1))
+        ] ++ [encode_frame(@continuation, @flag_end_headers, stream_id, last)]
+    end
+  end
+
+  defp split_block(bin, chunk_size) when byte_size(bin) <= chunk_size, do: [bin]
+
+  defp split_block(bin, chunk_size) do
+    <<head::binary-size(^chunk_size), tail::binary>> = bin
+    [head | split_block(tail, chunk_size)]
+  end
+
+  defp encode_frame(type, flags, stream_id, payload) do
+    <<byte_size(payload)::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  defp left ||| right, do: Bitwise.bor(left, right)
+
   defp parse_loop(%__MODULE__{buffer: buffer} = state, acc) do
     case parse_one(buffer, state.max_frame_size) do
       {:ok, frame, rest} ->
-        parse_loop(%__MODULE__{state | buffer: rest}, [frame | acc])
+        case integrate(%__MODULE__{state | buffer: rest}, frame) do
+          {:emit, out_frame, new_state} -> parse_loop(new_state, [out_frame | acc])
+          {:hold, new_state} -> parse_loop(new_state, acc)
+          {:error, _} = error -> error
+        end
 
       {:skip, rest} ->
         parse_loop(%__MODULE__{state | buffer: rest}, acc)
@@ -85,6 +194,94 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
 
       {:error, _} = error ->
         error
+    end
+  end
+
+  # ── CONTINUATION reassembly (RFC 7540 §6.10) ──────────────────────────────
+  #
+  # A HEADERS/PUSH_PROMISE without END_HEADERS starts an accumulation; only
+  # CONTINUATION frames for the SAME stream may follow until END_HEADERS.
+  # Anything else interleaved is a connection-level PROTOCOL_ERROR.
+
+  # No reassembly in flight.
+  defp integrate(%__MODULE__{header_acc: nil} = state, {:headers, sid, end_stream?, false, block}) do
+    start_header_acc(state, %{
+      kind: :headers,
+      stream_id: sid,
+      end_stream?: end_stream?,
+      promised_id: nil,
+      fragments: block,
+      size: byte_size(block)
+    })
+  end
+
+  defp integrate(
+         %__MODULE__{header_acc: nil} = state,
+         {:push_promise_partial, sid, promised_id, true, block}
+       ) do
+    {:emit, {:push_promise, sid, promised_id, block}, state}
+  end
+
+  defp integrate(
+         %__MODULE__{header_acc: nil} = state,
+         {:push_promise_partial, sid, promised_id, false, block}
+       ) do
+    start_header_acc(state, %{
+      kind: :push_promise,
+      stream_id: sid,
+      end_stream?: false,
+      promised_id: promised_id,
+      fragments: block,
+      size: byte_size(block)
+    })
+  end
+
+  defp integrate(%__MODULE__{header_acc: nil}, {:continuation, _sid, _end_headers?, _block}) do
+    # CONTINUATION with no preceding END_HEADERS-less HEADERS/PUSH_PROMISE.
+    {:error, :unexpected_continuation}
+  end
+
+  defp integrate(%__MODULE__{header_acc: nil} = state, frame), do: {:emit, frame, state}
+
+  # Reassembly in flight: only CONTINUATION on the same stream is legal.
+  defp integrate(
+         %__MODULE__{header_acc: %{stream_id: sid} = acc} = state,
+         {:continuation, sid, end_headers?, block}
+       ) do
+    size = acc.size + byte_size(block)
+
+    cond do
+      size > @max_header_block_size ->
+        {:error, :header_block_too_large}
+
+      end_headers? ->
+        full_block = IO.iodata_to_binary([acc.fragments, block])
+
+        frame =
+          case acc.kind do
+            :headers -> {:headers, acc.stream_id, acc.end_stream?, true, full_block}
+            :push_promise -> {:push_promise, acc.stream_id, acc.promised_id, full_block}
+          end
+
+        {:emit, frame, %__MODULE__{state | header_acc: nil}}
+
+      true ->
+        {:hold,
+         %__MODULE__{state | header_acc: %{acc | fragments: [acc.fragments, block], size: size}}}
+    end
+  end
+
+  defp integrate(%__MODULE__{header_acc: %{}}, _frame) do
+    # Any non-CONTINUATION frame (or CONTINUATION for a different stream)
+    # interleaved in a header-block sequence — connection error per §6.10.
+    {:error, :continuation_interleaved}
+  end
+
+  defp start_header_acc(%__MODULE__{} = state, acc) do
+    if acc.size > @max_header_block_size do
+      {:error, :header_block_too_large}
+    else
+      {:hold, %__MODULE__{state | header_acc: acc}}
     end
   end
 
@@ -100,7 +297,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
          _max_frame_size
        )
        when byte_size(rest) >= length do
-    <<payload::binary-size(length), tail::binary>> = rest
+    <<payload::binary-size(^length), tail::binary>> = rest
 
     case decode_frame(type, flags, stream_id, payload) do
       {:ok, frame} -> {:ok, frame, tail}
@@ -116,7 +313,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
     end_stream = bit_set?(flags, @flag_end_stream)
 
     case strip_padding(flags, payload) do
-      {:ok, data} -> {:ok, {:data, stream_id, end_stream, data}}
+      # `flow_size` is the FULL frame payload length (Pad Length octet + Data +
+      # Padding), which is what the peer debits from its send window per RFC
+      # 7540 §6.9.1 — not `byte_size(data)`. WINDOW_UPDATE crediting must use
+      # `flow_size` or a padding-heavy peer permanently under-credits and stalls.
+      {:ok, data} -> {:ok, {:data, stream_id, end_stream, data, byte_size(payload)}}
       {:error, _} = err -> err
     end
   end
@@ -168,10 +369,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   end
 
   # ── PUSH_PROMISE ──────────────────────────────────────────────────────────
+  # Internal shape (`:push_promise_partial`) carries the END_HEADERS flag so
+  # integrate/2 can reassemble CONTINUATION sequences; the public frame is
+  # always the complete 4-tuple `{:push_promise, sid, promised_id, block}`.
   defp decode_frame(@push_promise, flags, stream_id, payload) when stream_id > 0 do
+    end_headers = bit_set?(flags, @flag_end_headers)
+
     case strip_padding(flags, payload) do
       {:ok, <<_r::1, promised_id::31, header_block::binary>>} ->
-        {:ok, {:push_promise, stream_id, promised_id, header_block}}
+        {:ok, {:push_promise_partial, stream_id, promised_id, end_headers, header_block}}
 
       {:ok, _other} ->
         {:error, :frame_size_error}
@@ -214,6 +420,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   # ── PRIORITY (deprecated by RFC 9113) — silently skip ────────────────────
   defp decode_frame(@priority, _flags, _stream_id, _payload), do: :skip
 
+  # ── W8.9: malformed KNOWN control frames are connection errors ───────────
+  # These previously fell through to the unknown-type catch-all and were
+  # silently discarded — a desynced/malicious peer got no error and left no
+  # trace. RFC 9113 mandates connection errors:
+  #   §6.9 WINDOW_UPDATE length ≠ 4        → FRAME_SIZE_ERROR
+  #   §6.4 RST_STREAM length ≠ 4 / sid = 0 → FRAME_SIZE_ERROR / PROTOCOL_ERROR
+  #   §6.7 PING length ≠ 8 / sid ≠ 0       → FRAME_SIZE_ERROR / PROTOCOL_ERROR
+  #   §6.5 SETTINGS sid ≠ 0                → PROTOCOL_ERROR
+  #   §6.8 GOAWAY sid ≠ 0 / length < 8     → PROTOCOL_ERROR / FRAME_SIZE_ERROR
+  # The matched-clause guards above make these the only way the listed types
+  # reach this point.
+  defp decode_frame(@window_update, _flags, _sid, _payload), do: {:error, :frame_size_error}
+
+  defp decode_frame(@rst_stream, _flags, 0, _payload), do: {:error, :protocol_error}
+  defp decode_frame(@rst_stream, _flags, _sid, _payload), do: {:error, :frame_size_error}
+
+  defp decode_frame(@ping, _flags, 0, _payload), do: {:error, :frame_size_error}
+  defp decode_frame(@ping, _flags, _sid, _payload), do: {:error, :protocol_error}
+
+  defp decode_frame(@settings, _flags, _sid, _payload), do: {:error, :protocol_error}
+
+  defp decode_frame(@goaway, _flags, 0, _payload), do: {:error, :frame_size_error}
+  defp decode_frame(@goaway, _flags, _sid, _payload), do: {:error, :protocol_error}
+
+  # Stream-bound frame types on stream 0 are likewise connection errors, not
+  # unknown types to discard. RFC 9113 mandates PROTOCOL_ERROR:
+  #   §6.1 DATA sid = 0, §6.2 HEADERS sid = 0,
+  #   §6.10 CONTINUATION sid = 0, §6.6 PUSH_PROMISE sid = 0
+  # Silently skipping a stream-0 HEADERS would additionally desync our HPACK
+  # decoder from the peer's encoder dynamic table (the block is never decoded),
+  # deferring the failure to a confusing COMPRESSION_ERROR later.
+  defp decode_frame(@data, _flags, 0, _payload), do: {:error, :protocol_error}
+  defp decode_frame(@headers, _flags, 0, _payload), do: {:error, :protocol_error}
+  defp decode_frame(@continuation, _flags, 0, _payload), do: {:error, :protocol_error}
+  defp decode_frame(@push_promise, _flags, 0, _payload), do: {:error, :protocol_error}
+
   # Unknown / unsupported frame types: per RFC 7540 §4.1, discard.
   defp decode_frame(_type, _flags, _stream_id, _payload), do: :skip
 
@@ -226,7 +468,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
       case payload do
         <<pad_length::8, rest::binary>> when byte_size(rest) >= pad_length ->
           data_length = byte_size(rest) - pad_length
-          <<data::binary-size(data_length), _padding::binary>> = rest
+          <<data::binary-size(^data_length), _padding::binary>> = rest
           {:ok, data}
 
         _ ->

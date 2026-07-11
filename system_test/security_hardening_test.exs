@@ -27,11 +27,10 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
   require Logger
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Use a dedicated IP for security tests to avoid interfering with other tests
   @test_ip {127, 0, 0, 99}
 

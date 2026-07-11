@@ -98,7 +98,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "http2_queue_timeout_ms" => tenant.http2_queue_timeout_ms,
         "http2_fallback_to_http1" => tenant.http2_fallback_to_http1,
         "http2_idle_timeout_ms" => tenant.http2_idle_timeout_ms,
-        "read_timeout_ms" => tenant.read_timeout_ms
+        "read_timeout_ms" => tenant.read_timeout_ms,
+        "upstream_connect_timeout_ms" => tenant.upstream_connect_timeout_ms
       },
       "masking" => %{
         "mask_headers" => tenant.mask_headers || [],

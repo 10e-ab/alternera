@@ -19,6 +19,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
 
   @moduletag :system_test
 
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.SystemTestHelper
@@ -95,7 +97,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
       test_id = "h2-test-#{System.unique_integer([:positive])}"
 
       # Connect through proxy using HTTPS with HTTP/2 ALPN (like load tests)
-      proxy = {:http, "127.0.0.1", 8888, [transport_opts: [ip: {127, 0, 0, 3}]]}
+      proxy = {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: {127, 0, 0, 3}]]}
 
       {:ok, conn} =
         Mint.HTTP.connect(:https, uri.host, uri.port,
@@ -210,11 +212,12 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
       test_id = "h2c-post-#{System.unique_integer([:positive])}"
 
       {:ok, conn} =
-        Mint.HTTP2.connect(:http, "127.0.0.1", 8888, transport_opts: [ip: {127, 0, 0, 3}])
+        Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port, transport_opts: [ip: {127, 0, 0, 3}])
 
       Logger.info("HTTP/2 POST connection established to proxy")
 
-      path = "http://#{uri.host}:#{uri.port}#{uri.path}"
+      # T074: relative `:path` + Host header (see http2_flow_control_test).
+      path = uri.path
 
       headers = [
         {"host", "#{uri.host}:#{uri.port}"},

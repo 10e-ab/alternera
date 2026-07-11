@@ -32,41 +32,6 @@ defmodule ReactiveProxy.Accounts.TenantTest do
       {:ok, tenant} = create_tenant()
       assert tenant.allowed_protocol_bridges == []
     end
-
-    test "new tenant has force_parse_reserialize defaulted to true (spec 021-implement-a-byte)" do
-      {:ok, tenant} = create_tenant()
-      assert tenant.force_parse_reserialize == true
-    end
-  end
-
-  describe "force_parse_reserialize toggle" do
-    setup do
-      {:ok, tenant} = create_tenant()
-      {:ok, tenant: tenant}
-    end
-
-    test "can be flipped to false via update_protocol", %{tenant: tenant} do
-      {:ok, updated} =
-        tenant
-        |> Ash.Changeset.for_update(:update_protocol, %{force_parse_reserialize: false})
-        |> Ash.update(authorize?: false)
-
-      assert updated.force_parse_reserialize == false
-    end
-
-    test "can be flipped back to true", %{tenant: tenant} do
-      {:ok, off} =
-        tenant
-        |> Ash.Changeset.for_update(:update_protocol, %{force_parse_reserialize: false})
-        |> Ash.update(authorize?: false)
-
-      {:ok, on} =
-        off
-        |> Ash.Changeset.for_update(:update_protocol, %{force_parse_reserialize: true})
-        |> Ash.update(authorize?: false)
-
-      assert on.force_parse_reserialize == true
-    end
   end
 
   describe "allowed_inbound_protocols validations" do
@@ -293,6 +258,83 @@ defmodule ReactiveProxy.Accounts.TenantTest do
         |> Ash.update(authorize?: false)
 
       assert updated.protocol_bridging == :any
+    end
+  end
+
+  describe "body pattern regex validations" do
+    setup do
+      {:ok, tenant} = create_tenant()
+      {:ok, tenant: tenant}
+    end
+
+    test "accepts valid redact_body_patterns", %{tenant: tenant} do
+      {:ok, updated} =
+        tenant
+        |> Ash.Changeset.for_update(:update_masking, %{
+          redact_body_patterns: ["password=\\w+"]
+        })
+        |> Ash.update(authorize?: false)
+
+      assert updated.redact_body_patterns == ["password=\\w+"]
+    end
+
+    test "rejects invalid redact_body_patterns", %{tenant: tenant} do
+      result =
+        tenant
+        |> Ash.Changeset.for_update(:update_masking, %{
+          redact_body_patterns: ["[invalid(regex"]
+        })
+        |> Ash.update(authorize?: false)
+
+      assert {:error, %Ash.Error.Invalid{} = error} = result
+      assert Exception.message(error) =~ "[invalid(regex"
+    end
+
+    test "accepts valid mask_body_patterns", %{tenant: tenant} do
+      {:ok, updated} =
+        tenant
+        |> Ash.Changeset.for_update(:update_masking, %{
+          mask_body_patterns: ["token=\\d+"]
+        })
+        |> Ash.update(authorize?: false)
+
+      assert updated.mask_body_patterns == ["token=\\d+"]
+    end
+
+    test "rejects invalid mask_body_patterns", %{tenant: tenant} do
+      result =
+        tenant
+        |> Ash.Changeset.for_update(:update_masking, %{
+          mask_body_patterns: ["("]
+        })
+        |> Ash.update(authorize?: false)
+
+      assert {:error, %Ash.Error.Invalid{} = error} = result
+      assert Exception.message(error) =~ "invalid regex pattern"
+    end
+
+    test "accepts empty pattern lists", %{tenant: tenant} do
+      {:ok, updated} =
+        tenant
+        |> Ash.Changeset.for_update(:update_masking, %{
+          mask_body_patterns: [],
+          redact_body_patterns: []
+        })
+        |> Ash.update(authorize?: false)
+
+      assert updated.mask_body_patterns == []
+      assert updated.redact_body_patterns == []
+    end
+
+    test "generic update also validates body patterns", %{tenant: tenant} do
+      result =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{
+          redact_body_patterns: ["[bad"]
+        })
+        |> Ash.update(authorize?: false)
+
+      assert {:error, _} = result
     end
   end
 

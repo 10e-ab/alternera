@@ -19,13 +19,16 @@ defmodule ReactiveProxy.Policies.SharesTenantWithActor do
   def describe(_opts), do: "actor is tenant_admin in a shared tenant"
 
   @impl true
-  def filter(actor, _authorizer, _opts) do
+  def filter(_actor, _authorizer, _opts) do
+    # `^actor(:id)` (template, filled by Ash) rather than eager `^actor.id`:
+    # the generated `strict_check(nil, …)` probes this filter with a nil actor,
+    # which must deny rather than raise on `nil.id`.
     Ash.Expr.expr(
       exists(
         tenant_memberships,
         tenant_id in fragment(
           "SELECT tenant_id FROM user_tenant_memberships WHERE user_id = ? AND role = ?",
-          ^actor.id,
+          ^actor(:id),
           ^@required_role
         )
       )

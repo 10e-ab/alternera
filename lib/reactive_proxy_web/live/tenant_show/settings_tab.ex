@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
@@ -35,6 +35,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   @pool_tuning_fields [
     :http1_pool_size,
+    :streaming_h1_pool_size,
     :http1_pool_timeout_ms,
     :http1_idle_timeout_ms,
     :http2_max_connections_per_host,
@@ -46,6 +47,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :http2_fallback_to_http1,
     :http2_idle_timeout_ms,
     :read_timeout_ms,
+    :upstream_connect_timeout_ms,
     :inbound_http2_max_concurrent_streams
   ]
 
@@ -162,14 +164,18 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   def handle_event("force_apply_pools", _params, socket) do
     tenant = socket.assigns.tenant
 
-    # Force remove all pools for this tenant - new pools will be created with current settings
-    removed_count = MintPoolHttpClient.remove_pools(tenant.id)
+    # Force remove all pools for this tenant. New connections are
+    # spawned lazily under the current settings.
+    streaming_h1 = H1ConnectionPool.stop_tenant(tenant.id)
+    streaming_h2 = H2ConnectionHolder.stop_tenant(tenant.id)
+    total_removed = streaming_h1 + streaming_h2
 
     Logger.info(
-      "Force applied pool settings for tenant #{tenant.id}: removed #{removed_count} pools"
+      "Force applied pool settings for tenant #{tenant.id}: removed #{total_removed} " <>
+        "(streaming_h1=#{streaming_h1} streaming_h2=#{streaming_h2})"
     )
 
-    notify_parent({:success, "Pool settings applied. #{removed_count} pools cleared."})
+    notify_parent({:success, "Pool settings applied. #{total_removed} pools cleared."})
 
     {:noreply, socket}
   end
@@ -273,16 +279,14 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "allowed_protocol_bridges" => Enum.map(tenant.allowed_protocol_bridges || [], &to_string/1),
       "retry_policy" => to_string(tenant.retry_policy || :safe),
       "enable_response_decompression" => tenant.enable_response_decompression != false,
-      "enable_byte_faithful" =>
-        if(is_boolean(tenant.force_parse_reserialize),
-          do: to_string(tenant.force_parse_reserialize == false),
-          else: "false"
-        ),
       # Feature 023 streaming — body_inspect_max_bytes is operator-tunable;
-      # the two derived booleans are read-only (rule compiler writes them).
+      # body_inspection_required is read-only (rule compiler writes it).
       "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
       "body_inspection_required" => to_string(tenant.body_inspection_required || false),
-      "body_mutation_required" => to_string(tenant.body_mutation_required || false)
+      # T112: Bridge operator controls (FR-013).
+      "streaming_bridge_h2_to_h1" => to_string(tenant.streaming_bridge_h2_to_h1 || :auto),
+      "streaming_bridge_h1_to_h2" => to_string(tenant.streaming_bridge_h1_to_h2 || :auto),
+      "bridge_refusal_action" => to_string(tenant.bridge_refusal_action || :error)
     }
   end
 
@@ -428,8 +432,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       allowed_outbound_protocols: parse_atom_list_field(params["allowed_outbound_protocols"]),
       retry_policy: safe_to_existing_atom(params["retry_policy"]),
       enable_response_decompression: params["enable_response_decompression"] == "true",
-      force_parse_reserialize: params["enable_byte_faithful"] != "true",
-      body_inspect_max_bytes: parse_integer_field(params["body_inspect_max_bytes"]) || 1_048_576
+      body_inspect_max_bytes: parse_integer_field(params["body_inspect_max_bytes"]) || 1_048_576,
+      # T112: Bridge operator controls (FR-013).
+      streaming_bridge_h2_to_h1: safe_to_existing_atom(params["streaming_bridge_h2_to_h1"]),
+      streaming_bridge_h1_to_h2: safe_to_existing_atom(params["streaming_bridge_h1_to_h2"]),
+      bridge_refusal_action: safe_to_existing_atom(params["bridge_refusal_action"])
     }
 
     # Protocol bridging is a PRO feature — strip from params on Free tier
@@ -474,6 +481,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp build_section_update_params("pool_tuning", params) do
     %{
       http1_pool_size: parse_integer_field(params["http1_pool_size"]),
+      streaming_h1_pool_size: parse_integer_field(params["streaming_h1_pool_size"]),
       http1_pool_timeout_ms: parse_integer_field(params["http1_pool_timeout_ms"]),
       http1_idle_timeout_ms: parse_integer_field(params["http1_idle_timeout_ms"]),
       http2_max_connections_per_host:
@@ -486,6 +494,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       http2_fallback_to_http1: parse_boolean_field(params["http2_fallback_to_http1"]),
       http2_idle_timeout_ms: parse_integer_field(params["http2_idle_timeout_ms"]),
       read_timeout_ms: parse_integer_field(params["read_timeout_ms"]),
+      upstream_connect_timeout_ms: parse_integer_field(params["upstream_connect_timeout_ms"]),
       inbound_http2_max_concurrent_streams:
         parse_integer_field(params["inbound_http2_max_concurrent_streams"])
     }
@@ -622,7 +631,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     bridging_changed = protocol_field_changed?(update_params, :protocol_bridging, tenant)
 
     if outbound_changed || inbound_changed || bridging_changed do
-      MintPoolHttpClient.remove_pools(tenant.id)
+      H1ConnectionPool.stop_tenant(tenant.id)
+      H2ConnectionHolder.stop_tenant(tenant.id)
 
       Logger.info(
         "Cleared connection pools for tenant #{tenant.id} due to protocol settings change"

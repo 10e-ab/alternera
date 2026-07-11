@@ -23,6 +23,8 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
   @moduletag :system_test
 
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
@@ -414,7 +416,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       {:ok, tcp_socket} =
         :gen_tcp.connect(
           ~c"127.0.0.1",
-          8888,
+          @proxy_port,
           [:binary, active: false, ip: {127, 0, 0, 3}],
           10_000
         )
@@ -516,7 +518,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       {:ok, tcp_socket} =
         :gen_tcp.connect(
           ~c"127.0.0.1",
-          8888,
+          @proxy_port,
           [:binary, active: false, ip: {127, 0, 0, 3}],
           10_000
         )

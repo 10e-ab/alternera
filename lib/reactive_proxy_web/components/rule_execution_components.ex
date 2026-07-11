@@ -496,7 +496,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 id={"transformations-#{execution.id}"}
               >
                 <div class="divide-y divide-gray-200 dark:divide-gray-700">
-                  <%= for {type, details} <- execution.transformations_applied || %{} do %>
+                  <%= for {type, details} <- execution.transformations_applied do %>
                     <div class="py-2 first:pt-0 last:pb-0">
                       {render_transformation(type, details)}
                     </div>
@@ -654,14 +654,9 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   defp get_host_from_url(_), do: "unknown"
 
   defp get_path_from_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{path: path, query: query} ->
-        full_path = path || "/"
-        if query, do: "#{full_path}?#{query}", else: full_path
-
-      _ ->
-        "/"
-    end
+    %URI{path: path, query: query} = URI.parse(url)
+    full_path = path || "/"
+    if query, do: "#{full_path}?#{query}", else: full_path
   end
 
   defp get_path_from_url(_), do: "/"
@@ -775,8 +770,6 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   defp format_transformation_details(details) when is_map(details) do
     Enum.map_join(details, ", ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
   end
-
-  defp format_transformation_details(details), do: inspect(details)
 
   defp build_edit_link(base_path, nil), do: base_path
 

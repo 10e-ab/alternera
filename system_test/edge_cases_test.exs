@@ -32,7 +32,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @system_test_ip {127, 0, 0, 3}
 
   setup_all do
@@ -773,7 +773,6 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
       end
     end
 
-    @tag :byte_faithful_incompatible
     test "handles HTTP/0.9 style request" do
       {:ok, socket} = connect_to_proxy()
 

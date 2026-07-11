@@ -332,6 +332,16 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       constraints min: 0
     end
 
+    attribute :messages_recording_skipped, :integer do
+      default 0
+      allow_nil? false
+
+      description "Number of oversized messages skipped by the frame recorder, marking a recording gap for this session (see docs/WS_RECORDER_DROP_RETHINK.md L1.2)"
+
+      public? true
+      constraints min: 0
+    end
+
     attribute :close_code, :integer do
       description "WebSocket close code (1000-4999)"
       public? true
@@ -340,6 +350,14 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
 
     attribute :close_reason, :string do
       description "Reason for WebSocket connection closure"
+      public? true
+    end
+
+    attribute :recording_stopped_reason, :string do
+      allow_nil? true
+
+      description "Reason the frame recorder stopped for this session, marking a recording gap so it is never invisible (see docs/WS_RECORDER_DROP_RETHINK.md L1.2)"
+
       public? true
     end
 

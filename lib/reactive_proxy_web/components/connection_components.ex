@@ -16,8 +16,14 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
 
   def inbound_connection_table(assigns) do
     ~H"""
+    <%!-- Distinct table id per direction: the ResizableTable hook keys its
+          persisted column widths, injected stylesheet, and stale-width scrub
+          by this id. Sharing one id between the two tables let a stale pixel
+          width for an outbound-only column survive the mount-time scrub
+          (which only sees the inbound columns) and pin the outbound Host
+          column, so the table stopped filling the screen. --%>
     <.reactive_expandable_table
-      id="connections-stream"
+      id="connections-stream-inbound"
       rows={@stream}
       row_id={fn conn -> conn.id end}
       empty_message="No inbound connections found."
@@ -55,6 +61,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           close_reason={conn.close_reason}
         />
       </:col>
+      <:col :let={conn} label="Close Reason" class="hidden lg:block w-44">
+        <span class="text-xs text-gray-500 dark:text-gray-400 truncate">
+          {format_close_reason(conn.close_reason)}
+        </span>
+      </:col>
       <:expanded :let={conn}>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           <div class="space-y-6">
@@ -63,6 +74,12 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
               <.details_field
                 label="Client"
                 value={"#{conn.client_ip}:#{conn.client_port || "?"}"}
+                monospace
+              />
+              <.details_field
+                :if={conn[:local_ip]}
+                label="Local Address"
+                value={"#{conn.local_ip}:#{conn.local_port || "?"}"}
                 monospace
               />
               <.details_field
@@ -79,15 +96,77 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 label="Auth Method"
                 value={String.upcase(to_string(conn.auth_method))}
               />
+              <%!-- display_name resolves via a proxy_users join (DB rows) or
+                    rides the open-broadcast (live rows); a deleted user's
+                    connections fall back to the raw id --%>
+              <.details_field
+                :if={conn[:proxy_user_id]}
+                label="Proxy User"
+                value={conn[:proxy_user_display_name] || conn.proxy_user_id}
+                monospace={is_nil(conn[:proxy_user_display_name])}
+              />
               <.details_field
                 :if={conn.close_reason}
                 label="Close Reason"
                 value={format_close_reason(conn.close_reason)}
               />
               <.details_field
+                :if={conn[:close_initiator]}
+                label="Closed By"
+                value={String.capitalize(conn.close_initiator)}
+              />
+              <.details_field
+                :if={conn[:goaway_error_code]}
+                label="GOAWAY Code"
+                value={conn.goaway_error_code}
+                monospace
+              />
+              <%!-- nil = the connection never carried a request (e.g. a
+                    browser speculative preconnect) --%>
+              <.details_field
+                :if={conn[:time_to_first_request_ms]}
+                label="First Request After"
+                value={format_duration_ms(conn.time_to_first_request_ms)}
+              />
+              <.details_field
+                :if={conn[:idle_ms_at_close]}
+                label="Idle At Close"
+                value={format_duration_ms(conn.idle_ms_at_close)}
+              />
+              <%!-- Client-advertised HTTP/2 SETTINGS. Only meaningful once the
+                    client actually established an H2 session (sent its preface +
+                    SETTINGS). A connection that ALPN-negotiated h2 but timed out
+                    before the preface sent no SETTINGS at all, so we must not
+                    render a SETTINGS-derived claim for it (see
+                    h2_session_established?/1). When a session WAS established
+                    and MAX_CONCURRENT_STREAMS was omitted, RFC 9113 §6.5.2 says
+                    there is no limit — Chrome always omits it (it only caps
+                    server push, which Chrome disables). --%>
+              <.details_field
+                :if={h2_connection?(conn)}
+                label="Client Max Streams"
+                value={client_max_streams_display(conn)}
+              />
+              <.details_field
+                :if={conn[:client_initial_window_size]}
+                label="Client Window Size"
+                value={format_bytes(conn.client_initial_window_size)}
+              />
+              <.details_field
                 :if={(conn[:total_request_count] || 0) > 0}
                 label="Requests"
                 value={to_string(conn.total_request_count)}
+              />
+              <%!-- Only shown for CLOSED HTTP/2 connections: the value is final
+                    there (0 included). Active rows don't show it — the counter
+                    is only flushed to the row periodically, so a live value
+                    could be stale and mislead during an incident. Stream
+                    refusal is an HTTP/2 concept (h2c rows are type "http2";
+                    TLS-h2 rows are "https" + ALPN "h2"), so H1 rows skip it. --%>
+              <.details_field
+                :if={conn[:disconnected_at] != nil and h2_connection?(conn)}
+                label="Streams Refused"
+                value={format_streams_refused(conn)}
               />
               <.details_field
                 :if={(conn[:bytes_received] || 0) > 0}
@@ -127,6 +206,13 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                   :if={conn.handshake_duration_us}
                   label="Handshake Duration"
                   value={"#{format_microseconds(conn.handshake_duration_us)}"}
+                />
+                <%!-- nil = unknown (e.g. passthrough rows, where we never
+                      terminate TLS) — omitted rather than shown as a claim --%>
+                <.details_field
+                  :if={is_boolean(conn[:tls_session_resumed])}
+                  label="Session Resumption"
+                  value={session_resumption_display(conn.tls_session_resumed)}
                 />
                 <.details_field
                   :if={conn.proxy_cert_subject}
@@ -214,8 +300,9 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
 
   def outbound_connection_table(assigns) do
     ~H"""
+    <%!-- See the inbound table above for why the id is per-direction. --%>
     <.reactive_expandable_table
-      id="connections-stream"
+      id="connections-stream-outbound"
       rows={@stream}
       row_id={fn conn -> conn.id end}
       empty_message="No outbound connections found."
@@ -253,10 +340,18 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           close_reason={conn.close_reason}
         />
       </:col>
+      <:col :let={conn} label="Close Reason" class="hidden lg:block w-44">
+        <span class="text-xs text-gray-500 dark:text-gray-400 truncate">
+          {format_close_reason(conn.close_reason)}
+        </span>
+      </:col>
       <:expanded :let={conn}>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           <div class="space-y-6">
             <.details_section title="Connection Details">
+              <%!-- Outbound rows have no numeric per-connection id; the row
+                    UUID is what the Connection ID filter searches. --%>
+              <.details_field label="Connection ID" value={conn.id} monospace />
               <.details_field label="Host" value={"#{conn.host}:#{conn.port}"} monospace />
               <.details_field label="Type" value={to_string(conn.connection_type)} />
               <.details_field label="Pool Type">
@@ -276,6 +371,17 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 :if={conn.close_reason}
                 label="Close Reason"
                 value={format_close_reason(conn.close_reason)}
+              />
+              <.details_field
+                :if={conn[:goaway_error_code]}
+                label="GOAWAY Code"
+                value={conn.goaway_error_code}
+                monospace
+              />
+              <.details_field
+                :if={conn[:tcp_connect_duration_us]}
+                label="TCP Connect"
+                value={format_microseconds(conn.tcp_connect_duration_us)}
               />
               <.details_field
                 :if={(conn[:total_request_count] || 0) > 0}
@@ -319,6 +425,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                   :if={conn.handshake_duration_us}
                   label="Handshake Duration"
                   value={"#{format_microseconds(conn.handshake_duration_us)}"}
+                />
+                <.details_field
+                  :if={is_boolean(conn[:tls_session_resumed])}
+                  label="Session Resumption"
+                  value={session_resumption_display(conn.tls_session_resumed)}
                 />
                 <.details_field
                   :if={conn.server_cert_subject}
@@ -460,8 +571,6 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
 
   # --- Helpers ---
 
-  defp format_duration(_connected_at, nil), do: "-"
-
   defp format_duration(connected_at, disconnected_at) do
     diff_seconds = DateTime.diff(disconnected_at, connected_at, :second)
 
@@ -495,6 +604,56 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
 
   defp format_microseconds(_), do: "-"
 
+  defp session_resumption_display(true), do: "Resumed (abbreviated handshake)"
+  defp session_resumption_display(false), do: "Full handshake"
+
+  defp h2_connection?(conn) do
+    to_string(conn[:connection_type] || "") == "http2" or conn[:alpn_protocol] == "h2"
+  end
+
+  # Close reasons that mean the client ALPN-negotiated h2 but never actually
+  # spoke HTTP/2 — no connection preface, therefore no client SETTINGS frame.
+  # For these, any SETTINGS-derived value is genuinely unknown, not "default".
+  @preface_never_established ~w(
+    h2_preface_timeout closed_before_preface invalid_h2_preface h2_preface_error
+  )
+
+  defp h2_session_established?(conn) do
+    to_string(conn[:close_reason] || "") not in @preface_never_established
+  end
+
+  # "Client Max Streams" rendering:
+  #   * a value the client advertised → the number
+  #   * H2 session established but value omitted → RFC 9113 §6.5.2 "unlimited"
+  #   * no H2 session (preface never arrived) → unknown, not a SETTINGS claim
+  defp client_max_streams_display(conn) do
+    cond do
+      conn[:client_max_concurrent_streams] ->
+        to_string(conn.client_max_concurrent_streams)
+
+      h2_session_established?(conn) ->
+        "Not advertised (unlimited)"
+
+      true ->
+        "— (no HTTP/2 session)"
+    end
+  end
+
+  # "14 (budget: 12, no_capacity: 2)" — count plus per-reason breakdown of
+  # streams this connection had refused with RST_STREAM(REFUSED_STREAM).
+  # Nil-safe because live :inbound_open broadcast payloads don't carry the
+  # counter fields.
+  defp format_streams_refused(conn) do
+    count = to_string(conn[:streams_refused_count] || 0)
+
+    breakdown =
+      (conn[:streams_refused_reasons] || %{})
+      |> Enum.sort_by(fn {_reason, n} -> -n end)
+      |> Enum.map_join(", ", fn {reason, n} -> "#{reason}: #{n}" end)
+
+    if breakdown == "", do: count, else: "#{count} (#{breakdown})"
+  end
+
   defp format_bytes(nil), do: "-"
   defp format_bytes(bytes) when is_integer(bytes) and bytes < 0, do: "0 B"
 
@@ -508,6 +667,14 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   end
 
   defp format_bytes(_), do: "-"
+
+  defp format_duration_ms(nil), do: "-"
+  defp format_duration_ms(ms) when ms < 1_000, do: "#{ms}ms"
+
+  defp format_duration_ms(ms) when ms < 60_000,
+    do: "#{Float.round(ms / 1_000, 1)}s"
+
+  defp format_duration_ms(ms), do: "#{div(ms, 60_000)}m #{div(rem(ms, 60_000), 1_000)}s"
 
   defp format_close_reason(nil), do: "-"
 

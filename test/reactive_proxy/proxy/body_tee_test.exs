@@ -144,6 +144,72 @@ defmodule ReactiveProxy.Proxy.BodyTeeTest do
       assert File.read!(path) == "aaaaabbbbbccccc"
     end
 
+    test "mid-stream write failure removes partial file and reports capture failure" do
+      tee =
+        BodyTee.init(
+          on_overflow: :spill_to_file,
+          threshold: 5,
+          tenant_id: nil,
+          record_id: "rec-#{:rand.uniform(1_000_000)}",
+          url: "https://example.com/broken",
+          content_type: "text/plain"
+        )
+        |> BodyTee.capture("aaaaa")
+        |> BodyTee.capture("bbbbb")
+
+      # In file mode with 10 bytes on disk. Close the fd out from under the
+      # tee so the next IO.binwrite deterministically fails.
+      assert tee.mode == :file
+      path = tee.file_path
+      assert File.exists?(path)
+      :ok = File.close(tee.fd)
+
+      # (test env runs with `config :logger, level: :none`, so we assert
+      # on tee state rather than on the emitted error log)
+      tee = BodyTee.capture(tee, "ccccc")
+
+      # The partial file is gone — no orphan on disk, no dangling path.
+      refute File.exists?(path)
+      assert tee.file_path == nil
+      assert tee.capture_failed?
+
+      # Subsequent bytes are discarded but still counted.
+      tee = BodyTee.capture(tee, "ddddd")
+      assert {:capture_failed, 20} = BodyTee.finalize(tee)
+    end
+
+    test "to_recording_result/2 shapes capture failure as an explicit capture_failed marker (L1.5)" do
+      tee =
+        BodyTee.init(
+          on_overflow: :spill_to_file,
+          threshold: 4,
+          tenant_id: nil,
+          record_id: "rec-#{:rand.uniform(1_000_000)}",
+          url: "https://example.com/broken2",
+          content_type: "text/plain"
+        )
+        |> BodyTee.capture("aaaabbbb")
+
+      assert tee.mode == :file
+      :ok = File.close(tee.fd)
+
+      tee = BodyTee.capture(tee, "cccc")
+      result = BodyTee.to_recording_result(tee, %{"Content-Type" => "text/plain"})
+
+      # Empty body + a pre-baked :capture_failed storage map: no content,
+      # honest size, and an explicit marker so the lost body is
+      # distinguishable in the DB from a genuinely empty one
+      # (docs/WS_RECORDER_DROP_RETHINK.md L1.5). Crucially NOT
+      # {:ok, %{content: <<>>, storage_type: :inline_text, ...}} which would
+      # claim an empty prefix was captured.
+      assert {<<>>, 12, {:ok, storage}, "text/plain"} = result
+      assert storage.storage_type == :capture_failed
+      assert storage.content == nil
+      assert storage.file_path == nil
+      assert storage.size == 12
+      assert storage.is_truncated
+    end
+
     test "discard/1 closes file and removes it" do
       tee =
         BodyTee.init(

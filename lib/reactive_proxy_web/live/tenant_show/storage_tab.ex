@@ -471,7 +471,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     first_chunk_size = rem(len, 3)
     first_chunk_size = if first_chunk_size == 0, do: 3, else: first_chunk_size
 
-    <<first::binary-size(first_chunk_size), rest::binary>> = str
+    <<first::binary-size(^first_chunk_size), rest::binary>> = str
     first <> do_insert_commas(rest)
   end
 

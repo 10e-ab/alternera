@@ -8,13 +8,14 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.InternalAuth
   alias ReactiveProxy.Testing.Assertions.Evaluator
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.VariableSubstitutor
 
   @proxy_host "127.0.0.1"
-  @proxy_port 8888
   @default_timeout 30_000
 
   # Known HTTP methods (RFC 9110 + RFC 5789) - prevents atom table exhaustion
@@ -180,7 +181,6 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     base_headers =
       (test.request_headers || %{})
       |> Map.put("REACTIVE-PROXY-REQUEST-TEST-ID", test.id)
-      |> Map.put("REACTIVE-PROXY-REQUEST-TEST-TENANT", tenant_id)
 
     # Add scenario execution ID if present (to link mock executions)
     headers =
@@ -194,6 +194,13 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     # Build request body
     body = get_request_body(test)
 
+    # Attribute the probe to the test's tenant via a single-use loopback token
+    # (`Proxy-Authorization: Internal <token>`). Loopback IP auth would attribute
+    # the probe to whoever owns 127.0.0.1, not the test's tenant. Sent via Mint's
+    # `:proxy_headers` so it rides the CONNECT for https and the absolute-form
+    # request for http; the proxy consumes it and never forwards it upstream.
+    token = InternalAuth.issue(tenant_id, record_exchange: true)
+
     # Configure Req to use proxy
     # Use decode_body: false to get raw response body as string
     # (Req auto-decodes JSON to maps otherwise, breaking our assertions)
@@ -203,7 +210,8 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       headers: headers,
       body: body,
       connect_options: [
-        proxy: {:http, @proxy_host, @proxy_port, []},
+        proxy: {:http, @proxy_host, HttpProxyServer.bound_port(), []},
+        proxy_headers: [{"proxy-authorization", "Internal " <> token}],
         timeout: timeout
       ],
       receive_timeout: timeout,

@@ -29,37 +29,62 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerPathDispatchTest do
   end
 
   describe "PathSelector dispatch decisions" do
-    test "HTTP/1.1 plain selects :byte_faithful" do
-      assert PathSelector.select(:http1, nil, []) == :byte_faithful
+    test "HTTP/1.1 plain selects streaming forward" do
+      assert {:streaming_forward, :h1} = PathSelector.select(:http1, nil, [])
     end
 
     test "HTTP/1 with h2c upgrade selects :parse_reserialize" do
       assert PathSelector.select(:http1_h2c_upgrade, nil, []) == :parse_reserialize
     end
 
-    test "HTTP/2 prior knowledge selects :parse_reserialize" do
-      assert PathSelector.select(:http2_prior_knowledge, nil, []) == :parse_reserialize
-    end
-
-    test "force_parse_reserialize: true short-circuits HTTP/1 to :parse_reserialize" do
-      assert PathSelector.select(:http1, nil, force_parse_reserialize: true) ==
-               :parse_reserialize
+    test "HTTP/2 prior knowledge selects streaming forward (streaming holder)" do
+      # Post-T076 all H2 inbound routes through the streaming H2 holder
+      # (`decide/1` rule 3: only :h2c_upgrade defers to legacy). So
+      # prior-knowledge H2 is a streaming decision, not :parse_reserialize.
+      assert {:streaming_forward, :h2_cleartext} =
+               PathSelector.select(:http2_prior_knowledge, nil, [])
     end
   end
 
   describe "HttpProxyServer wiring" do
     @tag :integration
-    test "byte-faithful decision dispatches to ByteFaithfulForward.handle_connection/5" do
-      # Verified end-to-end via system tests (T011-T019). Unit-level wiring
-      # is asserted via the telemetry event emitted by PathSelector.
+    test "streaming decision is emitted by PathSelector for plain HTTP/1.1" do
+      # Post-T107 every H1 decision is served by the H1 streaming pool path
+      # (`H1PoolForwarder`); this asserts only the PathSelector decision label
+      # via the telemetry event. End-to-end wiring is covered by system tests.
       PathSelector.select(:http1, nil, [])
-      assert_receive {:telemetry, @telemetry_event, _, %{decision: :byte_faithful}}
+      assert_receive {:telemetry, @telemetry_event, _, %{decision: :streaming}}
     end
 
     @tag :integration
     test "parse-reserialize decision dispatches to existing handler" do
       PathSelector.select(:http2, nil, [])
       assert_receive {:telemetry, @telemetry_event, _, %{decision: :parse_reserialize}}
+    end
+  end
+
+  describe "connect_bound_initial_data?/1 — fragmented CONNECT routing (W8.12)" do
+    alias ReactiveProxy.Proxy.HttpProxyServer
+
+    test "complete CONNECT head routes to the parse front door" do
+      assert HttpProxyServer.connect_bound_initial_data?("CONNECT example.com:443 HTTP/1.1\r\n")
+    end
+
+    test "fragments that are prefixes of \"CONNECT \" also route there" do
+      # Pre-fix only the full "CONNECT " prefix matched; a first segment of
+      # "CONN" fell through to the streaming H1 codec, which then parsed the
+      # completed CONNECT as a regular request (mis-tunneled MITM traffic).
+      for frag <- ["C", "CO", "CON", "CONN", "CONNE", "CONNEC", "CONNECT"] do
+        assert HttpProxyServer.connect_bound_initial_data?(frag),
+               "expected #{inspect(frag)} to be CONNECT-bound"
+      end
+    end
+
+    test "non-CONNECT data does not" do
+      refute HttpProxyServer.connect_bound_initial_data?("GET / HTTP/1.1\r\n")
+      refute HttpProxyServer.connect_bound_initial_data?("G")
+      refute HttpProxyServer.connect_bound_initial_data?("CONNECTX / HTTP/1.1\r\n")
+      refute HttpProxyServer.connect_bound_initial_data?("")
     end
   end
 

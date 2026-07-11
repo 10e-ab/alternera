@@ -30,6 +30,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
 
   @client_ip {127, 0, 0, 3}
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
@@ -55,7 +56,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
     {upstream_port, server_task} = start_h2c_capture_upstream(1)
 
     {:ok, conn} =
-      Mint.HTTP2.connect(:http, "127.0.0.1", 8888,
+      Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port,
         transport_opts: [ip: @client_ip],
         mode: :passive
       )
@@ -66,7 +67,10 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
            "Expected Mint.HTTP2 conn, got: #{inspect(conn.__struct__)}"
 
     # Now make a request to validate the connection is fully alive.
-    path = "http://127.0.0.1:#{upstream_port}/h2c"
+    # T074: relative `:path` + Host header. `:authority` (= proxy itself)
+    # trips the self-loop branch in `Http2Handler.attempt_byte_faithful`,
+    # which uses the Host header as the upstream override.
+    path = "/h2c"
 
     headers = [
       {"host", "127.0.0.1:#{upstream_port}"},
@@ -95,14 +99,14 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
     {upstream_port, server_task} = start_h2c_capture_upstream(3)
 
     {:ok, conn} =
-      Mint.HTTP2.connect(:http, "127.0.0.1", 8888,
+      Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port,
         transport_opts: [ip: @client_ip],
         mode: :passive
       )
 
     {conn, refs} =
       Enum.reduce(1..3, {conn, []}, fn i, {c, acc} ->
-        path = "http://127.0.0.1:#{upstream_port}/mux-#{i}"
+        path = "/mux-#{i}"
 
         headers = [
           {"host", "127.0.0.1:#{upstream_port}"},
@@ -144,7 +148,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
     {upstream_port, server_task} = start_h2c_capture_upstream(1)
 
     {:ok, conn} =
-      Mint.HTTP2.connect(:http, "127.0.0.1", 8888,
+      Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port,
         transport_opts: [ip: @client_ip],
         mode: :passive
       )
@@ -157,8 +161,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
       {"x-test-marker", "h2c-data-fidelity"}
     ]
 
-    {:ok, conn, ref} =
-      Mint.HTTP2.request(conn, "POST", "http://127.0.0.1:#{upstream_port}/upload", headers, body)
+    {:ok, conn, ref} = Mint.HTTP2.request(conn, "POST", "/upload", headers, body)
 
     _ = receive_response(conn, ref, 5_000)
     Mint.HTTP2.close(conn)

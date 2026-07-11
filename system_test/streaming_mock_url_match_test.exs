@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -28,10 +28,10 @@ defmodule ReactiveProxy.SystemTest.StreamingMockUrlMatchTest do
   @moduletag :streaming
 
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
 
   setup_all do
@@ -196,8 +196,12 @@ defmodule ReactiveProxy.SystemTest.StreamingMockUrlMatchTest do
     exchange = wait_for_recording(test_id, 5_000)
     assert exchange != nil, "Exchange not recorded for #{test_id}"
 
-    assert exchange.forwarding_mode == :mock,
-           "Mock fire must record forwarding_mode :mock — got #{inspect(exchange.forwarding_mode)}"
+    # forwarding_mode was removed; the reliable mock signal is the recorded test
+    # execution (executed_test_id / test_executed), not the protocol — a mock and
+    # a real H1→H1 forward both record protocol_version "HTTP/1.1".
+    assert exchange.test_executed == true and exchange.executed_test_id == mock.id,
+           "Mock fire must record the executed mock test — got test_executed=" <>
+             "#{inspect(exchange.test_executed)} executed_test_id=#{inspect(exchange.executed_test_id)}"
   end
 
   # ------------------------------------------------------------------

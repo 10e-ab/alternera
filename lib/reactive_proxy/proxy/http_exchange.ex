@@ -141,9 +141,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :proxy_overhead_us,
         # Trailing headers
         :request_trailing_headers,
-        :response_trailing_headers,
-        # Forwarding mode tracking
-        :forwarding_mode
+        :response_trailing_headers
       ]
     end
 
@@ -471,7 +469,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     defp round_up_to_end_of_minute(dt), do: dt
 
-    defp parse_datetime(nil), do: {:error, nil}
     defp parse_datetime(""), do: {:error, :empty}
 
     defp parse_datetime(datetime_str) do
@@ -511,7 +508,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
             :gt -> filter(query, request_body_size > ^size)
             :lt -> filter(query, request_body_size < ^size)
             :eq -> filter(query, request_body_size == ^size)
-            _ -> query
           end
 
         _ ->
@@ -531,7 +527,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
             :gt -> filter(query, response_body_size > ^size)
             :lt -> filter(query, response_body_size < ^size)
             :eq -> filter(query, response_body_size == ^size)
-            _ -> query
           end
 
         _ ->
@@ -546,7 +541,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       "GB" => 1024 * 1024 * 1024
     }
 
-    defp parse_body_size(nil), do: :error
     defp parse_body_size(""), do: :error
 
     defp parse_body_size(size_str) do
@@ -664,8 +658,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     attribute :request_storage_type, :atom do
-      description "How the request body is stored: inline_text, inline_binary, or file"
-      constraints one_of: [:inline_text, :inline_binary, :file]
+      description "How the request body is stored: inline_text, inline_binary, file, or capture_failed (the bytes were lost to a storage failure — stored content is empty but the size is honest, so a lost body is distinguishable from a genuinely empty one; see docs/WS_RECORDER_DROP_RETHINK.md L1.5)"
+      constraints one_of: [:inline_text, :inline_binary, :file, :capture_failed]
     end
 
     attribute :request_is_truncated, :boolean do
@@ -767,8 +761,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     attribute :response_storage_type, :atom do
-      description "How the response body is stored: inline_text, inline_binary, or file"
-      constraints one_of: [:inline_text, :inline_binary, :file]
+      description "How the response body is stored: inline_text, inline_binary, file, or capture_failed (the bytes were lost to a storage failure — stored content is empty but the size is honest, so a lost body is distinguishable from a genuinely empty one; see docs/WS_RECORDER_DROP_RETHINK.md L1.5)"
+      constraints one_of: [:inline_text, :inline_binary, :file, :capture_failed]
     end
 
     attribute :response_is_truncated, :boolean do
@@ -874,16 +868,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :response_trailing_headers, :map do
       description "HTTP response trailing headers (sent after the body) as key-value pairs"
       default %{}
-    end
-
-    # Forwarding mode tracking
-    attribute :forwarding_mode, :atom do
-      allow_nil? false
-      default :parse_reserialize
-      public? true
-      constraints one_of: [:byte_faithful, :parse_reserialize, :mock, :streaming, :h1_pool]
-
-      description "Which forwarding path was used: h1_pool (FR-017a streaming H1 pool path), streaming (feature 023, unified path), byte_faithful (021/022, superseded), parse_reserialize (legacy), or mock"
     end
 
     create_timestamp :created_at, public?: true

@@ -424,7 +424,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
       assert html =~ "To date is required"
     end
 
-    test "shows error for invalid UUID in connection_id filter", %{conn: conn, user: user} do
+    test "shows error for invalid connection_id filter", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections")
 
@@ -433,7 +433,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "Must be a valid UUID"
+      assert html =~ "Must be a numeric connection ID or a UUID"
+    end
+
+    test "accepts the numeric connection id shown in the details panel", %{
+      conn: conn,
+      user: user
+    } do
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections")
+
+      view
+      |> form("#conn-filter-form", %{"conn_filters" => %{"connection_id" => "28898"}})
+      |> render_change()
+
+      html = render(view)
+      refute html =~ "Must be a numeric connection ID or a UUID"
     end
 
     test "clears connection_id error when valid UUID is entered", %{conn: conn, user: user} do
@@ -445,7 +460,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "Must be a valid UUID"
+      assert html =~ "Must be a numeric connection ID or a UUID"
 
       view
       |> form("#conn-filter-form", %{
@@ -454,7 +469,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorValidationTest do
       |> render_change()
 
       html = render(view)
-      refute html =~ "Must be a valid UUID"
+      refute html =~ "Must be a numeric connection ID or a UUID"
     end
   end
 

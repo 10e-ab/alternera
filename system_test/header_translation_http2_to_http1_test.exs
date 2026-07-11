@@ -38,7 +38,6 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
 
   @moduletag :system_test
 
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do
@@ -523,14 +522,19 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
       Logger.info("✓ Gzip Content-Encoding preserved")
     end
 
-    test "Accept-Encoding request header preserved", %{tenant: tenant} do
+    test "Accept-Encoding request header forwarded to upstream", %{tenant: tenant} do
+      # The upstream echoes the Accept-Encoding it received into a response
+      # header (not the body — when an Accept-Encoding is present the upstream
+      # may gzip the body, so an echo header is the unambiguous probe).
       TestServer.add("/accept-encoding",
         via: :get,
         to: fn conn ->
           accept_encoding =
             Plug.Conn.get_req_header(conn, "accept-encoding") |> List.first() || "none"
 
-          Plug.Conn.send_resp(conn, 200, "Accept-Encoding: #{accept_encoding}")
+          conn
+          |> Plug.Conn.put_resp_header("x-received-accept-encoding", accept_encoding)
+          |> Plug.Conn.send_resp(200, "ok")
         end
       )
 
@@ -541,16 +545,22 @@ defmodule ReactiveProxy.SystemTest.HeaderTranslationHttp2ToHttp1Test do
         )
 
       assert response.status == 200
-      # Note: The proxy intentionally strips Accept-Encoding header
-      # to avoid compressed responses that some browsers won't decompress.
-      # See: mint_http2_pool.ex:2139 and docs/HEADER_TRANSLATION_ISSUES_ROOT_CAUSE.md
-      # This is intentional proxy design, not a bug.
-      assert response.body =~ "none"
+
+      headers_map =
+        response.headers
+        |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+        |> Map.new()
+
+      # Byte-faithful forwarding: the proxy forwards the client's Accept-Encoding
+      # to the upstream untouched (it no longer strips it). The streaming path
+      # forwards response bytes verbatim and decompresses only for
+      # inspection/recording, so there is no reason to rewrite the request.
+      assert headers_map["x-received-accept-encoding"] == "gzip, deflate"
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
       ProtocolAssertion.assert_protocol_used(exchange, "HTTP/2", field: :protocol_version)
 
-      Logger.info("✓ Accept-Encoding request header preserved")
+      Logger.info("✓ Accept-Encoding request header forwarded to upstream")
     end
   end
 

@@ -1,0 +1,543 @@
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
+  @moduledoc """
+  Bidirectional H2 ↔ H1 header translation primitives for the streaming bridge.
+
+  Pure functions, no I/O. Used by `H2ToH1Translator` and `H1ToH2Translator`.
+
+  See `specs/024-streaming-bridging/contracts/h2-to-h1-translator.md` §
+  "Header translation rules (detail)".
+  """
+
+  @type h2_header_pair :: {String.t(), String.t()}
+  @type h1_header_pair :: {String.t(), String.t()}
+  @type request_line :: {method :: String.t(), path :: String.t(), version :: String.t()}
+
+  # RFC 7230 §6.1 hop-by-hop headers. Additionally, anything listed in the
+  # `Connection` header's value list is also hop-by-hop and dropped at the
+  # boundary.
+  @standard_hop_by_hop ~w(connection keep-alive transfer-encoding te trailer
+                          upgrade proxy-connection proxy-authenticate
+                          proxy-authorization)
+
+  # Headers scrubbed from H2 requests forwarded H2→H2 (the holder path):
+  # proxy-internal credentials plus the RFC 9113 §8.2.2 connection-specific
+  # set. `te` is handled separately — it survives when its value is exactly
+  # "trailers".
+  @h2_request_scrub ~w(proxy-authorization proxy-connection connection
+                       keep-alive transfer-encoding upgrade)
+
+  # RFC 7230 §3.2.6 token: the set of characters allowed in an HTTP method.
+  # Notably excludes SP, CR, LF and other separators — the chars that would
+  # let a `:method` value break out of the request line.
+  @method_token ~r/\A[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z/
+
+  # RFC 9113 §8.2.1: a field name/value MUST NOT contain CR (0x0d), LF (0x0a),
+  # or NUL (0x00). HPACK (HPAX.decode/2) carries field values as opaque octets
+  # and does NOT reject these, so an H2→H1 intermediary MUST validate them
+  # before serializing into the textual HTTP/1.1 request head — otherwise an
+  # embedded CR/LF injects extra header lines (or a smuggled request) into the
+  # outbound request, poisoning the shared pooled H1 connection.
+  @forbidden_octets ["\r", "\n", <<0>>]
+
+  @doc """
+  Validate the request pseudo-headers of a decoded H2 request before it is
+  translated to an outbound H1 request line.
+
+  Returns `:ok`, or `{:error, reason}` where reason is
+  `:missing_pseudo_header` (RFC 7540 §8.1.2.3 requires `:method` and `:path`),
+  `:invalid_method` (not an RFC 7230 token — would inject into the request
+  line), `:invalid_path` (contains CR/LF/SP/NUL — request-line injection /
+  HTTP/1.1 request smuggling), `:invalid_authority` (the `:authority` becomes
+  the synthesized `Host` header — a CR/LF/NUL there injects header lines), or
+  `:invalid_header_value` (a regular field name or value carries CR/LF/NUL —
+  the general header-injection / smuggling vector). Callers should RST the
+  inbound H2 stream on error rather than forwarding a forged request to the
+  upstream.
+  """
+  @spec validate_request_pseudo([h2_header_pair()]) ::
+          :ok
+          | {:error,
+             :missing_pseudo_header
+             | :duplicate_pseudo_header
+             | :invalid_method
+             | :invalid_path
+             | :invalid_authority
+             | :invalid_header_value}
+  def validate_request_pseudo(decoded) do
+    {pseudo, regular} = split_pseudo(decoded)
+    method = pseudo_value(pseudo, ":method")
+    path = pseudo_value(pseudo, ":path")
+    authority = pseudo_value(pseudo, ":authority")
+
+    cond do
+      # RFC 9113 §8.3: each pseudo-header field may appear at most once; a request
+      # carrying two `:method`/`:path`/`:scheme`/`:authority` MUST be treated as
+      # malformed. `pseudo_value/2` only returns the first match, so without this
+      # a duplicate would pass validation and any later code that reads the
+      # pseudo-headers differently could see the other value.
+      duplicate_pseudo?(pseudo) ->
+        {:error, :duplicate_pseudo_header}
+
+      is_nil(method) or is_nil(path) ->
+        {:error, :missing_pseudo_header}
+
+      not Regex.match?(@method_token, method) ->
+        {:error, :invalid_method}
+
+      String.contains?(path, ["\r", "\n", " ", <<0>>]) ->
+        {:error, :invalid_path}
+
+      # RFC 9113 §8.3.1 / RFC 7230 §5.3: for non-CONNECT requests `:path` MUST be
+      # origin-form (begins with `/`); the asterisk-form `*` is valid only for
+      # `OPTIONS`. Without this an absolute-form `:path` (e.g.
+      # `http://evil.example.com/x`) would be injected verbatim into the H1
+      # request line — a request-line/SSRF vector against forward-proxy-aware
+      # upstreams — and a bare `*` on a non-OPTIONS method (`GET *`) would
+      # serialize to an invalid request line. (CONNECT is already rejected above:
+      # it carries no `:path`, so `is_nil(path)` fires.)
+      not (String.starts_with?(path, "/") or (path == "*" and method == "OPTIONS")) ->
+        {:error, :invalid_path}
+
+      is_binary(authority) and forbidden_octet?(authority) ->
+        {:error, :invalid_authority}
+
+      # RFC 9113 §8.3.1: `:authority` MUST NOT include a userinfo (`user@host`)
+      # component for non-CONNECT requests. `:authority` becomes the synthesized
+      # `Host` header, so `attacker@internal.local` would reach the H1 upstream
+      # as `Host: attacker@internal.local` — a host-confusion / routing vector.
+      is_binary(authority) and String.contains?(authority, "@") ->
+        {:error, :invalid_authority}
+
+      # Reject CR/LF/NUL in names/values, and a colon embedded in a regular
+      # field name. RFC 9113 §8.2.1 forbids colons in non-pseudo field names but
+      # HPACK decode doesn't enforce it; `serialize/1` would emit `x-foo:bar: v`,
+      # which an H1 parser splits at the first colon into a different field — a
+      # header-injection vector.
+      Enum.any?(regular, fn {k, v} ->
+        forbidden_octet?(k) or String.contains?(k, ":") or forbidden_octet?(v)
+      end) ->
+        {:error, :invalid_header_value}
+
+      true ->
+        :ok
+    end
+  end
+
+  # RFC 9113 §8.3: detect a repeated pseudo-header name (`:method`, `:path`,
+  # `:scheme`, `:authority`).
+  defp duplicate_pseudo?(pseudo) do
+    names = Enum.map(pseudo, fn {k, _} -> k end)
+    names != Enum.uniq(names)
+  end
+
+  @doc """
+  True when `value` contains a CR, LF, or NUL octet — forbidden in H2 field
+  values (RFC 9113 §8.2.1) and an H1 header/trailer injection vector. Public so
+  the trailer translator can reuse the single source of truth.
+  """
+  @spec forbidden_octet?(term()) :: boolean()
+  def forbidden_octet?(value) when is_binary(value),
+    do: String.contains?(value, @forbidden_octets)
+
+  def forbidden_octet?(_), do: false
+
+  ## ── H2 → H1 ───────────────────────────────────────────────────────────
+
+  @doc """
+  Translate decoded H2 request headers into `{request_line, h1_headers}`.
+
+  - Pseudo-headers (`:method`, `:path`, `:scheme`, `:authority`) drive the
+    request line + Host header
+  - Hop-by-hop headers (standard + Connection value-list) are dropped
+  - Non-hop-by-hop headers preserved in arrival order, names lowercased
+  - Host header synthesized from `:authority` (overrides any inbound Host)
+  """
+  @spec h2_to_h1([h2_header_pair()], String.t()) :: {request_line(), [h1_header_pair()]}
+  def h2_to_h1(decoded, authority_fallback \\ "") do
+    {pseudo, regular} = split_pseudo(decoded)
+    method = pseudo_value(pseudo, ":method") || "GET"
+    path = pseudo_value(pseudo, ":path") || "/"
+
+    # A valid H2 request MAY omit `:authority` (e.g. gRPC over TLS, host via SNI),
+    # but an H1/1.1 upstream MUST have a non-empty `Host` (RFC 7230 §5.4) or it
+    # 400s. Fall back to the upstream connection target the bridge is dialing.
+    authority =
+      case pseudo_value(pseudo, ":authority") do
+        a when is_binary(a) and a != "" -> a
+        _ -> authority_fallback
+      end
+
+    hop_set = compute_hop_set(regular)
+
+    # Drop hop-by-hop AND existing host (we re-synthesize from :authority).
+    filtered =
+      Enum.reject(regular, fn {k, _} ->
+        lower = String.downcase(k)
+        lower in hop_set or lower == "host"
+      end)
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+      # Strip CR/LF/NUL-bearing names/values here too, so a caller that skips
+      # `validate_request_pseudo/1` still can't leak an injection octet into the
+      # H1 request. This is a SUBSET of the validator, not a replacement: it does
+      # NOT reject a colon-in-field-name (`x-foo:bar`, which `serialize/1` would
+      # emit as `x-foo:bar: v` — an H1 parser splits it at the first colon).
+      # `validate_request_pseudo/1` covers that case, and the sole caller
+      # (`H2ToH1Translator`) validates first, so such a name can't reach the wire.
+      # Mirrors the inline guard in `response_h1_to_h2`/`response_h2_to_h1`/`h1_to_h2`.
+      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
+      |> coalesce_cookies()
+
+    # Only emit a Host when we have one (an `:authority` or the target fallback).
+    # An empty `Host:` is invalid (RFC 7230 §5.4) — prefer omitting it so the
+    # failure is unambiguous rather than synthesizing a blank header.
+    h1_headers =
+      case authority do
+        a when is_binary(a) and a != "" -> [{"host", a} | filtered]
+        _ -> filtered
+      end
+
+    {{method, path, "HTTP/1.1"}, h1_headers}
+  end
+
+  # RFC 7540 §8.1.2.5: H2 allows the Cookie header to be split into
+  # multiple HPACK entries for compression. When converting to H1 it MUST
+  # be concatenated into a single Cookie header using `0x3B 0x20` (`; `).
+  # Without this, an H1 upstream that accepts only one Cookie header (per
+  # RFC 6265 §5.4) loses every cookie after the first — which broke OAuth
+  # callbacks against ERP Cloud's ingress in feature 024.
+  defp coalesce_cookies(headers) do
+    case Enum.split_with(headers, fn {k, _} -> k == "cookie" end) do
+      {[], _} ->
+        headers
+
+      {[_single], _} ->
+        headers
+
+      {cookies, others} ->
+        merged = cookies |> Enum.map(fn {_, v} -> v end) |> Enum.join("; ")
+        # Preserve the position of the first cookie header in the list. The
+        # original-list index equals the count of preceding NON-cookie headers
+        # (nothing before the first cookie is itself a cookie), so it is also
+        # the correct insert index into the cookie-stripped `others` list.
+        first_cookie_index =
+          Enum.find_index(headers, fn {k, _} -> k == "cookie" end)
+
+        List.insert_at(others, first_cookie_index, {"cookie", merged})
+    end
+  end
+
+  ## ── H2 → H2 request scrub (holder path) ──────────────────────────────
+
+  @doc """
+  Scrub a decoded H2 request header list for direct H2→H2 forwarding
+  (the `H2ConnectionHolder` path — no bridge translation runs there).
+
+  Drops `proxy-authorization` / `proxy-connection` and the RFC 9113
+  §8.2.2 connection-specific headers (`connection`, `keep-alive`,
+  `transfer-encoding`, `upgrade`); `te` is dropped unless its value is
+  exactly `"trailers"` (case-insensitively). Name matching is
+  case-insensitive (post-HPACK-decode names are lowercase on the wire,
+  but don't rely on it). Survivors keep their arrival order and original
+  casing; pseudo-headers (`:method`, …) are never touched.
+  """
+  @spec scrub_h2_request_headers([h2_header_pair()]) :: [h2_header_pair()]
+  def scrub_h2_request_headers(decoded) do
+    Enum.reject(decoded, fn {k, v} ->
+      lower = String.downcase(k)
+
+      cond do
+        String.starts_with?(lower, ":") -> false
+        lower in @h2_request_scrub -> true
+        lower == "te" -> String.downcase(String.trim(v)) != "trailers"
+        true -> false
+      end
+    end)
+  end
+
+  ## ── H1 → H2 ───────────────────────────────────────────────────────────
+
+  @doc """
+  Translate `{request_line, h1_headers, scheme}` into a decoded H2 header
+  list with pseudo-headers first.
+
+  - `:method` ← request line method
+  - `:path` ← request line path
+  - `:scheme` ← `scheme` parameter (`:http` or `:https`)
+  - `:authority` ← Host header value, or `authority_fallback` when the request
+    has no usable Host (e.g. absolute-form HTTP/1.0 without Host) — mirrors
+    `h2_to_h1/2`'s fallback so a bridged request never goes out with neither
+    `:authority` nor `host` (which strict H2 upstreams refuse)
+  - Hop-by-hop headers (standard + Connection value-list) dropped
+  - Host header consumed for `:authority`; not duplicated as a regular header
+  - Remaining header names lowercased (HPACK requires lowercase)
+  """
+  @spec h1_to_h2(request_line(), [h1_header_pair()], :http | :https, String.t()) ::
+          [h2_header_pair()]
+  def h1_to_h2({method, path, _version}, h1_headers, scheme, authority_fallback \\ "") do
+    host_value =
+      Enum.find_value(h1_headers, "", fn {k, v} ->
+        if String.downcase(k) == "host", do: v
+      end)
+
+    host_value = if host_value == "", do: authority_fallback, else: host_value
+
+    hop_set = compute_hop_set(h1_headers)
+
+    regular =
+      h1_headers
+      |> Enum.reject(fn {k, v} ->
+        lower = String.downcase(k)
+
+        cond do
+          # RFC 7540 §8.1.2.2: `te` is hop-by-hop EXCEPT the value `trailers` —
+          # the only TE value permitted in an H2 request. Preserve `TE: trailers`
+          # so the client's trailer intent survives the bridge (matching the
+          # H2→H2 carve-out); drop any other TE value (which H2 forbids).
+          lower == "te" ->
+            String.downcase(String.trim(v)) != "trailers"
+
+          # Drop any client-supplied colon-prefixed header (e.g. a literal
+          # `:method:` line). Left in, it would be lowercased into a second
+          # `:method`/`:path`/… pseudo-header on the H2 side; RFC 7540 §8.1.2.1
+          # forbids duplicate pseudo-headers, so a conformant upstream RSTs the
+          # stream — which on a shared holder can disrupt other tenants' streams.
+          String.starts_with?(lower, ":") ->
+            true
+
+          # Drop hop-by-hop and the Host header (replaced by :authority above).
+          # `Accept-Encoding` is deliberately PRESERVED (forwarded verbatim): the
+          # bridge is byte-faithful, so the client's content-coding negotiation
+          # must reach the upstream untouched. Response DATA is forwarded verbatim
+          # (Content-Encoding intact), and both inspection (InspectionBuffer) and
+          # recording (`Recording.needs_recorder_pipeline?` →
+          # `BodyStorage.decompress_response_body`) decompress their own copies —
+          # so a compressed upstream body is handled correctly without rewriting
+          # the request. Mirrors the H2-inbound direction (`h2_to_h1/2`), which
+          # never stripped Accept-Encoding.
+          true ->
+            lower in hop_set or lower == "host"
+        end
+      end)
+      # Drop any field whose name/value carries CR/LF/NUL before it reaches
+      # HPACK. RFC 9113 §8.2.1 forbids these octets in H2 field values; a strict
+      # upstream (or validating intermediary) answers with a connection-level
+      # GOAWAY(PROTOCOL_ERROR), and because the holder is shared across streams
+      # (and tenants) a single poisoned request would tear down every in-flight
+      # stream. Mirrors `validate_request_pseudo/1`'s request-direction guard.
+      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+
+    pseudo =
+      [
+        {":method", method},
+        {":path", path},
+        {":scheme", Atom.to_string(scheme)}
+      ] ++ authority_pseudo(host_value)
+
+    pseudo ++ regular
+  end
+
+  # RFC 7540 §8.1.2.3: `:authority` SHOULD be OMITTED when unknown, not sent as
+  # an empty string. A `{":authority", ""}` (no inbound Host header) makes strict
+  # H2 upstreams answer GOAWAY(PROTOCOL_ERROR), tearing down the shared holder
+  # for every tenant on it.
+  # RFC 9113 §8.3.1: `:authority` MUST NOT carry CR/LF/NUL (a header-injection
+  # octet) or a userinfo (`user@host`) component. On the H1→H2 direction the
+  # inbound `Host` value flows straight here — the `forbidden_octet?` filter on
+  # the `regular` pipeline above never sees it, because it was split out for
+  # `:authority`. A poisoned value (`Host: internal\r\nX: y`, or a plain
+  # `Host: user@host`) would draw a connection-level GOAWAY(PROTOCOL_ERROR) from
+  # a strict upstream and, because the `H2ConnectionHolder` is shared across
+  # streams (and tenants), tear down every concurrent stream on it. Mirror the
+  # H2→H1 `validate_request_pseudo/1` authority guard: drop the authority rather
+  # than forward a poisoned one (an omitted `:authority` fails at most this one
+  # stream; a poisoned one fails the whole shared connection).
+  defp authority_pseudo(host) when is_binary(host) and host != "" do
+    if forbidden_octet?(host) or String.contains?(host, "@") do
+      []
+    else
+      [{":authority", host}]
+    end
+  end
+
+  defp authority_pseudo(_), do: []
+
+  ## ── H1 response → H2 response ────────────────────────────────────────
+
+  @doc """
+  Translate `(status_code, h1_response_headers)` into a decoded H2 response
+  header list with `:status` pseudo-header first and hop-by-hop dropped.
+  """
+  @spec response_h1_to_h2(non_neg_integer(), [h1_header_pair()]) :: [h2_header_pair()]
+  def response_h1_to_h2(status_code, h1_headers) when is_integer(status_code) do
+    hop_set = compute_hop_set(h1_headers)
+
+    regular =
+      h1_headers
+      |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      # RFC 7540 §8.1.2.4: an informational (1xx) response MUST NOT carry
+      # `content-length` (nor transfer-encoding) — a strict H2 client GOAWAYs
+      # the whole connection. An H1 upstream can emit `Content-Length: 0` on a
+      # 100/103, and since this function is now used to forward interim 1xx
+      # (103 Early Hints), strip body-framing on 1xx.
+      |> reject_informational_body_framing(status_code)
+      # Reject CR/LF/NUL before the values reach HPACK on the downstream H2
+      # connection. A misbehaving H1 upstream can emit obs-folded / non-RFC 7230
+      # values; RFC 9113 §8.2.1 forbids these octets and a strict H2 client
+      # answers with a connection-level PROTOCOL_ERROR. Mirrors response_h2_to_h1.
+      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+      |> canonicalize_content_length()
+
+    [{":status", Integer.to_string(status_code)} | regular]
+  end
+
+  # RFC 9113 §8.2.1 / RFC 9110 §8.6: duplicate or malformed `content-length`
+  # makes an H2 message malformed — a strict client answers with a stream
+  # error, and a lenient one may read a different byte count than the bridge
+  # actually relays (H1Connection frames the wire read off the FIRST value
+  # only). The H2 response body is self-delimiting (DATA + END_STREAM), so
+  # drop the ambiguous header(s) entirely rather than forward them; a single
+  # valid value is rewritten to its canonical decimal. Mirrors
+  # `H1ToH2Translator.decide_response_framing/4` on the opposite direction.
+  # Runs after the downcase step, so names match "content-length" exactly.
+  defp canonicalize_content_length(headers) do
+    case for {"content-length", v} <- headers, do: v do
+      [] ->
+        headers
+
+      [single] ->
+        case Integer.parse(String.trim(single)) do
+          {n, ""} when n >= 0 ->
+            Enum.map(headers, fn
+              {"content-length", _} -> {"content-length", Integer.to_string(n)}
+              pair -> pair
+            end)
+
+          _ ->
+            strip_content_length(headers)
+        end
+
+      _multiple ->
+        strip_content_length(headers)
+    end
+  end
+
+  defp strip_content_length(headers) do
+    Enum.reject(headers, fn {k, _} -> k == "content-length" end)
+  end
+
+  # RFC 9110 §6.4.1 / §6.1: a server MUST NOT send `content-length` or
+  # `transfer-encoding` on a 1xx (Informational) or 204 (No Content) response —
+  # zero body bytes follow, so a stray framing header is a desync hazard.
+  defp reject_informational_body_framing(headers, status)
+       when status in 100..199 or status == 204 do
+    Enum.reject(headers, fn {k, _} ->
+      String.downcase(k) in ["content-length", "transfer-encoding"]
+    end)
+  end
+
+  defp reject_informational_body_framing(headers, _status), do: headers
+
+  ## ── H2 response → H1 response ────────────────────────────────────────
+
+  @doc """
+  Translate a decoded H2 response header list back into `{status_code,
+  h1_response_headers}`. Hop-by-hop headers dropped; pseudo-headers consumed.
+  """
+  @spec response_h2_to_h1([h2_header_pair()]) ::
+          {non_neg_integer(), [h1_header_pair()]}
+  def response_h2_to_h1(decoded) do
+    # A well-formed H2 response MUST carry `:status` (RFC 7540 §8.1.2.4); a
+    # missing one is a malformed upstream response. Default to `nil` (not
+    # `"200"`) so it flows to `parse_status/1`'s 502 fallback rather than being
+    # silently forwarded to the client as `HTTP/1.1 200 OK`.
+    status =
+      decoded
+      |> Enum.find_value(nil, fn
+        {":status", v} -> v
+        _ -> nil
+      end)
+      |> parse_status()
+
+    regular = Enum.reject(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
+    hop_set = compute_hop_set(regular)
+
+    h1 =
+      regular
+      |> Enum.reject(fn {k, _} -> String.downcase(k) in hop_set end)
+      # Mirror response_h1_to_h2: strip body-framing headers on 1xx/204 so a
+      # non-conformant H2 upstream can't forward a stray content-length /
+      # transfer-encoding onto a bodyless H1 response head.
+      |> reject_informational_body_framing(status)
+      # Drop any upstream response field whose name/value embeds CR/LF/NUL.
+      # `serialize/1` emits `[k, ": ", v, "\r\n"]` verbatim, so an unvalidated
+      # `\r\n` in a value would inject additional header lines (response
+      # splitting) into the H1 head delivered to the inbound client. Mirrors the
+      # request-direction `validate_request_pseudo/1` guard.
+      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
+      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+
+    {status, h1}
+  end
+
+  ## ── Helpers ───────────────────────────────────────────────────────────
+
+  # An upstream H2 server can send a non-numeric/garbage `:status` (`""`,
+  # `"200 OK"`, `"invalid"`). `String.to_integer/1` would raise and tear down
+  # the translator, so parse defensively and default to 502 when unusable.
+  # Suffix leniency is deliberate (`"200 OK"` → 200 — the digits are more
+  # faithful than a synthesized 502), but the parsed code must be a valid
+  # HTTP status: an out-of-range prefix (`"9999"`) would otherwise be
+  # serialized verbatim into the H1 status line.
+  defp parse_status(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {code, _} when code >= 100 and code <= 599 -> code
+      _ -> 502
+    end
+  end
+
+  defp parse_status(_), do: 502
+
+  defp split_pseudo(headers) do
+    Enum.split_with(headers, fn {k, _} -> String.starts_with?(k, ":") end)
+  end
+
+  defp pseudo_value(pseudo, name) do
+    Enum.find_value(pseudo, fn
+      {^name, v} -> v
+      _ -> nil
+    end)
+  end
+
+  @doc """
+  Serialize an H1 header list into `name: value\\r\\n` iodata (one entry per
+  pair, no terminating blank line). Shared by `H1ToH2Translator` and
+  `H2ToH1Translator` so the wire format lives in exactly one place. Returns
+  iodata; wrap in `IO.iodata_to_binary/1` if a binary is needed.
+  """
+  @spec serialize([h1_header_pair()]) :: iodata()
+  def serialize(headers) do
+    Enum.map(headers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
+  end
+
+  @doc """
+  Computes the hop-by-hop header set for a request/response: the standard
+  list plus any header named in the inbound `Connection` value list
+  (RFC 7230 §6.1). Public because `Bridge.TrailerTranslator` calls it.
+  """
+  @spec compute_hop_set([h1_header_pair() | h2_header_pair()]) :: MapSet.t(String.t())
+  def compute_hop_set(headers) do
+    connection_values =
+      headers
+      |> Enum.filter(fn {k, _} -> String.downcase(k) == "connection" end)
+      |> Enum.flat_map(fn {_, v} ->
+        v
+        |> String.split(",", trim: true)
+        |> Enum.map(&String.trim/1)
+        |> Enum.map(&String.downcase/1)
+      end)
+
+    MapSet.new(@standard_hop_by_hop ++ connection_values)
+  end
+end

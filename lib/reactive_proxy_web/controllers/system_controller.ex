@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.SystemController do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionAdmission
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder, PoolStats}
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.SettingsCache
 
@@ -52,18 +52,39 @@ defmodule ReactiveProxyWeb.SystemController do
   including per-tenant pool counts and HTTP/2 connection statistics.
   """
   def pool_stats(conn, _params) do
-    # Get basic pool stats
-    pool_stats = MintPoolHttpClient.get_stats()
+    pool_stats = PoolStats.get_stats()
+    http2_stats = PoolStats.get_http2_connection_stats()
 
-    # Get detailed HTTP/2 connection stats
-    http2_stats = MintPoolHttpClient.get_http2_connection_stats()
+    streaming = %{
+      h1_pools: Enum.map(H1ConnectionPool.list_pools(), &Map.delete(&1, :pid)),
+      h2_holders: Enum.map(H2ConnectionHolder.list_holders(), &Map.delete(&1, :pid))
+    }
 
     json(conn, %{
       pool_count: pool_stats.pool_count,
-      pools: pool_stats.pools,
-      http2: http2_stats
+      pools: Enum.map(pool_stats.pools, &stringify_pool_name/1),
+      http2: stringify_http2_pool_names(http2_stats),
+      streaming: streaming
     })
   end
+
+  # `PoolStats` reports each pool's live pid as `:pool_name` (consumed as a real
+  # pid by PerformanceMetrics). Jason can't encode a pid, so render it as a
+  # string at the JSON boundary only.
+  defp stringify_pool_name(%{pool_name: pid} = pool) when is_pid(pid),
+    do: %{pool | pool_name: inspect(pid)}
+
+  defp stringify_pool_name(pool), do: pool
+
+  defp stringify_http2_pool_names(%{hosts: hosts} = http2_stats) do
+    %{http2_stats | hosts: Enum.map(hosts, &stringify_host_pools/1)}
+  end
+
+  defp stringify_host_pools(%{pools: pools} = host) do
+    %{host | pools: Enum.map(pools, &stringify_pool_name/1)}
+  end
+
+  defp stringify_host_pools(host), do: host
 
   @doc """
   Update tenant settings via API.
@@ -166,6 +187,15 @@ defmodule ReactiveProxyWeb.SystemController do
       ArgumentError -> :ok
     end
 
+    # Recompute derived `TenantFlags` (has_active_interception,
+    # body_inspection_required) for this tenant. When system tests create
+    # rules locally via Ash, the `ClearCacheAfterChange` hook refreshes
+    # flags only in the test BEAM — the proxy's ETS stays stale, leaving
+    # the H1 streaming pool fast-path engaged (which skips rule dispatch).
+    # Without this refresh, newly-created rules wouldn't take effect on
+    # the H1 path until the next periodic recompute.
+    _ = ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id)
+
     Logger.info("[SystemController] Invalidated routing rules cache for tenant #{tenant_id}")
 
     json(conn, %{status: "ok", message: "Routing rules cache invalidated", tenant_id: tenant_id})
@@ -208,6 +238,11 @@ defmodule ReactiveProxyWeb.SystemController do
       "tests:changes",
       {:tests_changed, tenant_id}
     )
+
+    # Recompute derived `TenantFlags` so the H1 streaming pool fast-path
+    # falls back to the legacy interception-capable path when mocks/spies
+    # exist. See sibling comment in `invalidate_routing_rules_cache/2`.
+    _ = ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id)
 
     Logger.info("[SystemController] Invalidated tests cache for tenant #{tenant_id}")
 
@@ -353,10 +388,18 @@ defmodule ReactiveProxyWeb.SystemController do
     alias ReactiveProxy.Proxy.RoutingRuleEngine
     alias ReactiveProxy.RoutingRules.RuleEvaluator
     alias ReactiveProxy.RoutingRules.Runtime
+    alias ReactiveProxy.Settings.TenantFlags
 
     RoutingRuleEngine.clear_cache(tenant_id)
     RuleEvaluator.invalidate_host_rules_cache(tenant_id)
     RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+
+    # `has_active_interception` is derived from rules + tests; without
+    # this invalidate, the streaming dispatcher's per-tenant pin to the
+    # legacy parse-reserialize path outlives the rule it was reacting
+    # to. Same rationale as the matching line in
+    # `TestMatcher.invalidate_test_list_cache/1`.
+    TenantFlags.invalidate(tenant_id)
 
     # Unload compiled rules module to force use of interpreted rules
     # This is critical for system tests that create rules dynamically
@@ -404,7 +447,14 @@ defmodule ReactiveProxyWeb.SystemController do
       "recording_mode",
       "retry_policy",
       "ssl_verification_mode",
-      "protocol_bridging"
+      "protocol_bridging",
+      # T109: Bridge operator controls (FR-013). Without these in the
+      # allowlist, the controller silently drops the params and the
+      # tenant stays at the default value, which is why
+      # operator_bridge_controls_test.exs initially failed 0/6.
+      "streaming_bridge_h2_to_h1",
+      "streaming_bridge_h1_to_h2",
+      "bridge_refusal_action"
     ]
 
     # Array-of-atom fields: each element is converted from string to existing atom
@@ -431,12 +481,10 @@ defmodule ReactiveProxyWeb.SystemController do
       "auto_mock_create_enabled",
       "auto_mock_update_enabled",
       "auto_mock_delete_enabled",
-      # Streaming proxy (feature 023) tenant flags. Tests need to flip
-      # these via API; allowlist them so the param-drop allowlist
-      # doesn't silently swallow them.
-      "force_parse_reserialize",
-      "body_inspection_required",
-      "body_mutation_required"
+      # Streaming proxy (feature 023) tenant flag. Tests need to flip
+      # it via API; allowlist it so the param-drop allowlist doesn't
+      # silently swallow it.
+      "body_inspection_required"
     ]
 
     # Integer/numeric fields that should be passed through as-is (already numbers from JSON)

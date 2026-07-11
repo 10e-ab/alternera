@@ -119,7 +119,13 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     end
 
     update :close do
-      accept [:total_request_count, :bytes_sent, :bytes_received]
+      accept [
+        :total_request_count,
+        :bytes_sent,
+        :bytes_received,
+        :streams_refused_count,
+        :streams_refused_reasons
+      ]
 
       argument :disconnected_at, :utc_datetime_usec do
         allow_nil? false
@@ -301,6 +307,60 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     attribute :bytes_received, :integer do
       description "Total bytes received from the client"
       default 0
+    end
+
+    attribute :streams_refused_count, :integer do
+      description "HTTP/2 streams refused with RST_STREAM(REFUSED_STREAM) on this connection"
+      default 0
+    end
+
+    attribute :streams_refused_reasons, :map do
+      description "Refusal breakdown by reason, e.g. %{\"budget\" => 12, \"no_capacity\" => 3}"
+      default %{}
+    end
+
+    attribute :local_ip, :string do
+      description "Proxy-side IP address the client connected to (listener bind address)"
+    end
+
+    attribute :local_port, :integer do
+      description "Proxy-side TCP port the client connected to"
+    end
+
+    attribute :time_to_first_request_ms, :integer do
+      description "Milliseconds from connect to the first request/stream; nil when the connection never carried a request (e.g. a browser speculative preconnect)"
+    end
+
+    attribute :idle_ms_at_close, :integer do
+      description "Milliseconds since the last request/stream activity when the connection closed"
+    end
+
+    attribute :client_max_concurrent_streams, :integer do
+      description "SETTINGS_MAX_CONCURRENT_STREAMS advertised by the client (HTTP/2 only)"
+    end
+
+    attribute :client_initial_window_size, :integer do
+      description "SETTINGS_INITIAL_WINDOW_SIZE advertised by the client (HTTP/2 only)"
+    end
+
+    attribute :close_initiator, :string do
+      description "Who initiated the close: client | proxy | upstream"
+    end
+
+    attribute :goaway_error_code, :string do
+      description "HTTP/2 GOAWAY error code observed on this connection (e.g. NO_ERROR, ENHANCE_YOUR_CALM)"
+    end
+
+    attribute :tls_session_resumed, :boolean do
+      description "Whether the client's TLS handshake resumed a previous session (TLS 1.2 session ID / TLS 1.3 PSK) instead of a full handshake; nil when unknown (plain HTTP, passthrough)"
+    end
+
+    # Deliberately NOT a belongs_to/FK: connection rows are written by async
+    # fire-and-forget inserts that must not start failing when a proxy user
+    # is deleted, and the row is a historical record of who authenticated —
+    # it should survive the user's deletion.
+    attribute :proxy_user_id, :uuid do
+      description "Proxy user this connection authenticated as (auth_method says HOW, this says WHO); nil when auth never resolved a user"
     end
 
     create_timestamp :inserted_at, public?: true

@@ -22,7 +22,6 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
   import Ecto.Query
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Repo
@@ -462,31 +461,22 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
       assert response.status == 200
 
-      # make_proxy_request closes the connection after receiving response.
-      # Wait a bit for the close to be recorded asynchronously.
-      Process.sleep(1500)
-
-      # Look for a recently closed inbound connection
-      closed =
-        Repo.all(
-          from(c in "inbound_connections",
-            where:
-              c.tenant_id == type(^tenant.id, :binary_id) and
-                c.connected_at >= ^before and
-                not is_nil(c.disconnected_at),
-            select: %{
-              id: type(c.id, :binary_id),
-              disconnected_at: c.disconnected_at,
-              close_reason: c.close_reason
-            },
-            limit: 5
-          )
+      # make_proxy_request closes the connection after receiving the response.
+      # The close is recorded asynchronously (spawned writer + scheduling, plus
+      # retry backoffs that can sum to ~1.6s), so poll for it instead of a single
+      # fixed-delay query — the old `Process.sleep(1500)` + one-shot SELECT was
+      # flaky when the write landed just past the window.
+      conn =
+        wait_for_inbound_connection(
+          tenant.id,
+          fn c -> not is_nil(c.disconnected_at) end,
+          since: before,
+          timeout: 5000
         )
 
-      assert closed != [],
+      assert conn != nil,
              "Expected at least one closed inbound connection after client disconnect"
 
-      conn = hd(closed)
       assert conn.disconnected_at != nil
       # close_reason could be :normal, :client_closed, etc.
       assert conn.close_reason != nil

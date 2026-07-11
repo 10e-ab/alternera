@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -36,12 +36,12 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @tenant_id BF.system_test_tenant_id()
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do
     {proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()

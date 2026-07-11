@@ -1,12 +1,23 @@
 defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
   @moduledoc """
-  Marks orphaned inbound/outbound connections as closed on startup
-  and periodically thereafter.
+  Marks orphaned inbound/outbound connections as closed after a restart.
 
   After a proxy restart, connections that were open (disconnected_at IS NULL)
-  are stale since the TCP sockets no longer exist. This worker closes them
-  with close_reason "server_restart" on boot, and periodically cleans up
-  any that slip through.
+  are stale since the TCP sockets no longer exist. This worker closes rows
+  inserted BEFORE the current application boot (recorded by
+  `record_boot_time/0` from `ReactiveProxy.Application.start/2`) with
+  close_reason "server_restart".
+
+  The sweep is anchored to the boot time on purpose: this worker lives in a
+  one_for_one supervisor (RecordingAndCleanupSupervisor) and can restart
+  alone while the listener and live connections keep running. An
+  unconditional "close everything open" sweep on such a restart would
+  falsely close every live connection's row. Anchoring to boot time makes a
+  re-run a no-op: pre-boot rows are already closed, post-boot rows are live.
+
+  The sweep runs in init and retries on the periodic tick until it succeeds
+  once per boot (covers a DB that is unavailable at boot time); after that
+  the ticks are no-ops.
   """
   use GenServer
   require Logger
@@ -16,6 +27,9 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Settings.Defaults
 
+  @boot_time_key {__MODULE__, :boot_time}
+  @swept_key {__MODULE__, :swept_boot}
+
   defp default_interval,
     do: Defaults.monitoring(:connection_cleanup_interval_ms, 3_600_000)
 
@@ -23,11 +37,20 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
+  @doc """
+  Records the current application boot time as the sweep cutoff.
+  Called once from `ReactiveProxy.Application.start/2`, before the
+  supervision tree (and therefore the listener) starts.
+  """
+  def record_boot_time do
+    :persistent_term.put(@boot_time_key, DateTime.utc_now())
+  end
+
   @impl true
   def init(opts) do
     interval = Keyword.get(opts, :interval, default_interval())
 
-    # Run cleanup immediately on startup
+    # Run cleanup immediately on startup (no-op if this boot already swept)
     cleanup_orphaned_connections()
 
     schedule_cleanup(interval)
@@ -47,14 +70,36 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
   end
 
   @doc """
-  Closes all connections that have disconnected_at IS NULL.
-  Called on startup and periodically.
+  Closes all connections inserted before the current boot that still have
+  disconnected_at IS NULL. Runs at most once successfully per boot; retried
+  by the periodic tick until it succeeds.
   """
   def cleanup_orphaned_connections do
+    boot_time = :persistent_term.get(@boot_time_key, nil)
+
+    cond do
+      is_nil(boot_time) ->
+        # No boot time recorded (hot-loaded onto an older node): sweeping
+        # without a cutoff would close live connections' rows — skip.
+        Logger.warning(
+          "Connection cleanup skipped: no boot time recorded (record_boot_time/0 not called)"
+        )
+
+      :persistent_term.get(@swept_key, nil) == boot_time ->
+        :ok
+
+      true ->
+        run_sweep(boot_time)
+    end
+  end
+
+  defp run_sweep(boot_time) do
     now = DateTime.utc_now()
 
     {inbound_count, _} =
-      from(c in "inbound_connections", where: is_nil(c.disconnected_at))
+      from(c in "inbound_connections",
+        where: is_nil(c.disconnected_at) and c.inserted_at < ^boot_time
+      )
       |> Repo.update_all(
         set: [
           disconnected_at: now,
@@ -64,7 +109,9 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
       )
 
     {outbound_count, _} =
-      from(c in "outbound_connections", where: is_nil(c.disconnected_at))
+      from(c in "outbound_connections",
+        where: is_nil(c.disconnected_at) and c.inserted_at < ^boot_time
+      )
       |> Repo.update_all(
         set: [
           disconnected_at: now,
@@ -73,6 +120,8 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
         ]
       )
 
+    :persistent_term.put(@swept_key, boot_time)
+
     if inbound_count > 0 or outbound_count > 0 do
       Logger.info(
         "Connection cleanup: closed #{inbound_count} inbound and #{outbound_count} outbound orphaned connections"
@@ -80,6 +129,11 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
     end
   rescue
     error ->
-      Logger.error("Connection cleanup failed: #{inspect(error)}")
+      Logger.error("Connection cleanup failed (will retry on next tick): #{inspect(error)}")
+  catch
+    :exit, reason ->
+      # Repo pool checkout can exit (rather than raise) while the DB is
+      # down; degrade and retry on the next tick instead of crashing.
+      Logger.error("Connection cleanup exited (will retry on next tick): #{inspect(reason)}")
   end
 end

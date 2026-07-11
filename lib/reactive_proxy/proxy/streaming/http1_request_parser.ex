@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
             method: nil,
             path: nil,
             request_target_authority: nil,
+            request_target_scheme: nil,
             http_version: nil,
             headers: [],
             request_line_length: 0,
@@ -28,16 +29,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   @type parsed_request :: %{
           raw_request_line: binary,
           raw_headers: binary,
-          method: atom,
+          # Well-known methods arrive as atoms from `:erlang.decode_packet`
+          # (`:GET`, `:POST`, ...); any other method stays a binary — we never
+          # mint atoms from wire data.
+          method: atom | binary,
           path: binary,
           request_target_authority: {String.t(), :inet.port_number()} | nil,
+          # When the request line is in absolute-URI form, the URL's
+          # scheme is the authoritative upstream scheme — `Host:` doesn't
+          # carry that. `nil` for origin-form requests.
+          request_target_scheme: :http | :https | nil,
           http_version: {1, 0} | {1, 1},
           headers: [{binary, binary}],
           host: binary,
           content_length: non_neg_integer | nil,
           transfer_encoding: :chunked | :identity,
           upgrade: binary | nil,
-          connection_tokens: [atom]
+          # Well-known Connection tokens map to atoms (`:close`,
+          # `:"keep-alive"`, `:upgrade`, ...); unrecognized tokens are kept
+          # as downcased binaries — we never mint atoms from wire data.
+          connection_tokens: [atom | binary]
         }
 
   @spec new() :: t
@@ -65,6 +76,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
             method: normalize_method(method),
             path: normalize_path(path),
             request_target_authority: extract_request_authority(path),
+            request_target_scheme: extract_request_target_scheme(path),
             http_version: version,
             request_line_length: consumed
         }
@@ -144,6 +156,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
       method: parser.method,
       path: parser.path,
       request_target_authority: parser.request_target_authority,
+      request_target_scheme: parser.request_target_scheme,
       http_version: parser.http_version,
       headers: headers,
       host: host,
@@ -166,6 +179,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   end
 
   defp extract_request_authority(_), do: nil
+
+  defp extract_request_target_scheme({:absoluteURI, scheme, _host, _port, _path})
+       when scheme in [:http, :https],
+       do: scheme
+
+  defp extract_request_target_scheme({:absoluteURI, scheme, _host, _port, _path})
+       when is_binary(scheme) do
+    case String.downcase(scheme) do
+      "http" -> :http
+      "https" -> :https
+      _ -> nil
+    end
+  end
+
+  defp extract_request_target_scheme(_), do: nil
 
   defp normalize_authority_port(_scheme, port) when is_integer(port) and port > 0, do: port
 
@@ -192,9 +220,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   defp default_port_for(_), do: 80
 
   defp find_header(headers, lower_name) do
-    Enum.find_value(headers, fn {name, value} ->
-      if String.downcase(name) == lower_name, do: value
-    end)
+    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(headers, lower_name)
   end
 
   defp parse_content_length(nil), do: nil
@@ -224,15 +250,35 @@ defmodule ReactiveProxy.Proxy.Streaming.Http1RequestParser do
   defp parse_connection(value) do
     value
     |> String.split(",")
-    |> Enum.map(fn token -> token |> String.trim() |> String.downcase() |> safe_to_atom() end)
+    |> Enum.map(fn token -> token |> String.trim() |> String.downcase() |> connection_token() end)
     |> Enum.reject(&is_nil/1)
   end
 
-  defp safe_to_atom(""), do: nil
-  defp safe_to_atom(s), do: String.to_atom(s)
+  # NEVER use String.to_atom/1 on a client-controlled header value — the
+  # Connection header runs through here PRE-AUTH on every inbound H1
+  # request, and atoms are never garbage collected, so unique wire tokens
+  # would exhaust the atom table and crash the BEAM. Only the well-known
+  # tokens consumers actually match on become atoms; anything else stays
+  # a downcased binary (consumers do membership checks, so strings are
+  # safe and preserve the token for diagnostics).
+  defp connection_token(""), do: nil
+  defp connection_token("close"), do: :close
+  defp connection_token("keep-alive"), do: :"keep-alive"
+  defp connection_token("upgrade"), do: :upgrade
+  defp connection_token("te"), do: :te
+  defp connection_token("trailers"), do: :trailers
+  defp connection_token("http2-settings"), do: :"http2-settings"
+  defp connection_token("proxy-connection"), do: :"proxy-connection"
+  defp connection_token("transfer-encoding"), do: :"transfer-encoding"
+  defp connection_token("proxy-authenticate"), do: :"proxy-authenticate"
+  defp connection_token("proxy-authorization"), do: :"proxy-authorization"
+  defp connection_token(other), do: other
 
   defp normalize_method(method) when is_atom(method), do: method
-  defp normalize_method(method) when is_binary(method), do: String.to_atom(method)
+  # Unknown methods come off the wire as binaries from `:erlang.decode_packet`
+  # — keep them as binaries; minting atoms from client-controlled method
+  # names is the same atom-exhaustion vector as the Connection header.
+  defp normalize_method(method) when is_binary(method), do: method
 
   defp normalize_path({:abs_path, path}), do: path
   defp normalize_path({:absoluteURI, _scheme, _host, _port, path}), do: path

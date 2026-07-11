@@ -33,7 +33,6 @@ defmodule ReactiveProxy.SystemTest.LargePayloadTest do
   use ExUnit.Case, async: false
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
 
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.Proxy.WebSocketSession

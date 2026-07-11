@@ -16,12 +16,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
   # Focused field groups for specific update actions
   # This allows more granular updates with better validation
 
+  # `:body_inspection_required` deliberately does NOT appear here (or in any
+  # other operator-facing field group): it is a system-derived flag written
+  # exclusively through the `:set_derived_flags` action by
+  # `ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1`. Accepting it on
+  # `update_basic` would let a tenant admin flip it to `false` and bypass
+  # body-matching rules until the next rule-compiler run.
   @basic_fields [
     :name,
-    :disabled,
-    # Streaming derived flags — written by `ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1`.
-    :body_inspection_required,
-    :body_mutation_required
+    :disabled
   ]
 
   @masking_fields [
@@ -54,9 +57,16 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :enable_response_decompression,
     :ssl_verification_mode,
     :ssl_skip_verification_hostnames,
-    :force_parse_reserialize,
     # Streaming inspection cap — operator-tunable.
-    :body_inspect_max_bytes
+    :body_inspect_max_bytes,
+    # T109: Bridge operator controls (FR-013). Tri-state semantics —
+    # :auto preserves current auto-engage behaviour; :force_on pins
+    # the bridge on; :disabled treats protocol mismatch as refusal.
+    :streaming_bridge_h2_to_h1,
+    :streaming_bridge_h1_to_h2,
+    # FR-013: Action taken on bridge refusal. :error → 502;
+    # :retry_on_h1 → RST_STREAM(HTTP_1_1_REQUIRED, 0xd) for H2 inbound.
+    :bridge_refusal_action
   ]
 
   @retention_fields [
@@ -114,7 +124,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # Http2Handler caches max_concurrent_streams in GenServer state at init,
     # so per-tenant enforcement will need per-connection config injection or live lookup.
     :inbound_http2_max_concurrent_streams,
-    :streaming_h1_pool_size
+    :streaming_h1_pool_size,
+    :upstream_connect_timeout_ms
   ]
 
   @storage_tuning_fields [
@@ -279,6 +290,16 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Update basic tenant settings (name, disabled)"
     end
 
+    # Internal-only: persists the system-derived streaming flag computed by
+    # `TenantFlags.refresh_for_tenant/1`. No JSON:API route, MCP tool, or
+    # LiveView calls this action, and the policy below forbids any
+    # non-system actor outright.
+    update :set_derived_flags do
+      accept [:body_inspection_required]
+      require_atomic? false
+      description "Internal: persist system-derived streaming flags (TenantFlags)"
+    end
+
     update :update_masking do
       accept @masking_fields
       require_atomic? false
@@ -355,6 +376,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       authorize_if always()
     end
 
+    # System-derived flags are written only by TenantFlags.refresh_for_tenant/1,
+    # which runs as the system actor (bypass above). Everyone else — including
+    # tenant admins — is forbidden, so the derived flag can't be flipped to
+    # bypass body-matching rules.
+    policy action(:set_derived_flags) do
+      forbid_if always()
+    end
+
     # Tenant admins can read and update their tenant
     policy action_type(:read) do
       authorize_if relates_to_actor_via([:memberships, :user])
@@ -413,6 +442,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     validate {Ash.Resource.Validation.Function,
               [fun: &__MODULE__.validate_allowed_protocol_bridges/2]}
+
+    validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_body_patterns/2]}
   end
 
   attributes do
@@ -579,14 +610,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
     end
 
-    attribute :force_parse_reserialize, :boolean do
-      allow_nil? false
-      default true
-      public? true
-
-      description "When true, forces parse-and-reserialize forwarding path for all exchanges (disables byte-faithful path). Defaults to true so byte-faithful path is opt-in."
-    end
-
     attribute :body_inspect_max_bytes, :integer do
       allow_nil? false
       default 1_048_576
@@ -596,20 +619,58 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Per-tenant cap (bytes) on how much of a request/response body the streaming path will buffer for inspection (matchers, predicates, inline assertions). Above the cap, body inspection is skipped but forwarding still proceeds."
     end
 
+    # T109: Bridge operator controls (FR-013).
+    attribute :streaming_bridge_h2_to_h1, :atom do
+      allow_nil? true
+      default :auto
+      public? true
+      constraints one_of: [:auto, :force_on, :disabled]
+
+      description """
+      Operator control for the H2→H1 streaming bridge.
+      :auto (default) — bridge auto-engages based on ALPN observation and tenant outbound-protocol settings; current behavior.
+      :force_on — always route through the H2→H1 translator when inbound is H2 and protocols mismatch, even if H2 upstream is available.
+      :disabled — treat H2→H1 protocol mismatch as a bridge refusal (returns 502 or RST_STREAM depending on bridge_refusal_action).
+      """
+    end
+
+    attribute :streaming_bridge_h1_to_h2, :atom do
+      allow_nil? true
+      default :auto
+      public? true
+      constraints one_of: [:auto, :force_on, :disabled]
+
+      description """
+      Operator control for the H1→H2 streaming bridge.
+      :auto (default) — bridge auto-engages based on outbound_protocol_preference and allowed_outbound_protocols; current behavior.
+      :force_on — always route through the H1→H2 bridge when inbound is H1 and protocols mismatch.
+      :disabled — treat H1→H2 protocol mismatch as a bridge refusal (returns 403 and closes connection).
+      """
+    end
+
+    attribute :bridge_refusal_action, :atom do
+      allow_nil? true
+      default :error
+      public? true
+      constraints one_of: [:error, :retry_on_h1]
+
+      description """
+      Action taken when a bridge request is refused (via :disabled or BridgePolicy rejection) on an H2 inbound stream.
+      :error (default) — return an error body on the inbound H2 stream: 403 Forbidden for a BridgePolicy
+        rejection (:same_only / :upgrade_only / :explicit violations), or 502 Bad Gateway for the :disabled
+        kill-switch / auto-engage-disabled refusal.
+      :retry_on_h1 — emit RST_STREAM(HTTP_1_1_REQUIRED, 0xd) per RFC 7540 §7/§11.4; compliant H2 clients
+        (curl 7.66+) will retry on HTTP/1.1. Most modern H2 libraries do NOT auto-retry; use only with known-good clients.
+      Note: for H1 inbound refusals, :retry_on_h1 silently downgrades to :error with a log warning (H1 has no RST_STREAM).
+      """
+    end
+
     attribute :body_inspection_required, :boolean do
       allow_nil? false
       default false
       public? true
 
       description "Derived flag (written by TenantFlags). True when any rule/mock/test for this tenant inspects bodies; tells the streaming forwarder whether to allocate an inspection buffer."
-    end
-
-    attribute :body_mutation_required, :boolean do
-      allow_nil? false
-      default false
-      public? true
-
-      description "Derived flag (written by TenantFlags). True when any rule for this tenant mutates bodies; routes the tenant to the legacy parse-and-reserialize path (sets force_parse_reserialize: true)."
     end
 
     # Partition-based retention (weeks) for table partitioning
@@ -928,6 +989,17 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 1_000, max: 120_000
     end
 
+    # Upstream connect timeout — the TCP/TLS/H2 handshake window for opening a
+    # NEW outbound connection (distinct from the pool *checkout* wait in
+    # http1_pool_timeout_ms). Applies to the H2 holder acquire, the H1->H2
+    # bridge translator start guard, and the WebSocket upstream connect.
+    attribute :upstream_connect_timeout_ms, :integer do
+      description "Upstream connect (TCP/TLS/H2 handshake) timeout in milliseconds (nil = global default 10s)"
+      allow_nil? true
+      public? true
+      constraints min: 100, max: 120_000
+    end
+
     # Inbound HTTP/2 stream limit
     attribute :inbound_http2_max_concurrent_streams, :integer do
       description "Max concurrent HTTP/2 streams from client (nil = global default 128)"
@@ -937,7 +1009,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     attribute :streaming_h1_pool_size, :integer do
-      description "Per-tenant override for the streaming H1 NimblePool worker count per (host, port, scheme). nil = global default of 4. Read at first pool acquisition for the key; existing pools keep their original size until the idle sweeper tears them down."
+      description "Per-tenant override for the streaming H1 NimblePool worker count per (host, port, scheme). nil = global default of 16. Read at first pool acquisition for the key; existing pools keep their original size until the idle sweeper tears them down."
       allow_nil? true
       public? true
       constraints min: 1, max: 32
@@ -1434,4 +1506,35 @@ defmodule ReactiveProxy.Accounts.Tenant do
       :ok
     end
   end
+
+  # Custom validation for user-entered body regex patterns.
+  #
+  # Invalid patterns must be rejected at write time: on the hot path a redaction
+  # pattern that fails to compile causes the body to be stored UNREDACTED
+  # (a security gap). Validating here means the settings UI surfaces the compile
+  # error instead of the operator discovering it via leaked data.
+  def validate_body_patterns(changeset, _context) do
+    mask = Ash.Changeset.get_attribute(changeset, :mask_body_patterns)
+    redact = Ash.Changeset.get_attribute(changeset, :redact_body_patterns)
+
+    with :ok <- validate_pattern_list(mask, :mask_body_patterns) do
+      validate_pattern_list(redact, :redact_body_patterns)
+    end
+  end
+
+  defp validate_pattern_list(patterns, field) when is_list(patterns) do
+    Enum.reduce_while(patterns, :ok, fn pattern, :ok ->
+      case Regex.compile(pattern) do
+        {:ok, _regex} ->
+          {:cont, :ok}
+
+        {:error, reason} ->
+          {:halt,
+           {:error,
+            field: field, message: "invalid regex pattern #{inspect(pattern)}: #{inspect(reason)}"}}
+      end
+    end)
+  end
+
+  defp validate_pattern_list(_patterns, _field), do: :ok
 end

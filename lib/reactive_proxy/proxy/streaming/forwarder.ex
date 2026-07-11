@@ -4,10 +4,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   Given a `ReactiveProxy.Proxy.Streaming.PathSelector` decision and an
   inbound connection context, dispatches the request to the appropriate
-  codec — `H1Codec` for HTTP/1.1, `H2Codec` for HTTP/2, or
-  `WebSocketRelay` for the post-101 byte relay — allocates an
-  `InspectionBuffer` when the tenant requires body inspection, and hands
-  parsed views to the recorder.
+  codec — `H1PoolForwarder` for HTTP/1.1, `H2HolderCodec` for HTTP/2,
+  or `WebSocketRelay` for the post-101 byte relay — allocates an
+  `InspectionBuffer` when the tenant requires body inspection, and
+  hands parsed views to the recorder.
 
   Spec: feature 023, FR-024..FR-027 (mocks/rules), FR-001..FR-008
   (forwarding fidelity), FR-014/FR-015 (streaming + backpressure).
@@ -16,25 +16,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   ## Status
 
-  This is the public-API skeleton plus dispatch glue. The byte-level
-  forwarding loops live in the codecs (`H1Codec`, `H2Codec`,
-  `WebSocketRelay`) which were re-anchored from features 021/022 and
-  already work end-to-end. Outstanding integration is in Phase 3.4:
-
-    * **T044** — wire `handle_connection/3` into `HttpProxyServer`'s
-      protocol dispatch, replacing the current `:byte_faithful` /
-      `:parse_reserialize` branch with a `PathSelector` call followed by
-      either this module (`:streaming`) or the existing legacy path
-      (`:legacy`).
-
-    * **T045** — verify `MintPoolHttpClient` checkout/return is invoked
-      correctly for upstream connections opened by the streaming codecs.
-
-    * **T046** — verify the recorder receives parsed views with
-      `forwarding_mode: :streaming` and connection ids linked.
-
-    * **T044/T046** — wire the InspectionBuffer feeder into the H1 and
-      H2 body-tee paths (TODO sites left by T040 / T041).
+  Dispatch glue: the byte-level forwarding loops live in the codecs
+  (`H1PoolForwarder`, `H2HolderCodec`, `WebSocketRelay`). The Phase 3.4
+  integration this module was scaffolded for is complete — protocol
+  dispatch is wired (T044), upstream connections run on the streaming
+  substrate (`H1ConnectionPool` / `H2ConnectionHolder`; the legacy Mint
+  pools were deleted in 024), and recording is wired through the codecs
+  with connection-id linkage (T046).
 
   ## Public API
 
@@ -57,11 +45,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   otherwise.
   """
 
-  require Logger
-
-  alias ReactiveProxy.Proxy.ByteFaithfulForward
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
-  alias ReactiveProxy.Proxy.Streaming.H2Codec
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
 
@@ -78,7 +62,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
   @doc """
   Dispatch an inbound connection to the appropriate streaming codec.
 
-  The caller (T044's wiring in `HttpProxyServer`) is responsible for:
+  The caller (the dispatch wiring in `HttpProxyServer`) is responsible for:
 
     * Calling `PathSelector.decide/1` to produce the decision.
     * Verifying the decision is `{:streaming, _}` before invoking this
@@ -116,73 +100,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
 
   ## Dispatch ---------------------------------------------------------------
 
+  # T107: `ByteFaithfulForward` is retired. The H1 streaming pool path
+  # (`H1PoolForwarder`) is the sole H1 forward path — it runs rules / mocks /
+  # spies / body-matchers inline (Phase G T101–T103), honors h2c upgrades
+  # via `H2cUpgrade.execute_upgrade`, and drives WebSocket upgrades via
+  # `Streaming.WebSocketUpgrade` (T104). The former `streaming_h1_via_pool`
+  # opt-out (the canary rollback-to-BFF lever) was deleted in the post-T095
+  # cleanup pass alongside the dead config default.
   defp dispatch_h1(inbound_socket, ctx, decision, opts) do
-    tenant_id = Map.get(ctx, :tenant_id)
-
-    cond do
-      not h1_via_pool?(tenant_id) ->
-        dispatch_h1_legacy(inbound_socket, ctx, decision, opts)
-
-      # Cut #1 of FR-017a doesn't run rules / mocks / spies in the pool
-      # path. Per-tenant flag is computed by `TenantFlags`; when set,
-      # dispatch to the legacy `ByteFaithfulForward` which has the
-      # runtime per-request rule/mock/spy detection.
-      tenant_has_interception?(tenant_id) ->
-        dispatch_h1_legacy(inbound_socket, ctx, decision, opts)
-
-      true ->
-        dispatch_h1_via_pool(inbound_socket, ctx, decision, opts)
-    end
-  end
-
-  @doc """
-  Whether the given tenant has active interception (rules / mocks /
-  spies). Public so non-streaming dispatchers (e.g. `Http2Handler` for
-  the H2 holder path) can apply the same interception → legacy fallback
-  policy that the streaming Forwarder uses.
-  """
-  @spec tenant_has_interception?(binary() | nil) :: boolean()
-  def tenant_has_interception?(nil), do: false
-
-  def tenant_has_interception?(tenant_id) do
-    # `has_active_interception` lives in the in-memory `TenantFlags` ETS
-    # cache (it's derived from rules / mocks / tests, not stored on the
-    # tenant row). Cache miss → compute lazily so the very first request
-    # for a tenant after server start still falls back correctly.
-    case ReactiveProxy.Settings.TenantFlags.lookup(tenant_id) do
-      {:ok, %{has_active_interception: true}} ->
-        true
-
-      {:ok, _} ->
-        false
-
-      :error ->
-        try do
-          flags = ReactiveProxy.Settings.TenantFlags.compute(tenant_id)
-          ReactiveProxy.Settings.TenantFlags.put(tenant_id, flags)
-          Map.get(flags, :has_active_interception, false)
-        rescue
-          _ -> true
-        end
-    end
+    dispatch_h1_via_pool(inbound_socket, ctx, decision, opts)
   end
 
   # FR-017a path — uses H1ConnectionPool for shared upstream connections
-  # across inbound conns. Behind a feature flag for canary rollout.
-  # Default: off (legacy 1:1 path runs unchanged).
-  #
-  # Enable globally:
-  #     config :reactive_proxy, :streaming_h1_via_pool, true
-  # Or per tenant:
-  #     # tenant_settings.streaming_h1_via_pool = true
-  defp dispatch_h1_via_pool(inbound_socket, ctx, decision, opts) do
+  # across inbound conns. The sole H1 forward path after T107.
+  defp dispatch_h1_via_pool(inbound_socket, ctx, _decision, opts) do
     # Scheme parity: TLS inbound (CONNECT-MITM) → TLS upstream; plaintext
     # → plaintext (FR-019b). The dispatcher above us doesn't always set
     # :upstream_scheme in ctx, so derive from the inbound socket type.
     derived_scheme = if tls_inbound?(inbound_socket), do: :https, else: :http
 
-    H1PoolForwarder.handle_connection(
-      inbound_socket,
+    pool_opts =
       Keyword.merge(
         [
           tenant_id: Map.get(ctx, :tenant_id),
@@ -195,68 +132,27 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           # `inbound_connection_id` is nil and the operator can't join
           # exchanges to inbound TLS metadata / lifetime.
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
-          # Threaded for WebSocket-upgrade fallback: when the pool path
-          # detects a WS upgrade it can't service, it hands off to the
-          # legacy ByteFaithfulForward which needs auth_info + the
-          # original streaming decision to do its job.
-          auth_info: Map.get(ctx, :auth_info),
-          streaming_decision: decision
+          # Threaded so the recording path (rule_executions etc.) can
+          # attribute exchanges to the authenticated proxy user.
+          auth_info: Map.get(ctx, :auth_info)
         ],
         opts
       )
-    )
+
+    # T104 drives WebSocket upgrades inside the pool path
+    # (`WebSocketUpgrade.upgrade_and_relay`), so there is no longer a
+    # `{:ws_fallback, _}` return to hand back to a legacy path.
+    H1PoolForwarder.handle_connection(inbound_socket, pool_opts)
   end
 
   defp tls_inbound?(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket, do: true
   defp tls_inbound?(_), do: false
 
-  # The existing byte-faithful H1 forward path is the streaming H1 path
-  # for feature 023 — it parses headers, tees body bytes, opens an
-  # upstream connection, and forwards verbatim.
-  #
-  # `streaming_decision` is threaded through so BFF can allocate an
-  # `InspectionBuffer` per-request when the path-selector says
-  # `inspection_buffer: :allocate`. T044.
-  defp dispatch_h1_legacy(inbound_socket, ctx, decision, opts) do
-    ByteFaithfulForward.handle_connection(
-      inbound_socket,
-      Map.get(ctx, :client_ip, "0.0.0.0"),
-      Map.get(ctx, :tenant_id),
-      Map.get(ctx, :auth_info),
-      Keyword.merge([forwarding_mode: :streaming, streaming_decision: decision], opts)
-    )
-  end
-
-  defp dispatch_h2(inbound_socket, ctx, decision, opts) do
-    tenant_id = Map.get(ctx, :tenant_id)
-
-    cond do
-      not h2_via_holder?(tenant_id) ->
-        dispatch_h2_legacy(inbound_socket, ctx, decision, opts)
-
-      # H2HolderCodec doesn't implement rule/mock/spy dispatch — those
-      # require body buffering + matcher evaluation that lives in
-      # `H2Codec.dispatch_after_inbound_headers/5`. Tenants with active
-      # interception fall back to the legacy streaming H2 codec, mirroring
-      # the H1 pool's `tenant_has_interception?` gate above.
-      tenant_has_interception?(tenant_id) ->
-        dispatch_h2_legacy(inbound_socket, ctx, decision, opts)
-
-      true ->
-        dispatch_h2_via_holder(inbound_socket, ctx, decision, opts)
-    end
-  end
-
-  # FR-017b path — uses the H2ConnectionHolder for shared, multiplexed
-  # upstream connections. Currently behind a feature flag for canary
-  # rollout. Default: off (legacy 1:1 path runs unchanged).
-  #
-  # Enable globally:
-  #     config :reactive_proxy, :streaming_h2_via_holder, true
-  # Or per tenant (when the tenant-id-keyed flag exists; falls back to
-  # the global flag for tenants that don't have it set):
-  #     # tenant_settings.streaming_h2_via_holder = true
-  defp dispatch_h2_via_holder(inbound_socket, ctx, _decision, opts) do
+  # H2 inbound always routes through the holder after T076. The legacy
+  # 1:1 `Streaming.H2Codec` path is gone; interception (rules / mocks /
+  # spies) was ported into `H2HolderCodec` in 024 T009–T011, so H2 never
+  # needed the H1 interception → legacy fallback that T106 removed.
+  defp dispatch_h2(inbound_socket, ctx, _decision, opts) do
     H2HolderCodec.handle_connection(
       inbound_socket,
       Keyword.merge(
@@ -266,70 +162,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           # The codec sources upstream `:scheme` from each request's
           # `:scheme` pseudo-header; this is just the default if the
           # request omits it.
-          upstream_scheme: Map.get(ctx, :upstream_scheme, :https)
-        ],
-        opts
-      )
-    )
-  end
-
-  defp dispatch_h2_legacy(inbound_socket, ctx, decision, opts) do
-    upstream_socket = Map.get(ctx, :upstream_socket)
-
-    if upstream_socket == nil do
-      # The H2 codec opens a single upstream connection and multiplexes
-      # streams onto it. T045 will provide a pool checkout for this.
-      Logger.warning(
-        "[Streaming.Forwarder] H2 dispatch invoked without upstream_socket; pool checkout (T045) not yet wired."
-      )
-    end
-
-    H2Codec.handle_connection(
-      inbound_socket,
-      upstream_socket,
-      Keyword.merge(
-        [
-          tenant_id: Map.get(ctx, :tenant_id),
+          upstream_scheme: Map.get(ctx, :upstream_scheme, :https),
+          # Parity with dispatch_h1_via_pool: without this the H2 exchange
+          # rows persist with a nil inbound_connection_id and can't be
+          # joined to the inbound connection's TLS metadata/lifetime.
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
-          forwarding_mode: :streaming,
-          streaming_decision: decision
+          auth_info: Map.get(ctx, :auth_info)
         ],
         opts
       )
     )
-  end
-
-  # Feature-flag lookup. Tenant-level setting takes precedence; falls
-  # back to the global Application config.
-  defp h2_via_holder?(tenant_id) do
-    case tenant_setting(tenant_id, :streaming_h2_via_holder) do
-      nil -> Application.get_env(:reactive_proxy, :streaming_h2_via_holder, false)
-      value when is_boolean(value) -> value
-      _ -> false
-    end
-  end
-
-  # Same shape as h2_via_holder?/1 for the H1 pool path (FR-017a).
-  defp h1_via_pool?(tenant_id) do
-    case tenant_setting(tenant_id, :streaming_h1_via_pool) do
-      nil -> Application.get_env(:reactive_proxy, :streaming_h1_via_pool, false)
-      value when is_boolean(value) -> value
-      _ -> false
-    end
-  end
-
-  defp tenant_setting(nil, _key), do: nil
-
-  defp tenant_setting(tenant_id, key) when is_binary(tenant_id) do
-    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
-      try do
-        ReactiveProxy.SettingsCache.get_settings(tenant_id) |> Map.get(key)
-      rescue
-        _ -> nil
-      end
-    else
-      nil
-    end
   end
 
   ## Inspection-buffer helpers ---------------------------------------------

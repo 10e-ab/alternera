@@ -106,9 +106,16 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
             try do
               WebSocketRecorder.cleanup_stale_memory(cleaned_session_ids)
             catch
-              :exit, {:noproc, _} ->
-                # WebSocketRecorder might not be running in tests
-                Logger.debug("WebSocketRecorder not running, skipping memory cleanup")
+              # Any exit, not just :noproc: the recorder lives in a
+              # one_for_one supervisor and can be mid-restart ({:shutdown,_},
+              # :killed) or alive-but-blocked on a DB flush ({:timeout,_})
+              # when this call lands. Memory cleanup is best-effort — the
+              # recorder rebuilds its in-memory map empty on restart anyway —
+              # so never crash this worker over it.
+              :exit, reason ->
+                Logger.warning(
+                  "WebSocketRecorder unavailable, skipping memory cleanup: #{inspect(reason)}"
+                )
             end
           end
 

@@ -21,8 +21,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
     defaults = %{
       tenant_id: "tenant-#{System.unique_integer([:positive])}",
       tenant_flags: %{
-        force_parse_reserialize: false,
-        body_mutation_required: false,
         body_inspection_required: false,
         body_inspect_max_bytes: 1_048_576
       },
@@ -51,42 +49,16 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
   end
 
   describe "decide/1 → :legacy reasons (priority order)" do
-    test "force_parse_reserialize=true returns {:legacy, :force_parse_reserialize_set} (highest priority)" do
-      args =
-        base_args(%{
-          tenant_flags: %{
-            force_parse_reserialize: true,
-            # Even with both other flags set, force takes priority.
-            body_mutation_required: true,
-            body_inspection_required: true,
-            body_inspect_max_bytes: 1_048_576
-          }
-        })
-
-      assert {:legacy, :force_parse_reserialize_set} = PathSelector.decide(args)
-    end
-
-    test "body_mutation_required=true (force=false) returns {:legacy, :body_mutation_required}" do
-      args =
-        base_args(%{
-          tenant_flags: %{
-            force_parse_reserialize: false,
-            body_mutation_required: true,
-            body_inspection_required: false,
-            body_inspect_max_bytes: 1_048_576
-          }
-        })
-
-      assert {:legacy, :body_mutation_required} = PathSelector.decide(args)
-    end
-
     test "inbound_protocol=:h2c_upgrade returns {:legacy, :h2c_upgrade_deferred}" do
       args = base_args(%{inbound_protocol: :h2c_upgrade})
 
       assert {:legacy, :h2c_upgrade_deferred} = PathSelector.decide(args)
     end
 
-    test "inbound HTTP/2 with allowed_outbound_protocols=[:http1] returns {:legacy, :protocol_mismatch}" do
+    test "inbound HTTP/2 with allowed_outbound_protocols=[:http1] now streams (H2->H1 bridge)" do
+      # Feature 024: H2-in / H1-out is no longer a legacy :protocol_mismatch —
+      # the H2 holder codec transparently bridges it to the H1 pool, so
+      # PathSelector returns a :streaming decision on the :h2 codec.
       args =
         base_args(%{
           inbound_protocol: :http2,
@@ -94,7 +66,9 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
           allowed_outbound_protocols: [:http1]
         })
 
-      assert {:legacy, :protocol_mismatch} = PathSelector.decide(args)
+      assert {:streaming, decision} = PathSelector.decide(args)
+      assert decision.codec == :h2
+      assert decision.transport == :tls
     end
   end
 
@@ -114,8 +88,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
         base_args(%{
           transport: :tls,
           tenant_flags: %{
-            force_parse_reserialize: false,
-            body_mutation_required: false,
             body_inspection_required: true,
             body_inspect_max_bytes: 2_097_152
           }
@@ -149,22 +121,14 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
     test "fires once on a :legacy decision with reason metadata" do
       attach_telemetry("path-selector-test-legacy-#{System.unique_integer([:positive])}")
 
-      args =
-        base_args(%{
-          tenant_flags: %{
-            force_parse_reserialize: true,
-            body_mutation_required: false,
-            body_inspection_required: false,
-            body_inspect_max_bytes: 1_048_576
-          }
-        })
+      args = base_args(%{inbound_protocol: :h2c_upgrade})
 
       _ = PathSelector.decide(args)
 
       assert_receive {:telemetry, @telemetry_event, _measurements, metadata}, 200
       assert metadata.tenant_id == args.tenant_id
       assert metadata.decision == :legacy
-      assert metadata.reason == :force_parse_reserialize_set
+      assert metadata.reason == :h2c_upgrade_deferred
       # On legacy decisions codec/inspection_buffer may be nil
       assert Map.has_key?(metadata, :codec)
       assert Map.has_key?(metadata, :entry_point)
@@ -182,8 +146,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
           inbound_protocol: :http2,
           transport: :tls,
           tenant_flags: %{
-            force_parse_reserialize: false,
-            body_mutation_required: false,
             body_inspection_required: true,
             body_inspect_max_bytes: 1_048_576
           }
@@ -210,8 +172,6 @@ defmodule ReactiveProxy.Proxy.Streaming.PathSelectorTest do
           inbound_protocol: :http2,
           transport: :tls,
           tenant_flags: %{
-            force_parse_reserialize: false,
-            body_mutation_required: false,
             body_inspection_required: true,
             body_inspect_max_bytes: 4096
           }

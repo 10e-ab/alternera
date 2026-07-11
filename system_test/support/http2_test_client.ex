@@ -83,8 +83,10 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
              charlist(proxy_host),
              proxy_port,
              [:binary, active: false, ip: client_ip, packet: :raw]
-           ),
-         :ok <- :gen_tcp.send(socket, @connection_preface) do
+           ) do
+      # Don't send the preface here — `do_h2_handshake/1` sends preface
+      # + initial SETTINGS in one frame. Sending it twice corrupts the
+      # H2 stream and the proxy closes the connection.
       do_h2_handshake(socket)
     end
   end
@@ -230,11 +232,17 @@ defmodule ReactiveProxy.SystemTest.Http2TestClient do
     hpack_encode = HPAX.new(4096)
     hpack_decode = HPAX.new(4096)
 
-    # Send client connection preface + empty SETTINGS
-    :ok = :gen_tcp.send(socket, @connection_preface <> <<0::24, @settings::8, 0::8, 0::1, 0::31>>)
-
-    # Read and ACK server's SETTINGS, drain other setup frames
-    case handshake_loop(socket, 10) do
+    # Send client connection preface + empty SETTINGS. We do NOT block
+    # waiting for server SETTINGS here: the streaming H2 path
+    # (`Http2Handler.attempt_byte_faithful`) buffers inbound bytes until
+    # it sees the first HEADERS frame before doing anything else,
+    # including sending its own SETTINGS. A strict client that waits for
+    # server SETTINGS before sending HEADERS deadlocks. Mint avoids this
+    # by pipelining HEADERS immediately; we mirror that behavior — the
+    # caller's `request/5` call sends HEADERS, the server responds with
+    # SETTINGS + the request's HEADERS/RST, and `read_response_loop/3`
+    # drains the SETTINGS as a setup frame.
+    case :gen_tcp.send(socket, @connection_preface <> <<0::24, @settings::8, 0::8, 0::1, 0::31>>) do
       :ok ->
         {:ok,
          %__MODULE__{

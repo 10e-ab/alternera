@@ -241,7 +241,9 @@
           phx-target={@myself}
           id="conn-filter-form"
         >
-          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 items-end">
+          <%!-- xl:grid-cols-7 fits all seven inbound filters (six on outbound)
+                on one row on wide screens; custom-range From/To wrap below. --%>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-4 items-end">
             <%!-- Host Filter --%>
             <.reactive_filter_text_input
               label={if(@subtab == "inbound", do: "Target Host", else: "Host")}
@@ -255,7 +257,7 @@
                 label="Connection ID"
                 name="conn_filters[connection_id]"
                 value={@conn_filters["connection_id"] || ""}
-                placeholder="UUID..."
+                placeholder={if(@subtab == "inbound", do: "28898 or UUID...", else: "UUID...")}
                 id="conn-id-filter"
                 class={
                   if Map.has_key?(@filter_errors, :connection_id),
@@ -269,6 +271,13 @@
                 </p>
               <% end %>
             </div>
+            <%!-- Close Reason Filter --%>
+            <.reactive_filter_text_input
+              label="Close Reason"
+              name="conn_filters[close_reason]"
+              value={@conn_filters["close_reason"] || ""}
+              placeholder="timeout|preface"
+            />
             <%!-- Type Filter (inbound) / Pool Type Filter (outbound) --%>
             <%= if @subtab == "inbound" do %>
               <.reactive_filter_select
@@ -285,6 +294,13 @@
                   {"Passthrough", "passthrough"}
                 ]}
                 id="conn-type-filter"
+              />
+              <.reactive_filter_select
+                label="Proxy User"
+                name="conn_filters[proxy_user_id]"
+                value={@conn_filters["proxy_user_id"] || ""}
+                options={[{"All", ""} | @proxy_user_options]}
+                id="conn-proxy-user-filter"
               />
             <% else %>
               <.reactive_filter_select

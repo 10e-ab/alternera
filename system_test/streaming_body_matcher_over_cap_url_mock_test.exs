@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
@@ -34,11 +34,11 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapUrlMockTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
   # Default inspection cap is 1 MiB; pick a body comfortably above it.
   @over_cap_size 1_500_000

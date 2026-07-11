@@ -27,7 +27,6 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
   require Ash.Query
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpExchange
@@ -92,24 +91,55 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
 
       test_id = "slow-body-#{System.unique_integer([:positive])}"
 
-      {response, _} =
-        SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/slow-body"),
-          headers: [{"X-Test-Id", test_id}],
-          timeout: 10_000
-        )
+      # The upstream commits the response head (`200` + `Transfer-Encoding:
+      # chunked`) and the first chunk, then stalls past the tenant's 2s read
+      # timeout. Because the head is already on the wire, the proxy cannot
+      # downgrade to a `504` — the correct behavior is to TRUNCATE the body by
+      # closing the connection mid-stream (matching nginx / Envoy / our own
+      # H2HolderCodec). The client then sees an honest incomplete transfer.
+      #
+      # Two acceptable outcomes:
+      #   * a clean response with status 200 or 504 (e.g. the timeout raced
+      #     ahead of the head, or the whole body arrived under the wire), or
+      #   * a truncated-connection error (`:closed`) surfaced by the client.
+      #
+      # What is NOT acceptable — and what this test guards against — is the
+      # proxy injecting a fresh `HTTP/1.1 502…` into the already-committed
+      # chunked stream, which corrupts framing and makes the client raise
+      # `:invalid_chunk_size` (the regression this test caught).
+      outcome =
+        try do
+          {response, _} =
+            SystemTestHelper.make_proxy_request(
+              to: TestServer.url("/slow-body"),
+              headers: [{"X-Test-Id", test_id}],
+              timeout: 10_000
+            )
 
-      # Response depends on when timeout is checked - could be 200 (partial received)
-      # or 504 (timeout before any body). Both are acceptable behaviors.
-      assert response.status in [200, 504],
-             "Expected 200 (partial) or 504, got #{response.status}"
+          {:ok, response}
+        rescue
+          e in RuntimeError -> {:truncated, Exception.message(e)}
+        end
 
+      case outcome do
+        {:ok, response} ->
+          assert response.status in [200, 504],
+                 "Expected 200 (partial) or 504, got #{response.status}"
+
+          Logger.info(
+            "Slow body test: status=#{response.status}, body_size=#{byte_size(response.body)}"
+          )
+
+        {:truncated, message} ->
+          refute message =~ "invalid_chunk_size",
+                 "Proxy corrupted the committed chunked stream (stray error write): #{message}"
+
+          Logger.info("Slow body test: client saw an honest truncated transfer: #{message}")
+      end
+
+      # Either way the exchange must be recorded with the upstream's real head.
       exchange = wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil
-
-      Logger.info(
-        "Slow body test: status=#{response.status}, body_size=#{byte_size(response.body)}"
-      )
     end
 
     test "handles extremely slow drip response", %{tenant: tenant} do
@@ -369,6 +399,11 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingAdvancedTest do
     @tag :slow
     test "request just over timeout fails with 504", %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_response_timeout(tenant, 2000)
+
+      # Avoid TestServer's `verify_routes!` on_exit blocking behind a
+      # still-sleeping handler past the GenServer.call 5s budget.
+      ts_instance = TestServer.get_instance()
+      on_exit(fn -> Process.alive?(ts_instance) && Process.exit(ts_instance, :kill) end)
 
       # Server responds in 2.5 seconds (over 2 second timeout)
       TestServer.add("/just-over-timeout",

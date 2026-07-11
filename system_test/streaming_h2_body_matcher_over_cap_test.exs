@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
@@ -31,11 +31,11 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
@@ -213,8 +213,22 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
            "Expected over_cap_dispatched(outcome: :flush) — proves the new mid-stream early flush path ran"
   end
 
-  test "h2c gzipped over-cap with URL-only mock → mock fires mid-stream; upstream sentinel sees no HEADERS/DATA",
-       %{api_key: api_key} do
+  test "h2c gzipped POST with URL-only mock match → mock fires at HEADERS; upstream sentinel sees no HEADERS/DATA",
+       %{api_key: _api_key} = ctx do
+    # URL-only mocks match at HEADERS-received time in
+    # `H2HolderCodec.dispatch_after_rules/3` (TestExecutor invoked with
+    # empty body). The match short-circuits to `serve_mock_stream`
+    # before the stream is deferred for Phase B body inspection, so the
+    # request body is never read and the upstream is never contacted —
+    # even when the body would have decoded past the inspection cap.
+    #
+    # This test exercises the short-circuit on an over-cap-sized
+    # gzipped body to prove the body bytes never leak upstream. The
+    # earlier-version of this test asserted `:over_cap_dispatched`
+    # telemetry expecting the mock to fire from `flush_deferred_overcap`;
+    # that path is unreachable because a URL-only match at HEADERS
+    # always wins. See the `dispatch_after_rules` / `flush_deferred_overcap`
+    # comments in `lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex`.
     mock_path = "/api/h2-over-cap-urlmock-#{System.unique_integer([:positive])}"
     mock_body = ~s({"mock":"h2_overcap_url_fired"})
 
@@ -230,10 +244,10 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
           response_text_body: mock_body,
           response_headers: %{"content-type" => "application/json"}
         },
-        api_key
+        ctx.api_key
       )
 
-    on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
+    on_exit(fn -> delete_test(@tenant_id, mock.id, ctx.api_key) end)
     Process.sleep(300)
 
     plaintext = :binary.copy("a", 1_500_000)
@@ -289,38 +303,12 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
 
         assert leftover == <<>>,
                """
-               URL mock did not short-circuit on H2 over-cap — upstream
+               URL mock did not short-circuit at HEADERS — upstream
                received #{byte_size(leftover)} bytes after preface +
                SETTINGS (HEADERS/DATA expected to NOT be forwarded).
                First bytes: #{inspect(leftover, limit: 80)}
                """
     end
-
-    events = drain_telemetry_until_skipped(2_000)
-
-    skipped =
-      Enum.find(events, fn
-        {[:reactive_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
-        _ -> false
-      end)
-
-    assert skipped != nil,
-           "Expected one :skipped telemetry event for the over-cap dispatch"
-
-    {_event, _measurements, metadata} = skipped
-    assert metadata[:reason] == :over_cap
-
-    dispatched =
-      Enum.find(events, fn
-        {[:reactive_proxy, :streaming, :phase_b, :over_cap_dispatched], _, m} ->
-          m[:outcome] == :mock
-
-        _ ->
-          false
-      end)
-
-    assert dispatched != nil,
-           "Expected over_cap_dispatched(outcome: :mock) — proves the mid-stream mock-dispatch branch ran"
   end
 
   # ------------------------------------------------------------------

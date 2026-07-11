@@ -43,9 +43,17 @@ TENANT_TOUCHED=false
 TENANT_ID="${DOWNLOAD_TEST_TENANT_ID:-}"
 API_KEY="${TEST_API_KEY:-}"
 
-# Portable millisecond timestamp: date +%s%3N works on Linux; macOS date lacks %N so fall back to perl.
+# Portable millisecond timestamp. GNU date supports %N; macOS/BSD date does
+# NOT — and it does not error, it emits a literal "N" (e.g. "17801422023N"),
+# which then breaks arithmetic. So detect non-numeric output and fall back to
+# perl rather than relying on date's exit status.
 timestamp_ms() {
-  date +%s%3N 2>/dev/null || perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000'
+  local t
+  t=$(date +%s%3N 2>/dev/null)
+  case "$t" in
+    '' | *[!0-9]*) perl -MTime::HiRes=time -e 'printf "%d\n", time()*1000' ;;
+    *) printf '%s\n' "$t" ;;
+  esac
 }
 
 show_usage() {
@@ -231,10 +239,15 @@ run_protocol() {
     -e "s#__PROXY_PORT__#${PROXY_PORT}#g" \
     "$MAVEN_DIR/settings-proxy.xml" > "$settings_proxy"
 
-  # Configure tenant for this protocol
+  # Configure tenant for this protocol.
+  # Maven Central is HTTPS-only, so the H1 case must use `https` (HTTP/1.1
+  # over TLS → allowed_inbound/outbound = [https1]). The old `http` value
+  # mapped to cleartext-only [:http1], which the proxy correctly refuses for
+  # the TLS inbound — recording 0 exchanges and failing the run. `https`
+  # exercises the genuine H1→H1 path against the HTTPS upstream.
   local mvn_protocol
   if [ "$proto" = "http1" ]; then
-    mvn_protocol="http"
+    mvn_protocol="https"
   else
     mvn_protocol="http2"
   fi
@@ -277,7 +290,12 @@ run_protocol() {
   echo ""
   echo "Running PROXY download (${proto})..."
   proxy_start=$(timestamp_ms)
-  mvn dependency:resolve \
+  # Unset JAVA_TOOL_OPTIONS (same as the direct run above): a shell-global
+  # JAVA_TOOL_OPTIONS — e.g. Anypoint/Azure dev setups exporting
+  # -Dhttps.proxyHost/proxyPort=8888 + nonProxyHosts=localhost — otherwise
+  # overrides settings-proxy.xml and points mvn at the wrong proxy, so the
+  # proxy download fetches nothing and every file shows up "missing".
+  env -u JAVA_TOOL_OPTIONS mvn dependency:resolve \
     -s "$settings_proxy" \
     -f "$MAVEN_DIR/pom.xml" \
     -Dmaven.repo.local="$proxy_dir" \

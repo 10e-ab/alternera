@@ -54,9 +54,11 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
   # (parse-reserialize's WebSocketHandler does that check). Surfacing
   # this policy on byte-faithful is a separate follow-up; until then,
   # this whole file stays tagged so we don't regress the policy test.
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
+
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
@@ -358,7 +360,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
       # Use a dummy URL — proxy rejects before connecting upstream
       tcp_opts = [:binary, active: false, ip: {127, 0, 0, 3}]
 
-      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", 8888, tcp_opts, 10_000)
+      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", @proxy_port, tcp_opts, 10_000)
 
       ws_key = Base.encode64(:crypto.strong_rand_bytes(16))
 

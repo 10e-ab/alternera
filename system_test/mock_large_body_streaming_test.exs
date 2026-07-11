@@ -26,7 +26,7 @@ defmodule ReactiveProxy.SystemTest.MockLargeBodyStreamingTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
   # Body sizes for testing
   # 64KB is the inline threshold - bodies larger than this are stored on disk

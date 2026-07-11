@@ -1,5 +1,6 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
+Code.require_file("system_test/support/h2_capture_upstream.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -32,10 +33,12 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.InboundConnection
   alias ReactiveProxy.Proxy.OutboundConnection
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
+  alias ReactiveProxy.SystemTest.H2CaptureUpstream
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @tenant_id BF.system_test_tenant_id()
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
@@ -67,10 +70,13 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
     exchange = wait_for_recording(test_id, 10_000)
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
 
-    assert exchange.forwarding_mode in [:streaming, :h1_pool], """
-    Expected streaming-family forwarding_mode (:streaming or :h1_pool)
-    for plain HTTP/1.1, got #{inspect(exchange.forwarding_mode)}
-    """
+    # forwarding_mode removed; assert the H1→H1 topology for plain HTTP/1.1.
+    assert exchange.client_protocol == "HTTP/1.1" and
+             exchange.protocol_version == "HTTP/1.1",
+           """
+           Expected H1→H1 topology for plain HTTP/1.1, got
+           client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}
+           """
 
     refute is_nil(exchange.inbound_connection_id),
            "http_exchange.inbound_connection_id MUST be set on streaming path (FR-033a)"
@@ -162,18 +168,72 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
     # FR-033b: pooled H2 upstream connection produces a single
     # outbound_connections row that all stream-pair exchanges link to.
 
-    # TODO(T044/T046): set up a synthetic h2 upstream (cleartext h2c or
-    # ALPN-h2 inside CONNECT-MITM) that accepts multiple multiplexed streams.
-    # For now flunk with the assertion shape spelled out so the implementer
-    # knows what to drive.
+    tenant = SystemTestHelper.get_system_test_tenant()
+    {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(tenant, ["localhost"])
+    {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
+    {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
 
-    flunk(
-      "Awaiting T032-T036/T041 (streaming H2 codec). Test should: " <>
-        "open one H2 connection through the proxy, send 5 multiplexed streams " <>
-        "to the same upstream authority, then assert exactly ONE " <>
-        "outbound_connections row was created for those exchanges and ALL " <>
-        "five http_exchange rows have the same outbound_connection_id."
-    )
+    on_exit(fn ->
+      t = SystemTestHelper.get_system_test_tenant()
+      SystemTestHelper.update_tenant_ssl_skip_hosts(t, [])
+      SystemTestHelper.update_tenant_outbound_protocol(t, :http1)
+      SystemTestHelper.update_tenant_inbound_protocol(t, :http1)
+    end)
+
+    {upstream_port, server_task} =
+      H2CaptureUpstream.start(
+        n_streams: 5,
+        tls: true,
+        cn: "localhost",
+        idle_timeout: 5_000
+      )
+
+    test_ids =
+      for i <- 1..5, do: "streaming-conn-h2mux-#{i}-#{System.unique_integer([:positive])}"
+
+    {:ok, conn} = open_h2_through_connect_mitm("localhost", upstream_port)
+
+    {refs, conn} =
+      test_ids
+      |> Enum.with_index()
+      |> Enum.reduce({[], conn}, fn {tid, i}, {acc, c} ->
+        headers = [
+          {"x-test-request-id", tid},
+          {"x-stream-index", to_string(i)}
+        ]
+
+        {:ok, c, ref} = Mint.HTTP2.request(c, "GET", "/h2mux-#{i}", headers, nil)
+        {[ref | acc], c}
+      end)
+
+    _ = drain_refs(conn, refs, 10_000)
+    _ = Task.await(server_task, 10_000)
+
+    exchanges =
+      Enum.map(test_ids, fn tid ->
+        ex = wait_for_recording(tid, 10_000)
+        assert ex != nil, "Exchange not recorded for test_id #{tid}"
+        ex
+      end)
+
+    outbound_ids = exchanges |> Enum.map(& &1.outbound_connection_id) |> Enum.uniq()
+
+    Enum.each(exchanges, fn ex ->
+      refute is_nil(ex.outbound_connection_id),
+             "http_exchange.outbound_connection_id MUST be set on H2 streaming path"
+    end)
+
+    assert length(outbound_ids) == 1, """
+    Expected exactly ONE outbound_connections row pooled across all 5 multiplexed streams,
+    got #{length(outbound_ids)}: #{inspect(outbound_ids)}
+    """
+
+    inbound_ids = exchanges |> Enum.map(& &1.inbound_connection_id) |> Enum.uniq()
+
+    assert length(inbound_ids) == 1, """
+    All 5 streams share one inbound H2 connection, so they must share one inbound_connections row.
+    Got #{length(inbound_ids)} distinct ids: #{inspect(inbound_ids)}
+    """
   end
 
   test "multiple inbound connections sharing pooled outbound: same outbound_connection_id" do
@@ -305,6 +365,82 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
          |> Ash.read(authorize?: false, tenant: @tenant_id) do
       {:ok, [ex]} -> ex
       _ -> nil
+    end
+  end
+
+  # ─────────────────────────────────────────────────────────────────
+  # H2-through-CONNECT-MITM client + multiplex drain
+  # ─────────────────────────────────────────────────────────────────
+
+  defp open_h2_through_connect_mitm(host, port) do
+    {:ok, sock} =
+      :gen_tcp.connect(
+        ~c"127.0.0.1",
+        @proxy_port,
+        [:binary, active: false, ip: {127, 0, 0, 3}],
+        5_000
+      )
+
+    :ok =
+      :gen_tcp.send(sock, "CONNECT #{host}:#{port} HTTP/1.1\r\nHost: #{host}:#{port}\r\n\r\n")
+
+    {:ok, _connect_resp} = :gen_tcp.recv(sock, 0, 5_000)
+
+    {:ok, ssl_sock} =
+      :ssl.connect(sock,
+        [
+          {:active, false},
+          {:verify, :verify_none},
+          {:server_name_indication, String.to_charlist(host)},
+          {:alpn_advertised_protocols, ["h2"]}
+        ],
+        5_000
+      )
+
+    case Mint.HTTP2.initiate(:ssl, ssl_sock, host, port, mode: :passive) do
+      {:ok, conn} ->
+        conn =
+          case Mint.HTTP2.recv(conn, 0, 500) do
+            {:ok, c, _} -> c
+            _ -> conn
+          end
+
+        {:ok, conn}
+
+      err ->
+        err
+    end
+  end
+
+  defp drain_refs(conn, refs, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_drain_refs(conn, refs, deadline, MapSet.new())
+  end
+
+  defp do_drain_refs(conn, refs, deadline, done) do
+    cond do
+      Enum.all?(refs, &MapSet.member?(done, &1)) ->
+        {:ok, conn}
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        {:timeout, conn}
+
+      true ->
+        remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+        case Mint.HTTP2.recv(conn, 0, remaining) do
+          {:ok, conn, responses} ->
+            new_done =
+              Enum.reduce(responses, done, fn
+                {:done, r}, acc -> MapSet.put(acc, r)
+                _, acc -> acc
+              end)
+
+            do_drain_refs(conn, refs, deadline, new_done)
+
+          {:error, conn, _reason, _responses} ->
+            {:error, conn}
+        end
     end
   end
 end

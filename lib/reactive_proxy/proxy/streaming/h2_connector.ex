@@ -12,27 +12,170 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
   @default_connect_timeout 10_000
   @default_handshake_timeout 5_000
 
+  # Bound on a single blocking upstream send. The holder is one GenServer that
+  # serializes writes AND inbound-frame processing for every multiplexed stream,
+  # so an unbounded `:ssl.send`/`:gen_tcp.send` to an upstream that stops draining
+  # would freeze the whole connection (no other stream's frames get processed,
+  # and the process can't read the WINDOW_UPDATE that might unblock it).
+  # `send_timeout_close: true` tears the socket down on timeout so the holder
+  # sees `{:error, :closed}` and cleans up rather than retrying a dead socket.
+  @send_timeout 30_000
+
+  # SETTINGS identifiers we advertise (RFC 7540 §6.5.2).
+  @settings_initial_window_size 0x4
+
+  # Cap (and error-path default) for our advertised
+  # SETTINGS_INITIAL_WINDOW_SIZE — the per-stream receive window the peer may
+  # fill before waiting for our WINDOW_UPDATEs. The RFC default (65,535) caps
+  # single-stream download throughput at roughly 65_535/RTT (~3.3 MB/s at
+  # 20 ms RTT). 4 MiB matches the holder's connection-window growth target
+  # (see `H2ConnectionHolder` — it grows the CONNECTION-level window to the
+  # same value at activation) — well below the 16 MiB buffer alarm. The
+  # actual advertised value is adaptive: see `initial_stream_recv_window/0`.
+  @max_stream_recv_window 4_194_304
+  # Floor: never advertise below the RFC default. The lazy WINDOW_UPDATE
+  # crediting threshold (half the RFC default, see
+  # `H2FlowControl.window_update_to_send/2`) must stay below the advertised
+  # window or the peer's send window can drain to zero before we ever owe a
+  # credit (deadlock). MemoryPressure's lowest tier is exactly this value.
+  @rfc_default_window 65_535
+
+  @doc """
+  The SETTINGS_INITIAL_WINDOW_SIZE we advertise in the initial SETTINGS
+  frame. The holder threads this into `H2FlowControl.new/2` as the
+  local (our-side) initial stream receive window so recv bookkeeping
+  matches what's on the wire.
+
+  Adaptive: sampled from `FlowControlConfig.effective_window_bytes/0` (the
+  `MemoryPressure` tier) at CONNECTION ESTABLISHMENT time and clamped to
+  `[65_535, 4 MiB]`. Window targets are fixed for a connection's lifetime —
+  live connections are never shrunk (retroactive window shrinking is not
+  possible in HTTP/2, RFC 7540 §6.9.2); under RAM pressure only NEW
+  connections come up with smaller windows. Callers that need the holder's
+  bookkeeping to match the advertised value must sample this ONCE and thread
+  the same value through `:stream_recv_window` (see
+  `H2ConnectionHolder.spawn_new_holder/5`).
+  """
+  @spec initial_stream_recv_window() :: pos_integer()
+  def initial_stream_recv_window do
+    effective =
+      try do
+        FlowControlConfig.effective_window_bytes()
+      rescue
+        e ->
+          Logger.warning(
+            "[H2Connector] effective_window_bytes/0 raised #{inspect(e)} — " <>
+              "falling back to #{@max_stream_recv_window}"
+          )
+
+          @max_stream_recv_window
+      end
+
+    cond do
+      not is_integer(effective) ->
+        Logger.warning(
+          "[H2Connector] effective_window_bytes returned non-integer " <>
+            "#{inspect(effective)} — using #{@max_stream_recv_window}"
+        )
+
+        @max_stream_recv_window
+
+      effective > @max_stream_recv_window ->
+        Logger.warning(
+          "[H2Connector] effective_window_bytes #{effective} exceeds the " <>
+            "#{@max_stream_recv_window} cap — clamping"
+        )
+
+        @max_stream_recv_window
+
+      effective < @rfc_default_window ->
+        Logger.warning(
+          "[H2Connector] effective_window_bytes #{effective} below the RFC " <>
+            "default #{@rfc_default_window} — clamping (WINDOW_UPDATE " <>
+            "threshold must stay under the advertised window)"
+        )
+
+        @rfc_default_window
+
+      true ->
+        effective
+    end
+  end
+
   @spec open(binary(), pos_integer(), :http | :https, keyword()) ::
-          {:ok, :gen_tcp.socket() | :ssl.sslsocket(), keyword()} | {:error, term()}
+          {:ok, :gen_tcp.socket() | :ssl.sslsocket(), keyword(), non_neg_integer(),
+           [H2FrameRouter.frame()], binary(), non_neg_integer()}
+          | {:error, term()}
   def open(host, port, scheme, opts \\ []) do
     connect_timeout = Keyword.get(opts, :connect_timeout_ms, @default_connect_timeout)
     handshake_timeout = Keyword.get(opts, :handshake_timeout_ms, @default_handshake_timeout)
 
-    with {:ok, socket} <- connect(host, port, scheme, opts, connect_timeout),
-         :ok <- verify_alpn_h2(socket, scheme),
-         :ok <- send_preface_and_settings(socket, scheme),
-         {:ok, peer_settings} <- read_peer_settings(socket, scheme, handshake_timeout),
-         :ok <- send_settings_ack(socket, scheme),
-         :ok <- await_settings_ack(socket, scheme, handshake_timeout) do
-      {:ok, socket, peer_settings}
+    # SECURITY (SSRF): the streaming H2 path resolves its upstream from the
+    # client-controlled `:authority`, so it must enforce the same SSRF guard the
+    # CONNECT tunnel does — otherwise a request to `169.254.169.254` (cloud
+    # metadata) or any private/loopback address would be forwarded unchecked.
+    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    # Adaptive receive window, sampled once per connection (fixed for the
+    # connection's lifetime). `H2ConnectionHolder.spawn_new_holder/5` passes
+    # the value it sampled so its flow-control bookkeeping matches what we
+    # advertise on the wire; direct callers (tests) get a fresh sample.
+    stream_recv_window =
+      Keyword.get_lazy(opts, :stream_recv_window, &initial_stream_recv_window/0)
+
+    with :ok <- ssrf_check(host, port, ssrf_allowlist),
+         {:ok, socket, tcp_connect_us} <- connect(host, port, scheme, opts, connect_timeout) do
+      case finish_h2_handshake(socket, scheme, stream_recv_window, handshake_timeout) do
+        {:ok, peer_settings, extra_conn_send, trailing_frames, leftover_bytes} ->
+          {:ok, socket, peer_settings, extra_conn_send, trailing_frames, leftover_bytes,
+           tcp_connect_us}
+
+        {:error, _} = err ->
+          # Close the connected socket on any post-connect handshake failure
+          # (preface/SETTINGS exchange) so a failed preface doesn't leak the FD.
+          # verify_alpn_h2 also self-closes on its own failures; a second close
+          # here is harmless/idempotent.
+          _ = close_socket(socket, scheme)
+          err
+      end
     else
       {:error, _} = err -> err
+    end
+  end
+
+  # Post-connect H2 preface/SETTINGS handshake. Kept separate from `open/4` so a
+  # failure in any step returns to a context that still holds the socket and can
+  # close it.
+  defp finish_h2_handshake(socket, scheme, stream_recv_window, handshake_timeout) do
+    with :ok <- verify_alpn_h2(socket, scheme),
+         :ok <- send_preface_and_settings(socket, scheme, stream_recv_window),
+         {:ok, peer_settings, extra_conn_send, trailing_frames, leftover_bytes} <-
+           read_peer_settings(socket, scheme, handshake_timeout),
+         :ok <- send_settings_ack(socket, scheme),
+         :ok <- await_settings_ack(socket, scheme, handshake_timeout) do
+      {:ok, peer_settings, extra_conn_send, trailing_frames, leftover_bytes}
+    end
+  end
+
+  defp close_socket(socket, :https), do: :ssl.close(socket)
+  defp close_socket(socket, :http), do: :gen_tcp.close(socket)
+
+  defp ssrf_check(host, port, allowlist) do
+    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[H2Connector] SSRF block #{host}:#{port}: #{inspect(reason)}")
+        {:error, {:ssrf_blocked, reason}}
     end
   end
 
@@ -70,15 +213,102 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   defp connect(host, port, :http, _opts, timeout) do
     host_charlist = String.to_charlist(host)
+    started = System.monotonic_time(:microsecond)
 
-    :gen_tcp.connect(host_charlist, port, [:binary, active: false, packet: :raw], timeout)
+    case :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout) do
+      {:ok, socket} -> {:ok, socket, System.monotonic_time(:microsecond) - started}
+      {:error, _} = err -> err
+    end
   end
 
   defp connect(host, port, :https, opts, timeout) do
     host_charlist = String.to_charlist(host)
-    tls_opts = build_tls_opts(host, opts)
 
-    :ssl.connect(host_charlist, port, tls_opts, timeout)
+    case build_tls_opts(host, opts) do
+      {:ok, tls_opts} ->
+        # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
+        # is measured separately from TLS negotiation for the outbound row's
+        # tcp_connect_duration_us. Equivalent to the one-call
+        # :ssl.connect/4 — SNI, verification, and mode are all explicit in
+        # tls_opts (see build_tls_opts/2).
+        started = System.monotonic_time(:microsecond)
+
+        case :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout) do
+          {:ok, tcp_socket} ->
+            tcp_us = System.monotonic_time(:microsecond) - started
+
+            # The TCP phase spends part of the single connect budget and the
+            # TLS upgrade gets the remainder — the pre-split one-call
+            # `:ssl.connect/4` bounded BOTH phases by `timeout`.
+            tls_timeout = timeout - div(tcp_us, 1000)
+
+            tls_result =
+              if tls_timeout > 0 do
+                :ssl.connect(tcp_socket, tls_opts, tls_timeout)
+              else
+                {:error, :timeout}
+              end
+
+            case tls_result do
+              {:ok, ssl_socket} ->
+                {:ok, ssl_socket, tcp_us}
+
+              {:error, reason} ->
+                _ = :gen_tcp.close(tcp_socket)
+                {:error, reason}
+            end
+
+          {:error, _} = err ->
+            err
+        end
+
+      {:error, reason} ->
+        # SECURITY (fail-closed TLS): tenant TLS policy unresolved — refuse
+        # rather than downgrade to verify_none. See tenant_tls_opts/2.
+        Logger.error(
+          "[H2Connector] refusing outbound TLS to #{host}: tenant TLS options " <>
+            "unavailable (#{inspect(reason)})"
+        )
+
+        {:error, {:tls_verification_failed, reason}}
+    end
+  end
+
+  # TCP_NODELAY is mandatory for HTTP/2: the protocol relies on prompt
+  # delivery of tiny control frames (WINDOW_UPDATE, SETTINGS_ACK, PING).
+  # Without it, Nagle's algorithm coalesces these with the next outbound
+  # write and waits for delayed-ACK from the peer (~40 ms on Linux),
+  # which throttles large-body transfers to ~0.85 MB/s as the
+  # WINDOW_UPDATE every ~32 KB stalls upstream from sending more DATA.
+  @doc false
+  @spec tcp_connect_options() :: list()
+  def tcp_connect_options,
+    do: [
+      :binary,
+      active: false,
+      packet: :raw,
+      nodelay: true,
+      send_timeout: @send_timeout,
+      send_timeout_close: true
+    ]
+
+  # TLS base options for upstream H2. Includes TCP_NODELAY for the same
+  # reason as the plaintext path — see tcp_connect_options/0.
+  @doc false
+  @spec tls_connect_base_options(binary()) :: list()
+  def tls_connect_base_options(host) do
+    [
+      active: false,
+      packet: :raw,
+      nodelay: true,
+      send_timeout: @send_timeout,
+      send_timeout_close: true,
+      alpn_advertised_protocols: [<<"h2">>],
+      server_name_indication: String.to_charlist(host),
+      versions: [:"tlsv1.3", :"tlsv1.2"],
+      session_tickets: :auto,
+      reuse_sessions: true
+    ]
   end
 
   defp build_tls_opts(host, opts) do
@@ -86,52 +316,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # atom-and-keyword lists are accepted by `:ssl.connect/4` but rejected
     # by `Keyword.merge/2`. Keep `:binary` out of the keyword merge and
     # prepend it once we're done.
-    base = [
-      active: false,
-      packet: :raw,
-      alpn_advertised_protocols: [<<"h2">>],
-      server_name_indication: String.to_charlist(host),
-      versions: [:"tlsv1.3", :"tlsv1.2"],
-      session_tickets: :auto,
-      reuse_sessions: true
-    ]
+    base = tls_connect_base_options(host)
 
-    tenant_opts = tenant_tls_opts(Keyword.get(opts, :tenant_id), host)
-    explicit = Keyword.get(opts, :tls_opts, [])
+    case tenant_tls_opts(Keyword.get(opts, :tenant_id), host) do
+      {:ok, tenant_opts} ->
+        explicit = Keyword.get(opts, :tls_opts, [])
 
-    merged =
-      base
-      |> Keyword.merge(tenant_opts)
-      |> Keyword.merge(explicit)
+        merged =
+          base
+          |> Keyword.merge(tenant_opts)
+          |> Keyword.merge(explicit)
 
-    [:binary | merged]
-  end
-
-  defp tenant_tls_opts(nil, _host), do: [verify: :verify_none]
-
-  defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
-    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
-      {:ok, opts} ->
-        opts
+        {:ok, [:binary | merged]}
 
       {:error, reason} ->
-        Logger.warning(
-          "[H2Connector] tenant TLS options unavailable for #{tenant_id}/#{host}: " <>
-            "#{inspect(reason)} — falling back to verify_none"
-        )
-
-        [verify: :verify_none]
+        {:error, reason}
     end
+  end
+
+  # `nil` tenant carries no policy to resolve; keep the pre-existing behavior.
+  # `get_ssl_options/2` already returns {:ok,_} | {:error,_} — an {:error,_}
+  # (tenant missing / DB error / build failure, NOT the benign no-CA case)
+  # now fails the connection closed rather than downgrading to verify_none.
+  defp tenant_tls_opts(nil, _host), do: {:ok, [verify: :verify_none]}
+
+  defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
+    ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host)
   end
 
   ## ── preface + initial SETTINGS ──────────────────────────────────────────
 
-  defp send_preface_and_settings(socket, scheme) do
-    # Our SETTINGS frame: empty payload (use H2 defaults). The holder
-    # sends WINDOW_UPDATEs lazily based on consumed bytes — so the
-    # default INITIAL_WINDOW_SIZE of 65,535 is fine for the holder's
-    # bookkeeping. The peer's SETTINGS may set higher values.
-    settings_frame = encode_frame(0x4, 0, 0, <<>>)
+  defp send_preface_and_settings(socket, scheme, stream_recv_window) do
+    # Our SETTINGS frame: advertise SETTINGS_INITIAL_WINDOW_SIZE (adaptive,
+    # up to 4 MiB — see initial_stream_recv_window/0) so per-stream downloads
+    # aren't throttled to 65_535/RTT. The holder's lazy WINDOW_UPDATE
+    # crediting (every ~32 KB drained) keeps the window replenished; the
+    # larger initial value just stops the window from being the bottleneck.
+    settings_payload = <<@settings_initial_window_size::16, stream_recv_window::32>>
+    settings_frame = encode_frame(0x4, 0, 0, settings_payload)
 
     do_send(socket, scheme, [@h2_preface, settings_frame])
   end
@@ -140,29 +362,116 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # Read frames until we see a SETTINGS frame from the peer (RFC 7540
     # §3.5: peer's first frame MUST be a SETTINGS frame, but for
     # robustness we accept anything before it and ignore non-SETTINGS).
-    read_until_settings(socket, scheme, H2FrameRouter.new(), timeout)
+    #
+    # Bound the TOTAL handshake read, not each recv. `timeout` is the overall
+    # handshake budget; passing it straight to every `do_recv` would let a peer
+    # that streams non-SETTINGS frames (PING / WINDOW_UPDATE) within each window
+    # keep this loop alive forever — the per-recv timeout never fires. Compute
+    # one monotonic deadline and clamp each recv to the remaining budget
+    # (mirrors `H2ToH1Translator.step_recv_response_head/4`).
+    deadline = System.monotonic_time(:millisecond) + timeout
+    read_until_settings(socket, scheme, H2FrameRouter.new(), deadline, 0)
   end
 
-  defp read_until_settings(socket, scheme, router, timeout) do
-    case do_recv(socket, scheme, 0, timeout) do
+  defp read_until_settings(socket, scheme, router, deadline, acc_conn_send) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, :settings_timeout}
+    else
+      do_read_until_settings(socket, scheme, router, deadline, remaining, acc_conn_send)
+    end
+  end
+
+  defp do_read_until_settings(socket, scheme, router, deadline, remaining, acc_conn_send) do
+    case do_recv(socket, scheme, 0, remaining) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(router, bytes) do
           {:ok, frames, new_router} ->
-            case Enum.find(frames, &match?({:settings, false, _}, &1)) do
-              {:settings, false, kw} ->
-                {:ok, kw}
+            {pre, rest} =
+              Enum.split_while(frames, &(not match?({:settings, false, _}, &1)))
 
-              nil ->
-                read_until_settings(socket, scheme, new_router, timeout)
+            case rest do
+              [{:settings, false, kw} | trailing] ->
+                # W8.5: frames the peer batched WITH its SETTINGS.
+                #
+                #  * BEFORE the SETTINGS (tolerated per the robustness note
+                #    above): recover connection-level WINDOW_UPDATE(0) as a
+                #    send-window credit — CloudFront/Cloudflare grow the
+                #    client's send window this way.
+                #  * AFTER the SETTINGS: return them verbatim as `trailing`
+                #    so the holder replays them through its normal frame
+                #    handling at init — a PING gets its ACK, a GOAWAY marks
+                #    the connection draining, a WINDOW_UPDATE credits the
+                #    window (which is why it must NOT also be summed into
+                #    `extra_conn_send` — that would double-credit).
+                #
+                # Plus any buffered partial-frame bytes (`pending`). All of
+                # these were previously discarded here and never reached the
+                # holder — a missed WINDOW_UPDATE pinned the send window at
+                # the 65 535 default and deadlocked large request bodies; a
+                # missed GOAWAY left the holder treating a shutting-down
+                # connection as healthy.
+                # Include credit recovered from earlier SETTINGS-less batches
+                # (`acc_conn_send`) — a connection WINDOW_UPDATE(0) that arrived
+                # split across reads, before the SETTINGS batch, would otherwise
+                # be lost.
+                extra_conn_send = acc_conn_send + sum_conn_window_credit(pre)
+
+                # RFC 9113 §6.5.2: the holder stores these values raw (it
+                # sizes outgoing frames from peer_max_frame_size), so an
+                # out-of-range handshake SETTINGS must fail the connect
+                # rather than poison the holder's state.
+                case H2FrameRouter.validate_settings(Map.new(kw)) do
+                  :ok ->
+                    {:ok, kw, extra_conn_send, trailing, H2FrameRouter.pending(new_router)}
+
+                  {:error, code, reason} ->
+                    Logger.warning(
+                      "[H2Connector] invalid handshake SETTINGS from upstream: #{reason} (code=#{code})"
+                    )
+
+                    {:error, {:invalid_peer_settings, reason}}
+                end
+
+              [] ->
+                # No SETTINGS in this batch (whole batch is pre-SETTINGS frames,
+                # e.g. a WINDOW_UPDATE that arrived in its own read). `feed/2`
+                # already consumed these frames from the router, so fold their
+                # connection-window credit into the accumulator before recursing
+                # — otherwise it is discarded and the send window stays pinned.
+                read_until_settings(
+                  socket,
+                  scheme,
+                  new_router,
+                  deadline,
+                  acc_conn_send + sum_conn_window_credit(pre)
+                )
             end
 
           {:error, _} = err ->
             err
         end
 
+      {:error, :timeout} ->
+        # The recv was clamped to the remaining handshake budget, so a recv
+        # timeout means the overall deadline elapsed — report it as the
+        # handshake-level timeout rather than a bare recv timeout.
+        {:error, :settings_timeout}
+
       {:error, _} = err ->
         err
     end
+  end
+
+  # Sum the connection-level (stream 0) WINDOW_UPDATE increments in a batch of
+  # pre-SETTINGS frames — recovered as an initial send-window credit for the
+  # holder (CloudFront/Cloudflare grow the client's send window this way).
+  defp sum_conn_window_credit(frames) do
+    Enum.reduce(frames, 0, fn
+      {:window_update, 0, inc}, acc -> acc + inc
+      _frame, acc -> acc
+    end)
   end
 
   defp send_settings_ack(socket, scheme) do

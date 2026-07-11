@@ -71,11 +71,11 @@ defmodule ReactiveProxyWeb.TenantSwitchController do
         # 1. The referer has no host (relative URL) OR host matches our host
         # 2. The path is not the switch-tenant page itself
         # 3. The path starts with "/" (is a valid path)
-        host_header = get_req_header(conn, "host") |> List.first()
+        host_header = List.first(get_req_header(conn, "host"))
 
         is_same_origin =
           uri.host == nil or
-            (host_header != nil and uri.host == String.split(host_header, ":") |> List.first())
+            (host_header != nil and uri.host == List.first(String.split(host_header, ":")))
 
         if is_same_origin && uri.path && uri.path != "/switch-tenant" &&
              String.starts_with?(uri.path, "/") do

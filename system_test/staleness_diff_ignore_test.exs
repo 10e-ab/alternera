@@ -35,7 +35,7 @@ defmodule ReactiveProxy.SystemTest.StalenessDiffIgnoreTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
   alias ReactiveProxy.Testing.{IgnoreRuleMatcher, ResponseDiffer, Test}
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do

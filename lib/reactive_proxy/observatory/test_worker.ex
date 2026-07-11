@@ -117,6 +117,36 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     "http://#{phoenix_host}:#{phoenix_port}"
   end
 
+  # Environment variables propagated to the system_test / load_test
+  # runner scripts so they target the SAME proxy/Phoenix the
+  # Observatory UI is hosted under (matters when multiple worktrees
+  # run side-by-side — e.g. main on 8888/4000 and 024 worktree on
+  # 8900/4012). Sourced from the same application env keys used by
+  # phoenix_base_url/0; defaults match the runner scripts' own
+  # defaults so existing single-worktree setups are unchanged.
+  defp runner_env do
+    proxy_host = Application.get_env(:reactive_proxy, :observatory_proxy_host, "127.0.0.1")
+    proxy_port = Application.get_env(:reactive_proxy, :observatory_proxy_port, 8888)
+    phoenix_host = Application.get_env(:reactive_proxy, :observatory_phoenix_host, "127.0.0.1")
+    phoenix_port = Application.get_env(:reactive_proxy, :observatory_phoenix_port, 4000)
+
+    env = [
+      {"PROXY_HOST", to_string(proxy_host)},
+      {"PROXY_PORT", to_string(proxy_port)},
+      {"PHOENIX_HOST", to_string(phoenix_host)},
+      {"PHOENIX_PORT", to_string(phoenix_port)}
+    ]
+
+    # PROXY_NODE lets runner-script test helpers attach to this BEAM
+    # via RPC (for tenant setting reads / writes during tests). Skip
+    # when the BEAM isn't running as a distributed node (Node.self()
+    # returns :nonode@nohost) — runners cope without RPC.
+    case Node.self() do
+      :nonode@nohost -> env
+      node -> [{"PROXY_NODE", to_string(node)} | env]
+    end
+  end
+
   defp handle_health_failure(run_id, reason) do
     message = health_failure_message(reason)
     Logger.error("Observatory TestWorker: #{message} for run #{run_id}")
@@ -214,10 +244,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         Path.join(project_root, "system_test/run_system_test.sh"),
         args: cmd_args,
         cd: project_root,
-        env: [
-          {"MIX_ENV", "dev"},
-          {"SYSTEM_TEST_RUN_ID", to_string(run_id)}
-        ]
+        env:
+          runner_env() ++
+            [
+              {"MIX_ENV", "dev"},
+              {"SYSTEM_TEST_RUN_ID", to_string(run_id)}
+            ]
       )
 
     # Try JSON results first, fall back to text parsing
@@ -268,17 +300,19 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     case File.ls(reports_dir) do
       {:ok, files} ->
         # Find the most recent system_test_*.json file written after the run started
-        files
-        |> Enum.filter(fn name ->
-          String.match?(name, ~r/^system_test_\d{8}_\d{6}\.json$/) and
-            case File.stat(Path.join(reports_dir, name), time: :posix) do
-              {:ok, %{mtime: mtime}} -> mtime >= run_started_at
-              _ -> false
-            end
-        end)
-        |> Enum.sort(:desc)
-        |> Enum.take(1)
-        |> case do
+        recent =
+          files
+          |> Enum.filter(fn name ->
+            String.match?(name, ~r/^system_test_\d{8}_\d{6}\.json$/) and
+              case File.stat(Path.join(reports_dir, name), time: :posix) do
+                {:ok, %{mtime: mtime}} -> mtime >= run_started_at
+                _ -> false
+              end
+          end)
+          |> Enum.sort(:desc)
+          |> Enum.take(1)
+
+        case recent do
           [latest] ->
             path = Path.join(reports_dir, latest)
 
@@ -618,11 +652,13 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         Path.join(project_root, "load_test/run_load_test.sh"),
         args: args,
         cd: project_root,
-        env: [
-          {"TEST_API_KEY", load_test_opts.api_key},
-          {"LOAD_TEST_TENANT_ID", load_test_opts.tenant_id},
-          {"LOAD_TEST_RUN_ID", to_string(run.id)}
-        ]
+        env:
+          runner_env() ++
+            [
+              {"TEST_API_KEY", load_test_opts.api_key},
+              {"LOAD_TEST_TENANT_ID", load_test_opts.tenant_id},
+              {"LOAD_TEST_RUN_ID", to_string(run.id)}
+            ]
       )
 
     # Parse metrics from JSON file (preferred) or fall back to raw output parsing
@@ -759,11 +795,13 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           # This prevents "http2" from matching "http2_http1_*.json"
           pattern = ~r/^#{Regex.escape(protocol)}_\d{8}_\d{6}\.json$/
 
-          files
-          |> Enum.filter(&String.match?(&1, pattern))
-          |> Enum.sort(:desc)
-          |> Enum.take(1)
-          |> case do
+          recent =
+            files
+            |> Enum.filter(&String.match?(&1, pattern))
+            |> Enum.sort(:desc)
+            |> Enum.take(1)
+
+          case recent do
             [latest] ->
               path = Path.join(reports_dir, latest)
 

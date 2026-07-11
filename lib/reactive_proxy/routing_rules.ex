@@ -73,6 +73,8 @@ defmodule ReactiveProxy.RoutingRules do
   end
 
   # Delegate to extracted modules for separation of concerns
+  require Logger
+
   alias ReactiveProxy.RoutingRules.Cache
   alias ReactiveProxy.RoutingRules.Evaluator
   alias ReactiveProxy.RoutingRules.Transformer
@@ -223,9 +225,19 @@ defmodule ReactiveProxy.RoutingRules do
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
-      {:ok, rules} -> rules
-      {:error, _} -> []
-      rules when is_list(rules) -> rules
+      {:ok, rules} ->
+        {:ok, rules}
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to load routing rules for tenant #{tenant_id}: #{inspect(reason)} — " <>
+            "rules will not apply this request; result NOT cached, next request retries"
+        )
+
+        {:error, reason}
+
+      rules when is_list(rules) ->
+        {:ok, rules}
     end
   end
 end

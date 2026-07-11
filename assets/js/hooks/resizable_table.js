@@ -31,6 +31,7 @@ const ResizableTable = {
 
     // Load saved widths and apply via CSS, attach event handlers
     this.loadSavedWidths();
+    this.scrubGrowColumnWidths();
     this.applyColumnWidthsCSS();
     this.attachResizeHandlers();
     this.attachResetButton();
@@ -118,11 +119,36 @@ const ResizableTable = {
     const headers = this.el.querySelectorAll('[data-col-id]');
     headers.forEach(header => {
       const colId = header.dataset.colId;
+      // Leave flex-grow columns (e.g. the URL column) flexible: freezing one
+      // at its current pixel width bakes a viewport-dependent value into
+      // localStorage, which overflows the row on narrower windows and pushes
+      // the trailing columns off-screen. A grow column still gets locked when
+      // the user drags ITS handle (handleMouseMove writes it explicitly) —
+      // and it keeps absorbing the slack when other columns are resized.
+      if (this.isGrowColumn(header)) return;
       if (!this.columnWidths[colId]) {
         this.columnWidths[colId] = header.offsetWidth;
       }
     });
     this.applyColumnWidthsCSS();
+  },
+
+  isGrowColumn(header) {
+    return parseFloat(getComputedStyle(header).flexGrow || '0') > 0;
+  },
+
+  // Drop persisted widths for flex-grow columns. Older versions of this hook
+  // locked them via lockAllColumnWidths, so a stale pixel width captured on a
+  // wide window could persist and break the layout on every later visit.
+  // Runs at mount BEFORE applyColumnWidthsCSS, so computed flex-grow still
+  // reflects the column's classes rather than a previously injected lock.
+  scrubGrowColumnWidths() {
+    Object.keys(this.columnWidths).forEach(colId => {
+      const header = this.el.querySelector(`[data-col-id="${CSS.escape(colId)}"]`);
+      if (header && this.isGrowColumn(header)) {
+        delete this.columnWidths[colId];
+      }
+    });
   },
 
   handleMouseMove(e) {

@@ -986,6 +986,32 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
+  Update tenant's H1→H2 streaming-bridge control (`:auto`, `:force_on`,
+  `:disabled`). `:disabled` makes an H2-only-outbound tenant refuse H1
+  inbound (403) instead of bridging.
+
+  Returns the updated tenant.
+  """
+  def update_tenant_streaming_bridge_h1_to_h2(tenant, value)
+      when value in [:auto, :force_on, :disabled] do
+    case update_tenant_via_api(tenant.id, %{streaming_bridge_h1_to_h2: value}) do
+      {:ok, _response} ->
+        alias ReactiveProxy.Accounts.Tenant
+        {:ok, updated_tenant} = Tenant.get_by_id(%{id: tenant.id}, authorize?: false)
+
+        Logger.info(
+          "Updated streaming_bridge_h1_to_h2 to #{inspect(value)} for tenant #{tenant.id}"
+        )
+
+        {:ok, updated_tenant}
+
+      {:error, error} ->
+        Logger.error("Failed to update streaming_bridge_h1_to_h2: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
   Update tenant's masking settings.
 
   ## Options
@@ -1056,10 +1082,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           recorded_hosts: tenant.recorded_hosts,
           ignored_hosts: tenant.ignored_hosts,
           # Feature 023 streaming flags
-          force_parse_reserialize: tenant.force_parse_reserialize,
           body_inspect_max_bytes: tenant.body_inspect_max_bytes,
-          body_inspection_required: tenant.body_inspection_required,
-          body_mutation_required: tenant.body_mutation_required
+          body_inspection_required: tenant.body_inspection_required
         }
 
       {:error, _} ->
@@ -1178,7 +1202,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp do_update_tenant_via_api(tenant_id, body, api_key, retries) do
-    case Req.patch("http://127.0.0.1:4000/api/system/tenants/#{tenant_id}",
+    case Req.patch("http://127.0.0.1:#{@phoenix_port}/api/system/tenants/#{tenant_id}",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -1225,7 +1249,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   def refresh_remote_settings_cache do
     api_key = get_system_test_api_key()
 
-    case Req.post("http://127.0.0.1:4000/api/system/refresh-settings",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/refresh-settings",
            headers: [
              {"authorization", "Bearer #{api_key}"},
              {"content-type", "application/json"}
@@ -1261,7 +1285,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     api_key = get_system_test_api_key()
     body = Jason.encode!(%{tenant_id: tenant_id})
 
-    case Req.post("http://127.0.0.1:4000/api/system/invalidate-routing-rules-cache",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/invalidate-routing-rules-cache",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -1301,7 +1325,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     api_key = get_system_test_api_key()
     body = Jason.encode!(%{tenant_id: tenant_id})
 
-    case Req.post("http://127.0.0.1:4000/api/system/invalidate-tests-cache",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/invalidate-tests-cache",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -1338,7 +1362,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     api_key = get_system_test_api_key()
     body = Jason.encode!(%{tenant_id: tenant_id})
 
-    case Req.post("http://127.0.0.1:4000/api/system/invalidate-all-caches",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/invalidate-all-caches",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -1417,6 +1441,36 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
+  @doc """
+  Runs `make_proxy_request/1` with a wall-clock budget.
+
+  Returns `{:ok, response, test_id}` on success, or `:unreachable` if the
+  request raises or does not complete within `timeout_ms`. This lets the
+  `:external_network` tests degrade to a graceful skip when the proxy
+  environment can't reach the external host: there the upstream TCP connect
+  just hangs, and the inner `make_proxy_request/1` recv timeout (180s) far
+  exceeds the 60s ExUnit per-test timeout — so without a bound the test trips
+  an unrescuable `ExUnit.TimeoutError` instead of taking its documented skip.
+  """
+  def make_proxy_request_bounded(opts, timeout_ms \\ 20_000) do
+    task =
+      Task.async(fn ->
+        try do
+          {response, test_id} = make_proxy_request(opts)
+          {:ok, response, test_id}
+        rescue
+          _ -> :unreachable
+        catch
+          _, _ -> :unreachable
+        end
+      end)
+
+    case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, response, test_id}} -> {:ok, response, test_id}
+      _ -> :unreachable
+    end
+  end
+
   defp normalize_request_body(nil), do: nil
   defp normalize_request_body(""), do: nil
   defp normalize_request_body(b), do: b
@@ -1436,13 +1490,18 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp maybe_add_proxy_auth(headers, auth), do: [{"proxy-authorization", auth} | headers]
 
   defp maybe_add_content_length(headers, body) when is_binary(body) and byte_size(body) > 0 do
-    # Don't add Content-Length when transfer-encoding is already present
-    # (per RFC 7230 §3.3.3, these headers are mutually exclusive).
-    if Enum.any?(headers, fn {k, _v} -> String.downcase(k) == "transfer-encoding" end) do
-      headers
-    else
-      [{"content-length", to_string(byte_size(body))} | headers]
-    end
+    # Only add Content-Length when the body isn't already framed. Skip if the
+    # caller set its own Content-Length (otherwise we'd append a SECOND one —
+    # a duplicate-CL request-smuggling vector the proxy now rejects with 400),
+    # or if a Transfer-Encoding is present (RFC 7230 §3.3.3 — mutually exclusive).
+    already_framed? =
+      Enum.any?(headers, fn {k, _v} ->
+        String.downcase(k) in ["transfer-encoding", "content-length"]
+      end)
+
+    if already_framed?,
+      do: headers,
+      else: [{"content-length", to_string(byte_size(body))} | headers]
   end
 
   defp maybe_add_content_length(headers, _body), do: headers
@@ -1755,7 +1814,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   `X-Test-Request-Id` header.
 
   ## Options
-    - `:timeout` - Maximum time to wait in ms (default: 2000)
+    - `:timeout` - Maximum time to wait in ms (default: 5000)
     - `:interval` - Polling interval in ms (default: 100)
     - `:since_seconds` - Only consider exchanges newer than this many seconds
       (default: 300). Bounds the server-side scan via the indexed
@@ -1767,9 +1826,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       {response, test_id} = make_proxy_request(to: url)
       exchange = wait_for_exchange_by_test_id(tenant_id, test_id)
       assert exchange.status_code == 200
+
+  Default 5000 ms accommodates the async commit pipeline under sweep
+  load: `HttpExchangeRecorder.build_and_record_async/4` fires a
+  `Task.start(commit_fn)` that hits `ExchangeBuffer` (which may flush
+  on a 100 ms tick) and then writes via `TrafficRepo`. Fast small
+  requests (HEAD, empty-body GET) return to the test process before
+  the row is visible, so the test races the commit. 2 s was tight
+  even in single-file isolation under load; 5 s holds without masking
+  genuine "exchange never recorded" failures within a tolerable
+  diagnostic window.
   """
   def wait_for_exchange_by_test_id(tenant_id, test_id, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, 2000)
+    timeout = Keyword.get(opts, :timeout, 5000)
     interval = Keyword.get(opts, :interval, 100)
     since_seconds = Keyword.get(opts, :since_seconds, 300)
     deadline = System.monotonic_time(:millisecond) + timeout
@@ -2244,9 +2313,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Verify that required services are running.
   """
   def verify_services_running do
-    # Check proxy on port 8888
+    proxy_port = String.to_integer(System.get_env("PROXY_PORT", "8888"))
+    phoenix_port = String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
+
     proxy_running =
-      case :gen_tcp.connect(~c"127.0.0.1", 8888, [:binary, active: false], 1000) do
+      case :gen_tcp.connect(~c"127.0.0.1", proxy_port, [:binary, active: false], 1000) do
         {:ok, socket} ->
           :gen_tcp.close(socket)
           true
@@ -2255,9 +2326,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
           false
       end
 
-    # Check Phoenix on port 4000
     phoenix_running =
-      case :gen_tcp.connect(~c"127.0.0.1", 4000, [:binary, active: false], 1000) do
+      case :gen_tcp.connect(~c"127.0.0.1", phoenix_port, [:binary, active: false], 1000) do
         {:ok, socket} ->
           :gen_tcp.close(socket)
           true
@@ -2267,12 +2337,12 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       end
 
     if not proxy_running do
-      Logger.error("Proxy server not running on port 8888!")
+      Logger.error("Proxy server not running on port #{proxy_port}!")
       Logger.error("Please start it with: mix phx.server")
     end
 
     if not phoenix_running do
-      Logger.error("Phoenix server not running on port 4000!")
+      Logger.error("Phoenix server not running on port #{phoenix_port}!")
       Logger.error("Please start it with: mix phx.server")
     end
 
@@ -2354,7 +2424,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
     body = Jason.encode!(%{"tenant_id" => tenant_id, "reset_mode" => true})
 
-    case Req.post("http://127.0.0.1:4000/api/system/reset-rate-limits",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/reset-rate-limits",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},

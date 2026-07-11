@@ -18,7 +18,7 @@ defmodule LoadTest.WebSocketClient do
 
   def run_scenario(
         concurrency,
-        messages_per_conn,
+        total_messages,
         num_ports,
         iterations,
         mode,
@@ -33,8 +33,11 @@ defmodule LoadTest.WebSocketClient do
     # Calculate available ports for this scenario
     active_ports = Enum.take(ports, num_ports)
 
-    # Calculate messages per worker per iteration
-    messages_per_task = div(messages_per_conn, concurrency)
+    # total_messages is the scenario-wide total (like every other protocol's
+    # third tuple element); each worker sends total_messages/concurrency over
+    # its single connection. Scenario authors control messages-per-connection
+    # by keeping the total/concurrency ratio constant across tiers.
+    messages_per_task = div(total_messages, concurrency)
     actual_total = concurrency * messages_per_task * iterations
 
     IO.puts("      Running #{iterations} iteration(s) of #{messages_per_task} messages/worker...")
@@ -666,12 +669,15 @@ defmodule LoadTest.WebSocketClient do
     end
   end
 
-  # Send the payload request command and receive all binary data
+  # Send the payload request command and receive all binary data.
+  # `send_data/2` already dispatches on the `:transport` field — using the
+  # hardcoded `:gen_tcp.send/2` crashed with FunctionClauseError for the
+  # `wss` (TLS) variant because :gen_tcp doesn't accept an :sslsocket tuple.
   defp request_and_receive_payload(conn, size_bytes, start_time) do
     command = "payload:#{size_bytes}"
     frame = encode_text_frame(command)
 
-    case :gen_tcp.send(conn.socket, frame) do
+    case send_data(conn, frame) do
       :ok ->
         receive_large_payload(conn, size_bytes, start_time)
 

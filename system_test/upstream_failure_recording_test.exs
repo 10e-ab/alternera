@@ -25,11 +25,12 @@ defmodule ReactiveProxy.SystemTest.UpstreamFailureRecordingTest do
   require Ash.Query
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.SystemTestHelper
+
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -220,7 +221,7 @@ defmodule ReactiveProxy.SystemTest.UpstreamFailureRecordingTest do
       {:ok, socket} =
         :gen_tcp.connect(
           {127, 0, 0, 1},
-          8888,
+          @proxy_port,
           [:binary, {:ip, {127, 0, 0, 3}}, active: false, packet: :raw],
           5000
         )

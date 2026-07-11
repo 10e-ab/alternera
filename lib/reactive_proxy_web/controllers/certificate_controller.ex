@@ -225,16 +225,6 @@ defmodule ReactiveProxyWeb.CertificateController do
             "No domain certificates found. Access some HTTPS hosts first to generate certificates."
           )
           |> redirect(to: ~p"/settings")
-
-        {:error, reason} ->
-          Logger.error(
-            "Failed to generate all-domain-certificates bundle for tenant #{tenant_id}: #{inspect(reason)}"
-          )
-
-          conn
-          |> put_status(:internal_server_error)
-          |> put_flash(:error, "Failed to generate certificate bundle: #{inspect(reason)}")
-          |> redirect(to: ~p"/settings")
       end
     else
       Logger.warning(
@@ -266,14 +256,6 @@ defmodule ReactiveProxyWeb.CertificateController do
         |> put_status(:bad_request)
         |> put_flash(:error, "No domain certificates found for the application CA.")
         |> redirect(to: ~p"/settings")
-
-      {:error, reason} ->
-        Logger.error("Failed to build app CA bundle: #{inspect(reason)}")
-
-        conn
-        |> put_status(:internal_server_error)
-        |> put_flash(:error, "Failed to generate certificate bundle")
-        |> redirect(to: ~p"/settings")
     end
   end
 
@@ -301,14 +283,6 @@ defmodule ReactiveProxyWeb.CertificateController do
           |> put_status(:bad_request)
           |> put_flash(:error, "No domain certificates found for this CA certificate.")
           |> redirect(to: ~p"/settings")
-
-        {:error, reason} ->
-          Logger.error("Failed to build cert bundle for #{cert_id}: #{inspect(reason)}")
-
-          conn
-          |> put_status(:internal_server_error)
-          |> put_flash(:error, "Failed to generate certificate bundle")
-          |> redirect(to: ~p"/settings")
       end
     else
       Logger.warning("Forbidden cert bundle download: #{cert_id} by #{current_tenant_id}")
@@ -322,7 +296,7 @@ defmodule ReactiveProxyWeb.CertificateController do
   # Helper functions
 
   defp get_current_tenant_id(conn) do
-    conn.assigns[:current_user].current_tenant_id
+    conn.assigns.current_user.current_tenant_id
   end
 
   defp sanitize_filename(name) do

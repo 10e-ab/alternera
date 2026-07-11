@@ -420,17 +420,21 @@ defmodule LoadTest.Scenarios do
   # Client uses HTTP/2, proxy downgrades to HTTP/1.1 for upstream
   #
   # BOTTLENECK: HTTP/1.1 pool size = 20. The proxy dynamically lowers
-  # max_concurrent_streams as pool slots fill. With the pending stream queue,
-  # streams wait briefly for a slot instead of being immediately refused,
-  # so we can push concurrency higher than before.
-  # Workers/port must be 1 to avoid per-connection stream saturation.
+  # max_concurrent_streams as pool slots fill; the pending-stream queue lets
+  # streams wait for a slot rather than being refused immediately.
+  #
+  # Measured (10-core reference; scales linearly, 4-core = 0.4x): the H1-pool
+  # bottleneck makes the proxy throughput knee ~c=80 (≈3.0k req/s, 100% success).
+  # Past it throughput declines and beyond ~c=180 the pending queue overflows and
+  # success collapses to ~70-85%. Peak sits at 0.4x = c=80 (the knee); Overload at
+  # c=200 is firmly beyond it (lower throughput, ~3x latency, refusals begin).
   def for_protocol(:http2_http1) do
     [
-      {"Light load", 10, 200, 10},
-      {"Medium load", 25, 1000, 25},
-      {"Heavy load", 50, 3000, 50},
-      {"Peak load", 100, 5000, 100},
-      {"Overload", 200, 10_000, 100}
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 50, 5000, 50},
+      {"Heavy load", 120, 12_000, 100},
+      {"Peak load", 200, 20_000, 100},
+      {"Overload", 500, 50_000, 100}
     ]
   end
 
@@ -439,52 +443,79 @@ defmodule LoadTest.Scenarios do
   #
   # BOTTLENECK: HTTP/1.1 pool size = 20, same as http2_http1.
   # TLS cost is per-connection but H2 multiplexes many requests over few
-  # connections, so TLS overhead amortizes well. Match http2_http1 numbers.
+  # connections, so TLS overhead amortizes well. Match http2_http1 numbers
+  # (knee ~c=80 at 0.4x, overload beyond at c=200).
   def for_protocol(:https2_https1) do
     [
-      {"Light load", 10, 200, 10},
-      {"Medium load", 25, 1000, 25},
-      {"Heavy load", 50, 3000, 50},
-      {"Peak load", 100, 5000, 100},
-      {"Overload", 200, 10_000, 100}
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 50, 5000, 50},
+      {"Heavy load", 120, 12_000, 100},
+      {"Peak load", 200, 20_000, 100},
+      {"Overload", 500, 50_000, 100}
     ]
   end
 
   def for_protocol(:http2) do
-    # HTTP/2 scenarios: workers are assigned to specific ports (round-robin)
-    # Each worker creates ONE connection to their assigned port
-    # Total connections = concurrency (since each worker → one port)
-    # Multiplex ratio = requests / connections
+    # HTTP/2 scenarios: workers are assigned to specific ports (round-robin).
+    # Each worker creates ONE connection to their assigned port, so
+    # workers/port = concurrency / num_ports and multiplex ratio = requests / conns.
     #
-    # IMPORTANT: Keep req/worker ≤ 100 AND workers/port ≤ 1 for Heavy/Peak/Overload
-    # to avoid outbound HTTP/2 stream saturation. With max_concurrent_streams=128,
-    # 2 workers/port creates 200 concurrent outbound streams on one connection,
-    # causing queue cascading and timeouts on hot ports.
+    # Tuned to the measured throughput curve (10-core reference; scales down
+    # linearly). On a 4-core box (0.4x) the proxy h2c throughput knee is ~c=120
+    # (≈4.3k req/s, 100% success) and it degrades past c=240 (throughput flat,
+    # success drops to ~91% as the pending-stream queue overflows). Peak/Overload
+    # below sit at 0.4x = c=120 / c=240 respectively, so Peak marks the capacity
+    # knee and Overload is genuinely beyond it (flat throughput + refusals + ~5x
+    # latency). The old "≤1 worker/port" rule is obsolete: the streaming path's
+    # pending-stream queue makes 3+ workers/port run clean up to the knee.
     [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 20, 500, 10},
-      {"Heavy load", 25, 2500, 25},
-      {"Peak load", 70, 7000, 70},
-      {"Overload", 150, 15_000, 100}
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 60, 6000, 60},
+      {"Heavy load", 150, 15_000, 100},
+      {"Peak load", 300, 30_000, 100},
+      {"Overload", 600, 60_000, 100}
     ]
   end
 
-  # HTTP/2 cleartext (h2c): same scenario shape as :http2 — same concurrency,
-  # request count, and port count. Only difference is no TLS in either
-  # direction, which isolates HTTP/2 protocol cost from TLS state-machine
-  # cost.
-  def for_protocol(:http2c), do: for_protocol(:http2)
+  # HTTP/2 cleartext (h2c): its OWN table now (previously shared :http2's). This
+  # is the cleartext H2->H2 holder path, tuned independently of the TLS :http2
+  # path. The codec advertises a LOW initial MAX_CONCURRENT_STREAMS and the
+  # StreamBudget governor grows each connection toward its fair share
+  # (min(ceiling, budget/connections)), so a many-connection burst throttles
+  # gracefully instead of overrunning the per-tenant budget with
+  # RST_STREAM(REFUSED_STREAM). Kept at the :http2 values as the starting point;
+  # adjust here without touching the TLS path.
+  def for_protocol(:http2c) do
+    [
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 60, 6000, 60},
+      {"Heavy load", 150, 15_000, 100},
+      {"Peak load", 300, 30_000, 100},
+      {"Overload", 600, 60_000, 100}
+    ]
+  end
 
   def for_protocol(:websocket) do
-    # WebSocket scenarios: {name, concurrency, messages_per_conn, num_ports}
-    # Each worker establishes one WebSocket connection and sends multiple messages
-    # This tests connection establishment + sustained message throughput
+    # WebSocket scenarios: {name, concurrency, total_messages, num_ports}
+    # The third element is the scenario-wide TOTAL (the client sends
+    # total/concurrency messages over each worker's single connection —
+    # websocket_client.exs divides). Throughput here is messages/sec;
+    # concurrency = concurrent conns.
+    #
+    # Messages-per-connection is held constant at 500 across tiers (the
+    # historical Peak workload) so the only variable is concurrent
+    # connections and every tier measures sustained relay throughput, not
+    # connection setup. An earlier retune set the third element to 2000
+    # believing it was per-connection; with the divide that made every tier a
+    # 2000-message total (Overload = 5 msgs/conn), so the throughput curve
+    # noted then (plateau ~c=32-64, collapse past c=96) measured connection
+    # churn and is superseded by these shapes.
     [
-      {"Light load", 5, 1000, 5},
-      {"Medium load", 10, 4000, 10},
-      {"Heavy load", 15, 10_000, 15},
-      {"Peak load", 20, 10_000, 20},
-      {"Overload", 100, 1000, 100}
+      {"Light load", 40, 20_000, 40},
+      {"Medium load", 80, 40_000, 80},
+      {"Heavy load", 120, 60_000, 100},
+      {"Peak load", 160, 80_000, 100},
+      {"Overload", 400, 200_000, 100}
     ]
   end
 
@@ -497,13 +528,24 @@ defmodule LoadTest.Scenarios do
 
   # Passthrough scenarios test traffic that bypasses recording
   # These use the same scenarios as regular HTTP/HTTPS but traffic is not recorded
+  #
+  # Overload is capped at 1200 rather than the old 2000: macOS clamps every
+  # listen backlog to kern.ipc.somaxconn (128 by default), so a simultaneous
+  # loopback connect burst much beyond ~300 overflows the proxy's accept queue
+  # no matter how fast the app accepts, and dropped SYNs retry on the kernel's
+  # 1s/2s/4s backoff. At 1500-2000 conc the deepest retry waves intermittently
+  # exceeded the client connect timeout, producing connect_failed :etimedout
+  # errors that measured the harness box, not the proxy (root cause in
+  # docs/PERFORMANCE_FINDINGS_AND_PLAN.md backlog #1). Peak 1000 carries a
+  # mild ~0.5-1s retry tail; Overload 1200 shows a deeper staircase while
+  # staying out of the error zone.
   def for_protocol(:http_passthrough) do
     [
       {"Light load", 10, 100, 10},
       {"Medium load", 25, 500, 10},
       {"Heavy load", 100, 5000, 50},
       {"Peak load", 1000, 10_000, 100},
-      {"Overload", 2000, 10_000, 100}
+      {"Overload", 1200, 10_000, 100}
     ]
   end
 
@@ -513,9 +555,74 @@ defmodule LoadTest.Scenarios do
       {"Medium load", 25, 500, 25},
       {"Heavy load", 100, 5000, 50},
       {"Peak load", 1000, 10_000, 100},
-      {"Overload", 2000, 10_000, 100}
+      {"Overload", 1200, 10_000, 100}
     ]
   end
+
+  # =============================================================================
+  # Medium Payload Scenarios (~73KB request/response bodies)
+  # Same tuple shape as small: {name, concurrency, total_requests, num_ports}
+  # =============================================================================
+  #
+  # At 73KB the proxy hits a ~47-70 MB/s per-object copy/record ceiling (measured
+  # on the 4-core box, 0.4x scale). Throughput is therefore BANDWIDTH-bound, not
+  # concurrency-bound: it plateaus from a low knee (~c=24) and stays flat across a
+  # wide concurrency range while LATENCY climbs roughly linearly. So unlike the
+  # small ramp (where req/s drops past the knee), here Peak vs Overload is
+  # distinguished by latency, not throughput.
+  #
+  #   * H2-INBOUND (http2/http2c, and H2->H1 http2_http1/https2_https1) reach the
+  #     ceiling at ~c=60 (0.4x) with ~2s latency; Overload (~c=200-240) roughly
+  #     doubles latency (p95 ~5-7s) and sits at the stream-budget / H1-pool failure
+  #     threshold — it tips into refusals only under heavier *sustained* load, so
+  #     the request totals here stay modest. These get dedicated (lower) tables.
+  #
+  #   * H1-INBOUND (http/https/*_http2), passthrough and websocket degrade
+  #     gracefully at 73KB — a broad throughput plateau at 100% success, bounded
+  #     by latency rather than refusals, i.e. the same shape as the small ramp.
+  #     They reuse the small table via the fallback clause below.
+  def for_protocol_medium(:http2) do
+    [
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 60, 6000, 60},
+      {"Heavy load", 100, 8000, 100},
+      {"Peak load", 150, 12_000, 100},
+      # c=240 at 0.4x: throughput still at the ceiling but latency ~doubles
+      # (p95 ~7s) — the H2 stream cliff, tips into refusals under sustained load.
+      {"Overload", 600, 24_000, 100}
+    ]
+  end
+
+  # h2c medium payload — own table (see for_protocol(:http2c)), tunable apart
+  # from the TLS :http2 path.
+  def for_protocol_medium(:http2c) do
+    [
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 60, 6000, 60},
+      {"Heavy load", 100, 8000, 100},
+      {"Peak load", 150, 12_000, 100},
+      {"Overload", 600, 24_000, 100}
+    ]
+  end
+
+  # H2 inbound -> H1 outbound (pool size 20). Same low knee, slightly lower
+  # per-connection concurrency before the H1 pool refuses.
+  def for_protocol_medium(:http2_http1) do
+    [
+      {"Light load", 25, 2500, 25},
+      {"Medium load", 50, 5000, 50},
+      {"Heavy load", 100, 8000, 100},
+      {"Peak load", 150, 12_000, 100},
+      # c=200 at 0.4x: at the H1-pool (size 20) saturation threshold — latency
+      # ~doubles (p95 ~5-6s); refuses under sustained load.
+      {"Overload", 500, 20_000, 100}
+    ]
+  end
+
+  def for_protocol_medium(:https2_https1), do: for_protocol_medium(:http2_http1)
+
+  # Everything else (H1 inbound, passthrough, websocket) reuses the small ramp.
+  def for_protocol_medium(protocol), do: for_protocol(protocol)
 
   # =============================================================================
   # Large Payload Scenarios (throughput testing - MB/s)
@@ -528,7 +635,10 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      # Concurrency raised 10->40 (0.4x = c=16): the large-object MB/s knee sits
+      # at low concurrency (H1 ~c=20 @ ~1 GB/s, H2 ~c=8 @ ~220 MB/s); beyond it
+      # throughput plateaus and only latency climbs. c=16 captures near-max MB/s.
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -538,7 +648,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -548,11 +658,22 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      # See :http note. H2 large is flow-control bound (~220 MB/s), flat from c=8.
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
-  def for_protocol_large(:http2c), do: for_protocol_large(:http2)
+  # h2c large payload — own table (see for_protocol(:http2c)), tunable apart
+  # from the TLS :http2 path.
+  def for_protocol_large(:http2c) do
+    [
+      {"1MB files", 1, 5, 20, 5},
+      {"10MB files", 10, 3, 10, 3},
+      {"50MB files", 50, 2, 5, 2},
+      {"100MB single", 100, 1, 3, 1},
+      {"10MB concurrent", 10, 40, 80, 40}
+    ]
+  end
 
   def for_protocol_large(:https1_https2) do
     [
@@ -560,7 +681,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -570,7 +691,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -580,7 +701,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -590,7 +711,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -601,7 +722,7 @@ defmodule LoadTest.Scenarios do
       {"10MB messages", 10, 3, 10, 3},
       {"50MB messages", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -614,7 +735,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -624,7 +745,7 @@ defmodule LoadTest.Scenarios do
       {"10MB files", 10, 3, 10, 3},
       {"50MB files", 50, 2, 5, 2},
       {"100MB single", 100, 1, 3, 1},
-      {"10MB concurrent", 10, 10, 20, 10}
+      {"10MB concurrent", 10, 40, 80, 40}
     ]
   end
 
@@ -678,7 +799,7 @@ defmodule LoadTest.Scenarios do
 
   @doc "Get scenarios for a protocol and payload mode"
   def get_scenarios(protocol, :small), do: for_protocol(protocol)
-  def get_scenarios(protocol, :medium), do: for_protocol(protocol)
+  def get_scenarios(protocol, :medium), do: for_protocol_medium(protocol)
   def get_scenarios(protocol, :large), do: for_protocol_large(protocol)
 
   @doc "Filter scenarios based on user input"
@@ -1148,14 +1269,20 @@ defmodule LoadTest.Runner do
                  []
                ) do
             {:ok, tenant} when not is_nil(tenant) ->
+              # The streaming H2->H1 bridge sizes its per-origin pools from
+              # streaming_h1_pool_size (H1ConnectionPool default 16), NOT the
+              # legacy http1_pool_size. Reading the legacy setting here (=100
+              # for the Load Test tenant) made the client advertise 6x the
+              # bridge's real per-origin capacity from the first request.
               case :rpc.call(
                      server_node,
-                     ReactiveProxy.Settings,
-                     :get_pool_setting,
-                     [tenant.id, :http1_pool_size]
+                     ReactiveProxy.SettingsCache,
+                     :get_settings,
+                     [tenant.id]
                    ) do
                 {:badrpc, _} -> nil
-                pool_size when is_integer(pool_size) -> pool_size
+                %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> size
+                %{} -> 16
                 _ -> nil
               end
 
@@ -1967,14 +2094,17 @@ defmodule LoadTest.Runner do
               :http_passthrough,
               :https_passthrough
             ] do
-    # Map protocols to their underlying client protocol
+    # Map protocols to their underlying client protocol. NOTE: `:http2c` is
+    # NOT collapsed to `:http` here — h2c is HTTP/2-over-cleartext, so it
+    # needs LargeFileClient's HTTP/2 connect path (and HTTP/2 tracker), not
+    # the HTTP/1.1 client. Mapping it to `:http` made the client open an
+    # HTTP/1.1 socket and call Http1Tracker, which is never started for h2c.
     client_protocol =
       case protocol do
         :https1_https2 -> :https
         :http1_http2 -> :http
         :http2_http1 -> :http
         :https2_https1 -> :https
-        :http2c -> :http
         :http_passthrough -> :http
         :https_passthrough -> :https
         other -> other
@@ -1998,7 +2128,7 @@ defmodule LoadTest.Runner do
   end
 
   defp run_large_scenario(
-         :websocket,
+         protocol,
          file_size_mb,
          concurrency,
          num_requests,
@@ -2008,7 +2138,20 @@ defmodule LoadTest.Runner do
          ports,
          delay_ms,
          _http_methods
-       ) do
+       )
+       when protocol in [:websocket, :websocket_tls] do
+    # The non-large `:websocket_tls` runner translates :direct → :direct_tls and
+    # :proxy → :proxy_tls; the WebSocketClient.connect/2 path needs the _tls
+    # variants to wrap the socket in :ssl. Without this translation,
+    # `:websocket_tls` falls through to plain ws:// and either fails the
+    # handshake against the wss mock or silently downgrades the proxy mode.
+    effective_mode =
+      case {protocol, mode} do
+        {:websocket_tls, :direct} -> :direct_tls
+        {:websocket_tls, :proxy} -> :proxy_tls
+        {_, other} -> other
+      end
+
     {all_results, duration, total_requests, extra_stats} =
       WebSocketClient.run_large_scenario(
         file_size_mb,
@@ -2016,7 +2159,7 @@ defmodule LoadTest.Runner do
         num_requests,
         num_ports,
         iterations,
-        mode,
+        effective_mode,
         ports,
         delay_ms
       )

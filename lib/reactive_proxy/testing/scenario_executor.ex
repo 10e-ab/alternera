@@ -79,17 +79,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
     started_at = DateTime.utc_now()
     start_time = System.monotonic_time(:microsecond)
 
-    # Use process dictionary to track enabled mocks for cleanup
-    Process.put(:scenario_enabled_mocks, [])
-
-    try do
-      do_execute(scenario, tenant_id, environment_id, triggered_by, actor, started_at, start_time)
-    after
-      # Cleanup: disable any mocks we enabled
-      enabled_mocks = Process.get(:scenario_enabled_mocks, [])
-      cleanup_enabled_mocks(enabled_mocks, tenant_id, actor)
-      Process.delete(:scenario_enabled_mocks)
-    end
+    do_execute(scenario, tenant_id, environment_id, triggered_by, actor, started_at, start_time)
   end
 
   defp do_execute(
@@ -121,17 +111,21 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          ) do
       {:ok, execution} ->
         # Execute steps, passing the scenario_execution_id and environment_id
-        {step_results, final_status} =
+        {step_results, final_status, enabled_mocks} =
           execute_steps(
             steps,
             tenant_id,
             actor,
             scenario.failure_mode,
-            [],
             started_at,
             execution.id,
             environment_id
           )
+
+        # Disable any mocks this scenario enabled that weren't explicitly disabled.
+        # Runs on every completion path (success or step failure); step executors
+        # convert errors to data rather than raising, so no try/after is needed.
+        cleanup_enabled_mocks(enabled_mocks, tenant_id, actor)
 
         # Calculate final metrics
         completed_at = DateTime.utc_now()
@@ -202,14 +196,13 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
          tenant_id,
          actor,
          failure_mode,
-         _enabled_mocks,
          scenario_started_at,
          scenario_execution_id,
          environment_id
        ) do
-    initial_state = {[], :success}
+    initial_state = {[], :success, []}
 
-    Enum.reduce_while(steps, initial_state, fn step, {results, status} ->
+    Enum.reduce_while(steps, initial_state, fn step, {results, status, enabled_mocks} ->
       step_start = DateTime.utc_now()
       step_start_mono = System.monotonic_time(:microsecond)
 
@@ -240,6 +233,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
       }
 
       new_results = results ++ [result_entry]
+      new_enabled_mocks = apply_mock_change(enabled_mocks, step_result)
 
       # Determine if we should continue
       should_stop =
@@ -266,15 +260,28 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
             }
           end)
 
-        {:halt, {new_results ++ skipped_results, :stopped}}
+        {:halt, {new_results ++ skipped_results, :stopped, new_enabled_mocks}}
       else
         new_status =
           if step_result.result in [:failure, :error], do: :partial_failure, else: status
 
-        {:cont, {new_results, new_status}}
+        {:cont, {new_results, new_status, new_enabled_mocks}}
       end
     end)
   end
+
+  # Track which mocks a scenario has enabled (and not yet explicitly disabled) so
+  # `do_execute` can revert them once the scenario finishes. The delta is carried
+  # on the step result map by the enable_mock/disable_mock step handlers.
+  defp apply_mock_change(enabled_mocks, %{mock_change: {:enabled, test_id}}) do
+    [test_id | enabled_mocks]
+  end
+
+  defp apply_mock_change(enabled_mocks, %{mock_change: {:disabled, test_id}}) do
+    List.delete(enabled_mocks, test_id)
+  end
+
+  defp apply_mock_change(enabled_mocks, _step_result), do: enabled_mocks
 
   defp execute_step(
          %{"step_type" => "enable_mock", "test_id" => test_id},
@@ -288,10 +295,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
     case enable_mock(test_id, tenant_id, actor) do
       {:ok, previous_state, test_info} ->
-        # Track enabled mock in process dictionary for cleanup
-        enabled_mocks = Process.get(:scenario_enabled_mocks, [])
-        Process.put(:scenario_enabled_mocks, [test_id | enabled_mocks])
-
+        # Signal the tracked-mock delta to execute_steps for later cleanup
         %{
           result: :success,
           details: %{
@@ -299,7 +303,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
             test_name: test_info.name,
             test_id: test_id
           },
-          error_message: nil
+          error_message: nil,
+          mock_change: {:enabled, test_id}
         }
 
       {:error, reason} ->
@@ -320,10 +325,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
     case disable_mock(test_id, tenant_id, actor) do
       {:ok, previous_state, test_info} ->
-        # Remove from tracked mocks since we explicitly disabled it
-        enabled_mocks = Process.get(:scenario_enabled_mocks, [])
-        Process.put(:scenario_enabled_mocks, List.delete(enabled_mocks, test_id))
-
+        # Explicitly disabled, so drop it from the tracked-for-cleanup set
         %{
           result: :success,
           details: %{
@@ -331,7 +333,8 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
             test_name: test_info.name,
             test_id: test_id
           },
-          error_message: nil
+          error_message: nil,
+          mock_change: {:disabled, test_id}
         }
 
       {:error, reason} ->
@@ -660,9 +663,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
   defp determine_execution_result(:success, _passed, _failed), do: :partial_success
 
   defp find_first_failure_reason(step_results) do
-    step_results
-    |> Enum.find(&(&1.result in [:failure, :error]))
-    |> case do
+    case Enum.find(step_results, &(&1.result in [:failure, :error])) do
       nil -> nil
       step -> step.error_message || "Step #{step.step_order} (#{step.step_type}) failed"
     end
@@ -688,9 +689,7 @@ defmodule ReactiveProxy.Testing.ScenarioExecutor do
 
   defp extract_status_code_from_assertions(%{"assertions" => assertions})
        when is_list(assertions) do
-    assertions
-    |> Enum.find(fn a -> a["assertion_type"] == "status_code" end)
-    |> case do
+    case Enum.find(assertions, fn a -> a["assertion_type"] == "status_code" end) do
       %{"details" => %{"actual" => actual}} when is_integer(actual) -> actual
       _ -> nil
     end

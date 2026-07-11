@@ -1,11 +1,9 @@
 defmodule ReactiveProxy.Settings.TenantFlags do
   @moduledoc """
-  Computes the derived per-tenant streaming flags `body_inspection_required`
-  and `body_mutation_required` from a tenant's routing rules, mocks, and
-  tests.
+  Computes the derived per-tenant streaming flag `body_inspection_required`
+  from a tenant's routing rules, mocks, and tests.
 
-  Spec: feature 023, FR-029c (`body_inspection_required`) and FR-029d
-  (`body_mutation_required`).
+  Spec: feature 023, FR-029c (`body_inspection_required`).
 
   ## Inputs
 
@@ -20,18 +18,16 @@ defmodule ReactiveProxy.Settings.TenantFlags do
 
   Each rule / mock / test entry may use either the canonical Ash resource
   shape (a `RoutingRule` or `Test` struct) or a plain map with `matchers`
-  / `assertions` / `conditions` / `request_transformations` /
-  `response_transformations` fields. The scanner is forgiving about both.
+  / `assertions` / `conditions` fields. The scanner is forgiving about both.
 
   ## Output
 
       %{
-        body_inspection_required: boolean,
-        body_mutation_required: boolean
+        body_inspection_required: boolean
       }
 
-  Both flags default to `false`; they become `true` only when a concrete
-  body-touching artifact is found.
+  Defaults to `false`; becomes `true` only when a concrete body-touching
+  artifact is found.
 
   ## Body inspection sources (FR-029c)
 
@@ -39,17 +35,6 @@ defmodule ReactiveProxy.Settings.TenantFlags do
       `"request_body_xml"`, or `"request_body_contains"`.
     * Any mock or test matcher of those same types.
     * Any inline test assertion of those same types.
-
-  ## Body mutation sources (FR-029d)
-
-    * Any routing rule transformation (request or response) with type
-      `"body"` and action ∈ {`replace`, `append`, `prepend`, `regex_replace`}.
-    * Any transformation with a dotted type encoding the same operations:
-      `"body.replace"`, `"body.append"`, `"body.prepend"`,
-      `"body.regex_replace"`, `"body.json_set"`, `"body.json_remove"`,
-      `"body.json_merge"`.
-    * Any transformation with type ∈ {`xml_set`, `xml_remove`,
-      `xml_add_element`, `xml_set_attribute`} (always rewrite the body).
 
   ## Caching
 
@@ -78,33 +63,8 @@ defmodule ReactiveProxy.Settings.TenantFlags do
     request_body_contains
   )
 
-  # Body-mutation transformation types when encoded as `type: "body"` +
-  # `action: "<one of these>"`.
-  @body_mutation_actions ~w(replace append prepend regex_replace)
-
-  # Body-mutation transformation types when encoded as a dotted type string.
-  @body_mutation_dotted_types ~w(
-    body.replace
-    body.append
-    body.prepend
-    body.regex_replace
-    body.json_set
-    body.json_remove
-    body.json_merge
-  )
-
-  # Body-mutation transformation types for XML operations.
-  @body_mutation_xml_types ~w(
-    xml_set
-    xml_remove
-    xml_add_element
-    xml_set_attribute
-  )
-
   @type flags :: %{
-          body_inspection_required: boolean(),
-          body_mutation_required: boolean(),
-          has_active_interception: boolean()
+          body_inspection_required: boolean()
         }
 
   @doc """
@@ -123,8 +83,8 @@ defmodule ReactiveProxy.Settings.TenantFlags do
             }
         ) :: flags()
   def compute(%{rules: rules} = sources) when is_list(rules) do
-    mocks = Map.get(sources, :mocks, []) |> List.wrap()
-    tests = Map.get(sources, :tests, []) |> List.wrap()
+    mocks = List.wrap(Map.get(sources, :mocks, []))
+    tests = List.wrap(Map.get(sources, :tests, []))
 
     # Only enabled rules/mocks/tests count — a disabled rule has zero
     # runtime effect, so its body-transform shouldn't pin the tenant on
@@ -136,14 +96,7 @@ defmodule ReactiveProxy.Settings.TenantFlags do
     inspection_inputs = active_rules ++ active_mocks ++ active_tests
 
     %{
-      body_inspection_required: Enum.any?(inspection_inputs, &reads_body?/1),
-      body_mutation_required: Enum.any?(active_rules, &mutates_body?/1),
-      # Cut #1 of the H1 streaming pool (FR-017a) doesn't apply rules,
-      # mocks, or spies — those still need the legacy parse-reserialize
-      # path. The H1 dispatch consults this flag to decide whether to
-      # use the pool or fall back. Any active rule (header OR body),
-      # mock, or test counts.
-      has_active_interception: active_rules != [] or active_mocks != [] or active_tests != []
+      body_inspection_required: Enum.any?(inspection_inputs, &reads_body?/1)
     }
   end
 
@@ -160,17 +113,21 @@ defmodule ReactiveProxy.Settings.TenantFlags do
       Test
       |> Ash.read!(actor: actor, tenant: tenant_id)
 
-    compute(%{rules: rules, mocks: tests, tests: []})
+    # `Test` is the single Ash resource covering both mocks (tests with a
+    # mock response) and spies (tests with assertions) — there is no
+    # separate Mock resource, so the whole list rides in `:tests`. The
+    # buckets are unioned inside `compute/1` before any flag is derived.
+    compute(%{rules: rules, tests: tests})
   rescue
     error ->
       Logger.error(
         "[TenantFlags] Failed to compute flags for tenant #{tenant_id}: #{inspect(error)}"
       )
 
-      # Fail-safe: assume both flags true so the tenant routes to the legacy
-      # path until the next compute succeeds. False negatives here would
-      # leak unsupported features into streaming.
-      %{body_inspection_required: true, body_mutation_required: true}
+      # Fail-safe: assume body_inspection_required so the streaming path
+      # allocates the inspection buffer until the next compute succeeds.
+      # False negatives here would leak past inspection requirements.
+      %{body_inspection_required: true}
   end
 
   # Default to enabled when the field is absent (test stub maps without
@@ -187,8 +144,7 @@ defmodule ReactiveProxy.Settings.TenantFlags do
 
   @doc """
   Recompute the derived flags for `tenant_id`, persist them to the tenant
-  settings row (and force_parse_reserialize when mutation is required), and
-  populate the ETS cache.
+  settings row, and populate the ETS cache.
 
   Called from the rule and test compilers after a successful compile so
   the path selector sees up-to-date flags on the next request.
@@ -215,25 +171,11 @@ defmodule ReactiveProxy.Settings.TenantFlags do
   end
 
   defp persist_flags(tenant_id, flags, actor) do
-    # We persist the two derived booleans only. We deliberately do NOT
-    # touch `force_parse_reserialize` from here:
-    #
-    #   * `force_parse_reserialize` is operator-set. Auto-flipping it on
-    #     would trap the operator's flag at `true` forever (because we
-    #     have no signal for when to flip it back off).
-    #   * `PathSelector` already checks `body_mutation_required` first
-    #     and routes those tenants to legacy regardless of
-    #     `force_parse_reserialize`. The redundant write was the bug
-    #     that pinned tenants on the legacy path even after the
-    #     mutating rule was removed.
     with {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: actor),
-         basic_attrs = %{
-           body_inspection_required: flags.body_inspection_required,
-           body_mutation_required: flags.body_mutation_required
-         },
+         derived_attrs = %{body_inspection_required: flags.body_inspection_required},
          {:ok, updated} <-
            tenant
-           |> Ash.Changeset.for_update(:update_basic, basic_attrs)
+           |> Ash.Changeset.for_update(:set_derived_flags, derived_attrs)
            |> Ash.update(actor: actor) do
       # Refresh the settings cache so PathSelector / Settings.* read the
       # newly-persisted derived flags on the next request. Without this
@@ -282,7 +224,7 @@ defmodule ReactiveProxy.Settings.TenantFlags do
   Cache `flags` for `tenant_id` in the ETS-backed lookup table.
   """
   @spec put(binary(), flags()) :: :ok
-  def put(tenant_id, %{body_inspection_required: _, body_mutation_required: _} = flags)
+  def put(tenant_id, %{body_inspection_required: _} = flags)
       when is_binary(tenant_id) do
     ensure_table()
     :ets.insert(@ets_table, {tenant_id, flags})
@@ -362,30 +304,6 @@ defmodule ReactiveProxy.Settings.TenantFlags do
 
   defp body_inspection_type?(_), do: false
 
-  ## Body-mutation scanning --------------------------------------------------
-
-  defp mutates_body?(rule) do
-    [
-      get_list(rule, :request_transformations),
-      get_list(rule, :response_transformations)
-    ]
-    |> Enum.concat()
-    |> Enum.any?(&body_mutation_type?/1)
-  end
-
-  defp body_mutation_type?(%{} = transformation) do
-    type = type_string(transformation)
-
-    cond do
-      type == "body" and action_string(transformation) in @body_mutation_actions -> true
-      type in @body_mutation_dotted_types -> true
-      type in @body_mutation_xml_types -> true
-      true -> false
-    end
-  end
-
-  defp body_mutation_type?(_), do: false
-
   ## Shape helpers ----------------------------------------------------------
 
   # Return a list at `key` (atom or stringified) on `entity`. Nil/non-list
@@ -426,14 +344,6 @@ defmodule ReactiveProxy.Settings.TenantFlags do
 
   defp type_string(%{} = entry) do
     case Map.get(entry, "type") || Map.get(entry, :type) do
-      v when is_binary(v) -> v
-      v when is_atom(v) and not is_nil(v) -> Atom.to_string(v)
-      _ -> ""
-    end
-  end
-
-  defp action_string(%{} = entry) do
-    case Map.get(entry, "action") || Map.get(entry, :action) do
       v when is_binary(v) -> v
       v when is_atom(v) and not is_nil(v) -> Atom.to_string(v)
       _ -> ""

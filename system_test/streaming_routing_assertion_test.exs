@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -33,10 +33,10 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   @moduletag :streaming
 
   require Ash.Query
-  alias ReactiveProxy.SystemTest.{ByteFaithfulHelper, SystemTestHelper}
+  alias ReactiveProxy.SystemTest.{StreamingRawUpstreamHelper, SystemTestHelper}
 
   @proxy_host "127.0.0.1"
-  @proxy_port 8888
+  @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Bind from a loopback alias that maps to the system_test tenant via
   # `proxy_ip_addresses`. We use the standard system_test tenant binding
   # for predictable PathSelector decisions.
@@ -101,8 +101,11 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
       assert ex,
              "no exchange recorded for #{test_id} within #{@recording_wait_ms}ms — request didn't go through proxy or recording is broken"
 
-      assert ex.forwarding_mode == :h1_pool,
-             "expected :h1_pool but got #{inspect(ex.forwarding_mode)} — H1 pool path silently regressed"
+      # forwarding_mode removed; topology (client/upstream protocols) is the
+      # available signal. H1 pool path records H1→H1.
+      assert ex.client_protocol == "HTTP/1.1" and ex.protocol_version == "HTTP/1.1",
+             "expected H1→H1 topology but got client=#{inspect(ex.client_protocol)} " <>
+               "upstream=#{inspect(ex.protocol_version)} — H1 pool path silently regressed"
     end
   end
 
@@ -135,10 +138,12 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
       assert ex,
              "no exchange recorded for #{test_id} within #{@recording_wait_ms}ms — request didn't go through proxy or recording is broken"
 
-      assert ex.forwarding_mode == :byte_faithful,
-             "expected :byte_faithful but got #{inspect(ex.forwarding_mode)} — h2c via Mint forward proxy fell back to legacy. " <>
-               "This is the May 2026 regression: when :authority points at the proxy itself, the byte-faithful path " <>
-               "must use the host header for upstream resolution, NOT fall back to parse-and-reserialize."
+      # forwarding_mode removed; the H2 holder path records H2→H2 topology.
+      assert ex.client_protocol == "HTTP/2" and ex.protocol_version == "HTTP/2",
+             "expected H2→H2 topology but got client=#{inspect(ex.client_protocol)} " <>
+               "upstream=#{inspect(ex.protocol_version)} — h2c via Mint forward proxy fell back to legacy. " <>
+               "This is the May 2026 regression: when :authority points at the proxy itself, the H2 holder path " <>
+               "must use the host header for upstream resolution."
     end
   end
 
@@ -147,7 +152,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
       test_id = "routing-https-h1-#{System.unique_integer([:positive])}"
 
       {:ok, ssl_sock} =
-        ByteFaithfulHelper.connect_https_proxy("localhost", port, from_ip: @client_ip)
+        StreamingRawUpstreamHelper.connect_https_proxy("localhost", port, from_ip: @client_ip)
 
       req =
         "GET /probe HTTP/1.1\r\n" <>
@@ -157,7 +162,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
           "Connection: close\r\n\r\n"
 
       :ok = :ssl.send(ssl_sock, req)
-      _ = ByteFaithfulHelper.recv_tls_response(ssl_sock, 3_000)
+      _ = StreamingRawUpstreamHelper.recv_tls_response(ssl_sock, 3_000)
       :ssl.close(ssl_sock)
 
       ex = wait_for_exchange(test_id)
@@ -165,10 +170,11 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
       assert ex,
              "no exchange recorded for #{test_id} within #{@recording_wait_ms}ms — request didn't go through proxy or recording is broken"
 
-      assert ex.forwarding_mode == :h1_pool,
-             "expected :h1_pool but got #{inspect(ex.forwarding_mode)} — HTTPS h1 via CONNECT-MITM " <>
-               "fell back from the H1 pool path. Verify dispatch_h1_via_pool routes CONNECT-MITM " <>
-               "h1 traffic through H1PoolForwarder."
+      # forwarding_mode removed; HTTPS h1 via CONNECT-MITM records H1→H1 topology.
+      assert ex.client_protocol == "HTTP/1.1" and ex.protocol_version == "HTTP/1.1",
+             "expected H1→H1 topology but got client=#{inspect(ex.client_protocol)} " <>
+               "upstream=#{inspect(ex.protocol_version)} — HTTPS h1 via CONNECT-MITM " <>
+               "fell back from the H1 pool path."
     end
   end
 

@@ -3,6 +3,8 @@ defmodule ReactiveProxy.DataMasker do
   Utilities for masking data in headers, query parameters, and request/response bodies based on user settings.
   """
 
+  require Logger
+
   alias ReactiveProxy.Settings
 
   @mask_value Settings.default_mask_value()
@@ -176,8 +178,16 @@ defmodule ReactiveProxy.DataMasker do
       when is_binary(body) and is_list(patterns) do
     Enum.any?(patterns, fn pattern ->
       case compile_regex_pattern(pattern) do
-        {:ok, regex} -> Regex.match?(regex, body)
-        {:error, _} -> false
+        {:ok, regex} ->
+          Regex.match?(regex, body)
+
+        {:error, reason} ->
+          Logger.warning(
+            "[DataMasker] Mask regex failed to compile; contains-masked-data check " <>
+              "skipped for pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
+          )
+
+          false
       end
     end)
   end
@@ -211,8 +221,14 @@ defmodule ReactiveProxy.DataMasker do
           end
         end)
 
-      {:error, _reason} ->
-        # If regex compilation fails, return body unchanged
+      {:error, reason} ->
+        # SECURITY: a bad mask pattern means the body is stored UNMASKED.
+        # Never let this fail silently — surface it so operators can fix the pattern.
+        Logger.warning(
+          "[DataMasker] Mask regex failed to compile; body stored UNMASKED. " <>
+            "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
+        )
+
         body
     end
   end
@@ -245,8 +261,13 @@ defmodule ReactiveProxy.DataMasker do
           end
         end)
 
-      {:error, _reason} ->
-        # If regex compilation fails, return body unchanged
+      {:error, reason} ->
+        # SECURITY: a bad mask pattern means sensitive values stay searchable.
+        Logger.warning(
+          "[DataMasker] Mask regex failed to compile; body left unmasked for search. " <>
+            "pattern=#{inspect(pattern)}, reason=#{inspect(reason)}"
+        )
+
         body
     end
   end
@@ -254,9 +275,7 @@ defmodule ReactiveProxy.DataMasker do
   defp apply_regex_pattern_with_empty_replacement(body, _pattern), do: body
 
   defp compile_regex_pattern(pattern) when is_binary(pattern) do
-    {:ok, Regex.compile!(pattern)}
-  rescue
-    _error -> {:error, :invalid_regex}
+    Regex.compile(pattern)
   end
 
   @doc """
@@ -405,6 +424,33 @@ defmodule ReactiveProxy.DataMasker do
   def query_param_should_mask?(param_name, tenant_id \\ nil) do
     sensitive_key?(param_name, tenant_id)
   end
+
+  @doc """
+  Whether a header / query-param key should be masked in the UI based on the
+  TENANT'S configured mask list only (case-insensitive) — the built-in
+  always-on sensitive-key patterns are intentionally NOT applied. `masking_enabled`
+  gates whether the configured list applies at all.
+
+  Shared by the exchange/search views (`HttpExchangeComponents`) and the replay
+  modal so the display-masking rule lives in one place.
+
+  ## Examples
+
+      iex> ReactiveProxy.DataMasker.config_masked_key?("Cookie", true, ["cookie"])
+      true
+      iex> ReactiveProxy.DataMasker.config_masked_key?("Cookie", false, ["cookie"])
+      false
+      iex> ReactiveProxy.DataMasker.config_masked_key?("Accept", true, ["cookie"])
+      false
+  """
+  def config_masked_key?(key, masking_enabled, mask_list)
+
+  def config_masked_key?(key, true, mask_list) when is_binary(key) and is_list(mask_list) do
+    downcased = String.downcase(key)
+    Enum.any?(mask_list, fn m -> String.downcase(to_string(m)) == downcased end)
+  end
+
+  def config_masked_key?(_key, _masking_enabled, _mask_list), do: false
 
   @doc """
   Mask a single value if the key is sensitive.

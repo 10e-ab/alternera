@@ -244,7 +244,6 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
   end
 
   describe "manual override" do
-    @tag :byte_faithful_incompatible
     test "manual pause stops recording", %{tenant: tenant} do
       # Enable rate limiting with high limits (won't be exceeded)
       {:ok, _} =
@@ -342,7 +341,6 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
   end
 
   describe "rate limit statistics" do
-    @tag :byte_faithful_incompatible
     test "counters increment with each request", %{tenant: tenant} do
       # Enable rate limiting
       {:ok, _} =
@@ -381,12 +379,26 @@ defmodule ReactiveProxy.SystemTest.RateLimitingTest do
         Process.sleep(50)
       end
 
-      # Get final count via API
-      Process.sleep(100)
-      {:ok, final_stats} = SystemTestHelper.get_rate_limit_stats(tenant.id, "http")
-      final_count = get_in(final_stats, ["minute", "count"]) || 0
+      # The per-window counters are incremented via an async GenServer.cast
+      # (RateLimitManager) during exchange recording, which runs AFTER the
+      # response is returned to the client. So the count is eventually
+      # consistent — a single fixed sleep before reading races the casts and
+      # intermittently observes only a subset of the increments (the source of
+      # the flaky "final: 1" failures). Poll for the count to catch up instead.
+      final_count =
+        Enum.reduce_while(1..40, initial_count, fn _, _last ->
+          {:ok, stats} = SystemTestHelper.get_rate_limit_stats(tenant.id, "http")
+          count = get_in(stats, ["minute", "count"]) || 0
 
-      # Count should have increased
+          if count >= initial_count + 3 do
+            {:halt, count}
+          else
+            Process.sleep(50)
+            {:cont, count}
+          end
+        end)
+
+      # Count should have increased (tolerate one lost increment under load).
       assert final_count >= initial_count + 2,
              "Counter should increase (initial: #{initial_count}, final: #{final_count})"
     end

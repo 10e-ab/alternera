@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
 ExUnit.start(autorun: false)
@@ -34,10 +34,10 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
   @moduletag :streaming
 
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
 
   setup_all do
@@ -161,12 +161,15 @@ defmodule ReactiveProxy.SystemTest.StreamingHeaderRuleTest do
     exchange = wait_for_recording(test_id, 5_000)
     assert exchange != nil, "Exchange not recorded for #{test_id}"
 
-    assert exchange.forwarding_mode == :streaming,
+    # forwarding_mode was removed; assert the H1→H1 topology instead (client and
+    # upstream both HTTP/1.1). Acceptance Scenario 5: "No fallback to a different
+    # forwarding path occurs" — a fallback to a bridge would show upstream HTTP/2.
+    assert exchange.client_protocol == "HTTP/1.1" and
+             exchange.protocol_version == "HTTP/1.1",
            """
-           Header-mutation rule must NOT cause a fallback. Acceptance
-           Scenario 5: "No fallback to a different forwarding path
-           occurs". Got `forwarding_mode: #{inspect(exchange.forwarding_mode)}`
-           — expected `:streaming`.
+           Header-mutation rule must NOT cause a fallback to a different forwarding
+           path (Acceptance Scenario 5). Expected H1→H1 (client/upstream HTTP/1.1),
+           got client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}.
            """
   end
 

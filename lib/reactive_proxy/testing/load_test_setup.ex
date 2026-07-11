@@ -147,10 +147,11 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               http2_fallback_to_http1: !disable_fallback,
               outbound_protocol_preference: derive_outbound_preference(allowed_outbound),
               inbound_protocol_preference: derive_inbound_preference(allowed_inbound),
-              # Streaming/byte-faithful eligibility: enable for single-protocol
-              # tests, disable for protocol-conversion tests (which require
-              # parse-and-reserialize per FR-022 / FR-032).
-              force_parse_reserialize: not byte_faithful_eligible?(protocol)
+              # Phase B (feature 024): force the H2→H1 bridge via the
+              # tenant-level setting. The app-env fallback is unreachable for
+              # cached tenants (SettingsCache coalesces nil to :auto), so an
+              # Application.put_env here would be a silent no-op.
+              streaming_bridge_h2_to_h1: bridge_h2_to_h1_from_env()
             },
             authorize?: false
           )
@@ -394,27 +395,12 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   defp protocol_settings(:http_passthrough), do: {[:http1], [:http1]}
   defp protocol_settings(:https_passthrough), do: {[:https1], [:https1]}
 
-  # Whether the protocol benefits from the byte-faithful (a.k.a. streaming)
-  # forwarding path. Single-protocol tests (http/https/http2/websocket) want
-  # byte-faithful; protocol-conversion tests (h1↔h2 in either direction)
-  # MUST stay on parse-and-reserialize because the byte-faithful path
-  # forbids protocol bridging (FR-022 / FR-032).
-  defp byte_faithful_eligible?(:http), do: true
-  defp byte_faithful_eligible?(:https), do: true
-  defp byte_faithful_eligible?(:http2), do: true
-  defp byte_faithful_eligible?(:http2c), do: true
-  defp byte_faithful_eligible?(:websocket), do: true
-  defp byte_faithful_eligible?(:websocket_tls), do: true
-  defp byte_faithful_eligible?(:http1_http2), do: false
-  defp byte_faithful_eligible?(:http2_http1), do: false
-  defp byte_faithful_eligible?(:https1_https2), do: false
-  defp byte_faithful_eligible?(:https2_https1), do: false
-  defp byte_faithful_eligible?(:http_passthrough), do: true
-  defp byte_faithful_eligible?(:https_passthrough), do: true
-  defp byte_faithful_eligible?(_), do: false
-
   # Derive outbound_protocol_preference from allowed_outbound_protocols.
   # The proxy code still reads this field for protocol selection and pool sizing.
+  defp bridge_h2_to_h1_from_env do
+    if System.get_env("LOAD_TEST_BRIDGE_H2_TO_H1") == "true", do: :force_on, else: :auto
+  end
+
   defp derive_outbound_preference(allowed_outbound) do
     has_h2 = :h2 in allowed_outbound or :h2c in allowed_outbound
 
@@ -687,11 +673,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               allowed_protocol_bridges: [],
               http2_fallback_to_http1: !disable_fallback,
               outbound_protocol_preference: derive_outbound_preference(allowed_outbound),
-              inbound_protocol_preference: derive_inbound_preference(allowed_inbound),
-              # Streaming/byte-faithful eligibility: enable for single-protocol
-              # tests, disable for protocol-conversion tests (which require
-              # parse-and-reserialize per FR-022 / FR-032).
-              force_parse_reserialize: not byte_faithful_eligible?(protocol)
+              inbound_protocol_preference: derive_inbound_preference(allowed_inbound)
             },
             authorize?: false
           )

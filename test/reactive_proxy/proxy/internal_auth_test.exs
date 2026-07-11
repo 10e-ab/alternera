@@ -1,0 +1,77 @@
+defmodule ReactiveProxy.Proxy.InternalAuthTest do
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Proxy.InternalAuth
+
+  describe "issue/2 + consume/1" do
+    test "a freshly issued token consumes once, returning its payload" do
+      token = InternalAuth.issue("tenant-abc")
+
+      assert {:ok, %{tenant_id: "tenant-abc", record_exchange: true}} =
+               InternalAuth.consume(token)
+    end
+
+    test "tokens are single-use — a second consume fails" do
+      token = InternalAuth.issue("tenant-abc")
+
+      assert {:ok, _} = InternalAuth.consume(token)
+      assert :error = InternalAuth.consume(token)
+    end
+
+    test "record_exchange: false is carried through" do
+      token = InternalAuth.issue("tenant-abc", record_exchange: false)
+
+      assert {:ok, %{record_exchange: false}} = InternalAuth.consume(token)
+    end
+
+    test "an unknown token fails" do
+      assert :error = InternalAuth.consume("never-issued")
+    end
+
+    test "a non-binary token fails" do
+      assert :error = InternalAuth.consume(nil)
+    end
+
+    test "an expired token fails (and is removed)" do
+      # Negative TTL => already expired the instant it's issued.
+      token = InternalAuth.issue("tenant-abc", ttl_ms: -1)
+
+      assert :error = InternalAuth.consume(token)
+      # Still gone on a second look.
+      assert :error = InternalAuth.consume(token)
+    end
+
+    test "distinct issues produce distinct tokens" do
+      t1 = InternalAuth.issue("tenant-abc")
+      t2 = InternalAuth.issue("tenant-abc")
+
+      refute t1 == t2
+    end
+
+    test "tokens are unguessably random (256 bits, url-safe)" do
+      token = InternalAuth.issue("tenant-abc")
+      # 32 bytes base64url (no padding) = 43 chars, url-safe alphabet only.
+      assert String.length(token) == 43
+      assert token =~ ~r/\A[A-Za-z0-9_-]+\z/
+      # Drain it so we don't leave it pending.
+      assert {:ok, _} = InternalAuth.consume(token)
+    end
+  end
+
+  describe "single-use under concurrency" do
+    test "exactly one of many concurrent consumers wins" do
+      token = InternalAuth.issue("tenant-abc")
+
+      results =
+        1..50
+        |> Task.async_stream(fn _ -> InternalAuth.consume(token) end,
+          max_concurrency: 50,
+          ordered: false
+        )
+        |> Enum.map(fn {:ok, r} -> r end)
+
+      wins = Enum.count(results, &match?({:ok, _}, &1))
+      assert wins == 1, "expected exactly one winner, got #{wins}"
+    end
+  end
+end

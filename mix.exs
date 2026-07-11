@@ -49,7 +49,7 @@ defmodule ReactiveProxy.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
-      {:usage_rules, "~> 0.1", only: :dev, runtime: false},
+      {:usage_rules, "~> 1.2", only: :dev, runtime: false},
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
       {:absinthe_phoenix, "~> 2.0"},
@@ -59,11 +59,11 @@ defmodule ReactiveProxy.MixProject do
       {:cloak, "~> 1.0"},
       {:cloak_ecto, "~> 1.3"},
       {:ash_ai, "~> 0.2"},
-      {:tidewave, "~> 0.3.2", only: [:dev]},
+      {:tidewave, "~> 0.6", only: [:dev]},
       {:mishka_chelekom, "~> 0.0", only: [:dev]},
-      {:live_debugger, "~> 0.3", only: [:dev], runtime: false},
+      {:live_debugger, "~> 1.0", only: [:dev], runtime: false},
       # {:kino, "~> 0.14", only: [:dev]},
-      {:ash_admin, "~> 0.13"},
+      {:ash_admin, "~> 1.1"},
       {:ash_authentication_phoenix, "~> 2.0"},
       {:ash_authentication, "~> 4.10"},
       {:ash_postgres, "~> 2.0"},
@@ -72,15 +72,15 @@ defmodule ReactiveProxy.MixProject do
       {:ash_phoenix, "~> 2.0"},
       {:ash_paper_trail, "~> 0.5"},
       {:ash, "~> 3.7"},
-      {:igniter, "~> 0.6.29"},
+      {:igniter, "~> 0.8"},
       {:phoenix, "~> 1.8.0"},
       {:phoenix_ecto, "~> 4.5"},
-      {:ecto, "~> 3.13", override: true},
-      {:ecto_sql, "~> 3.13", override: true},
+      {:ecto, "~> 3.14", override: true},
+      {:ecto_sql, "~> 3.14", override: true},
       {:postgrex, ">= 0.0.0"},
       {:phoenix_html, "~> 4.2"},
       {:phoenix_live_reload, "~> 1.6", only: :dev},
-      {:phoenix_live_view, "~> 1.1.0"},
+      {:phoenix_live_view, "~> 1.2.0"},
       {:lazy_html, ">= 0.1.0", only: :test},
       {:phoenix_live_dashboard, "~> 0.8.3"},
       {:ecto_psql_extras, "~> 0.8"},
@@ -95,20 +95,21 @@ defmodule ReactiveProxy.MixProject do
        depth: 1},
       {:swoosh, "~> 1.16"},
       {:gen_smtp, "~> 1.2"},
-      {:req, "~> 0.5"},
+      {:req, "~> 0.6"},
 
-      # Mint HTTP client dependencies for HTTP/2 and WebSocket support
-      # Using forked version with flow control support (auto_window_update option)
-      {:mint, github: "johan-carlsson/mint", branch: "flow-control", override: true},
-      # Note: :ssl and :public_key are built-in Erlang modules (OTP 27+)
-      # Used for SSL/TLS certificate verification and CA certificate parsing
+      # Mint is used by the legacy WebSocket bridging path (via
+      # mint_web_socket) and directly by ReplayExecutor, which needs
+      # `case_sensitive_headers: true` for casing-faithful replays (Req
+      # force-lowercases header names). Declared explicitly so deleting
+      # mint_web_socket with the legacy WS path doesn't silently drop
+      # ReplayExecutor's dependency.
+      {:mint, "~> 1.4"},
       {:mint_web_socket, "~> 1.0"},
       {:nimble_pool, "~> 1.0"},
-      {:poolboy, "~> 1.5"},
       {:castore, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
-      {:gettext, "~> 0.26"},
+      {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:yaml_elixir, "~> 2.9"},
       {:brotli, "~> 0.3"},
@@ -163,7 +164,7 @@ defmodule ReactiveProxy.MixProject do
         "esbuild reactive_proxy --minify",
         "phx.digest"
       ],
-      precommit: ["compile --warning-as-errors", "deps.unlock --unused", "format", "test"],
+      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"],
       "test.system": [
         "cmd bash system_test/support/setup_test_network.sh",
         "cmd elixir scripts/run_integration_tests.exs"

@@ -23,8 +23,6 @@ defmodule ReactiveProxy.Proxy.CertificateError do
 
   alias ReactiveProxy.Partition.UUIDv7
 
-  require Logger
-
   postgres do
     table "certificate_errors"
     repo ReactiveProxy.Repo

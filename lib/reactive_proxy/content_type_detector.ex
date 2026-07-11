@@ -150,8 +150,6 @@ defmodule ReactiveProxy.ContentTypeDetector do
     )
   end
 
-  defp get_content_type_from_headers(_), do: nil
-
   defp normalize_content_type(content_type) when is_binary(content_type) do
     content_type
     |> String.trim()

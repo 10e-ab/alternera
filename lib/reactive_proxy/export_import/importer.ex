@@ -177,8 +177,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp preview_tests(tests, tenant_id) do
-    require Ash.Query
-
     summary = %{create: 0, update: 0, skip: 0}
     changes = []
     errors = []
@@ -232,8 +230,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp preview_rules(rules, tenant_id) do
-    require Ash.Query
-
     summary = %{create: 0, update: 0, skip: 0}
     changes = []
     errors = []
@@ -342,8 +338,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # Import execution
 
   defp import_tests(%{tests: tests}, tenant_id, mode, actor, results) do
-    require Ash.Query
-
     existing_tests =
       case Ash.read(TestResource, authorize?: false, tenant: tenant_id) do
         {:ok, tests} ->
@@ -388,8 +382,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp import_rules(%{rules: rules}, tenant_id, mode, actor, results) do
-    require Ash.Query
-
     existing_rules =
       case Ash.read(RoutingRule, authorize?: false, tenant: tenant_id) do
         {:ok, rules} ->

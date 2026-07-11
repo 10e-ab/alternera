@@ -4,9 +4,8 @@ defmodule ReactiveProxy.Accounts.Changes.RefreshSettingsCache do
   create/update on a Tenant.
 
   Without this hook, attribute updates (e.g. `allowed_outbound_protocols`,
-  `force_parse_reserialize`, `body_inspection_required`,
-  `body_mutation_required`) write to the database but the in-process ETS
-  cache stays stale until the next periodic refresh — meaning
+  `body_inspection_required`) write to the database but the in-process
+  ETS cache stays stale until the next periodic refresh — meaning
   `Streaming.PathSelector` (and every other consumer of `SettingsCache`)
   reads pre-update values for an unbounded window.
 
@@ -22,14 +21,24 @@ defmodule ReactiveProxy.Accounts.Changes.RefreshSettingsCache do
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn _changeset, tenant ->
-      try do
-        ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-      catch
-        kind, reason ->
-          Logger.error(
-            "[RefreshSettingsCache] failed to refresh cache for tenant #{inspect(tenant.id)}: " <>
-              "#{inspect(kind)} #{inspect(reason)}"
-          )
+      case GenServer.whereis(ReactiveProxy.SettingsCache.server_name()) do
+        nil ->
+          # Expected: this node isn't running the proxy supervision tree
+          # (system-test bootstrap, mix tasks, codegen), or the cache is mid-restart.
+          # The DB write is authoritative; the live proxy node reconciles via its
+          # periodic :scheduled_refresh. Nothing to do here.
+          :ok
+
+        _pid ->
+          try do
+            ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+          catch
+            kind, reason ->
+              Logger.error(
+                "[RefreshSettingsCache] cache refresh failed for tenant #{inspect(tenant.id)}: " <>
+                  "#{inspect(kind)} #{inspect(reason)}"
+              )
+          end
       end
 
       {:ok, tenant}

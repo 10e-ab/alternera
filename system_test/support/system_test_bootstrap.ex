@@ -75,42 +75,8 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
     reset_tenant_defaults()
 
-    # Spec 021-implement-a-byte (T037): when the system test tenants run on the
-    # byte-faithful forwarding path, the tests in the categories listed in
-    # `specs/021-implement-a-byte/T037-triage-notes.md` rely on parse-reserialize
-    # semantics (decompression for storage, header injection, rule transformations,
-    # protocol bridging, …) and are intentionally not exercised on this path.
-    # Mark them with `@moduletag :byte_faithful_incompatible` and exclude them at
-    # the ExUnit configuration level when force_parse_reserialize is false for
-    # the primary system test tenant.
-    configure_byte_faithful_excludes()
-
     Logger.info("[SystemTest] Bootstrap complete - connected to database")
     :ok
-  end
-
-  defp configure_byte_faithful_excludes do
-    if byte_faithful_active?() do
-      Logger.info(
-        "[SystemTest] Byte-faithful path active for system test tenant — " <>
-          "excluding tests tagged :byte_faithful_incompatible"
-      )
-
-      ExUnit.configure(exclude: [:byte_faithful_incompatible])
-    else
-      :ok
-    end
-  end
-
-  defp byte_faithful_active? do
-    alias ReactiveProxy.Accounts.Tenant
-
-    case Tenant.get_by_id(%{id: @system_test_tenant_id}, authorize?: false) do
-      {:ok, %{force_parse_reserialize: false}} -> true
-      _ -> false
-    end
-  rescue
-    _ -> false
   end
 
   @doc """
@@ -159,8 +125,13 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
             Node.set_cookie(cookie)
             Logger.info("[SystemTest] Started distributed node as #{Node.self()}")
 
-            # Connect to the proxy node
-            proxy_node = :"reactive_proxy@127.0.0.1"
+            # Connect to the proxy node — env-overridable so the
+            # 024 worktree (rp024@127.0.0.1) is reachable.
+            proxy_node =
+              case System.get_env("PROXY_NODE") do
+                nil -> :"reactive_proxy@127.0.0.1"
+                val -> String.to_atom(val)
+              end
 
             case Node.connect(proxy_node) do
               true ->

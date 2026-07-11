@@ -298,7 +298,6 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       assert settings.read_timeout_ms == nil
     end
 
-    @tag :byte_faithful_incompatible
     test "response timeout affects slow requests", %{tenant: tenant} do
       # Set a very short timeout (2 seconds)
       {:ok, _} =
@@ -307,6 +306,11 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
         })
 
       Process.sleep(300)
+
+      # Avoid TestServer's `verify_routes!` on_exit blocking behind a
+      # still-sleeping handler past the GenServer.call 5s budget.
+      ts_instance = TestServer.get_instance()
+      on_exit(fn -> Process.alive?(ts_instance) && Process.exit(ts_instance, :kill) end)
 
       # Add a slow route (delays 3 seconds - longer than timeout)
       TestServer.add("/slow-response",

@@ -86,6 +86,77 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeperTest do
       GenServer.stop(sweeper)
     end
 
+    test "a caller killed mid-transaction doesn't wedge the pool busy forever (W8.8)" do
+      # `mark_idle` runs in `transaction/3`'s after block — a brutal kill of
+      # the caller skips it, leaving the busy count stuck > 0. Pre-fix the
+      # sweeper refused to reap that pool for the rest of the node's life.
+      {port, _listener} = accept_only_upstream()
+
+      {:ok, sweeper} =
+        H1PoolSweeper.start_link(check_ms: 30, close_ms: 90, name: :sweeper_test_killed)
+
+      {:ok, pool_pid} =
+        H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)
+
+      ref = Process.monitor(pool_pid)
+      barrier = self()
+
+      caller =
+        spawn(fn ->
+          H1ConnectionPool.transaction(pool_pid, fn conn ->
+            send(barrier, :held)
+            :timer.sleep(:infinity)
+            {:ok, :ok, conn}
+          end)
+        end)
+
+      assert_receive :held, 1_000
+      Process.exit(caller, :kill)
+
+      # With the dead-caller busy row pruned, the idle sweep reaps the pool.
+      assert_receive {:DOWN, ^ref, :process, ^pool_pid, _}, 1_000
+
+      GenServer.stop(sweeper)
+    end
+
+    test "activity/busy rows for dead pools are pruned (W8.8)" do
+      {port, _listener} = accept_only_upstream()
+
+      {:ok, sweeper} =
+        H1PoolSweeper.start_link(check_ms: 30, close_ms: 90, name: :sweeper_test_prune)
+
+      {:ok, pool_pid} =
+        H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)
+
+      # Populate an activity row for the pool, then remove the pool the way
+      # `stop_tenant/1` does — bypassing the sweeper's own terminate path.
+      {:ok, _} = H1ConnectionPool.transaction(pool_pid, fn conn -> {:ok, :ok, conn} end)
+      assert [{^pool_pid, _}] = :ets.lookup(:h1_pool_activity, pool_pid)
+
+      ref = Process.monitor(pool_pid)
+
+      _ =
+        DynamicSupervisor.terminate_child(
+          ReactiveProxy.Proxy.Streaming.H1PoolSupervisor,
+          pool_pid
+        )
+
+      assert_receive {:DOWN, ^ref, :process, ^pool_pid, _}, 1_000
+
+      # Pre-fix these rows leaked forever: the sweep only visits pools still
+      # in the registry, and a dead pool is not.
+      wait_until = fn pred ->
+        Enum.reduce_while(1..50, :timeout, fn _, _ ->
+          if pred.(), do: {:halt, :ok}, else: Process.sleep(20) && {:cont, :timeout}
+        end)
+      end
+
+      assert wait_until.(fn -> :ets.lookup(:h1_pool_activity, pool_pid) == [] end) == :ok
+      assert wait_until.(fn -> :ets.lookup(:h1_pool_busy, pool_pid) == [] end) == :ok
+
+      GenServer.stop(sweeper)
+    end
+
     test "pool with checkout-then-checkin within one tick survives" do
       {port, _listener} = accept_only_upstream()
 

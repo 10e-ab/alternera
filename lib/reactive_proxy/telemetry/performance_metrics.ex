@@ -58,7 +58,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.MemoryPressure
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
+  alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Settings.Defaults, as: SettingsDefaults
   alias ReactiveProxy.StreamBuffer
@@ -582,9 +582,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @impl true
   def init(_opts) do
-    # Attach telemetry handlers immediately - metrics are enabled by default
-    # since the performance impact is minimal (telemetry events are emitted anyway)
-    attach_handlers()
+    # Respect the operator's persisted enable/disable across restarts: this
+    # process lives in a one_for_one supervisor, so a crash-restart is
+    # invisible (no listener blip) and must not silently re-enable metrics
+    # an operator explicitly turned off. Defaults to enabled.
+    enabled = persisted_enabled?()
+
+    # Attach telemetry handlers (enabled by default — the performance impact
+    # is minimal since telemetry events are emitted anyway)
+    if enabled, do: attach_handlers()
 
     # Lower fullsweep_after so this process reclaims binary references more often.
     # Default is 65535 minor GCs before a fullsweep — too high for a process that
@@ -592,7 +598,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     Process.flag(:fullsweep_after, 20)
 
     # Start queue sampling
-    queue_timer = Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
+    queue_timer =
+      if enabled, do: Process.send_after(self(), :sample_queues, @queue_sample_interval_ms)
 
     # Start periodic DB flush timer (fire-and-forget, not stored in state)
     schedule_flush()
@@ -601,7 +608,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     schedule_pool_stats_broadcast()
 
     state = %__MODULE__{
-      enabled: true,
+      enabled: enabled,
       metrics: reset_metrics(),
       periodic_timer: nil,
       start_time: System.monotonic_time(:millisecond),
@@ -618,6 +625,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   @impl true
   def handle_call(:enable, _from, state) do
+    persist_enabled(true)
+
     # Detach first to prevent duplicate handlers
     detach_handlers()
     attach_handlers()
@@ -640,6 +649,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   def handle_call(:disable, _from, state) do
+    persist_enabled(false)
+
     detach_handlers()
 
     if state.periodic_timer do
@@ -966,8 +977,19 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       %{worker_count: :error}
   end
 
+  # Pool registries differ by path: the legacy pools register under an
+  # atom name (resolved via `Process.whereis/1`), while the streaming
+  # H1/H2 pools report their PID directly as `pool_name`
+  # (`Streaming.PoolStats` sets `pool_name: p.pid`). `Process.whereis/1`
+  # raises `ArgumentError` on a non-atom, which crashed the 5s pool-stats
+  # broadcast for every streaming pool. Normalize both to a live pid (or
+  # nil) so the collectors below can call `Process.info` / `:sys.get_state`.
+  defp pool_pid(name) when is_atom(name) and not is_nil(name), do: Process.whereis(name)
+  defp pool_pid(pid) when is_pid(pid), do: if(Process.alive?(pid), do: pid, else: nil)
+  defp pool_pid(_), do: nil
+
   defp get_outbound_pool_stats do
-    pool_stats = MintPoolHttpClient.get_stats()
+    pool_stats = PoolStats.get_stats()
 
     # Get NimblePool stats for each pool if possible
     pools_with_stats =
@@ -975,7 +997,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         pool_name = pool.pool_name
 
         # Try to get NimblePool process info
-        case Process.whereis(pool_name) do
+        case pool_pid(pool_name) do
           nil ->
             Map.put(pool, :status, :dead)
 
@@ -2522,6 +2544,18 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end
   end
 
+  # Operator enable/disable toggle, persisted across process restarts (the
+  # process state alone would silently revert to enabled on a crash-restart).
+  @enabled_key {__MODULE__, :operator_enabled}
+
+  defp persist_enabled(enabled?) when is_boolean(enabled?) do
+    :persistent_term.put(@enabled_key, enabled?)
+  end
+
+  defp persisted_enabled? do
+    :persistent_term.get(@enabled_key, true)
+  end
+
   defp detach_handlers do
     :telemetry.detach("perf-metrics-hot-path")
     :telemetry.detach("perf-metrics-db")
@@ -2706,7 +2740,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       get_all_cached_tenant_settings()
       |> Enum.filter(fn {tenant_id, _} -> tenant_id in active_tenant_ids end)
 
-    global_defaults = MintPoolHttpClient.get_outbound_config()
+    global_defaults = PoolStats.get_outbound_config()
 
     if tenant_settings != [] do
       Enum.each(tenant_settings, fn {tenant_id, settings} ->
@@ -2840,7 +2874,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp get_active_tenant_ids do
     # Get unique tenant IDs from active outbound pools
-    pool_stats = MintPoolHttpClient.get_stats()
+    pool_stats = PoolStats.get_stats()
 
     pool_stats.pools
     |> Enum.map(& &1.tenant_id)
@@ -3716,7 +3750,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp report_http2_per_host_stats do
-    stats = MintPoolHttpClient.get_http2_connection_stats()
+    stats = PoolStats.get_http2_connection_stats()
 
     if stats.hosts != [] do
       IO.puts(
@@ -4179,7 +4213,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp get_outbound_queues_by_protocol do
-    pool_stats = MintPoolHttpClient.get_stats()
+    pool_stats = PoolStats.get_stats()
 
     {http1_pools, http2_pools} = Enum.split_with(pool_stats.pools, &(&1.protocol == :http1))
 
@@ -4187,9 +4221,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     http1_queue =
       http1_pools
       |> Enum.map(fn pool ->
-        case Process.whereis(pool.pool_name) do
+        case pool_pid(pool.pool_name) do
           nil -> 0
-          pid -> Process.info(pid, :message_queue_len) |> elem(1)
+          pid -> elem(Process.info(pid, :message_queue_len), 1)
         end
       end)
       |> Enum.sum()
@@ -4198,12 +4232,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     http2_details =
       http2_pools
       |> Enum.map(fn pool ->
-        case Process.whereis(pool.pool_name) do
+        case pool_pid(pool.pool_name) do
           nil ->
             %{msg_queue: 0, active_streams: 0}
 
           pid ->
-            msg_queue = Process.info(pid, :message_queue_len) |> elem(1)
+            msg_queue = elem(Process.info(pid, :message_queue_len), 1)
 
             active_streams =
               try do
@@ -4269,7 +4303,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     }
   end
 
-  defp calculate_sample_duration([]), do: 0
   defp calculate_sample_duration([_single]), do: 0
 
   defp calculate_sample_duration(samples) do
@@ -4426,6 +4459,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Filter list fields to only include samples for this tenant
     %{
       total_request: filter_samples(metrics.total_request, tenant_id),
+      # Inbound-protocol split of total_request — drives the HTTP/1.1 &
+      # HTTP/2 request-count tiles and the per-protocol response-time
+      # stats. Must be carried through or the live aggregate sees them
+      # empty (counts stuck at 0 while Total Requests was non-zero).
+      total_request_h1: filter_samples(Map.get(metrics, :total_request_h1, []), tenant_id),
+      total_request_h2: filter_samples(Map.get(metrics, :total_request_h2, []), tenant_id),
       request_http1: filter_samples(metrics.request_http1, tenant_id),
       request_http2: filter_samples(metrics.request_http2, tenant_id),
       checkout_http1: filter_samples(metrics.checkout_http1, tenant_id),
@@ -4613,8 +4652,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp aggregate_current_metrics(metrics) do
     # Extract values from tenant-filtered metrics
     total_request = extract_values(metrics.total_request)
-    request_http1 = extract_values(metrics.request_http1)
-    request_http2 = extract_values(metrics.request_http2)
     checkout_http1 = extract_values(metrics.checkout_http1)
     client_handshake = extract_values(metrics.client_handshake)
 
@@ -4664,8 +4701,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
     %{
       total_requests: length(total_request),
-      http1_requests: length(request_http1),
-      http2_requests: length(request_http2),
+      # Protocol split of total requests, by INBOUND protocol (the
+      # `total_request` event's `:protocol` tag). `request_http1/2` come
+      # from the legacy outbound `[:pool, :request]` event, which the
+      # streaming path (now the default) doesn't emit — using them left
+      # these tiles at 0 while Total Requests was non-zero. Sourcing from
+      # `total_request_h1/h2` also keeps Total == H1 + H2.
+      http1_requests: length(total_request_h1),
+      http2_requests: length(total_request_h2),
       latency_avg: latency_stats.avg,
       latency_p95: latency_stats.p95,
       latency_max: latency_stats.max,
@@ -5329,8 +5372,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       :ok
     else
       # Get pool stats once (shared across all tenants)
-      pool_stats = MintPoolHttpClient.get_stats()
-      http2_stats = MintPoolHttpClient.get_http2_connection_stats()
+      pool_stats = PoolStats.get_stats()
+      http2_stats = PoolStats.get_http2_connection_stats()
 
       # Broadcast for each tenant with active subscribers
       Enum.each(tenant_ids, fn tenant_id_str ->
@@ -5363,7 +5406,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         # Count live HTTP/1.1 pools (check if process exists)
         http1_live =
           Enum.count(http1_pools, fn pool ->
-            pool.pool_name && Process.whereis(pool.pool_name) != nil
+            pool_pid(pool.pool_name) != nil
           end)
 
         # Get live HTTP/2 connection count from detailed stats
@@ -5481,8 +5524,6 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp create_tenant_snapshot(tenant_id, metrics, snapshot_at, interval_seconds) do
     # Extract values for this tenant
     total_request = extract_values_for_tenant(metrics.total_request, tenant_id)
-    request_http1 = extract_values_for_tenant(metrics.request_http1, tenant_id)
-    request_http2 = extract_values_for_tenant(metrics.request_http2, tenant_id)
     checkout_http1 = extract_values_for_tenant(metrics.checkout_http1, tenant_id)
     client_handshake = extract_values_for_tenant(metrics.client_handshake, tenant_id)
 
@@ -5551,15 +5592,22 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Calculate max RPS from per-second buckets for this tenant
     max_rps = calculate_max_rps_for_tenant(metrics.rps_buckets, tenant_id)
 
-    # Build the snapshot params
+    # Build the snapshot params. `id` MUST be a time-ordered UUIDv7 so the
+    # `for_tenant_in_range` id-range filter can find this row for historical
+    # queries (a random v4 would be missed). Mirrors the http_exchange
+    # recorder's `record_id = Uniq.UUID.uuid7()`.
     params = %{
+      id: Uniq.UUID.uuid7(),
       tenant_id: tenant_id,
       snapshot_at: snapshot_at,
       interval_seconds: interval_seconds,
-      # Request counts
+      # Request counts. Protocol split is by INBOUND protocol
+      # (`total_request_h1/h2`), not the legacy outbound `[:pool, :request]`
+      # event (`request_http1/2`) which the streaming path doesn't emit.
+      # Keeps total == http1 + http2 and matches the live aggregate.
       total_requests: length(total_request),
-      http1_requests: length(request_http1),
-      http2_requests: length(request_http2),
+      http1_requests: length(total_request_h1),
+      http2_requests: length(total_request_h2),
       # Latency
       latency_avg: latency_stats.avg,
       latency_p50: latency_stats.p50,

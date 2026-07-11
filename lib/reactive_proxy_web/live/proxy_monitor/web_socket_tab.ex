@@ -975,15 +975,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     {from_date, to_date}
   end
 
-  defp calculate_date_range(time_range_minutes, _date_from, _date_to, _timezone)
-       when is_integer(time_range_minutes) do
-    now = DateTime.utc_now()
-    from_date = DateTime.add(now, -time_range_minutes, :minute)
-    {from_date, now}
-  end
-
-  defp calculate_date_range(_, _, _, _), do: {nil, nil}
-
   # Parse datetime string from HTML datetime-local input
   # Supports both formats: "YYYY-MM-DDTHH:MM" and "YYYY-MM-DDTHH:MM:SS"
   defp parse_datetime("", _timezone), do: nil
@@ -1039,13 +1030,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   # Format helpers for template
 
   defp format_session_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{scheme: scheme, host: host, port: port, path: path} ->
-        "#{scheme}://#{host}:#{port}#{path || "/"}"
-
-      _ ->
-        url
-    end
+    %URI{scheme: scheme, host: host, port: port, path: path} = URI.parse(url)
+    "#{scheme}://#{host}:#{port}#{path || "/"}"
   end
 
   defp format_session_url(_), do: ""

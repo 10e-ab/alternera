@@ -36,7 +36,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   alias ReactiveProxy.Proxy.{Authenticator, HttpExchange}
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
   setup_all do
     # Start the resource tracker (handle already started)
@@ -592,7 +592,6 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   end
 
   describe "Settings isolation" do
-    @tag :byte_faithful_incompatible
     test "redaction settings are isolated between tenants", %{
       tenant1: tenant1,
       tenant2: tenant2

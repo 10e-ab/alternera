@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   require Logger
   import Ecto.Query
 
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.TrafficRepo
 
@@ -51,16 +52,16 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
       |> maybe_put(:server_cert_subject, attrs[:server_cert_subject])
       |> maybe_put(:server_cert_issuer, attrs[:server_cert_issuer])
       |> maybe_put(:auth_method, attrs[:auth_method])
+      |> maybe_put(:local_ip, attrs[:local_ip])
+      |> maybe_put(:local_port, attrs[:local_port])
+      |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
+      |> maybe_put(:proxy_user_id, dump_uuid(attrs[:proxy_user_id]))
 
-    Task.start(fn ->
-      try do
-        TrafficRepo.insert_all("inbound_connections", [db_record])
-      rescue
-        error ->
-          Logger.error(
-            "[ConnectionRecorder] Failed to insert inbound connection: #{inspect(error)}"
-          )
-      end
+    spawn_writer("inbound connection insert", fn ->
+      # on_conflict: :nothing — the id is client-generated (UUIDv7), so a retry
+      # after an insert that landed but whose ack was lost must be a no-op, not
+      # a unique_violation misclassified as poison.
+      TrafficRepo.insert_all("inbound_connections", [db_record], on_conflict: :nothing)
     end)
 
     # Broadcast for real-time UI — include all fields the table select expects
@@ -79,6 +80,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          cipher_suite: attrs[:cipher_suite],
          alpn_protocol: attrs[:alpn_protocol],
          sni_hostname: attrs[:sni_hostname],
+         tls_session_resumed: attrs[:tls_session_resumed],
          proxy_cert_fingerprint: attrs[:proxy_cert_fingerprint],
          proxy_cert_subject: attrs[:proxy_cert_subject],
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
@@ -86,6 +88,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          server_cert_issuer: attrs[:server_cert_issuer],
          handshake_duration_us: attrs[:handshake_duration_us],
          auth_method: attrs[:auth_method],
+         # display_name is broadcast-only (live rows show the name without a
+         # DB roundtrip); persisted rows resolve it via a proxy_users join.
+         proxy_user_id: attrs[:proxy_user_id],
+         proxy_user_display_name: attrs[:proxy_user_display_name],
+         local_ip: attrs[:local_ip],
+         local_port: attrs[:local_port],
          connected_at: now,
          disconnected_at: nil,
          close_reason: nil
@@ -111,56 +119,122 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     # Allow callers to pass tenant_id to skip the SELECT query
     known_tenant_id = stats[:tenant_id]
 
-    Task.start(fn ->
-      try do
+    spawn_writer("inbound connection close", fn ->
+      dumped_id = Ecto.UUID.dump!(id)
+
+      # Use caller-provided tenant_id if available, otherwise SELECT from DB
+      tenant_id =
+        if known_tenant_id do
+          dump_uuid(known_tenant_id)
+        else
+          from(c in "inbound_connections",
+            where: c.id == ^dumped_id,
+            select: c.tenant_id
+          )
+          |> TrafficRepo.one()
+        end
+
+      updates =
+        [
+          disconnected_at: now,
+          close_reason: reason_str,
+          updated_at: now
+        ]
+        |> maybe_add_stat(:total_request_count, stats[:request_count])
+        |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
+        |> maybe_add_stat(:bytes_received, stats[:bytes_received])
+        |> maybe_add_stat(:streams_refused_count, stats[:streams_refused])
+        |> maybe_add_refusal_reasons(stats[:streams_refused_reasons])
+        # Diagnostics: nil-skipping (not zero-skipping — 0ms is a real value)
+        |> maybe_add_field(:time_to_first_request_ms, stats[:time_to_first_request_ms])
+        |> maybe_add_field(:idle_ms_at_close, stats[:idle_ms_at_close])
+        |> maybe_add_field(:client_max_concurrent_streams, stats[:client_max_concurrent_streams])
+        |> maybe_add_field(:client_initial_window_size, stats[:client_initial_window_size])
+        |> maybe_add_field(:close_initiator, stats[:close_initiator])
+        |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
+
+      from(c in "inbound_connections", where: c.id == ^dumped_id)
+      |> TrafficRepo.update_all(set: updates)
+
+      # Broadcast close event for real-time UI
+      if tenant_id do
+        tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
+
+        broadcast_inbound_event(
+          tenant_id_str,
+          {:inbound_close,
+           %{
+             id: id,
+             disconnected_at: now,
+             close_reason: reason_str,
+             total_request_count: stats[:request_count],
+             bytes_sent: stats[:bytes_sent],
+             bytes_received: stats[:bytes_received]
+           }}
+        )
+      end
+    end)
+
+    :ok
+  end
+
+  @doc """
+  One-shot flush of the client-advertised HTTP/2 SETTINGS onto the inbound
+  row, as soon as the client's SETTINGS frame arrives — so ACTIVE
+  connections show them in the Monitor, not just closed ones (the close
+  write carries them again, harmlessly). Never touches a closed row.
+  """
+  @spec update_inbound_client_settings(binary(), integer() | nil, integer() | nil) :: :ok
+  def update_inbound_client_settings(id, max_streams, window_size) when is_binary(id) do
+    updates =
+      []
+      |> maybe_add_field(:client_max_concurrent_streams, max_streams)
+      |> maybe_add_field(:client_initial_window_size, window_size)
+
+    if updates != [] do
+      spawn_writer("inbound client-settings flush", fn ->
         dumped_id = Ecto.UUID.dump!(id)
 
-        # Use caller-provided tenant_id if available, otherwise SELECT from DB
-        tenant_id =
-          if known_tenant_id do
-            dump_uuid(known_tenant_id)
-          else
-            from(c in "inbound_connections",
-              where: c.id == ^dumped_id,
-              select: c.tenant_id
-            )
-            |> TrafficRepo.one()
-          end
+        from(c in "inbound_connections",
+          where: c.id == ^dumped_id and is_nil(c.disconnected_at)
+        )
+        |> TrafficRepo.update_all(set: updates ++ [updated_at: DateTime.utc_now()])
+      end)
+    end
 
-        updates =
-          [
-            disconnected_at: now,
-            close_reason: reason_str,
-            updated_at: now
-          ]
-          |> maybe_add_stat(:total_request_count, stats[:request_count])
-          |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
-          |> maybe_add_stat(:bytes_received, stats[:bytes_received])
+    :ok
+  end
 
-        from(c in "inbound_connections", where: c.id == ^dumped_id)
-        |> TrafficRepo.update_all(set: updates)
+  @doc """
+  Mid-life flush of a connection's stream-refusal counters (H2 inbound).
 
-        # Broadcast close event for real-time UI
-        if tenant_id do
-          tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
+  Long-lived H2 connections would otherwise only surface their refusals at
+  disconnect. Called debounced from the codec (at most one write per
+  connection per flush interval, and only when refusals occurred), with the
+  ABSOLUTE totals so far — the write is idempotent, not incremental.
+  """
+  @spec update_inbound_stream_refusals(binary(), non_neg_integer(), map()) :: :ok
+  def update_inbound_stream_refusals(id, count, reasons) when is_binary(id) do
+    spawn_writer("inbound stream-refusal flush", fn ->
+      dumped_id = Ecto.UUID.dump!(id)
 
-          broadcast_inbound_event(
-            tenant_id_str,
-            {:inbound_close,
-             %{
-               id: id,
-               disconnected_at: now,
-               close_reason: reason_str,
-               total_request_count: stats[:request_count],
-               bytes_sent: stats[:bytes_sent],
-               bytes_received: stats[:bytes_received]
-             }}
-          )
-        end
-      rescue
-        error ->
-          Logger.error("[ConnectionRecorder] Failed to record inbound close: #{inspect(error)}")
-      end
+      # Writers are independent unordered spawns (with sleep-backoff retries),
+      # so a delayed flush can execute AFTER the close write or a later flush.
+      # Guard against stale last-write-wins overwrites: never touch a closed
+      # row (the close write carries the final totals) and never lower the
+      # counter (counts are monotonic within a connection).
+      from(c in "inbound_connections",
+        where:
+          c.id == ^dumped_id and is_nil(c.disconnected_at) and
+            c.streams_refused_count < ^count
+      )
+      |> TrafficRepo.update_all(
+        set: [
+          streams_refused_count: count,
+          streams_refused_reasons: reasons,
+          updated_at: DateTime.utc_now()
+        ]
+      )
     end)
 
     :ok
@@ -201,17 +275,14 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         updated_at: now
       }
       |> maybe_put(:initial_window_size, attrs[:initial_window_size])
+      |> maybe_put(:tcp_connect_duration_us, attrs[:tcp_connect_duration_us])
       |> maybe_put(:server_cert_san, attrs[:server_cert_san])
+      |> maybe_put(:tls_session_resumed, attrs[:tls_session_resumed])
 
-    Task.start(fn ->
-      try do
-        TrafficRepo.insert_all("outbound_connections", [db_record])
-      rescue
-        error ->
-          Logger.error(
-            "[ConnectionRecorder] Failed to insert outbound connection: #{inspect(error)}"
-          )
-      end
+    spawn_writer("outbound connection insert", fn ->
+      # on_conflict: :nothing — same retry-idempotence rationale as the inbound
+      # insert above.
+      TrafficRepo.insert_all("outbound_connections", [db_record], on_conflict: :nothing)
     end)
 
     # Broadcast for real-time UI — include all fields the table select expects
@@ -227,6 +298,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
          tls_version: attrs[:tls_version],
          cipher_suite: attrs[:cipher_suite],
          alpn_protocol: attrs[:alpn_protocol],
+         tls_session_resumed: attrs[:tls_session_resumed],
          server_cert_fingerprint: attrs[:server_cert_fingerprint],
          server_cert_subject: attrs[:server_cert_subject],
          server_cert_issuer: attrs[:server_cert_issuer],
@@ -257,57 +329,53 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     reason_str = stringify_reason(close_reason)
     known_tenant_id = stats[:tenant_id]
 
-    Task.start(fn ->
-      try do
-        dumped_id = Ecto.UUID.dump!(id)
+    spawn_writer("outbound connection close", fn ->
+      dumped_id = Ecto.UUID.dump!(id)
 
-        # Use caller-provided tenant_id if available, otherwise SELECT from DB
-        tenant_id =
-          if known_tenant_id do
-            dump_uuid(known_tenant_id)
-          else
-            from(c in "outbound_connections",
-              where: c.id == ^dumped_id,
-              select: c.tenant_id
-            )
-            |> TrafficRepo.one()
-          end
-
-        updates =
-          [
-            disconnected_at: now,
-            close_reason: reason_str,
-            updated_at: now
-          ]
-          |> maybe_add_stat(:total_request_count, stats[:request_count])
-          |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
-          |> maybe_add_stat(:bytes_received, stats[:bytes_received])
-          |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
-
-        from(c in "outbound_connections", where: c.id == ^dumped_id)
-        |> TrafficRepo.update_all(set: updates)
-
-        # Broadcast close event for real-time UI
-        if tenant_id do
-          tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
-
-          broadcast_outbound_event(
-            tenant_id_str,
-            {:outbound_close,
-             %{
-               id: id,
-               disconnected_at: now,
-               close_reason: reason_str,
-               total_request_count: stats[:request_count],
-               bytes_sent: stats[:bytes_sent],
-               bytes_received: stats[:bytes_received],
-               connection_reuse_count: stats[:connection_reuse_count]
-             }}
+      # Use caller-provided tenant_id if available, otherwise SELECT from DB
+      tenant_id =
+        if known_tenant_id do
+          dump_uuid(known_tenant_id)
+        else
+          from(c in "outbound_connections",
+            where: c.id == ^dumped_id,
+            select: c.tenant_id
           )
+          |> TrafficRepo.one()
         end
-      rescue
-        error ->
-          Logger.error("[ConnectionRecorder] Failed to record outbound close: #{inspect(error)}")
+
+      updates =
+        [
+          disconnected_at: now,
+          close_reason: reason_str,
+          updated_at: now
+        ]
+        |> maybe_add_stat(:total_request_count, stats[:request_count])
+        |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
+        |> maybe_add_stat(:bytes_received, stats[:bytes_received])
+        |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
+        |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
+
+      from(c in "outbound_connections", where: c.id == ^dumped_id)
+      |> TrafficRepo.update_all(set: updates)
+
+      # Broadcast close event for real-time UI
+      if tenant_id do
+        tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
+
+        broadcast_outbound_event(
+          tenant_id_str,
+          {:outbound_close,
+           %{
+             id: id,
+             disconnected_at: now,
+             close_reason: reason_str,
+             total_request_count: stats[:request_count],
+             bytes_sent: stats[:bytes_sent],
+             bytes_received: stats[:bytes_received],
+             connection_reuse_count: stats[:connection_reuse_count]
+           }}
+        )
       end
     end)
 
@@ -315,6 +383,56 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   end
 
   # --- Helpers ---
+
+  # Spawns an async DB-writer process that explicitly carries the caller's
+  # `$callers` chain. In production this is a harmless no-op; under the Ecto SQL
+  # sandbox (tests) it lets the spawned process resolve the owner connection via
+  # allowance-by-caller, so writes are visible to the test's checked-out
+  # connection. `Task.start/1` already propagates `$callers`, so this is a plain
+  # refactor of the previous `Task.start` writers — a single named helper that
+  # makes the sandbox-visibility contract explicit at every write site, not a
+  # behavior change.
+  # Connection rows must not be silently lost to transient failures — not just
+  # pool-checkout drops (DBConnection.ConnectionError), but any transient
+  # SQLSTATE class (deadlock, resource exhaustion, shutdown — see
+  # RecordingRetry.classify/1). A fresh attempt after a short backoff usually
+  # lands; only permanent data rejections (poison) and exhausted retries are
+  # given up on, and both are logged loudly (L1.6,
+  # docs/WS_RECORDER_DROP_RETHINK.md).
+  @writer_backoffs_ms [50, 150, 400, 1000]
+
+  defp spawn_writer(label, fun) when is_binary(label) and is_function(fun, 0) do
+    callers = [self() | Process.get(:"$callers", [])]
+
+    spawn(fn ->
+      Process.put(:"$callers", callers)
+      run_writer_with_retry(label, fun, @writer_backoffs_ms)
+    end)
+
+    :ok
+  end
+
+  defp run_writer_with_retry(label, fun, backoffs) do
+    fun.()
+  rescue
+    error ->
+      case {RecordingRetry.classify(error), backoffs} do
+        {:retriable, [delay | rest]} ->
+          Process.sleep(delay)
+          run_writer_with_retry(label, fun, rest)
+
+        {:retriable, []} ->
+          Logger.error(
+            "[ConnectionRecorder] #{label} failed after retries — record lost: #{inspect(error)}"
+          )
+
+        {:poison, _} ->
+          Logger.error(
+            "[ConnectionRecorder] #{label} permanently rejected by the database — " <>
+              "record lost: #{inspect(error)}"
+          )
+      end
+  end
 
   defp dump_uuid(nil), do: nil
 
@@ -346,9 +464,110 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
+  # Like maybe_add_stat but only skips nil — 0 is a legitimate recorded value
+  # for timing fields (a request within the same millisecond as connect).
+  defp maybe_add_field(updates, _key, nil), do: updates
+  defp maybe_add_field(updates, key, value), do: updates ++ [{key, value}]
+
+  # RFC 9113 §7 error code names, for goaway_error_code recording (used by
+  # both the inbound codec and the upstream holder).
+  @h2_error_names %{
+    0x0 => "NO_ERROR",
+    0x1 => "PROTOCOL_ERROR",
+    0x2 => "INTERNAL_ERROR",
+    0x3 => "FLOW_CONTROL_ERROR",
+    0x4 => "SETTINGS_TIMEOUT",
+    0x5 => "STREAM_CLOSED",
+    0x6 => "FRAME_SIZE_ERROR",
+    0x7 => "REFUSED_STREAM",
+    0x8 => "CANCEL",
+    0x9 => "COMPRESSION_ERROR",
+    0xA => "CONNECT_ERROR",
+    0xB => "ENHANCE_YOUR_CALM",
+    0xC => "INADEQUATE_SECURITY",
+    0xD => "HTTP_1_1_REQUIRED"
+  }
+
+  @doc "RFC 9113 §7 name for an HTTP/2 error code (hex string for unknown codes)."
+  @spec h2_error_name(non_neg_integer()) :: String.t()
+  def h2_error_name(code) when is_integer(code) do
+    Map.get(@h2_error_names, code, "0x" <> Integer.to_string(code, 16))
+  end
+
+  @doc """
+  Local (proxy-side) address attrs for `record_inbound_open/1` — which
+  listener address the client actually connected to. Useful with IP-bound
+  tenants (multiple listener addresses on one host). `%{}` if unavailable.
+  """
+  @spec local_addr_attrs(term()) :: map()
+  def local_addr_attrs(nil), do: %{}
+
+  def local_addr_attrs(socket) do
+    sockname = if is_port(socket), do: :inet.sockname(socket), else: :ssl.sockname(socket)
+
+    case sockname do
+      {:ok, {ip, port}} -> %{local_ip: ip |> :inet.ntoa() |> to_string(), local_port: port}
+      _ -> %{}
+    end
+  end
+
+  @doc """
+  Proxy-user attribution attrs for `record_inbound_open/1`, from the
+  Authenticator's `auth_info` map (which carries `:proxy_user_id` alongside
+  `:display_name`). Merge like `local_addr_attrs/1`. `%{}` when auth never
+  resolved a user, so the row's fields stay nil (unknown), never fabricated.
+  """
+  @spec proxy_user_attrs(map() | nil) :: map()
+  def proxy_user_attrs(%{proxy_user_id: proxy_user_id} = auth_info)
+      when is_binary(proxy_user_id) do
+    %{
+      proxy_user_id: proxy_user_id,
+      proxy_user_display_name: Map.get(auth_info, :display_name)
+    }
+  end
+
+  def proxy_user_attrs(_), do: %{}
+
+  @doc """
+  Kernel-maintained wire-level byte counters for an open socket, as a stats
+  map for `record_*_close/3` (`%{bytes_sent: n, bytes_received: n}`).
+
+  Must be called BEFORE the socket is closed. Returns `%{}` when the socket
+  is nil or already dead (the row then keeps its default, same as before).
+
+  For TLS sockets these are ciphertext bytes — TLS records and handshake
+  included — so they run slightly above payload-level counts.
+  """
+  @spec socket_byte_stats(term(), :tcp | :tls) :: map()
+  def socket_byte_stats(nil, _transport), do: %{}
+
+  def socket_byte_stats(socket, transport) do
+    result =
+      case transport do
+        :tcp -> :inet.getstat(socket, [:send_oct, :recv_oct])
+        :tls -> :ssl.getstat(socket, [:send_oct, :recv_oct])
+      end
+
+    case result do
+      {:ok, stats} ->
+        %{
+          bytes_sent: Keyword.get(stats, :send_oct, 0),
+          bytes_received: Keyword.get(stats, :recv_oct, 0)
+        }
+
+      {:error, _} ->
+        %{}
+    end
+  end
+
   defp maybe_add_stat(updates, _key, nil), do: updates
   defp maybe_add_stat(updates, _key, 0), do: updates
   defp maybe_add_stat(updates, key, value), do: updates ++ [{key, value}]
+
+  defp maybe_add_refusal_reasons(updates, reasons) when is_map(reasons) and map_size(reasons) > 0,
+    do: updates ++ [{:streams_refused_reasons, reasons}]
+
+  defp maybe_add_refusal_reasons(updates, _), do: updates
 
   defp stringify_reason(reason) when is_atom(reason), do: to_string(reason)
   defp stringify_reason(reason) when is_binary(reason), do: reason
@@ -364,7 +583,12 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     stream_type = StreamTypes.inbound_connections(tenant_id_str)
     ReactiveProxy.StreamBuffer.add_message(stream_type, message, %{tenant_id: tenant_id_str})
   rescue
-    _ -> :ok
+    e ->
+      Logger.warning(
+        "[ConnectionRecorder] failed to broadcast inbound event for tenant #{inspect(tenant_id)}: #{inspect(e)}"
+      )
+
+      :ok
   end
 
   defp broadcast_outbound_event(nil, _message), do: :ok
@@ -374,6 +598,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
     stream_type = StreamTypes.outbound_connections(tenant_id_str)
     ReactiveProxy.StreamBuffer.add_message(stream_type, message, %{tenant_id: tenant_id_str})
   rescue
-    _ -> :ok
+    e ->
+      Logger.warning(
+        "[ConnectionRecorder] failed to broadcast outbound event for tenant #{inspect(tenant_id)}: #{inspect(e)}"
+      )
+
+      :ok
   end
 end

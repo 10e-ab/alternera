@@ -210,7 +210,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     {new_hostname, new_port} = HttpUtils.parse_host_port(target_host)
     new_scheme = determine_scheme_for_host(new_hostname, new_port, current_scheme)
     host_value = if new_port, do: target_host, else: new_hostname
-    updated_headers = Map.put(request[:headers] || %{}, "Host", target_host)
+    # Replace the Host header's value, preserving whatever case the client
+    # sent (e.g. lowercase "host"). A plain `Map.put(headers, "Host", _)`
+    # leaves the pre-existing key in place (map keys are case-sensitive; HTTP
+    # header names are not) AND rewrites the casing — the two keys then coalesce
+    # on the wire into `Host: old, new` (RFC 7230 §3.2.2). We never manipulate
+    # header casing, so reuse the existing key.
+    updated_headers = put_header_preserving_case(request[:headers] || %{}, "Host", target_host)
 
     updated_request =
       request
@@ -225,9 +231,20 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     Map.put(updated_request, :url, new_url)
   end
 
+  # Decide the upstream scheme after a host rewrite.
+  #
+  # An unambiguous TLS port (443 or an `x443` port like 8443) always implies
+  # HTTPS. Otherwise PRESERVE the inbound scheme rather than guessing. The
+  # previous behaviour forced internal hosts on non-443 ports to plaintext
+  # `http`, which silently downgraded an inbound-HTTPS request and broke TLS
+  # listeners on ports like 8112 (e.g. a local Mule HTTPS listener) — the
+  # connection would succeed at TCP level then be closed when the proxy spoke
+  # plaintext to a TLS port. Preserving the scheme keeps `https` for
+  # `localhost:8112` while a genuinely plaintext local server still works: an
+  # inbound `http` request keeps `http`. External hosts are unchanged.
   defp determine_scheme_for_host(hostname, port, current_scheme) do
     if internal_host?(hostname) do
-      if https_port?(port), do: "https", else: "http"
+      if https_port?(port), do: "https", else: current_scheme
     else
       current_scheme
     end
@@ -320,6 +337,21 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
       acc = if key_to_remove, do: Map.delete(acc, key_to_remove), else: acc
       Map.put(acc, name, header_value)
     end)
+  end
+
+  # Replace a header's VALUE while preserving the original header-name case
+  # the client sent — we never rewrite header casing. If a header of this name
+  # already exists (matched case-insensitively) reuse its EXACT key; only when
+  # none exists do we add it under `name`. This avoids leaving BOTH "host" and
+  # "Host" in the map (which coalesce on the wire into `Host: old, new`,
+  # RFC 7230 §3.2.2) without touching the casing.
+  defp put_header_preserving_case(headers, name, value) do
+    normalized = String.downcase(to_string(name))
+
+    case Enum.find(Map.keys(headers), fn k -> String.downcase(to_string(k)) == normalized end) do
+      nil -> Map.put(headers, name, value)
+      existing_key -> Map.put(headers, existing_key, value)
+    end
   end
 
   defp remove_headers(headers, nil), do: headers
@@ -575,6 +607,13 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp normalize_body_to_string(nil), do: ""
   defp normalize_body_to_string(body), do: to_string(body)
 
+  # A body transform that raises must not fail silently — otherwise the operator's
+  # rule appears to do nothing with no trace. Log it (the body is left unchanged so
+  # the failure stays isolated to this one transform) instead of swallowing it.
+  defp log_body_transform_failure(transform, error) do
+    Logger.warning("Body transform #{transform} raised; body left unchanged: #{inspect(error)}")
+  end
+
   defp apply_json_set(body_string, transforms) do
     field = transforms["field"] || transforms[:field]
     value = transforms["value"] || transforms[:value]
@@ -590,7 +629,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("json_set", error)
+      body_string
   end
 
   defp apply_json_remove(body_string, transforms) do
@@ -606,7 +647,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("json_remove", error)
+      body_string
   end
 
   defp apply_json_merge(body_string, transforms) do
@@ -615,7 +658,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     merge_data =
       cond do
         is_map(value) -> value
-        is_binary(value) -> Jason.decode!(value)
+        is_binary(value) -> decode_merge_value(value)
         true -> %{}
       end
 
@@ -629,7 +672,27 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("json_merge", error)
+      body_string
+  end
+
+  # The merge value is operator-supplied. Decode it with the non-bang API and
+  # handle failure explicitly (log + merge nothing) rather than letting an
+  # invalid string raise into the catch-all rescue above.
+  defp decode_merge_value(value) do
+    case Jason.decode(value) do
+      {:ok, decoded} when is_map(decoded) ->
+        decoded
+
+      {:ok, _non_map} ->
+        %{}
+
+      {:error, reason} ->
+        Logger.warning("json_merge value is not valid JSON; merging nothing: #{inspect(reason)}")
+
+        %{}
+    end
   end
 
   defp set_nested_field(map, field, value) when is_binary(field) do
@@ -703,7 +766,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("xml_set", error)
+      body_string
   end
 
   defp apply_xml_remove(body_string, transforms) do
@@ -718,7 +783,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("xml_remove", error)
+      body_string
   end
 
   defp apply_xml_add_element(body_string, transforms) do
@@ -735,7 +802,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("xml_add_element", error)
+      body_string
   end
 
   defp apply_xml_set_attribute(body_string, transforms) do
@@ -752,7 +821,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
         body_string
     end
   rescue
-    _ -> body_string
+    error ->
+      log_body_transform_failure("xml_set_attribute", error)
+      body_string
   end
 
   defp parse_xml(xml_string) when is_binary(xml_string) do
@@ -774,8 +845,9 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
     result = :xmerl.export([xml_doc], :xmerl_xml)
     :erlang.iolist_to_binary(result)
   rescue
-    _ ->
-      # Fallback: manually build XML string
+    error ->
+      # Recoverable: xmerl export failed, fall back to manual string building.
+      Logger.debug("xmerl export failed, using manual XML serialization: #{inspect(error)}")
       xml_element_to_string(xml_doc)
   end
 
@@ -1070,10 +1142,8 @@ defmodule ReactiveProxy.Proxy.RoutingRuleTransformer do
   defp extract_query_from_url(nil), do: nil
 
   defp extract_query_from_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{query: query} -> query
-      _ -> nil
-    end
+    %URI{query: query} = URI.parse(url)
+    query
   end
 
   defp extract_scheme_from_url(nil), do: nil

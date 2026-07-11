@@ -56,19 +56,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
   describe "DATA frames" do
     test "decodes a plain DATA frame without END_STREAM" do
       bin = frame(@data, 0, 7, "hello")
-      assert [{:data, 7, false, "hello"}] = feed_all(bin)
+      assert [{:data, 7, false, "hello", 5}] = feed_all(bin)
     end
 
     test "decodes DATA with END_STREAM flag set" do
       bin = frame(@data, @flag_end_stream, 9, "bye")
-      assert [{:data, 9, true, "bye"}] = feed_all(bin)
+      assert [{:data, 9, true, "bye", 3}] = feed_all(bin)
     end
 
     test "strips padding from DATA frames and emits the un-padded payload" do
       pad_len = 3
       payload = <<pad_len::8, "hello"::binary, 0, 0, 0>>
       bin = frame(@data, @flag_padded, 1, payload)
-      assert [{:data, 1, false, "hello"}] = feed_all(bin)
+      assert [{:data, 1, false, "hello", 9}] = feed_all(bin)
     end
   end
 
@@ -92,17 +92,129 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       assert [{:headers, 5, false, true, ^block}] = feed_all(bin)
     end
 
-    test "emits HEADERS followed by CONTINUATION when END_HEADERS not yet set" do
+    test "reassembles HEADERS + CONTINUATION into one logical :headers frame" do
       block1 = <<0x82>>
       block2 = <<0x83>>
       headers_bin = frame(@headers, 0, 1, block1)
       cont_bin = frame(@continuation, @flag_end_headers, 1, block2)
 
-      assert [
-               {:headers, 1, false, false, ^block1},
-               {:continuation, 1, true, ^block2}
-             ] = feed_all(headers_bin <> cont_bin)
+      assert [{:headers, 1, false, true, <<0x82, 0x83>>}] = feed_all(headers_bin <> cont_bin)
     end
+  end
+
+  describe "CONTINUATION reassembly (RFC 7540 §6.10)" do
+    test "preserves END_STREAM from the initiating HEADERS frame" do
+      bin =
+        frame(@headers, @flag_end_stream, 3, <<0x82>>) <>
+          frame(@continuation, 0, 3, <<0x83>>) <>
+          frame(@continuation, @flag_end_headers, 3, <<0x84>>)
+
+      assert [{:headers, 3, true, true, <<0x82, 0x83, 0x84>>}] = feed_all(bin)
+    end
+
+    test "buffers a partial header-block sequence across feed/2 calls" do
+      state = H2FrameRouter.new()
+
+      {:ok, [], state} = H2FrameRouter.feed(state, frame(@headers, 0, 1, <<0x82>>))
+      {:ok, [], state} = H2FrameRouter.feed(state, frame(@continuation, 0, 1, <<0x83>>))
+
+      {:ok, frames, _state} =
+        H2FrameRouter.feed(state, frame(@continuation, @flag_end_headers, 1, <<0x84>>))
+
+      assert frames == [{:headers, 1, false, true, <<0x82, 0x83, 0x84>>}]
+    end
+
+    test "reassembles a fragmented PUSH_PROMISE header block" do
+      pp_payload = <<0::1, 4::31, 0x82>>
+
+      bin =
+        frame(@push_promise, 0, 1, pp_payload) <>
+          frame(@continuation, @flag_end_headers, 1, <<0x83>>)
+
+      assert [{:push_promise, 1, 4, <<0x82, 0x83>>}] = feed_all(bin)
+    end
+
+    test "bare CONTINUATION (no preceding HEADERS) is a protocol error" do
+      bin = frame(@continuation, @flag_end_headers, 1, <<0x82>>)
+      assert {:error, :unexpected_continuation} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "any frame interleaved in a header-block sequence is a protocol error" do
+      bin = frame(@headers, 0, 1, <<0x82>>) <> frame(@data, 0, 1, "x")
+      assert {:error, :continuation_interleaved} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "CONTINUATION for a different stream id is a protocol error" do
+      bin =
+        frame(@headers, 0, 1, <<0x82>>) <> frame(@continuation, @flag_end_headers, 3, <<0x83>>)
+
+      assert {:error, :continuation_interleaved} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "accumulated header block beyond the 1 MiB sanity cap is an error" do
+      fragment = :binary.copy(<<0>>, 16_384)
+
+      bin =
+        frame(@headers, 0, 1, fragment) <>
+          (1..64
+           |> Enum.map(fn _ -> frame(@continuation, 0, 1, fragment) end)
+           |> IO.iodata_to_binary())
+
+      assert {:error, :header_block_too_large} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+  end
+
+  describe "encode_headers_with_continuation/4" do
+    test "a block that fits emits a single HEADERS frame with END_HEADERS" do
+      iodata = H2FrameRouter.encode_headers_with_continuation(5, <<0x82, 0x83>>, false, 16_384)
+
+      assert [{:headers, 5, false, true, <<0x82, 0x83>>}] =
+               feed_all(IO.iodata_to_binary(iodata))
+    end
+
+    test "sets END_STREAM on the HEADERS frame when end_stream? is true" do
+      iodata = H2FrameRouter.encode_headers_with_continuation(5, <<0x82>>, true, 16_384)
+      assert [{:headers, 5, true, true, <<0x82>>}] = feed_all(IO.iodata_to_binary(iodata))
+    end
+
+    test "splits an oversized block into HEADERS + CONTINUATION, none above max_frame_size" do
+      block = :crypto.strong_rand_bytes(40_000)
+
+      bin =
+        IO.iodata_to_binary(
+          H2FrameRouter.encode_headers_with_continuation(7, block, true, 16_384)
+        )
+
+      # Raw wire check: 3 frames (16_384 + 16_384 + 7_232), END_HEADERS only
+      # on the last, END_STREAM only on the first.
+      assert [
+               {0x1, @flag_end_stream, 16_384},
+               {0x9, 0x0, 16_384},
+               {0x9, @flag_end_headers, 7_232}
+             ] = raw_frame_meta(bin)
+
+      # Round-trip: feeding the output back through the router yields ONE
+      # logical :headers frame with the original block.
+      assert [{:headers, 7, true, true, ^block}] = feed_all(bin)
+    end
+
+    test "round-trips an exact multiple of max_frame_size" do
+      block = :binary.copy(<<0xAB>>, 32_768)
+
+      bin =
+        IO.iodata_to_binary(
+          H2FrameRouter.encode_headers_with_continuation(9, block, false, 16_384)
+        )
+
+      assert [{:headers, 9, false, true, ^block}] = feed_all(bin)
+    end
+  end
+
+  defp raw_frame_meta(<<>>), do: []
+
+  defp raw_frame_meta(<<length::24, type::8, flags::8, _r::1, _sid::31, rest::binary>>) do
+    <<_payload::binary-size(length), tail::binary>> = rest
+    [{type, flags, length} | raw_frame_meta(tail)]
   end
 
   describe "SETTINGS frames" do
@@ -213,7 +325,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       state = H2FrameRouter.new()
       assert {:ok, [], state} = H2FrameRouter.feed(state, chunk1)
       assert {:ok, frames, _state} = H2FrameRouter.feed(state, chunk2)
-      assert frames == [{:data, 1, false, "hello world"}]
+      assert frames == [{:data, 1, false, "hello world", 11}]
     end
 
     test "emits multiple frames in order when fed in one chunk" do
@@ -224,7 +336,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
 
       assert [
                {:settings, true, []},
-               {:data, 1, false, "a"},
+               {:data, 1, false, "a", 1},
                {:window_update, 0, 100}
              ] = feed_all(bin)
     end
@@ -241,7 +353,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       {:ok, frames2, _state} = H2FrameRouter.feed(state, rest)
 
       assert frames1 ++ frames2 ==
-               [{:settings, true, []}, {:data, 1, false, "abc"}]
+               [{:settings, true, []}, {:data, 1, false, "abc", 3}]
     end
   end
 
@@ -256,6 +368,113 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       payload = <<100::8, "hello"::binary>>
       bin = frame(@data, @flag_padded, 1, payload)
       assert {:error, _reason} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+  end
+
+  describe "malformed control frames are connection errors, not silent skips (W8.9)" do
+    # Pre-fix these all fell through to the unknown-frame catch-all and were
+    # silently discarded — a peer desyncing its flow-control/stream state got
+    # no error and no trace. RFC 9113 §6.4/§6.5/§6.7/§6.8/§6.9 mandate
+    # FRAME_SIZE_ERROR / PROTOCOL_ERROR connection errors.
+
+    test "WINDOW_UPDATE with a non-4-byte payload → :frame_size_error" do
+      bin = frame(@window_update, 0, 1, <<0, 0, 1>>)
+      assert {:error, :frame_size_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "RST_STREAM with a non-4-byte payload → :frame_size_error" do
+      bin = frame(@rst_stream, 0, 1, <<0, 0, 0, 8, 9>>)
+      assert {:error, :frame_size_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "RST_STREAM on stream 0 → :protocol_error" do
+      bin = frame(@rst_stream, 0, 0, <<0, 0, 0, 8>>)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "PING with a non-8-byte payload → :frame_size_error" do
+      bin = frame(@ping, 0, 0, "short")
+      assert {:error, :frame_size_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "PING on a non-zero stream → :protocol_error" do
+      bin = frame(@ping, 0, 3, :binary.copy(<<0>>, 8))
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "SETTINGS on a non-zero stream → :protocol_error" do
+      bin = frame(@settings, 0, 1, <<>>)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "GOAWAY on a non-zero stream → :protocol_error" do
+      payload = <<0::1, 0::31, 0::32>>
+      bin = frame(@goaway, 0, 5, payload)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "GOAWAY with a payload shorter than 8 bytes → :frame_size_error" do
+      bin = frame(@goaway, 0, 0, <<0, 1, 2>>)
+      assert {:error, :frame_size_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "genuinely unknown frame types are still discarded per RFC (§4.1)" do
+      bin = frame(0xBF, 0, 3, "whatever")
+      assert {:ok, [], _state} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    # Stream-bound frame types on stream 0 (RFC 9113 §6.1/§6.2/§6.6/§6.10):
+    # previously fell through to the unknown-type catch-all and were silently
+    # skipped; a skipped stream-0 HEADERS additionally desyncs the HPACK
+    # decoder from the peer's encoder dynamic table.
+
+    test "DATA on stream 0 → :protocol_error" do
+      bin = frame(@data, 0, 0, "payload")
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "HEADERS on stream 0 → :protocol_error" do
+      bin = frame(@headers, @flag_end_headers, 0, <<0x82>>)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "CONTINUATION on stream 0 → :protocol_error" do
+      bin = frame(@continuation, @flag_end_headers, 0, <<0x84>>)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+
+    test "PUSH_PROMISE on stream 0 → :protocol_error" do
+      payload = <<0::1, 2::31, 0x82>>
+      bin = frame(@push_promise, @flag_end_headers, 0, payload)
+      assert {:error, :protocol_error} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
+    end
+  end
+
+  describe "validate_settings/1 (RFC 9113 §6.5.2)" do
+    test "accepts in-range values" do
+      assert :ok =
+               H2FrameRouter.validate_settings(%{
+                 initial_window_size: 2_147_483_647,
+                 max_frame_size: 16_384,
+                 enable_push: 0
+               })
+
+      assert :ok = H2FrameRouter.validate_settings(%{})
+    end
+
+    test "rejects INITIAL_WINDOW_SIZE > 2^31-1 with FLOW_CONTROL_ERROR" do
+      assert {:error, 0x3, _} =
+               H2FrameRouter.validate_settings(%{initial_window_size: 2_147_483_648})
+    end
+
+    test "rejects MAX_FRAME_SIZE out of range with PROTOCOL_ERROR" do
+      assert {:error, 0x1, _} = H2FrameRouter.validate_settings(%{max_frame_size: 0})
+      assert {:error, 0x1, _} = H2FrameRouter.validate_settings(%{max_frame_size: 16_383})
+      assert {:error, 0x1, _} = H2FrameRouter.validate_settings(%{max_frame_size: 16_777_216})
+    end
+
+    test "rejects ENABLE_PUSH outside 0/1 with PROTOCOL_ERROR" do
+      assert {:error, 0x1, _} = H2FrameRouter.validate_settings(%{enable_push: 2})
     end
   end
 

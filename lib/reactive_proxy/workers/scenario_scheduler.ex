@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Workers.ScenarioScheduler do
   use Oban.Worker,
     queue: :scenarios,
     max_attempts: 1,
-    unique: [period: 50, states: [:available, :scheduled, :executing]]
+    unique: [period: 50, states: :incomplete]
 
   require Logger
 

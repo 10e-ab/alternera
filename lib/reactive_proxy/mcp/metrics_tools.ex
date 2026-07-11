@@ -6,7 +6,8 @@ defmodule ReactiveProxy.Mcp.MetricsTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
-  alias ReactiveProxy.Proxy.{MemoryPressure, MintPoolHttpClient, StreamBudget}
+  alias ReactiveProxy.Proxy.{MemoryPressure, StreamBudget}
+  alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Workers.DataCleanupWorker
   require Logger
 
@@ -23,8 +24,8 @@ defmodule ReactiveProxy.Mcp.MetricsTools do
 
       run fn _input, _context ->
         try do
-          stats = MintPoolHttpClient.get_stats()
-          h2_stats = MintPoolHttpClient.get_http2_connection_stats()
+          stats = PoolStats.get_stats()
+          h2_stats = PoolStats.get_http2_connection_stats()
 
           pools_by_protocol =
             stats.pools

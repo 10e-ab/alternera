@@ -118,7 +118,8 @@ defmodule ReactiveProxy.SystemTest.Http2TenantMaxStreamsTest do
 
       base_url = TestServer.url()
       uri = URI.parse(base_url)
-      path = "http://#{uri.host}:#{uri.port}/max-streams-check"
+      # T074: relative `:path` + Host header.
+      path = "/max-streams-check"
       headers = [{"host", "#{uri.host}:#{uri.port}"}]
 
       {:ok, conn, ref} = Mint.HTTP2.request(conn, "GET", path, headers, nil)
@@ -170,7 +171,7 @@ defmodule ReactiveProxy.SystemTest.Http2TenantMaxStreamsTest do
 
       base_url = TestServer.url()
       uri = URI.parse(base_url)
-      path = "http://#{uri.host}:#{uri.port}/streams-low"
+      path = "/streams-low"
       headers = [{"host", "#{uri.host}:#{uri.port}"}]
 
       {:ok, conn_low, ref} = Mint.HTTP2.request(conn_low, "GET", path, headers, nil)
@@ -196,7 +197,7 @@ defmodule ReactiveProxy.SystemTest.Http2TenantMaxStreamsTest do
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
-      path_high = "http://#{uri.host}:#{uri.port}/streams-high"
+      path_high = "/streams-high"
 
       {:ok, conn_high, ref} = Mint.HTTP2.request(conn_high, "GET", path_high, headers, nil)
       {conn_high, _response} = receive_response(conn_high, ref, 10_000)

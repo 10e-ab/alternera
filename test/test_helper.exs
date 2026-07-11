@@ -32,6 +32,45 @@ if Process.whereis(ReactiveProxy.Repo) do
           existing_id
       end
 
+    # Drop tenant partitions orphaned by previous runs (after_suite cleanup
+    # only deletes rows, and aborted runs skip it entirely). Thousands of
+    # stale partitions accumulate over time and inflate the Postgres
+    # planner's work on EVERY partitioned-table query to >1s — which
+    # starves the shared sandbox connection and flakes any test that
+    # polls for an async write (seen as DBConnection queue drops in
+    # connection_recorder_test.exs).
+    # Batched (100 per transaction): dropping thousands in one DO block
+    # exhausts max_locks_per_transaction.
+    drop_orphaned_partitions = fn drop_orphaned_partitions ->
+      %{rows: rows} =
+        ReactiveProxy.TrafficRepo.query!(
+          """
+          SELECT c.relname
+          FROM pg_inherits i
+          JOIN pg_class c ON c.oid = i.inhrelid
+          WHERE i.inhparent IN ('inbound_connections'::regclass, 'outbound_connections'::regclass)
+            AND c.relname ~ '_tenant_[0-9a-f]{8}$'
+            AND substring(c.relname from '_tenant_([0-9a-f]{8})$')
+                NOT IN (SELECT left(id::text, 8) FROM tenants)
+          LIMIT 100
+          """,
+          [],
+          timeout: 60_000
+        )
+
+      if rows != [] do
+        drops =
+          Enum.map_join(rows, " ", fn [name] ->
+            ~s(EXECUTE 'DROP TABLE IF EXISTS "#{name}" CASCADE';)
+          end)
+
+        ReactiveProxy.TrafficRepo.query!("DO $$ BEGIN #{drops} END $$;", [], timeout: 60_000)
+        drop_orphaned_partitions.(drop_orphaned_partitions)
+      end
+    end
+
+    drop_orphaned_partitions.(drop_orphaned_partitions)
+
     # Partition tables use IF NOT EXISTS, so this is safe to call on every run.
     for table_type <- [:inbound_connections, :outbound_connections] do
       ReactiveProxy.Partition.Manager.create_tenant_partition(table_type, conn_rec_tenant_id)

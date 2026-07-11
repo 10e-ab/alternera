@@ -69,7 +69,6 @@ defmodule ReactiveProxyWeb.ReactiveActionLink do
           "delete" -> "red"
           "add" -> "green"
           "cancel" -> "gray"
-          "custom" -> assigns.color || "indigo"
           _ -> "indigo"
         end
 

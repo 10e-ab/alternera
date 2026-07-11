@@ -124,6 +124,7 @@ DO NOT:
 
 # Development Guidelines
 * You are allowed to run `mix compile` when needed (e.g., to verify changes compile correctly). Avoid `mix compile --force` unless necessary for a clean rebuild.
+* **Elixir style & idioms:** see `docs/ELIXIR_CODING_GUIDELINES.md` for project guidance on no-silent-errors/logging, tagged tuples vs. let-it-crash, when to use `with` vs `case`, pipe usage, assertive pattern matching, and the process dictionary.
 
 ## ⚠️ CRITICAL: Error Logging Requirements ⚠️
 
@@ -230,24 +231,46 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
-**023-streaming-proxy** — Streaming Proxy (unified forwarding path, supersedes 021/022).
-Replaces the 021/022 byte-faithful + parse-and-reserialize dual-path architecture with a
-single streaming forwarding path covering HTTP/1.1, HTTP/2, and WebSocket. Re-anchors
-the H2 sub-modules and the H1 parser/tee under `lib/reactive_proxy/proxy/streaming/`:
-`H1Codec`, `H2Codec`, `WebSocketRelay`, `Forwarder`, `PathSelector`, `InspectionBuffer`,
-`Compression`, plus the 5 H2 sub-modules. Three new tenant settings:
-`body_inspect_max_bytes` (operator-tunable cap on the inspection buffer, default 1 MiB),
-and the derived `body_inspection_required` / `body_mutation_required` flags written by
-`ReactiveProxy.Settings.TenantFlags.refresh_for_tenant/1` when the rule or test compiler
-runs. `force_parse_reserialize` is the **migration lever** — tenants stay on legacy
-parse-and-reserialize until explicitly opted in. Body-mutating rules force a tenant onto
-legacy automatically. Streaming H2 integrates with `ReactiveProxy.Proxy.StreamBudget`
-(claim/release per stream + connection-teardown sweep, RST_STREAM(REFUSED_STREAM) on
-budget exhaustion). Pool integration on the streaming path is deferred to a Phase 3.5
-follow-up (codecs currently use 1:1 connection mapping inherited from 021/022 — see
-`docs/STREAMING_POOL_INTEGRATION.md`). Phase 3.4 complete; Phase 3.5 (load tests +
-default-on rollout decision) gated on operator approval. See `specs/023-streaming-proxy/`,
-`docs/STREAMING_TENANT_SETTINGS.md`, `docs/STREAMING_SETTINGS_AUDIT.md`.
+**023-streaming-proxy / 024-streaming-bridging** — Streaming Proxy (unified forwarding
+path, supersedes 021/022). The streaming path is now the **default and only configured
+forwarding path**: `Streaming.Forwarder.handle_connection/3` dispatches to per-protocol
+codecs — `H1PoolForwarder` (HTTP/1.1), `H2HolderCodec` (HTTP/2), `WebSocketRelay` (WS) —
+under `lib/reactive_proxy/proxy/streaming/`, with rules/mocks/spies/recording/inspection
+ported into each codec. `PathSelector.select_streaming/3` only falls back to legacy for
+`:h2c_upgrade_deferred` and `:protocol_mismatch`. Tenant setting `body_inspect_max_bytes`
+(operator-tunable inspection-buffer cap, default 1 MiB) + derived `body_inspection_required`
+(written by `Settings.TenantFlags.refresh_for_tenant/1`) only gate inspection-buffer
+allocation, **not** path selection.
+
+⚠️ **STALE-CONTEXT WARNING (verified 2026-06-27):** `force_parse_reserialize` and
+`body_mutation_required` were **REMOVED** in feature 024 (migrations
+`20260515182154` + `20260516103340`). There is **no lever that pins a tenant to legacy**;
+do not reason about one. Body-mutating rules are now **refused at rule-compile time**
+(`RoutingRules.Transformation.refuse_body_mutation/1`, `RulesCompiler.refuse_body_mutating_rules/1`)
+— body mutation is a deprecated feature (`docs/BODY_MUTATION_DEPRECATION.md`), not a
+legacy-path trigger.
+
+**What "legacy" still means (verified against code, not just specs):** `http_proxy_server.ex`
+is two things. (1) **Shared front door (stays):** TCP/TLS acceptor, auth, and — importantly —
+the **CONNECT / HTTPS-MITM ingress** (CONNECT parse, cert selection, `perform_ssl_handshake`,
+the blind passthrough tunnel). This is a TLS-termination layer, NOT forwarding: after MITM,
+the decrypted inner request **dispatches to the streaming codecs** — inner H2 via
+`Http2Handler.dispatch_streaming_or_handle` (`:3532`), inner H1 via `maybe_dispatch_streaming_ssl`
+→ `Forwarder` (`:3578`). So CONNECT traffic ALREADY rides streaming for forwarding; the spec's
+"CONNECT out of scope" meant the MITM ingress wasn't rewritten, not that CONNECT bypasses
+streaming. (2) **Removable legacy forwarding:** the parse-and-reserialize path
+(`do_handle_regular_http_request` → `make_upstream_request` → inline-H1 `Process.put` state
+machine → `StreamingHttpAdapter`) + the legacy `websocket_handler.ex`, reached only via
+`:continue` (auth-undetermined; CONNECT inner H1 hits this same edge) and `{:fallback, raw_bytes}`
+(auto-mock test-id — a known defect; legacy WS). The **streaming WS path
+(`Streaming.WebSocketUpgrade` + `WebSocketRelay`) is Mint-FREE and live** — `Mint.WebSocket`
+survives ONLY in the removable legacy `websocket_handler.ex`, so deleting the legacy path drops
+the last Mint.WebSocket dep. Mint HTTP-client deletion already done (FR-024). Streaming H2
+integrates with `StreamBudget` (RST_STREAM(REFUSED_STREAM) on exhaustion). Deferred to Phase 3.5:
+connection-pool integration (1:1 upstream mapping) + outbound-connection recording
+(`http_exchanges.outbound_connection_id` nil on streaming path). H1↔H2 *bridging* default-on
+flip (T093) gated on a 7-day canary (T092). See `docs/LEGACY_CODE_REMOVAL_PLAN.md`,
+`docs/STREAMING_POOL_INTEGRATION.md`, `docs/CANARY_024_BRIDGING.md`, `docs/024_HANDOFF.md`.
 
 **021-implement-a-byte** *(superseded by 023)* — Byte-Faithful HTTP/1.1 Forwarding
 (mitmproxy-style architecture). A new HTTP/1.1 forwarding path that copies client

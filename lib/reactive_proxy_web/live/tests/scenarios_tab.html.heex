@@ -313,7 +313,7 @@
                     </h4>
                     <%= if length(scenario.steps || []) > 0 do %>
                       <div class="space-y-2">
-                        <%= for step <- Enum.sort_by(scenario.steps || [], & &1["order"]) do %>
+                        <%= for step <- Enum.sort_by(scenario.steps, & &1["order"]) do %>
                           <% test_info = get_test_info(@scenario_tests, step["test_id"]) %>
                           <div class={[
                             "p-2 bg-white dark:bg-gray-700 rounded-md border border-gray-200 dark:border-gray-600",
@@ -1090,7 +1090,7 @@
 
         <%!-- Webhook Token (only show when webhook enabled and has token) --%>
         <%= if @selected_scenario.webhook_enabled do %>
-          <%= if @selected_scenario && Map.has_key?(@selected_scenario, :id) && @selected_scenario.webhook_token do %>
+          <%= if Map.has_key?(@selected_scenario, :id) && @selected_scenario.webhook_token do %>
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Webhook URL

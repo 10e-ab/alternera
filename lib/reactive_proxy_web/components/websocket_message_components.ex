@@ -6,8 +6,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
 
-  require Logger
-
   use ReactiveProxyWeb.Components.MishkaComponents
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.JsonFormatter
@@ -256,8 +254,6 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
     end
   end
 
-  defp strip_query_params(_), do: ""
-
   defp render_direction_badge(assigns, direction) do
     case direction do
       "client_to_server" ->
@@ -384,13 +380,8 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   end
 
   defp format_session_url(session) do
-    case URI.parse(session.upstream_url) do
-      %URI{scheme: scheme, host: host, port: port, path: path} ->
-        "#{scheme}://#{host}:#{port}#{path || "/"}"
-
-      _ ->
-        session.upstream_url
-    end
+    %URI{scheme: scheme, host: host, port: port, path: path} = URI.parse(session.upstream_url)
+    "#{scheme}://#{host}:#{port}#{path || "/"}"
   end
 
   defp get_raw_payload(message) do

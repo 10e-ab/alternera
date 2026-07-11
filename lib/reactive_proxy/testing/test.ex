@@ -619,14 +619,11 @@ defmodule ReactiveProxy.Testing.Test do
 
   defp filter_illegal_headers(_), do: %{}
 
-  # Recompute body_inspection_required / body_mutation_required for the
-  # tenant after a Test resource change, so PathSelector routes the next
-  # request correctly. Without this, adding/removing a body matcher
-  # wouldn't flip the streaming inspection decision until the next
-  # explicit test compile.
-  defp refresh_tenant_flags(nil), do: :ok
-
-  defp refresh_tenant_flags(tenant_id) do
+  # Recompute body_inspection_required for the tenant after a Test
+  # resource change, so PathSelector routes the next request correctly.
+  # Without this, adding/removing a body matcher wouldn't flip the
+  # streaming inspection decision until the next explicit test compile.
+  defp refresh_tenant_flags(tenant_id) when is_binary(tenant_id) do
     case TenantFlags.refresh_for_tenant(tenant_id) do
       {:ok, _} ->
         :ok
@@ -640,6 +637,11 @@ defmodule ReactiveProxy.Testing.Test do
     end
   end
 
+  # tenant_id may be nil or `%Ash.NotLoaded{}` — e.g. a destroy whose record
+  # didn't load the attribute (AutoMockCreator.delete_mocks). Nothing to
+  # refresh; skip gracefully instead of crashing the action's after_transaction.
+  defp refresh_tenant_flags(_), do: :ok
+
   # Check if response_text_body exceeds threshold and store to file if needed
   # This enables chunked streaming for large mock response bodies
   defp maybe_store_large_response_body_to_file(changeset) do
@@ -647,8 +649,11 @@ defmodule ReactiveProxy.Testing.Test do
     tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
     cond do
-      # No text body provided
-      is_nil(response_text_body) or response_text_body == "" ->
+      # No concrete text body to evaluate — nil, empty, or an unloaded
+      # attribute (`%Ash.NotLoaded{}`) when the record was fetched with a
+      # restricted `select`. `byte_size/1` would raise on NotLoaded, so guard
+      # on `is_binary/1` before measuring.
+      not is_binary(response_text_body) or response_text_body == "" ->
         changeset
 
       # Body is under threshold - keep inline

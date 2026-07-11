@@ -555,7 +555,6 @@ defmodule ReactiveProxy.SystemTest.StatusCodeEdgeCasesTest do
       %{tenant: tenant}
     end
 
-    @tag :byte_faithful_incompatible
     test "all standard status codes work across HTTP/2", %{tenant: tenant} do
       status_codes = [
         200,

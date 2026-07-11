@@ -94,7 +94,8 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
       # Skip if no brotli decompressor is wired in. Implementation may use
       # a NIF (e.g. :brotli) or any other supporting library.
       unless Code.ensure_loaded?(:brotli) do
-        ExUnit.assert(true, "brotli decompressor not available; test pending wiring")
+        # brotli decompressor not available; test pending wiring
+        :ok
       else
         plain = "brotli payload"
         {:ok, compressed} = :brotli.encode(plain)
@@ -108,7 +109,8 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
     @tag :zstd
     test "zstd body within cap decompresses to plaintext" do
       unless Code.ensure_loaded?(:ezstd) or Code.ensure_loaded?(:zstd) do
-        ExUnit.assert(true, "zstd decompressor not available; test pending wiring")
+        # zstd decompressor not available; test pending wiring
+        :ok
       else
         plain = "zstd payload"
 
@@ -158,6 +160,25 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
         {:ok, buf} ->
           assert {:skip, :over_cap} = InspectionBuffer.complete(buf)
       end
+    end
+
+    test "gzip bomb fed as ONE whole-body chunk trips :over_cap (wire-sliced, bounded)" do
+      # W5.1: a compressed body whose WIRE size fits under the cap but inflates
+      # ~1000:1, fed as a single chunk (the H1 prebuffer path). do_feed slices
+      # the wire input at 16 KiB and re-checks the cap between slices, so it
+      # trips :over_cap after ~one slice's inflation and stops — the remaining
+      # wire bytes are never decompressed. (Before the fix, the whole bomb was
+      # inflated in one :zlib.inflate before the cap check.)
+      plain = String.duplicate("A", 64 * 1024 * 1024)
+      compressed = gzip(plain)
+      assert byte_size(compressed) < 100 * 1024
+
+      buf = InspectionBuffer.allocate(1024 * 1024, :gzip, tenant_id: "t1")
+
+      # Must terminate promptly with a skip rather than hang/OOM inflating 64 MiB.
+      result = InspectionBuffer.feed(buf, compressed)
+      assert match?({:over_cap, _}, result)
+      assert {:skip, :over_cap} = InspectionBuffer.complete(elem(result, 1))
     end
   end
 

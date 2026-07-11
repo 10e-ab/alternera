@@ -72,6 +72,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
       {:ok, [{":status", "200"}, {"server", "nginx"}], _t} =
         HPAX.decode(block, HPAX.new(@default_table))
     end
+
+    test "encode coerces a nil header value to \"\" instead of crashing HPAX" do
+      # Regression: a nil value (e.g. a valueless `access-control-allow-origin`)
+      # raised FunctionClauseError in HPAX.encode_headers/3, crashing the whole
+      # H2 connection (every multiplexed stream).
+      headers = [
+        {":status", "200"},
+        {"access-control-allow-origin", nil},
+        {"content-length", "0"}
+      ]
+
+      {:ok, block, _enc} = H2HpackCodecPair.encode(pair(), headers)
+      {:ok, decoded, _dec} = H2HpackCodecPair.decode(paired_decoder(pair()), block)
+
+      assert decoded == [
+               {":status", "200"},
+               {"access-control-allow-origin", ""},
+               {"content-length", "0"}
+             ]
+    end
   end
 
   describe "independent dynamic tables (inbound vs outbound)" do
@@ -84,15 +104,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
       pair1 = pair()
       pair2 = pair()
 
-      {:ok, _block1, pair1} = H2HpackCodecPair.encode(pair1, seed)
+      {:ok, block1, pair1} = H2HpackCodecPair.encode(pair1, seed)
       {:ok, block_after_seed, _pair1} = H2HpackCodecPair.encode(pair1, headers)
       {:ok, block_fresh, _pair2} = H2HpackCodecPair.encode(pair2, headers)
 
-      # Different bytes are fine (table state differs); but the *decoded* view
-      # must be identical (faithfulness).
-      assert {:ok, decoded_a, _} =
-               H2HpackCodecPair.decode(paired_decoder(pair1), block_after_seed)
+      # HPACK decoders are stateful: a decoder must process every block the
+      # encoder emitted, IN ORDER, to track the encoder's evolving dynamic
+      # table. `block_after_seed` references dynamic-table entries added while
+      # encoding `seed`, so its paired decoder must first decode `block1`.
+      dec1 = paired_decoder(pair1)
+      {:ok, _seed_decoded, dec1} = H2HpackCodecPair.decode(dec1, block1)
+      assert {:ok, decoded_a, _} = H2HpackCodecPair.decode(dec1, block_after_seed)
 
+      # pair2 is a fresh, independent encoder; its single block decodes against
+      # a fresh paired decoder. The decoded view must be identical regardless of
+      # the differing wire bytes/table state between the two pairs (faithfulness).
       assert {:ok, decoded_b, _} = H2HpackCodecPair.decode(paired_decoder(pair2), block_fresh)
       assert decoded_a == headers
       assert decoded_b == headers
@@ -117,12 +143,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
   end
 
   describe "apply_settings/2" do
-    test "shrinking :header_table_size shrinks the dynamic table per RFC 7541 §6.3" do
+    test "shrinking :header_table_size shrinks the ENCODER dynamic table per RFC 7541 §6.3" do
       state = pair()
       seed = [{":method", "POST"}, {"x-large-token", String.duplicate("a", 200)}]
       {:ok, _block, state} = H2HpackCodecPair.encode(state, seed)
 
       shrunken = H2HpackCodecPair.apply_settings(state, %{header_table_size: 256})
+
+      assert shrunken.encoder.protocol_max_table_size == 256
 
       headers = [{":method", "GET"}, {"x-tenant", "beta"}]
       {:ok, block, shrunken_after} = H2HpackCodecPair.encode(shrunken, headers)
@@ -130,6 +158,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
 
       {:ok, decoded, _dec} = H2HpackCodecPair.decode(shrunken_after, block)
       assert decoded == headers
+    end
+
+    test "does NOT resize the decoder (peer header_table_size bounds our encoder only)" do
+      # The peer's SETTINGS_HEADER_TABLE_SIZE constrains what WE encode; our
+      # decoder's max is what WE advertised (4096). Shrinking the decoder here
+      # would make us fail-decode a compliant peer that uses dynamic-table
+      # entries up to 4096 → spurious GOAWAY(COMPRESSION_ERROR).
+      shrunken = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 0})
+
+      assert shrunken.decoder.protocol_max_table_size == @default_table
+      assert shrunken.decoder.max_table_size == @default_table
+      assert shrunken.encoder.protocol_max_table_size == 0
+    end
+
+    test "a peer advertising header_table_size: 0 still lets us decode its full-table HEADERS" do
+      # Simulate: peer (their encoder) keeps using a 4096 table and references a
+      # dynamic entry; our decoder (advertised 4096) must still decode it after
+      # we processed their SETTINGS(header_table_size: 0).
+      our_side = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 0})
+
+      peer_encoder = pair()
+      seed = [{":method", "POST"}, {"x-trace", String.duplicate("z", 100)}]
+      {:ok, block1, peer_encoder} = H2HpackCodecPair.encode(peer_encoder, seed)
+      # second block references the dynamic-table entry added by the first
+      {:ok, block2, _peer_encoder} = H2HpackCodecPair.encode(peer_encoder, seed)
+
+      {:ok, _d1, our_side} = H2HpackCodecPair.decode(our_side, block1)
+      assert {:ok, decoded2, _} = H2HpackCodecPair.decode(our_side, block2)
+      assert decoded2 == seed
     end
   end
 end

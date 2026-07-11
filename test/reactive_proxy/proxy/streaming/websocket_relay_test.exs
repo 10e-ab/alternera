@@ -37,7 +37,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     setup :sockets
 
     test "text + binary + fragmented frames byte-equal at upstream", ctx do
-      {relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
+      {_relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
 
       # A small WebSocket-like frame: 0x81 = FIN + text, 0x05 = len 5 (no mask
       # for simplicity in the byte-copy test). The relay must NOT interpret.
@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     end
 
     test "server → client frames are NOT re-masked", ctx do
-      {relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
+      {_relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
 
       # Servers MUST NOT mask per RFC 6455 §5.1. Send an unmasked frame from
       # server (FIN+text, len 4, payload "pong"). The bytes the client sees
@@ -144,6 +144,29 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
       summary = await_relay(ref, 5_000)
       assert summary.close_reason in [:upstream_close, :half_close]
     end
+
+    # FR-019j: when the upstream FIN's after a close frame, the proxy MUST
+    # propagate the FIN to the client so the client socket closes — it must not
+    # be left dangling. (Regression: the TCP half-close handling stopped
+    # propagating the FIN on a clean source close, leaving the client hung.)
+    test "upstream FIN propagates to the client — client socket closes (FR-019j)", ctx do
+      {_relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
+
+      close_frame = <<0x88, 0x02, 0x03, 0xE8>>
+      :ok = :gen_tcp.send(ctx.server, close_frame)
+      assert {:ok, ^close_frame} = :gen_tcp.recv(ctx.client, 4, 1_000)
+
+      # Upstream FIN's (clean source close). The proxy must shut the client's
+      # write half so the client observes end-of-stream rather than timing out.
+      :ok = :gen_tcp.close(ctx.server)
+
+      assert {:error, :closed} = :gen_tcp.recv(ctx.client, 0, 2_000),
+             "proxy left the client socket dangling after a clean upstream close"
+
+      # Close the client so the surviving direction finishes and the relay returns.
+      :ok = :gen_tcp.close(ctx.client)
+      _ = await_relay(ref, 5_000)
+    end
   end
 
   describe "half-close support" do
@@ -195,6 +218,12 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     helper =
       spawn(fn ->
         {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        # The accepted socket is the proxy-SIDE socket the relay reads/writes.
+        # Enable TCP half-close: with the default `exit_on_close: true`, OTP
+        # fully closes the socket the moment it receives a FIN, making true
+        # half-close (one direction FINs, the other keeps relaying) impossible.
+        # A proxy that supports half-close must set this; mirror that here.
+        :ok = :inet.setopts(sock, exit_on_close: false)
         :ok = :gen_tcp.controlling_process(sock, parent)
         send(parent, {ref, sock})
 

@@ -31,7 +31,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_port 4000
+  @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"
 
   @json_api_headers [
@@ -43,7 +43,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
     {_proxy_running, phoenix_running} = SystemTestHelper.verify_services_running()
 
     unless phoenix_running do
-      raise "Phoenix server must be running on port 4000 for API key role tests"
+      raise "Phoenix server must be running on port #{@phoenix_port} for API key role tests"
     end
 
     tenant = SystemTestHelper.get_system_test_tenant()

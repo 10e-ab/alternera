@@ -134,8 +134,27 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @doc """
   Invalidates the test list cache for a tenant.
   Should be called when tests are created, updated, or deleted.
+
+  Also invalidates `ReactiveProxy.Settings.TenantFlags` for the same
+  tenant — the `body_inspection_required` flag is derived from the
+  test list (plus rules), so a test mutation that doesn't drop the
+  flag cache leaves the streaming path's body-inspection decision
+  stale long after the tests change.
+
+  Tolerates a non-binary `tenant_id` (e.g. `%Ash.NotLoaded{}` returned
+  by destroy hooks when the attribute wasn't selected back onto the
+  record). The legacy `ets:delete` path silently no-ops on weird
+  keys, but `TenantFlags.invalidate/1` raises on non-binary input;
+  without this guard, a Test destroy crashes inside
+  `Test.change_after_transaction` and the cache stays stale, which
+  in turn pins the streaming dispatcher to legacy until the next
+  successful mutation.
   """
   def invalidate_test_list_cache(tenant_id) do
+    if is_binary(tenant_id) do
+      _ = ReactiveProxy.Settings.TenantFlags.invalidate(tenant_id)
+    end
+
     case :ets.info(@test_list_cache) do
       :undefined ->
         :ok
@@ -484,8 +503,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   # Returns true if any test in the list could potentially match this host.
   # A test with no host/URL condition is treated as matching any host.
-  defp has_tests_for_host?([], _host), do: false
-
   defp has_tests_for_host?(tests, host) do
     Enum.any?(tests, fn test ->
       conditions = Map.values(test.conditions || %{})
@@ -615,10 +632,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     else
       {:no_match, %{type: "invalid", error: "Condition missing required 'type' field"}}
     end
-  end
-
-  defp extract_condition_details(condition, _request) when not is_map(condition) do
-    %{type: "invalid", error: "Condition is not a map", raw: inspect(condition)}
   end
 
   defp extract_condition_details(condition, request) do
@@ -1094,7 +1107,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           true
 
         {port_str, port} when is_binary(port_str) and is_integer(port) ->
-          String.to_integer(port_str) == port
+          case Integer.parse(port_str) do
+            {parsed, ""} -> parsed == port
+            _ -> false
+          end
 
         _ ->
           false
@@ -1105,8 +1121,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     else
       :no_match
     end
-  rescue
-    _ -> :no_match
   end
 
   defp evaluate_condition(%{"type" => "client_ip"} = condition, request) do
@@ -1449,7 +1463,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp get_boolean_field("has_query_params", request) do
     # Check if request has query parameters
-    query_string = request[:query_string] || ""
+    query_string = request[:query_string]
     query_string != nil and query_string != ""
   end
 
@@ -1569,8 +1583,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         matched =
           case operator do
             "json_path" when expected_value == nil ->
-              # Just check that path exists and has a non-nil value
-              actual_value != nil
+              # Path exists with a non-nil value ({:ok, nil} is handled above)
+              true
 
             "json_path" ->
               # Check if value matches expected value

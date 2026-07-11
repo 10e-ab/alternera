@@ -173,12 +173,11 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
     uuid_primary_key :id
 
     attribute :pool_type, :atom do
-      description "Which pool manages this connection: legacy http1/http2 Mint pools, byte_faithful (BFF direct connect), the streaming H1 NimblePool (FR-017a), or the streaming H2 holder (FR-017b)"
+      description "Which pool manages this connection: legacy http1/http2 Mint pools, the streaming H1 NimblePool (FR-017a), or the streaming H2 holder (FR-017b)"
 
       constraints one_of: [
                     :http1,
                     :http2,
-                    :byte_faithful,
                     :streaming_h1_pool,
                     :streaming_h2_holder
                   ]
@@ -306,6 +305,18 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
     attribute :bytes_received, :integer do
       description "Total bytes received from the upstream server"
       default 0
+    end
+
+    attribute :tcp_connect_duration_us, :integer do
+      description "TCP connect time in microseconds; handshake_duration_us covers the full establishment (TCP + TLS + protocol handshake), so TLS time is the difference"
+    end
+
+    attribute :goaway_error_code, :string do
+      description "GOAWAY error code received from the upstream (HTTP/2 only)"
+    end
+
+    attribute :tls_session_resumed, :boolean do
+      description "Whether the upstream TLS handshake resumed a previous session (TLS 1.2 session ID / TLS 1.3 PSK) instead of a full handshake; nil when unknown (plain HTTP)"
     end
 
     create_timestamp :inserted_at, public?: true

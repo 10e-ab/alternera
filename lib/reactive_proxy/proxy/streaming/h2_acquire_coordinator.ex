@@ -53,18 +53,76 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
         try do
           GenServer.call(pid, {:acquire, args}, acquire_timeout(opts))
         catch
-          :exit, {:noproc, _} ->
-            # Coordinator died after we looked it up; retry once.
-            case ensure_coordinator(key) do
-              {:ok, pid2} -> GenServer.call(pid2, {:acquire, args}, acquire_timeout(opts))
-              err -> err
-            end
-
           :exit, {:timeout, _} ->
+            Logger.warning("[H2AcquireCoordinator] acquire timed out for #{inspect(key)}")
             {:error, :acquire_timeout}
+
+          :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] ->
+            # The coordinator terminated (its idle timer stopped it) after we
+            # looked it up but before/while our call was queued — the exit
+            # reason is `:noproc` (already gone) or `:normal`/`:shutdown` (it
+            # stopped with our call in flight). All three mean "no holder was
+            # produced for us", NOT a real error; start a fresh coordinator and
+            # retry once. Without catching `:normal`/`:shutdown` here the codec
+            # (inbound connection handler) would crash on an uncaught exit.
+            retry_acquire(key, args, opts)
+
+          :exit, {{:shutdown, _}, _} ->
+            retry_acquire(key, args, opts)
+
+          :exit, reason ->
+            # Coordinator crashed with a non-lifecycle reason (a genuine bug
+            # in do_acquire/spawn path). Letting the exit propagate would
+            # tear down the CALLER — for H2HolderCodec that's the whole
+            # multiplexed inbound connection, when only this one stream's
+            # acquire failed. Log loudly and degrade to a per-stream error.
+            Logger.error(
+              "[H2AcquireCoordinator] acquire crashed for #{inspect(key)}: #{inspect(reason)}"
+            )
+
+            {:error, {:acquire_crashed, reason}}
         end
 
       {:error, _} = err ->
+        err
+    end
+  end
+
+  defp retry_acquire(key, args, opts) do
+    case ensure_coordinator(key) do
+      {:ok, pid} ->
+        try do
+          GenServer.call(pid, {:acquire, args}, acquire_timeout(opts))
+        catch
+          :exit, {:timeout, _} ->
+            Logger.warning("[H2AcquireCoordinator] acquire retry timed out for #{inspect(key)}")
+            {:error, :acquire_timeout}
+
+          :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] ->
+            Logger.warning(
+              "[H2AcquireCoordinator] acquire retry failed for #{inspect(key)}: " <>
+                "coordinator terminated again (#{inspect(reason)})"
+            )
+
+            {:error, :acquire_retry_failed}
+
+          :exit, {{:shutdown, _}, _} ->
+            Logger.warning(
+              "[H2AcquireCoordinator] acquire retry failed for #{inspect(key)}: " <>
+                "coordinator shut down again"
+            )
+
+            {:error, :acquire_retry_failed}
+
+          :exit, reason ->
+            Logger.error(
+              "[H2AcquireCoordinator] acquire retry crashed for #{inspect(key)}: #{inspect(reason)}"
+            )
+
+            {:error, {:acquire_crashed, reason}}
+        end
+
+      err ->
         err
     end
   end
@@ -97,9 +155,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
 
   @impl true
   def init(opts) do
+    {timer, gen} = arm_idle_timer(nil, 0)
+
     state = %{
       key: Keyword.fetch!(opts, :key),
-      idle_timer: arm_idle_timer(nil)
+      idle_timer: timer,
+      # Generation guard: every arm bumps `idle_gen` and tags the scheduled
+      # message with it. A fired-but-superseded `:idle_terminate` (its timer
+      # was cancelled but the message already sat in the mailbox when a new
+      # acquire arrived) carries a stale gen and is ignored — otherwise it
+      # would stop the coordinator with callers queued behind it.
+      idle_gen: gen
     }
 
     {:ok, state}
@@ -109,7 +175,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
 
   @impl true
   def handle_call({:acquire, {tenant_id, host, port, scheme, opts}}, _from, state) do
-    state = %{state | idle_timer: arm_idle_timer(state.idle_timer)}
+    {timer, gen} = arm_idle_timer(state.idle_timer, state.idle_gen)
+    state = %{state | idle_timer: timer, idle_gen: gen}
 
     # Defer to H2ConnectionHolder.do_acquire/5 — this is the same logic
     # as `acquire/5` minus the entry-point guard. Inside this GenServer,
@@ -128,22 +195,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
   end
 
   @impl true
-  def handle_info(:idle_terminate, state) do
-    # No acquire calls in @idle_terminate_ms; tear down. Future calls
-    # for this key will spawn a fresh coordinator.
+  def handle_info({:idle_terminate, gen}, %{idle_gen: gen} = state) do
+    # The CURRENT idle timer fired (gen matches) — no acquire calls in
+    # @idle_terminate_ms. Tear down; a future acquire spawns a fresh
+    # coordinator for this key.
     {:stop, :normal, state}
+  end
+
+  def handle_info({:idle_terminate, _stale_gen}, state) do
+    # A superseded idle timer whose message was already in the mailbox when a
+    # newer acquire re-armed. Ignore — stopping here would kill the coordinator
+    # while callers behind that acquire are still queued.
+    {:noreply, state}
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
 
   ## ── helpers ────────────────────────────────────────────────────────────
 
-  defp arm_idle_timer(nil) do
-    Process.send_after(self(), :idle_terminate, @idle_terminate_ms)
-  end
-
-  defp arm_idle_timer(ref) do
-    _ = Process.cancel_timer(ref)
-    Process.send_after(self(), :idle_terminate, @idle_terminate_ms)
+  defp arm_idle_timer(prev_ref, prev_gen) do
+    if is_reference(prev_ref), do: Process.cancel_timer(prev_ref)
+    gen = prev_gen + 1
+    ref = Process.send_after(self(), {:idle_terminate, gen}, @idle_terminate_ms)
+    {ref, gen}
   end
 end

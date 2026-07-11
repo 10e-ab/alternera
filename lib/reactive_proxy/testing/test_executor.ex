@@ -272,28 +272,24 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       end
 
     # Always return mock response, but include assertion failure metadata
-    case execute_mock_response(test) do
-      {:ok, response} ->
-        # Extract request headers for response correlation
-        seq_value = get_request_header_case_insensitive(request, "reactive-proxy-test-seq")
-        request_test_id = get_request_header_case_insensitive(request, "reactive-proxy-test-id")
+    {:ok, response} = execute_mock_response(test)
 
-        # Add metadata about assertion results and execution
-        updated_metadata =
-          response.metadata
-          |> Map.put(:assertion_failed, assertion_failed)
-          |> Map.put(:assertion_results, assertion_results)
-          |> Map.put(:test_execution_id, test_execution_id)
-          |> Map.put(:test_seq, seq_value)
-          |> Map.put(:request_test_id, request_test_id)
+    # Extract request headers for response correlation
+    seq_value = get_request_header_case_insensitive(request, "reactive-proxy-test-seq")
+    request_test_id = get_request_header_case_insensitive(request, "reactive-proxy-test-id")
 
-        updated_response = Map.put(response, :metadata, updated_metadata)
+    # Add metadata about assertion results and execution
+    updated_metadata =
+      response.metadata
+      |> Map.put(:assertion_failed, assertion_failed)
+      |> Map.put(:assertion_results, assertion_results)
+      |> Map.put(:test_execution_id, test_execution_id)
+      |> Map.put(:test_seq, seq_value)
+      |> Map.put(:request_test_id, request_test_id)
 
-        {:ok, updated_response}
+    updated_response = Map.put(response, :metadata, updated_metadata)
 
-      error ->
-        error
-    end
+    {:ok, updated_response}
   end
 
   # Execute the actual mock response (after assertions pass)
@@ -328,12 +324,17 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # Don't create execution here - it will be created in record_spy_execution
     # after we have the exchange ID and assertion results
 
-    # Return info for the proxy to continue with the request
+    # Return info for the proxy to continue with the request.
+    # `environment_id` lets evaluate_assertions_post_response/5 resolve
+    # variable substitutions without reloading the test resource — the
+    # streaming spy path consumes this directly so the hot path doesn't
+    # hit Ash.get/2 at HEADERS-arrival time.
     {:spy_and_continue,
      %{
        test_id: test.id,
        test_name: test.name,
        assertions: test.assertions,
+       environment_id: Map.get(test, :environment_id),
        tenant_id: tenant_id,
        request_snapshot: build_request_snapshot(request)
      }}
@@ -514,12 +515,31 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         end
 
       nil ->
-        # No body stored
-        {:ok, ""}
+        # No storage type stamped. A streaming/bridge-recorded exchange stores
+        # its body inline in `response_text_body` but historically left
+        # `response_storage_type` nil — keying purely on the storage type then
+        # serves an EMPTY body for a mock that actually has one. Fall back to
+        # whatever inline body is present.
+        {:ok, inline_body_fallback(test)}
 
       _ ->
         Logger.warning("Unknown storage type: #{inspect(test.response_storage_type)}")
-        {:ok, ""}
+        {:ok, inline_body_fallback(test)}
+    end
+  end
+
+  # Recover an inline body when `response_storage_type` is missing/unknown:
+  # prefer text, then binary, else empty.
+  defp inline_body_fallback(test) do
+    cond do
+      is_binary(test.response_text_body) and test.response_text_body != "" ->
+        test.response_text_body
+
+      is_binary(test.response_binary_body) and test.response_binary_body != "" ->
+        test.response_binary_body
+
+      true ->
+        ""
     end
   end
 
@@ -550,11 +570,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
           {:ok, ""}
         end
 
-      nil ->
-        {:ok, ""}
-
       _ ->
-        {:ok, ""}
+        # nil/unknown: recover an inline body if one was stored without a
+        # stamped storage type (streaming/bridge-recorded mocks).
+        {:ok, inline_body_fallback(test)}
     end
   end
 

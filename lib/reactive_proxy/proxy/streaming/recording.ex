@@ -28,19 +28,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       acc = Recording.capture_response_data(acc, payload)
 
       # at stream completion (END_STREAM observed or RST)
-      :ok = Recording.emit(acc, ctx)
+      {:ok, view} = Recording.emit(acc, ctx)
 
   `ctx` carries the connection-level fields (tenant, client_ip, alpn,
   inbound_connection_id, etc.) that the accumulator deliberately
   doesn't store — they're per-codec, not per-stream.
 
-  When `ctx.tenant_id` is `nil`, `emit/2` is a no-op (matches the
-  legacy `H2Codec` guard).
+  Returns `{:ok, exchange_view}` on success (an in-memory map shaped
+  like `Ash.get(HttpExchange, _, ...)` would return after the recorder
+  finished its work — see `HttpExchangeRecorder.build_and_record_async/4`).
+  Callers in the H1 pool path forward this view to
+  `AutoMockCreator.create_test_from_view/4` to skip the
+  exchange-row-poll race against the async DB commit.
+
+  Returns `:noop` when no exchange row was recorded — either
+  `ctx.tenant_id` is `nil` (matches the legacy `H2Codec` guard), the
+  per-tenant rate-limit gate denied recording, or the build raised
+  (logged and swallowed).
   """
 
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.Response
@@ -56,7 +66,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               response_status: nil,
               response_headers: [],
               response_body_tee: nil,
-              forwarding_mode_override: nil,
+              # Decoded trailing HEADERS from the upstream response.
+              # Populated via `capture_response_trailers/2` — currently
+              # the H1→H2 bridge translator routes H2 trailers through
+              # this. Filtered through `DataRedactor` like regular
+              # response headers at emit time.
+              response_trailers: [],
+              # Spy assertion result evaluated during the exchange
+              # (H1 pool path). Carried on the accumulator — not a
+              # process-dict side channel — so the codec's emit site
+              # can thread `spy_test_info` into the recorder ctx
+              # (T098). Opaque to Recording itself: `emit/2` never
+              # reads it; the owning codec does.
+              spy_result: nil,
               # Lazy body-tee config used by `capture_request_data/2` and
               # `capture_response_data/2` when the caller hasn't pre-
               # allocated tees. `nil` → legacy `BodyTee :discard` default
@@ -83,7 +105,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
           optional(:alpn_protocol) => binary() | nil,
           optional(:stream_id) => pos_integer() | nil,
           optional(:multiplexed?) => boolean(),
-          optional(:forwarding_mode_default) => atom(),
           optional(:client_protocol) => binary()
         }
 
@@ -97,8 +118,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     * `:request_url` — explicit URL when the codec already computed one;
        otherwise built from `:scheme`/`:authority`/`:path` at emit time.
     * `:record_id` — pre-allocated UUIDv7; otherwise generated at emit.
-    * `:forwarding_mode_override` — overrides `ctx.forwarding_mode_default`
-       for this stream (e.g. fallback path).
 
   Body-storage opts (all optional; pass them when the codec wants
   inline body bytes recorded for small bodies and a truncation marker
@@ -126,7 +145,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       request_headers: Keyword.get(opts, :request_headers, []),
       request_url: Keyword.get(opts, :request_url) || Keyword.get(opts, :url),
       record_id: Keyword.get(opts, :record_id),
-      forwarding_mode_override: Keyword.get(opts, :forwarding_mode_override),
       body_storage_config: build_body_storage_config(opts)
     }
   end
@@ -204,6 +222,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     end)
   end
 
+  @doc """
+  Capture trailing HEADERS sent after the response body (HTTP/2
+  trailing HEADERS, HTTP/1.1 chunked trailers). Appended to
+  `:response_trailers` verbatim; trailers are redacted downstream in the
+  recorder's async commit (regular response headers are redacted at emit
+  time). Empty / nil inputs are no-ops.
+  """
+  @spec capture_response_trailers(Accumulator.t(), [{binary(), binary()}] | nil) ::
+          Accumulator.t()
+  def capture_response_trailers(%Accumulator{} = acc, nil), do: acc
+  def capture_response_trailers(%Accumulator{} = acc, []), do: acc
+
+  def capture_response_trailers(%Accumulator{} = acc, trailers) when is_list(trailers) do
+    %{acc | response_trailers: acc.response_trailers ++ trailers}
+  end
+
   @doc "Capture a chunk of response body bytes via `BodyTee`. No-op for empty input."
   @spec capture_response_data(Accumulator.t(), binary()) :: Accumulator.t()
   def capture_response_data(%Accumulator{} = acc, <<>>), do: acc
@@ -249,12 +283,50 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   Wrapped in `try/rescue` so a recorder failure can never affect
   forwarding.
   """
-  @spec emit(Accumulator.t(), ctx()) :: :ok
-  def emit(%Accumulator{} = _acc, %{tenant_id: nil}), do: :ok
+  @spec emit(Accumulator.t(), ctx()) :: {:ok, map()} | :noop
+  def emit(%Accumulator{} = _acc, %{tenant_id: nil}), do: :noop
+
+  # Internal-token replays that opted out of recording: skip the row AND the
+  # throughput telemetry, so a throwaway replay is fully invisible. Normal
+  # traffic never sets this key (absent ⇒ record).
+  def emit(%Accumulator{} = _acc, %{record_exchange: false}), do: :noop
 
   def emit(%Accumulator{} = acc, ctx) when is_map(ctx) do
+    # Per-exchange dashboard telemetry. Emitted for EVERY served
+    # exchange — before the recording rate-limit gate below — because
+    # the Live Monitor → Metrics tab counts requests served, not rows
+    # persisted. `PerformanceMetrics` aggregates this into Total
+    # Requests / Req·sec / the HTTP/1.1·HTTP/2 split / Total Request
+    # Time. The legacy `HttpProxyServer` emitted the same event from
+    # its response path independent of the recording gate; the
+    # streaming path (now the default) emitted nothing, leaving the
+    # whole tab dark.
+    emit_total_request_telemetry(acc, ctx)
+
+    # Honor the tenant's rate-limit gate on SUCCESS recordings only.
+    # `check_http_limit/1` returns `{:ok, :record}` and increments the
+    # per-window counters; on manual pause or threshold breach it
+    # returns `{:error, :rate_limited, _}` and we skip the row.
+    #
+    # FAILURE recordings (`ctx.failure?: true` set by
+    # `H1PoolForwarder.failure_ctx/2` and the bridge equivalents)
+    # bypass the gate: operators need to see upstream-connection
+    # failures in the monitor regardless of recording-pause / rate-
+    # limit state, and counting failures against the rate-limit
+    # budget would deduct quota for traffic the proxy didn't actually
+    # serve. Mirrors the legacy `should_record_based_on_rate_limit/1`
+    # call sites in `HttpProxyServer`, which only gated success rows.
+    # The rate-limit gate runs INSIDE the protective block: the moduledoc
+    # promises a recorder failure can never affect forwarding, and the gate
+    # (a checker call into RateLimitManager) is part of the recorder, not
+    # the forwarder. `catch :exit` additionally covers a GenServer.call
+    # into a just-died manager, which `rescue` alone would let escape.
     try do
-      do_emit(acc, ctx)
+      if rate_limit_admits?(ctx) do
+        do_emit(acc, ctx)
+      else
+        :noop
+      end
     rescue
       e ->
         Logger.error(
@@ -262,7 +334,47 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
             Exception.format_stacktrace(__STACKTRACE__)
         )
 
-        :ok
+        :noop
+    catch
+      :exit, reason ->
+        Logger.error("[Streaming.Recording] exit while recording exchange: #{inspect(reason)}")
+        :noop
+    end
+  end
+
+  # Emit `[:reactive_proxy, :hot_path, :total_request]` so the existing
+  # `PerformanceMetrics` aggregator (and thus the Live Monitor Metrics
+  # tab) picks up streaming-path traffic with no aggregator/UI changes.
+  # `protocol` is the INBOUND protocol, matching the legacy path's
+  # `:http1`/`:http2` tagging that drives the per-protocol split.
+  defp emit_total_request_telemetry(%Accumulator{started_mono: nil}, _ctx), do: :ok
+
+  defp emit_total_request_telemetry(%Accumulator{started_mono: started_mono}, ctx) do
+    duration = System.monotonic_time(:microsecond) - started_mono
+
+    :telemetry.execute(
+      [:reactive_proxy, :hot_path, :total_request],
+      %{duration: duration},
+      %{tenant_id: ctx.tenant_id, protocol: protocol_tag(ctx)}
+    )
+
+    :ok
+  rescue
+    # Telemetry must never break forwarding/recording.
+    _ -> :ok
+  end
+
+  defp protocol_tag(%{client_protocol: "HTTP/2" <> _}), do: :http2
+  defp protocol_tag(%{client_protocol: "HTTP/1" <> _}), do: :http1
+  # Holder default is "HTTP/2"; anything unrecognized falls back to it.
+  defp protocol_tag(_), do: :http2
+
+  defp rate_limit_admits?(%{failure?: true}), do: true
+
+  defp rate_limit_admits?(%{tenant_id: tenant_id}) do
+    case ReactiveProxy.RateLimiting.RateLimitChecker.check_http_limit(tenant_id) do
+      {:ok, :record} -> true
+      {:error, :rate_limited, _reason} -> false
     end
   end
 
@@ -278,24 +390,57 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     path = pseudo_value(pseudo, ":path") || "/"
     {clean_path, query_params} = split_path_and_query(path)
 
-    request_headers_map = headers_to_map(regular)
+    # Redact request headers + query params at the streaming-path's
+    # equivalent of `HttpExchangeRecorder.broadcast_request/4` (legacy
+    # path). The recorder's `record_exchange/4` expects
+    # `prepared_request.headers` and `prepared_request.query_params` to
+    # be already redacted — only response headers and trailers are
+    # re-redacted downstream. Without this step, `redact_headers` /
+    # `redact_query_params` tenant settings are silently ignored on
+    # the streaming path.
+    request_headers_map =
+      regular
+      |> headers_to_map()
+      |> DataRedactor.redact_headers(ctx.tenant_id)
+
+    query_params = DataRedactor.redact_query_params(query_params, ctx.tenant_id)
 
     {_resp_pseudo, resp_regular} =
       Enum.split_with(acc.response_headers, fn {k, _} -> String.starts_with?(k, ":") end)
 
-    response_headers_map = headers_to_map(resp_regular)
+    # Redacted here too: the async commit path re-redacts (idempotent), but
+    # the synchronous thin view handed to auto-mock creation consumes this
+    # map directly and would otherwise persist unredacted response headers
+    # into mocks.
+    response_headers_map =
+      resp_regular
+      |> headers_to_map()
+      |> DataRedactor.redact_headers(ctx.tenant_id)
+
     response_status = acc.response_status || 0
 
     response_time_us = System.monotonic_time(:microsecond) - acc.started_mono
 
+    # 7.3: whether the exchange view we return will actually be consumed
+    # with body content. Only the auto-mock hook reads it, and only when
+    # the request carries a REACTIVE-PROXY-TEST-* header — for everything
+    # else the view is dropped, so a file-spilled body's realization can
+    # move into the recorder's async commit task instead of blocking this
+    # (codec) process on File.read.
+    sync_view? = auto_mock_view_consumer?(acc.request_headers)
+
     {request_body, request_original_size, request_body_storage, request_content_type_for_storage} =
       BodyTee.to_recording_result(acc.request_body_tee, request_headers_map)
+      |> realize_body_if_needed(request_headers_map, ctx.tenant_id, sync_view?)
 
     {response_body, response_original_size, response_body_storage,
      response_content_type_for_storage} =
       BodyTee.to_recording_result(acc.response_body_tee, response_headers_map)
+      |> realize_body_if_needed(response_headers_map, ctx.tenant_id, sync_view?)
 
     client_ip = Map.get(ctx, :client_ip) || "127.0.0.1"
+
+    rule_meta = Map.get(ctx, :rule_meta) || %{}
 
     prepared_request =
       %{
@@ -306,7 +451,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         query_params: query_params,
         body: request_body,
         client_ip: client_ip,
-        user_agent: Map.get(request_headers_map, "user-agent"),
+        user_agent: header_value_ci(request_headers_map, "user-agent"),
         requested_at: acc.started_at,
         user_id: nil,
         proxy_user_id: Map.get(ctx, :proxy_user_id),
@@ -318,14 +463,35 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         auth_method: stringify_auth_method(Map.get(ctx, :auth_method)),
         auth_ip: client_ip,
         client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
-        forwarding_mode: acc.forwarding_mode_override || Map.get(ctx, :forwarding_mode_default),
-        record_execution: false,
+        # Rule-engine bookkeeping threaded from the H2 holder via
+        # `ctx.rule_meta`. Without this, streaming-path exchanges
+        # record `rules_applied=false` and nil mode even when the
+        # engine ran. Mirrors `ByteFaithfulForward.stash_rule_meta/3`.
+        routing_rules_applied: Map.get(rule_meta, :routing_rules_applied, false),
+        matching_rules: Map.get(rule_meta, :matching_rules, []),
+        compiled_rules_version: Map.get(rule_meta, :compiled_rules_version),
+        rule_evaluation_time_us: Map.get(rule_meta, :rule_evaluation_time_us),
+        rule_evaluation_mode: Map.get(rule_meta, :rule_evaluation_mode),
+        record_execution: Map.get(rule_meta, :record_execution, false),
         original_body_size: request_original_size,
         inbound_connection_id: Map.get(ctx, :inbound_connection_id),
         request_trailing_headers: []
       }
       |> maybe_put(:body_storage, request_body_storage)
       |> maybe_put(:content_type, request_content_type_for_storage)
+      # T098: when the streaming-path codec evaluated a spy, the ctx
+      # carries `spy_test_info` with the assertion result. The
+      # recorder picks it up here and writes a `test_executions`
+      # row linked to the exchange — same key the legacy parse-
+      # reserialize path threads via
+      # `HttpProxyServer.add_assertion_to_prepared_request/4`.
+      |> maybe_put(:spy_test_info, Map.get(ctx, :spy_test_info))
+      # Mock matches carry no `spy_test_info`; the mock-serve path threads
+      # the matched test's id via `ctx.executed_test_id` so the recorder
+      # stamps `test_executed: true` + `executed_test_id` (and writes a
+      # `test_executions` row). Mirrors the spy path's `spy_test_info`.
+      |> maybe_put(:executed_test_id, Map.get(ctx, :executed_test_id))
+      |> maybe_put(:test_execution_id, Map.get(ctx, :test_execution_id))
 
     # `protocol_version` defaults to "HTTP/2" for back-compat with the
     # original H2 callers; H1 callers (FR-017a) MUST pass
@@ -333,12 +499,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # upstream side.
     upstream_protocol = Map.get(ctx, :upstream_protocol, "HTTP/2")
 
+    # Strip pseudo-headers (`:status`, etc.) from trailers — HTTP/2
+    # trailing HEADERS MUST NOT carry pseudo-headers (RFC 7540 §8.1.2.1)
+    # but defensive filtering keeps a misbehaving upstream from
+    # polluting the recorded `response_trailing_headers`. The legacy
+    # path's `trailers_to_map/1` would also drop them since pseudo keys
+    # don't survive as regular response headers, but explicit is better
+    # than implicit here.
+    response_trailers =
+      Enum.reject(acc.response_trailers, fn {k, _} ->
+        String.starts_with?(k, ":")
+      end)
+
     response_struct =
       %Response{
         status: response_status,
         headers: response_headers_map,
         body: response_body,
-        trailers: [],
+        trailers: response_trailers,
         private: %{
           protocol_version: upstream_protocol,
           protocol_negotiated: true,
@@ -358,13 +536,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       |> maybe_put_response_storage(response_body_storage)
       |> maybe_put_response_content_type(response_content_type_for_storage)
 
-    HttpExchangeRecorder.record_exchange_async(
-      prepared_request,
-      response_struct,
-      response_time_us
-    )
-
-    :ok
+    case HttpExchangeRecorder.build_and_record_async(
+           prepared_request,
+           response_struct,
+           response_time_us
+         ) do
+      {:ok, view} -> {:ok, view}
+      {:error, _} -> :noop
+    end
   end
 
   # Match the existing `HttpProxyServer.auth_method_to_string/1`
@@ -396,24 +575,51 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     end
   end
 
+  # Builds the stored header map preserving the ORIGINAL header-name casing
+  # (first-seen casing wins when the same name appears more than once with
+  # different case — rare in practice). All consumers that look these up
+  # (masking, matching, assertions, search) compare case-insensitively, so the
+  # stored casing is purely for faithful display/replay.
+  #
   # RFC 6265 §3: Set-Cookie MUST NOT be combined with comma folding (cookie
   # values legally contain commas — e.g. expires dates). For other headers,
   # RFC 7230 §3.2.2 allows comma-folding of duplicate field names.
   defp headers_to_map(headers) do
-    Enum.reduce(headers, %{}, fn {k, v}, acc ->
-      key = String.downcase(k)
+    # Thread a `lowercased-name => first-seen original key` index alongside the
+    # accumulator so duplicate-name folding is O(1) per header. The previous
+    # `Enum.find(Map.keys(...))` rescanned + re-downcased every prior key on
+    # each header — O(n²) on the per-exchange recording path.
+    {map, _index} =
+      Enum.reduce(headers, {%{}, %{}}, fn {k, v}, {acc, index} ->
+        lower = String.downcase(k)
+        existing_key = Map.get(index, lower)
 
-      cond do
-        key == "set-cookie" ->
-          Map.update(acc, key, [v], fn
-            existing when is_list(existing) -> existing ++ [v]
-            existing -> [existing, v]
-          end)
+        cond do
+          lower == "set-cookie" ->
+            key = existing_key || k
 
-        true ->
-          Map.update(acc, key, v, fn existing -> existing <> ", " <> v end)
-      end
-    end)
+            acc =
+              Map.update(acc, key, [v], fn
+                existing when is_list(existing) -> existing ++ [v]
+                existing -> [existing, v]
+              end)
+
+            {acc, Map.put_new(index, lower, key)}
+
+          existing_key ->
+            {Map.update!(acc, existing_key, fn existing -> existing <> ", " <> v end), index}
+
+          true ->
+            {Map.put(acc, k, v), Map.put(index, lower, k)}
+        end
+      end)
+
+    map
+  end
+
+  # Case-insensitive header lookup over an original-cased header map.
+  defp header_value_ci(map, name) do
+    ReactiveProxy.Proxy.HeaderUtils.get_header_case_insensitive(map, name)
   end
 
   defp build_url(scheme, authority, path), do: "#{scheme}://#{authority}#{path}"
@@ -425,13 +631,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     end
   end
 
-  defp parse_query_string(""), do: %{}
-
-  defp parse_query_string(q) do
-    URI.decode_query(q)
-  rescue
-    _ -> %{}
-  end
+  # Delegates to the shared parser so streaming-recorded query_params match
+  # the legacy recorder path (tolerant of bare keys / malformed pairs, which
+  # `URI.decode_query` + blanket rescue dropped wholesale).
+  defp parse_query_string(q), do: ReactiveProxy.Proxy.HttpUtils.parse_query_string(q)
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
@@ -447,4 +650,134 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     private = Map.get(response, :private, %{})
     %{response | private: Map.put(private, :content_type, content_type)}
   end
+
+  # 7.3: the returned exchange view carries body content only for the
+  # auto-mock create/update/delete hook — TestMatcher's three header names.
+  # Presence check on the raw decoded header list (same source
+  # `AutoMockDispatch.dispatch/4` later matches against).
+  @auto_mock_header_names [
+    "reactive-proxy-test-create",
+    "reactive-proxy-test-update",
+    "reactive-proxy-test-delete"
+  ]
+
+  defp auto_mock_view_consumer?(headers) when is_list(headers) do
+    Enum.any?(headers, fn {k, _v} -> String.downcase(k) in @auto_mock_header_names end)
+  end
+
+  # When `BodyTee` pre-bakes a `body_storage` map (file-spilled or
+  # truncated-inline), `HttpExchangeRecorder` short-circuits and stores
+  # the bytes verbatim — skipping its own decompression + redaction
+  # pipeline. For compressed responses or tenants with redaction enabled,
+  # that's wrong: a gzip body would land in storage compressed, and a
+  # sensitive value in a 64KB-truncated form-body would never be
+  # redacted. Detect those cases here and reroute through the recorder's
+  # full pipeline:
+  #
+  #   * truncated-inline shapes carry their bytes in `storage.content` —
+  #     realize in place (map juggling, no I/O);
+  #   * file-spilled shapes would need a blocking `File.read` HERE, in the
+  #     codec process, stalling every multiplexed stream (7.3). Unless the
+  #     view is about to feed auto-mock (`sync_view?`), tag the storage
+  #     `realize_before_store: true` and let `HttpExchangeRecorder`'s
+  #     async commit task do the read + staging-file cleanup.
+  defp realize_body_if_needed({body, original_size, nil, ct}, _headers, _tenant_id, _sync_view?),
+    do: {body, original_size, nil, ct}
+
+  defp realize_body_if_needed(
+         {body, original_size, {:ok, storage} = bs, ct},
+         headers,
+         tenant_id,
+         sync_view?
+       ) do
+    cond do
+      not needs_recorder_pipeline?(storage, headers, tenant_id) ->
+        {body, original_size, bs, ct}
+
+      # A spilled body past the realization ceiling is stored VERBATIM (the
+      # file already holds the full bytes) instead of being read back into
+      # memory for decompression/redaction — the recording path must never
+      # materialize whole large bodies in RAM
+      # (docs/WS_RECORDER_DROP_RETHINK.md audit). Same trade as truncated
+      # compressed captures: we can't redact what we won't inflate.
+      Map.get(storage, :storage_type) == :file and staged_too_large?(storage) ->
+        {body, original_size, bs, ct}
+
+      Map.get(storage, :storage_type) == :file and not sync_view? ->
+        {body, original_size, {:ok, Map.put(storage, :realize_before_store, true)}, ct}
+
+      true ->
+        content = read_body_storage(storage)
+        drop_staging_file(storage)
+        {content, original_size, nil, ct}
+    end
+  end
+
+  defp staged_too_large?(storage) do
+    (Map.get(storage, :size) || 0) > ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+  end
+
+  # A TRUNCATED compressed capture must NOT be rerouted through the recorder
+  # pipeline: gunzipping a truncated gzip/br/zstd prefix is guaranteed to fail,
+  # after which the recorder stores the raw prefix with `is_truncated: false`
+  # and a `size` claiming the full body — a row that lies about completeness.
+  # Keep the honest pre-baked BodyTee map (which carries `is_truncated: true`).
+  # We also can't redact a body we can't decompress, so this holds regardless
+  # of redaction settings.
+  # A capture_failed marker has no bytes to decompress or redact — keep the
+  # honest pre-baked map (L1.5, docs/WS_RECORDER_DROP_RETHINK.md); rerouting
+  # would strip the marker and record a plain empty body.
+  defp needs_recorder_pipeline?(%{storage_type: :capture_failed}, _headers, _tenant_id),
+    do: false
+
+  defp needs_recorder_pipeline?(%{is_truncated: true, content_encoding: ce}, _headers, _tenant_id)
+       when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
+       do: false
+
+  defp needs_recorder_pipeline?(%{content_encoding: ce}, _headers, _tenant_id)
+       when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
+       do: true
+
+  defp needs_recorder_pipeline?(_storage, _headers, tenant_id) do
+    body_redaction_active?(tenant_id)
+  end
+
+  # A tenant with `redaction_enabled: true` but an empty
+  # `redact_body_patterns` list applies redaction to headers / query
+  # params only — body bytes pass through unchanged. Pulling a
+  # multi-MB body back from a staging file just to run a no-op
+  # `redact_body/2` would needlessly inflate storage churn and break
+  # the `original_body_size` accounting on truncated-inline shapes.
+  defp body_redaction_active?(tenant_id) do
+    DataRedactor.redaction_enabled?(tenant_id) and
+      case ReactiveProxy.Settings.get_redact_body_patterns(tenant_id) do
+        list when is_list(list) and list != [] -> true
+        _ -> false
+      end
+  end
+
+  defp read_body_storage(%{storage_type: :file, file_path: path}) when is_binary(path) do
+    case File.read(path) do
+      {:ok, content} ->
+        content
+
+      {:error, reason} ->
+        Logger.error(
+          "[Streaming.Recording] failed to read staged body #{path}: #{inspect(reason)} — " <>
+            "recording empty body"
+        )
+
+        <<>>
+    end
+  end
+
+  defp read_body_storage(%{content: content}) when is_binary(content), do: content
+  defp read_body_storage(_), do: <<>>
+
+  defp drop_staging_file(%{storage_type: :file, file_path: path}) when is_binary(path) do
+    _ = File.rm(path)
+    :ok
+  end
+
+  defp drop_staging_file(_), do: :ok
 end

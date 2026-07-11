@@ -48,7 +48,6 @@ defmodule ReactiveProxy.SystemTest.FlowControlInteropTest do
   # which doesn't hold on byte-faithful capture (FR-007/FR-009).
   # Tests stay tagged until either bridging lands or they're rewritten
   # for streaming semantics.
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   setup_all do

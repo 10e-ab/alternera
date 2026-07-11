@@ -201,8 +201,6 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     validate_role_cap(role, tenant_id, actor)
   end
 
-  defp validate_role_and_tenant(_role, _tenant_id, _actor), do: :ok
-
   defp validate_role_cap(role, tenant_id, actor) do
     import Ash.Query
 

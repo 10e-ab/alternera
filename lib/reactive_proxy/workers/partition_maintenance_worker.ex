@@ -78,8 +78,21 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     Logger.info("Starting partition maintenance", tenant_count: length(tenants))
 
     # Move misrouted rows FIRST - rows in the top-level default partition
-    # block creation of new tenant partitions (PostgreSQL check_violation)
-    move_misrouted_rows()
+    # block creation of new tenant partitions (PostgreSQL check_violation).
+    #
+    # This is best-effort: it must never abort the run, because creating
+    # future partitions (below) is what prevents new traffic from piling into
+    # the default partitions in the first place. If moving raises, log and
+    # continue so partition creation still happens.
+    try do
+      move_misrouted_rows()
+    rescue
+      error ->
+        Logger.error(
+          "move_misrouted_rows failed, continuing with partition creation: " <>
+            Exception.format(:error, error, __STACKTRACE__)
+        )
+    end
 
     for tenant <- tenants do
       maintain_tenant(tenant)
@@ -263,9 +276,25 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     |> Enum.reduce(0, fn {tenant_id, tenant_rows}, count ->
       interval = get_tenant_interval(tenant_id)
 
+      # Rows whose date could not be derived (non-UUIDv7 id, or a null
+      # period_start) yield a nil date. They cannot be assigned to a time
+      # period, so they cannot be moved — skip them instead of crashing the
+      # whole maintenance run (a single such "poison pill" row previously
+      # raised FunctionClauseError in Period.from_date/2 and blocked all
+      # future-partition creation).
+      {datable_rows, undatable_rows} =
+        Enum.split_with(tenant_rows, fn [_tid, date] -> not is_nil(date) end)
+
+      if undatable_rows != [] do
+        Logger.warning(
+          "Skipping #{length(undatable_rows)} misrouted #{table_type} rows for tenant " <>
+            "#{tenant_id} with no extractable date (non-UUIDv7 id or null period)"
+        )
+      end
+
       # Get unique periods for this tenant
       periods =
-        tenant_rows
+        datable_rows
         |> Enum.map(fn [_tid, date] -> Period.from_date(interval, date) end)
         |> Enum.uniq_by(& &1.start_date)
 
@@ -283,10 +312,12 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     parent_table = Naming.parent_table(table_type)
 
     {range_start, range_end} = Period.date_range(period)
-    uuid_start = UUIDv7.from_date(range_start)
-    uuid_end = UUIDv7.from_date(range_end)
 
-    # Convert string UUID to binary for Postgrex parameterized queries
+    # Convert string UUIDs to binary for Postgrex parameterized queries. These
+    # are passed as bound params ($2/$3) against a uuid column, so they must be
+    # 16-byte binaries — not the string form returned by UUIDv7.from_date/1.
+    {:ok, uuid_start} = Ecto.UUID.dump(UUIDv7.from_date(range_start))
+    {:ok, uuid_end} = Ecto.UUID.dump(UUIDv7.from_date(range_end))
     {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
 
     # Check if rows exist in the default partition for this tenant/period

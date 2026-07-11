@@ -35,7 +35,6 @@ defmodule ReactiveProxy.SystemTest.HTTP2OnlyUpstreamTest do
 
   @moduletag :system_test
 
-  @moduletag :byte_faithful_incompatible
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
   # Helper to read full body in chunks (needed for bodies > default buffer)

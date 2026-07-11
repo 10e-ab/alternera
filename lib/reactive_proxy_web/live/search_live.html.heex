@@ -119,5 +119,16 @@
         next_event="next_page"
       />
     </div>
+
+    <%!-- Replay modal --%>
+    <.live_component
+      module={ReactiveProxyWeb.Components.ReplayModal}
+      id="search-replay-modal"
+      current_user={@current_user}
+      tenant_id={@current_tenant_id}
+      masking_enabled={@masking_enabled}
+      mask_headers={@mask_headers}
+      mask_query_params={@mask_query_params}
+    />
   </div>
 </Layouts.app>

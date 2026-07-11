@@ -1,0 +1,226 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
+  @moduledoc """
+  End-to-end test for `H2cUpgrade.execute_upgrade/5` (T060).
+
+  Drives the full upgrade dance against a loopback inbound socket pair +
+  a real Bandit H2 upstream. Validates:
+    1. 101 Switching Protocols response written
+    2. Client preface read + validated
+    3. Stream 1 dispatched to H2HolderCodec, forwarded to upstream
+    4. Response flows back as H2 frames
+  """
+
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Proxy.Streaming.{
+    H2cUpgrade,
+    H2FrameRouter,
+    H2HolderRegistry,
+    H2HpackCodecPair
+  }
+
+  setup do
+    H2HolderRegistry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.each(fn pid ->
+      if Process.alive?(pid) do
+        try do
+          GenServer.stop(pid, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    :ok
+  end
+
+  defmodule HelloPlug do
+    @behaviour Plug
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.put_resp_header("x-path", conn.request_path)
+      |> Plug.Conn.send_resp(200, "upgraded-h2c-ok")
+    end
+  end
+
+  defp start_bandit do
+    {:ok, pid} =
+      Bandit.start_link(
+        plug: HelloPlug,
+        scheme: :http,
+        port: 0,
+        ip: {127, 0, 0, 1},
+        thousand_island_options: [num_acceptors: 1]
+      )
+
+    listener_pid =
+      Supervisor.which_children(pid)
+      |> Enum.find_value(fn
+        {:listener, p, _, _} -> p
+        _ -> nil
+      end) || raise "listener not found"
+
+    {{_, port}, _} = {ThousandIsland.Listener.listener_info(listener_pid), nil}
+    {pid, port}
+  end
+
+  defp loopback_pair do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    parent = self()
+    ref = make_ref()
+
+    spawn(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 1_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    server =
+      receive do
+        {^ref, s} -> s
+      after
+        2_000 -> raise "loopback accept timeout"
+      end
+
+    {client, server}
+  end
+
+  defp encode_frame(type, flags, stream_id, payload) do
+    length = byte_size(payload)
+    <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  defp peer_state, do: %{router: H2FrameRouter.new(), pending: []}
+
+  defp recv_one_frame(_sock, %{pending: [frame | rest]} = ps) do
+    {frame, %{ps | pending: rest}}
+  end
+
+  defp recv_one_frame(sock, %{pending: []} = ps) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, bytes} ->
+        case H2FrameRouter.feed(ps.router, bytes) do
+          {:ok, frames, router} ->
+            case frames do
+              [f | rest] -> {f, %{ps | router: router, pending: rest}}
+              [] -> recv_one_frame(sock, %{ps | router: router})
+            end
+
+          err ->
+            raise "frame parse failed: #{inspect(err)}"
+        end
+
+      err ->
+        raise "frame recv failed: #{inspect(err)}"
+    end
+  end
+
+  defp drain_body(sock, ps, sid, acc) do
+    {frame, ps} = recv_one_frame(sock, ps)
+
+    case frame do
+      {:data, ^sid, true, payload, _} -> acc <> payload
+      {:data, ^sid, false, payload, _} -> drain_body(sock, ps, sid, acc <> payload)
+      _other -> drain_body(sock, ps, sid, acc)
+    end
+  end
+
+  test "h2c upgrade: 101 → preface → stream 1 → upstream → response" do
+    Process.flag(:trap_exit, true)
+    {bandit_sup, upstream_port} = start_bandit()
+
+    on_exit(fn ->
+      if Process.alive?(bandit_sup) do
+        try do
+          Supervisor.stop(bandit_sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    {client_sock, server_sock} = loopback_pair()
+    parent = self()
+
+    parsed = %{
+      method: "GET",
+      path: "/upgraded",
+      headers: [
+        {"host", "127.0.0.1:#{upstream_port}"},
+        {"connection", "Upgrade, HTTP2-Settings"},
+        {"upgrade", "h2c"},
+        {"http2-settings", Base.url_encode64(<<0x3::16, 100::32>>, padding: false)}
+      ]
+    }
+
+    # gen_tcp.controlling_process must be called by the current owner.
+    # spawn first, then transfer ownership from the test process, then
+    # signal the child to start.
+    upgrade_pid =
+      spawn_link(fn ->
+        receive do
+          :start ->
+            result =
+              H2cUpgrade.execute_upgrade(
+                server_sock,
+                parsed,
+                <<>>,
+                "tenant-h2c-upgrade-test",
+                upstream_scheme: :http,
+                client_ip: "127.0.0.1"
+              )
+
+            send(parent, {:upgrade_done, result})
+        end
+      end)
+
+    :ok = :gen_tcp.controlling_process(server_sock, upgrade_pid)
+    send(upgrade_pid, :start)
+
+    # Step 1: client reads the 101 response.
+    {:ok, response_101} = :gen_tcp.recv(client_sock, 0, 3_000)
+    assert response_101 =~ "HTTP/1.1 101 Switching Protocols"
+    assert response_101 =~ ~r/Upgrade:\s*h2c/i
+
+    # Step 2: client sends the H2 preface.
+    :ok = :gen_tcp.send(client_sock, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+
+    # Step 3: the proxy (now inside H2HolderCodec) sends its server SETTINGS
+    # and a connection-level WINDOW_UPDATE. Drain them.
+    ps = peer_state()
+    {{:settings, false, _}, ps} = recv_one_frame(client_sock, ps)
+    {{:window_update, 0, _}, ps} = recv_one_frame(client_sock, ps)
+
+    # Step 4: ack the proxy's settings, send our own settings.
+    :ok = :gen_tcp.send(client_sock, encode_frame(0x4, 0, 0, <<>>))
+    :ok = :gen_tcp.send(client_sock, encode_frame(0x4, 0x1, 0, <<>>))
+    {{:settings, true, []}, ps} = recv_one_frame(client_sock, ps)
+
+    # Step 5: read stream 1 response HEADERS + DATA — the originating
+    # request was injected as stream 1 and forwarded upstream.
+    {{:headers, 1, _end?, true, response_block}, ps} = recv_one_frame(client_sock, ps)
+
+    {:ok, decoded, _} =
+      H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
+
+    assert {":status", "200"} in decoded
+    assert Enum.any?(decoded, fn {k, v} -> k == "x-path" and v == "/upgraded" end)
+
+    body = drain_body(client_sock, ps, 1, "")
+    assert body == "upgraded-h2c-ok"
+
+    :gen_tcp.close(client_sock)
+    assert_receive {:upgrade_done, _}, 5_000
+  end
+end

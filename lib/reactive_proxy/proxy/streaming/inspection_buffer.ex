@@ -144,7 +144,9 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
   def feed(%__MODULE__{state: :buffering} = buf, chunk) when is_binary(chunk) do
     cond do
       released?(buf) ->
-        {:error, :released}
+        # Same shape as the `state: :released` clause above so callers that
+        # match `{_tag, buf}` bind `buf` to the buffer, not the atom `:released`.
+        {:error, {:released, buf}}
 
       timed_out?(buf) ->
         {:over_time, transition_to(buf, :over_time)}
@@ -154,7 +156,34 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBuffer do
     end
   end
 
-  defp do_feed(%__MODULE__{decompressor: decomp} = buf, chunk) do
+  # Wire-input slice size. A single `feed/2` call can hand us the WHOLE request
+  # body as one chunk (the H1 prebuffer path does), and `Compression.feed`
+  # decompresses its entire input in one shot — so a gzip bomb whose WIRE size
+  # fits under the cap (e.g. 1 MiB) would inflate ~1000:1 to ~1 GiB in the
+  # forwarder process BEFORE the cap check below ever runs. Feed the wire bytes
+  # in bounded slices and re-check the cap between slices so the buffer trips
+  # `:over_cap` and stops decompressing; peak decoded memory is bounded to
+  # cap + one slice's inflation instead of the whole bomb. Matches the H2 path's
+  # per-DATA-frame granularity.
+  @feed_slice_bytes 16_384
+
+  defp do_feed(buf, chunk) when byte_size(chunk) <= @feed_slice_bytes do
+    feed_slice(buf, chunk)
+  end
+
+  defp do_feed(buf, chunk) do
+    slice = binary_part(chunk, 0, @feed_slice_bytes)
+    rest = binary_part(chunk, @feed_slice_bytes, byte_size(chunk) - @feed_slice_bytes)
+
+    case feed_slice(buf, slice) do
+      {:ok, new_buf} -> do_feed(new_buf, rest)
+      # Terminal (:over_cap / :encoding_unsupported): stop — the remaining wire
+      # bytes are never decompressed, so the bomb can't run away.
+      terminal -> terminal
+    end
+  end
+
+  defp feed_slice(%__MODULE__{decompressor: decomp} = buf, chunk) do
     {decompression_ns, result} =
       :timer.tc(fn -> Compression.feed(decomp, chunk) end, :native)
 

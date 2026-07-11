@@ -1,5 +1,5 @@
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/byte_faithful_helper.ex")
+Code.require_file("system_test/support/streaming_raw_upstream_helper.ex")
 Code.require_file("system_test/support/remote_telemetry.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
 
@@ -12,9 +12,9 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
 
   Tenant has a mock with a `request_body_json` matcher. The proxy:
 
-    1. Pre-buffers the chunked body via `Http1BodyTee.pre_buffer/4`,
-       capturing the byte-faithful chunk-encoded bytes and feeding
-       decoded body bytes to the inspection buffer.
+    1. Pre-buffers the chunked body (forwarder prebuffer), capturing
+       the chunk-encoded bytes verbatim and feeding decoded body bytes
+       to the inspection buffer.
     2. Under-cap: hands the *decoded* view (via
        `InspectionBuffer.peek_decoded/1`) to the matcher engine — the
        byte-faithful body carries chunk framing matchers can't parse —
@@ -36,10 +36,10 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherChunkedUnderCapTest do
   @moduletag :system_test
   @moduletag :streaming
 
-  alias ReactiveProxy.SystemTest.ByteFaithfulHelper, as: BF
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @phoenix_base_url "http://localhost:4000/api"
+  @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @tenant_id BF.system_test_tenant_id()
 
   setup_all do

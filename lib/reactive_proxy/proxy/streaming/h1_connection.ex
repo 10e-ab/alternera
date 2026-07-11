@@ -51,6 +51,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     # as disconnected.
     :outbound_record_id,
     request_count: 0,
+    # Last-known kernel byte counters ({bytes_sent, bytes_received} map),
+    # refreshed at pool checkin. close/1 falls back to this when the socket
+    # is already dead at close time (upstream closed first) — otherwise
+    # those connections would record 0 bytes.
+    byte_stats_snapshot: %{},
     phase: :idle,
     request_body_mode: :none,
     response_body_mode: :none,
@@ -58,7 +63,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     recv_buffer: <<>>,
     drained?: true,
     discard?: false,
-    init_error: nil
+    # Trailer headers from the most recent chunked response, as
+    # `[{lowercased_name, value}]` in arrival order. Empty when the
+    # response wasn't chunked or had no trailers. Reset on each request;
+    # consumed by the caller (e.g. `H1PoolForwarder`) and fed into the
+    # recording accumulator via `capture_response_trailers/2`.
+    response_trailers: [],
+    init_error: nil,
+    # Monotonic ms timestamp of when this connection was last returned to
+    # the pool (set on checkin). `nil` means "never pooled yet" — i.e. a
+    # brand-new worker on its first checkout. Used to (a) refuse reuse of a
+    # connection idle longer than the tenant's `http1_idle_timeout_ms`
+    # (a middlebox may have silently reaped it without a FIN), and (b) let
+    # the forwarder distinguish a reused connection from a fresh one so it
+    # can retry an idempotent request on a half-open-connection timeout.
+    idle_since_ms: nil
   ]
 
   @type t :: %__MODULE__{}
@@ -131,6 +150,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                  response_body_mode: :none,
                  response_body_remaining: 0,
                  response_status: nil,
+                 # Reset per request so a prior chunked response's trailers on a
+                 # pooled connection don't leak into request N+1's recording (the
+                 # :none/:content_length recv paths never clear this field).
+                 response_trailers: [],
                  request_count: conn.request_count + 1
              }}
 
@@ -163,6 +186,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   def send_body_eof(%__MODULE__{} = conn, _trailers), do: {:ok, %{conn | phase: :request_done}}
 
+  # Mark the request body complete WITHOUT writing a chunked terminator.
+  #
+  # For callers that forward a chunked body verbatim (raw passthrough mode —
+  # the client's `0\r\n\r\n` terminator is already part of the forwarded
+  # bytes). `send_body_eof/2` would write a second terminator, which poisons
+  # the keep-alive connection: the upstream parses the stray `0\r\n\r\n` as
+  # the start of the next request's method (`405 HTTP Method : 0\r\n\r\npost
+  # is not allowed`).
+  @spec finish_raw_body(t()) :: {:ok, t()}
+  def finish_raw_body(%__MODULE__{} = conn), do: {:ok, %{conn | phase: :request_done}}
+
   ## ── recv: response head ──────────────────────────────────────────────
 
   @spec recv_response_head(t(), pos_integer()) ::
@@ -172,8 +206,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     case read_headers_section(conn, timeout_ms) do
       {:ok, raw_headers, leftover, conn} ->
         case parse_response_head(raw_headers) do
-          {:ok, status, headers} ->
+          {:ok, status, version, headers} ->
             {body_mode, remaining} = determine_response_body(status, headers)
+
+            # W8.7: upstream announced it will close after this response
+            # (`Connection: close`, or HTTP/1.0 without keep-alive) — the
+            # worker must NOT re-enter the pool, or the next request on it
+            # races the upstream FIN into a 502. `discard?` drives
+            # `confirm_drain/1` → `:discard` → the pool drops the worker.
+            # Interim (1xx) heads never carry connection disposition for
+            # the final response — leave them alone.
+            discard? =
+              conn.discard? or
+                (status not in 100..199 and
+                   not response_head_keep_alive?(version, headers))
 
             {:ok, status, headers, raw_headers,
              %{
@@ -182,7 +228,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                  recv_buffer: leftover,
                  response_status: status,
                  response_body_mode: body_mode,
-                 response_body_remaining: remaining
+                 response_body_remaining: remaining,
+                 discard?: discard?
              }}
 
           {:error, reason} ->
@@ -194,30 +241,148 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
+  # A drip-feeding upstream could emit interim 1xx responses indefinitely;
+  # cap the skip loop so a misbehaving/malicious upstream can't drive
+  # unbounded recursion (stack growth) or unbounded wall-clock (each
+  # iteration resets the recv timeout). Same cap as the bridge's
+  # `H2ToH1Translator.@max_interim_responses`.
+  @max_interim_responses 8
+
+  @doc """
+  Like `recv_response_head/2`, but skips interim (1xx) response heads and
+  returns the first FINAL (status >= 200) response.
+
+  RFC 7231 §6.2: 1xx is interim — the final response follows on the same
+  connection. Treating an unsolicited `100 Continue` or a `103 Early
+  Hints` as the final response would leave the REAL response sitting in
+  `recv_buffer`: the connection looks drained, gets checked back into the
+  pool, and the next request on this worker reads the previous exchange's
+  response as its own (cross-request response smuggling).
+
+  Interim responses are DROPPED, not forwarded to the inbound client:
+
+    * `Expect: 100-continue` is handled locally at the proxy's inbound
+      boundary and the header is stripped before the request goes
+      upstream, so any 1xx arriving here is unsolicited.
+    * `103 Early Hints` is a pure optimization that RFC 8297 explicitly
+      allows recipients to ignore, and RFC 9110 §15.2 permits a proxy to
+      drop 1xx responses it does not forward.
+
+  `101 Switching Protocols` is NOT skipped: it is terminal (the upstream
+  switches protocols and never sends a >= 200 response), so looping on it
+  would block until `timeout_ms`. Callers see the 101 as-is.
+
+  After `@max_interim_responses` interim heads the connection is marked
+  `discard?` and `{:error, :too_many_interim_responses, conn}` is
+  returned.
+  """
+  @spec recv_response_head_skipping_interim(t(), pos_integer()) ::
+          {:ok, status :: pos_integer(), headers :: [{binary(), binary()}], raw :: binary(), t()}
+          | {:error, term(), t()}
+  def recv_response_head_skipping_interim(%__MODULE__{} = conn, timeout_ms \\ 30_000) do
+    do_recv_head_skipping_interim(conn, timeout_ms, 0)
+  end
+
+  defp do_recv_head_skipping_interim(conn, _timeout_ms, attempts)
+       when attempts >= @max_interim_responses do
+    {:error, :too_many_interim_responses, %{conn | discard?: true}}
+  end
+
+  defp do_recv_head_skipping_interim(conn, timeout_ms, attempts) do
+    case recv_response_head(conn, timeout_ms) do
+      {:ok, status, _headers, _raw, conn} when status in 100..199 and status != 101 ->
+        do_recv_head_skipping_interim(conn, timeout_ms, attempts + 1)
+
+      other ->
+        other
+    end
+  end
+
   ## ── recv: response body → inbound socket ─────────────────────────────
 
   @spec recv_body_to(t(), term(), keyword()) ::
           {:ok, non_neg_integer(), t()} | {:error, term(), t()}
-  def recv_body_to(%__MODULE__{response_body_mode: :none} = conn, _inbound, _opts) do
-    {:ok, 0, %{conn | phase: :response_done, drained?: true}}
+  def recv_body_to(%__MODULE__{} = conn, inbound, opts) do
+    case recv_body_to(conn, inbound, nil, opts) do
+      {:ok, total, _acc, conn} -> {:ok, total, conn}
+      {:error, reason, _acc, conn} -> {:error, reason, conn}
+    end
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :content_length} = conn, inbound, opts) do
-    timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
-    tee = Keyword.get(opts, :tee)
-    do_recv_content_length(conn, inbound, tee, timeout)
+  @doc """
+  Fold variant of `recv_body_to/3` — threads an accumulator through the
+  sink and tee so callers collect bytes in local state instead of a
+  process-dictionary side channel.
+
+    * `inbound` additionally accepts a 2-arity fold sink:
+      `fn bytes, acc -> {:ok, acc} | {:error, term()} end`. Sockets and
+      1-arity sinks still work (the acc passes through them untouched).
+    * `opts[:tee]` additionally accepts a 2-arity fold tee:
+      `fn bytes, acc -> acc end` — infallible, runs after a successful
+      sink write, shares the same accumulator.
+
+  Returns `{:ok, total, acc, conn} | {:error, reason, acc, conn}` — the
+  acc rides back on the error shape too, so callers can record what was
+  captured before the failure. When the sink itself errors, the acc is
+  the value from before the failing call (the sink's error shape does
+  not carry one).
+  """
+  @spec recv_body_to(t(), term(), acc, keyword()) ::
+          {:ok, non_neg_integer(), acc, t()} | {:error, term(), acc, t()}
+        when acc: term()
+  def recv_body_to(%__MODULE__{response_body_mode: :none} = conn, _inbound, acc, _opts) do
+    {:ok, 0, acc, %{conn | phase: :response_done, drained?: true}}
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :chunked} = conn, inbound, opts) do
+  def recv_body_to(%__MODULE__{response_body_mode: :content_length} = conn, inbound, acc, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
-    do_recv_chunked(conn, inbound, tee, timeout)
+    do_recv_content_length(conn, inbound, tee, acc, timeout)
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :close_delimited} = conn, inbound, opts) do
+  def recv_body_to(%__MODULE__{response_body_mode: :chunked} = conn, inbound, acc, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
-    do_recv_close_delimited(conn, inbound, tee, timeout)
+    unwrap? = Keyword.get(opts, :unwrap_chunked, false)
+    do_recv_chunked(conn, inbound, tee, acc, timeout, unwrap?)
+  end
+
+  def recv_body_to(%__MODULE__{response_body_mode: :close_delimited} = conn, inbound, acc, opts) do
+    timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
+    tee = Keyword.get(opts, :tee)
+    do_recv_close_delimited(conn, inbound, tee, acc, timeout)
+  end
+
+  @doc """
+  Mark the current response as bodyless regardless of what the framing
+  headers said, completing the exchange without any body recv.
+
+  Needed for `HEAD` responses: RFC 9110 §9.3.2 — the response MUST NOT
+  carry a body even when `Content-Length` / `Transfer-Encoding` describe
+  the body the corresponding `GET` would have had, and the connection
+  doesn't know the request method, so `response_body_mode` may say
+  `:content_length`/`:chunked` while zero body bytes will ever arrive.
+  Callers that skip the body recv for such responses must still mark the
+  conn drained (`send_request_head/3` set `drained?: false`) or
+  `confirm_drain/1` refuses the pool check-in.
+
+  Does NOT trust the upstream blindly: any bytes the upstream coalesced
+  after the response head (`recv_buffer` leftover) are a protocol violation
+  for a bodyless response — left in place, the next request reused on this
+  pooled connection would parse them as its own response head (cross-request
+  response smuggling, the same hazard the chunked-trailer leftover check
+  guards against). Flag the conn `discard?` so `confirm_drain/1` retires it.
+  """
+  @spec mark_response_bodyless(t()) :: t()
+  def mark_response_bodyless(%__MODULE__{} = conn) do
+    %{
+      conn
+      | phase: :response_done,
+        drained?: true,
+        discard?: conn.discard? or conn.recv_buffer != <<>>,
+        response_body_mode: :none,
+        response_body_remaining: 0
+    }
   end
 
   ## ── drain semantics ──────────────────────────────────────────────────
@@ -240,10 +405,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp record_outbound_close(%__MODULE__{outbound_record_id: nil}), do: :ok
 
   defp record_outbound_close(%__MODULE__{outbound_record_id: id} = conn) do
-    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, :normal, %{
-      tenant_id: conn.tenant_id,
-      request_count: conn.request_count
-    })
+    # Wire byte counters live in the kernel per socket — read them BEFORE
+    # close/1 closes the socket (this runs first). When the socket is
+    # already dead (upstream closed first), fall back to the last snapshot
+    # taken at pool checkin.
+    byte_stats =
+      case ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(conn.socket, conn.transport) do
+        stats when map_size(stats) > 0 -> stats
+        _ -> conn.byte_stats_snapshot
+      end
+
+    stats =
+      Map.merge(
+        %{tenant_id: conn.tenant_id, request_count: conn.request_count},
+        byte_stats
+      )
+
+    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, :normal, stats)
 
     :ok
   end
@@ -280,6 +458,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     do: :ssl.setopts(s, [{:active, mode}])
 
   @doc """
+  Stamp the connection as just returned to the pool (idle as of now).
+  Called by the NimblePool worker on checkin.
+  """
+  @spec mark_returned_to_pool(t()) :: t()
+  def mark_returned_to_pool(%__MODULE__{} = conn) do
+    # Post-request is the natural refresh point for the byte snapshot: the
+    # socket is alive and the counters include the request just served.
+    %{
+      conn
+      | idle_since_ms: System.monotonic_time(:millisecond),
+        byte_stats_snapshot: refresh_byte_snapshot(conn)
+    }
+  end
+
+  defp refresh_byte_snapshot(conn) do
+    case ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(conn.socket, conn.transport) do
+      stats when map_size(stats) > 0 -> stats
+      _ -> conn.byte_stats_snapshot
+    end
+  end
+
+  @doc """
+  Milliseconds this connection has been idle in the pool since its last
+  checkin, or `nil` if it has never been pooled (brand-new worker).
+  """
+  @spec idle_ms(t()) :: non_neg_integer() | nil
+  def idle_ms(%__MODULE__{idle_since_ms: nil}), do: nil
+
+  def idle_ms(%__MODULE__{idle_since_ms: t}),
+    do: max(0, System.monotonic_time(:millisecond) - t)
+
+  @doc """
+  True if this connection was reused from the pool (served ≥1 prior
+  request and sat idle), as opposed to a freshly-connected worker. Lets
+  the forwarder retry an idempotent request on a timeout that is likely a
+  silently-reaped half-open connection rather than a slow upstream.
+  """
+  @spec reused?(t()) :: boolean()
+  def reused?(%__MODULE__{idle_since_ms: t}), do: t != nil
+
+  @doc """
   Returns true if the message is a transport-close event for THIS
   conn's socket. Used by the NimblePool worker's `handle_info/2`
   callback to proactively drop workers whose upstream closed.
@@ -296,6 +515,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   def close_message?(%__MODULE__{socket: sock}, {:ssl, sock, _}), do: true
   def close_message?(_, _), do: false
 
+  @doc """
+  Eagerly establish the upstream connection on a not-yet-connected conn.
+  Used by the pool's async worker init so the dial runs in a pool-owned
+  task instead of inside a caller's checkout — a caller dialing while
+  holding a pool worker turns slow handshakes into `pool_full` bursts
+  (the 2026-07-09 H2→H1 bridge 503s). No-op for connected conns.
+  """
+  @spec connect(t()) :: {:ok, t()} | {:error, term(), t()}
+  def connect(%__MODULE__{} = conn), do: ensure_connected(conn)
+
   ## ── lazy connect ─────────────────────────────────────────────────────
 
   defp ensure_connected(%__MODULE__{socket: socket} = conn) when not is_nil(socket),
@@ -305,9 +534,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     started_us = System.monotonic_time(:microsecond)
 
     case connect_upstream(conn.connect_opts) do
-      {:ok, sock, transport} ->
+      {:ok, sock, transport, tcp_connect_us} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
-        record_id = record_outbound_open(conn, sock, transport, handshake_us)
+        record_id = record_outbound_open(conn, sock, transport, handshake_us, tcp_connect_us)
         {:ok, %{conn | socket: sock, transport: transport, outbound_record_id: record_id}}
 
       {:error, reason} ->
@@ -321,41 +550,54 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── outbound connection recording ─────────────────────────────────────
 
-  defp record_outbound_open(conn, socket, transport, handshake_us) do
-    {tls_version, cipher_suite, alpn} = tls_info(socket, transport)
+  defp record_outbound_open(conn, socket, transport, handshake_us, tcp_connect_us) do
+    {tls_version, cipher_suite, alpn, session_resumed} = tls_info(socket, transport)
 
     ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
-      pool_type: :streaming_h1_pool,
+      # Protocol-shape value the monitor / API consumers can filter on
+      # (`http1` / `http2`). The streaming-substrate's pool implementation
+      # is observable via telemetry; the connection row only needs the
+      # wire protocol.
+      pool_type: :http1,
       host: conn.host,
       port: conn.port,
       connection_type: connection_type_for(conn.scheme),
       tenant_id: conn.tenant_id,
       handshake_duration_us: handshake_us,
+      tcp_connect_duration_us: tcp_connect_us,
       tls_version: tls_version,
       cipher_suite: cipher_suite,
-      alpn_protocol: alpn
+      alpn_protocol: alpn,
+      tls_session_resumed: session_resumed
     })
   end
 
   defp connection_type_for(:http), do: :http
   defp connection_type_for(:https), do: :https1
 
-  defp tls_info(_socket, :tcp), do: {nil, nil, nil}
+  defp tls_info(_socket, :tcp), do: {nil, nil, nil, nil}
 
   defp tls_info(socket, :tls) do
     case :ssl.connection_information(socket, [
            :protocol,
            :selected_cipher_suite,
-           :alpn_negotiated_protocol
+           :alpn_negotiated_protocol,
+           :session_resumption
          ]) do
       {:ok, info} ->
         proto = info[:protocol] |> protocol_string()
         cipher = info[:selected_cipher_suite] |> cipher_string()
         alpn = info[:alpn_negotiated_protocol] |> alpn_string()
-        {proto, cipher, alpn}
+
+        resumed =
+          ReactiveProxy.Proxy.TlsInfoExtractor.normalize_session_resumption(
+            info[:session_resumption]
+          )
+
+        {proto, cipher, alpn, resumed}
 
       _ ->
-        {nil, nil, nil}
+        {nil, nil, nil, nil}
     end
   end
 
@@ -380,24 +622,237 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     scheme = Keyword.get(opts, :scheme, :http)
     timeout = Keyword.get(opts, :connect_timeout_ms, @connect_timeout_default)
 
-    case scheme do
-      :http ->
-        connect_tcp(host, port, timeout)
+    cond do
+      # SECURITY (self-loop): refuse a target whose port is the proxy's own
+      # listen port, regardless of hostname OR SSRF allowlist. SsrfProtection's
+      # allowlist (dev/test: ["localhost","127.0.0.1"]) short-circuits its
+      # loopback check, so without this an allowlisted `host:proxy_port` target
+      # would recurse into the proxy's own listener (accept → parse → reconnect).
+      # Mirrors Http2Handler.authority_points_to_self?/1 and the retired
+      # byte_faithful_forward self_loop?/2.
+      points_to_self?(port) ->
+        Logger.warning("[H1Connection] refusing self-loop upstream #{host}:#{port}")
+        {:error, {:self_loop, host, port}}
 
-      :https ->
-        tenant_id = Keyword.get(opts, :tenant_id)
-        explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
-        connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+      # SECURITY (SSRF): the streaming H1 pool resolves its upstream from the
+      # client-controlled request target, so it must enforce the same SSRF guard
+      # the CONNECT tunnel does — otherwise a request to a private/loopback/cloud-
+      # metadata address would be forwarded unchecked.
+      true ->
+        ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+        case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
+               allowlist: ssrf_allowlist
+             ) do
+          :ok ->
+            case scheme do
+              :http ->
+                connect_tcp(host, port, timeout)
+
+              :https ->
+                tenant_id = Keyword.get(opts, :tenant_id)
+                explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
+                connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+            end
+
+          {:error, reason} ->
+            Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
+            {:error, {:ssrf_blocked, reason}}
+        end
     end
   end
 
+  # The proxy's own listen port. A resolved upstream port equal to this means
+  # the request target points back at the proxy's listener; there is no
+  # legitimate upstream on the proxy's own port (regardless of hostname), so
+  # refuse it unconditionally. Mirrors the lookup in Http2Handler.
+  defp points_to_self?(port) when is_integer(port) do
+    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
+    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    port == Keyword.get(proxy_config, :port, Keyword.get(proxy_defaults, :port, 8888))
+  end
+
+  defp points_to_self?(_), do: false
+
   defp connect_tcp(host, port, timeout) do
     opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
+    started = System.monotonic_time(:microsecond)
 
     case :gen_tcp.connect(String.to_charlist(host), port, opts, timeout) do
-      {:ok, socket} -> {:ok, socket, :tcp}
-      {:error, reason} -> {:error, {:connect_failed, reason}}
+      {:ok, socket} ->
+        {:ok, socket, :tcp, System.monotonic_time(:microsecond) - started}
+
+      {:error, reason} ->
+        {:error, {:connect_failed, reason}}
     end
+  end
+
+  # ── TLS connect gate ───────────────────────────────────────────────────
+  #
+  # Bounds how many `:ssl.connect` handshakes run concurrently NODE-WIDE.
+  # Every outbound TLS connect serializes through OTP's singleton
+  # `tls_connection_sup`, whose `start_child` blocks in `proc_lib:sync_start`
+  # per child init. An unbounded cold-start herd (all pools lazy-connecting
+  # at burst start) queued 1,500+ connect requests on that supervisor
+  # (measured 2026-07-09), turning ~10ms handshakes into multi-second waits
+  # while each caller held a checked-out H1 pool worker — the root cause of
+  # the synchronized pool_full 503 bursts on the H2→H1 bridge scenarios.
+  #
+  # The gate is a public ETS table of slot rows keyed by holder PID (no
+  # gating process — a process-based gate would recreate the very bottleneck
+  # it fixes). Over the cap, callers wait in short sleeps until a slot frees
+  # or the deadline passes; at the deadline they shed with the existing
+  # `{:tls_connect_failed, _}` error shape. With the herd bounded, each
+  # handshake stays fast, so the queue drains in well under the pool checkout
+  # timeout instead of piling up behind slow, oversubscribed handshakes.
+  #
+  # Why pid-keyed rows and not an :atomics counter: a counter's release ran
+  # in an `after` block, and `Process.exit(pid, :kill)` (which H2HolderCodec
+  # sends to bridge translators on inbound RST_STREAM / teardown — exactly
+  # while they may be blocked in `:ssl.connect` here) performs NO unwinding,
+  # so `after` never ran and the slot leaked permanently; 48 leaked slots =
+  # every outbound TLS dial sheds until node restart. With pid-keyed rows a
+  # dead holder's slot is RECLAIMED by the waiters themselves: a caller that
+  # finds the gate saturated sweeps rows whose pid is no longer alive before
+  # sleeping (≤ cap rows, microseconds, and only paid under contention).
+  @tls_gate_table :tls_connect_gate_slots
+  @tls_gate_retry_sleep_ms 15
+
+  @doc """
+  Create the gate's slot table. Called once from `Application.start/2`
+  (same pattern as `CertificateManager.init/0` etc.) so the table exists —
+  owned by the long-lived application starter — before any traffic dials.
+  """
+  def init_tls_gate do
+    if :ets.whereis(@tls_gate_table) == :undefined do
+      :ets.new(@tls_gate_table, [
+        :named_table,
+        :set,
+        :public,
+        {:write_concurrency, true}
+      ])
+    end
+
+    :ok
+  end
+
+  defp tls_connect_gate_max,
+    do: Application.get_env(:reactive_proxy, :tls_connect_gate_max_concurrent, 48)
+
+  # 20s, not the original 4s: a shed here surfaces as a client-visible 503,
+  # while waiting only delays one request that the client is still happy to
+  # wait for (load-test client patience 60s; production clients similar).
+  # After any idle period every pooled upstream socket is dead (upstreams FIN
+  # idle keep-alives — Bandit/ThousandIsland default 60s), so a traffic burst
+  # makes EVERY checkout dial at once: up to pool_size × ports (~640)
+  # handshakes, all serialized through OTP's singleton tls_connection_sup,
+  # whose per-child service time degrades to ~8.5ms under load (measured
+  # 2026-07-09). Draining a full cold herd takes 15–25s; a 4s cutoff turned
+  # that transient into hundreds of 503s per tier start (the 2026-07-11
+  # nightly https2_https1 failures), while every request it shed also landed
+  # on a still-cold worker and re-joined the herd. Waiting is strictly
+  # better: the herd converges, nominal tiers see a one-off latency hump
+  # instead of errors, and genuine overload is still bounded upstream by
+  # StreamBudget admission.
+  defp tls_connect_gate_wait_ms,
+    do: Application.get_env(:reactive_proxy, :tls_connect_gate_wait_ms, 20_000)
+
+  # Public (`@doc false`) so the unit tests can pin the gate's cap/drain/shed
+  # behavior without a real TLS upstream.
+  #
+  # Slot acquisition and `fun` execution are deliberately separated: only the
+  # ETS bookkeeping is rescued (missing table → fail OPEN, dial ungated). A
+  # rescue spanning `fun.()` would swallow an ArgumentError raised by
+  # `:ssl.connect` itself and re-dial the same half-consumed socket ungated,
+  # blaming a nonexistent boot-ordering problem.
+  @doc false
+  def with_tls_connect_gate(fun) do
+    deadline = System.monotonic_time(:millisecond) + tls_connect_gate_wait_ms()
+
+    case acquire_tls_gate(tls_connect_gate_max(), deadline) do
+      :acquired ->
+        try do
+          fun.()
+        after
+          release_tls_gate_slot()
+        end
+
+      :ungated ->
+        fun.()
+
+      {:error, :connect_gate_timeout} = shed ->
+        shed
+    end
+  end
+
+  defp acquire_tls_gate(max, deadline) do
+    # Claim optimistically, then check: the insert makes this process's
+    # claim visible before the size read, so concurrent claimers can
+    # over-count (and back off) but never under-count past the cap.
+    :ets.insert(@tls_gate_table, {self(), System.monotonic_time(:millisecond)})
+    count = :ets.info(@tls_gate_table, :size)
+
+    cond do
+      count <= max ->
+        :acquired
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        :ets.delete(@tls_gate_table, self())
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :tls_connect_gate, :shed],
+          %{count: 1},
+          %{in_flight: count - 1, max: max}
+        )
+
+        Logger.warning(
+          "[H1Connection] TLS connect gate timed out after #{tls_connect_gate_wait_ms()}ms " <>
+            "(#{count - 1} handshakes in flight, cap #{max}) — shedding connect"
+        )
+
+        {:error, :connect_gate_timeout}
+
+      true ->
+        :ets.delete(@tls_gate_table, self())
+        reclaim_dead_gate_slots()
+        Process.sleep(@tls_gate_retry_sleep_ms)
+        acquire_tls_gate(max, deadline)
+    end
+  rescue
+    ArgumentError ->
+      # Gate table missing (boot ordering / hot-reload edge). Fail OPEN —
+      # an ungated dial preserves traffic; the gate is an optimization
+      # against herds, not a correctness boundary.
+      Logger.warning("[H1Connection] TLS connect gate table missing — dialing ungated")
+      :ungated
+  end
+
+  defp release_tls_gate_slot do
+    :ets.delete(@tls_gate_table, self())
+    :ok
+  rescue
+    ArgumentError ->
+      # Table vanished mid-handshake (hot-reload edge) — nothing to release,
+      # and the dial result must not be masked by a bookkeeping crash.
+      Logger.warning("[H1Connection] TLS connect gate table missing at slot release")
+      :ok
+  end
+
+  # Sweep slot rows whose holder died without releasing (brutal kills skip
+  # `after` blocks). Runs only in the saturated-waiter path; the table holds
+  # at most ~cap rows, so the scan is microseconds.
+  defp reclaim_dead_gate_slots do
+    for {pid, _claimed_at} <- :ets.tab2list(@tls_gate_table),
+        not Process.alive?(pid) do
+      Logger.warning(
+        "[H1Connection] reclaiming TLS gate slot from dead holder #{inspect(pid)} " <>
+          "(killed mid-dial)"
+      )
+
+      :ets.delete(@tls_gate_table, pid)
+    end
+
+    :ok
   end
 
   defp connect_tls(host, port, timeout, tenant_id, explicit_tls_opts) do
@@ -416,30 +871,81 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       {:nodelay, true}
     ]
 
-    tenant_opts = tenant_tls_opts(tenant_id, host)
-    opts = base_opts ++ tenant_opts ++ explicit_tls_opts
+    case tenant_tls_opts(tenant_id, host) do
+      {:ok, tenant_opts} ->
+        opts = base_opts ++ tenant_opts ++ explicit_tls_opts
 
-    case :ssl.connect(String.to_charlist(host), port, opts, timeout) do
-      {:ok, socket} -> {:ok, socket, :tls}
-      {:error, reason} -> {:error, {:tls_connect_failed, reason}}
+        # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
+        # is measured separately from TLS negotiation for the outbound row's
+        # tcp_connect_duration_us. Equivalent to the one-call :ssl.connect/4
+        # — SNI, mode, and verification are all explicit in `opts`.
+        #
+        # Only the TLS upgrade runs inside the connect gate: the gate bounds
+        # pressure on OTP's singleton tls_connection_sup, which plain TCP
+        # never touches — and doing TCP first keeps the gated section (and
+        # thus gate occupancy per dial) as short as possible. On a gate shed
+        # or TLS failure the TCP socket is closed, never leaked.
+        tcp_opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
+        started = System.monotonic_time(:microsecond)
+
+        case :gen_tcp.connect(String.to_charlist(host), port, tcp_opts, timeout) do
+          {:ok, tcp_socket} ->
+            tcp_us = System.monotonic_time(:microsecond) - started
+
+            # The TCP phase spends part of the single connect budget and the
+            # TLS upgrade gets the remainder — the pre-split one-call
+            # `:ssl.connect/4` bounded BOTH phases by `timeout`, and giving
+            # each phase the full budget would let one dial hold a checked-out
+            # pool worker for ~2× the configured connect timeout. Gate wait is
+            # excluded: it is bounded separately by tls_connect_gate_wait_ms,
+            # and a caller that waited for a slot still deserves a real
+            # handshake window.
+            tls_timeout = timeout - div(tcp_us, 1000)
+
+            gated =
+              if tls_timeout > 0 do
+                with_tls_connect_gate(fn ->
+                  :ssl.connect(tcp_socket, opts, tls_timeout)
+                end)
+              else
+                {:error, :timeout}
+              end
+
+            case gated do
+              {:ok, socket} ->
+                {:ok, socket, :tls, tcp_us}
+
+              {:error, reason} ->
+                _ = :gen_tcp.close(tcp_socket)
+                {:error, {:tls_connect_failed, reason}}
+            end
+
+          {:error, reason} ->
+            {:error, {:connect_failed, reason}}
+        end
+
+      {:error, reason} ->
+        # SECURITY (fail-closed TLS): the tenant's TLS policy could not be
+        # resolved — tenant missing / DB error / opts-build failure, NOT the
+        # benign "no custom CA" case (that returns {:ok, verify_peer opts}).
+        # Refuse the outbound connection rather than silently downgrading to
+        # verify_none, restoring the fail-closed boundary the deleted Mint pool
+        # enforced (a verify_none downgrade would MITM-expose the upstream leg).
+        Logger.error(
+          "[H1Connection] refusing outbound TLS to #{host}: tenant #{inspect(tenant_id)} " <>
+            "TLS options unavailable (#{inspect(reason)})"
+        )
+
+        {:error, {:tls_verification_failed, reason}}
     end
   end
 
-  defp tenant_tls_opts(nil, _host), do: []
+  # `nil` tenant carries no policy to resolve; keep the pre-existing behavior
+  # (empty tenant opts). `get_ssl_options/2` already returns {:ok,_} | {:error,_}.
+  defp tenant_tls_opts(nil, _host), do: {:ok, []}
 
   defp tenant_tls_opts(tenant_id, host) do
-    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
-      {:ok, opts} ->
-        opts
-
-      {:error, reason} ->
-        Logger.warning(
-          "[H1Connection] tenant TLS options unavailable for #{tenant_id}/#{host}: " <>
-            "#{inspect(reason)} — falling back to verify_none"
-        )
-
-        [{:verify, :verify_none}]
-    end
+    ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host)
   end
 
   ## ── transport helpers ────────────────────────────────────────────────
@@ -455,20 +961,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── request body framing detection ───────────────────────────────────
 
+  # Determine the outbound request body framing from the header block so
+  # `send_body_eof/2` knows whether to emit a chunked terminator. Parse per
+  # header LINE (field-name match) rather than substring-scanning the whole
+  # block: a header *value* that happens to contain "transfer-encoding:" and
+  # "chunked" (e.g. a tracing/debug header quoting another request) must not
+  # flip a body-less request to :chunked, which would append a stray
+  # `0\r\n\r\n` and poison the pooled keep-alive connection.
   defp scan_request_body_mode(headers) do
-    bin = IO.iodata_to_binary(headers)
-    lower = String.downcase(bin)
+    headers
+    |> IO.iodata_to_binary()
+    |> :binary.split("\r\n", [:global])
+    |> Enum.reduce_while(:none, fn line, acc ->
+      case :binary.split(line, ":") do
+        [name, value] ->
+          case String.downcase(String.trim(name)) do
+            "transfer-encoding" ->
+              # chunked wins over any Content-Length (RFC 7230 §3.3.3)
+              if String.contains?(String.downcase(value), "chunked"),
+                do: {:halt, :chunked},
+                else: {:cont, acc}
 
-    cond do
-      String.contains?(lower, "transfer-encoding:") and String.contains?(lower, "chunked") ->
-        :chunked
+            "content-length" ->
+              {:cont, if(acc == :none, do: :content_length, else: acc)}
 
-      String.contains?(lower, "content-length:") ->
-        :content_length
+            _ ->
+              {:cont, acc}
+          end
 
-      true ->
-        :none
-    end
+        _ ->
+          {:cont, acc}
+      end
+    end)
   end
 
   ## ── response head reading ────────────────────────────────────────────
@@ -502,7 +1026,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     case :binary.split(raw, "\r\n") do
       [status_line, rest] ->
         case parse_status_line(status_line) do
-          {:ok, status} ->
+          {:ok, status, version} ->
             headers_bin =
               if String.ends_with?(rest, "\r\n\r\n") do
                 binary_part(rest, 0, byte_size(rest) - 2)
@@ -510,7 +1034,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                 rest
               end
 
-            {:ok, status, parse_headers(headers_bin)}
+            {:ok, status, version, parse_headers(headers_bin)}
 
           err ->
             err
@@ -523,14 +1047,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   defp parse_status_line(line) do
     case String.split(line, " ", parts: 3) do
-      ["HTTP/" <> _, code | _] ->
+      ["HTTP/" <> version, code | _] ->
         case Integer.parse(code) do
-          {n, _} -> {:ok, n}
+          {n, _} -> {:ok, n, version}
           _ -> {:error, :invalid_status_line}
         end
 
       _ ->
         {:error, :invalid_status_line}
+    end
+  end
+
+  # W8.7: connection disposition of a response head, per RFC 9112 §9.3/§9.6.
+  # `Connection` is a comma-separated token list; header names arrive
+  # downcased from `parse_headers/1`, values as sent. HTTP/1.0 defaults to
+  # close unless it explicitly opts into keep-alive; 1.1+ defaults to
+  # keep-alive unless `close` is present.
+  defp response_head_keep_alive?(version, headers) do
+    tokens =
+      headers
+      |> Enum.filter(fn {k, _} -> k == "connection" end)
+      |> Enum.flat_map(fn {_, v} -> String.split(v, ",") end)
+      |> Enum.map(fn t -> t |> String.trim() |> String.downcase() end)
+
+    cond do
+      "close" in tokens -> false
+      String.starts_with?(version, "1.0") -> "keep-alive" in tokens
+      true -> true
     end
   end
 
@@ -576,75 +1119,104 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── content-length recv loop ─────────────────────────────────────────
 
-  defp do_recv_content_length(conn, inbound, tee, timeout) do
-    {forwarded_from_buf, conn} =
-      forward_buffer_capped(conn, inbound, tee, conn.response_body_remaining)
+  defp do_recv_content_length(conn, inbound, tee, acc, timeout) do
+    case forward_buffer_capped(conn, inbound, tee, acc, conn.response_body_remaining) do
+      # Inbound client write failed (e.g. the client disconnected mid-exchange,
+      # common when a slow/cold proxy makes load clients time out and close).
+      # The buffered body is now undeliverable — abort and discard the conn
+      # immediately. Previously `forward_buffer_capped` swallowed this as
+      # `{0, conn, acc}`, so the caller computed `remaining = content_length`
+      # and blocked on an upstream `recv` for body bytes that were ALREADY in
+      # `recv_buffer` (and that the dead client could never receive anyway),
+      # holding the StreamBudget claim + H1 pool worker for the full read
+      # timeout. Under load those stuck exchanges piled up and starved
+      # subsequent requests into timeouts.
+      {:error, reason, acc} ->
+        {:error, {:inbound_send_failed, reason}, acc, %{conn | discard?: true, drained?: false}}
 
-    remaining = conn.response_body_remaining - forwarded_from_buf
+      {forwarded_from_buf, conn, acc} ->
+        remaining = conn.response_body_remaining - forwarded_from_buf
 
-    case do_recv_cl_loop(conn, inbound, tee, remaining, forwarded_from_buf, timeout) do
-      {:ok, total, conn} ->
-        {:ok, total, %{conn | phase: :response_done, drained?: true, response_body_remaining: 0}}
+        case do_recv_cl_loop(conn, inbound, tee, acc, remaining, forwarded_from_buf, timeout) do
+          {:ok, total, acc, conn} ->
+            {:ok, total, acc,
+             %{conn | phase: :response_done, drained?: true, response_body_remaining: 0}}
 
-      {:error, reason, conn} ->
-        {:error, reason, %{conn | discard?: true, drained?: false}}
+          {:error, reason, acc, conn} ->
+            {:error, reason, acc, %{conn | discard?: true, drained?: false}}
+        end
     end
   end
 
-  defp do_recv_cl_loop(conn, _inbound, _tee, 0, total, _timeout), do: {:ok, total, conn}
+  defp do_recv_cl_loop(conn, _inbound, _tee, acc, 0, total, _timeout), do: {:ok, total, acc, conn}
 
-  defp do_recv_cl_loop(conn, inbound, tee, remaining, total, timeout) do
+  defp do_recv_cl_loop(conn, inbound, tee, acc, remaining, total, timeout) do
     chunk_size = min(remaining, @cl_chunk_size)
 
     case do_recv_raw(conn, chunk_size, timeout) do
       {:ok, bytes} ->
-        case forward(inbound, bytes, tee) do
-          :ok ->
+        case forward(inbound, bytes, tee, acc) do
+          {:ok, acc} ->
             n = byte_size(bytes)
-            do_recv_cl_loop(conn, inbound, tee, remaining - n, total + n, timeout)
+            do_recv_cl_loop(conn, inbound, tee, acc, remaining - n, total + n, timeout)
 
           {:error, reason} ->
-            {:error, {:inbound_send_failed, reason}, conn}
+            {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:error, reason} ->
-        {:error, reason, conn}
+        {:error, reason, acc, conn}
     end
   end
 
   ## ── chunked recv loop ────────────────────────────────────────────────
 
-  defp do_recv_chunked(conn, inbound, tee, timeout) do
-    decoder = H1ChunkedDecoder.new()
+  defp do_recv_chunked(conn, inbound, tee, acc, timeout, unwrap?) do
+    decoder = H1ChunkedDecoder.new(unwrap: unwrap?)
     initial = conn.recv_buffer
-    conn = %{conn | recv_buffer: <<>>}
+    conn = %{conn | recv_buffer: <<>>, response_trailers: []}
 
-    case feed_chunked(conn, inbound, tee, decoder, initial, 0, timeout) do
-      {:done, total, leftover, conn} ->
-        {:ok, total, %{conn | phase: :response_done, drained?: true, recv_buffer: leftover}}
+    case feed_chunked(conn, inbound, tee, acc, decoder, initial, 0, timeout) do
+      {:done, total, acc, leftover, trailers, conn} ->
+        {:ok, total, acc,
+         %{
+           conn
+           | phase: :response_done,
+             drained?: true,
+             recv_buffer: leftover,
+             response_trailers: trailers,
+             # Bytes after the chunked terminator mean the upstream sent past
+             # the response boundary (a pipelined/injected extra response). The
+             # pool serializes one request per checkout, so this connection must
+             # NOT be reused: on reuse `do_read_headers` would start from this
+             # leftover and parse attacker-controlled bytes as the next
+             # response's head → cross-request response smuggling.
+             discard?: conn.discard? or leftover != <<>>
+         }}
 
-      {:error, reason, conn} ->
-        {:error, reason, %{conn | discard?: true, drained?: false}}
+      {:error, reason, acc, conn} ->
+        {:error, reason, acc, %{conn | discard?: true, drained?: false}}
     end
   end
 
-  defp feed_chunked(conn, inbound, tee, decoder, bytes, total, timeout) do
+  defp feed_chunked(conn, inbound, tee, acc, decoder, bytes, total, timeout) do
     case H1ChunkedDecoder.feed(decoder, bytes) do
-      {:done, consumed, leftover} ->
-        case forward(inbound, consumed, tee) do
-          :ok -> {:done, total + byte_size(consumed), leftover, conn}
-          {:error, reason} -> {:error, {:inbound_send_failed, reason}, conn}
+      {:done, consumed, leftover, trailers} ->
+        case forward(inbound, consumed, tee, acc) do
+          {:ok, acc} -> {:done, total + byte_size(consumed), acc, leftover, trailers, conn}
+          {:error, reason} -> {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:more, consumed, new_decoder} ->
-        case forward(inbound, consumed, tee) do
-          :ok ->
+        case forward(inbound, consumed, tee, acc) do
+          {:ok, acc} ->
             case do_recv_raw(conn, 0, timeout) do
               {:ok, more_bytes} ->
                 feed_chunked(
                   conn,
                   inbound,
                   tee,
+                  acc,
                   new_decoder,
                   more_bytes,
                   total + byte_size(consumed),
@@ -652,93 +1224,139 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                 )
 
               {:error, reason} ->
-                {:error, reason, conn}
+                {:error, reason, acc, conn}
             end
 
           {:error, reason} ->
-            {:error, {:inbound_send_failed, reason}, conn}
+            {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:error, reason} ->
-        {:error, reason, conn}
+        {:error, reason, acc, conn}
     end
   end
 
   ## ── close-delimited recv loop ────────────────────────────────────────
 
-  defp do_recv_close_delimited(conn, inbound, tee, timeout) do
-    {bytes_from_buf, conn} =
+  defp do_recv_close_delimited(conn, inbound, tee, acc, timeout) do
+    forwarded =
       case conn.recv_buffer do
         <<>> ->
-          {0, conn}
+          {:ok, 0, conn, acc}
 
         buf ->
-          case forward(inbound, buf, tee) do
-            :ok -> {byte_size(buf), %{conn | recv_buffer: <<>>}}
-            {:error, _} -> {0, conn}
+          case forward(inbound, buf, tee, acc) do
+            {:ok, acc} -> {:ok, byte_size(buf), %{conn | recv_buffer: <<>>}, acc}
+            # Same abort-on-dead-client fix as the content-length path: don't
+            # swallow the inbound failure and keep reading from upstream.
+            {:error, reason} -> {:error, reason}
           end
       end
 
-    case do_recv_close_loop(conn, inbound, tee, bytes_from_buf, timeout) do
-      {:ok, total, conn} ->
-        {:ok, total, %{conn | phase: :response_done, drained?: true, discard?: true}}
+    case forwarded do
+      {:error, reason} ->
+        {:error, {:inbound_send_failed, reason}, acc, %{conn | discard?: true, drained?: false}}
 
-      {:error, reason, conn} ->
-        {:error, reason, %{conn | discard?: true, drained?: false}}
+      {:ok, bytes_from_buf, conn, acc} ->
+        case do_recv_close_loop(conn, inbound, tee, acc, bytes_from_buf, timeout) do
+          {:ok, total, acc, conn} ->
+            {:ok, total, acc, %{conn | phase: :response_done, drained?: true, discard?: true}}
+
+          {:error, reason, acc, conn} ->
+            {:error, reason, acc, %{conn | discard?: true, drained?: false}}
+        end
     end
   end
 
-  defp do_recv_close_loop(conn, inbound, tee, total, timeout) do
+  defp do_recv_close_loop(conn, inbound, tee, acc, total, timeout) do
     case do_recv_raw(conn, 0, timeout) do
       {:ok, bytes} ->
-        case forward(inbound, bytes, tee) do
-          :ok -> do_recv_close_loop(conn, inbound, tee, total + byte_size(bytes), timeout)
-          {:error, reason} -> {:error, {:inbound_send_failed, reason}, conn}
+        case forward(inbound, bytes, tee, acc) do
+          {:ok, acc} ->
+            do_recv_close_loop(conn, inbound, tee, acc, total + byte_size(bytes), timeout)
+
+          {:error, reason} ->
+            {:error, {:inbound_send_failed, reason}, acc, conn}
         end
 
       {:error, :closed} ->
-        {:ok, total, conn}
+        {:ok, total, acc, conn}
 
       {:error, reason} ->
-        {:error, reason, conn}
+        {:error, reason, acc, conn}
     end
   end
 
   ## ── shared inbound forwarding ────────────────────────────────────────
 
-  defp forward_buffer_capped(%__MODULE__{recv_buffer: <<>>} = conn, _inbound, _tee, _cap),
-    do: {0, conn}
+  defp forward_buffer_capped(%__MODULE__{recv_buffer: <<>>} = conn, _inbound, _tee, acc, _cap),
+    do: {0, conn, acc}
 
-  defp forward_buffer_capped(conn, inbound, tee, cap) do
+  defp forward_buffer_capped(conn, inbound, tee, acc, cap) do
     take = min(byte_size(conn.recv_buffer), cap)
     to_forward = binary_part(conn.recv_buffer, 0, take)
     rest = binary_part(conn.recv_buffer, take, byte_size(conn.recv_buffer) - take)
 
-    case forward(inbound, to_forward, tee) do
-      :ok -> {take, %{conn | recv_buffer: rest}}
-      {:error, _} -> {0, conn}
+    case forward(inbound, to_forward, tee, acc) do
+      {:ok, acc} -> {take, %{conn | recv_buffer: rest}, acc}
+      # Propagate inbound-send failure instead of swallowing it as `{0, ...}`.
+      # The caller (`do_recv_content_length`) treats this as a hard abort —
+      # see the comment there for the stall this prevents.
+      {:error, reason} -> {:error, reason, acc}
     end
   end
 
-  defp forward(_inbound, <<>>, _tee), do: :ok
+  defp forward(_inbound, <<>>, _tee, acc), do: {:ok, acc}
 
-  defp forward(inbound, bytes, tee) do
-    case do_inbound_send(inbound, bytes) do
-      :ok ->
-        if tee, do: tee.(bytes)
-        :ok
-
-      err ->
-        err
+  defp forward(inbound, bytes, tee, acc) do
+    case do_inbound_send(inbound, bytes, acc) do
+      {:ok, acc} -> {:ok, run_tee(tee, bytes, acc)}
+      err -> err
     end
   end
 
-  # Inbound socket may be `:gen_tcp` (plaintext) OR `:ssl` (CONNECT-MITM
-  # tunnel). Dispatch on the tag.
-  defp do_inbound_send(socket, bytes)
+  # The tee is a side-channel observer of forwarded bytes; it runs only
+  # after a successful sink write. 1-arity tees are fire-and-forget;
+  # 2-arity tees fold over the same accumulator as the sink.
+  defp run_tee(nil, _bytes, acc), do: acc
+
+  defp run_tee(tee, bytes, acc) when is_function(tee, 1) do
+    tee.(bytes)
+    acc
+  end
+
+  defp run_tee(tee, bytes, acc) when is_function(tee, 2), do: tee.(bytes, acc)
+
+  # Inbound socket may be `:gen_tcp` (plaintext), `:ssl` (CONNECT-MITM
+  # tunnel), or — for cross-protocol bridging — a 1-arity function that
+  # consumes each body chunk and returns `:ok | {:error, term()}`. The
+  # function shape lets the H2-to-H1 bridge translator intercept response
+  # chunks and frame them as H2 DATA without H1Connection knowing about H2.
+  # A 2-arity function is a fold sink: it receives the accumulator and
+  # returns `{:ok, acc} | {:error, term()}`.
+  defp do_inbound_send(fun, bytes, acc) when is_function(fun, 2) do
+    fun.(bytes, acc)
+  end
+
+  defp do_inbound_send(fun, bytes, acc) when is_function(fun, 1) do
+    case fun.(bytes) do
+      :ok -> {:ok, acc}
+      err -> err
+    end
+  end
+
+  defp do_inbound_send(socket, bytes, acc)
        when is_tuple(socket) and elem(socket, 0) == :sslsocket do
-    :ssl.send(socket, bytes)
+    case :ssl.send(socket, bytes) do
+      :ok -> {:ok, acc}
+      err -> err
+    end
   end
 
-  defp do_inbound_send(socket, bytes), do: :gen_tcp.send(socket, bytes)
+  defp do_inbound_send(socket, bytes, acc) do
+    case :gen_tcp.send(socket, bytes) do
+      :ok -> {:ok, acc}
+      err -> err
+    end
+  end
 end

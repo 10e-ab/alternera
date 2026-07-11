@@ -15,8 +15,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.MemoryPressure
-  alias ReactiveProxy.Proxy.MintPoolHttpClient
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
@@ -59,7 +59,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:requests_per_second, 0.0)
      # Timeline chart state
      |> assign(:timeline_collapsed, false)
-     |> assign(:timeline_graph, "total_overhead")
+     |> assign(:timeline_graph, "response_time")
      |> assign(:timeline_loading, false)
      |> assign(:timeline_has_data, false)
      |> assign(:timeline_resolution, :minutes)
@@ -240,7 +240,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       initial_time_range = assigns[:initial_time_range] || 60
       initial_date_from = assigns[:initial_date_from] || ""
       initial_date_to = assigns[:initial_date_to] || ""
-      initial_timeline_graph = assigns[:initial_timeline_graph] || "total_overhead"
+      initial_timeline_graph = assigns[:initial_timeline_graph] || "response_time"
       timezone = assigns[:timezone] || "UTC"
 
       {initial_date_from, initial_date_to} =
@@ -287,11 +287,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   defp load_pool_data(socket) do
     tenant_id = socket.assigns.tenant_id
 
-    # Get pool statistics
-    pool_stats = MintPoolHttpClient.get_stats()
+    # Get pool statistics from the streaming substrate.
+    pool_stats = PoolStats.get_stats()
 
     # Get detailed HTTP/2 connection stats (includes live/dead status)
-    http2_stats = MintPoolHttpClient.get_http2_connection_stats()
+    http2_stats = PoolStats.get_http2_connection_stats()
 
     # Get tenant pool configuration
     pool_config =
@@ -301,19 +301,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         Settings.Defaults.pool_defaults()
       end
 
-    # Filter pools for current tenant with live connection counts
-    tenant_pools =
+    # `pool_stats.pools` is already the union of `H1ConnectionPool.list_pools/0`
+    # (protocol :http1) and `H2ConnectionHolder.list_holders/0` (protocol :http2)
+    # — the same registries the streaming path uses. Since the legacy Mint pools
+    # were removed, this is the single source; re-querying the registries
+    # separately here would count every live pool/holder twice.
+    pools_by_hostport =
       pool_stats.pools
       |> Enum.filter(fn pool -> pool.tenant_id == tenant_id end)
       |> Enum.group_by(&{&1.host, &1.port})
-      |> Enum.map(fn {{host, port}, pools} ->
+
+    all_hostports = MapSet.new(Map.keys(pools_by_hostport))
+
+    # Filter pools for current tenant with live connection counts
+    tenant_pools =
+      all_hostports
+      |> Enum.map(fn {host, port} ->
+        pools = Map.get(pools_by_hostport, {host, port}, [])
         http1_pools = Enum.filter(pools, &(&1.protocol == :http1))
-        _http2_pools = Enum.filter(pools, &(&1.protocol == :http2))
 
         # Count live HTTP/1.1 pools (check if process exists)
         http1_live =
           Enum.count(http1_pools, fn pool ->
-            pool.pool_name && Process.whereis(pool.pool_name) != nil
+            case pool.pool_name do
+              name when is_atom(name) and not is_nil(name) -> Process.whereis(name) != nil
+              pid when is_pid(pid) -> Process.alive?(pid)
+              _ -> false
+            end
           end)
 
         # Get live HTTP/2 connection count from detailed stats
@@ -739,8 +753,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   defp format_perf_metrics(aggregated) when is_map(aggregated) do
     build_perf_metrics_from_aggregated(aggregated)
   end
-
-  defp format_perf_metrics(_), do: empty_perf_metrics()
 
   # Shared builder: converts aggregated metrics map into the template-expected structure.
   # Used by both load_performance_metrics (from DB) and format_perf_metrics (from broadcast).

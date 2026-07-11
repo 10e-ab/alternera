@@ -87,6 +87,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
       primary? true
 
       accept [
+        # Time-ordered UUIDv7 supplied by the caller so the row routes into its
+        # weekly id-range partition instead of the catch-all default.
+        :id,
         :tenant_id,
         :period_start,
         :period_end,
@@ -230,7 +233,14 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
   end
 
   attributes do
-    uuid_primary_key :id
+    # This table is range-partitioned by `id`, which must be a time-ordered
+    # UUIDv7 so rows route into their period's weekly partition (and retention,
+    # an id/UUIDv7 time-range sweep, can prune them). A random v4 decodes to a
+    # garbage timestamp, misses every weekly bound, and falls into the catch-all
+    # `*_default` partition where it lingers forever. The aggregator supplies a
+    # `Uniq.UUID.uuid7()` id (`writable?: true` + accepted on :create); the DB
+    # column/default is left unchanged so no migration is needed.
+    uuid_primary_key :id, writable?: true
 
     # REQUIRED tenant isolation field
     attribute :tenant_id, :uuid do

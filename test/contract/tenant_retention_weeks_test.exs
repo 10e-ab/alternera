@@ -82,10 +82,10 @@ defmodule ReactiveProxy.Contract.TenantRetentionWeeksTest do
                |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 0})
                |> Ash.update(authorize?: false)
 
-      # May be caught by Ash constraint ("more than or equal to") or custom validation ("at least")
+      # May be caught by Ash constraint ("greater than or equal to") or custom validation ("at least")
       assert error_message_contains?(error, "1") and
                (error_message_contains?(error, "at least") or
-                  error_message_contains?(error, "more than or equal"))
+                  error_message_contains?(error, "greater than or equal"))
     end
 
     test "rejects negative values" do

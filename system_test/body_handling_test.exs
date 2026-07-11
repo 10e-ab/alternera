@@ -25,7 +25,6 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
   require Logger
 
   @moduletag :system_test
-  @moduletag :byte_faithful_incompatible
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
@@ -843,7 +842,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       {:ok, socket} =
         :gen_tcp.connect(
           ~c"127.0.0.1",
-          8888,
+          String.to_integer(System.get_env("PROXY_PORT", "8888")),
           [
             :binary,
             active: false,

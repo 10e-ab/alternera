@@ -459,9 +459,6 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
       nil ->
         []
 
-      [] ->
-        []
-
       samples when is_list(samples) ->
         sorted = Enum.sort(samples)
         count = length(sorted)
