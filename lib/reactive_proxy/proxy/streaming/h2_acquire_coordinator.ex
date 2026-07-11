@@ -24,6 +24,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireCoordinator do
 
   use GenServer, restart: :transient
 
+  require Logger
+
   @idle_terminate_ms 5_000
 
   @type acquire_args ::
