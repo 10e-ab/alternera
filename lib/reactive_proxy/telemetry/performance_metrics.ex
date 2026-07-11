@@ -4410,7 +4410,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
 
   defp load_db_snapshots(tenant_id, from_time, to_time) do
-    opts = [actor: ReactiveProxy.SystemActor.new()]
+    opts = [actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id]
 
     case PerformanceMetricSnapshot.for_tenant_in_range(
            %{tenant_id: tenant_id, from_time: from_time, to_time: to_time},
@@ -5693,7 +5693,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       max_requests_per_second: max_rps
     }
 
-    PerformanceMetricSnapshot.create(params, actor: ReactiveProxy.SystemActor.new())
+    PerformanceMetricSnapshot.create(params,
+      actor: ReactiveProxy.SystemActor.new(),
+      tenant: tenant_id
+    )
   end
 
   # Calculate max RPS from per-second buckets for a specific tenant

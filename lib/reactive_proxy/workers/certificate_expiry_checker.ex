@@ -76,11 +76,10 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   end
 
   defp find_expiring_tenant_certs(tenant, threshold, actor) do
+    # tenant_id filter is auto-injected by Ash multitenancy via the `tenant:` opt
     case Ash.read(
            TenantCertificate
-           |> Ash.Query.filter(
-             expr(tenant_id == ^tenant.id and active == true and valid_until <= ^threshold)
-           ),
+           |> Ash.Query.filter(expr(active == true and valid_until <= ^threshold)),
            actor: actor,
            tenant: tenant.id
          ) do
@@ -97,10 +96,12 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   end
 
   defp find_expiring_ca_certs(tenant, threshold, actor) do
+    # tenant_id filter is auto-injected by Ash multitenancy via the `tenant:` opt
     case Ash.read(
            CaCertificate
-           |> Ash.Query.filter(expr(tenant_id == ^tenant.id and valid_until <= ^threshold)),
-           actor: actor
+           |> Ash.Query.filter(expr(valid_until <= ^threshold)),
+           actor: actor,
+           tenant: tenant.id
          ) do
       {:ok, certs} ->
         Enum.map(certs, &{:ca_cert, &1.id, &1.name, &1.valid_until})
@@ -115,9 +116,10 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   end
 
   defp find_expiring_upstream_ca_certs(tenant, threshold, actor) do
+    # tenant_id filter is auto-injected by Ash multitenancy via the `tenant:` opt
     case Ash.read(
            UpstreamCaCertificate
-           |> Ash.Query.filter(expr(tenant_id == ^tenant.id and valid_until <= ^threshold)),
+           |> Ash.Query.filter(expr(valid_until <= ^threshold)),
            actor: actor,
            tenant: tenant.id
          ) do

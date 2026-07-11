@@ -233,6 +233,14 @@ defmodule ReactiveProxy.RoutingRules.CompilationStatus do
     validate string_length(:error_message, max: 5000)
   end
 
+  # CRITICAL: without this block, `Ash.read(..., tenant: tenant_id)` would
+  # silently ignore the tenant argument and return rows from EVERY tenant.
+  # Enforced by test/reactive_proxy/multitenancy_invariant_test.exs.
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   attributes do
     uuid_primary_key :id
 

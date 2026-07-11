@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
           :create,
           Map.put(@valid_message_attrs, :session_id, session.id)
         )
-        |> Ash.create(authorize?: false)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
 
       assert message.tenant_id == tenant.id
     end
@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
           :create,
           Map.merge(@valid_message_attrs, %{session_id: session.id})
         )
-        |> Ash.create(authorize?: false)
+        |> Ash.create(authorize?: false, tenant: tenant.id)
 
       assert message.tenant_id == tenant.id
       assert message.tenant_id == session.tenant_id
@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
         {:ok, message} =
           WebSocketMessage
           |> Ash.Changeset.for_create(:create, attrs)
-          |> Ash.create(authorize?: false)
+          |> Ash.create(authorize?: false, tenant: session.tenant_id)
 
         assert message.tenant_id == session.tenant_id,
                "tenant_id not set for message #{seq}"
@@ -149,7 +149,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
           :create,
           Map.merge(@valid_message_attrs, %{session_id: session1.id, sequence_number: 1})
         )
-        |> Ash.create(authorize?: false)
+        |> Ash.create(authorize?: false, tenant: tenant1.id)
 
       {:ok, msg2} =
         WebSocketMessage
@@ -157,7 +157,7 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
           :create,
           Map.merge(@valid_message_attrs, %{session_id: session2.id, sequence_number: 1})
         )
-        |> Ash.create(authorize?: false)
+        |> Ash.create(authorize?: false, tenant: tenant2.id)
 
       %{
         tenant1: tenant1,
@@ -179,17 +179,21 @@ defmodule ReactiveProxy.Contract.WebSocketMessageTenantIdTest do
       assert msg2.tenant_id == tenant2.id
     end
 
-    test "can filter messages by tenant_id", %{tenant1: tenant1, msg1: msg1} do
+    test "can filter messages by tenant_id", %{tenant1: tenant1, msg1: msg1, msg2: msg2} do
       tenant1_id = tenant1.id
 
       {:ok, messages} =
         WebSocketMessage
         |> Ash.Query.filter(expr(tenant_id == ^tenant1_id))
-        |> Ash.read(authorize?: false)
+        |> Ash.read(authorize?: false, tenant: tenant1.id)
+
+      message_ids = Enum.map(messages, & &1.id)
 
       assert messages != []
       assert Enum.all?(messages, &(&1.tenant_id == tenant1.id))
-      assert msg1.id in Enum.map(messages, & &1.id)
+      assert msg1.id in message_ids
+      # Cross-tenant isolation: tenant2's message must not appear under tenant1.
+      refute msg2.id in message_ids
     end
   end
 end

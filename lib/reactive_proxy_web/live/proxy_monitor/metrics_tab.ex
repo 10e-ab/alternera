@@ -1070,7 +1070,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     snapshots =
       PerformanceMetricSnapshot.for_tenant_in_range!(
         %{tenant_id: tenant_id, from_time: from, to_time: to},
-        actor: ReactiveProxy.SystemActor.new()
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: tenant_id
       )
 
     {:ok, snapshots}

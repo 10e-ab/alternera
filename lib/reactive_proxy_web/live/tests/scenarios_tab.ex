@@ -990,23 +990,29 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   end
 
   defp load_available_environments(socket) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+    # Skip the DB call entirely when the variables feature is off — environments
+    # are part of the variables feature, and the UI hides the selector anyway.
+    if ReactiveProxy.Licensing.feature_enabled?(:variables) do
+      tenant_id = socket.assigns.tenant_id
+      current_user = socket.assigns.current_user
 
-    try do
-      Environment
-      |> Ash.Query.sort(name: :asc)
-      |> Ash.read!(actor: current_user, tenant: tenant_id)
-      |> Enum.map(fn env ->
-        %{id: env.id, name: env.name}
-      end)
-    rescue
-      error ->
-        Logger.warning(
-          "Failed to load available environments for tenant #{tenant_id}: #{inspect(error)}"
-        )
+      try do
+        Environment
+        |> Ash.Query.sort(name: :asc)
+        |> Ash.read!(actor: current_user, tenant: tenant_id)
+        |> Enum.map(fn env ->
+          %{id: env.id, name: env.name}
+        end)
+      rescue
+        error ->
+          Logger.warning(
+            "Failed to load available environments for tenant #{tenant_id}: #{inspect(error)}"
+          )
 
-        []
+          []
+      end
+    else
+      []
     end
   end
 

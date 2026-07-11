@@ -103,7 +103,7 @@ defmodule ReactiveProxy.Contract.EnvironmentsApi.DeleteTest do
           %{key: "TEST_VAR", value: "test", environment_id: env.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn

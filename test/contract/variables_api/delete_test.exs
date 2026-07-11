@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
           %{key: "TO_DELETE", value: "delete me", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn
@@ -85,7 +85,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
           %{key: "OTHER", value: "other", is_global: true},
           tenant: other_tenant.id
         )
-        |> Ash.create(tenant: other_tenant.id)
+        |> Ash.create(tenant: other_tenant.id, authorize?: false)
 
       conn =
         conn
@@ -103,7 +103,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.DeleteTest do
           %{key: "SECRET", value: "super-secret", is_secret: true, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn

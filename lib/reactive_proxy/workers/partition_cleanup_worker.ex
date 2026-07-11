@@ -30,7 +30,11 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: 300, fields: [:args, :queue]]
+    # Use Oban's default unique fields ([:worker, :args]) so the dedup check is
+    # scoped to *this* worker. Specifying `fields: [:args, :queue]` (without
+    # :worker) caused cross-worker conflicts with other :maintenance-queue
+    # workers — see PartitionMaintenanceWorker for the full story.
+    unique: [period: 300]
 
   require Logger
 

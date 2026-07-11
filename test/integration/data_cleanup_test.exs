@@ -10,9 +10,6 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
 
   use ReactiveProxy.DataCase
 
-  require Ash.Query
-  import Ash.Expr
-
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Monitoring.CleanupStats
   alias ReactiveProxy.Workers.DataCleanupWorker
@@ -51,8 +48,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
       # Verify cleanup stats recorded in database
       cleanup_stats =
         CleanupStats
-        |> Ash.Query.filter(expr(tenant_id == ^tenant.id))
-        |> Ash.read!(authorize?: false)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
 
       assert length(cleanup_stats) == 1
       cleanup_stat = hd(cleanup_stats)
@@ -172,15 +168,15 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
       assert :ok = DataCleanupWorker.perform(%Oban.Job{args: %{}})
 
       # Verify jobs were queued (in test mode they execute immediately)
-      # We can check by looking for CleanupStats records
-      stats = CleanupStats |> Ash.read!(authorize?: false)
+      # CleanupStats is multitenant; read per-tenant and verify each has at least one record.
+      tenant1_stats = CleanupStats |> Ash.read!(authorize?: false, tenant: tenant1.id)
+      tenant2_stats = CleanupStats |> Ash.read!(authorize?: false, tenant: tenant2.id)
 
-      tenant_ids = Enum.map(stats, & &1.tenant_id) |> MapSet.new()
-      expected_ids = MapSet.new([tenant1.id, tenant2.id])
+      assert tenant1_stats != [],
+             "Expected tenant1 (#{tenant1.id}) to have cleanup stats after cron run"
 
-      # Verify our test tenants have cleanup stats (there may be other tenants from other tests)
-      assert MapSet.subset?(expected_ids, tenant_ids),
-             "Expected tenant IDs #{inspect(expected_ids)} to be a subset of #{inspect(tenant_ids)}"
+      assert tenant2_stats != [],
+             "Expected tenant2 (#{tenant2.id}) to have cleanup stats after cron run"
     end
   end
 end

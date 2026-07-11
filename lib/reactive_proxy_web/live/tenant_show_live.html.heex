@@ -132,7 +132,11 @@
       <:tab id="proxy" label="Proxy Users" />
       <:tab id="certificates" label="Certificates" />
       <:tab id="ssl_verification" label="SSL Verification" />
-      <:tab id="variables" label="Variables" />
+      <:tab
+        :if={ReactiveProxy.Licensing.feature_enabled?(:variables)}
+        id="variables"
+        label="Variables"
+      />
       <:tab id="notifications" label="Notifications" />
       <:tab id="storage" label="Storage" />
       <:tab id="history" label="History" />
@@ -190,12 +194,20 @@
         timezone={@timezone}
       />
     <% "variables" -> %>
-      <.live_component
-        module={VariablesTab}
-        id="variables-tab"
-        tenant={@tenant}
-        current_user={@current_user}
-      />
+      <%= if ReactiveProxy.Licensing.feature_enabled?(:variables) do %>
+        <.live_component
+          module={VariablesTab}
+          id="variables-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+        />
+      <% else %>
+        <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
+          <p class="text-sm text-gray-500 dark:text-gray-400">
+            Variables are not available on your current plan.
+          </p>
+        </div>
+      <% end %>
     <% "notifications" -> %>
       <.live_component
         module={NotificationsTab}

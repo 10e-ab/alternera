@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       params = %{
         "data" => %{
@@ -173,7 +173,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
           %{key: "DUPLICATE", value: "original", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       params = %{
         "data" => %{
@@ -200,12 +200,12 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
       {:ok, env1} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Dev"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, env2} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Prod"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, _var} =
         ReactiveProxy.Testing.Variable
@@ -214,7 +214,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.CreateTest do
           %{key: "URL", value: "dev.example.com", environment_id: env1.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       params = %{
         "data" => %{

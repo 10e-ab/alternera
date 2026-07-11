@@ -1,0 +1,167 @@
+name: Sobelow Low-Threshold Audit
+
+# Weekly audit of low-confidence Sobelow findings. .sobelow-conf sets
+# threshold: medium (so low-confidence findings are filtered out of every
+# scan), and elixir.yml further passes --exit=high on the CLI so PR CI only
+# fails on high findings. This workflow re-runs the scan at low threshold to
+# surface anything the medium filter is hiding, reporting via a non-blocking
+# GitHub issue. See PR #59 for the rationale.
+on:
+  schedule:
+    # Sundays at 00:00 UTC
+    - cron: '0 0 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  packages: read
+
+jobs:
+  audit:
+    name: Run sobelow at low threshold
+    runs-on: self-hosted
+
+    container:
+      image: ghcr.io/${{ github.repository }}/ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    env:
+      MIX_ENV: test
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Fix workspace ownership
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
+    - name: Restore dependencies cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          deps
+          _build
+        key: mix-${{ hashFiles('**/mix.lock') }}
+        restore-keys: mix-
+
+    - name: Fix cache ownership
+      run: chown -R ci:ci deps _build 2>/dev/null || true
+    - name: Install dependencies
+      run: runuser -u ci -- mix deps.get
+    - name: Compile
+      # Sobelow analyses compiled BEAM files. The main CI gets implicit
+      # compilation from `mix test`; this workflow skips tests, so a cold
+      # cache or partial cache restore would leave _build empty and produce
+      # incomplete scans without an explicit compile step.
+      run: runuser -u ci -- mix compile
+
+    - name: Sobelow (low threshold)
+      id: sobelow
+      run: |
+        # CLI flags override .sobelow-conf's threshold/exit, so this scans
+        # at low regardless of the medium settings checked into the repo.
+        # --no-skip bypasses .sobelow-conf's `skip: true`, which would
+        # otherwise cause inline `# sobelow_skip [...]` annotations to hide
+        # findings from the audit too — and the whole point of this
+        # workflow is to re-surface what the normal scan filters out.
+        # The ignore list (Config.CSP, Config.HTTPS) is intentionally
+        # retained since those are global concerns Sobelow can't detect.
+        set +e
+        output=$(runuser -u ci -- mix sobelow --threshold low --exit low --no-skip -i Config.CSP,Config.HTTPS --compact 2>&1)
+        exit_code=$?
+        set -e
+        echo "$output"
+        # Use a random heredoc delimiter so a literal "EOF"-like string in
+        # sobelow's output (file paths, error messages) can't truncate the
+        # GITHUB_OUTPUT value.
+        delimiter=$(openssl rand -hex 16)
+        echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
+        echo "output<<$delimiter" >> $GITHUB_OUTPUT
+        echo "$output" >> $GITHUB_OUTPUT
+        echo "$delimiter" >> $GITHUB_OUTPUT
+        # Never fail the workflow — findings are reported via issue, not exit code.
+        exit 0
+
+    - name: Ensure security-audit label exists
+      if: steps.sobelow.outputs.exit_code != '0'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          try {
+            await github.rest.issues.getLabel({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'security-audit'
+            });
+          } catch (e) {
+            if (e.status === 404) {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: 'security-audit',
+                color: 'd93f0b',
+                description: 'Findings from scheduled security audits (non-blocking)'
+              });
+            } else {
+              throw e;
+            }
+          }
+
+    - name: Report findings to GitHub issue
+      if: steps.sobelow.outputs.exit_code != '0'
+      uses: actions/github-script@v7
+      env:
+        SOBELOW_OUTPUT: ${{ steps.sobelow.outputs.output }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      with:
+        script: |
+          const output = process.env.SOBELOW_OUTPUT;
+          const runUrl = process.env.RUN_URL;
+          const date = new Date().toISOString().slice(0, 10);
+
+          const body = [
+            `Sobelow scan at low threshold produced findings on ${date}.`,
+            ``,
+            `Workflow run: ${runUrl}`,
+            ``,
+            `<details><summary>Sobelow output</summary>`,
+            ``,
+            '```',
+            output,
+            '```',
+            ``,
+            `</details>`,
+            ``,
+            `These findings are below the medium threshold enforced in the main CI (see \`.sobelow-conf\`). Triage at your convenience — closing this issue is fine; the next scheduled run will reopen one if findings persist.`
+          ].join('\n');
+
+          // Reuse an open issue if one exists, otherwise create a new one.
+          const existing = await github.rest.issues.listForRepo({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            labels: 'security-audit',
+            state: 'open',
+            sort: 'created',
+            direction: 'desc',
+            per_page: 1
+          });
+
+          if (existing.data.length > 0) {
+            const issueNumber = existing.data[0].number;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body: body
+            });
+            core.info(`Posted update to existing issue #${issueNumber}`);
+          } else {
+            const created = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Sobelow low-threshold audit findings (${date})`,
+              body: body,
+              labels: ['security-audit']
+            });
+            core.info(`Opened new issue #${created.data.number}`);
+          }

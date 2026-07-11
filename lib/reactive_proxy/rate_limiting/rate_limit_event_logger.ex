@@ -81,7 +81,12 @@ defmodule ReactiveProxy.RateLimiting.RateLimitEventLogger do
   end
 
   defp create_with_retry(event_type, attrs, backoffs) do
-    case RateLimitEvent.create(attrs, actor: ReactiveProxy.SystemActor.new()) do
+    # RateLimitEvent is attribute-multitenant — Ash requires the tenant
+    # context alongside the actor (every attrs map carries :tenant_id).
+    case RateLimitEvent.create(attrs,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: attrs.tenant_id
+         ) do
       {:ok, _event} ->
         :ok
 

@@ -23,7 +23,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{name: "Production"},
           tenant: tenant.id
         )
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       {:ok, tenant_id: tenant.id, environment_id: env.id}
     end
@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "BASE_URL", value: "https://api.example.com", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       # Test the substitution logic with a sample probe URL
       probe_url = "{{BASE_URL}}/health"
@@ -55,7 +55,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "API_KEY", value: "secret-token-123", is_secret: true, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       headers = %{
         "Authorization" => "Bearer {{API_KEY}}",
@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "CLIENT_ID", value: "my-client-123", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       body = ~s({"client_id": "{{CLIENT_ID}}", "action": "test"})
 
@@ -114,7 +114,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "BASE_URL", value: "https://example.com", is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       url_with_missing_var = "{{BASE_URL}}/{{MISSING_SECRET}}"
       variables = VariableSubstitutor.load_variables(tenant_id, nil)
@@ -136,7 +136,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "API_KEY", value: "super-secret-key-abc123", is_secret: true, is_global: true},
           tenant: tenant.id
         )
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       {:ok, _var2} =
         Variable
@@ -145,7 +145,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "BASE_URL", value: "https://api.example.com", is_secret: false, is_global: true},
           tenant: tenant.id
         )
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       {:ok, tenant_id: tenant.id}
     end
@@ -183,13 +183,13 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
       {:ok, dev_env} =
         Environment
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: tenant.id)
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       # Second environment is created inactive
       {:ok, prod_env} =
         Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant.id)
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       # Activate the Production environment
       {:ok, _prod_env} =
@@ -206,7 +206,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "BASE_URL", value: "https://global.example.com", is_global: true},
           tenant: tenant.id
         )
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       # Dev environment override
       {:ok, _dev_var} =
@@ -216,7 +216,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "BASE_URL", value: "https://dev.example.com", environment_id: dev_env.id},
           tenant: tenant.id
         )
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       # Prod environment override
       {:ok, _prod_var} =
@@ -226,7 +226,7 @@ defmodule ReactiveProxy.Integration.ProbeVariableSubstitutionTest do
           %{key: "BASE_URL", value: "https://prod.example.com", environment_id: prod_env.id},
           tenant: tenant.id
         )
-        |> Ash.create(tenant: tenant.id)
+        |> Ash.create(tenant: tenant.id, authorize?: false)
 
       {:ok, tenant_id: tenant.id, dev_env_id: dev_env.id, prod_env_id: prod_env.id}
     end

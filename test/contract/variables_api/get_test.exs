@@ -51,7 +51,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
           },
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn
@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
           %{key: "API_KEY", value: "super-secret", is_secret: true, is_global: true},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn
@@ -108,7 +108,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
           %{key: "OTHER", value: "other", is_global: true},
           tenant: other_tenant.id
         )
-        |> Ash.create(tenant: other_tenant.id)
+        |> Ash.create(tenant: other_tenant.id, authorize?: false)
 
       conn =
         conn
@@ -125,7 +125,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
       {:ok, env} =
         ReactiveProxy.Testing.Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant_id)
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       {:ok, var} =
         ReactiveProxy.Testing.Variable
@@ -134,7 +134,7 @@ defmodule ReactiveProxy.Contract.VariablesApi.GetTest do
           %{key: "PROD_URL", value: "https://prod.com", environment_id: env.id},
           tenant: tenant_id
         )
-        |> Ash.create(tenant: tenant_id)
+        |> Ash.create(tenant: tenant_id, authorize?: false)
 
       conn =
         conn

@@ -22,7 +22,13 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: 3600, fields: [:queue]]
+    # Use Oban's default unique fields ([:worker, :args]) so the dedup check is
+    # scoped to *this* worker. Specifying `fields: [:queue]` (without :worker)
+    # caused cross-worker conflicts: when Oban.Plugins.Cron enqueued multiple
+    # workers in the same :maintenance queue inside one transaction, the
+    # second/third insert's unique check matched the first insert's row and
+    # silently dropped them — sibling cron jobs never ran for weeks.
+    unique: [period: 3600]
 
   require Logger
 
@@ -78,21 +84,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     Logger.info("Starting partition maintenance", tenant_count: length(tenants))
 
     # Move misrouted rows FIRST - rows in the top-level default partition
-    # block creation of new tenant partitions (PostgreSQL check_violation).
-    #
-    # This is best-effort: it must never abort the run, because creating
-    # future partitions (below) is what prevents new traffic from piling into
-    # the default partitions in the first place. If moving raises, log and
-    # continue so partition creation still happens.
-    try do
-      move_misrouted_rows()
-    rescue
-      error ->
-        Logger.error(
-          "move_misrouted_rows failed, continuing with partition creation: " <>
-            Exception.format(:error, error, __STACKTRACE__)
-        )
-    end
+    # block creation of new tenant partitions (PostgreSQL check_violation)
+    move_misrouted_rows()
 
     for tenant <- tenants do
       maintain_tenant(tenant)
@@ -225,20 +218,25 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     default_table = Naming.default_partition(table_type)
 
     # Query distinct tenant/date groups from the default partition.
-    # For most tables, extract date from UUIDv7 id (encodes insertion time).
-    # For passthrough_stats, use period_start instead — aggregate records have
-    # IDs encoding creation time, not the period they represent.
+    # Most tables encode insertion time in a UUIDv7 id, but a few use a
+    # different timestamp column because their ids aren't time-ordered
+    # (e.g. Ash's `uuid_primary_key` generates UUIDv4, and aggregate records
+    # have ids encoding creation time, not the period they represent).
+    # Rows whose computed date is NULL are filtered — Period.from_date/2 would
+    # crash on nil, so without the filter a single such row poisons the whole
+    # maintenance run.
     date_expr =
-      if table_type == :passthrough_stats do
-        "period_start::date"
-      else
-        "uuid_extract_timestamp(id)::date"
+      case table_type do
+        :passthrough_stats -> "period_start::date"
+        :performance_metrics -> "snapshot_at::date"
+        _ -> "uuid_extract_timestamp(id)::date"
       end
 
     sql = """
     SELECT DISTINCT tenant_id::text,
            #{date_expr} AS row_date
     FROM #{default_table}
+    WHERE #{date_expr} IS NOT NULL
     LIMIT 1000
     """
 
@@ -276,25 +274,9 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     |> Enum.reduce(0, fn {tenant_id, tenant_rows}, count ->
       interval = get_tenant_interval(tenant_id)
 
-      # Rows whose date could not be derived (non-UUIDv7 id, or a null
-      # period_start) yield a nil date. They cannot be assigned to a time
-      # period, so they cannot be moved — skip them instead of crashing the
-      # whole maintenance run (a single such "poison pill" row previously
-      # raised FunctionClauseError in Period.from_date/2 and blocked all
-      # future-partition creation).
-      {datable_rows, undatable_rows} =
-        Enum.split_with(tenant_rows, fn [_tid, date] -> not is_nil(date) end)
-
-      if undatable_rows != [] do
-        Logger.warning(
-          "Skipping #{length(undatable_rows)} misrouted #{table_type} rows for tenant " <>
-            "#{tenant_id} with no extractable date (non-UUIDv7 id or null period)"
-        )
-      end
-
       # Get unique periods for this tenant
       periods =
-        datable_rows
+        tenant_rows
         |> Enum.map(fn [_tid, date] -> Period.from_date(interval, date) end)
         |> Enum.uniq_by(& &1.start_date)
 
@@ -313,20 +295,19 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
 
     {range_start, range_end} = Period.date_range(period)
 
-    # Convert string UUIDs to binary for Postgrex parameterized queries. These
-    # are passed as bound params ($2/$3) against a uuid column, so they must be
-    # 16-byte binaries — not the string form returned by UUIDv7.from_date/1.
+    # Convert string UUIDs to 16-byte binaries — Postgrex strictly typechecks
+    # `uuid` parameters and will reject the string form even with an `::uuid` cast.
+    {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
     {:ok, uuid_start} = Ecto.UUID.dump(UUIDv7.from_date(range_start))
     {:ok, uuid_end} = Ecto.UUID.dump(UUIDv7.from_date(range_end))
-    {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
 
     # Check if rows exist in the default partition for this tenant/period
     count_sql = """
     SELECT COUNT(*)
     FROM #{default_table}
     WHERE tenant_id = $1
-      AND id >= $2::uuid
-      AND id < $3::uuid
+      AND id >= $2
+      AND id < $3
     """
 
     case Repo.query(count_sql, [tenant_uuid_binary, uuid_start, uuid_end]) do
@@ -447,15 +428,16 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
       Logger.info("Reached max rows per run limit (#{@max_rows_per_run}), stopping batch")
       total_moved
     else
-      # Use CTE to atomically delete and insert in one query
+      # Use CTE to atomically delete and insert in one query.
+      # All three params are pre-dumped to 16-byte UUID binaries in move_partition_rows/3.
       move_sql = """
       WITH moved AS (
         DELETE FROM #{default_table}
         WHERE id IN (
           SELECT id FROM #{default_table}
           WHERE tenant_id = $1
-            AND id >= $2::uuid
-            AND id < $3::uuid
+            AND id >= $2
+            AND id < $3
           LIMIT #{@batch_size}
         )
         RETURNING *

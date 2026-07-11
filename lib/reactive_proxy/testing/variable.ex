@@ -255,8 +255,43 @@ defmodule ReactiveProxy.Testing.Variable do
       authorize_if always()
     end
 
-    policy action_type(:create) do
+    # Feature gate: variables resource is only accessible when the
+    # :variables licensing feature is enabled.
+    #
+    # NOTE: the three `bypass` policies above (AshAuthentication interaction,
+    # super_admin via SuperAdminCheck, system actors) short-circuit before
+    # this check, so those actors are NOT subject to the feature gate.
+    # That is intentional: background workers must run regardless of
+    # licensing, and super_admin bypass is itself controlled by the
+    # :super_admin_bypass feature flag inside SuperAdminCheck.
+    #
+    # Any new `bypass` policy added above this line will likewise be exempt
+    # from the :variables feature gate. If that is not the desired behavior
+    # for a new actor type, gate it inside the bypass condition or place
+    # the new policy below this block.
+    #
+    # IMPORTANT: `authorize_if always()` is intentional and load-bearing,
+    # but for a subtle reason specific to Ash read action semantics.
+    # `forbid_unless` returns :forbidden (feature off) or :unknown (feature
+    # on, no opinion). :unknown alone leaves the action without an explicit
+    # :authorized verdict, and Ash only converts the role policies' below
+    # `authorize_if expr(...)` clauses into row-level SQL filters when the
+    # action has already been granted authorization. Without the trailing
+    # `authorize_if always()`, legitimate members would see `{:ok, []}`
+    # (zero rows returned) on read instead of their tenant's variables.
+    #
+    # NB: for write resources where every action type is covered by an
+    # explicit role policy below, this pattern is safe; on a resource where
+    # some action paths are unguarded, `authorize_if always()` here would
+    # over-authorize — a footgun if this pattern is copied elsewhere.
+    policy always() do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
       authorize_if always()
+    end
+
+    policy action_type(:create) do
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin]}
     end
 
     policy action_type([:update, :destroy]) do

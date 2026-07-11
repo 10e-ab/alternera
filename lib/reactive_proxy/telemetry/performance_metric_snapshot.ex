@@ -185,6 +185,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     end
   end
 
+  # CRITICAL: without this block, `Ash.read(..., tenant: tenant_id)` would
+  # silently ignore the tenant argument and return rows from EVERY tenant.
+  # Enforced by test/reactive_proxy/multitenancy_invariant_test.exs.
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   attributes do
     # `for_tenant_in_range`/`load_db_snapshots` filter snapshots by `id`
     # against UUIDv7 (time-ordered) bounds derived from the requested time

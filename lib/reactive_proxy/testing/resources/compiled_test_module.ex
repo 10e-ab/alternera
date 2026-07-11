@@ -317,6 +317,14 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
     validate string_length(:source_code, max: 1_000_000)
   end
 
+  # CRITICAL: without this block, `Ash.read(..., tenant: tenant_id)` would
+  # silently ignore the tenant argument and return rows from EVERY tenant.
+  # Enforced by test/reactive_proxy/multitenancy_invariant_test.exs.
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
   attributes do
     uuid_primary_key :id
 
