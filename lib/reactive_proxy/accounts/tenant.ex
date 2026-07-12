@@ -273,6 +273,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
       # Create database partitions for the new tenant to prevent rows
       # from landing in the default partition
       change ReactiveProxy.Accounts.Changes.CreateTenantPartitions
+
+      # Auto-provision a default per-tenant MITM CA so every active tenant owns
+      # its own CA (async; no-op under the SQL sandbox in tests)
+      change ReactiveProxy.Accounts.Changes.GenerateTenantCa
     end
 
     update :update do
