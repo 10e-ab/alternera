@@ -412,96 +412,35 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     end
   end
 
-  describe "serial file management" do
-    test "creates serial file if missing" do
+  describe "certificate serials" do
+    test "signs leaves with unique random serials and writes no serial file" do
       {:ok, _pid} = CertificateManager.start_link()
 
-      serial_file = Path.join(@test_ca_dir, "ca-cert.srl")
-      assert File.exists?(serial_file)
+      {:ok, cert1, _} = CertificateManager.get_certificate_for_domain("rand-serial-1.com")
+      {:ok, cert2, _} = CertificateManager.get_certificate_for_domain("rand-serial-2.com")
 
-      # Should contain a valid serial number
-      content = File.read!(serial_file)
-      assert content =~ ~r/^[0-9A-F]+$/
+      s1 = read_serial(cert1)
+      s2 = read_serial(cert2)
+
+      # Random 128-bit serials: distinct, and far longer than the old 01/02
+      # counter the shared .srl file used to produce.
+      assert s1 != s2
+      assert String.length(s1) >= 16
+      assert String.length(s2) >= 16
+
+      # No shared serial file is created anymore.
+      refute File.exists?(Path.join(@test_ca_dir, "ca-cert.srl"))
+
+      # The leaf must actually verify against the CA that signed it — the whole
+      # point of signing. (Confirms -set_serial didn't break the chain.)
+      {vout, code} = System.cmd("openssl", ["verify", "-CAfile", @test_ca_cert, cert1])
+      assert code == 0, "leaf did not verify against the CA: #{vout}"
     end
+  end
 
-    test "increments serial number for each certificate" do
-      {:ok, _pid} = CertificateManager.start_link()
-
-      serial_file = Path.join(@test_ca_dir, "ca-cert.srl")
-
-      # Get initial serial
-      initial_serial = File.read!(serial_file) |> String.trim()
-
-      # Generate a certificate
-      {:ok, _, _} = CertificateManager.get_certificate_for_domain("serial1.com")
-
-      # Serial should be incremented
-      new_serial = File.read!(serial_file) |> String.trim()
-      assert new_serial != initial_serial
-    end
-
-    test "repairs corrupted serial file" do
-      {:ok, pid} = CertificateManager.start_link()
-      ref = Process.monitor(pid)
-      GenServer.stop(pid, :normal)
-
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _} -> :ok
-      after
-        1000 -> :ok
-      end
-
-      serial_file = Path.join(@test_ca_dir, "ca-cert.srl")
-
-      # Corrupt the serial file
-      File.write!(serial_file, "INVALID_SERIAL")
-
-      # Should repair on restart
-      {:ok, _pid2} = CertificateManager.start_link()
-
-      # Serial file should be valid again
-      content = File.read!(serial_file)
-      assert content =~ ~r/^[0-9A-F]+$/
-    end
-
-    test "serial hex is always even length (OpenSSL requires it)" do
-      # Regression: serials whose natural hex is odd-length (e.g. 0x110 -> "110")
-      # were written verbatim, and `openssl x509 -CAserial` rejects them with
-      # "a2i_ASN1_INTEGER: odd number of chars", wedging all cert signing.
-      for {n, expected} <- [
-            {1, "01"},
-            {15, "0F"},
-            {16, "10"},
-            {255, "FF"},
-            {256, "0100"},
-            {272, "0110"},
-            {273, "0111"}
-          ] do
-        hex = CertificateManager.even_length_serial_hex(n)
-        assert hex == expected
-        assert rem(String.length(hex), 2) == 0, "#{n} -> #{hex} is odd length"
-      end
-    end
-
-    test "repairs an odd-length (but valid hex) serial by padding, preserving value" do
-      {:ok, pid} = CertificateManager.start_link()
-      ref = Process.monitor(pid)
-      GenServer.stop(pid, :normal)
-
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _} -> :ok
-      after
-        1000 -> :ok
-      end
-
-      serial_file = Path.join(@test_ca_dir, "ca-cert.srl")
-      File.write!(serial_file, "110\n")
-
-      {:ok, _pid2} = CertificateManager.start_link()
-
-      content = String.trim(File.read!(serial_file))
-      assert content == "0110"
-      assert rem(String.length(content), 2) == 0
-    end
+  defp read_serial(cert_file) do
+    {out, 0} = System.cmd("openssl", ["x509", "-in", cert_file, "-noout", "-serial"])
+    [_, serial] = Regex.run(~r/serial=([0-9A-Fa-f]+)/, out)
+    serial
   end
 end
