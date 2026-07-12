@@ -335,13 +335,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       e ->
         Logger.error(
           "[Streaming.Recording] failed to record exchange: #{inspect(e)}\n" <>
-            Exception.format_stacktrace(__STACKTRACE__)
+            Exception.format_stacktrace(__STACKTRACE__),
+          exch_id: acc.record_id
         )
 
         :noop
     catch
       :exit, reason ->
-        Logger.error("[Streaming.Recording] exit while recording exchange: #{inspect(reason)}")
+        Logger.error("[Streaming.Recording] exit while recording exchange: #{inspect(reason)}",
+          exch_id: acc.record_id
+        )
+
         :noop
     end
   end

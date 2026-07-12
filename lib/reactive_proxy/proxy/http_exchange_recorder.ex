@@ -179,13 +179,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
 
     record_fn = fn ->
-      try do
-        record_exchange(prepared_request, response, response_time_us, retry_count)
-      rescue
-        error ->
-          Logger.error("Error recording HTTP exchange: #{inspect(error)}")
-          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
-      end
+      with_exch_id(prepared_request[:record_id], fn ->
+        try do
+          record_exchange(prepared_request, response, response_time_us, retry_count)
+        rescue
+          error ->
+            Logger.error("Error recording HTTP exchange: #{inspect(error)}")
+            Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+        end
+      end)
     end
 
     if scenario_execution_id do
@@ -242,40 +244,42 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     scenario_execution_id = Map.get(headers, "REACTIVE-PROXY-SCENARIO-EXECUTION-ID")
 
     commit_fn = fn ->
-      try do
-        tenant_id = prepared_request.tenant_id
-        tenant = load_tenant_settings(tenant_id)
+      with_exch_id(record_id, fn ->
+        try do
+          tenant_id = prepared_request.tenant_id
+          tenant = load_tenant_settings(tenant_id)
 
-        request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
+          request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
 
-        response_storage =
-          store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
+          response_storage =
+            store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
 
-        attrs =
-          build_exchange_attrs(
-            prepared_request,
-            request_storage,
-            response,
-            response_storage,
-            response_time_us,
-            retry_count
-          )
+          attrs =
+            build_exchange_attrs(
+              prepared_request,
+              request_storage,
+              response,
+              response_storage,
+              response_time_us,
+              retry_count
+            )
 
-        now = DateTime.utc_now()
-        db_record = attrs_to_db_record(attrs, record_id, now)
-        full_exchange = build_exchange_from_attrs(attrs, record_id, now)
-        buffer_opts = build_buffer_opts(prepared_request, attrs)
+          now = DateTime.utc_now()
+          db_record = attrs_to_db_record(attrs, record_id, now)
+          full_exchange = build_exchange_from_attrs(attrs, record_id, now)
+          buffer_opts = build_buffer_opts(prepared_request, attrs)
 
-        if exchange_buffer_enabled?() do
-          ExchangeBuffer.record_exchange_async(db_record, full_exchange, buffer_opts)
-        else
-          do_direct_insert(db_record, full_exchange, prepared_request, attrs)
+          if exchange_buffer_enabled?() do
+            ExchangeBuffer.record_exchange_async(db_record, full_exchange, buffer_opts)
+          else
+            do_direct_insert(db_record, full_exchange, prepared_request, attrs)
+          end
+        rescue
+          error ->
+            Logger.error("Error committing HTTP exchange: #{inspect(error)}")
+            Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
         end
-      rescue
-        error ->
-          Logger.error("Error committing HTTP exchange: #{inspect(error)}")
-          Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
-      end
+      end)
     end
 
     if scenario_execution_id do
@@ -441,19 +445,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         content_type \\ "text/plain"
       ) do
     Task.start(fn ->
-      try do
-        record_failed_exchange(
-          prepared_request,
-          error_reason,
-          response_time_us,
-          status_code,
-          error_body,
-          content_type
-        )
-      rescue
-        error ->
-          Logger.error("Error recording failed HTTP exchange: #{inspect(error)}")
-      end
+      with_exch_id(prepared_request[:record_id], fn ->
+        try do
+          record_failed_exchange(
+            prepared_request,
+            error_reason,
+            response_time_us,
+            status_code,
+            error_body,
+            content_type
+          )
+        rescue
+          error ->
+            Logger.error("Error recording failed HTTP exchange: #{inspect(error)}")
+        end
+      end)
     end)
   end
 
@@ -498,8 +504,34 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   # Private functions
 
+  # Scope `exch_id` Logger metadata to `fun` so every log line emitted while
+  # recording an exchange carries the same id we persist as the DB row `id`
+  # (rendered via the formatter's `:exch_id` metadata key). Recording normally
+  # runs in a short-lived per-exchange Task, but a few entry points also run
+  # synchronously on the caller's long-lived codec / ExchangeBuffer process —
+  # restoring the prior value prevents a stale `exch_id` from bleeding into
+  # that process's later, unrelated log lines. A nil `record_id` removes the
+  # key rather than logging `exch_id=`.
+  defp with_exch_id(record_id, fun) do
+    prev = Logger.metadata()[:exch_id]
+    Logger.metadata(exch_id: record_id)
+
+    try do
+      fun.()
+    after
+      Logger.metadata(exch_id: prev)
+    end
+  end
+
   defp record_mock_exchange(exchange_data) do
     record_id = Uniq.UUID.uuid7()
+
+    with_exch_id(record_id, fn ->
+      do_record_mock_exchange(exchange_data, record_id)
+    end)
+  end
+
+  defp do_record_mock_exchange(exchange_data, record_id) do
     now = DateTime.utc_now()
 
     # The exchange_data already has all fields from the caller.
@@ -1762,6 +1794,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   # Create test execution for spy tests after exchange is created
   defp create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers) do
+    # This can run in the ExchangeBuffer process (via
+    # create_test_execution_from_result/1, after the bulk insert), not just the
+    # per-exchange recording Task — scope+restore so exch_id doesn't leak into
+    # the buffer's subsequent unrelated log lines.
+    with_exch_id(exchange_id, fn ->
+      do_create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers)
+    end)
+  end
+
+  defp do_create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers) do
     alias ReactiveProxy.Testing.TestExecutionRecorder
 
     # Only create if we have assertion results (evaluation was done)

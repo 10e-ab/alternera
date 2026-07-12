@@ -174,7 +174,7 @@ config :reactive_proxy, :log_rotation, debug: [enabled: true]
 # Console configuration
 config :logger, :console,
   format: "$metadata[$level] $message\n",
-  metadata: [:request_id, :con_id, :ten_id]
+  metadata: [:request_id, :con_id, :ten_id, :exch_id]
 
 # Set a higher stacktrace during development. Avoid configuring such
 # in production as building large stacktraces may be expensive.
