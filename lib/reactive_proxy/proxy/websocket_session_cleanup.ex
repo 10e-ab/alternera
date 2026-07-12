@@ -21,6 +21,11 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
   ## Options
   - `:stale_after_minutes` - Number of minutes after which a connected session is considered stale (default: 5)
   - `:tenant_id` - Specific tenant to clean up (if not provided, cleans all tenants)
+  - `:instance_id` - When set, only sessions owned by this instance are
+    considered. This scopes the sweep to the caller's own sessions so, in a
+    multi-instance deployment, one instance never closes another instance's
+    live sessions. Sessions owned by DEAD instances (and legacy `NULL`-instance
+    rows) are handled by the cluster-wide `OrphanSweepWorker` instead.
 
   ## Returns
   - `{:ok, count}` - Number of sessions cleaned up
@@ -29,15 +34,16 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
   def cleanup_stale_sessions(opts \\ []) do
     stale_after_minutes = Keyword.get(opts, :stale_after_minutes, 5)
     tenant_id = Keyword.get(opts, :tenant_id)
+    instance_id = Keyword.get(opts, :instance_id)
 
     if tenant_id do
-      cleanup_for_tenant(tenant_id, stale_after_minutes)
+      cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id)
     else
-      cleanup_all_tenants(stale_after_minutes)
+      cleanup_all_tenants(stale_after_minutes, instance_id)
     end
   end
 
-  defp cleanup_all_tenants(stale_after_minutes) do
+  defp cleanup_all_tenants(stale_after_minutes, instance_id) do
     # Get all distinct tenant_ids from websocket_sessions
     case SQL.query(
            Repo,
@@ -50,7 +56,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
 
         results =
           Enum.map(tenant_ids, fn tenant_id ->
-            cleanup_for_tenant(tenant_id, stale_after_minutes)
+            cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id)
           end)
 
         total_cleaned =
@@ -67,7 +73,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
     end
   end
 
-  defp cleanup_for_tenant(tenant_id, stale_after_minutes) do
+  defp cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id) do
     stale_cutoff = DateTime.add(DateTime.utc_now(), -stale_after_minutes, :minute)
 
     # Convert binary UUID to string for logging
@@ -83,6 +89,7 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
       |> Ash.Query.new()
       |> Ash.Query.filter(status in ["connected", "connecting"])
       |> Ash.Query.filter(updated_at < ^stale_cutoff)
+      |> scope_to_instance(instance_id)
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
       {:ok, stale_sessions} ->
@@ -129,6 +136,15 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanup do
         Logger.error("Failed to query stale sessions: #{inspect(error)}")
         {:error, error}
     end
+  end
+
+  # When an instance_id is given, restrict the sweep to that instance's own
+  # sessions (multi-instance safety). When nil, the sweep is unscoped — used
+  # only by callers that explicitly want a cross-instance sweep.
+  defp scope_to_instance(query, nil), do: query
+
+  defp scope_to_instance(query, instance_id) do
+    Ash.Query.filter(query, instance_id == ^instance_id)
   end
 
   defp close_stale_session(session, acc) do

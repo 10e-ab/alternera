@@ -363,6 +363,11 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
       description "Proxy user this connection authenticated as (auth_method says HOW, this says WHO); nil when auth never resolved a user"
     end
 
+    attribute :instance_id, :string do
+      description "Stable identity of the proxy instance that owns this connection (InstanceIdentity.id/0). Scopes orphan-cleanup sweeps so one instance never closes another's live rows. Nil for rows written before multi-instance support (treated as legacy-orphan candidates by the cluster sweeper)."
+      default &ReactiveProxy.InstanceIdentity.id/0
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end

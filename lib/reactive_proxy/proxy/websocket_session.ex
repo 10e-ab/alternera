@@ -373,6 +373,12 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
       public? true
     end
 
+    attribute :instance_id, :string do
+      description "Stable identity of the proxy instance that owns this session (InstanceIdentity.id/0). Scopes orphan-cleanup sweeps so one instance never closes another's live sessions. Nil for rows written before multi-instance support (treated as legacy-orphan candidates by the cluster sweeper)."
+      default &ReactiveProxy.InstanceIdentity.id/0
+      public? true
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end

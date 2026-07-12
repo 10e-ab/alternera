@@ -715,7 +715,13 @@ config :reactive_proxy, Oban,
          # Check for scheduled scenarios every minute
          {"* * * * *", ReactiveProxy.Workers.ScenarioScheduler},
          # Check certificate expiry every 4 hours
-         {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker}
+         {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker},
+         # Close connection/session rows owned by dead instances every minute
+         # (multi-instance orphan cleanup; no-op on a single-instance deploy)
+         {"* * * * *", ReactiveProxy.Workers.OrphanSweepWorker},
+         # Passthrough stats hourly/daily rollups + 30-day cleanup (runs once
+         # cluster-wide; replaced the per-node PassthroughStatsAggregator)
+         {"0 * * * *", ReactiveProxy.Workers.PassthroughStatsWorker}
        ] ++ observatory_crontab},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],

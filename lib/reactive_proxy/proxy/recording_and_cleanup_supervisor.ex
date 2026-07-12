@@ -76,8 +76,9 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
           ReactiveProxy.Proxy.SocketMonitor,
           # Passthrough stats collector for aggregating proxy statistics
           ReactiveProxy.Proxy.PassthroughStatsCollector,
-          # Passthrough stats aggregator for hourly/daily rollups and cleanup
-          ReactiveProxy.Proxy.PassthroughStatsAggregator,
+          # (Passthrough stats hourly/daily rollups + cleanup moved to the Oban
+          # cron worker ReactiveProxy.Workers.PassthroughStatsWorker so it runs
+          # once cluster-wide instead of once per node.)
           # WebSocket recorder for tracking WebSocket sessions and messages.
           # Must start before WebSocketSessionCleanupWorker (which calls
           # cleanup_stale_memory/1 on it).
