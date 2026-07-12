@@ -8,11 +8,20 @@ defmodule ReactiveProxy.SSL.TenantCaProvisioner do
   is born with its own CA instead of leaning on a shared installation-wide
   default CA. It reuses the exact generate → encrypt → persist → activate path
   the admin certificates UI uses, extracted here so it can run headless from
-  the create hook and be unit-tested directly.
+  the create hook, from the backfill (`ReactiveProxy.SSL.TenantCaBackfill`),
+  and be unit-tested directly.
 
-  Idempotence: if the tenant already has an active certificate this is a no-op
-  (`{:ok, :already_active}`) — the single-active-per-tenant unique index means
-  we must never blindly create+activate a second one.
+  The steps are exposed separately so callers can choose the right mix:
+
+    * `provision_default_ca/3` — generate + persist + **activate**. For NEW
+      tenants (create hook), which have no clients yet, so activating
+      immediately is safe.
+    * `generate_and_persist/3` — generate + persist an **inactive** row. For
+      backfilling EXISTING tenants, whose clients still trust the shared system
+      CA: the CA must exist (so it can be installed) WITHOUT changing which CA
+      signs leaves until those clients re-trust.
+    * `activate_ca/2` — flip a persisted cert active and materialize its files
+      to disk. The deliberate cutover step.
   """
 
   require Logger
@@ -37,21 +46,36 @@ defmodule ReactiveProxy.SSL.TenantCaProvisioner do
   @spec provision_default_ca(String.t(), String.t() | nil, keyword()) ::
           {:ok, struct()} | {:ok, :already_active} | {:error, term()}
   def provision_default_ca(tenant_id, tenant_name \\ nil, opts \\ []) when is_binary(tenant_id) do
-    actor = ReactiveProxy.SystemActor.new()
+    if has_active_certificate?(tenant_id) do
+      {:ok, :already_active}
+    else
+      with {:ok, cert} <- generate_and_persist(tenant_id, tenant_name, opts),
+           {:ok, activated} <- activate_ca(cert, tenant_id) do
+        Logger.info(
+          "[TenantCaProvisioner] Provisioned active default CA #{cert.id} for tenant #{tenant_id}"
+        )
 
-    case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
-           actor: actor,
-           tenant: tenant_id
-         ) do
-      {:ok, %{} = _existing} ->
-        {:ok, :already_active}
+        {:ok, activated}
+      else
+        {:error, reason} = error ->
+          Logger.error(
+            "[TenantCaProvisioner] Failed to provision default CA for tenant #{tenant_id}: #{inspect(reason)}"
+          )
 
-      _no_active ->
-        generate_and_activate(tenant_id, tenant_name, opts, actor)
+          error
+      end
     end
   end
 
-  defp generate_and_activate(tenant_id, tenant_name, opts, actor) do
+  @doc """
+  Generates a default CA and persists it as an **inactive** `TenantCertificate`
+  row. Does NOT activate it and does NOT change signing behaviour. Returns
+  `{:ok, cert}` or `{:error, reason}`.
+  """
+  @spec generate_and_persist(String.t(), String.t() | nil, keyword()) ::
+          {:ok, struct()} | {:error, term()}
+  def generate_and_persist(tenant_id, tenant_name \\ nil, opts \\ []) when is_binary(tenant_id) do
+    actor = ReactiveProxy.SystemActor.new()
     org = tenant_org(tenant_name)
 
     gen_params = %{
@@ -63,48 +87,56 @@ defmodule ReactiveProxy.SSL.TenantCaProvisioner do
 
     with {:ok, %{cert_pem: cert_pem, key_pem: key_pem, metadata: metadata}} <-
            CertificateHelper.generate_ca_certificate(gen_params),
-         encrypted_key = CertificateHelper.encrypt_private_key(key_pem, tenant_id),
-         {:ok, cert} <-
-           TenantCertificate.create(
-             %{
-               tenant_id: tenant_id,
-               name: "Default CA",
-               description: "Auto-generated when the tenant was created",
-               cert_type: :generated,
-               ca_cert_pem: cert_pem,
-               ca_key_pem_encrypted: encrypted_key,
-               organization: org,
-               common_name: gen_params.common_name,
-               subject_info: metadata[:subject_info],
-               issuer_info: metadata[:issuer_info],
-               valid_from: metadata[:valid_from],
-               valid_until: metadata[:valid_until],
-               fingerprint: metadata[:fingerprint],
-               serial_number: metadata[:serial_number]
-             },
-             actor: actor,
-             tenant: tenant_id
-           ),
-         {:ok, activated} <- TenantCertificate.activate(cert, actor: actor, tenant: tenant_id) do
-      # The DB row is the source of truth for "the tenant has an active CA".
-      # Writing the CA files to disk is a cache and is best-effort: a failure
-      # here must not fail provisioning (the row still holds, and the signing
-      # path materializes on demand / falls back while the system CA still
-      # exists).
-      materialize_to_disk(tenant_id, cert.id)
-
-      Logger.info(
-        "[TenantCaProvisioner] Provisioned default CA #{cert.id} for tenant #{tenant_id}"
+         encrypted_key = CertificateHelper.encrypt_private_key(key_pem, tenant_id) do
+      TenantCertificate.create(
+        %{
+          tenant_id: tenant_id,
+          name: "Default CA",
+          description: "Auto-generated default CA",
+          cert_type: :generated,
+          ca_cert_pem: cert_pem,
+          ca_key_pem_encrypted: encrypted_key,
+          organization: org,
+          common_name: gen_params.common_name,
+          subject_info: metadata[:subject_info],
+          issuer_info: metadata[:issuer_info],
+          valid_from: metadata[:valid_from],
+          valid_until: metadata[:valid_until],
+          fingerprint: metadata[:fingerprint],
+          serial_number: metadata[:serial_number]
+        },
+        actor: actor,
+        tenant: tenant_id
       )
+    end
+  end
 
+  @doc """
+  Activates a persisted certificate and materializes its files to disk.
+
+  The DB `active` flag is the source of truth for "the tenant has an active
+  CA"; the disk write is a best-effort cache (a failure is logged, not fatal —
+  the signing path materializes on demand / falls back while the system CA
+  still exists). Returns `{:ok, cert}` or `{:error, reason}` (only the Ash
+  activation can fail the call).
+  """
+  @spec activate_ca(struct(), String.t()) :: {:ok, struct()} | {:error, term()}
+  def activate_ca(cert, tenant_id) do
+    actor = ReactiveProxy.SystemActor.new()
+
+    with {:ok, activated} <- TenantCertificate.activate(cert, actor: actor, tenant: tenant_id) do
+      materialize_to_disk(tenant_id, cert.id)
       {:ok, activated}
-    else
-      {:error, reason} = error ->
-        Logger.error(
-          "[TenantCaProvisioner] Failed to provision default CA for tenant #{tenant_id}: #{inspect(reason)}"
-        )
+    end
+  end
 
-        error
+  defp has_active_certificate?(tenant_id) do
+    case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, %{}} -> true
+      _ -> false
     end
   end
 
