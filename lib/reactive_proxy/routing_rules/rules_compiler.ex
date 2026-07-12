@@ -68,13 +68,22 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     type = transformation["type"] || transformation[:type]
     action = transformation["action"] || transformation[:action]
 
-    cond do
-      is_binary(type) and type in @body_mutating_dotted_types -> true
-      is_binary(type) and type in @body_mutating_xml_types -> true
-      type == "body" and is_binary(action) and action in @body_mutating_actions -> true
-      true -> false
-    end
+    body_mutating_type_action?(type, action)
   end
+
+  defp body_mutating_type_action?(type, _action)
+       when is_binary(type) and type in @body_mutating_dotted_types,
+       do: true
+
+  defp body_mutating_type_action?(type, _action)
+       when is_binary(type) and type in @body_mutating_xml_types,
+       do: true
+
+  defp body_mutating_type_action?("body", action)
+       when is_binary(action) and action in @body_mutating_actions,
+       do: true
+
+  defp body_mutating_type_action?(_type, _action), do: false
 
   defp describe_offending_transformation(transformation) do
     type = transformation["type"] || transformation[:type] || "<no type>"

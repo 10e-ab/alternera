@@ -580,66 +580,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp handle_outbound_event(state, {:data, bytes, end_stream?}) do
-    send_result =
-      case state.response_framing do
-        :chunked when byte_size(bytes) > 0 ->
-          size_hex = Integer.to_string(byte_size(bytes), 16)
-          inbound_send(state, [size_hex, "\r\n", bytes, "\r\n"])
-
-        :content_length when byte_size(bytes) > 0 ->
-          # Running-total bound, mirroring the request-side check in
-          # `H2ToH1Translator.loop_request_body/8`: once the upstream exceeds
-          # its own declared Content-Length, refuse the whole chunk instead
-          # of forwarding bytes the client would read as the next response's
-          # head (client-side response smuggling). The end-of-stream
-          # `verify_response_content_length/1` can only veto reuse — it
-          # cannot recall bytes already delivered.
-          expected = state.response_content_length
-          total = state.response_body_size + byte_size(bytes)
-
-          if is_integer(expected) and total > expected do
-            Logger.warning(
-              "[H1ToH2Translator] response DATA exceeds declared content-length " <>
-                "(#{total} > #{expected}); aborting stream"
-            )
-
-            {:protocol_violation, {:response_content_length_overflow, expected, total}}
-          else
-            inbound_send(state, bytes)
-          end
-
-        :unset when byte_size(bytes) > 0 ->
-          # DATA before HEADERS — an upstream H2 protocol violation. The bytes
-          # cannot be framed (no response head decided yet), so they can never
-          # reach the inbound client. Abort the stream rather than dropping the
-          # bytes and crediting flow control for them: acking undeliverable
-          # bytes inflates the shared holder's connection window, letting the
-          # upstream outrun the inbound drain across all streams on the holder.
-          Logger.warning(
-            "[H1ToH2Translator] DATA before HEADERS; aborting stream " <>
-              "(#{byte_size(bytes)} bytes undeliverable)"
-          )
-
-          {:protocol_violation, :data_before_headers}
-
-        :no_body when byte_size(bytes) > 0 ->
-          # DATA on a stream we framed as bodyless (HEAD / 204 / 304 / 1xx). A
-          # conformant upstream sets END_STREAM on such HEADERS; a non-conformant
-          # one sending DATA here would otherwise hit the `_ -> :ok` ack path,
-          # crediting flow control for bytes never written to the inbound socket
-          # (same window-inflation pathology as the `:unset` leg).
-          Logger.warning(
-            "[H1ToH2Translator] DATA on :no_body stream; aborting " <>
-              "(#{byte_size(bytes)} bytes undeliverable)"
-          )
-
-          {:protocol_violation, :data_on_no_body_stream}
-
-        _ ->
-          :ok
-      end
-
-    case send_result do
+    case compute_data_send_result(state, bytes) do
       {:error, reason} ->
         # Client closed mid-download: stop forwarding the rest of the body and
         # finalize now rather than streaming megabytes into a dead socket. No
@@ -652,23 +593,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         do_abort_stream(state, {:protocol_violation, reason})
 
       _ok ->
-        # The chunk is on the inbound wire (or deliberately dropped on the
-        # `:unset` protocol-violation leg — consumed either way): confirm
-        # consumption so the holder's WINDOW_UPDATE crediting advances.
-        # The write above is a synchronous gen_tcp/ssl send, so acking here
-        # ties the upstream's send rate to the inbound client's drain rate.
-        ack_upstream_recv(state, byte_size(bytes))
-
-        state =
-          state
-          |> capture_for_recording(bytes)
-          |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
-
-        if end_stream? do
-          complete_or_close_content_length(state, maybe_send_chunked_terminator(state, nil))
-        else
-          state
-        end
+        ack_and_advance_outbound_data(state, bytes, end_stream?)
     end
   end
 
@@ -773,6 +698,88 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp handle_outbound_event(state, _other), do: state
+
+  # Frame + write one outbound DATA chunk according to the decided response
+  # framing. Returns the raw `inbound_send/2` result, `:ok` (nothing to write),
+  # or a `{:protocol_violation, _}` tuple the caller turns into a stream abort.
+  defp compute_data_send_result(state, bytes) do
+    case state.response_framing do
+      :chunked when byte_size(bytes) > 0 ->
+        size_hex = Integer.to_string(byte_size(bytes), 16)
+        inbound_send(state, [size_hex, "\r\n", bytes, "\r\n"])
+
+      :content_length when byte_size(bytes) > 0 ->
+        # Running-total bound, mirroring the request-side check in
+        # `H2ToH1Translator.loop_request_body/8`: once the upstream exceeds
+        # its own declared Content-Length, refuse the whole chunk instead
+        # of forwarding bytes the client would read as the next response's
+        # head (client-side response smuggling). The end-of-stream
+        # `verify_response_content_length/1` can only veto reuse — it
+        # cannot recall bytes already delivered.
+        expected = state.response_content_length
+        total = state.response_body_size + byte_size(bytes)
+
+        if is_integer(expected) and total > expected do
+          Logger.warning(
+            "[H1ToH2Translator] response DATA exceeds declared content-length " <>
+              "(#{total} > #{expected}); aborting stream"
+          )
+
+          {:protocol_violation, {:response_content_length_overflow, expected, total}}
+        else
+          inbound_send(state, bytes)
+        end
+
+      :unset when byte_size(bytes) > 0 ->
+        # DATA before HEADERS — an upstream H2 protocol violation. The bytes
+        # cannot be framed (no response head decided yet), so they can never
+        # reach the inbound client. Abort the stream rather than dropping the
+        # bytes and crediting flow control for them: acking undeliverable
+        # bytes inflates the shared holder's connection window, letting the
+        # upstream outrun the inbound drain across all streams on the holder.
+        Logger.warning(
+          "[H1ToH2Translator] DATA before HEADERS; aborting stream " <>
+            "(#{byte_size(bytes)} bytes undeliverable)"
+        )
+
+        {:protocol_violation, :data_before_headers}
+
+      :no_body when byte_size(bytes) > 0 ->
+        # DATA on a stream we framed as bodyless (HEAD / 204 / 304 / 1xx). A
+        # conformant upstream sets END_STREAM on such HEADERS; a non-conformant
+        # one sending DATA here would otherwise hit the `_ -> :ok` ack path,
+        # crediting flow control for bytes never written to the inbound socket
+        # (same window-inflation pathology as the `:unset` leg).
+        Logger.warning(
+          "[H1ToH2Translator] DATA on :no_body stream; aborting " <>
+            "(#{byte_size(bytes)} bytes undeliverable)"
+        )
+
+        {:protocol_violation, :data_on_no_body_stream}
+
+      _ ->
+        :ok
+    end
+  end
+
+  # Chunk delivered (or deliberately dropped): ack so the holder's
+  # WINDOW_UPDATE crediting advances — the synchronous send above ties the
+  # upstream send rate to the inbound drain rate — then advance recording and
+  # finalize on END_STREAM.
+  defp ack_and_advance_outbound_data(state, bytes, end_stream?) do
+    ack_upstream_recv(state, byte_size(bytes))
+
+    state =
+      state
+      |> capture_for_recording(bytes)
+      |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
+
+    if end_stream? do
+      complete_or_close_content_length(state, maybe_send_chunked_terminator(state, nil))
+    else
+      state
+    end
+  end
 
   defp do_handle_response_headers(state, decoded_h2_headers, status, h1_headers, end_stream?) do
     {h1_headers, state} = maybe_apply_response_transformations(state, status, h1_headers)
@@ -1107,139 +1114,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     cond do
       sb.head_sent? ->
-        send_chunk_or_abort(state, bytes)
-        # Written to the inbound socket — ack so the holder keeps crediting.
-        ack_upstream_recv(state, byte_size(bytes))
-
-        state =
-          state
-          |> capture_for_recording(bytes)
-          |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
-
-        if end_stream? do
-          send_terminator_or_abort(state)
-          %{state | response_done?: true, spy_buffer: nil}
-        else
-          %{state | spy_buffer: %{sb | size: new_size}}
-        end
+        spy_stream_after_head(state, bytes, end_stream?, sb, new_size)
 
       new_size > sb.cap ->
-        emit_body_truncated_telemetry(state, new_size)
-
-        {spy_status, results} =
-          SpyInjection.evaluate(
-            state.spy_info,
-            headers_for_eval(sb.decoded_h2_headers, sb.status),
-            0,
-            <<>>
-          )
-
-        spy_lines =
-          SpyInjection.build_header_lines(state.spy_info, spy_status, results, state.request_seq)
-
-        emit_evaluated_telemetry(state, state.spy_info)
-
-        head =
-          build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
-
-        buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
-
-        # Enrich BEFORE the multi-part flush so an inbound close mid-write aborts
-        # with the evaluated spy result + chunked framing + the size we are
-        # flushing — not the pre-flush snapshot. Each throwing send below is fed
-        # this enriched `state`, so the `:inbound_closed` throw carries it to the
-        # catch. `response_body_size` is set to `new_size` here (the bytes being
-        # flushed); during buffering it stayed 0 with totals in `sb.size`.
-        state =
-          state
-          |> stash_spy_result(state.spy_info, spy_status, results)
-          |> Map.put(:response_framing, :chunked)
-          |> Map.put(:response_body_size, new_size)
-
-        case inbound_send(state, head) do
-          {:error, reason} ->
-            throw({:inbound_closed, reason, state})
-
-          _ok ->
-            send_chunk_or_abort(state, buffered)
-            send_chunk_or_abort(state, bytes)
-        end
-
-        # The buffered prefix was acked chunk-by-chunk as it accumulated;
-        # only the current chunk (consumed directly by this leg) is
-        # outstanding.
-        ack_upstream_recv(state, byte_size(bytes))
-
-        # Capture the current chunk for recording — `recording_buffer` already
-        # holds the prior `sb.buf` content because the under-cap accumulate leg
-        # mirrored each chunk as it arrived. (Skipped on an abort throw above:
-        # the client never received this chunk.)
-        state = capture_for_recording(state, bytes)
-
-        sb = %{sb | size: new_size, head_sent?: true, buf: []}
-
-        if end_stream? do
-          send_terminator_or_abort(state)
-          %{state | response_done?: true, spy_buffer: nil}
-        else
-          %{state | spy_buffer: sb}
-        end
+        spy_flush_over_cap(state, bytes, end_stream?, sb, new_size)
 
       end_stream? ->
-        body =
-          [bytes | sb.buf]
-          |> Enum.reverse()
-          |> IO.iodata_to_binary()
-
-        {spy_status, results} =
-          SpyInjection.evaluate(
-            state.spy_info,
-            headers_for_eval(sb.decoded_h2_headers, sb.status),
-            0,
-            body
-          )
-
-        spy_lines =
-          SpyInjection.build_header_lines(state.spy_info, spy_status, results, state.request_seq)
-
-        emit_evaluated_telemetry(state, state.spy_info)
-
-        head =
-          build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
-
-        payload =
-          [head] ++
-            if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
-            ["0\r\n\r\n"]
-
-        # Enrich BEFORE the single flush write so an inbound close aborts with
-        # the evaluated spy result + framing + size (the throw carries this
-        # `state` to the catch), not the pre-flush snapshot.
-        state =
-          state
-          |> stash_spy_result(state.spy_info, spy_status, results)
-          |> Map.put(:response_framing, :chunked)
-          |> Map.put(:response_body_size, byte_size(body))
-
-        case inbound_send(state, payload) do
-          {:error, reason} -> throw({:inbound_closed, reason, state})
-          _ok -> :ok
-        end
-
-        # Prior `sb.buf` chunks were acked as they accumulated; only the
-        # final chunk is outstanding. Usually a holder-side no-op anyway —
-        # END_STREAM already released the upstream stream and folded its
-        # unacked bytes into the connection accounting — but harmless
-        # (acks are clamped) and correct if the release raced us.
-        ack_upstream_recv(state, byte_size(bytes))
-
-        # Capture the current chunk for recording — `recording_buffer` already
-        # mirrors the prior `sb.buf` chunks via the under-cap accumulate leg.
-        # (Skipped on an abort throw above: the client never received it.)
-        state
-        |> capture_for_recording(bytes)
-        |> Map.put(:response_done?, true)
-        |> Map.put(:spy_buffer, nil)
+        spy_flush_final(state, bytes, sb)
 
       true ->
         # Under-cap accumulation: mirror the chunk into `recording_buffer`
@@ -1258,6 +1139,150 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         state = capture_for_recording(state, bytes)
         %{state | spy_buffer: %{sb | buf: [bytes | sb.buf], size: new_size}}
     end
+  end
+
+  # Head already sent: stream this chunk straight through as chunked body.
+  defp spy_stream_after_head(state, bytes, end_stream?, sb, new_size) do
+    send_chunk_or_abort(state, bytes)
+    # Written to the inbound socket — ack so the holder keeps crediting.
+    ack_upstream_recv(state, byte_size(bytes))
+
+    state =
+      state
+      |> capture_for_recording(bytes)
+      |> Map.update!(:response_body_size, &(&1 + byte_size(bytes)))
+
+    if end_stream? do
+      send_terminator_or_abort(state)
+      %{state | response_done?: true, spy_buffer: nil}
+    else
+      %{state | spy_buffer: %{sb | size: new_size}}
+    end
+  end
+
+  # Buffer overflowed the inspection cap: evaluate the spy on the truncated
+  # body, flush head + buffered prefix + current chunk, then switch to
+  # streaming for the rest of the response.
+  defp spy_flush_over_cap(state, bytes, end_stream?, sb, new_size) do
+    emit_body_truncated_telemetry(state, new_size)
+
+    {spy_status, results} =
+      SpyInjection.evaluate(
+        state.spy_info,
+        headers_for_eval(sb.decoded_h2_headers, sb.status),
+        0,
+        <<>>
+      )
+
+    spy_lines =
+      SpyInjection.build_header_lines(state.spy_info, spy_status, results, state.request_seq)
+
+    emit_evaluated_telemetry(state, state.spy_info)
+
+    head =
+      build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
+
+    buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
+
+    # Enrich BEFORE the multi-part flush so an inbound close mid-write aborts
+    # with the evaluated spy result + chunked framing + the size we are
+    # flushing — not the pre-flush snapshot. Each throwing send below is fed
+    # this enriched `state`, so the `:inbound_closed` throw carries it to the
+    # catch. `response_body_size` is set to `new_size` here (the bytes being
+    # flushed); during buffering it stayed 0 with totals in `sb.size`.
+    state =
+      state
+      |> stash_spy_result(state.spy_info, spy_status, results)
+      |> Map.put(:response_framing, :chunked)
+      |> Map.put(:response_body_size, new_size)
+
+    case inbound_send(state, head) do
+      {:error, reason} ->
+        throw({:inbound_closed, reason, state})
+
+      _ok ->
+        send_chunk_or_abort(state, buffered)
+        send_chunk_or_abort(state, bytes)
+    end
+
+    # The buffered prefix was acked chunk-by-chunk as it accumulated;
+    # only the current chunk (consumed directly by this leg) is
+    # outstanding.
+    ack_upstream_recv(state, byte_size(bytes))
+
+    # Capture the current chunk for recording — `recording_buffer` already
+    # holds the prior `sb.buf` content because the under-cap accumulate leg
+    # mirrored each chunk as it arrived. (Skipped on an abort throw above:
+    # the client never received this chunk.)
+    state = capture_for_recording(state, bytes)
+
+    sb = %{sb | size: new_size, head_sent?: true, buf: []}
+
+    if end_stream? do
+      send_terminator_or_abort(state)
+      %{state | response_done?: true, spy_buffer: nil}
+    else
+      %{state | spy_buffer: sb}
+    end
+  end
+
+  # Stream ended while still under the cap: evaluate the spy on the full
+  # buffered body and flush head + body + terminator in one write.
+  defp spy_flush_final(state, bytes, sb) do
+    body =
+      [bytes | sb.buf]
+      |> Enum.reverse()
+      |> IO.iodata_to_binary()
+
+    {spy_status, results} =
+      SpyInjection.evaluate(
+        state.spy_info,
+        headers_for_eval(sb.decoded_h2_headers, sb.status),
+        0,
+        body
+      )
+
+    spy_lines =
+      SpyInjection.build_header_lines(state.spy_info, spy_status, results, state.request_seq)
+
+    emit_evaluated_telemetry(state, state.spy_info)
+
+    head =
+      build_buffered_response_head(sb.status, sb.h1_headers, spy_lines)
+
+    payload =
+      [head] ++
+        if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
+        ["0\r\n\r\n"]
+
+    # Enrich BEFORE the single flush write so an inbound close aborts with
+    # the evaluated spy result + framing + size (the throw carries this
+    # `state` to the catch), not the pre-flush snapshot.
+    state =
+      state
+      |> stash_spy_result(state.spy_info, spy_status, results)
+      |> Map.put(:response_framing, :chunked)
+      |> Map.put(:response_body_size, byte_size(body))
+
+    case inbound_send(state, payload) do
+      {:error, reason} -> throw({:inbound_closed, reason, state})
+      _ok -> :ok
+    end
+
+    # Prior `sb.buf` chunks were acked as they accumulated; only the
+    # final chunk is outstanding. Usually a holder-side no-op anyway —
+    # END_STREAM already released the upstream stream and folded its
+    # unacked bytes into the connection accounting — but harmless
+    # (acks are clamped) and correct if the release raced us.
+    ack_upstream_recv(state, byte_size(bytes))
+
+    # Capture the current chunk for recording — `recording_buffer` already
+    # mirrors the prior `sb.buf` chunks via the under-cap accumulate leg.
+    # (Skipped on an abort throw above: the client never received it.)
+    state
+    |> capture_for_recording(bytes)
+    |> Map.put(:response_done?, true)
+    |> Map.put(:spy_buffer, nil)
   end
 
   # Rebuild an HTTP/1.1 response head re-framed as chunked, with the spy

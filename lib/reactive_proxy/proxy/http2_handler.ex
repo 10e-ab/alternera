@@ -296,36 +296,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             )
 
           authority_points_to_self?(authority) ->
-            case usable_host_override(host_header) do
-              nil ->
-                Logger.debug(fn ->
-                  "[StreamingH2Forward] :authority resolves to proxy itself and no usable " <>
-                    "host header — refusing " <>
-                    "(authority=#{inspect(authority)} host=#{inspect(host_header)})"
-                end)
-
-                {:fallback_with_replay, :authority_self_loop, prefix_bytes}
-
-              override ->
-                Logger.debug(fn ->
-                  "[StreamingH2Forward] :authority resolves to proxy itself; using host " <>
-                    "header for upstream resolution (host=#{inspect(host_header)})"
-                end)
-
-                run_streaming_or_close(
-                  inbound_sock,
-                  transport,
-                  tenant_id,
-                  entry_point,
-                  authority,
-                  scheme,
-                  prefix_bytes,
-                  client_ip,
-                  inbound_connection_id,
-                  auth_info,
-                  override
-                )
-            end
+            dispatch_self_loop_authority(
+              usable_host_override(host_header),
+              inbound_sock,
+              transport,
+              tenant_id,
+              entry_point,
+              authority,
+              scheme,
+              prefix_bytes,
+              client_ip,
+              inbound_connection_id,
+              auth_info,
+              host_header
+            )
 
           true ->
             run_streaming_or_close(
@@ -346,6 +330,65 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Failure BEFORE consuming bytes: socket gets closed by refuse_connection.
         {:fallback, reason}
     end
+  end
+
+  # `:authority` self-loop handling: forward via the host-header override when
+  # one is usable, otherwise refuse with a replay-able fallback.
+  defp dispatch_self_loop_authority(
+         nil,
+         _inbound_sock,
+         _transport,
+         _tenant_id,
+         _entry_point,
+         authority,
+         _scheme,
+         prefix_bytes,
+         _client_ip,
+         _inbound_connection_id,
+         _auth_info,
+         host_header
+       ) do
+    Logger.debug(fn ->
+      "[StreamingH2Forward] :authority resolves to proxy itself and no usable " <>
+        "host header — refusing " <>
+        "(authority=#{inspect(authority)} host=#{inspect(host_header)})"
+    end)
+
+    {:fallback_with_replay, :authority_self_loop, prefix_bytes}
+  end
+
+  defp dispatch_self_loop_authority(
+         override,
+         inbound_sock,
+         transport,
+         tenant_id,
+         entry_point,
+         authority,
+         scheme,
+         prefix_bytes,
+         client_ip,
+         inbound_connection_id,
+         auth_info,
+         host_header
+       ) do
+    Logger.debug(fn ->
+      "[StreamingH2Forward] :authority resolves to proxy itself; using host " <>
+        "header for upstream resolution (host=#{inspect(host_header)})"
+    end)
+
+    run_streaming_or_close(
+      inbound_sock,
+      transport,
+      tenant_id,
+      entry_point,
+      authority,
+      scheme,
+      prefix_bytes,
+      client_ip,
+      inbound_connection_id,
+      auth_info,
+      override
+    )
   end
 
   defp absolute_uri_path?(path) when is_binary(path) do

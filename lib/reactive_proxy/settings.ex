@@ -226,22 +226,22 @@ defmodule ReactiveProxy.Settings do
       end
 
     case bridge_tenant_setting(tenant_id, key) do
-      v when v in [:auto, :force_on, :disabled] ->
-        v
+      v when v in [:auto, :force_on, :disabled] -> v
+      true -> :force_on
+      false -> :auto
+      _ -> bridge_app_env_default(key)
+    end
+  end
 
-      true ->
-        :force_on
-
-      false ->
-        :auto
-
-      _ ->
-        case Application.get_env(:reactive_proxy, key, :auto) do
-          true -> :force_on
-          false -> :auto
-          v when v in [:auto, :force_on, :disabled] -> v
-          _ -> :auto
-        end
+  # App-env fallback for uncached tenants only. Same legacy-boolean mapping as
+  # the tenant setting (`true → :force_on`, `false → :auto`), defaulting to
+  # `:auto` for anything unrecognized.
+  defp bridge_app_env_default(key) do
+    case Application.get_env(:reactive_proxy, key, :auto) do
+      true -> :force_on
+      false -> :auto
+      v when v in [:auto, :force_on, :disabled] -> v
+      _ -> :auto
     end
   end
 

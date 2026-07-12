@@ -385,14 +385,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   ## ── internals ──────────────────────────────────────────────────────────
 
   defp do_emit(acc, ctx) do
-    {pseudo, regular} =
-      Enum.split_with(acc.request_headers, fn {k, _} -> String.starts_with?(k, ":") end)
-
-    method = pseudo_value(pseudo, ":method") || "GET"
-    scheme = pseudo_value(pseudo, ":scheme") || "http"
-    authority = pseudo_value(pseudo, ":authority") || ""
-    path = pseudo_value(pseudo, ":path") || "/"
-    {clean_path, query_params} = split_path_and_query(path)
+    %{
+      method: method,
+      scheme: scheme,
+      authority: authority,
+      clean_path: clean_path,
+      query_params: query_params,
+      regular: regular
+    } = split_request_headers(acc.request_headers)
 
     # Redact request headers + query params at the streaming-path's
     # equivalent of `HttpExchangeRecorder.broadcast_request/4` (legacy
@@ -420,8 +420,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       resp_regular
       |> headers_to_map()
       |> DataRedactor.redact_headers(ctx.tenant_id)
-
-    response_status = acc.response_status || 0
 
     response_time_us = System.monotonic_time(:microsecond) - acc.started_mono
 
@@ -497,6 +495,59 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       |> maybe_put(:executed_test_id, Map.get(ctx, :executed_test_id))
       |> maybe_put(:test_execution_id, Map.get(ctx, :test_execution_id))
 
+    response_struct =
+      build_response_struct(
+        acc,
+        ctx,
+        response_headers_map,
+        response_body,
+        response_body_storage,
+        response_content_type_for_storage,
+        response_original_size
+      )
+
+    case HttpExchangeRecorder.build_and_record_async(
+           prepared_request,
+           response_struct,
+           response_time_us
+         ) do
+      {:ok, view} -> {:ok, view}
+      {:error, _} -> :noop
+    end
+  end
+
+  # Split request headers into pseudo/regular and pull the request-line fields
+  # (defaulting like the legacy path), returning them alongside the regular
+  # headers for downstream redaction.
+  defp split_request_headers(request_headers) do
+    {pseudo, regular} =
+      Enum.split_with(request_headers, fn {k, _} -> String.starts_with?(k, ":") end)
+
+    path = pseudo_value(pseudo, ":path") || "/"
+    {clean_path, query_params} = split_path_and_query(path)
+
+    %{
+      method: pseudo_value(pseudo, ":method") || "GET",
+      scheme: pseudo_value(pseudo, ":scheme") || "http",
+      authority: pseudo_value(pseudo, ":authority") || "",
+      clean_path: clean_path,
+      query_params: query_params,
+      regular: regular
+    }
+  end
+
+  # Assemble the recorder's `%Response{}` from the accumulated response state.
+  defp build_response_struct(
+         acc,
+         ctx,
+         response_headers_map,
+         response_body,
+         response_body_storage,
+         response_content_type_for_storage,
+         response_original_size
+       ) do
+    response_status = acc.response_status || 0
+
     # `protocol_version` defaults to "HTTP/2" for back-compat with the
     # original H2 callers; H1 callers (FR-017a) MUST pass
     # `:upstream_protocol` to override so recordings don't mis-stamp the
@@ -515,39 +566,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         String.starts_with?(k, ":")
       end)
 
-    response_struct =
-      %Response{
-        status: response_status,
-        headers: response_headers_map,
-        body: response_body,
-        trailers: response_trailers,
-        private: %{
-          protocol_version: upstream_protocol,
-          protocol_negotiated: true,
-          alpn_protocol: Map.get(ctx, :alpn_protocol),
-          http2_stream_id: Map.get(ctx, :stream_id),
-          http2_multiplexed: Map.get(ctx, :multiplexed?, false),
-          outbound_connection_id: Map.get(ctx, :outbound_connection_id),
-          # The streaming path uses `BodyTee :discard` for response
-          # bytes (forwarded verbatim, never buffered). `body` ends up
-          # as `<<>>`, but the actual byte count is on the tee. Thread
-          # it through so the recorder can populate
-          # `response_body_size` instead of recording 0 for every
-          # streaming-path exchange.
-          original_body_size: response_original_size
-        }
+    %Response{
+      status: response_status,
+      headers: response_headers_map,
+      body: response_body,
+      trailers: response_trailers,
+      private: %{
+        protocol_version: upstream_protocol,
+        protocol_negotiated: true,
+        alpn_protocol: Map.get(ctx, :alpn_protocol),
+        http2_stream_id: Map.get(ctx, :stream_id),
+        http2_multiplexed: Map.get(ctx, :multiplexed?, false),
+        outbound_connection_id: Map.get(ctx, :outbound_connection_id),
+        # The streaming path uses `BodyTee :discard` for response
+        # bytes (forwarded verbatim, never buffered). `body` ends up
+        # as `<<>>`, but the actual byte count is on the tee. Thread
+        # it through so the recorder can populate
+        # `response_body_size` instead of recording 0 for every
+        # streaming-path exchange.
+        original_body_size: response_original_size
       }
-      |> maybe_put_response_storage(response_body_storage)
-      |> maybe_put_response_content_type(response_content_type_for_storage)
-
-    case HttpExchangeRecorder.build_and_record_async(
-           prepared_request,
-           response_struct,
-           response_time_us
-         ) do
-      {:ok, view} -> {:ok, view}
-      {:error, _} -> :noop
-    end
+    }
+    |> maybe_put_response_storage(response_body_storage)
+    |> maybe_put_response_content_type(response_content_type_for_storage)
   end
 
   # Match the existing `HttpProxyServer.auth_method_to_string/1`

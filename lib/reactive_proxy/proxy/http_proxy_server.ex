@@ -708,17 +708,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # other unauthenticated requests record a failure and get 407. Without
         # the `blocked?/1` check the front door could only ever return 407, so a
         # brute-force source was never rate-limited (Stage 1, Route 2b).
-        if AuthRateLimiter.blocked?(real_client_ip) do
-          ProxyHelpers.send_error_response(
-            socket,
-            429,
-            "Too Many Requests - Please try again later"
-          )
-        else
-          AuthRateLimiter.record_failure(real_client_ip)
-          ProxyHelpers.send_to_socket(socket, Authenticator.build_auth_required_response())
-        end
-
+        send_unauthenticated_streaming_response(socket, real_client_ip)
         ProxyHelpers.close_socket(socket)
         :handled
 
@@ -728,89 +718,124 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # Read more of the head from the socket and retry on the streaming path,
         # rather than dropping to a (now-removed) legacy handler. Bounded by the
         # head-size cap so a slow or oversized head can't stall or DoS.
-        case read_more_request_head(socket, initial_data) do
-          {:ok, more_data} ->
-            :telemetry.execute(
-              [:reactive_proxy, :streaming, :head_completion],
-              %{bytes: byte_size(more_data)},
-              %{transport: :tcp}
-            )
-
-            # Head just completed — re-check CONNECT-ness (W8.12): the first
-            # fragment may have been a strict prefix of `"CONNECT "` that we
-            # optimistically routed here; now that the full head is in hand,
-            # a real CONNECT must go back to the parse front door.
-            if connect_bound_initial_data?(more_data) do
-              :continue
-            else
-              do_maybe_dispatch_streaming(socket, more_data, real_client_ip, opts)
-            end
-
-          {:error, :head_too_large} ->
-            ProxyHelpers.send_error_response(socket, 431, "Request Header Fields Too Large")
-            ProxyHelpers.close_socket(socket)
-            :handled
-
-          {:error, _reason} ->
-            # Client closed or timed out before completing the head.
-            ProxyHelpers.close_socket(socket)
-            :handled
-        end
+        handle_incomplete_streaming_head(socket, initial_data, real_client_ip, opts)
 
       {tenant_id, user_id, auth_info} ->
-        cond do
-          not MapSet.member?(
-            Settings.get_allowed_inbound_protocols_set(tenant_id),
-            :http1
-          ) ->
-            Logger.warning(
-              "Protocol not allowed: tenant=#{tenant_id} protocol=http1 client_ip=#{real_client_ip}"
-            )
+        dispatch_authenticated_streaming(
+          socket,
+          initial_data,
+          real_client_ip,
+          tenant_id,
+          user_id,
+          auth_info
+        )
+    end
+  end
 
-            ProxyHelpers.send_error_response(socket, 403, "Protocol not allowed for this tenant")
-            ProxyHelpers.close_socket(socket)
-            :handled
+  defp send_unauthenticated_streaming_response(socket, real_client_ip) do
+    if AuthRateLimiter.blocked?(real_client_ip) do
+      ProxyHelpers.send_error_response(
+        socket,
+        429,
+        "Too Many Requests - Please try again later"
+      )
+    else
+      AuthRateLimiter.record_failure(real_client_ip)
+      ProxyHelpers.send_to_socket(socket, Authenticator.build_auth_required_response())
+    end
+  end
 
-          not h1_outbound_reachable?(tenant_id) ->
-            # Tenant's `allowed_outbound_protocols` permits neither an H1
-            # outbound (:http1 / :https1) nor an H2 outbound the H1→H2 bridge
-            # could serve (:h2c / :h2 with `bridge_h1_to_h2_setting/1` not
-            # :disabled). Symmetric with `compute_alpn_protocols/2` on the TLS
-            # side, which advertises http/1.1 for h2-only outbound because the
-            # bridge serves it. Fine-grained scheme matching (cleartext → :h2c,
-            # TLS → :h2) is the forwarder's job: `H1PoolForwarder.forward/2`
-            # runs `BridgePolicy.check_outbound_policy/3` per request and 403s
-            # mismatches there. Reject 403 here only when NO outbound could
-            # ever serve, so callers get a clear policy refusal instead of a
-            # 502/404 from a forced upstream attempt. Mirrors
-            # `BridgePolicy.check_outbound_policy/3` (`:protocol_not_allowed`)
-            # which `HttpProxyServer.determine_error_status/1` maps to 403.
-            outbound = Settings.get_allowed_outbound_protocols_set(tenant_id)
+  defp handle_incomplete_streaming_head(socket, initial_data, real_client_ip, opts) do
+    case read_more_request_head(socket, initial_data) do
+      {:ok, more_data} ->
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :head_completion],
+          %{bytes: byte_size(more_data)},
+          %{transport: :tcp}
+        )
 
-            Logger.warning(
-              "Outbound protocol not allowed: tenant=#{tenant_id} protocol=http1 " <>
-                "allowed=#{inspect(MapSet.to_list(outbound))}"
-            )
-
-            ProxyHelpers.send_error_response(
-              socket,
-              403,
-              "Outbound protocol not allowed for this tenant"
-            )
-
-            ProxyHelpers.close_socket(socket)
-            :handled
-
-          true ->
-            dispatch_after_inbound_check(
-              socket,
-              initial_data,
-              real_client_ip,
-              tenant_id,
-              user_id,
-              auth_info
-            )
+        # Head just completed — re-check CONNECT-ness (W8.12): the first
+        # fragment may have been a strict prefix of `"CONNECT "` that we
+        # optimistically routed here; now that the full head is in hand,
+        # a real CONNECT must go back to the parse front door.
+        if connect_bound_initial_data?(more_data) do
+          :continue
+        else
+          do_maybe_dispatch_streaming(socket, more_data, real_client_ip, opts)
         end
+
+      {:error, :head_too_large} ->
+        ProxyHelpers.send_error_response(socket, 431, "Request Header Fields Too Large")
+        ProxyHelpers.close_socket(socket)
+        :handled
+
+      {:error, _reason} ->
+        # Client closed or timed out before completing the head.
+        ProxyHelpers.close_socket(socket)
+        :handled
+    end
+  end
+
+  defp dispatch_authenticated_streaming(
+         socket,
+         initial_data,
+         real_client_ip,
+         tenant_id,
+         user_id,
+         auth_info
+       ) do
+    cond do
+      not MapSet.member?(
+        Settings.get_allowed_inbound_protocols_set(tenant_id),
+        :http1
+      ) ->
+        Logger.warning(
+          "Protocol not allowed: tenant=#{tenant_id} protocol=http1 client_ip=#{real_client_ip}"
+        )
+
+        ProxyHelpers.send_error_response(socket, 403, "Protocol not allowed for this tenant")
+        ProxyHelpers.close_socket(socket)
+        :handled
+
+      not h1_outbound_reachable?(tenant_id) ->
+        # Tenant's `allowed_outbound_protocols` permits neither an H1
+        # outbound (:http1 / :https1) nor an H2 outbound the H1→H2 bridge
+        # could serve (:h2c / :h2 with `bridge_h1_to_h2_setting/1` not
+        # :disabled). Symmetric with `compute_alpn_protocols/2` on the TLS
+        # side, which advertises http/1.1 for h2-only outbound because the
+        # bridge serves it. Fine-grained scheme matching (cleartext → :h2c,
+        # TLS → :h2) is the forwarder's job: `H1PoolForwarder.forward/2`
+        # runs `BridgePolicy.check_outbound_policy/3` per request and 403s
+        # mismatches there. Reject 403 here only when NO outbound could
+        # ever serve, so callers get a clear policy refusal instead of a
+        # 502/404 from a forced upstream attempt. Mirrors
+        # `BridgePolicy.check_outbound_policy/3` (`:protocol_not_allowed`)
+        # which `HttpProxyServer.determine_error_status/1` maps to 403.
+        outbound = Settings.get_allowed_outbound_protocols_set(tenant_id)
+
+        Logger.warning(
+          "Outbound protocol not allowed: tenant=#{tenant_id} protocol=http1 " <>
+            "allowed=#{inspect(MapSet.to_list(outbound))}"
+        )
+
+        ProxyHelpers.send_error_response(
+          socket,
+          403,
+          "Outbound protocol not allowed for this tenant"
+        )
+
+        ProxyHelpers.close_socket(socket)
+        :handled
+
+      true ->
+        dispatch_after_inbound_check(
+          socket,
+          initial_data,
+          real_client_ip,
+          tenant_id,
+          user_id,
+          auth_info
+        )
     end
   end
 

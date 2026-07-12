@@ -528,19 +528,12 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
               # over-admission window lasts at most one tick period. Locking across ETS tables
               # would be worse for the hot path.
               active == 0 ->
-                # Only broadcast if the budget was reduced by AIMD — if it's still at
-                # initial, connections already have the correct max_concurrent_streams.
-                if current_budget < config.initial do
-                  broadcast_budget_update(tenant_id, config.initial, config.min_per_connection)
-                end
-
-                :ets.delete(@stream_config_table, tenant_id)
-                :ets.delete(@stream_counts_table, tenant_id)
-                :ets.delete(@stream_grace_table, tenant_id)
-                :ets.delete(@conn_peak_table, tenant_id)
-
-                {Map.delete(ld, tenant_id), Map.delete(lp, tenant_id), Map.delete(lcc, tenant_id),
-                 Map.delete(unsustainable, tenant_id)}
+                reset_idle_tenant_budget(
+                  tenant_id,
+                  current_budget,
+                  config,
+                  {ld, lp, lcc, unsustainable}
+                )
 
               # Additive increase: probe back toward initial after an AIMD
               # decrease, TCP-style — grow whenever the wall (timeout /
@@ -575,60 +568,13 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
               # sawtooth on the H2→H1 bridge scenarios).
               current_budget < config.initial and
                   not decreased_recently?(ld, lp, tenant_id, config.tick_ms) ->
-                {recovery_target, recovery_ceiling} =
-                  case Map.get(unsustainable, tenant_id) do
-                    nil ->
-                      {config.initial, config.initial}
-
-                    level ->
-                      # Ceiling at 85% of the measured wall. 90% was
-                      # calibrated while the no-op-decrease recording bug
-                      # (fixed 2026-07-10) was still dragging the memory
-                      # extra-low per episode; with honest recording the
-                      # 10% margin left Overload shaving the wall
-                      # (~0.5-3% shed per run). 85% restores the margin the
-                      # miscalibration was accidentally providing.
-                      {max(config.min, level - div(level, 4)),
-                       max(config.min, level - div(level * 15, 100))}
-                  end
-
-                step =
-                  if current_budget < recovery_target do
-                    max(config.increase_step, div(recovery_target - current_budget, 10))
-                  else
-                    config.increase_step
-                  end
-
-                new_budget = min(recovery_ceiling, current_budget + step)
-
-                if new_budget > current_budget do
-                  set_budget_limit(tenant_id, new_budget)
-
-                  :telemetry.execute(
-                    [:reactive_proxy, :stream_budget, :increase],
-                    %{old_budget: current_budget, new_budget: new_budget},
-                    %{tenant_id: tenant_id, active: active}
-                  )
-
-                  broadcast_budget_update(tenant_id, new_budget, config.min_per_connection)
+                recover_tenant_budget(
+                  tenant_id,
+                  current_budget,
+                  active,
+                  config,
                   {ld, lp, lcc, unsustainable}
-                else
-                  # Pinned at the recovery ceiling: skip the no-op
-                  # set_budget_limit and the old==new :increase telemetry
-                  # (which poisoned rate dashboards), but KEEP the per-tick
-                  # fair-share broadcast — a pinned tenant is by definition
-                  # in/near its overload regime, where connection churn makes
-                  # the stable-count gate go silent exactly when stale
-                  # advertisements are most oversubscribed (measured
-                  # 2026-07-10: replacing this broadcast with stable-count
-                  # maintenance alone cost several points of Overload
-                  # success). The broadcast recomputes per-connection shares
-                  # from the LIVE registry entries each time, so it is the
-                  # churn-following re-advertisement, and it no-ops on
-                  # unchanged values codec-side.
-                  broadcast_budget_update(tenant_id, current_budget, config.min_per_connection)
-                  {ld, lp, lcc, unsustainable}
-                end
+                )
 
               # Budget healthy (at/above initial). Push each connection its fair
               # share `min(ceiling, budget ÷ connections)` so a low-fanout tenant
@@ -676,6 +622,91 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   end
 
   # Private
+
+  # Idle tenant (no active streams): reset budget to `initial` for burst
+  # protection so an AIMD-grown ceiling isn't carried into the next burst, and
+  # prune the tenant's debounce/count entries. Returns the pruned
+  # {last_decrease, last_pressure, last_connection_counts, unsustainable} tuple.
+  defp reset_idle_tenant_budget(tenant_id, current_budget, config, {ld, lp, lcc, unsustainable}) do
+    # Only broadcast if the budget was reduced by AIMD — if it's still at
+    # initial, connections already have the correct max_concurrent_streams.
+    if current_budget < config.initial do
+      broadcast_budget_update(tenant_id, config.initial, config.min_per_connection)
+    end
+
+    :ets.delete(@stream_config_table, tenant_id)
+    :ets.delete(@stream_counts_table, tenant_id)
+    :ets.delete(@stream_grace_table, tenant_id)
+    :ets.delete(@conn_peak_table, tenant_id)
+
+    {Map.delete(ld, tenant_id), Map.delete(lp, tenant_id), Map.delete(lcc, tenant_id),
+     Map.delete(unsustainable, tenant_id)}
+  end
+
+  # Additive-increase probe back toward `initial` after an AIMD decrease, gated
+  # on the last-unsustainable level (TCP slow-start/congestion-avoidance split).
+  # Returns the unchanged debounce/count tuple (recovery never prunes it).
+  defp recover_tenant_budget(
+         tenant_id,
+         current_budget,
+         active,
+         config,
+         {ld, lp, lcc, unsustainable}
+       ) do
+    {recovery_target, recovery_ceiling} =
+      case Map.get(unsustainable, tenant_id) do
+        nil ->
+          {config.initial, config.initial}
+
+        level ->
+          # Ceiling at 85% of the measured wall. 90% was
+          # calibrated while the no-op-decrease recording bug
+          # (fixed 2026-07-10) was still dragging the memory
+          # extra-low per episode; with honest recording the
+          # 10% margin left Overload shaving the wall
+          # (~0.5-3% shed per run). 85% restores the margin the
+          # miscalibration was accidentally providing.
+          {max(config.min, level - div(level, 4)), max(config.min, level - div(level * 15, 100))}
+      end
+
+    step =
+      if current_budget < recovery_target do
+        max(config.increase_step, div(recovery_target - current_budget, 10))
+      else
+        config.increase_step
+      end
+
+    new_budget = min(recovery_ceiling, current_budget + step)
+
+    if new_budget > current_budget do
+      set_budget_limit(tenant_id, new_budget)
+
+      :telemetry.execute(
+        [:reactive_proxy, :stream_budget, :increase],
+        %{old_budget: current_budget, new_budget: new_budget},
+        %{tenant_id: tenant_id, active: active}
+      )
+
+      broadcast_budget_update(tenant_id, new_budget, config.min_per_connection)
+    else
+      # Pinned at the recovery ceiling: skip the no-op
+      # set_budget_limit and the old==new :increase telemetry
+      # (which poisoned rate dashboards), but KEEP the per-tick
+      # fair-share broadcast — a pinned tenant is by definition
+      # in/near its overload regime, where connection churn makes
+      # the stable-count gate go silent exactly when stale
+      # advertisements are most oversubscribed (measured
+      # 2026-07-10: replacing this broadcast with stable-count
+      # maintenance alone cost several points of Overload
+      # success). The broadcast recomputes per-connection shares
+      # from the LIVE registry entries each time, so it is the
+      # churn-following re-advertisement, and it no-ops on
+      # unchanged values codec-side.
+      broadcast_budget_update(tenant_id, current_budget, config.min_per_connection)
+    end
+
+    {ld, lp, lcc, unsustainable}
+  end
 
   # last_connection_counts entry: {last_seen_count, last_broadcast_count}.
   # last_connection_counts entry: {last_seen, last_broadcast, last_broadcast_at}.

@@ -1269,22 +1269,7 @@ defmodule LoadTest.Runner do
                  []
                ) do
             {:ok, tenant} when not is_nil(tenant) ->
-              # The streaming H2->H1 bridge sizes its per-origin pools from
-              # streaming_h1_pool_size (H1ConnectionPool default 16), NOT the
-              # legacy http1_pool_size. Reading the legacy setting here (=100
-              # for the Load Test tenant) made the client advertise 6x the
-              # bridge's real per-origin capacity from the first request.
-              case :rpc.call(
-                     server_node,
-                     ReactiveProxy.SettingsCache,
-                     :get_settings,
-                     [tenant.id]
-                   ) do
-                {:badrpc, _} -> nil
-                %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> size
-                %{} -> 16
-                _ -> nil
-              end
+              fetch_streaming_h1_pool_size(server_node, tenant.id)
 
             _ ->
               nil
@@ -1298,6 +1283,20 @@ defmodule LoadTest.Runner do
     e ->
       IO.puts("⚠️  Error getting tenant pool size: #{inspect(e)}")
       nil
+  end
+
+  # The streaming H2->H1 bridge sizes its per-origin pools from
+  # streaming_h1_pool_size (H1ConnectionPool default 16), NOT the legacy
+  # http1_pool_size. Reading the legacy setting here (=100 for the Load Test
+  # tenant) made the client advertise 6x the bridge's real per-origin capacity
+  # from the first request.
+  defp fetch_streaming_h1_pool_size(server_node, tenant_id) do
+    case :rpc.call(server_node, ReactiveProxy.SettingsCache, :get_settings, [tenant_id]) do
+      {:badrpc, _} -> nil
+      %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> size
+      %{} -> 16
+      _ -> nil
+    end
   end
 
   defp configure_http2_initial_max_streams(max_streams) do

@@ -69,21 +69,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     path = pseudo_value(pseudo, ":path")
     authority = pseudo_value(pseudo, ":authority")
 
+    with :ok <- validate_no_duplicate_pseudo(pseudo),
+         :ok <- validate_required_pseudo(method, path),
+         :ok <- validate_method_token(method),
+         :ok <- validate_path(path, method),
+         :ok <- validate_authority(authority) do
+      validate_regular_fields(regular)
+    end
+  end
+
+  # RFC 9113 §8.3: each pseudo-header field may appear at most once; a request
+  # carrying two `:method`/`:path`/`:scheme`/`:authority` MUST be treated as
+  # malformed. `pseudo_value/2` only returns the first match, so without this
+  # a duplicate would pass validation and any later code that reads the
+  # pseudo-headers differently could see the other value.
+  defp validate_no_duplicate_pseudo(pseudo) do
+    if duplicate_pseudo?(pseudo), do: {:error, :duplicate_pseudo_header}, else: :ok
+  end
+
+  defp validate_required_pseudo(method, path) do
+    if is_nil(method) or is_nil(path), do: {:error, :missing_pseudo_header}, else: :ok
+  end
+
+  defp validate_method_token(method) do
+    if Regex.match?(@method_token, method), do: :ok, else: {:error, :invalid_method}
+  end
+
+  defp validate_path(path, method) do
     cond do
-      # RFC 9113 §8.3: each pseudo-header field may appear at most once; a request
-      # carrying two `:method`/`:path`/`:scheme`/`:authority` MUST be treated as
-      # malformed. `pseudo_value/2` only returns the first match, so without this
-      # a duplicate would pass validation and any later code that reads the
-      # pseudo-headers differently could see the other value.
-      duplicate_pseudo?(pseudo) ->
-        {:error, :duplicate_pseudo_header}
-
-      is_nil(method) or is_nil(path) ->
-        {:error, :missing_pseudo_header}
-
-      not Regex.match?(@method_token, method) ->
-        {:error, :invalid_method}
-
       String.contains?(path, ["\r", "\n", " ", <<0>>]) ->
         {:error, :invalid_path}
 
@@ -98,6 +111,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       not (String.starts_with?(path, "/") or (path == "*" and method == "OPTIONS")) ->
         {:error, :invalid_path}
 
+      true ->
+        :ok
+    end
+  end
+
+  defp validate_authority(authority) do
+    cond do
       is_binary(authority) and forbidden_octet?(authority) ->
         {:error, :invalid_authority}
 
@@ -108,18 +128,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
       is_binary(authority) and String.contains?(authority, "@") ->
         {:error, :invalid_authority}
 
-      # Reject CR/LF/NUL in names/values, and a colon embedded in a regular
-      # field name. RFC 9113 §8.2.1 forbids colons in non-pseudo field names but
-      # HPACK decode doesn't enforce it; `serialize/1` would emit `x-foo:bar: v`,
-      # which an H1 parser splits at the first colon into a different field — a
-      # header-injection vector.
-      Enum.any?(regular, fn {k, v} ->
-        forbidden_octet?(k) or String.contains?(k, ":") or forbidden_octet?(v)
-      end) ->
-        {:error, :invalid_header_value}
-
       true ->
         :ok
+    end
+  end
+
+  # Reject CR/LF/NUL in names/values, and a colon embedded in a regular
+  # field name. RFC 9113 §8.2.1 forbids colons in non-pseudo field names but
+  # HPACK decode doesn't enforce it; `serialize/1` would emit `x-foo:bar: v`,
+  # which an H1 parser splits at the first colon into a different field — a
+  # header-injection vector.
+  defp validate_regular_fields(regular) do
+    if Enum.any?(regular, fn {k, v} ->
+         forbidden_octet?(k) or String.contains?(k, ":") or forbidden_octet?(v)
+       end) do
+      {:error, :invalid_header_value}
+    else
+      :ok
     end
   end
 
@@ -161,42 +186,44 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     # A valid H2 request MAY omit `:authority` (e.g. gRPC over TLS, host via SNI),
     # but an H1/1.1 upstream MUST have a non-empty `Host` (RFC 7230 §5.4) or it
     # 400s. Fall back to the upstream connection target the bridge is dialing.
-    authority =
-      case pseudo_value(pseudo, ":authority") do
-        a when is_binary(a) and a != "" -> a
-        _ -> authority_fallback
-      end
+    authority = resolve_h2_authority(pseudo_value(pseudo, ":authority"), authority_fallback)
 
-    hop_set = compute_hop_set(regular)
-
-    # Drop hop-by-hop AND existing host (we re-synthesize from :authority).
-    filtered =
-      Enum.reject(regular, fn {k, _} ->
-        lower = String.downcase(k)
-        lower in hop_set or lower == "host"
-      end)
-      |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
-      # Strip CR/LF/NUL-bearing names/values here too, so a caller that skips
-      # `validate_request_pseudo/1` still can't leak an injection octet into the
-      # H1 request. This is a SUBSET of the validator, not a replacement: it does
-      # NOT reject a colon-in-field-name (`x-foo:bar`, which `serialize/1` would
-      # emit as `x-foo:bar: v` — an H1 parser splits it at the first colon).
-      # `validate_request_pseudo/1` covers that case, and the sole caller
-      # (`H2ToH1Translator`) validates first, so such a name can't reach the wire.
-      # Mirrors the inline guard in `response_h1_to_h2`/`response_h2_to_h1`/`h1_to_h2`.
-      |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
-      |> coalesce_cookies()
+    filtered = filter_h2_to_h1_headers(regular)
 
     # Only emit a Host when we have one (an `:authority` or the target fallback).
     # An empty `Host:` is invalid (RFC 7230 §5.4) — prefer omitting it so the
     # failure is unambiguous rather than synthesizing a blank header.
-    h1_headers =
-      case authority do
-        a when is_binary(a) and a != "" -> [{"host", a} | filtered]
-        _ -> filtered
-      end
+    h1_headers = maybe_prepend_host(authority, filtered)
 
     {{method, path, "HTTP/1.1"}, h1_headers}
+  end
+
+  defp resolve_h2_authority(a, _fallback) when is_binary(a) and a != "", do: a
+  defp resolve_h2_authority(_a, fallback), do: fallback
+
+  defp maybe_prepend_host(a, filtered) when is_binary(a) and a != "", do: [{"host", a} | filtered]
+  defp maybe_prepend_host(_a, filtered), do: filtered
+
+  # Drop hop-by-hop AND existing host (we re-synthesize from :authority), then
+  # lowercase names.
+  defp filter_h2_to_h1_headers(regular) do
+    hop_set = compute_hop_set(regular)
+
+    Enum.reject(regular, fn {k, _} ->
+      lower = String.downcase(k)
+      lower in hop_set or lower == "host"
+    end)
+    |> Enum.map(fn {k, v} -> {String.downcase(k), v} end)
+    # Strip CR/LF/NUL-bearing names/values here too, so a caller that skips
+    # `validate_request_pseudo/1` still can't leak an injection octet into the
+    # H1 request. This is a SUBSET of the validator, not a replacement: it does
+    # NOT reject a colon-in-field-name (`x-foo:bar`, which `serialize/1` would
+    # emit as `x-foo:bar: v` — an H1 parser splits it at the first colon).
+    # `validate_request_pseudo/1` covers that case, and the sole caller
+    # (`H2ToH1Translator`) validates first, so such a name can't reach the wire.
+    # Mirrors the inline guard in `response_h1_to_h2`/`response_h2_to_h1`/`h1_to_h2`.
+    |> Enum.reject(fn {k, v} -> forbidden_octet?(k) or forbidden_octet?(v) end)
+    |> coalesce_cookies()
   end
 
   # RFC 7540 §8.1.2.5: H2 allows the Cookie header to be split into

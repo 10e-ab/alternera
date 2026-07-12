@@ -639,46 +639,52 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         )
 
       {:ok, _} ->
-        # Create test execution with exchange ID if this was a spy test
-        if spy_test_info = prepared_request[:spy_test_info] do
-          create_test_execution_for_assertion(
-            spy_test_info,
-            exchange.id,
-            tenant_id,
-            prepared_request[:headers] || %{}
-          )
-        end
-
-        # Save rule executions now that we have the exchange ID
-        Logger.debug(
-          "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
-        )
-
-        # Only save rule executions if record_execution flag is set
-        should_record = Map.get(prepared_request, :record_execution, false)
-
-        if should_record && prepared_request[:matching_rules] &&
-             prepared_request.matching_rules != [] do
-          Logger.debug(
-            "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
-          )
-
-          RoutingRuleEngine.save_rule_executions(
-            prepared_request.matching_rules,
-            exchange.id,
-            tenant_id
-          )
-        else
-          # Skip RuleExecution creation when no rules matched or recording disabled
-          :ok
-        end
-
-        # Build exchange for broadcast (without full bodies)
-        exchange_for_broadcast = build_exchange_for_broadcast(exchange, attrs)
-
-        # Broadcast the exchange without body fields (fetched on-demand when expanded)
-        broadcast_complete_exchange(exchange_for_broadcast)
+        handle_direct_insert_success(exchange, prepared_request, attrs, tenant_id)
     end
+  end
+
+  # Post-insert side effects for a successful direct exchange insert: spy-test
+  # execution, rule-execution persistence, and the body-stripped broadcast.
+  defp handle_direct_insert_success(exchange, prepared_request, attrs, tenant_id) do
+    # Create test execution with exchange ID if this was a spy test
+    if spy_test_info = prepared_request[:spy_test_info] do
+      create_test_execution_for_assertion(
+        spy_test_info,
+        exchange.id,
+        tenant_id,
+        prepared_request[:headers] || %{}
+      )
+    end
+
+    # Save rule executions now that we have the exchange ID
+    Logger.debug(
+      "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
+    )
+
+    # Only save rule executions if record_execution flag is set
+    should_record = Map.get(prepared_request, :record_execution, false)
+
+    if should_record && prepared_request[:matching_rules] &&
+         prepared_request.matching_rules != [] do
+      Logger.debug(
+        "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
+      )
+
+      RoutingRuleEngine.save_rule_executions(
+        prepared_request.matching_rules,
+        exchange.id,
+        tenant_id
+      )
+    else
+      # Skip RuleExecution creation when no rules matched or recording disabled
+      :ok
+    end
+
+    # Build exchange for broadcast (without full bodies)
+    exchange_for_broadcast = build_exchange_for_broadcast(exchange, attrs)
+
+    # Broadcast the exchange without body fields (fetched on-demand when expanded)
+    broadcast_complete_exchange(exchange_for_broadcast)
   end
 
   defp build_buffer_opts(prepared_request, _attrs) do

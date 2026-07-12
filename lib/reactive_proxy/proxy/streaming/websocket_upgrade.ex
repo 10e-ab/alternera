@@ -298,46 +298,76 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # ── validation ────────────────────────────────────────────────────────
 
   defp validate_request(%{headers: headers}) do
-    upgrade = find_header(headers, "upgrade")
-    connection = find_header(headers, "connection")
-    key = find_header(headers, "sec-websocket-key")
-    version = find_header(headers, "sec-websocket-version")
+    with :ok <- validate_ws_no_body(headers),
+         :ok <- validate_ws_upgrade_header(headers),
+         :ok <- validate_ws_connection_header(headers),
+         :ok <- validate_ws_key_header(headers) do
+      validate_ws_version_header(headers)
+    end
+  end
+
+  # A real WS handshake is a bodyless GET. We forward only the request
+  # line + headers to the upstream and never drain a declared body, so an
+  # upgrade carrying Transfer-Encoding or a non-zero Content-Length would
+  # leave undrained body bytes that then get relayed as WS frame payload
+  # while the upstream still expects an HTTP body — a proxy↔upstream
+  # desync. Refuse it (not triggerable by conforming browsers).
+  defp validate_ws_no_body(headers) do
     content_length = find_header(headers, "content-length")
     transfer_encoding = find_header(headers, "transfer-encoding")
 
-    cond do
-      # A real WS handshake is a bodyless GET. We forward only the request
-      # line + headers to the upstream and never drain a declared body, so an
-      # upgrade carrying Transfer-Encoding or a non-zero Content-Length would
-      # leave undrained body bytes that then get relayed as WS frame payload
-      # while the upstream still expects an HTTP body — a proxy↔upstream
-      # desync. Refuse it (not triggerable by conforming browsers).
-      not is_nil(transfer_encoding) or
-          (not is_nil(content_length) and String.trim(content_length) != "0") ->
-        {:error, :ws_upgrade_with_body}
+    if not is_nil(transfer_encoding) or
+         (not is_nil(content_length) and String.trim(content_length) != "0") do
+      {:error, :ws_upgrade_with_body}
+    else
+      :ok
+    end
+  end
 
-      is_nil(upgrade) or String.downcase(upgrade) != "websocket" ->
-        {:error, :invalid_ws_request}
+  defp validate_ws_upgrade_header(headers) do
+    upgrade = find_header(headers, "upgrade")
 
-      is_nil(connection) or
-          not String.contains?(String.downcase(connection), "upgrade") ->
-        {:error, :invalid_ws_request}
+    if is_nil(upgrade) or String.downcase(upgrade) != "websocket" do
+      {:error, :invalid_ws_request}
+    else
+      :ok
+    end
+  end
 
-      is_nil(key) or byte_size(key) == 0 ->
-        {:error, :invalid_ws_request}
+  defp validate_ws_connection_header(headers) do
+    connection = find_header(headers, "connection")
 
-      # W6.8: require the header but do NOT pin its value to 13. Version
-      # negotiation is the upstream's job (RFC 6455 §4.4): it answers an
-      # unsupported version with `426 Upgrade Required` + a
-      # `Sec-WebSocket-Version` listing what it accepts, and that response
-      # is now forwarded to the client verbatim (W6.4) so the client can
-      # retry with a supported version. A local 400-pin broke exactly that
-      # flow.
-      is_nil(version) or String.trim(version) == "" ->
-        {:error, :invalid_ws_request}
+    if is_nil(connection) or not String.contains?(String.downcase(connection), "upgrade") do
+      {:error, :invalid_ws_request}
+    else
+      :ok
+    end
+  end
 
-      true ->
-        :ok
+  defp validate_ws_key_header(headers) do
+    key = find_header(headers, "sec-websocket-key")
+
+    if is_nil(key) or byte_size(key) == 0 do
+      {:error, :invalid_ws_request}
+    else
+      :ok
+    end
+  end
+
+  # W6.8: require the header but do NOT pin its value to 13. Version
+  # negotiation is the upstream's job (RFC 6455 §4.4): it answers an
+  # unsupported version with `426 Upgrade Required` + a
+  # `Sec-WebSocket-Version` listing what it accepts, and that response
+  # is now forwarded to the client verbatim (W6.4) so the client can
+  # retry with a supported version. A local 400-pin broke exactly that
+  # flow.
+  defp validate_ws_version_header(headers) do
+    version = find_header(headers, "sec-websocket-version")
+
+    if is_nil(version) or String.trim(version) == "" do
+      {:error, :invalid_ws_request}
+    else
+      :ok
     end
   end
 

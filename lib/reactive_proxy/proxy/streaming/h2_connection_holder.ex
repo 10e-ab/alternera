@@ -557,37 +557,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
            :session_resumption
          ]) do
       {:ok, info} ->
-        proto =
-          case info[:protocol] do
-            nil -> nil
-            :"tlsv1.3" -> "TLSv1.3"
-            :"tlsv1.2" -> "TLSv1.2"
-            other -> to_string(other)
-          end
-
-        cipher =
-          case info[:selected_cipher_suite] do
-            %{cipher: c} -> to_string(c)
-            c when is_atom(c) -> to_string(c)
-            _ -> nil
-          end
-
-        alpn =
-          case info[:alpn_negotiated_protocol] do
-            b when is_binary(b) -> b
-            :undefined -> nil
-            _ -> nil
-          end
-
-        resumed =
-          TlsInfoExtractor.normalize_session_resumption(info[:session_resumption])
-
-        {proto, cipher, alpn, resumed}
+        {normalize_tls_protocol(info[:protocol]),
+         normalize_tls_cipher(info[:selected_cipher_suite]),
+         normalize_tls_alpn(info[:alpn_negotiated_protocol]),
+         TlsInfoExtractor.normalize_session_resumption(info[:session_resumption])}
 
       _ ->
         {nil, nil, nil, nil}
     end
   end
+
+  defp normalize_tls_protocol(nil), do: nil
+  defp normalize_tls_protocol(:"tlsv1.3"), do: "TLSv1.3"
+  defp normalize_tls_protocol(:"tlsv1.2"), do: "TLSv1.2"
+  defp normalize_tls_protocol(other), do: to_string(other)
+
+  defp normalize_tls_cipher(%{cipher: c}), do: to_string(c)
+  defp normalize_tls_cipher(c) when is_atom(c), do: to_string(c)
+  defp normalize_tls_cipher(_), do: nil
+
+  defp normalize_tls_alpn(b) when is_binary(b), do: b
+  defp normalize_tls_alpn(_), do: nil
 
   defp transfer_socket_and_activate(socket, :https, holder) do
     case :ssl.controlling_process(socket, holder) do
