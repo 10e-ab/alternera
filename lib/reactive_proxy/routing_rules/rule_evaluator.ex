@@ -109,7 +109,8 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   defp fetch_evaluation_mode(tenant_id) do
     # Check compilation status for this tenant
     case RoutingRules.get_compilation_status_by_tenant(tenant_id,
-           actor: ReactiveProxy.SystemActor.new()
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
          ) do
       {:ok, [%{active_version: nil}]} ->
         # User explicitly selected "None (Use Interpreted)"
