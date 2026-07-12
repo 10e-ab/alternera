@@ -223,8 +223,13 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
         if Process.alive?(pid) do
           type_str = format_conn_type(conn_type)
 
+          # Emit con_id as event metadata (not Logger.metadata/1 — this is a
+          # long-lived shared process and per-process metadata would leak into
+          # later unrelated logs) so this line renders with the same `con_id=`
+          # field the formatter attaches to handler-process logs.
           Logger.warning(
-            "Killing stale #{type_str} connection #{conn_id} (idle for >#{idle_timeout_seconds()}s)"
+            "Killing stale #{type_str} connection (idle for >#{idle_timeout_seconds()}s)",
+            con_id: conn_id
           )
 
           Process.exit(pid, :timeout)

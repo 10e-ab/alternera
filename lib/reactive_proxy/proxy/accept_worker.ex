@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
   alias ReactiveProxy.Proxy.ConnectionReaper
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HttpProxyServer
+  alias ReactiveProxy.Proxy.ProxyHelpers
 
   @doc """
   Starts an accept worker.
@@ -192,14 +193,20 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
   defp handle_new_connection(client_socket, state) do
     %{worker_id: worker_id} = state
 
+    # Resolve the peer IP up front so overload rejections carry the same
+    # client metadata we attach to logs later in the connection lifecycle.
+    client_ip = ProxyHelpers.get_client_ip(client_socket)
+
     # Request admission before doing expensive work
-    case ConnectionAdmission.request_admission() do
+    case ConnectionAdmission.request_admission(client_ip) do
       {:ok, admission_token} ->
         handle_admitted_connection(client_socket, state, admission_token)
 
       {:error, :overloaded} ->
         # System overloaded - close connection immediately
-        Logger.debug("[AcceptWorker #{worker_id}] Connection rejected: system overloaded")
+        Logger.debug(
+          "[AcceptWorker #{worker_id}] Connection rejected: system overloaded (client=#{client_ip})"
+        )
 
         :telemetry.execute(
           [:reactive_proxy, :accept_worker, :rejected],

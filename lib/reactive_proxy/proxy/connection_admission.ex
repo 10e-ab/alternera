@@ -54,11 +54,22 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   The token must be returned via release_handshake/1 when handshake completes.
   """
   @spec request_admission() :: {:ok, reference()} | {:error, :overloaded}
-  def request_admission do
-    GenServer.call(__MODULE__, :request_admission, 1000)
+  def request_admission, do: request_admission(nil)
+
+  @doc """
+  Request admission, carrying connection metadata (currently the client IP) so
+  that overload rejections can be correlated to the originating connection in
+  the logs, mirroring the `con_id`/client metadata attached elsewhere.
+  """
+  @spec request_admission(binary() | nil) :: {:ok, reference()} | {:error, :overloaded}
+  def request_admission(conn_meta) do
+    GenServer.call(__MODULE__, {:request_admission, conn_meta}, 1000)
   catch
     :exit, {:timeout, _} ->
-      Logger.warning("[ConnectionAdmission] Admission request timed out - rejecting")
+      Logger.warning(
+        "[ConnectionAdmission] Admission request timed out - rejecting#{conn_suffix(conn_meta)}"
+      )
+
       {:error, :overloaded}
 
     :exit, {:noproc, _} ->
@@ -455,7 +466,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   @impl true
-  def handle_call(:request_admission, {from_pid, _}, state) do
+  def handle_call({:request_admission, conn_meta}, {from_pid, _}, state) do
     current_pending = map_size(state.pending_handshakes)
     total_connections = ConnectionTracker.count()
 
@@ -466,7 +477,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
         Logger.warning(
           "[ConnectionAdmission] Rejecting: handshake limit reached " <>
-            "(#{current_pending}/#{state.max_pending_handshakes})"
+            "(#{current_pending}/#{state.max_pending_handshakes})#{conn_suffix(conn_meta)}"
         )
 
         {:reply, {:error, :overloaded}, %{state | total_rejected: state.total_rejected + 1}}
@@ -477,7 +488,7 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
 
         Logger.warning(
           "[ConnectionAdmission] Rejecting: connection limit reached " <>
-            "(#{total_connections}/#{state.max_total_connections})"
+            "(#{total_connections}/#{state.max_total_connections})#{conn_suffix(conn_meta)}"
         )
 
         {:reply, {:error, :overloaded}, %{state | total_rejected: state.total_rejected + 1}}
@@ -576,6 +587,13 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   # Private
+
+  # Render connection metadata (currently the client IP) as a log suffix.
+  # Returns "" when no metadata was supplied so callers that don't have a
+  # socket handy keep their original log format.
+  defp conn_suffix(nil), do: ""
+  defp conn_suffix(""), do: ""
+  defp conn_suffix(client_ip) when is_binary(client_ip), do: " client=#{client_ip}"
 
   # Precedence: :proxy (env var overrides) -> :proxy_defaults (config.exs).
   # These values are read once at init/1 and cached in GenServer state,
