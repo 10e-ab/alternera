@@ -28,6 +28,8 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   @moduletag :streaming
 
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Settings.TenantFlags
+  alias ReactiveProxy.SystemTest.Bootstrap
   alias ReactiveProxy.SystemTest.RemoteTelemetry
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
@@ -95,11 +97,9 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
   # returning the fresh flags map. Bypasses the async/CRUD-triggered refresh so
   # setup is deterministic regardless of prior-file cleanup.
   defp force_refresh_flags do
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
+    Bootstrap.start_distributed()
 
-    case :rpc.call(proxy_node(), ReactiveProxy.Settings.TenantFlags, :refresh_for_tenant, [
-           @tenant_id
-         ]) do
+    case :rpc.call(proxy_node(), TenantFlags, :refresh_for_tenant, [@tenant_id]) do
       {:ok, flags} -> flags
       other -> raise "TenantFlags.refresh_for_tenant failed: #{inspect(other)}"
     end
