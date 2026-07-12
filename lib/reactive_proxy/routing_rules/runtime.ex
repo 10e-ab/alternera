@@ -75,49 +75,6 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
     GenServer.call(__MODULE__, {:unload_module, tenant_id})
   end
 
-  @doc """
-  Executes a compiled rule match for a tenant.
-
-  Falls back to interpreted execution if no compiled module is available.
-  """
-  @spec execute_match(binary(), String.t(), String.t(), list()) :: map() | nil
-  def execute_match(tenant_id, method, path, headers) do
-    case get_active_module(tenant_id) do
-      nil ->
-        # Fallback to interpreted execution
-        Logger.debug("No compiled module for tenant #{tenant_id}, using interpreted rules")
-        execute_interpreted_match(tenant_id, method, path, headers)
-
-      module_name ->
-        try do
-          # Execute compiled rule
-          module_name.match_rule(method, path, headers)
-        rescue
-          error ->
-            Logger.error(
-              "Error executing compiled rules for tenant #{tenant_id}: #{inspect(error)}"
-            )
-
-            # Fallback to interpreted execution
-            execute_interpreted_match(tenant_id, method, path, headers)
-        catch
-          :exit, reason ->
-            Logger.error(
-              "Exit during compiled rule execution for tenant #{tenant_id}: #{inspect(reason)}"
-            )
-
-            execute_interpreted_match(tenant_id, method, path, headers)
-
-          kind, reason ->
-            Logger.error(
-              "Unexpected error (#{kind}) during compiled rule execution for tenant #{tenant_id}: #{inspect(reason)}"
-            )
-
-            execute_interpreted_match(tenant_id, method, path, headers)
-        end
-    end
-  end
-
   # GenServer Implementation
 
   @impl GenServer
@@ -240,13 +197,5 @@ defmodule ReactiveProxy.RoutingRules.Runtime do
 
     kind, reason ->
       {:error, {kind, reason}}
-  end
-
-  defp execute_interpreted_match(tenant_id, _method, _path, _headers) do
-    # This would call the existing interpreted rule execution
-    # For now, we'll return nil to indicate no match
-    # In a real implementation, this would call ReactiveProxy.RoutingRules.RuleExecution
-    Logger.debug("Interpreted rule execution not implemented yet for tenant #{tenant_id}")
-    nil
   end
 end
