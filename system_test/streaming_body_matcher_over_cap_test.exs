@@ -77,11 +77,39 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
       delete_test(@tenant_id, mock.id, api_key)
     end)
 
-    # Give the TenantFlags refresh + SettingsCache update a moment to land
-    # before the first test sends its request.
-    Process.sleep(300)
+    # Force a synchronous TenantFlags refresh on the proxy node so the derived
+    # flag deterministically reflects our fixture (body_inspection_required:
+    # true). A prior test file's cleanup destroys skip the after-transaction
+    # refresh, so the flag can be stale; recompute it from the current DB and
+    # write the proxy-node ETS the buffer-allocation path reads.
+    flags = force_refresh_flags()
+
+    unless Map.get(flags, :body_inspection_required) == true do
+      raise "over-cap fixture: expected body_inspection_required=true, got #{inspect(flags)}"
+    end
 
     {:ok, api_key: api_key}
+  end
+
+  # Recompute + persist the tenant's derived streaming flags on the proxy node,
+  # returning the fresh flags map. Bypasses the async/CRUD-triggered refresh so
+  # setup is deterministic regardless of prior-file cleanup.
+  defp force_refresh_flags do
+    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
+
+    case :rpc.call(proxy_node(), ReactiveProxy.Settings.TenantFlags, :refresh_for_tenant, [
+           @tenant_id
+         ]) do
+      {:ok, flags} -> flags
+      other -> raise "TenantFlags.refresh_for_tenant failed: #{inspect(other)}"
+    end
+  end
+
+  defp proxy_node do
+    case System.get_env("PROXY_NODE") do
+      nil -> :"reactive_proxy@127.0.0.1"
+      val -> String.to_atom(val)
+    end
   end
 
   setup do
@@ -177,11 +205,36 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
              "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}"
   end
 
-  test "URL/method/header mocks/rules still apply alongside the skipped body matcher" do
-    # TODO(T044/T046): configure a URL-only mock for `/api/orders/forced-mock`
-    # on the same tenant. The body matcher mock above is on `/api/orders`;
-    # this URL is different so the URL mock should fire even though body
-    # inspection would over-cap.
+  test "URL-only mock still fires when the body matcher is skipped over cap", %{api_key: api_key} do
+    # Scenario 8b bullet: URL/method/header-based mocks/rules are independent
+    # of body inspection. With the body matcher skipped over-cap, a URL-only
+    # mock must still fire and serve its response to the client.
+    #
+    # The mock path deliberately does NOT contain "/api/orders" so the
+    # setup_all body-matcher mock's URL condition can't also match — that
+    # keeps mock precedence unambiguous (only this URL mock is a candidate).
+    mock_path = "/api/forced-url-mock-#{System.unique_integer([:positive])}"
+    mock_body = ~s({"mock":"url-forced-fired"})
+
+    {:ok, mock} =
+      create_mock(
+        @tenant_id,
+        %{
+          name: "URL-only forced mock #{mock_path}",
+          conditions: %{
+            "url" => %{"type" => "url", "operator" => "contains", "pattern" => mock_path}
+          },
+          status_code: 200,
+          response_text_body: mock_body,
+          response_headers: %{"content-type" => "application/json"}
+        },
+        api_key
+      )
+
+    on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
+    # Let the mock create + TenantFlags refresh land before sending.
+    Process.sleep(500)
+
     {upstream_port, _server_task} = BF.start_capture_upstream()
 
     test_id = "streaming-over-cap-url-#{System.unique_integer([:positive])}"
@@ -189,7 +242,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     request =
       [
-        "POST /api/orders/forced-mock HTTP/1.1\r\n",
+        "POST #{mock_path} HTTP/1.1\r\n",
         "Host: 127.0.0.1:#{upstream_port}\r\n",
         "User-Agent: StreamingOverCapUrl/1.0\r\n",
         "Content-Type: application/json\r\n",
@@ -202,22 +255,33 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
 
     {:ok, sock} = BF.connect_proxy()
     :ok = :gen_tcp.send(sock, request)
-    _response = BF.recv_response(sock, 15_000)
+    response = BF.recv_response(sock, 15_000)
     :gen_tcp.close(sock)
 
-    exchange = wait_for_recording(test_id, 10_000)
+    # The URL-only mock fired despite the over-cap body-inspection skip: the
+    # client received the synthesized mock response (unique body), proving the
+    # URL-match path is independent of body inspection.
+    assert response =~ "200", "Expected 200 from the URL mock, got:\n#{response}"
 
+    assert String.contains?(response, mock_body),
+           "URL mock did not fire alongside the skipped body matcher:\n#{response}"
+
+    # The over-cap skip still fired for this exchange — the inspection buffer
+    # was allocated (tenant has body_inspection_required: true) then aborted.
+    events = RemoteTelemetry.drain(500)
+
+    skipped =
+      Enum.filter(events, fn
+        {[:reactive_proxy, :streaming, :body_inspection, :skipped], _, _} -> true
+        _ -> false
+      end)
+
+    assert skipped != [],
+           "Expected a body_inspection :skipped event for the over-cap request, got: #{inspect(events)}"
+
+    # The exchange is still recorded for the mocked request.
+    exchange = wait_for_recording(test_id, 10_000)
     assert exchange != nil, "Exchange not recorded for test_id #{test_id}"
-    # The URL mock fires regardless of body — body matcher skip does not
-    # prevent URL/method/header-based mocks/rules from applying. With no
-    # URL mock configured for this path the request forwards to upstream
-    # via the H1 pool, which records `:h1_pool`.
-    # forwarding_mode removed; with no URL mock for this path the request forwards
-    # to upstream via the H1 pool → H1→H1 topology.
-    assert exchange.client_protocol == "HTTP/1.1" and
-             exchange.protocol_version == "HTTP/1.1",
-           "Expected H1→H1 topology (forwards via H1 pool), got " <>
-             "client=#{inspect(exchange.client_protocol)} upstream=#{inspect(exchange.protocol_version)}"
   end
 
   defp build_large_json(target_size) do

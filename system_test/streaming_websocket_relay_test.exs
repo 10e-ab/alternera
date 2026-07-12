@@ -38,7 +38,13 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
   alias ReactiveProxy.SystemTest.WebSocketClient
   alias ReactiveProxy.SystemTest.WebSocketEchoServer
 
+  alias ReactiveProxy.Proxy.WebSocketMessage
+  alias ReactiveProxy.Proxy.WebSocketSession
+
+  require Ash.Query
+
   @client_ip {127, 0, 0, 3}
+  @tenant_id BF.system_test_tenant_id()
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
@@ -118,12 +124,14 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
     test "fragmented client message preserved across the relay", %{port: port} do
       # Send a single text message split across three frames using raw frame
       # encoding — the relay must NOT coalesce the fragments. The echo server
-      # echoes the reassembled text; we use a separate raw-bytes capture to
-      # verify the upstream sees three distinct frames.
+      # echoes the reassembled text.
       #
-      # TODO(T046): tighten this assertion against a recording of three
-      # websocket_message rows once the streaming WebSocket recorder is
-      # producing per-frame entries.
+      # The streaming relay is a raw byte-copy, so it cannot coalesce frames;
+      # the echo reassembly below confirms end-to-end forwarding. We also
+      # assert the recorder captured the message as ONE reassembled
+      # `websocket_message` row (16 bytes) — the recorder records *completed*
+      # messages, so a fragmented message is one row, not three per-frame rows
+      # and not a lossy coalesce (see WebSocketFrameRecorder).
       {:ok, conn} =
         WebSocketClient.connect_forward(
           host: "127.0.0.1",
@@ -153,6 +161,30 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
              "Fragmented message did not reassemble correctly: #{inspect(frames)}"
 
       :ok = WebSocketClient.close(conn1, 1000, "")
+
+      # Recording: the three fragments are captured as exactly ONE reassembled
+      # client→server text message (payload "alpha-beta-gamma", 16 bytes).
+      session = wait_for_ws_session(port, 5_000)
+
+      assert session != nil and session.status in ["closed", "disconnected"],
+             "WebSocket session not recorded/closed for port #{port}: #{inspect(session)}"
+
+      messages = wait_for_messages(session.id, 1, 5_000)
+
+      c2s_text =
+        Enum.filter(
+          messages,
+          &(&1.direction == "client_to_server" and &1.message_type == "text")
+        )
+
+      assert length(c2s_text) == 1,
+             "Fragmented message should record as exactly one reassembled client→server " <>
+               "text row, got #{length(c2s_text)}: " <>
+               inspect(Enum.map(messages, &{&1.direction, &1.message_type, &1.payload_size}))
+
+      assert hd(c2s_text).payload_size == 16,
+             "Reassembled payload should be 16 bytes (alpha-beta-gamma), got " <>
+               "#{hd(c2s_text).payload_size}"
     end
 
     test "ping receives matching pong with original payload preserved", %{port: port} do
@@ -310,6 +342,7 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
       mask_bytes = <<0xAA, 0xBB, 0xCC, 0xDD>>
       payload = "mask-fidelity"
       masked = mask_payload(payload, mask_bytes)
+
       frame =
         <<0x81, Bitwise.bor(0x80, byte_size(payload))>> <> mask_bytes <> masked
 
@@ -415,6 +448,71 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
   end
 
   defp do_mask(<<>>, _mask, _i, acc), do: IO.iodata_to_binary(Enum.reverse(acc))
+
+  defp wait_for_ws_session(upstream_port, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_wait_ws_session(upstream_port, deadline)
+  end
+
+  defp do_wait_ws_session(upstream_port, deadline) do
+    # The close transition is written asynchronously after relay teardown, so
+    # poll until the session reaches a terminal state (or time out).
+    sess = query_ws_session(upstream_port)
+
+    cond do
+      sess != nil and sess.status in ["closed", "disconnected"] ->
+        sess
+
+      System.monotonic_time(:millisecond) < deadline ->
+        Process.sleep(100)
+        do_wait_ws_session(upstream_port, deadline)
+
+      true ->
+        sess
+    end
+  end
+
+  defp query_ws_session(upstream_port) do
+    case WebSocketSession
+         |> Ash.Query.filter(tenant_id == ^@tenant_id)
+         |> Ash.Query.filter(upstream_port == ^upstream_port)
+         |> Ash.Query.sort(connected_at: :desc)
+         |> Ash.Query.limit(1)
+         |> Ash.read(authorize?: false, tenant: @tenant_id) do
+      {:ok, [sess]} -> sess
+      _ -> nil
+    end
+  end
+
+  defp wait_for_messages(session_id, min_count, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_wait_messages(session_id, min_count, deadline)
+  end
+
+  defp do_wait_messages(session_id, min_count, deadline) do
+    msgs = list_messages_for_session(session_id)
+
+    cond do
+      length(msgs) >= min_count ->
+        msgs
+
+      System.monotonic_time(:millisecond) < deadline ->
+        Process.sleep(100)
+        do_wait_messages(session_id, min_count, deadline)
+
+      true ->
+        msgs
+    end
+  end
+
+  defp list_messages_for_session(session_id) do
+    case WebSocketMessage
+         |> Ash.Query.filter(session_id == ^session_id)
+         |> Ash.read(authorize?: false, tenant: @tenant_id) do
+      {:ok, list} -> list
+      _ -> []
+    end
+  end
 
   defp do_mask(<<b, rest::binary>>, {m1, m2, m3, m4} = mask, i, acc) do
     m =
