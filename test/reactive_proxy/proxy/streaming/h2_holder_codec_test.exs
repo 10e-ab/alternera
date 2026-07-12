@@ -57,8 +57,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     def call(conn, _opts) do
       # Slow enough that the inbound stream is still open (entry in
       # `state.streams`, StreamBudget claim held) when the test fires
-      # GOAWAY + RST_STREAM at the codec.
-      Process.sleep(1_500)
+      # GOAWAY + RST_STREAM at the codec. The racing sends are local and
+      # sub-millisecond, so a 500ms hold is an ample margin — the extra
+      # second was pure dead time paid by every test that uses this plug.
+      Process.sleep(500)
 
       conn
       |> Plug.Conn.put_resp_content_type("text/plain")
@@ -957,7 +959,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert is_pid(holder), "holder never registered"
     Process.exit(holder, :kill)
 
-    # The stream must be RST'd promptly — well before SlowPlug's 1.5 s
+    # The stream must be RST'd promptly — well before SlowPlug's 500ms
     # response or any idle timeout.
     {frame, _ps} = recv_one_frame(test_sock, ps)
     assert {:rst_stream, 1, _code} = frame
@@ -1055,7 +1057,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     {hb3, _client_hpack} = encode_req.(client_hpack)
     :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 3, hb3))
 
-    # SlowPlug holds stream 1's response for 1.5 s, so the refusal arrives
+    # SlowPlug holds stream 1's response for 500ms, so the refusal arrives
     # first.
     {frame, ps} = recv_non_settings_frame(test_sock, ps)
     assert {:rst_stream, 3, 0x7} = frame

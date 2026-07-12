@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Integration.RateLimiting.WebsocketRateLimitIntegrationTest do
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.RateLimiting.RateLimitManager

@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Integration.RoutingRules.UpdateTest do
-  use ReactiveProxy.DataCase
+  use ReactiveProxy.DataCase, async: true
   @moduletag :integration
 
   alias ReactiveProxy.RoutingRules.RoutingRule

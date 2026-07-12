@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Proxy.RoutingRuleMatcherPortTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
 

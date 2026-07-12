@@ -1,6 +1,7 @@
 defmodule ReactiveProxy.Integration.RateLimiting.AutoResumeIntegrationTest do
-  # async: false required - uses global RateLimitManager singleton (not test-isolated)
-  use ReactiveProxy.DataCase, async: false
+  # RateLimitManager resolves its server + ETS tables from the caller's process
+  # dictionary, which DataCase's async setup isolates per test — so async is safe.
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.RateLimiting.RateLimitManager

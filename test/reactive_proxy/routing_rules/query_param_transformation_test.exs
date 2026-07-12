@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.RoutingRules.QueryParamTransformationTest do
-  use ReactiveProxy.DataCase
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
 

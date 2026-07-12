@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
   2. Redirect unauthenticated requests to /sign-in
   3. Return 401/403 for unauthenticated API requests
   """
-  use ReactiveProxyWeb.ConnCase
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import ReactiveProxy.TestHelpers
 

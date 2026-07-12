@@ -396,8 +396,15 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
     end
   end
 
+  # Wait up to `timeout_ms` for the response to *start*, then drain whatever
+  # follows with a short idle grace. The peer keeps the socket open on these
+  # error paths, so blocking the full `timeout_ms` on the trailing recv (which
+  # can never return more data) just added ~1s of dead time per call.
   defp recv_all(sock, timeout_ms) do
-    do_recv_all(sock, <<>>, timeout_ms)
+    case :gen_tcp.recv(sock, 0, timeout_ms) do
+      {:ok, chunk} -> do_recv_all(sock, chunk, 100)
+      {:error, _} -> <<>>
+    end
   end
 
   defp do_recv_all(sock, acc, timeout_ms) do

@@ -3451,6 +3451,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # exhausts the H1 pool or accept-worker capacity.
   @drain_budget_ms 1_500
 
+  # The drain budget defaults to `@drain_budget_ms` but may be overridden per
+  # call via `state.drain_budget_ms`. Production never sets it (so the 1.5s
+  # default stands); the unit test that exercises the budget-expiry outcome
+  # sets a tiny value so it doesn't have to wall-clock the full 1.5s.
+  defp drain_budget_ms(state), do: Map.get(state, :drain_budget_ms) || @drain_budget_ms
+
   # Public (`@doc false`) so the unit tests can pin the outcome semantics
   # (budget expiry ⇒ :incomplete, pipelined leftover ⇒ :complete) without
   # standing up the full mock-serving loop.
@@ -3460,12 +3466,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   def drain_request_body_to_acc(state, %{body_mode: :none}, acc), do: {:complete, acc, state}
 
   def drain_request_body_to_acc(state, %{body_mode: :content_length} = parsed, acc) do
-    deadline = System.monotonic_time(:millisecond) + @drain_budget_ms
+    deadline = System.monotonic_time(:millisecond) + drain_budget_ms(state)
     do_drain_cl(state, parsed.content_length, acc, deadline)
   end
 
   def drain_request_body_to_acc(state, %{body_mode: :chunked}, acc) do
-    deadline = System.monotonic_time(:millisecond) + @drain_budget_ms
+    deadline = System.monotonic_time(:millisecond) + drain_budget_ms(state)
 
     do_drain_chunked(
       state,

@@ -61,29 +61,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
     {pid, port}
   end
 
-  defp drain_events(ref, timeout_ms) do
-    drain_events_loop(ref, [], timeout_ms)
+  # Collect events until a terminal (:exchange_done/:exchange_failed) arrives,
+  # then return immediately. Returning on the terminal event — rather than
+  # waiting for the mailbox to fall idle for the full `timeout_ms` — is what
+  # keeps happy-path assertions from paying a needless multi-second wait; the
+  # timeout only bounds how long we block for a terminal event that never comes.
+  defp wait_for_done(ref, timeout_ms \\ 2_000) do
+    wait_for_done_loop(ref, [], timeout_ms)
   end
 
-  defp drain_events_loop(ref, acc, timeout_ms) do
+  defp wait_for_done_loop(ref, acc, timeout_ms) do
     receive do
-      {:translator, ^ref, event} -> drain_events_loop(ref, [event | acc], timeout_ms)
+      {:translator, ^ref, {:exchange_done, _, _} = event} -> Enum.reverse([event | acc])
+      {:translator, ^ref, {:exchange_failed, _} = event} -> Enum.reverse([event | acc])
+      {:translator, ^ref, event} -> wait_for_done_loop(ref, [event | acc], timeout_ms)
     after
       timeout_ms -> Enum.reverse(acc)
     end
-  end
-
-  defp wait_for_done(ref, timeout_ms \\ 2_000) do
-    events = drain_events(ref, timeout_ms)
-
-    done? =
-      Enum.any?(events, fn
-        {:exchange_done, _, _} -> true
-        {:exchange_failed, _} -> true
-        _ -> false
-      end)
-
-    if done?, do: events, else: events ++ wait_for_done(ref, timeout_ms)
   end
 
   describe "happy path — H2→H1 exchange" do

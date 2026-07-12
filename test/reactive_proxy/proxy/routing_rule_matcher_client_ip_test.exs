@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Proxy.RoutingRuleMatcherClientIpTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
   alias ReactiveProxy.Proxy.RoutingRuleMatcher
 
   describe "client_ip condition matching" do

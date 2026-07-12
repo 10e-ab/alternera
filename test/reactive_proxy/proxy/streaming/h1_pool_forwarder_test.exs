@@ -1142,7 +1142,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       # (request smuggling on slow uploads).
       {server, _client} = tcp_pair()
 
-      state = drain_state("hel", server)
+      # Pin a tiny drain budget so the budget-expiry path is exercised without
+      # wall-clocking the full production 1.5s (prod leaves this unset).
+      state = drain_state("hel", server) |> Map.put(:drain_budget_ms, 100)
       parsed = %{body_mode: :content_length, content_length: 100}
 
       assert {:incomplete, _acc, _state} =

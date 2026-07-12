@@ -273,7 +273,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
       spawn(fn ->
         receive do
           {:run, in_sock, up_sock, reply_ref} ->
-            result = WebSocketRelay.relay(in_sock, up_sock, [])
+            # Shrink the post-first-direction drain grace (prod default 2000ms):
+            # these tests assert byte-faithful relaying and teardown, not the
+            # length of the half-close window, so waiting the full grace on every
+            # teardown just adds ~2s of dead time per test.
+            result = WebSocketRelay.relay(in_sock, up_sock, drain_timeout_ms: 100)
             send(test_pid, {reply_ref, result})
         after
           5_000 -> :ok

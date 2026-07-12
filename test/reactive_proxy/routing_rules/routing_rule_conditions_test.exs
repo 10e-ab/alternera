@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.RoutingRules.RoutingRuleConditionsTest do
-  use ReactiveProxy.DataCase
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.RoutingRules.RoutingRule
 

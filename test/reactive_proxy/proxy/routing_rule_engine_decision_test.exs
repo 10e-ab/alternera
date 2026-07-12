@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleEngineDecisionTest do
   the actual rule engine in this codebase is `ReactiveProxy.Proxy.RoutingRuleEngine`.
   Tests target the real module per task T024 ("locate the actual file").
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.RoutingRuleEngine
 
