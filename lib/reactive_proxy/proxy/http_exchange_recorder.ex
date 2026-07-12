@@ -639,46 +639,52 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         )
 
       {:ok, _} ->
-        # Create test execution with exchange ID if this was a spy test
-        if spy_test_info = prepared_request[:spy_test_info] do
-          create_test_execution_for_assertion(
-            spy_test_info,
-            exchange.id,
-            tenant_id,
-            prepared_request[:headers] || %{}
-          )
-        end
-
-        # Save rule executions now that we have the exchange ID
-        Logger.debug(
-          "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
-        )
-
-        # Only save rule executions if record_execution flag is set
-        should_record = Map.get(prepared_request, :record_execution, false)
-
-        if should_record && prepared_request[:matching_rules] &&
-             prepared_request.matching_rules != [] do
-          Logger.debug(
-            "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
-          )
-
-          RoutingRuleEngine.save_rule_executions(
-            prepared_request.matching_rules,
-            exchange.id,
-            tenant_id
-          )
-        else
-          # Skip RuleExecution creation when no rules matched or recording disabled
-          :ok
-        end
-
-        # Build exchange for broadcast (without full bodies)
-        exchange_for_broadcast = build_exchange_for_broadcast(exchange, attrs)
-
-        # Broadcast the exchange without body fields (fetched on-demand when expanded)
-        broadcast_complete_exchange(exchange_for_broadcast)
+        handle_direct_insert_success(exchange, prepared_request, attrs, tenant_id)
     end
+  end
+
+  # Post-insert side effects for a successful direct exchange insert: spy-test
+  # execution, rule-execution persistence, and the body-stripped broadcast.
+  defp handle_direct_insert_success(exchange, prepared_request, attrs, tenant_id) do
+    # Create test execution with exchange ID if this was a spy test
+    if spy_test_info = prepared_request[:spy_test_info] do
+      create_test_execution_for_assertion(
+        spy_test_info,
+        exchange.id,
+        tenant_id,
+        prepared_request[:headers] || %{}
+      )
+    end
+
+    # Save rule executions now that we have the exchange ID
+    Logger.debug(
+      "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
+    )
+
+    # Only save rule executions if record_execution flag is set
+    should_record = Map.get(prepared_request, :record_execution, false)
+
+    if should_record && prepared_request[:matching_rules] &&
+         prepared_request.matching_rules != [] do
+      Logger.debug(
+        "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
+      )
+
+      RoutingRuleEngine.save_rule_executions(
+        prepared_request.matching_rules,
+        exchange.id,
+        tenant_id
+      )
+    else
+      # Skip RuleExecution creation when no rules matched or recording disabled
+      :ok
+    end
+
+    # Build exchange for broadcast (without full bodies)
+    exchange_for_broadcast = build_exchange_for_broadcast(exchange, attrs)
+
+    # Broadcast the exchange without body fields (fetched on-demand when expanded)
+    broadcast_complete_exchange(exchange_for_broadcast)
   end
 
   defp build_buffer_opts(prepared_request, _attrs) do
@@ -1095,7 +1101,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # memory — callers store the file verbatim instead
     # (docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size,
     # fall back to stat.
-    cap = ReactiveProxy.Settings.Defaults.max_decompressed_body_bytes()
+    cap = Defaults.max_decompressed_body_bytes()
     size = Map.get(storage_info, :size) || file_size(path)
 
     if is_integer(size) and size > cap do
@@ -1707,21 +1713,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   #     path (streaming H1/H2). Mocks have no `spy_test_info`, so without
   #     this a matched mock recorded `test_executed: false`.
   defp has_test_execution?(prepared_request) do
-    cond do
-      Map.get(prepared_request, :executed_test_id) != nil ->
-        true
+    if Map.get(prepared_request, :executed_test_id) != nil do
+      true
+    else
+      case Map.get(prepared_request, :spy_test_info) do
+        assert_info when is_map(assert_info) ->
+          # A spy matched if we have spy_test_info with a test_id.
+          # Don't require test_execution_id as it's created after exchange
+          # recording.
+          Map.get(assert_info, :test_id) != nil
 
-      true ->
-        case Map.get(prepared_request, :spy_test_info) do
-          assert_info when is_map(assert_info) ->
-            # A spy matched if we have spy_test_info with a test_id.
-            # Don't require test_execution_id as it's created after exchange
-            # recording.
-            Map.get(assert_info, :test_id) != nil
-
-          _ ->
-            false
-        end
+        _ ->
+          false
+      end
     end
   end
 

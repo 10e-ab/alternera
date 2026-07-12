@@ -11,7 +11,7 @@
 
       <div class="flex items-center gap-4">
         <%!-- Time Range Filter --%>
-        <form phx-change="change_time_range" phx-target={@myself}>
+        <form id="metrics-time-range-form" phx-change="change_time_range" phx-target={@myself}>
           <select
             name="time_range"
             aria-label="Time Range"
@@ -27,7 +27,11 @@
 
         <%!-- Custom Date Range Inputs --%>
         <div :if={@custom_range} class="flex items-center gap-2">
-          <form phx-change="change_metrics_date_range" phx-target={@myself}>
+          <form
+            id="metrics-date-range-form"
+            phx-change="change_metrics_date_range"
+            phx-target={@myself}
+          >
             <div class="flex items-center gap-2">
               <div class="relative flex items-center gap-1.5">
                 <label class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
@@ -608,7 +612,7 @@
         </h3>
         <%!-- Search Input --%>
         <div class="w-64">
-          <form phx-change="search_hosts" phx-target={@myself}>
+          <form id="metrics-host-search-form" phx-change="search_hosts" phx-target={@myself}>
             <input
               type="text"
               name="host_search"

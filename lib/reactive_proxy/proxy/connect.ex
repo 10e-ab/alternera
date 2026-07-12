@@ -25,6 +25,8 @@ defmodule ReactiveProxy.Proxy.Connect do
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.Streaming.Forwarder
+  alias ReactiveProxy.Proxy.Streaming.PathSelector
   alias ReactiveProxy.Proxy.TlsHandshakeParser
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.RateLimiting.RateLimitChecker
@@ -1515,7 +1517,7 @@ defmodule ReactiveProxy.Proxy.Connect do
          connect_host,
          connect_port
        ) do
-    case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(:http1, tenant_id, []) do
+    case PathSelector.select_streaming(:http1, tenant_id, []) do
       :legacy ->
         # Defensive: PathSelector never returns `:legacy` for `:http1` inbound
         # (h2c rides streaming; protocol_mismatch is bridged). Legacy forwarding
@@ -1557,7 +1559,7 @@ defmodule ReactiveProxy.Proxy.Connect do
             }
 
             result =
-              ReactiveProxy.Proxy.Streaming.Forwarder.handle_connection(
+              Forwarder.handle_connection(
                 ssl_socket,
                 ctx,
                 initial_data: initial_data,

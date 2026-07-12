@@ -2,7 +2,6 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
   use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers
-  require Ash.Query
 
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Importer}
   alias ReactiveProxy.RoutingRules.RoutingRule

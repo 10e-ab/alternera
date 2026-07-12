@@ -170,7 +170,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecBackpressureTest do
 
   defp parse_max_streams(<<len::24, type::8, _flags::8, _r::1, _sid::31, rest::binary>>)
        when byte_size(rest) >= len do
-    <<payload::binary-size(len), tail::binary>> = rest
+    <<payload::binary-size(^len), tail::binary>> = rest
     vals = if type == 0x4, do: settings_id_values(payload, 0x3), else: []
     vals ++ parse_max_streams(tail)
   end
@@ -195,7 +195,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecBackpressureTest do
 
   defp parse_frames(<<len::24, type::8, _flags::8, _r::1, sid::31, rest::binary>>)
        when byte_size(rest) >= len do
-    <<_payload::binary-size(len), tail::binary>> = rest
+    <<_payload::binary-size(^len), tail::binary>> = rest
     [{type, sid} | parse_frames(tail)]
   end
 

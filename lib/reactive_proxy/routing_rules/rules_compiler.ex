@@ -68,13 +68,22 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     type = transformation["type"] || transformation[:type]
     action = transformation["action"] || transformation[:action]
 
-    cond do
-      is_binary(type) and type in @body_mutating_dotted_types -> true
-      is_binary(type) and type in @body_mutating_xml_types -> true
-      type == "body" and is_binary(action) and action in @body_mutating_actions -> true
-      true -> false
-    end
+    body_mutating_type_action?(type, action)
   end
+
+  defp body_mutating_type_action?(type, _action)
+       when is_binary(type) and type in @body_mutating_dotted_types,
+       do: true
+
+  defp body_mutating_type_action?(type, _action)
+       when is_binary(type) and type in @body_mutating_xml_types,
+       do: true
+
+  defp body_mutating_type_action?("body", action)
+       when is_binary(action) and action in @body_mutating_actions,
+       do: true
+
+  defp body_mutating_type_action?(_type, _action), do: false
 
   defp describe_offending_transformation(transformation) do
     type = transformation["type"] || transformation[:type] || "<no type>"
@@ -84,53 +93,51 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   end
 
   defp do_compile_rules(tenant_id, rules, version, include_source, compiler_options, start_time) do
-    try do
-      module_name = module_name_for_tenant(tenant_id, version)
-      source_code = generate_optimized_module(module_name, rules, compiler_options)
+    module_name = module_name_for_tenant(tenant_id, version)
+    source_code = generate_optimized_module(module_name, rules, compiler_options)
 
-      case Code.compile_string(source_code, "#{module_name}.ex") do
-        [{^module_name, bytecode}] ->
-          compilation_time = System.monotonic_time(:microsecond) - start_time
+    case Code.compile_string(source_code, "#{module_name}.ex") do
+      [{^module_name, bytecode}] ->
+        compilation_time = System.monotonic_time(:microsecond) - start_time
 
-          metadata = %{
-            tenant_id: tenant_id,
-            version: version,
-            rules_count: length(rules),
-            compilation_time_us: compilation_time,
-            compiled_at: DateTime.utc_now(),
-            optimized: true
-          }
+        metadata = %{
+          tenant_id: tenant_id,
+          version: version,
+          rules_count: length(rules),
+          compilation_time_us: compilation_time,
+          compiled_at: DateTime.utc_now(),
+          optimized: true
+        }
 
-          result = %{
-            module_name: module_name,
-            bytecode: bytecode,
-            metadata: metadata
-          }
+        result = %{
+          module_name: module_name,
+          bytecode: bytecode,
+          metadata: metadata
+        }
 
-          result =
-            if include_source do
-              Map.put(result, :source, source_code)
-            else
-              result
-            end
+        result =
+          if include_source do
+            Map.put(result, :source, source_code)
+          else
+            result
+          end
 
-          Logger.info(
-            "Compiled optimized routing rules for tenant #{tenant_id} v#{version} in #{compilation_time}ms"
-          )
+        Logger.info(
+          "Compiled optimized routing rules for tenant #{tenant_id} v#{version} in #{compilation_time}ms"
+        )
 
-          {:ok, result}
+        {:ok, result}
 
-        [] ->
-          {:error, "No modules generated during compilation"}
+      [] ->
+        {:error, "No modules generated during compilation"}
 
-        _multiple ->
-          {:error, "Multiple modules generated during compilation"}
-      end
-    rescue
-      error ->
-        Logger.error("Compilation failed for tenant #{tenant_id}: #{inspect(error)}")
-        {:error, "Compilation error: #{inspect(error)}"}
+      _multiple ->
+        {:error, "Multiple modules generated during compilation"}
     end
+  rescue
+    error ->
+      Logger.error("Compilation failed for tenant #{tenant_id}: #{inspect(error)}")
+      {:error, "Compilation error: #{inspect(error)}"}
   end
 
   def module_name_for_tenant(tenant_id, version) do

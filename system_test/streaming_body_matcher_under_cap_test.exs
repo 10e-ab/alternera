@@ -46,8 +46,8 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherUnderCapTest do
   @moduletag :streaming
 
   alias ReactiveProxy.Proxy.HttpExchange
-  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.RemoteTelemetry
+  alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"

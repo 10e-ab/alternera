@@ -141,6 +141,8 @@ defmodule LoadTest.WebSocketMockServer do
   Uses Bandit with WebSock for WebSocket support.
   """
 
+  alias LoadTest.MockServer.CertGenerator
+
   @default_num_ports 100
   @default_base_port 19_800
 
@@ -151,7 +153,7 @@ defmodule LoadTest.WebSocketMockServer do
 
     tls_opts =
       if tls? do
-        case LoadTest.MockServer.CertGenerator.ensure_certs() do
+        case CertGenerator.ensure_certs() do
           {:ok, key_path, cert_path} ->
             [scheme: :https, certfile: cert_path, keyfile: key_path]
 

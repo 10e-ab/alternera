@@ -158,23 +158,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
     cond do
       # No-trailers case: buffer starts with \r\n (the empty line terminator).
       byte_size(full) >= 2 and binary_part(full, 0, 2) == "\r\n" ->
-        bytes_from_input = max(0, 2 - byte_size(d.trailer_buf))
-        leftover = binary_part(full, 2, byte_size(full) - 2)
-
-        from_input =
-          if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
-
-        next_consumed = if d.unwrap?, do: consumed, else: consumed <> from_input
-        {:done, next_consumed, leftover, []}
+        finish_trailers(d, bytes, consumed, full, 2, [])
 
       # Need more bytes to decide / find \r\n\r\n.
       :binary.match(full, "\r\n\r\n") == :nomatch ->
-        if byte_size(full) > @max_trailer_bytes do
-          {:error, :trailer_section_too_long}
-        else
-          next_consumed = if d.unwrap?, do: consumed, else: consumed <> bytes
-          {:more, next_consumed, %{d | trailer_buf: full}}
-        end
+        need_more_trailers(d, bytes, consumed, full)
 
       true ->
         {pos, 4} = :binary.match(full, "\r\n\r\n")
@@ -183,18 +171,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
         # `\r\n` at the end is the section terminator.
         trailer_section = binary_part(full, 0, pos + 2)
         trailers = parse_trailer_lines(trailer_section)
-
-        section_total = pos + 4
-        bytes_from_input = max(0, section_total - byte_size(d.trailer_buf))
-        leftover = binary_part(full, section_total, byte_size(full) - section_total)
-
-        from_input =
-          if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
-
-        next_consumed = if d.unwrap?, do: consumed, else: consumed <> from_input
-        {:done, next_consumed, leftover, trailers}
+        finish_trailers(d, bytes, consumed, full, pos + 4, trailers)
     end
   end
+
+  # Emit `{:done, consumed, leftover, trailers}` once the trailer section
+  # (`section_total` bytes of `full`) is complete.
+  defp finish_trailers(d, bytes, consumed, full, section_total, trailers) do
+    bytes_from_input = max(0, section_total - byte_size(d.trailer_buf))
+    leftover = binary_part(full, section_total, byte_size(full) - section_total)
+    from_input = take_from_input(bytes, bytes_from_input)
+    {:done, advance_consumed(d.unwrap?, consumed, from_input), leftover, trailers}
+  end
+
+  # Not enough bytes yet to locate `\r\n\r\n`; buffer and ask for more (or fail
+  # if the trailer section has grown past the cap).
+  defp need_more_trailers(d, bytes, consumed, full) do
+    if byte_size(full) > @max_trailer_bytes do
+      {:error, :trailer_section_too_long}
+    else
+      {:more, advance_consumed(d.unwrap?, consumed, bytes), %{d | trailer_buf: full}}
+    end
+  end
+
+  # `unwrap?` mode passes chunk-decoded bytes through without re-accumulating
+  # the raw wire framing, so consumed is left untouched; otherwise the raw
+  # bytes are appended.
+  defp advance_consumed(true, consumed, _appended), do: consumed
+  defp advance_consumed(false, consumed, appended), do: consumed <> appended
+
+  defp take_from_input(_bytes, 0), do: <<>>
+  defp take_from_input(bytes, n), do: binary_part(bytes, 0, n)
 
   # Parse the trailer section (everything from the start of trailers up to
   # and including the trailing \r\n of the last header). Splits on \r\n,

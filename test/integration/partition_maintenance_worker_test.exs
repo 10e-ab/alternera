@@ -9,8 +9,8 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
   `Period.from_date(:week, nil)` raise `FunctionClauseError`, which aborted the
   *entire* maintenance run — including future-partition creation. With creation
   blocked, all new traffic piled into the default partitions (which retention
-  never cleans), eventually filling the disk. See
-  `move_rows_for_partitions/2` and the `try/rescue` in `run_maintenance/0`.
+  never cleans), eventually filling the disk. See the `WHERE ... IS NOT NULL`
+  filter and `warn_stranded_rows/2` in `move_misrouted_rows_for_table/1`.
   """
   use ReactiveProxy.DataCase, async: false
 
@@ -55,9 +55,14 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
 
           # The undatable row cannot be assigned to a period, so nothing moves.
           assert moved == 0
+
+          # The stranded-row warning fires once per table per run, from the
+          # run-level sweep (not from move_misrouted_rows_for_table/1, which
+          # the check_violation retry also calls).
+          assert {:ok, _} = PartitionMaintenanceWorker.move_misrouted_rows()
         end)
 
-      assert log =~ "no extractable date"
+      assert log =~ "non-UUIDv7 ids"
 
       # The row is left in place (skipped), not silently lost.
       assert {:ok, %{rows: [[1]]}} =
@@ -107,8 +112,8 @@ defmodule ReactiveProxy.Integration.PartitionMaintenanceWorkerTest do
           [uuid_bin(poison_id), "GET", "https://example.com/poison", uuid_bin(orphan_tenant)]
         )
 
-      # Must not raise; the try/rescue around move_misrouted_rows/0 guarantees
-      # the run proceeds to partition creation regardless.
+      # Must not raise; the SQL-level NULL-date filter keeps the poison row
+      # out of the move phase so the run proceeds to partition creation.
       capture_log(fn ->
         assert :ok = PartitionMaintenanceWorker.run_maintenance()
       end)

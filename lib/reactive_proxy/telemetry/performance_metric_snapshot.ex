@@ -201,7 +201,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     # changes). The caller supplies a `Uniq.UUID.uuid7()` id
     # (`writable?: true` + accepted on :create); the DB column/default is
     # left unchanged so no migration is needed on the shared dev DB.
-    uuid_primary_key :id, writable?: true
+    uuid_v7_primary_key :id, writable?: true
 
     attribute :tenant_id, :uuid do
       allow_nil? false
@@ -323,7 +323,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     timestamps()
   end
 
-  identities do
-    identity :unique_tenant_snapshot, [:tenant_id, :snapshot_at]
-  end
+  # No identities: the former `:unique_tenant_snapshot` identity backed a
+  # UNIQUE (tenant_id, snapshot_at) index on the partitioned parent, and
+  # PostgreSQL refuses to propagate a unique constraint into the RANGE (id)
+  # tenant sub-partitions unless it includes the partition key — so EVERY
+  # `create_tenant_partition(:performance_metrics, _)` failed with
+  # feature_not_supported (0A000) and misrouted snapshot rows could never be
+  # evacuated from the default partition. Nothing upserts on the identity;
+  # snapshot writers mint one row per (tenant, snapshot_at) by construction.
 end

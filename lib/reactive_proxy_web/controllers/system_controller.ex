@@ -12,9 +12,11 @@ defmodule ReactiveProxyWeb.SystemController do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.Authenticator
+  alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder, PoolStats}
   alias ReactiveProxy.RateLimiting.RateLimitManager
+  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SettingsCache
 
   @doc """
@@ -194,7 +196,7 @@ defmodule ReactiveProxyWeb.SystemController do
     # the H1 streaming pool fast-path engaged (which skips rule dispatch).
     # Without this refresh, newly-created rules wouldn't take effect on
     # the H1 path until the next periodic recompute.
-    _ = ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id)
+    _ = TenantFlags.refresh_for_tenant(tenant_id)
 
     Logger.info("[SystemController] Invalidated routing rules cache for tenant #{tenant_id}")
 
@@ -242,7 +244,7 @@ defmodule ReactiveProxyWeb.SystemController do
     # Recompute derived `TenantFlags` so the H1 streaming pool fast-path
     # falls back to the legacy interception-capable path when mocks/spies
     # exist. See sibling comment in `invalidate_routing_rules_cache/2`.
-    _ = ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id)
+    _ = TenantFlags.refresh_for_tenant(tenant_id)
 
     Logger.info("[SystemController] Invalidated tests cache for tenant #{tenant_id}")
 
@@ -326,7 +328,7 @@ defmodule ReactiveProxyWeb.SystemController do
       # it here makes the system-test bootstrap's per-tenant reset loop
       # also clear per-IP failed-auth blocks. Idempotent: subsequent
       # calls in the same loop are no-ops on an empty table.
-      ReactiveProxy.Proxy.AuthRateLimiter.clear_all()
+      AuthRateLimiter.clear_all()
       Logger.info("[SystemController] Reset all rate limiting state for tenant #{tenant_id}")
     else
       RateLimitManager.reset_tenant_counters(tenant_id)
@@ -388,7 +390,7 @@ defmodule ReactiveProxyWeb.SystemController do
     alias ReactiveProxy.Proxy.RoutingRuleEngine
     alias ReactiveProxy.RoutingRules.RuleEvaluator
     alias ReactiveProxy.RoutingRules.Runtime
-    alias ReactiveProxy.Settings.TenantFlags
+    alias TenantFlags
 
     RoutingRuleEngine.clear_cache(tenant_id)
     RuleEvaluator.invalidate_host_rules_cache(tenant_id)

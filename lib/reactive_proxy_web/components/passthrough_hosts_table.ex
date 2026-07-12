@@ -171,7 +171,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           </p>
         </button>
         <%!-- Time Range Select --%>
-        <form :if={@filters_collapsed} phx-change="change_time_range" phx-target={@target}>
+        <form
+          :if={@filters_collapsed}
+          id="passthrough-time-range-form"
+          phx-change="change_time_range"
+          phx-target={@target}
+        >
           <select
             name="time_range"
             aria-label="Time Range"
@@ -239,7 +244,12 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         </button>
       </div>
 
-      <form :if={!@filters_collapsed} phx-change="filter_hosts" phx-target={@target}>
+      <form
+        :if={!@filters_collapsed}
+        id="passthrough-hosts-filter-form"
+        phx-change="filter_hosts"
+        phx-target={@target}
+      >
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <%!-- Host Filter --%>
           <.reactive_filter_text_input

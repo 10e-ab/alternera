@@ -245,7 +245,7 @@ defmodule ReactiveProxy.Proxy.CertificateError do
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_v7_primary_key :id
 
     attribute :host, :string do
       description "Hostname where error occurred"

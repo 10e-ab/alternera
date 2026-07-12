@@ -187,7 +187,7 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_v7_primary_key :id
 
     attribute :connection_id, :string do
       description "Internal connection ID from ConnectionTracker"
@@ -315,7 +315,7 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     end
 
     attribute :streams_refused_reasons, :map do
-      description "Refusal breakdown by reason, e.g. %{\"budget\" => 12, \"no_capacity\" => 3}"
+      description ~s(Refusal breakdown by reason, e.g. %{"budget" => 12, "no_capacity" => 3})
       default %{}
     end
 

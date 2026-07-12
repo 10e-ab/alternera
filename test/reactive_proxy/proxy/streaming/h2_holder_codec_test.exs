@@ -4,6 +4,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
   # socket pair drives the codec.
   use ExUnit.Case, async: false
 
+  alias ReactiveProxy.Proxy.StreamBudget
+
   alias ReactiveProxy.Proxy.Streaming.{
     H2ConnectionHolder,
     H2FrameRouter,
@@ -626,7 +628,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     # `:budget_exhausted`, then release a couple to be sure we're at the
     # boundary.
     saturate_loop = fn loop, n ->
-      case ReactiveProxy.Proxy.StreamBudget.claim_stream(tenant_id) do
+      case StreamBudget.claim_stream(tenant_id) do
         :ok -> loop.(loop, n + 1)
         {:error, :budget_exhausted} -> n
       end
@@ -638,7 +640,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     on_exit(fn ->
       # Release everything we claimed so the budget recovers for other tests.
       Enum.each(1..claimed_count, fn _ ->
-        ReactiveProxy.Proxy.StreamBudget.release_stream(tenant_id)
+        StreamBudget.release_stream(tenant_id)
       end)
     end)
 
@@ -1075,8 +1077,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
   end
 
   test "BUG 5: RST_STREAM after GOAWAY in the same batch does not double-release the stream budget" do
-    alias ReactiveProxy.Proxy.StreamBudget
-
     {bandit_sup, upstream_port} = start_bandit(SlowPlug)
 
     on_exit(fn ->

@@ -13,6 +13,17 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
 
   @moduletag :integration
 
+  setup do
+    # The test env disables logging (`level: :none`); enable warnings so the
+    # stranded-row diagnostics can be asserted with capture_log. This module
+    # is async: false.
+    previous = Logger.level()
+    Logger.configure(level: :warning)
+    on_exit(fn -> Logger.configure(level: previous) end)
+    :ok
+  end
+
+  alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Repo
@@ -57,15 +68,116 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
     end
 
     test "handles performance_metrics rows with UUIDv4 ids (uuid_extract_timestamp returns NULL)" do
-      # Disaster #3: performance_metric_snapshots uses Ash's uuid_primary_key
-      # which generates UUIDv4 ids. uuid_extract_timestamp(uuidv4_id) returns
-      # NULL, and before this fix the worker called Period.from_date(:week, nil)
-      # and crashed every run, blocking maintenance for all other tables too.
+      # Disaster #3: performance_metric_snapshots historically got UUIDv4 ids
+      # from Ash's uuid_primary_key. uuid_extract_timestamp(uuidv4_id) returns
+      # NULL, and before the first fix the worker called
+      # Period.from_date(:week, nil) and crashed every run, blocking
+      # maintenance for all other tables too. Such rows are unplaceable in the
+      # id-ranged partitions (the id IS the partition key), so the worker must
+      # skip them WITHOUT crashing — and must say so loudly (next test).
       tenant = create_tenant!()
       insert_perf_metrics_row!(tenant.id)
 
       assert {:ok, _} =
                PartitionMaintenanceWorker.move_misrouted_rows_for_table(:performance_metrics)
+    end
+
+    test "warns loudly about stranded non-UUIDv7 rows instead of skipping them silently" do
+      # A silently-skipped v4 row is a permanent, invisible maintenance stall:
+      # it can never be moved out of the default partition and blocks
+      # create_time_partition with check_violation for any overlapping id
+      # range. The worker must surface it every run.
+      tenant = create_tenant!()
+      insert_perf_metrics_row!(tenant.id)
+
+      # The warning fires from the run-level sweep (once per table per run),
+      # not from move_misrouted_rows_for_table/1 — the check_violation retry
+      # calls the latter and must not re-scan/re-warn.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:ok, _} = PartitionMaintenanceWorker.move_misrouted_rows()
+        end)
+
+      assert log =~ "non-UUIDv7 ids"
+      assert log =~ tenant.id
+    end
+
+    test "groups misrouted rows by id-derived date, not snapshot_at (id is the partition key)" do
+      # Regression: a previous revision grouped performance_metrics rows by
+      # snapshot_at::date but moved them by an id range derived from that
+      # period. A row whose snapshot_at period differs from its id period
+      # (e.g. an aggregate written days after the interval it represents) was
+      # discovered under the snapshot_at period, excluded by that period's
+      # id-range sweep, counted as "0 rows to move", and stuck in the default
+      # partition forever. Grouping by the id-derived date makes discovery,
+      # move filter, and physical partition key agree.
+      tenant = create_tenant!()
+
+      # v7 id minted NOW, but snapshot_at 10 days in the past — under
+      # snapshot_at grouping this row was unmovable.
+      id = UUIDv7TestHelper.uuid7_from_datetime(DateTime.utc_now())
+      {:ok, id_bin} = Ecto.UUID.dump(id)
+      {:ok, tenant_bin} = Ecto.UUID.dump(tenant.id)
+
+      {:ok, _} =
+        Repo.query(
+          """
+          INSERT INTO performance_metric_snapshots (id, tenant_id, snapshot_at, interval_seconds)
+          VALUES ($1, $2, (now() AT TIME ZONE 'utc') - interval '10 days', 60)
+          """,
+          [id_bin, tenant_bin]
+        )
+
+      assert {:ok, moved} =
+               PartitionMaintenanceWorker.move_misrouted_rows_for_table(:performance_metrics)
+
+      assert moved >= 1
+
+      {:ok, %{rows: [[partition]]}} =
+        Repo.query(
+          "SELECT tableoid::regclass::text FROM performance_metric_snapshots WHERE id = $1",
+          [id_bin]
+        )
+
+      refute partition == "performance_metric_snapshots_default_partition",
+             "row with divergent snapshot_at must still be evacuated by its id period, got #{partition}"
+    end
+  end
+
+  describe "partitioned resources mint UUIDv7 primary keys" do
+    # The physical partition key for every traffic table is RANGE (id) with
+    # UUIDv7-derived bounds. A v4 id is unplaceable: it lands in the default
+    # partition and permanently blocks partition creation for overlapping id
+    # ranges. Every Ash resource backing a partitioned table must therefore
+    # generate v7 ids — this pins that invariant so nobody switches one back
+    # to plain `uuid_primary_key` (v4) without hearing about it.
+    @partitioned_resources [
+      ReactiveProxy.Proxy.HttpExchange,
+      ReactiveProxy.Proxy.WebSocketSession,
+      ReactiveProxy.Proxy.WebSocketMessage,
+      ReactiveProxy.RoutingRules.RuleExecution,
+      ReactiveProxy.Testing.TestExecution,
+      ReactiveProxy.Proxy.PassthroughStats,
+      ReactiveProxy.Proxy.CertificateError,
+      ReactiveProxy.Telemetry.PerformanceMetricSnapshot,
+      ReactiveProxy.Proxy.InboundConnection,
+      ReactiveProxy.Proxy.OutboundConnection
+    ]
+
+    test "every partitioned resource's :id default generates a version-7 UUID" do
+      for resource <- @partitioned_resources do
+        attribute = Info.attribute(resource, :id)
+
+        assert is_function(attribute.default, 0),
+               "#{inspect(resource)} :id has no generator default"
+
+        generated = attribute.default.()
+        {:ok, <<_::48, version::4, _::76>>} = Ecto.UUID.dump(generated)
+
+        assert version == 7,
+               "#{inspect(resource)} :id default generated a UUIDv#{version} — " <>
+                 "partitioned tables require UUIDv7 (use uuid_v7_primary_key)"
+      end
     end
   end
 
@@ -132,7 +244,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
 
   # --- Helpers ---
 
-  defp create_tenant!() do
+  defp create_tenant! do
     Tenant
     |> Ash.Changeset.for_create(:create, %{
       name: "Partition Maintenance Test #{System.unique_integer([:positive])}"

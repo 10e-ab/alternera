@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   require Logger
 
   alias ReactiveProxy.Proxy.Streaming.InspectionBuffer
+  alias ReactiveProxy.Testing.TestExecutor
 
   @doc """
   Evaluate the spy's assertions against the response — the single shared
@@ -71,7 +72,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
     }
 
     {status, assertion_results, evaluation_duration, _t, _req, _resp, _tid} =
-      ReactiveProxy.Testing.TestExecutor.evaluate_assertions_post_response(
+      TestExecutor.evaluate_assertions_post_response(
         test,
         request,
         response,

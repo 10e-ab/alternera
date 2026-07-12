@@ -30,7 +30,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
+  alias ReactiveProxy.Proxy.TlsInfoExtractor
+  alias ReactiveProxy.SSL.CertificateVerifier
 
   @recv_timeout_default 60_000
   @max_headers_size 64 * 1024
@@ -410,7 +414,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     # already dead (upstream closed first), fall back to the last snapshot
     # taken at pool checkin.
     byte_stats =
-      case ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(conn.socket, conn.transport) do
+      case ConnectionRecorder.socket_byte_stats(conn.socket, conn.transport) do
         stats when map_size(stats) > 0 -> stats
         _ -> conn.byte_stats_snapshot
       end
@@ -421,7 +425,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         byte_stats
       )
 
-    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_close(id, :normal, stats)
+    ConnectionRecorder.record_outbound_close(id, :normal, stats)
 
     :ok
   end
@@ -473,7 +477,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   end
 
   defp refresh_byte_snapshot(conn) do
-    case ReactiveProxy.Proxy.ConnectionRecorder.socket_byte_stats(conn.socket, conn.transport) do
+    case ConnectionRecorder.socket_byte_stats(conn.socket, conn.transport) do
       stats when map_size(stats) > 0 -> stats
       _ -> conn.byte_stats_snapshot
     end
@@ -553,7 +557,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp record_outbound_open(conn, socket, transport, handshake_us, tcp_connect_us) do
     {tls_version, cipher_suite, alpn, session_resumed} = tls_info(socket, transport)
 
-    ReactiveProxy.Proxy.ConnectionRecorder.record_outbound_open(%{
+    ConnectionRecorder.record_outbound_open(%{
       # Protocol-shape value the monitor / API consumers can filter on
       # (`http1` / `http2`). The streaming-substrate's pool implementation
       # is observable via telemetry; the connection row only needs the
@@ -590,9 +594,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         alpn = info[:alpn_negotiated_protocol] |> alpn_string()
 
         resumed =
-          ReactiveProxy.Proxy.TlsInfoExtractor.normalize_session_resumption(
-            info[:session_resumption]
-          )
+          TlsInfoExtractor.normalize_session_resumption(info[:session_resumption])
 
         {proto, cipher, alpn, resumed}
 
@@ -622,43 +624,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     scheme = Keyword.get(opts, :scheme, :http)
     timeout = Keyword.get(opts, :connect_timeout_ms, @connect_timeout_default)
 
-    cond do
-      # SECURITY (self-loop): refuse a target whose port is the proxy's own
-      # listen port, regardless of hostname OR SSRF allowlist. SsrfProtection's
-      # allowlist (dev/test: ["localhost","127.0.0.1"]) short-circuits its
-      # loopback check, so without this an allowlisted `host:proxy_port` target
-      # would recurse into the proxy's own listener (accept → parse → reconnect).
-      # Mirrors Http2Handler.authority_points_to_self?/1 and the retired
-      # byte_faithful_forward self_loop?/2.
-      points_to_self?(port) ->
-        Logger.warning("[H1Connection] refusing self-loop upstream #{host}:#{port}")
-        {:error, {:self_loop, host, port}}
-
+    # SECURITY (self-loop): refuse a target whose port is the proxy's own
+    # listen port, regardless of hostname OR SSRF allowlist. SsrfProtection's
+    # allowlist (dev/test: ["localhost","127.0.0.1"]) short-circuits its
+    # loopback check, so without this an allowlisted `host:proxy_port` target
+    # would recurse into the proxy's own listener (accept → parse → reconnect).
+    # Mirrors Http2Handler.authority_points_to_self?/1 and the retired
+    # byte_faithful_forward self_loop?/2.
+    if points_to_self?(port) do
+      Logger.warning("[H1Connection] refusing self-loop upstream #{host}:#{port}")
+      {:error, {:self_loop, host, port}}
+    else
       # SECURITY (SSRF): the streaming H1 pool resolves its upstream from the
       # client-controlled request target, so it must enforce the same SSRF guard
       # the CONNECT tunnel does — otherwise a request to a private/loopback/cloud-
       # metadata address would be forwarded unchecked.
-      true ->
-        ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+      ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-        case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
-               allowlist: ssrf_allowlist
-             ) do
-          :ok ->
-            case scheme do
-              :http ->
-                connect_tcp(host, port, timeout)
+      case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
+        :ok ->
+          case scheme do
+            :http ->
+              connect_tcp(host, port, timeout)
 
-              :https ->
-                tenant_id = Keyword.get(opts, :tenant_id)
-                explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
-                connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
-            end
+            :https ->
+              tenant_id = Keyword.get(opts, :tenant_id)
+              explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
+              connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
+          end
 
-          {:error, reason} ->
-            Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
-            {:error, {:ssrf_blocked, reason}}
-        end
+        {:error, reason} ->
+          Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
+          {:error, {:ssrf_blocked, reason}}
+      end
     end
   end
 
@@ -945,7 +943,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp tenant_tls_opts(nil, _host), do: {:ok, []}
 
   defp tenant_tls_opts(tenant_id, host) do
-    ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host)
+    CertificateVerifier.get_ssl_options(tenant_id, host)
   end
 
   ## ── transport helpers ────────────────────────────────────────────────
@@ -1009,15 +1007,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         {:ok, headers, rest, %{conn | recv_buffer: <<>>}}
 
       :nomatch ->
-        cond do
-          byte_size(buffer) > @max_headers_size ->
-            {:error, :headers_too_large, conn}
-
-          true ->
-            case do_recv_raw(conn, 0, timeout_ms) do
-              {:ok, bytes} -> do_read_headers(conn, buffer <> bytes, timeout_ms)
-              {:error, reason} -> {:error, reason, conn}
-            end
+        if byte_size(buffer) > @max_headers_size do
+          {:error, :headers_too_large, conn}
+        else
+          case do_recv_raw(conn, 0, timeout_ms) do
+            {:ok, bytes} -> do_read_headers(conn, buffer <> bytes, timeout_ms)
+            {:error, reason} -> {:error, reason, conn}
+          end
         end
     end
   end

@@ -41,6 +41,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
 
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.InternalAuth
+  alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.SSL.CertificateVerifier
 
   @proxy_host "127.0.0.1"
   # Generous default — replays can hit slow upstreams, and the user can abort
@@ -180,9 +182,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   defp validate_direct_target(:direct, host, port) do
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case ReactiveProxy.Proxy.SsrfProtection.validate_connection(host, port,
-           allowlist: ssrf_allowlist
-         ) do
+    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
       :ok ->
         :ok
 
@@ -264,7 +264,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   defp tls_transport_opts(:proxy, _tenant_id, _host), do: [verify: :verify_none]
 
   defp tls_transport_opts(:direct, tenant_id, host) do
-    case ReactiveProxy.SSL.CertificateVerifier.get_ssl_options(tenant_id, host) do
+    case CertificateVerifier.get_ssl_options(tenant_id, host) do
       {:ok, ssl_opts} ->
         ssl_opts
 
@@ -424,9 +424,10 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   defp normalize_body(body) when is_binary(body), do: body
 
   defp format_reason(%{__struct__: mod} = error) do
-    cond do
-      function_exported?(mod, :message, 1) -> Exception.message(error)
-      true -> inspect(error)
+    if function_exported?(mod, :message, 1) do
+      Exception.message(error)
+    else
+      inspect(error)
     end
   rescue
     _ -> inspect(error)

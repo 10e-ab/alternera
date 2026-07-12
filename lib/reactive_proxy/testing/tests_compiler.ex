@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   require Logger
 
+  alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.Testing.TestsStorage
 
   @doc """
@@ -107,7 +108,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
          {:ok, _} <- record_compilation_by_type(tenant_id, test_type, version, result, tests) do
       # Refresh derived streaming flags from the new test set (FR-029c).
       # Failure is logged but not fatal: compilation already succeeded.
-      case ReactiveProxy.Settings.TenantFlags.refresh_for_tenant(tenant_id) do
+      case TenantFlags.refresh_for_tenant(tenant_id) do
         {:ok, _flags} ->
           :ok
 

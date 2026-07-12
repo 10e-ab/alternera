@@ -10,8 +10,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
   use ExUnit.Case, async: false
 
-  alias ReactiveProxy.Proxy.Streaming.{H2HolderRegistry}
   alias ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator
+  alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
 
   setup do
     # Drain registry between tests.

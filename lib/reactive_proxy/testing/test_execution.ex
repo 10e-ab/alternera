@@ -167,7 +167,7 @@ defmodule ReactiveProxy.Testing.TestExecution do
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_v7_primary_key :id
 
     # Match information
     attribute :match_type, :atom do

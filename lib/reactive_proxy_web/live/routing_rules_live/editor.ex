@@ -849,7 +849,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         </div>
       <% end %>
 
-      <form phx-target={@myself} phx-change="validate" phx-submit="save" class="space-y-4">
+      <form
+        id="routing-rule-editor-form"
+        phx-target={@myself}
+        phx-change="validate"
+        phx-submit="save"
+        class="space-y-4"
+      >
         <%!-- Two-column layout on large screens, single column on mobile --%>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <%!-- Left Column: Basic Fields + Conditions --%>

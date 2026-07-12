@@ -45,7 +45,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponseRuleTransforms do
   in-translator behavior this was extracted from).
   """
   @spec apply(h1_headers(), [map()]) :: h1_headers()
-  def apply(h1_headers, []), do: h1_headers
+  def apply(h1_headers, applied_rules) when applied_rules == [], do: h1_headers
 
   def apply(h1_headers, applied_rules) when is_list(applied_rules) do
     # Pairs with stringified values, plus a first-wins downcased-key scalar

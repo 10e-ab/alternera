@@ -63,6 +63,7 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
   @moduletag :bridge_controls
 
   alias ReactiveProxy.SystemTest.{
+    Bootstrap,
     Http2TestClient,
     ProtocolRequestHelper,
     RemoteTelemetry,
@@ -81,7 +82,7 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
     unless proxy_running, do: raise("Proxy must be running on PROXY_PORT (default 8888)")
 
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
+    Bootstrap.start_distributed()
     Node.connect(@proxy_node)
 
     # T107: the H1 pool path is the sole H1 forward path and handles

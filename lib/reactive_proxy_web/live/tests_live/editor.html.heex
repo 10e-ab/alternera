@@ -5,7 +5,7 @@
     </div>
   <% end %>
 
-  <form phx-target={@myself} phx-change="validate" phx-submit="save">
+  <form id="test-editor-form" phx-target={@myself} phx-change="validate" phx-submit="save">
     <%!-- Page title with column headers on same line --%>
     <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4">
       <div class="w-full xl:flex-1 xl:min-w-[300px]">

@@ -355,6 +355,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
 
       <%!-- Field selector --%>
       <form
+        id={"condition-field-form-#{@path}-#{@index}"}
         phx-change="update_condition_field"
         phx-submit="prevent_submit"
         phx-target={@target}
@@ -380,6 +381,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       <%!-- Operator selector (hidden if only one operator) --%>
       <%= if length(@available_operators) > 1 do %>
         <form
+          id={"condition-operator-form-#{@path}-#{@index}"}
           phx-change="update_condition_operator"
           phx-submit="prevent_submit"
           phx-target={@target}
@@ -408,6 +410,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
       <%= if @field_type == :json and @operator in ["eq", "not_eq"] do %>
         <%!-- Two-field input for headers/query_params with eq/not_eq --%>
         <form
+          id={"condition-value-kv-form-#{@path}-#{@index}"}
           phx-change="update_condition_value"
           phx-submit="advanced_search"
           phx-target={@target}
@@ -438,6 +441,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           <%= if @operator in ["in", "not_in"] do %>
             <%!-- Multi-select for 'in' and 'not_in' operators --%>
             <form
+              id={"condition-value-multi-form-#{@path}-#{@index}"}
               phx-change="update_condition_value"
               phx-submit="prevent_submit"
               phx-target={@target}
@@ -463,6 +467,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
           <% else %>
             <%!-- Single-select for 'eq' and 'not_eq' operators --%>
             <form
+              id={"condition-value-select-form-#{@path}-#{@index}"}
               phx-change="update_condition_value"
               phx-submit="prevent_submit"
               phx-target={@target}
@@ -485,6 +490,7 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
         <% else %>
           <%!-- Text/Number input --%>
           <form
+            id={"condition-value-text-form-#{@path}-#{@index}"}
             phx-change="update_condition_value"
             phx-submit="advanced_search"
             phx-target={@target}

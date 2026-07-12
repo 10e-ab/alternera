@@ -49,8 +49,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   require Logger
 
   alias ReactiveProxy.Proxy.StreamBudget
-  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
+  alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -920,71 +920,82 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # request body. Per the contract § Step 1: if the inbound H2 client
   # provided Content-Length, preserve it; otherwise chunked.
   defp decide_request_framing(method, h1_headers, end_stream_on_headers?) do
-    cond do
-      end_stream_on_headers? ->
-        # Zero-body request. Match the key case-insensitively: although
-        # `HeaderTranslator.h2_to_h1` lowercases, a request-header rule on
-        # the bridge path can inject a mixed-case `Content-Length`. A
-        # case-sensitive miss would leave it in alongside the synthesized
-        # one (and below, alongside `transfer-encoding: chunked`) — an
-        # RFC 7230 §3.3.3 framing conflict / request-smuggling vector.
-        had_cl? = content_length_values(h1_headers) != []
-
-        cleaned =
-          Enum.reject(h1_headers, fn {k, _} ->
-            String.downcase(k) in ["content-length", "transfer-encoding"]
-          end)
-
-        # W8.15: only synthesize `content-length: 0` when the client sent a
-        # Content-Length itself or the method's semantics anticipate a body
-        # — RFC 9110 §8.6 discourages CL on bodyless GET/HEAD-family
-        # requests and some origins reject them. A bodyless request without
-        # CL or TE is already self-delimiting in HTTP/1.1.
-        if had_cl? or method_anticipates_body?(method) do
-          {:content_length, [{"content-length", "0"} | cleaned]}
-        else
-          {:content_length, cleaned}
-        end
-
-      true ->
-        case content_length_values(h1_headers) do
-          [single] ->
-            case canonical_content_length(single) do
-              {:ok, n} ->
-                # Rewrite the surviving Content-Length to its canonical decimal so
-                # the exact bytes on the wire match our own byte accounting. A
-                # valid-but-non-canonical value (e.g. the Unicode-whitespace-padded
-                # "\xC2\xA05", which String.trim accepts) would otherwise be
-                # forwarded verbatim and desync a lenient upstream — a CL smuggling
-                # vector.
-                rewritten =
-                  Enum.map(h1_headers, fn {k, _v} = pair ->
-                    if String.downcase(k) == "content-length",
-                      do: {k, Integer.to_string(n)},
-                      else: pair
-                  end)
-
-                {:content_length, rewritten}
-
-              :error ->
-                # A single but malformed Content-Length value (comma-list like
-                # `5, 10`, non-numeric, or negative) passes `validate_request_pseudo/1`
-                # (no CR/LF/NUL) yet desyncs a lenient H1 upstream that reads one
-                # value while we stream a different byte count — a CL:CL
-                # request-smuggling vector. Re-frame the body as self-delimiting
-                # chunked instead (the bridge re-frames from H2 DATA anyway).
-                reframe_as_chunked(h1_headers)
-            end
-
-          [] ->
-            {:chunked, [{"transfer-encoding", "chunked"} | h1_headers]}
-
-          _multiple ->
-            # Duplicate Content-Length headers are ambiguous framing (RFC 7230
-            # §3.3.3) and a smuggling vector — re-frame as chunked.
-            reframe_as_chunked(h1_headers)
-        end
+    if end_stream_on_headers? do
+      frame_zero_body_request(method, h1_headers)
+    else
+      frame_request_with_body(h1_headers)
     end
+  end
+
+  # Zero-body request. Match the key case-insensitively: although
+  # `HeaderTranslator.h2_to_h1` lowercases, a request-header rule on
+  # the bridge path can inject a mixed-case `Content-Length`. A
+  # case-sensitive miss would leave it in alongside the synthesized
+  # one (and below, alongside `transfer-encoding: chunked`) — an
+  # RFC 7230 §3.3.3 framing conflict / request-smuggling vector.
+  defp frame_zero_body_request(method, h1_headers) do
+    had_cl? = content_length_values(h1_headers) != []
+
+    cleaned =
+      Enum.reject(h1_headers, fn {k, _} ->
+        String.downcase(k) in ["content-length", "transfer-encoding"]
+      end)
+
+    # W8.15: only synthesize `content-length: 0` when the client sent a
+    # Content-Length itself or the method's semantics anticipate a body
+    # — RFC 9110 §8.6 discourages CL on bodyless GET/HEAD-family
+    # requests and some origins reject them. A bodyless request without
+    # CL or TE is already self-delimiting in HTTP/1.1.
+    if had_cl? or method_anticipates_body?(method) do
+      {:content_length, [{"content-length", "0"} | cleaned]}
+    else
+      {:content_length, cleaned}
+    end
+  end
+
+  defp frame_request_with_body(h1_headers) do
+    case content_length_values(h1_headers) do
+      [single] ->
+        frame_single_content_length(single, h1_headers)
+
+      [] ->
+        {:chunked, [{"transfer-encoding", "chunked"} | h1_headers]}
+
+      _multiple ->
+        # Duplicate Content-Length headers are ambiguous framing (RFC 7230
+        # §3.3.3) and a smuggling vector — re-frame as chunked.
+        reframe_as_chunked(h1_headers)
+    end
+  end
+
+  defp frame_single_content_length(single, h1_headers) do
+    case canonical_content_length(single) do
+      {:ok, n} ->
+        # Rewrite the surviving Content-Length to its canonical decimal so
+        # the exact bytes on the wire match our own byte accounting. A
+        # valid-but-non-canonical value (e.g. the Unicode-whitespace-padded
+        # "\xC2\xA05", which String.trim accepts) would otherwise be
+        # forwarded verbatim and desync a lenient upstream — a CL smuggling
+        # vector.
+        {:content_length, rewrite_content_length(h1_headers, n)}
+
+      :error ->
+        # A single but malformed Content-Length value (comma-list like
+        # `5, 10`, non-numeric, or negative) passes `validate_request_pseudo/1`
+        # (no CR/LF/NUL) yet desyncs a lenient H1 upstream that reads one
+        # value while we stream a different byte count — a CL:CL
+        # request-smuggling vector. Re-frame the body as self-delimiting
+        # chunked instead (the bridge re-frames from H2 DATA anyway).
+        reframe_as_chunked(h1_headers)
+    end
+  end
+
+  defp rewrite_content_length(h1_headers, n) do
+    Enum.map(h1_headers, fn {k, _v} = pair ->
+      if String.downcase(k) == "content-length",
+        do: {k, Integer.to_string(n)},
+        else: pair
+    end)
   end
 
   defp content_length_values(h1_headers) do

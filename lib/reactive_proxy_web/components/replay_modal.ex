@@ -781,7 +781,12 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                 Request
               </h4>
 
-              <form phx-change="form_changed" phx-submit="send_replay" phx-target={@myself}>
+              <form
+                id={"#{@id}-form"}
+                phx-change="form_changed"
+                phx-submit="send_replay"
+                phx-target={@myself}
+              >
                 <%!-- Method + URL + Send --%>
                 <div class="flex items-stretch gap-2">
                   <select name="method" class={[input_class(), "w-28 font-medium"]}>

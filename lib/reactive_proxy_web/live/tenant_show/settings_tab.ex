@@ -8,8 +8,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Proxy.PoolManager
+  alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -261,33 +261,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp build_section_form_data("proxy", tenant, _defaults) do
-    %{
-      "recording_mode" => to_string(tenant.recording_mode || :record_all),
-      "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
-      "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
-      "allowed_inbound_protocols" =>
-        Enum.map(
-          tenant.allowed_inbound_protocols || [:http1, :https1, :h2c, :h2, :ws, :wss],
-          &to_string/1
-        ),
-      "allowed_outbound_protocols" =>
-        Enum.map(
-          tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2],
-          &to_string/1
-        ),
-      "protocol_bridging" => to_string(tenant.protocol_bridging || :any),
-      "allowed_protocol_bridges" => Enum.map(tenant.allowed_protocol_bridges || [], &to_string/1),
-      "retry_policy" => to_string(tenant.retry_policy || :safe),
-      "enable_response_decompression" => tenant.enable_response_decompression != false,
-      # Feature 023 streaming — body_inspect_max_bytes is operator-tunable;
-      # body_inspection_required is read-only (rule compiler writes it).
-      "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
-      "body_inspection_required" => to_string(tenant.body_inspection_required || false),
-      # T112: Bridge operator controls (FR-013).
-      "streaming_bridge_h2_to_h1" => to_string(tenant.streaming_bridge_h2_to_h1 || :auto),
-      "streaming_bridge_h1_to_h2" => to_string(tenant.streaming_bridge_h1_to_h2 || :auto),
-      "bridge_refusal_action" => to_string(tenant.bridge_refusal_action || :error)
-    }
+    Map.merge(proxy_recording_form_data(tenant), proxy_protocol_form_data(tenant))
   end
 
   defp build_section_form_data("file_storage", tenant, _defaults) do
@@ -346,6 +320,41 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp build_section_form_data(_section, _tenant, _defaults), do: %{}
+
+  defp proxy_recording_form_data(tenant) do
+    %{
+      "recording_mode" => to_string(tenant.recording_mode || :record_all),
+      "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
+      "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
+      "retry_policy" => to_string(tenant.retry_policy || :safe),
+      "enable_response_decompression" => tenant.enable_response_decompression != false,
+      # Feature 023 streaming — body_inspect_max_bytes is operator-tunable;
+      # body_inspection_required is read-only (rule compiler writes it).
+      "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
+      "body_inspection_required" => to_string(tenant.body_inspection_required || false)
+    }
+  end
+
+  defp proxy_protocol_form_data(tenant) do
+    %{
+      "allowed_inbound_protocols" =>
+        Enum.map(
+          tenant.allowed_inbound_protocols || [:http1, :https1, :h2c, :h2, :ws, :wss],
+          &to_string/1
+        ),
+      "allowed_outbound_protocols" =>
+        Enum.map(
+          tenant.allowed_outbound_protocols || [:http1, :https1, :h2c, :h2],
+          &to_string/1
+        ),
+      "protocol_bridging" => to_string(tenant.protocol_bridging || :any),
+      "allowed_protocol_bridges" => Enum.map(tenant.allowed_protocol_bridges || [], &to_string/1),
+      # T112: Bridge operator controls (FR-013).
+      "streaming_bridge_h2_to_h1" => to_string(tenant.streaming_bridge_h2_to_h1 || :auto),
+      "streaming_bridge_h1_to_h2" => to_string(tenant.streaming_bridge_h1_to_h2 || :auto),
+      "bridge_refusal_action" => to_string(tenant.bridge_refusal_action || :error)
+    }
+  end
 
   defp extract_pattern_list(patterns, [section, key], field) do
     case get_in(patterns, [section, key]) do

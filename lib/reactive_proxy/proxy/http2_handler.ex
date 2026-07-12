@@ -10,6 +10,13 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   closed with `refuse_connection/3`.
   """
 
+  alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
+  alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
+  alias ReactiveProxy.Proxy.Streaming.PathSelector
+
   require Logger
 
   # HTTP/2 Frame Types (RFC 7540) — only the SETTINGS frame is needed
@@ -106,7 +113,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         ) :: map() | :ok | {:error, term()}
   def dispatch_streaming_or_handle(socket, tenant_id, opts) do
     protocol = Keyword.get(opts, :protocol, :http2_prior_knowledge)
-    path_decision = ReactiveProxy.Proxy.Streaming.PathSelector.select(protocol, tenant_id, [])
+    path_decision = PathSelector.select(protocol, tenant_id, [])
 
     case path_decision do
       {:streaming_forward, entry_point} ->
@@ -196,7 +203,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # tracker's force-kill catch-all — whose `:shutdown` exit the codec's
     # trap_exit loop swallowed, leaving them undrainable AND unkillable.
     if connection_id do
-      ReactiveProxy.Proxy.ConnectionTracker.set_shutdown_target(
+      ConnectionTracker.set_shutdown_target(
         connection_id,
         {:http2, self()}
       )
@@ -238,7 +245,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       do_send(
         inbound_sock,
         transport,
-        ReactiveProxy.Proxy.Streaming.H2HolderCodec.initial_server_settings_iodata(tenant_id)
+        H2HolderCodec.initial_server_settings_iodata(tenant_id)
       )
 
     # Phase 1: consume inbound bytes until the first HEADERS frame so we can
@@ -289,36 +296,20 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
             )
 
           authority_points_to_self?(authority) ->
-            case usable_host_override(host_header) do
-              nil ->
-                Logger.debug(fn ->
-                  "[StreamingH2Forward] :authority resolves to proxy itself and no usable " <>
-                    "host header — refusing " <>
-                    "(authority=#{inspect(authority)} host=#{inspect(host_header)})"
-                end)
-
-                {:fallback_with_replay, :authority_self_loop, prefix_bytes}
-
-              override ->
-                Logger.debug(fn ->
-                  "[StreamingH2Forward] :authority resolves to proxy itself; using host " <>
-                    "header for upstream resolution (host=#{inspect(host_header)})"
-                end)
-
-                run_streaming_or_close(
-                  inbound_sock,
-                  transport,
-                  tenant_id,
-                  entry_point,
-                  authority,
-                  scheme,
-                  prefix_bytes,
-                  client_ip,
-                  inbound_connection_id,
-                  auth_info,
-                  override
-                )
-            end
+            dispatch_self_loop_authority(
+              usable_host_override(host_header),
+              inbound_sock,
+              transport,
+              tenant_id,
+              entry_point,
+              authority,
+              scheme,
+              prefix_bytes,
+              client_ip,
+              inbound_connection_id,
+              auth_info,
+              host_header
+            )
 
           true ->
             run_streaming_or_close(
@@ -339,6 +330,65 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         # Failure BEFORE consuming bytes: socket gets closed by refuse_connection.
         {:fallback, reason}
     end
+  end
+
+  # `:authority` self-loop handling: forward via the host-header override when
+  # one is usable, otherwise refuse with a replay-able fallback.
+  defp dispatch_self_loop_authority(
+         nil,
+         _inbound_sock,
+         _transport,
+         _tenant_id,
+         _entry_point,
+         authority,
+         _scheme,
+         prefix_bytes,
+         _client_ip,
+         _inbound_connection_id,
+         _auth_info,
+         host_header
+       ) do
+    Logger.debug(fn ->
+      "[StreamingH2Forward] :authority resolves to proxy itself and no usable " <>
+        "host header — refusing " <>
+        "(authority=#{inspect(authority)} host=#{inspect(host_header)})"
+    end)
+
+    {:fallback_with_replay, :authority_self_loop, prefix_bytes}
+  end
+
+  defp dispatch_self_loop_authority(
+         override,
+         inbound_sock,
+         transport,
+         tenant_id,
+         entry_point,
+         authority,
+         scheme,
+         prefix_bytes,
+         client_ip,
+         inbound_connection_id,
+         auth_info,
+         host_header
+       ) do
+    Logger.debug(fn ->
+      "[StreamingH2Forward] :authority resolves to proxy itself; using host " <>
+        "header for upstream resolution (host=#{inspect(host_header)})"
+    end)
+
+    run_streaming_or_close(
+      inbound_sock,
+      transport,
+      tenant_id,
+      entry_point,
+      authority,
+      scheme,
+      prefix_bytes,
+      client_ip,
+      inbound_connection_id,
+      auth_info,
+      override
+    )
   end
 
   defp absolute_uri_path?(path) when is_binary(path) do
@@ -437,7 +487,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # allocate per-stream InspectionBuffers for tenants with body-matcher
     # mocks/tests and run Phase B body-matcher dispatch.
     streaming_decision =
-      case ReactiveProxy.Proxy.Streaming.PathSelector.select_streaming(
+      case PathSelector.select_streaming(
              legacy_protocol_for_entry_point(entry_point),
              tenant_id,
              []
@@ -470,7 +520,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         base_opts
       end
 
-    case ReactiveProxy.Proxy.Streaming.H2HolderCodec.handle_connection(inbound_sock, opts) do
+    case H2HolderCodec.handle_connection(inbound_sock, opts) do
       {:ok, summary} when is_map(summary) -> {:ok, summary}
       # The codec logged and cleaned up before returning — forward the error
       # faithfully instead of burying it inside a success tuple.
@@ -503,7 +553,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
        ) do
     client_port = h2_peer_port(socket, transport)
 
-    ReactiveProxy.Proxy.ConnectionRecorder.record_inbound_open(
+    ConnectionRecorder.record_inbound_open(
       %{
         connection_id: to_string(connection_id || "unknown"),
         connection_type: :http2,
@@ -513,8 +563,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
         target_port: nil,
         tenant_id: tenant_id
       }
-      |> Map.merge(ReactiveProxy.Proxy.ConnectionRecorder.proxy_user_attrs(auth_info))
-      |> Map.merge(ReactiveProxy.Proxy.ConnectionRecorder.local_addr_attrs(socket))
+      |> Map.merge(ConnectionRecorder.proxy_user_attrs(auth_info))
+      |> Map.merge(ConnectionRecorder.local_addr_attrs(socket))
     )
   rescue
     e ->
@@ -542,8 +592,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       transport,
       already_buffered,
       already_buffered,
-      ReactiveProxy.Proxy.Streaming.H2FrameRouter.new(),
-      ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.new(4096, 4096)
+      H2FrameRouter.new(),
+      H2HpackCodecPair.new(4096, 4096)
     )
   end
 
@@ -552,7 +602,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   # `new_bytes` — only the bytes not yet fed to the parser; passed to
   # `H2FrameRouter.feed/2` (which keeps its own internal accumulator).
   defp do_read_until_first_headers(sock, transport, cumulative, new_bytes, router, codec) do
-    case ReactiveProxy.Proxy.Streaming.H2FrameRouter.feed(router, new_bytes) do
+    case H2FrameRouter.feed(router, new_bytes) do
       {:ok, frames, router_after} ->
         # RFC 7540 §6.7: receivers of a non-ACK PING MUST reply with PING+ACK.
         # When a client (e.g. `Mint.HTTP2`) connects and pings without
@@ -619,7 +669,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     result =
       Enum.reduce_while(frames, {:not_found, codec}, fn
         {:headers, _stream_id, _end_stream, _end_headers, hbf}, {_, codec} ->
-          case ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.decode(codec, hbf) do
+          case H2HpackCodecPair.decode(codec, hbf) do
             {:ok, headers, codec_after} ->
               authority = pseudo(headers, ":authority")
               scheme = pseudo(headers, ":scheme") || "http"

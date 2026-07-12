@@ -613,7 +613,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_v7_primary_key :id
 
     # Request attributes
     attribute :method, :string do

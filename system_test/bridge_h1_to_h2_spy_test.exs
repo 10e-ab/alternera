@@ -39,7 +39,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.SystemTest.{RemoteTelemetry, SystemTestHelper}
+  alias ReactiveProxy.SystemTest.{Bootstrap, RemoteTelemetry, SystemTestHelper}
 
   @moduletag :system_test
   @moduletag :streaming
@@ -57,7 +57,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2SpyTest do
     unless proxy_running, do: raise("Proxy server must be running on PROXY_PORT")
 
     Authenticator.init_cache()
-    ReactiveProxy.SystemTest.Bootstrap.start_distributed()
+    Bootstrap.start_distributed()
     Node.connect(@proxy_node)
 
     tenant = SystemTestHelper.get_system_test_tenant()

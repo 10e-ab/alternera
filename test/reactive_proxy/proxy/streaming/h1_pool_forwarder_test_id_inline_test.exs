@@ -87,13 +87,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTestIdInlineTest do
   defp response_complete?(bytes) do
     case :binary.split(bytes, "\r\n\r\n") do
       [_head, body] ->
-        cond do
-          String.contains?(bytes, "Transfer-Encoding: chunked") ->
-            String.contains?(body, "0\r\n\r\n")
-
-          true ->
-            cl = content_length(bytes)
-            byte_size(body) >= cl
+        if String.contains?(bytes, "Transfer-Encoding: chunked") do
+          String.contains?(body, "0\r\n\r\n")
+        else
+          cl = content_length(bytes)
+          byte_size(body) >= cl
         end
 
       _ ->

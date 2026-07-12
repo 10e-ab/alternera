@@ -213,7 +213,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
   defp raw_frame_meta(<<>>), do: []
 
   defp raw_frame_meta(<<length::24, type::8, flags::8, _r::1, _sid::31, rest::binary>>) do
-    <<_payload::binary-size(length), tail::binary>> = rest
+    <<_payload::binary-size(^length), tail::binary>> = rest
     [{type, flags, length} | raw_frame_meta(tail)]
   end
 

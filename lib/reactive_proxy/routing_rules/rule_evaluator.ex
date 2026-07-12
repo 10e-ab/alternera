@@ -8,6 +8,7 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
   alias ReactiveProxy.Proxy.{RoutingRuleMatcher, RoutingRuleTransformer}
   alias ReactiveProxy.RoutingRules
   alias ReactiveProxy.RoutingRules.{RulesCompiler, Runtime, Storage}
+  alias ReactiveProxy.Settings.TenantFlags
 
   # Cache TTL for evaluation mode and compiler options (5 minutes)
   @eval_mode_cache_ttl_ms 300_000
@@ -503,7 +504,7 @@ defmodule ReactiveProxy.RoutingRules.RuleEvaluator do
     # The streaming dispatcher uses it to pin tenants with active rules
     # to the legacy parse-reserialize path; without this invalidate the
     # pin outlives the rule that triggered it.
-    _ = ReactiveProxy.Settings.TenantFlags.invalidate(tenant_id)
+    _ = TenantFlags.invalidate(tenant_id)
 
     # Delete all host_has_rules entries for this tenant
     match_spec = [

@@ -132,36 +132,37 @@ defmodule ReactiveProxy.RoutingRules.Transformation do
     type = get_change(changeset, :type) || get_field(changeset, :type)
     action = get_change(changeset, :action) || get_field(changeset, :action)
 
-    cond do
-      is_binary(type) and type in @body_mutating_dotted_types ->
-        add_error(
-          changeset,
-          :type,
-          "body-mutating transformations are retired (feature 024 / FR-027). " <>
-            "Type '#{type}' is no longer supported — see docs/BODY_MUTATION_DEPRECATION.md."
-        )
-
-      is_binary(type) and type in @body_mutating_xml_types ->
-        add_error(
-          changeset,
-          :type,
-          "XML body-mutating transformations are retired (feature 024 / FR-027). " <>
-            "Type '#{type}' is no longer supported — see docs/BODY_MUTATION_DEPRECATION.md."
-        )
-
-      type == "body" and is_binary(action) and action in @body_mutating_actions ->
-        add_error(
-          changeset,
-          :action,
-          "body-mutating transformations are retired (feature 024 / FR-027). " <>
-            "action '#{action}' on type 'body' is no longer supported — see " <>
-            "docs/BODY_MUTATION_DEPRECATION.md."
-        )
-
-      true ->
-        changeset
+    case body_mutation_error(type, action) do
+      nil -> changeset
+      {field, message} -> add_error(changeset, field, message)
     end
   end
+
+  # Classify a (type, action) pair as a retired body-mutating transformation.
+  # Returns `{field, message}` to add as an error, or `nil` if allowed.
+  defp body_mutation_error(type, _action)
+       when is_binary(type) and type in @body_mutating_dotted_types do
+    {:type,
+     "body-mutating transformations are retired (feature 024 / FR-027). " <>
+       "Type '#{type}' is no longer supported — see docs/BODY_MUTATION_DEPRECATION.md."}
+  end
+
+  defp body_mutation_error(type, _action)
+       when is_binary(type) and type in @body_mutating_xml_types do
+    {:type,
+     "XML body-mutating transformations are retired (feature 024 / FR-027). " <>
+       "Type '#{type}' is no longer supported — see docs/BODY_MUTATION_DEPRECATION.md."}
+  end
+
+  defp body_mutation_error("body", action)
+       when is_binary(action) and action in @body_mutating_actions do
+    {:action,
+     "body-mutating transformations are retired (feature 024 / FR-027). " <>
+       "action '#{action}' on type 'body' is no longer supported — see " <>
+       "docs/BODY_MUTATION_DEPRECATION.md."}
+  end
+
+  defp body_mutation_error(_type, _action), do: nil
 
   # Validates that XML element/attribute names follow XML naming rules.
   # This prevents atom table exhaustion since these names are converted to atoms

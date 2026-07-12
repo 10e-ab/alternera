@@ -95,7 +95,7 @@
         </span>
       </button>
       <%= if @filters_collapsed do %>
-        <form phx-change="change_conn_time_range" phx-target={@myself}>
+        <form id="conn-time-range-form" phx-change="change_conn_time_range" phx-target={@myself}>
           <select
             name="time_range"
             aria-label="Time Range"
@@ -117,6 +117,7 @@
         </form>
         <form
           :if={@conn_time_range == :custom}
+          id="conn-date-range-form"
           phx-change="change_conn_date_range"
           phx-target={@myself}
           class="flex items-center gap-2"

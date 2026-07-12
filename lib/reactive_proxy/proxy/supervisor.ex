@@ -25,6 +25,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   """
   use Supervisor
 
+  alias ReactiveProxy.Proxy.Streaming.H1Dialer
+
   def start_link(init_arg) do
     Supervisor.start_link(__MODULE__, init_arg, name: __MODULE__)
   end
@@ -109,7 +111,7 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # H1ConnectionPool.transaction/3 writes to on every checkout.
           ReactiveProxy.Proxy.Streaming.H1PoolSweeper
         ] ++
-        ReactiveProxy.Proxy.Streaming.H1Dialer.pool_specs() ++ proxy_server_child()
+        H1Dialer.pool_specs() ++ proxy_server_child()
 
     # Use :rest_for_one strategy:
     # If SettingsCache (or any earlier child) crashes and restarts,

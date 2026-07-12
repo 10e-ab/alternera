@@ -230,53 +230,49 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   def claim_tenant_slot(nil, _pid), do: :ok
 
   def claim_tenant_slot(tenant_id, pid) when is_binary(tenant_id) and is_pid(pid) do
-    cond do
-      # Keep-alive reuse: this process already holds a slot for this tenant.
-      # Idempotent — never double-count a connection that re-authenticates as
-      # the same tenant across multiple requests on the same socket.
-      pid_holds_tenant_slot?(tenant_id, pid) ->
+    # Keep-alive reuse: this process already holds a slot for this tenant.
+    # Idempotent — never double-count a connection that re-authenticates as
+    # the same tenant across multiple requests on the same socket.
+    if pid_holds_tenant_slot?(tenant_id, pid) do
+      :ok
+    else
+      # If this process previously claimed a slot for a *different* tenant on
+      # the same connection (keep-alive across an auth change), release that
+      # one first so a connection only ever counts against one tenant.
+      release_other_tenant_slots(tenant_id, pid)
+
+      max_connections = get_tenant_max_connections(tenant_id)
+
+      # nil or 0 means unlimited — still track the connection.
+      if is_nil(max_connections) or max_connections == 0 do
+        increment_tenant_count(tenant_id)
+        register_tenant_pid(tenant_id, pid)
         :ok
+      else
+        # Optimistic atomic claim. `:ets.update_counter` is atomic, so N
+        # concurrent claims each observe a distinct post-increment value;
+        # any that overshoot the cap roll back and reject. This closes the
+        # check-then-act TOCTOU where a burst could all read the same
+        # pre-increment count, all pass a `< max` check, and all increment
+        # past `max_connections`. (A non-integer return means the counter
+        # table is gone — degrade to allowing rather than rejecting.)
+        case increment_tenant_count(tenant_id) do
+          new_count when is_integer(new_count) and new_count > max_connections ->
+            decrement_tenant_count(tenant_id)
 
-      true ->
-        # If this process previously claimed a slot for a *different* tenant on
-        # the same connection (keep-alive across an auth change), release that
-        # one first so a connection only ever counts against one tenant.
-        release_other_tenant_slots(tenant_id, pid)
+            Logger.warning(
+              "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: " <>
+                "#{new_count - 1}/#{max_connections}"
+            )
 
-        max_connections = get_tenant_max_connections(tenant_id)
+            emit_tenant_rejection_telemetry(tenant_id, new_count - 1, max_connections)
+            {:error, :tenant_quota_exceeded}
 
-        cond do
-          # nil or 0 means unlimited — still track the connection.
-          is_nil(max_connections) or max_connections == 0 ->
-            increment_tenant_count(tenant_id)
+          _ ->
             register_tenant_pid(tenant_id, pid)
             :ok
-
-          true ->
-            # Optimistic atomic claim. `:ets.update_counter` is atomic, so N
-            # concurrent claims each observe a distinct post-increment value;
-            # any that overshoot the cap roll back and reject. This closes the
-            # check-then-act TOCTOU where a burst could all read the same
-            # pre-increment count, all pass a `< max` check, and all increment
-            # past `max_connections`. (A non-integer return means the counter
-            # table is gone — degrade to allowing rather than rejecting.)
-            case increment_tenant_count(tenant_id) do
-              new_count when is_integer(new_count) and new_count > max_connections ->
-                decrement_tenant_count(tenant_id)
-
-                Logger.warning(
-                  "[ConnectionAdmission] Tenant quota exceeded for #{tenant_id}: " <>
-                    "#{new_count - 1}/#{max_connections}"
-                )
-
-                emit_tenant_rejection_telemetry(tenant_id, new_count - 1, max_connections)
-                {:error, :tenant_quota_exceeded}
-
-              _ ->
-                register_tenant_pid(tenant_id, pid)
-                :ok
-            end
         end
+      end
     end
   end
 

@@ -86,7 +86,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
 
     captured = Task.await(server_task, 10_000)
 
-    assert is_list(captured) and length(captured) >= 1,
+    assert is_list(captured) and captured != [],
            "Upstream did not see any streams: #{inspect(captured)}"
 
     [first | _] = captured

@@ -82,8 +82,8 @@ defmodule LoadTest.Scenarios.Burst do
   end
 end
 
-alias LoadTest.Scenarios.ByteFaithfulHelper, as: H
 alias LoadTest.Scenarios.Burst
+alias LoadTest.Scenarios.ByteFaithfulHelper, as: H
 
 %{mode: mode, opts: opts} = H.parse_args(System.argv())
 
@@ -134,7 +134,7 @@ IO.puts("Burst duration:     #{burst_ms} ms")
 IO.puts("Successful:         #{length(successes)}/#{total_requests}")
 IO.puts("Errors:             #{length(errors)}")
 
-if length(connect_times) > 0 do
+if connect_times != [] do
   IO.puts(
     "Connect time (μs):  p50=#{Burst.percentile(connect_times, 0.50)} " <>
       "p95=#{Burst.percentile(connect_times, 0.95)} " <>
@@ -148,7 +148,7 @@ if length(connect_times) > 0 do
   )
 end
 
-if length(errors) > 0 do
+if errors != [] do
   errors
   |> Enum.frequencies()
   |> Enum.sort_by(fn {_, c} -> -c end)
@@ -160,4 +160,4 @@ end
 
 IO.puts(String.duplicate("=", 70))
 
-if length(errors) > 0, do: System.halt(1), else: System.halt(0)
+if errors != [], do: System.halt(1), else: System.halt(0)

@@ -188,20 +188,18 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
       {:ok, data} ->
         new_acc = acc <> data
 
-        cond do
-          not String.contains?(new_acc, "\r\n\r\n") ->
-            recv_full_request(sock, new_acc, timeout, expected_body_bytes)
+        if String.contains?(new_acc, "\r\n\r\n") do
+          [headers, body] = :binary.split(new_acc, "\r\n\r\n")
+          cl = content_length(headers)
+          need = max(cl, expected_body_bytes)
 
-          true ->
-            [headers, body] = :binary.split(new_acc, "\r\n\r\n")
-            cl = content_length(headers)
-            need = max(cl, expected_body_bytes)
-
-            if byte_size(body) >= need do
-              new_acc
-            else
-              recv_full_request(sock, new_acc, timeout, need)
-            end
+          if byte_size(body) >= need do
+            new_acc
+          else
+            recv_full_request(sock, new_acc, timeout, need)
+          end
+        else
+          recv_full_request(sock, new_acc, timeout, expected_body_bytes)
         end
 
       {:error, :closed} ->
@@ -503,15 +501,13 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
              sock,
              "CONNECT #{target_host}:#{target_port} HTTP/1.1\r\nHost: #{target_host}:#{target_port}\r\n\r\n"
            ),
-         {:ok, _connect_response} <- recv_connect_response(sock, timeout),
-         {:ok, ssl_sock} <-
-           :ssl.connect(sock, [
-             {:active, false},
-             {:verify, :verify_none},
-             {:server_name_indication, String.to_charlist(target_host)},
-             {:alpn_advertised_protocols, alpn}
-           ]) do
-      {:ok, ssl_sock}
+         {:ok, _connect_response} <- recv_connect_response(sock, timeout) do
+      :ssl.connect(sock, [
+        {:active, false},
+        {:verify, :verify_none},
+        {:server_name_indication, String.to_charlist(target_host)},
+        {:alpn_advertised_protocols, alpn}
+      ])
     end
   end
 
@@ -700,40 +696,48 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
         :ok
 
       is_integer(abrupt_close_after) and seen >= abrupt_close_after ->
-        # Hard reset — close the socket without TLS close_notify or TCP FIN.
-        # `:ssl.close/1` does send close_notify; for a true RST we'd need
-        # SO_LINGER=0 at the underlying TCP level. Emulate via setopts on
-        # the wrapped socket.
-        case :ssl.getopts(sock, [:active]) do
-          {:ok, _} -> :ssl.setopts(sock, [{:linger, {true, 0}}])
-          _ -> :ok
-        end
-
-        :ssl.close(sock)
-        :ok
+        ws_abrupt_close(sock)
 
       true ->
-        case parse_one_frame(buffer) do
-          {:ok, opcode, payload, rest} ->
-            case handle_echo_frame(sock, opcode, payload) do
-              :continue ->
-                bumped = if opcode in [0x1, 0x2], do: seen + 1, else: seen
-                ws_echo_loop(sock, rest, timeout, Keyword.put(opts, :_seen, bumped))
+        ws_echo_process_buffer(sock, buffer, timeout, opts, seen)
+    end
+  end
 
-              :stop ->
-                :ok
-            end
+  # Hard reset — close the socket without TLS close_notify or TCP FIN.
+  # `:ssl.close/1` does send close_notify; for a true RST we'd need
+  # SO_LINGER=0 at the underlying TCP level. Emulate via setopts on
+  # the wrapped socket.
+  defp ws_abrupt_close(sock) do
+    case :ssl.getopts(sock, [:active]) do
+      {:ok, _} -> :ssl.setopts(sock, [{:linger, {true, 0}}])
+      _ -> :ok
+    end
 
-          :need_more ->
-            case :ssl.recv(sock, 0, timeout) do
-              {:ok, more} -> ws_echo_loop(sock, buffer <> more, timeout, opts)
-              {:error, :closed} -> :ok
-              {:error, reason} -> {:error, reason}
-            end
+    :ssl.close(sock)
+    :ok
+  end
 
-          {:error, reason} ->
-            {:error, reason}
+  defp ws_echo_process_buffer(sock, buffer, timeout, opts, seen) do
+    case parse_one_frame(buffer) do
+      {:ok, opcode, payload, rest} ->
+        case handle_echo_frame(sock, opcode, payload) do
+          :continue ->
+            bumped = if opcode in [0x1, 0x2], do: seen + 1, else: seen
+            ws_echo_loop(sock, rest, timeout, Keyword.put(opts, :_seen, bumped))
+
+          :stop ->
+            :ok
         end
+
+      :need_more ->
+        case :ssl.recv(sock, 0, timeout) do
+          {:ok, more} -> ws_echo_loop(sock, buffer <> more, timeout, opts)
+          {:error, :closed} -> :ok
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

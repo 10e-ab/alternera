@@ -51,7 +51,11 @@
         </span>
       </button>
       <%= if @search_filters_collapsed do %>
-        <form phx-change="time_range_changed" phx-target={@myself}>
+        <form
+          id="advanced-search-time-range-form"
+          phx-change="time_range_changed"
+          phx-target={@myself}
+        >
           <select
             name="filters[time_range]"
             aria-label="Time Range"
@@ -66,6 +70,7 @@
         </form>
         <form
           :if={@filters["time_range"] == "custom"}
+          id="advanced-search-date-range-form"
           phx-change="update_filters"
           phx-target={@myself}
           class="flex items-center gap-2"

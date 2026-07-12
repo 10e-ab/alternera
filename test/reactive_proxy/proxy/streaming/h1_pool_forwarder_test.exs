@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.Recording
+  alias ReactiveProxy.Settings.TenantFlags
 
   # ── helpers ────────────────────────────────────────────────────────────
 
@@ -162,13 +163,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   defp response_complete?(bytes) do
     case :binary.split(bytes, "\r\n\r\n") do
       [_head, body] ->
-        cond do
-          String.contains?(bytes, "Transfer-Encoding: chunked") ->
-            String.contains?(body, "0\r\n\r\n")
-
-          true ->
-            cl = content_length(bytes)
-            byte_size(body) >= cl
+        if String.contains?(bytes, "Transfer-Encoding: chunked") do
+          String.contains?(body, "0\r\n\r\n")
+        else
+          cl = content_length(bytes)
+          byte_size(body) >= cl
         end
 
       _ ->
@@ -229,7 +228,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   end
 
   defp drain_acc do
-    ReactiveProxy.Proxy.Streaming.Recording.start_stream(
+    Recording.start_stream(
       request_headers: [],
       url: "http://example.test/drain",
       on_overflow: :truncate,
@@ -240,7 +239,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   # Recording acc with a tiny inline threshold so the capture-fold tests
   # exercise the truncation path without megabyte-sized inline buffers.
   defp capture_acc(threshold) do
-    ReactiveProxy.Proxy.Streaming.Recording.start_stream(
+    Recording.start_stream(
       request_headers: [],
       url: "http://example.test/capture",
       on_overflow: :truncate,
@@ -522,7 +521,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       end)
 
       tenant_id = "h1pf-chunked-#{:rand.uniform(1_000_000)}"
-      :ok = ReactiveProxy.Settings.TenantFlags.put(tenant_id, %{body_inspection_required: false})
+      :ok = TenantFlags.put(tenant_id, %{body_inspection_required: false})
 
       {client_sock, task} =
         start_forwarder(
@@ -575,7 +574,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     send(parent, {:upstream_saw_head, head})
 
     {:ok, leftover} =
-      consume_chunked_body(sock, ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(), rest)
+      consume_chunked_body(sock, H1ChunkedDecoder.new(), rest)
 
     :ok = :gen_tcp.send(sock, "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nOK")
     chunked_upstream_loop(sock, parent, leftover, count - 1)
@@ -595,7 +594,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   end
 
   defp consume_chunked_body(sock, decoder, buffer) do
-    case ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.feed(decoder, buffer) do
+    case H1ChunkedDecoder.feed(decoder, buffer) do
       {:done, _consumed, leftover, _trailers} ->
         {:ok, leftover}
 
@@ -1154,7 +1153,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
   describe "bridged chunked request trailers (H1→H2 drain dispatch)" do
     test "trailers are forwarded via feed_trailers — no duplicate end-stream feed_body" do
       handle = %{pid: self(), ref: make_ref()}
-      decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)
+      decoder = H1ChunkedDecoder.new(unwrap: true)
       state = drain_state("5\r\nhello\r\n0\r\nX-Checksum: abc123\r\n\r\n", nil)
 
       assert {:ok, state, _acc} =
@@ -1177,7 +1176,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
 
     test "no trailers → stream ends with feed_body(<<>>, true) as before" do
       handle = %{pid: self(), ref: make_ref()}
-      decoder = ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder.new(unwrap: true)
+      decoder = H1ChunkedDecoder.new(unwrap: true)
       state = drain_state("5\r\nhello\r\n0\r\n\r\n", nil)
 
       assert {:ok, _state, _acc} =
