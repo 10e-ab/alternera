@@ -13,30 +13,47 @@ defmodule ReactiveProxy.Observatory.TestRun do
     extensions: [AshJsonApi.Resource]
 
   @doc """
-  Marks any runs stuck in :running or :pending status as :failed.
-  Called on application startup to clean up after crashes/restarts.
+  Fails THIS instance's own runs left `:running` by a restart.
+
+  A `:running` row is owned by the instance that was executing it (`instance_id`
+  is re-stamped to the executor on `:start`). On this instance's boot, any such
+  row whose run started BEFORE `boot_time` is an orphan — its executing process
+  died with the previous run — so it is failed immediately. Runs started after
+  this boot, runs owned by OTHER instances, and `:pending` runs (handled by the
+  periodic `StuckRunCleanupWorker`'s 5-minute timeout) are left untouched.
+
+  Runs owned by instances that died and never came back are failed by the
+  cluster-wide `OrphanSweepWorker`.
+
+  Replaces the old unconditional "fail every running/pending run on boot" task,
+  which in a multi-instance deployment would kill runs executing on OTHER nodes.
   """
-  def fail_stuck_runs do
+  def fail_own_orphaned_runs(boot_time) do
+    me = ReactiveProxy.InstanceIdentity.id()
     actor = ReactiveProxy.SystemActor.new()
 
     case __MODULE__
-         |> Ash.Query.filter(status in [:running, :pending])
+         |> Ash.Query.filter(
+           status == :running and instance_id == ^me and started_at < ^boot_time
+         )
          |> Ash.read(actor: actor) do
-      {:ok, stuck_runs} when stuck_runs != [] ->
+      {:ok, []} ->
+        :ok
+
+      {:ok, stuck_runs} ->
         Logger.warning(
-          "Observatory: marking #{length(stuck_runs)} stuck runs as failed on startup"
+          "Observatory: failing #{length(stuck_runs)} of this instance's run(s) left :running by a restart"
         )
 
         Enum.each(stuck_runs, fn run ->
           case fail_stuck(
                  run.id,
-                 %{raw_output: "Marked as failed on server restart (was stuck in #{run.status})"},
+                 %{raw_output: "Marked as failed on server restart (was stuck in running)"},
                  actor: actor
                ) do
             {:ok, _} ->
-              Logger.info(
-                "Observatory: marked run #{run.id} (#{run.type}/#{run.status}) as failed"
-              )
+              broadcast_run_completed(run.id)
+              Logger.info("Observatory: marked run #{run.id} (#{run.type}) as failed")
 
             {:error, error} ->
               Logger.error(
@@ -45,11 +62,8 @@ defmodule ReactiveProxy.Observatory.TestRun do
           end
         end)
 
-      {:ok, []} ->
-        :ok
-
       {:error, error} ->
-        Logger.error("Observatory: failed to query stuck runs on startup: #{inspect(error)}")
+        Logger.error("Observatory: failed to query orphaned runs on startup: #{inspect(error)}")
     end
   end
 
@@ -157,6 +171,10 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
       change set_attribute(:status, :running)
       change set_attribute(:started_at, &DateTime.utc_now/0)
+      # A running run is owned by the instance actually executing it (which, in
+      # a multi-instance deployment, may differ from the creator). Re-stamp so
+      # orphan cleanup targets the right owner.
+      change set_attribute(:instance_id, &ReactiveProxy.InstanceIdentity.id/0)
     end
 
     update :fail_stuck do
@@ -268,6 +286,11 @@ defmodule ReactiveProxy.Observatory.TestRun do
     attribute :failure_summary, :string
 
     attribute :server_metrics, :map
+
+    attribute :instance_id, :string do
+      description "Stable identity of the proxy instance that owns this run (InstanceIdentity.id/0). Defaulted at create and re-stamped to the EXECUTING instance on :start, so a run left :running by a restart is failed by its owner (boot cleanup) or the cluster-wide OrphanSweepWorker (dead instance). Nil for rows written before this was added."
+      default &ReactiveProxy.InstanceIdentity.id/0
+    end
 
     create_timestamp :inserted_at
     update_timestamp :updated_at

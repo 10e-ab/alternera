@@ -22,8 +22,12 @@ Status: **Phase 1 implemented** (2026-07-12, branch
 > - ✅ New `Workers.OrphanSweepWorker` (Oban cron, every 1min) closes rows of
 >   DEAD instances (per registry, self always excluded) and legacy
 >   `NULL`-instance rows past a 1h grace; reaps stale registry rows.
-> - ✅ Deleted the H4 `fail_stuck_runs` boot task (Oban `StuckRunCleanupWorker`
->   already covers it safely).
+> - ✅ H4 `fail_stuck_runs` boot task made instance-safe (not just deleted):
+>   `observatory_test_runs` gains `instance_id` (re-stamped to the executing
+>   instance on `:start`); boot promptly fails THIS instance's own pre-boot
+>   `:running` orphans (`fail_own_orphaned_runs/1`), and `OrphanSweepWorker`
+>   fails dead instances' `:running` runs. `:pending` runs stay with the Oban
+>   `StuckRunCleanupWorker` 5-min timeout.
 > - ✅ Moved `PassthroughStatsAggregator` (D1) to Oban cron
 >   (`Workers.PassthroughStatsWorker`) so rollups/cleanup run once cluster-wide.
 > - Tests: `orphan_sweep_worker_test.exs`, `instance_registry_test.exs`.

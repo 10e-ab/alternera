@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Workers.OrphanSweepWorker do
        stalled.
     2. Closes those dead instances' still-open connection/session rows
        (`close_reason: "server_restart"` for connections, close code 1006 for
-       sessions).
+       sessions) and fails their observatory test runs left `:running`.
     3. Closes legacy `instance_id IS NULL` rows (written before multi-instance
        support) once they are older than a grace window — a self-healing
        one-time backfill. The grace window is generous so a row that is still
@@ -79,16 +79,17 @@ defmodule ReactiveProxy.Workers.OrphanSweepWorker do
 
     {in_dead, out_dead, ws_dead} = sweep_dead_instances(dead_ids, now)
     {in_null, out_null, ws_null} = sweep_null_instances(null_before, now)
+    runs_failed = fail_dead_instance_runs(dead_ids, now)
     reaped = reap_registry(reap_before, self_id)
 
-    total = in_dead + out_dead + ws_dead + in_null + out_null + ws_null
+    total = in_dead + out_dead + ws_dead + in_null + out_null + ws_null + runs_failed
 
     if total > 0 or reaped > 0 do
       Logger.info(
         "Orphan sweep: dead_instances=#{length(dead_ids)} " <>
           "closed inbound=#{in_dead + in_null} outbound=#{out_dead + out_null} " <>
           "ws_sessions=#{ws_dead + ws_null} (null: in=#{in_null} out=#{out_null} ws=#{ws_null}) " <>
-          "registry_reaped=#{reaped}"
+          "runs_failed=#{runs_failed} registry_reaped=#{reaped}"
       )
     end
 
@@ -183,6 +184,34 @@ defmodule ReactiveProxy.Workers.OrphanSweepWorker do
         is_nil(s.instance_id) and s.status in ["connected", "connecting"] and
           s.inserted_at < ^null_before
     )
+  end
+
+  # --- Observatory test runs ---
+
+  # Fail runs left `:running` by a dead instance. Only `:running` (not
+  # `:pending`): a running run is owned by the executor that died, whereas a
+  # pending run is unstarted and may still be picked up on a live node — that
+  # case is left to StuckRunCleanupWorker's timeout. Bulk update (like the
+  # connection sweeps) skips per-run broadcast/LiveOutput, which is fine: the
+  # owning node is gone and DB-backed history stays correct.
+  defp fail_dead_instance_runs([], _now), do: 0
+
+  defp fail_dead_instance_runs(dead_ids, now) do
+    {count, _} =
+      from(r in "observatory_test_runs",
+        where: r.instance_id in ^dead_ids and r.status == "running"
+      )
+      |> Repo.update_all(
+        set: [
+          status: "failed",
+          finished_at: now,
+          failure_summary: "Interrupted by server restart",
+          raw_output: "Marked as failed by orphan sweep (owning instance is dead)",
+          updated_at: now
+        ]
+      )
+
+    count
   end
 
   # --- Registry reaping ---

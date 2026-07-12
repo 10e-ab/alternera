@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Application do
 
   alias ReactiveProxy.Mcp.SessionStore
   alias ReactiveProxy.Observatory.LiveOutput
+  alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
   alias ReactiveProxy.Proxy.Streaming.H1Connection
@@ -39,6 +40,11 @@ defmodule ReactiveProxy.Application do
     # falling back to node()). Must run before anything that stamps rows with
     # it or scopes a sweep to it.
     ReactiveProxy.InstanceIdentity.init()
+
+    # Boot timestamp used to scope this instance's orphan cleanup: runs left
+    # :running from before this boot are orphans; anything started after is
+    # live. Captured before the supervision tree starts.
+    boot_time = DateTime.utc_now()
 
     # Initialize SSL certificate manager
     CertificateManager.init()
@@ -150,11 +156,13 @@ defmodule ReactiveProxy.Application do
           )
         end)
 
-        # NOTE: the old boot task that failed ALL running/pending observatory
-        # runs was removed for multi-instance safety — with no time filter it
-        # killed runs executing on OTHER instances. The Oban
-        # `StuckRunCleanupWorker` (5min pending / 60min running timeouts, single
-        # execution cluster-wide) already reaps genuinely-stuck runs safely.
+        # Promptly fail THIS instance's own runs left :running by the restart
+        # (instance-scoped, so it never touches runs executing on another
+        # instance). :pending runs and dead-instance runs are handled by the
+        # StuckRunCleanupWorker (5min timeout) and OrphanSweepWorker respectively.
+        Task.start(fn ->
+          ObservatoryTestRun.fail_own_orphaned_runs(boot_time)
+        end)
 
         # Attach telemetry handlers after supervisor starts
         PassthroughMetrics.attach_handlers()
