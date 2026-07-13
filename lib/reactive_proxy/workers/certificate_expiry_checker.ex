@@ -4,7 +4,6 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
 
   Runs daily at 6am UTC. For each tenant, checks:
   - TenantCertificate (active cert) - `valid_until`
-  - CaCertificate - `valid_until`
   - UpstreamCaCertificate - `valid_until`
 
   Creates persistent notifications for certificates expiring within 30 days,
@@ -20,7 +19,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   require Ash.Query
   import Ash.Expr
 
-  alias ReactiveProxy.Accounts.{CaCertificate, Notification, Tenant}
+  alias ReactiveProxy.Accounts.{Notification, Tenant}
   alias ReactiveProxy.SSL.{TenantCertificate, UpstreamCaCertificate}
 
   @error_threshold_days 7
@@ -51,7 +50,6 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
     # Collect all certificates expiring within the warning threshold
     expiring_certs =
       find_expiring_tenant_certs(tenant, threshold, actor) ++
-        find_expiring_ca_certs(tenant, threshold, actor) ++
         find_expiring_upstream_ca_certs(tenant, threshold, actor)
 
     # Create/update notifications for expiring certs
@@ -89,26 +87,6 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
       {:error, error} ->
         Logger.warning(
           "[CertificateExpiryChecker] Failed to read tenant certs for #{tenant.id}: #{inspect(error)}"
-        )
-
-        []
-    end
-  end
-
-  defp find_expiring_ca_certs(tenant, threshold, actor) do
-    # tenant_id filter is auto-injected by Ash multitenancy via the `tenant:` opt
-    case Ash.read(
-           CaCertificate
-           |> Ash.Query.filter(expr(valid_until <= ^threshold)),
-           actor: actor,
-           tenant: tenant.id
-         ) do
-      {:ok, certs} ->
-        Enum.map(certs, &{:ca_cert, &1.id, &1.name, &1.valid_until})
-
-      {:error, error} ->
-        Logger.warning(
-          "[CertificateExpiryChecker] Failed to read CA certs for #{tenant.id}: #{inspect(error)}"
         )
 
         []
@@ -245,15 +223,11 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   end
 
   defp format_cert_type(:tenant_cert), do: "Tenant certificate"
-  defp format_cert_type(:ca_cert), do: "CA certificate"
   defp format_cert_type(:upstream_ca_cert), do: "Upstream CA certificate"
 
   defp cert_link(tenant_id, :tenant_cert),
     do: "/tenants/#{tenant_id}?tenants_tab=certificates"
 
   defp cert_link(tenant_id, :upstream_ca_cert),
-    do: "/tenants/#{tenant_id}?tenants_tab=ssl_verification"
-
-  defp cert_link(tenant_id, :ca_cert),
     do: "/tenants/#{tenant_id}?tenants_tab=ssl_verification"
 end

@@ -1106,7 +1106,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
     has_many :certificates, ReactiveProxy.SSL.TenantCertificate
 
     # SSL/TLS certificate verification
-    has_many :ca_certificates, ReactiveProxy.Accounts.CaCertificate
     has_many :certificate_errors, ReactiveProxy.Proxy.CertificateError
 
     # For AshAuthentication API key strategy

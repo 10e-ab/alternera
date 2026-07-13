@@ -30,7 +30,6 @@ defmodule ReactiveProxy.Accounts do
     # Keep for migration
     resource ReactiveProxy.Accounts.ProxyCredential
     resource ReactiveProxy.Accounts.ProxyIpAddress
-    resource ReactiveProxy.Accounts.CaCertificate
     resource ReactiveProxy.Accounts.Notification
   end
 end
