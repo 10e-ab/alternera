@@ -41,6 +41,15 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
   @compilation_timeout 60_000
 
+  # H6 (multi-instance): a concurrent compile of the SAME tenant on ANOTHER node
+  # can allocate the same next version and win the unique (tenant_id, version)
+  # insert, failing ours. This GenServer already serializes same-node compiles,
+  # so the race is purely cross-node. On a version conflict we recompute the
+  # version and retry (the version is baked into the module name + bytecode, so
+  # we must recompile rather than just re-store). Bounded to avoid a hot loop
+  # under pathological contention.
+  @version_conflict_max_attempts 3
+
   # Client API
 
   @doc """
@@ -275,10 +284,7 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
 
     with {:ok, _status} <- Storage.set_compiling(tenant_id),
          {:ok, rules} <- fetch_tenant_rules(tenant_id),
-         {:ok, version} <- get_next_version(tenant_id),
-         {:ok, compiled} <-
-           compile_rules_with_timeout(tenant_id, rules, version, compiler_options),
-         :ok <- store_compiled_module(tenant_id, version, compiled, rules, compiler_options),
+         {:ok, version} <- compile_and_store_with_retry(tenant_id, rules, compiler_options),
          :ok <- maybe_load_module(tenant_id, version, load_after_compile) do
       Logger.info("Successfully completed compilation for tenant #{tenant_id} version #{version}")
 
@@ -347,6 +353,41 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
       "response_transformations" => rule.response_transformations || [],
       "metadata" => rule.metadata || %{}
     }
+  end
+
+  # Allocate a version, compile, and store — retrying on a cross-node version
+  # conflict (H6). Only a *store* failure whose version now exists (a concurrent
+  # compile won the insert) is retried; get_next_version/compile failures and
+  # genuine store failures (e.g. DB down) propagate unchanged. Returns
+  # `{:ok, version}` for the version that was actually stored.
+  defp compile_and_store_with_retry(tenant_id, rules, compiler_options, attempt \\ 1) do
+    with {:ok, version} <- get_next_version(tenant_id),
+         {:ok, compiled} <-
+           compile_rules_with_timeout(tenant_id, rules, version, compiler_options) do
+      case store_compiled_module(tenant_id, version, compiled, rules, compiler_options) do
+        :ok ->
+          {:ok, version}
+
+        {:error, reason} ->
+          if attempt < @version_conflict_max_attempts and version_taken?(tenant_id, version) do
+            Logger.warning(
+              "[compile] version #{version} for tenant #{tenant_id} was taken by a concurrent " <>
+                "(cross-node) compile — retrying (attempt #{attempt}/#{@version_conflict_max_attempts})"
+            )
+
+            compile_and_store_with_retry(tenant_id, rules, compiler_options, attempt + 1)
+          else
+            {:error, reason}
+          end
+      end
+    end
+  end
+
+  # Distinguishes the cross-node race (our version was taken by a winning
+  # concurrent insert) from a genuine store failure: if a module for this
+  # version now exists, our store failed because another node beat us to it.
+  defp version_taken?(tenant_id, version) do
+    match?({:ok, _module}, Storage.get_module(tenant_id, version))
   end
 
   defp get_next_version(tenant_id) do
