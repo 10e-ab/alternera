@@ -6,7 +6,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   use ReactiveProxyWeb, :live_component
   require Logger
 
-  alias ReactiveProxy.SSL.{CertificateHelper, CertificateManager, TenantCertificate}
+  alias ReactiveProxy.SSL.{
+    CaNotifications,
+    CertificateHelper,
+    CertificateManager,
+    TenantCertificate
+  }
 
   @per_page 10
   @domain_certs_per_page 10
@@ -150,6 +155,8 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
         {:ok, _} ->
           # Update filesystem and clear cache
           CertificateManager.activate_tenant_certificate(tenant_id, cert.id)
+          # Resolve the "no active CA -> 100% passthrough" warning (now active).
+          CaNotifications.reconcile(tenant_id, current_user)
 
           socket =
             socket
@@ -177,6 +184,8 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
         {:ok, _} ->
           # Clean up certificate files and cache
           CertificateManager.deactivate_tenant_certificate(socket.assigns.tenant.id)
+          # Raise the "no active CA -> 100% passthrough" warning (now none active).
+          CaNotifications.reconcile(socket.assigns.tenant.id, socket.assigns.current_user)
 
           socket =
             socket
@@ -207,6 +216,9 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
             socket.assigns.tenant.id,
             cert.id
           )
+
+          # Deleting the active cert leaves the tenant with none — reconcile.
+          CaNotifications.reconcile(socket.assigns.tenant.id, socket.assigns.current_user)
 
           socket = load_certificates(socket)
           notify_parent({:success, "Certificate deleted"})

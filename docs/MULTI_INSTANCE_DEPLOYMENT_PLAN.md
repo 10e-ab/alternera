@@ -83,10 +83,37 @@ serials.
      passthrough (no interception) until its clients trust the tenant CA.
 
 ### Multi-instance hazards still open (Phase 2–4)
-- **H5c** — uploaded upstream-trust CAs (`ca_certificates`) live on local disk
-  of the uploading instance; add a `certificate_pem` column, materialize on use.
-- **H6** — rule-compilation version race; serialize per tenant with a Postgres
-  advisory lock (or catch the unique violation and retry).
+- **H5c** — ✅ **NOT AN ISSUE (verified 2026-07-13, stale hazard).** The live
+  upstream-trust path is `SSL.UpstreamCaCertificate` (table
+  `upstream_ca_certificates`), which stores the PEM **in the DB** (`cert_pem`);
+  `certificate_verifier.ex load_custom_ca_certs/1` reads `cert_pem` straight
+  from the row, decodes it in-memory, and feeds the SSL `cacerts` option — **no
+  disk, node-agnostic**. All uploads (UI `ssl_verification_tab`/`ssl_errors_tab`,
+  MCP `create_upstream_ca_cert`) go through this resource. The disk-writing
+  `Accounts.CaCertificate` (table `ca_certificates`, `certificate_file_path`)
+  that the original hazard named is **orphaned legacy**: nothing reads its file
+  for TLS (zero `certificate_file_path` consumers) and no production path creates
+  it (only `certificate_extractor_test` + the expiry-checker's `valid_until`
+  scan touch it). So the prescribed fix (add a `certificate_pem` column +
+  materialize) would re-solve an already-solved problem on a dead resource.
+  **Cleanup done (2026-07-13, uncommitted):** retired `Accounts.CaCertificate` —
+  deleted the resource, its domain registration, the `Tenant` `has_many`, the
+  expiry-checker scan (+ `:ca_cert` notification handling), and the stale
+  `UpstreamCaCertificate` doc mention; refactored `certificate_extractor_test`
+  off it; generated `drop_legacy_ca_certificates` migration (drops the
+  `ca_certificates` table). **Run `mix ecto.migrate` to apply on dev** (deferred
+  to avoid booting a second app instance against the running server's DB).
+- **H6** — ✅ **DONE (2026-07-13, uncommitted).** Went with catch-the-conflict-
+  and-retry (not the advisory lock: the compile runs in a separate `Task`/
+  connection, so a `pg_advisory_xact_lock` can't span get_next_version→store
+  without a long transaction). `CompilationSupervisor.compile_and_store_with_retry/4`
+  wraps get_next_version→compile→store; on a *store* failure whose version now
+  exists (`version_taken?/2`, a concurrent cross-node compile won the unique
+  `(tenant_id, version)` insert) it recomputes the version and recompiles (the
+  version is baked into the module name + bytecode, so a bare re-store won't do),
+  bounded to 3 attempts. The GenServer already serializes same-node compiles, so
+  this only fires cross-node. Regression + happy-path tests in
+  `compilation_version_conflict_test.exs`.
 - **H7** — `RateLimitManager` persistence clobber; key persisted counters by
   `instance_id`.
 - **H8** — MCP `SessionStore` node-local ETS; LB stickiness for `/mcp` or move

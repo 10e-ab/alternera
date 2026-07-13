@@ -143,6 +143,9 @@
     </.reactive_tabs>
   </div>
 
+  <%!-- Shown on every tab: this tenant's HTTPS is passthrough without an active CA --%>
+  <.no_active_ca_banner active_ca?={@tenant_has_active_ca} class="mb-4" />
+
   <%!-- Tab Content --%>
   <%= case @active_tab do %>
     <% "settings" -> %>
