@@ -444,9 +444,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             {host.host}
           </div>
         </:col>
-        <:col :let={host} label="Type" class="w-[8.5rem]">
+        <:col :let={host} label="Type" class="w-[9.5rem]">
           <div class="flex gap-1 items-center min-h-[20px]">
-            <%= for type <- Enum.reject(host.types, &nil_or_empty?/1) do %>
+            <%= for type <- host.types |> Enum.reject(&nil_or_empty?/1) |> Enum.sort_by(&type_order/1) do %>
               <span key={type} class={type_badge_class(type)}>
                 {format_type(type)}
               </span>
@@ -681,6 +681,13 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   defp format_type(:https_fallback), do: "Fallback"
   defp format_type(:http_passthrough), do: "HTTP"
   defp format_type(type), do: to_string(type)
+
+  # Deterministic badge order so every row reads the same way (the accumulated
+  # `host.types` list is otherwise unsorted — see the collector's merge paths).
+  defp type_order(:https_passthrough), do: 0
+  defp type_order(:http_passthrough), do: 1
+  defp type_order(:https_fallback), do: 2
+  defp type_order(_), do: 3
 
   defp format_datetime(nil, _timezone), do: "-"
 
