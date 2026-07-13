@@ -1,10 +1,13 @@
 defmodule ReactiveProxy.SSL.CertificateManagerTest do
   @moduledoc """
   Unit tests for the SSL Certificate Manager.
-  Tests certificate generation, validation, caching, and management.
 
-  NOTE: Most tests are skipped because they depend on OpenSSL
-  and file system operations that don't work well in test environment.
+  Since the CA-removal initiative (H5) there is no installation-wide system CA:
+  every MITM leaf is signed by the requesting tenant's own active CA. These
+  tests therefore provision a real per-tenant CA (via `TenantCaProvisioner`) and
+  exercise leaf generation against it. A tenant with no active CA — and the
+  tenant-less (nil) path — is refused with `{:error, :no_active_ca}` so the
+  CONNECT ingress falls back to a blind passthrough tunnel.
   """
 
   # async: false — three sources of shared global state make parallel execution unsafe:
@@ -17,11 +20,14 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   # To make this async-safe, CertificateManager.start_link/1 would need to accept an optional
   # :name and :ets_table option, and tests would need unique temp dirs instead of test/tmp/ssl.
   use ReactiveProxy.DataCase, async: false
+  import ReactiveProxy.TestHelpers
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.CertificateManager
+  alias ReactiveProxy.SSL.TenantCaProvisioner
 
   @test_ca_dir "test/tmp/ssl"
   @test_ca_cert Path.join(@test_ca_dir, "ca-cert.pem")
-  @test_ca_key Path.join(@test_ca_dir, "ca-key.pem")
   @test_certs_dir Path.join(@test_ca_dir, "certs")
 
   setup do
@@ -68,78 +74,34 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     :ok
   end
 
-  describe "initialization" do
-    test "creates CA certificate on first run" do
-      # Start the certificate manager
-      {:ok, _pid} = CertificateManager.start_link()
+  # Named setup: start the manager and give the tenant its own active CA, so leaf
+  # generation has something to sign with. Exposes the tenant id, the tenant's CA
+  # cert path (for openssl verify), and the tenant's leaf/domains dir.
+  defp start_manager_with_ca(_context) do
+    {:ok, _pid} = CertificateManager.start_link()
 
-      # CA certificate should be created
-      assert File.exists?(@test_ca_cert)
-      assert File.exists?(@test_ca_key)
+    tenant = create_tenant()
+    assert {:ok, _cert} = TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+    # Provisioning refreshes the cache via an async cast; force a synchronous
+    # update so the active-cert id is visible before the test proceeds.
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-      # Verify it's a valid certificate
-      {cert_output, 0} =
-        System.cmd("openssl", ["x509", "-in", @test_ca_cert, "-noout", "-subject"])
+    cert_id = Settings.get_active_certificate_id(tenant.id)
+    cert_base = Path.join([@test_ca_dir, "tenants", tenant.id, "certificates", "cert-#{cert_id}"])
 
-      assert cert_output =~ ~r/CN\s?=\s?ReactiveProxy Root CA/
-    end
-
-    test "reuses existing CA certificate" do
-      # Create initial CA
-      {:ok, pid1} = CertificateManager.start_link()
-
-      # Read the original certificate
-      original_cert = File.read!(@test_ca_cert)
-
-      # Stop and restart
-      ref = Process.monitor(pid1)
-      GenServer.stop(pid1, :normal)
-
-      receive do
-        {:DOWN, ^ref, :process, ^pid1, _} -> :ok
-      after
-        1000 -> :ok
-      end
-
-      {:ok, _pid2} = CertificateManager.start_link()
-
-      # Certificate should be the same
-      new_cert = File.read!(@test_ca_cert)
-      assert original_cert == new_cert
-    end
-
-    test "handles missing CA key file" do
-      # Start to create CA
-      {:ok, pid} = CertificateManager.start_link()
-      ref = Process.monitor(pid)
-      GenServer.stop(pid, :normal)
-
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _} -> :ok
-      after
-        1000 -> :ok
-      end
-
-      # Delete key file only
-      File.rm!(@test_ca_key)
-
-      # Should regenerate both
-      {:ok, _pid2} = CertificateManager.start_link()
-
-      assert File.exists?(@test_ca_cert)
-      assert File.exists?(@test_ca_key)
-    end
+    %{
+      tenant_id: tenant.id,
+      ca_cert: Path.join(cert_base, "ca.pem"),
+      domains_dir: Path.join(cert_base, "domains")
+    }
   end
 
-  describe "get_certificate/1" do
-    setup do
-      {:ok, _pid} = CertificateManager.start_link()
-      :ok
-    end
+  describe "get_certificate_for_domain/2 (tenant CA)" do
+    setup :start_manager_with_ca
 
-    test "generates certificate for new domain" do
-      # Request certificate for a domain
-      {:ok, cert_path, key_path} = CertificateManager.get_certificate_for_domain("example.com")
+    test "generates certificate for new domain", %{tenant_id: tenant_id} do
+      {:ok, cert_path, key_path} =
+        CertificateManager.get_certificate_for_domain("example.com", tenant_id)
 
       assert File.exists?(cert_path)
       assert File.exists?(key_path)
@@ -149,13 +111,17 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert output =~ ~r/CN\s?=\s?example\.com/
     end
 
-    test "returns cached certificate for existing domain" do
+    test "returns cached certificate for existing domain", %{tenant_id: tenant_id} do
       # First request
-      {:ok, cert_path1, key_path1} = CertificateManager.get_certificate_for_domain("test.com")
+      {:ok, cert_path1, key_path1} =
+        CertificateManager.get_certificate_for_domain("test.com", tenant_id)
+
       cert_mtime1 = File.stat!(cert_path1).mtime
 
       # Second request should return same certificate (no regeneration)
-      {:ok, cert_path2, key_path2} = CertificateManager.get_certificate_for_domain("test.com")
+      {:ok, cert_path2, key_path2} =
+        CertificateManager.get_certificate_for_domain("test.com", tenant_id)
+
       cert_mtime2 = File.stat!(cert_path2).mtime
 
       assert cert_path1 == cert_path2
@@ -163,8 +129,9 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert cert_mtime1 == cert_mtime2
     end
 
-    test "generates wildcard certificate" do
-      {:ok, cert_path, _key_path} = CertificateManager.get_certificate_for_domain("*.example.com")
+    test "generates wildcard certificate", %{tenant_id: tenant_id} do
+      {:ok, cert_path, _key_path} =
+        CertificateManager.get_certificate_for_domain("*.example.com", tenant_id)
 
       assert File.exists?(cert_path)
 
@@ -173,49 +140,43 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert output =~ ~r/CN\s?=\s?\*\.example\.com/
     end
 
-    test "handles special characters in domain names" do
+    test "handles special characters in domain names", %{tenant_id: tenant_id} do
       # Should reject invalid hostnames containing special characters
       assert {:error, :invalid_hostname} =
-               CertificateManager.get_certificate_for_domain("test/example.com")
+               CertificateManager.get_certificate_for_domain("test/example.com", tenant_id)
 
       # Test with other invalid characters
       assert {:error, :invalid_hostname} =
-               CertificateManager.get_certificate_for_domain("test:8080")
+               CertificateManager.get_certificate_for_domain("test:8080", tenant_id)
 
       assert {:error, :invalid_hostname} =
-               CertificateManager.get_certificate_for_domain("test*.com")
+               CertificateManager.get_certificate_for_domain("test*.com", tenant_id)
     end
 
-    test "handles concurrent certificate requests" do
+    test "handles concurrent certificate requests", %{tenant_id: tenant_id} do
       # Make multiple concurrent requests for different domains
       tasks =
         for i <- 1..10 do
           Task.async(fn ->
-            CertificateManager.get_certificate_for_domain("domain#{i}.com")
+            CertificateManager.get_certificate_for_domain("domain#{i}.com", tenant_id)
           end)
         end
 
       results = Task.await_many(tasks)
 
-      # All should succeed
+      # All should succeed, and each returned leaf file should exist
       assert Enum.all?(results, fn
-               {:ok, _, _} -> true
+               {:ok, cert_file, _key} -> File.exists?(cert_file)
                _ -> false
              end)
-
-      # All certificates should exist
-      for i <- 1..10 do
-        cert_file = Path.join(@test_certs_dir, "domain#{i}.com.pem")
-        assert File.exists?(cert_file)
-      end
     end
 
-    test "handles concurrent requests for same domain" do
+    test "handles concurrent requests for same domain", %{tenant_id: tenant_id} do
       # Multiple requests for same domain
       tasks =
         for _ <- 1..5 do
           Task.async(fn ->
-            CertificateManager.get_certificate_for_domain("shared.com")
+            CertificateManager.get_certificate_for_domain("shared.com", tenant_id)
           end)
         end
 
@@ -231,56 +192,34 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     end
   end
 
-  describe "get_ca_certificate/0" do
-    test "returns CA certificate content" do
-      {:ok, _pid} = CertificateManager.start_link()
-
-      {:ok, ca_content} = CertificateManager.get_ca_certificate()
-      assert ca_content =~ "BEGIN CERTIFICATE"
-      assert ca_content =~ "END CERTIFICATE"
-      # Verify the CA certificate file exists
-      assert File.exists?(@test_ca_cert)
-    end
-  end
-
   describe "clear_cache/0" do
-    setup do
-      {:ok, _pid} = CertificateManager.start_link()
-      :ok
-    end
+    setup :start_manager_with_ca
 
-    test "clears in-memory certificate cache" do
+    test "leaf files persist after cache use", %{tenant_id: tenant_id} do
       # Generate a certificate
-      {:ok, _cert_path, _key_path} = CertificateManager.get_certificate_for_domain("cached.com")
+      {:ok, cert_path, _key_path} =
+        CertificateManager.get_certificate_for_domain("cached.com", tenant_id)
 
-      # Note: clear_cache function doesn't exist in the current implementation
-      # This test would need to be updated when cache clearing functionality is added
-
-      # Certificate file should still exist
-      cert_file = Path.join(@test_certs_dir, "cached.com.pem")
-      assert File.exists?(cert_file)
+      # Certificate file should exist
+      assert File.exists?(cert_path)
     end
   end
 
   describe "certificate validation" do
-    setup do
-      {:ok, _pid} = CertificateManager.start_link()
-      :ok
-    end
+    setup :start_manager_with_ca
 
-    test "generated certificates are signed by CA" do
-      {:ok, cert_path, _key_path} = CertificateManager.get_certificate_for_domain("verified.com")
+    test "generated certificates are signed by the tenant CA", %{
+      tenant_id: tenant_id,
+      ca_cert: ca_cert
+    } do
+      {:ok, cert_path, _key_path} =
+        CertificateManager.get_certificate_for_domain("verified.com", tenant_id)
 
-      # Verify certificate is signed by our CA
+      # Verify certificate is signed by the tenant's CA
       {output, exit_code} =
         System.cmd(
           "openssl",
-          [
-            "verify",
-            "-CAfile",
-            @test_ca_cert,
-            cert_path
-          ],
+          ["verify", "-CAfile", ca_cert, cert_path],
           stderr_to_stdout: true
         )
 
@@ -288,11 +227,15 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert output =~ "OK"
     end
 
-    test "regenerates an empty/corrupt cached cert instead of serving it" do
+    test "regenerates an empty/corrupt cached cert instead of serving it", %{
+      tenant_id: tenant_id
+    } do
       # Regression: a failed signing (e.g. the wedged-serial incident) can leave
       # a 0-byte `.pem`. The cache checked only `File.exists?`, so it returned the
       # empty file and every TLS handshake failed with `{:certfile, _, :no_certs}`.
-      {:ok, cert_path, _key} = CertificateManager.get_certificate_for_domain("empty-regen.com")
+      {:ok, cert_path, _key} =
+        CertificateManager.get_certificate_for_domain("empty-regen.com", tenant_id)
+
       assert File.read!(cert_path) =~ "BEGIN CERTIFICATE"
 
       # Simulate the corruption + the handshake-failure recovery that evicts the
@@ -302,23 +245,20 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       CertificateManager.invalidate_cert_file(cert_path)
 
       # Next request must NOT hand back the empty file — it must regenerate.
-      {:ok, cert_path2, _key2} = CertificateManager.get_certificate_for_domain("empty-regen.com")
+      {:ok, cert_path2, _key2} =
+        CertificateManager.get_certificate_for_domain("empty-regen.com", tenant_id)
+
       assert File.read!(cert_path2) =~ "BEGIN CERTIFICATE"
       assert File.stat!(cert_path2).size > 0
     end
 
-    test "certificates have correct validity period" do
-      {:ok, cert_path, _key_path} = CertificateManager.get_certificate_for_domain("validity.com")
+    test "certificates have correct validity period", %{tenant_id: tenant_id} do
+      {:ok, cert_path, _key_path} =
+        CertificateManager.get_certificate_for_domain("validity.com", tenant_id)
 
       # Check certificate dates
       {output, 0} =
-        System.cmd("openssl", [
-          "x509",
-          "-in",
-          cert_path,
-          "-noout",
-          "-dates"
-        ])
+        System.cmd("openssl", ["x509", "-in", cert_path, "-noout", "-dates"])
 
       # Certificate should be valid from today
       assert output =~ "notBefore="
@@ -331,76 +271,35 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert not_after =~ "20"
     end
 
-    test "certificates include Subject Alternative Names" do
+    test "certificates include Subject Alternative Names", %{tenant_id: tenant_id} do
       {:ok, cert_path, _key_path} =
-        CertificateManager.get_certificate_for_domain("san.example.com")
+        CertificateManager.get_certificate_for_domain("san.example.com", tenant_id)
 
       # Check for SAN extension
       {output, 0} =
-        System.cmd("openssl", [
-          "x509",
-          "-in",
-          cert_path,
-          "-noout",
-          "-text"
-        ])
+        System.cmd("openssl", ["x509", "-in", cert_path, "-noout", "-text"])
 
       assert output =~ "Subject Alternative Name"
       # Since san.example.com is a subdomain, it gets a wildcard certificate
       assert output =~ "DNS:*.example.com"
     end
 
-    test "private keys match certificates" do
-      {:ok, cert_path, key_path} = CertificateManager.get_certificate_for_domain("keypair.com")
+    test "private keys match certificates", %{tenant_id: tenant_id} do
+      {:ok, cert_path, key_path} =
+        CertificateManager.get_certificate_for_domain("keypair.com", tenant_id)
 
       # Compare public keys (works for any key type, unlike -modulus which is RSA-only)
       {cert_pub, 0} =
-        System.cmd("openssl", [
-          "x509",
-          "-in",
-          cert_path,
-          "-noout",
-          "-pubkey"
-        ])
+        System.cmd("openssl", ["x509", "-in", cert_path, "-noout", "-pubkey"])
 
       {key_pub, 0} =
-        System.cmd(
-          "openssl",
-          [
-            "pkey",
-            "-in",
-            key_path,
-            "-pubout"
-          ],
-          stderr_to_stdout: true
-        )
+        System.cmd("openssl", ["pkey", "-in", key_path, "-pubout"], stderr_to_stdout: true)
 
       assert cert_pub == key_pub
     end
   end
 
   describe "error handling" do
-    test "handles file system errors gracefully" do
-      # Start manager
-      {:ok, _pid} = CertificateManager.start_link()
-
-      # Make certs directory read-only
-      File.chmod!(@test_certs_dir, 0o555)
-
-      # Should handle the error (might still succeed if using cache)
-      result = CertificateManager.get_certificate_for_domain("readonly.com")
-
-      # Reset permissions for cleanup
-      File.chmod!(@test_certs_dir, 0o755)
-
-      case result do
-        # Might succeed from cache
-        {:ok, _, _} -> assert true
-        # Or fail gracefully
-        {:error, _} -> assert true
-      end
-    end
-
     test "handles invalid domain names" do
       {:ok, _pid} = CertificateManager.start_link()
 
@@ -413,11 +312,17 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   end
 
   describe "certificate serials" do
-    test "signs leaves with unique random serials and writes no serial file" do
-      {:ok, _pid} = CertificateManager.start_link()
+    setup :start_manager_with_ca
 
-      {:ok, cert1, _} = CertificateManager.get_certificate_for_domain("rand-serial-1.com")
-      {:ok, cert2, _} = CertificateManager.get_certificate_for_domain("rand-serial-2.com")
+    test "signs leaves with unique random serials and writes no serial file", %{
+      tenant_id: tenant_id,
+      ca_cert: ca_cert
+    } do
+      {:ok, cert1, _} =
+        CertificateManager.get_certificate_for_domain("rand-serial-1.com", tenant_id)
+
+      {:ok, cert2, _} =
+        CertificateManager.get_certificate_for_domain("rand-serial-2.com", tenant_id)
 
       s1 = read_serial(cert1)
       s2 = read_serial(cert2)
@@ -433,8 +338,34 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
       # The leaf must actually verify against the CA that signed it — the whole
       # point of signing. (Confirms -set_serial didn't break the chain.)
-      {vout, code} = System.cmd("openssl", ["verify", "-CAfile", @test_ca_cert, cert1])
+      {vout, code} = System.cmd("openssl", ["verify", "-CAfile", ca_cert, cert1])
       assert code == 0, "leaf did not verify against the CA: #{vout}"
+    end
+  end
+
+  describe "tenant CA invariant (CA-removal)" do
+    test "a real tenant with no active CA gets :no_active_ca, not a system CA" do
+      {:ok, _pid} = CertificateManager.start_link()
+
+      # A tenant with no active CA must NOT be MITM'd with any shared CA (there
+      # is none). The signing path refuses so the CONNECT ingress falls back to a
+      # blind passthrough tunnel. A non-existent tenant id stands in for "tenant
+      # with no active CA".
+      no_ca_tenant = "00000000-0000-0000-0000-000000000000"
+
+      assert {:error, :no_active_ca} =
+               CertificateManager.get_certificate_for_domain("no-ca.example.com", no_ca_tenant)
+    end
+
+    test "the tenant-less (nil) path is refused" do
+      {:ok, _pid} = CertificateManager.start_link()
+
+      # There is no installation-wide system CA anymore, so the tenant-less path
+      # (mix tasks / bundle tooling) can no longer sign a leaf — it is refused
+      # outright. The MITM intercept never takes this path (it always carries a
+      # tenant).
+      assert {:error, :no_active_ca} =
+               CertificateManager.get_certificate_for_domain("nil-tenant.example.com", nil)
     end
   end
 

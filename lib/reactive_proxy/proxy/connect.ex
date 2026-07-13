@@ -687,20 +687,37 @@ defmodule ReactiveProxy.Proxy.Connect do
         # which has no String.Chars impl — `#{reason}` would raise
         # Protocol.UndefinedError and crash the AcceptWorker handler BEFORE the
         # passthrough fallback below ever runs. `inspect/1` renders any term.
-        Logger.error("[CONNECT] Failed to get certificate for #{host}: #{inspect(reason)}")
-        Logger.debug("[CONNECT] Falling back to passthrough mode")
+        log_cert_failure(reason, host)
 
         if tenant_id do
           PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
             type: :https_fallback,
             host: host,
-            reason: :certificate_generation_failed
+            reason: passthrough_reason(reason)
           })
         end
 
         handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
     end
   end
+
+  # `:no_active_ca` is the configured CA-removal behavior (tenant hasn't
+  # installed/activated a CA yet) — not an error. Log it quietly so it doesn't
+  # trip error alerting; any other cert failure stays a genuine error.
+  defp log_cert_failure(:no_active_ca, host) do
+    Logger.info(
+      "[CONNECT] Tenant has no active CA for #{host} — passthrough (no MITM). " <>
+        "Activate a tenant CA to intercept this host."
+    )
+  end
+
+  defp log_cert_failure(reason, host) do
+    Logger.error("[CONNECT] Failed to get certificate for #{host}: #{inspect(reason)}")
+    Logger.debug("[CONNECT] Falling back to passthrough mode")
+  end
+
+  defp passthrough_reason(:no_active_ca), do: :no_active_ca
+  defp passthrough_reason(_reason), do: :certificate_generation_failed
 
   # Normalize certificate format to always return {cert_file, key_file}
   defp normalize_certificate_result({:ok, cert_file, key_file}), do: {:ok, cert_file, key_file}
@@ -999,7 +1016,7 @@ defmodule ReactiveProxy.Proxy.Connect do
     # 2-tuple pattern never matched, so this fully-mocked-SSL path always crashed with
     # a CaseClauseError (latent: the path had no test coverage until now).
     case CertificateManager.get_certificate_for_domain(host, tenant_id) do
-      {:ok, _cert_file, _key_file} ->
+      {:ok, cert_file, key_file} ->
         Logger.debug(
           "[CONNECT] Got certificate for #{host}, setting up SSL termination for mocked requests"
         )
@@ -1016,16 +1033,10 @@ defmodule ReactiveProxy.Proxy.Connect do
             :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
             :gen_tcp.controlling_process(socket, self())
 
-            # Get certificate files
-            cert_name = CertificateManager.get_cert_name_for_host(host)
-
-            certs_dir =
-              Application.get_env(:reactive_proxy, :storage_paths, [])[:ssl_certs_dir] ||
-                "priv/ssl/certs"
-
-            cert_file = Path.join(certs_dir, "#{cert_name}.pem")
-            key_file = Path.join(certs_dir, "#{cert_name}-key.pem")
-
+            # Use the leaf cert paths returned above. These already point at the
+            # tenant's own cert dir (cert-<id>/domains/) when the tenant has an
+            # active CA — recomputing the system `ssl_certs_dir` here (as before)
+            # ignored the tenant and MITM'd mocks with the wrong/absent leaf.
             # Handle SSL termination with mock-only mode
             handle_mocked_ssl_termination(
               socket,

@@ -12,7 +12,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
   # Note: Settings is imported but used via the CertificateManager module
   # alias ReactiveProxy.Settings
-  alias ReactiveProxy.SSL.{CertificateBundleBuilder, CertificateManager}
+  alias ReactiveProxy.SSL.{CertificateBundleBuilder, CertificateManager, TenantCaProvisioner}
 
   @test_ca_dir "test/tmp/ssl_bundle_test"
   @test_ca_cert Path.join(@test_ca_dir, "ca-cert.pem")
@@ -74,6 +74,21 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
     tenant
   end
 
+  # Give the tenant its own active CA. Since the CA-removal invariant, leaf
+  # signing (and therefore bundle building) requires an active tenant CA —
+  # the tenant-create hook that would provision one is sandbox-skipped, so
+  # tests must provision explicitly. Provisioning also refreshes the settings
+  # cache and materializes the CA files under the configured test dir.
+  defp provision_active_ca(tenant) do
+    assert {:ok, _cert} = TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+    # Provisioning refreshes the cache via an async cast; force a synchronous
+    # cache update so the active-cert id is visible before the test proceeds
+    # (the recorded-hosts path re-syncs via update_recorded_hosts, but the
+    # bare-domains path would otherwise race the async refresh).
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    tenant
+  end
+
   describe "build_bundle_for_recorded_hosts/1" do
     test "returns error when tenant has no recorded hosts" do
       tenant = create_tenant()
@@ -83,7 +98,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
     end
 
     test "builds bundle for tenant with recorded hosts" do
-      tenant = create_tenant()
+      tenant = create_tenant() |> provision_active_ca()
 
       # Add recorded hosts
       tenant = update_recorded_hosts(tenant, ["example.com", "api.example.com"])
@@ -106,7 +121,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
   describe "build_bundle_for_domains/2" do
     test "builds bundle for specific domains" do
-      tenant = create_tenant()
+      tenant = create_tenant() |> provision_active_ca()
       domains = ["test1.com", "test2.com"]
 
       assert {:ok, bundle} = CertificateBundleBuilder.build_bundle_for_domains(tenant.id, domains)
@@ -121,10 +136,11 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
       assert cert_count == 2
     end
 
-    test "can generate certificates even with non-existent tenant ID" do
-      # Certificate generation should still work even with invalid tenant ID
-      # as it generates certificates on the fly
-      assert {:ok, _bundle} =
+    test "returns :no_active_ca for a tenant with no active CA" do
+      # CA-removal invariant: a tenant (here a non-existent one) with no active
+      # CA cannot have leaves signed — no more system-CA fallback — so bundle
+      # building refuses rather than MITM-ing with an untrusted cert.
+      assert {:error, :no_active_ca} =
                CertificateBundleBuilder.build_bundle_for_domains(
                  "00000000-0000-0000-0000-000000000000",
                  ["example.com"]
@@ -134,7 +150,7 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
   describe "get_domain_certificate/2" do
     test "returns certificate for domain in recorded_hosts" do
-      tenant = create_tenant()
+      tenant = create_tenant() |> provision_active_ca()
       domain = "secure.example.com"
 
       # Add to recorded hosts
@@ -161,25 +177,6 @@ defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
 
       assert {:error, :not_recorded} =
                CertificateBundleBuilder.get_domain_certificate(tenant.id, "any.com")
-    end
-  end
-
-  describe "get_app_ca_info/0" do
-    test "returns CA info when certificate file exists" do
-      # This test may fail if the CA cert doesn't exist or has invalid format
-      case CertificateBundleBuilder.get_app_ca_info() do
-        {:ok, info} ->
-          assert is_map(info)
-          assert Map.has_key?(info, :valid_from)
-          assert Map.has_key?(info, :valid_until)
-          assert Map.has_key?(info, :fingerprint)
-          assert Map.has_key?(info, :subject)
-          assert Map.has_key?(info, :pem_content)
-
-        {:error, _reason} ->
-          # CA cert file may not exist in test environment, which is acceptable
-          :ok
-      end
     end
   end
 end

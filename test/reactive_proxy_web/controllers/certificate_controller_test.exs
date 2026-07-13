@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Settings
-  alias ReactiveProxy.SSL.{CertificateManager, TenantCertificate}
+  alias ReactiveProxy.SSL.{CertificateManager, TenantCaProvisioner, TenantCertificate}
 
   # Helper function to update recorded hosts and refresh the cache (synchronously)
   defp update_recorded_hosts(tenant_id, hosts) do
@@ -34,6 +34,11 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
     user = create_user()
     tenant = create_tenant()
 
+    # Give the tenant its own active CA — there is no shared system CA anymore,
+    # so leaf signing (domain bundle / domain cert) needs the tenant's CA.
+    {:ok, _ca} = TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+    Settings.update_tenant_settings_sync(tenant.id, tenant)
+
     # Create membership to associate user with tenant
     _membership = create_membership(user, tenant, "tenant_admin")
 
@@ -45,25 +50,6 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
       )
 
     %{user: user, tenant: tenant}
-  end
-
-  describe "GET /download-certificate" do
-    test "downloads the application CA certificate", %{conn: conn, user: user} do
-      conn =
-        conn
-        |> log_in_user(user)
-        |> get(~p"/download-certificate")
-
-      # In test environment, file might not exist, so check status first
-      assert conn.status in [200, 302]
-
-      # Only check download headers if file exists (status 200)
-      if conn.status == 200 do
-        assert get_resp_header(conn, "content-type") == ["application/x-pem-file"]
-        assert get_resp_header(conn, "content-disposition") |> hd() =~ "attachment"
-        assert get_resp_header(conn, "content-disposition") |> hd() =~ "ReactiveProxy-CA.pem"
-      end
-    end
   end
 
   describe "GET /api/certificates/tenant/:id/download" do

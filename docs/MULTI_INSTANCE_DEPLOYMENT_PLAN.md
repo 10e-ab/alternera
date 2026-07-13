@@ -1,38 +1,102 @@
 # Multi-Instance Deployment Plan
 
-Status: **Phase 1 implemented** (2026-07-12, branch
-`feature/multi-instance-deployment`). Phases 2–4 remain proposal/investigation.
+Status: **Phase 1 complete + CA-removal initiative in progress** (2026-07-12,
+branch `feature/multi-instance-deployment`, not pushed). Remaining
+multi-instance phases (2–4) and the final CA-removal steps are below.
 
-> **Phase 1 progress (done):** instance identity + sweep scoping — the
-> correctness core. After this, 2 instances against the shared DB no longer
-> corrupt each other's connection/session rows.
->
-> - ✅ `ReactiveProxy.InstanceIdentity` (`INSTANCE_ID` env → `node()` fallback,
->   cached in persistent_term, initialized at boot).
-> - ✅ `instance_registry` heartbeat table (`Monitoring.InstanceRegistry` Ash
->   resource + `Monitoring.InstanceHeartbeat` GenServer, ~15s upsert; dead
->   after ~90s). The heartbeat is supervised in the **application** tree, NOT
->   the recording island, so a recording-island escalation can't make a live
->   node look dead.
-> - ✅ `instance_id` column on `inbound_connections`, `outbound_connections`,
->   `websocket_sessions` (nullable; stamped at insert in `ConnectionRecorder`,
->   `WebSocketRecorder`, and via an Ash attribute default).
-> - ✅ Sweeps rescoped to `instance_id = me`: boot connection sweep
->   (`ConnectionCleanupWorker`), boot WS cleanup (H1), periodic WS worker (H3).
-> - ✅ New `Workers.OrphanSweepWorker` (Oban cron, every 1min) closes rows of
->   DEAD instances (per registry, self always excluded) and legacy
->   `NULL`-instance rows past a 1h grace; reaps stale registry rows.
-> - ✅ H4 `fail_stuck_runs` boot task made instance-safe (not just deleted):
->   `observatory_test_runs` gains `instance_id` (re-stamped to the executing
->   instance on `:start`); boot promptly fails THIS instance's own pre-boot
->   `:running` orphans (`fail_own_orphaned_runs/1`), and `OrphanSweepWorker`
->   fails dead instances' `:running` runs. `:pending` runs stay with the Oban
->   `StuckRunCleanupWorker` 5-min timeout.
-> - ✅ Moved `PassthroughStatsAggregator` (D1) to Oban cron
->   (`Workers.PassthroughStatsWorker`) so rollups/cleanup run once cluster-wide.
-> - Tests: `orphan_sweep_worker_test.exs`, `instance_registry_test.exs`.
-> - Migrations: `20260712140352_add_instance_registry`,
->   `20260712140813_add_instance_id_to_connections`.
+## Implementation progress (committed)
+
+Commits on `feature/multi-instance-deployment`, oldest first:
+
+| Commit | Summary |
+|--------|---------|
+| `618f9f04` | **Phase 1 multi-instance core** — see details below. |
+| `8e48988e` | **Auto-provision per-tenant CA on tenant create** (`TenantCaProvisioner`, `Accounts.Changes.GenerateTenantCa`; async, sandbox-skipped). |
+| `2cd70b6e` | **Cert-resolution bug fix** — `SettingsCache` called `get_active_for_tenant` without `tenant:` → `TenantRequired` swallowed → **every** tenant fell back to the system CA. Pass `tenant:` + `not_found_error?: false` + log real errors. |
+| `feccdfdb` | **`TenantCaBackfill`** — generate an **inactive** default CA for existing tenants with none (RPC-invokable; `:activate` opt for the deliberate cutover). |
+| `7d4dd9b5` | **Instance-safe observatory run cleanup** — `observatory_test_runs.instance_id` (re-stamped on `:start`); boot fails this instance's `:running` orphans; `OrphanSweepWorker` fails dead instances' `:running` runs. |
+| `3c86d498` | **Random serials, remove serial-file mechanism (H5b)** — random 128-bit `-set_serial`; deleted `.srl` files/locking/recovery/even-length repair + the sign-retry (fixes the retry→system-CA fallback bug and the cross-node duplicate issuer+serial bug). |
+
+### Phase 1 multi-instance core (`618f9f04`) — the correctness core
+2 instances against the shared DB no longer corrupt each other's rows.
+- ✅ `ReactiveProxy.InstanceIdentity` (`INSTANCE_ID` env → `node()` fallback, persistent_term, init at boot).
+- ✅ `instance_registry` heartbeat table (`Monitoring.InstanceRegistry` + `Monitoring.InstanceHeartbeat`, ~15s upsert, dead after ~90s; supervised in the **application** tree, not the recording island).
+- ✅ `instance_id` on `inbound_connections`/`outbound_connections`/`websocket_sessions`; sweeps rescoped to `instance_id = me` (boot conn sweep, boot WS H1, periodic WS H3).
+- ✅ `Workers.OrphanSweepWorker` (Oban, 1min): closes DEAD instances' rows (self excluded) + legacy `NULL` rows past 1h grace; reaps stale registry rows.
+- ✅ `PassthroughStatsAggregator` (D1) → Oban cron `Workers.PassthroughStatsWorker` (once cluster-wide).
+- Tests: `orphan_sweep_worker_test`, `instance_registry_test`, `test_run_orphan_cleanup_test`, `tenant_ca_provisioner_test`, `tenant_ca_backfill_test`, `settings_cache_active_certificate_test`, updated `certificate_manager_test`.
+
+## What's left
+
+### CA-removal initiative (finish it)
+Goal: no installation-wide default CA; every active tenant uses its own CA.
+Done above: auto-provision on create, backfill, cert-resolution fix, random
+serials.
+1. ✅ **DONE — Enforce the invariant + drop the system-CA fallbacks.** A real
+   tenant (non-nil) with no active CA now → **passthrough** (blind tunnel),
+   never the shared system CA. Enforcement lives in
+   `CertificateManager.get_or_generate_certificate/3` (up-front `no_active_ca?/1`
+   guard, checked *before* the leaf cache so a stale system-CA leaf can't sneak
+   past) and returns `{:error, :no_active_ca}`. `get_ca_paths_for_tenant/2` was
+   rewritten to a tagged `{:ok, {cert, key}} | {:error, :no_active_ca}` return,
+   materializes the tenant CA from the DB on demand (multi-instance: files may
+   live only on the activating node), and refuses the system-CA fallback for
+   tenants. In `connect.ex`, the CONNECT intercept already falls back to
+   passthrough on `{:error, _}`; it now tags the fallback stat
+   `reason: :no_active_ca` and logs it at info (expected behavior, not an error).
+   The mock/test island is tenant-aware: it uses the leaf paths returned by
+   `get_certificate_for_domain/2` (tenant's `cert-<id>/domains/` dir) instead of
+   recomputing the system `ssl_certs_dir`. **nil-tenant carve-out kept:** the
+   tenant-less path (mix tasks, bundle tooling) still signs off the system CA —
+   the MITM intercept never takes it (`should_intercept_connect?(nil, _)` is
+   false). Tests: new invariant cases in `certificate_manager_test`; bundle
+   builder tests provision a real tenant CA for the happy path and assert
+   `:no_active_ca` without one. *Behavior-changing for any tenant still on the
+   system CA — safe now that backfill + auto-provision give every tenant a CA;
+   still requires clients to trust their tenant CA before intercept resumes.*
+2. ✅ **DONE — Removed system-CA generation + endpoints (the H5 kill).**
+   `CertificateManager.init/1` no longer generates or loads an
+   installation-wide CA (dropped `generate_ca_certificate/0`,
+   `load_ca_certificate/0`, `get_ca_certificate/0`, the write-only `State`
+   struct, the `ca_key_file/0` helper, and system-CA validation). There is now
+   **no system CA anywhere**: the tenant-less (nil) signing path is refused with
+   `{:error, :no_active_ca}` alongside the no-active-CA tenant path. Retired the
+   `/download-certificate` and `/api/certificates/app-ca/bundle` routes +
+   controller actions, and the bundle-builder app-CA functions
+   (`get_app_ca_info/0`, `list_app_domain_certificates/0`,
+   `build_bundle_for_app_ca/0`). The `test_ssl` mix task (built on nil-tenant
+   system-CA signing) was deleted. **Settings UI rewrite:** the "Application CA"
+   card is gone; the SSL Certificates tab now detects the **current tenant's
+   active CA** and personalizes the whole install guide to it — the download
+   button targets `/api/certificates/tenant/:cert_id/download`, the per-OS +
+   tool-config commands (and their copy-to-clipboard text) interpolate the
+   tenant CA's actual download filename (`@ca_filename`), and a warning state is
+   shown when the tenant has no active CA (HTTPS interception disabled →
+   passthrough). Tests across `certificate_manager_test` (rewritten to provision
+   a tenant CA and exercise tenant-scoped signing), `certificate_controller_test`,
+   `certificate_bundle_builder_test`, `settings_live_test`, `csp_headers_test`,
+   and `route_protection_test` updated; the `ssl_certificates_advanced` system
+   test dropped its obsolete CA-retrieval + serial-file cases.
+   - Migration reality: switching a tenant to its own CA is a **client-side
+     re-trust** event per tenant — inherent, can't be coded around. With the
+     system CA fully removed, any tenant without an active CA now falls to blind
+     passthrough (no interception) until its clients trust the tenant CA.
+
+### Multi-instance hazards still open (Phase 2–4)
+- **H5c** — uploaded upstream-trust CAs (`ca_certificates`) live on local disk
+  of the uploading instance; add a `certificate_pem` column, materialize on use.
+- **H6** — rule-compilation version race; serialize per tenant with a Postgres
+  advisory lock (or catch the unique violation and retry).
+- **H7** — `RateLimitManager` persistence clobber; key persisted counters by
+  `instance_id`.
+- **H8** — MCP `SessionStore` node-local ETS; LB stickiness for `/mcp` or move
+  sessions to the DB.
+- **Q1–Q4** — per-node quotas become N× (connection admission, rate limits,
+  stream budget, auth ban). Policy decision (Phase 3).
+- **Clustering** — make `DNS_CLUSTER_QUERY` first-class (fixes D5 cross-node
+  live tail + D2/D3 cache-invalidation broadcasts); `RELEASE_DISTRIBUTION=name`.
+- **`/up` health endpoint** + **HAProxy** L4 config w/ PROXY v1 + rolling-restart
+  script (Phase 4).
 
 Original goal / investigation follows.
 
