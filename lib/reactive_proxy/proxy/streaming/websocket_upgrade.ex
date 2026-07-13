@@ -124,6 +124,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           |> build_relay_recorders(parsed, response_headers)
           |> seed_u2c_carryover(rest)
           |> seed_c2u_carryover(client_carryover)
+          |> maybe_put_drain_timeout(state)
 
         # Record the 101 handshake exchange BEFORE the relay starts so the
         # row lands even if the relay process crashes mid-session.
@@ -857,6 +858,17 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           :c2u_recorder,
           WebSocketFrameRecorder.feed(recorder, carryover)
         )
+    end
+  end
+
+  # Forward an optional `:ws_drain_timeout_ms` from the inbound state through
+  # to `WebSocketRelay.relay/3`'s `:drain_timeout_ms`. Production state never
+  # sets this key, so the relay keeps its 2000ms half-close grace; tests pin a
+  # tiny value so teardown doesn't eat the full grace on every case.
+  defp maybe_put_drain_timeout(relay_opts, state) do
+    case Map.get(state, :ws_drain_timeout_ms) do
+      ms when is_integer(ms) -> Keyword.put(relay_opts, :drain_timeout_ms, ms)
+      _ -> relay_opts
     end
   end
 

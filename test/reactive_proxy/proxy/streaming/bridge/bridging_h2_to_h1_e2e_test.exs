@@ -140,6 +140,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
     end
   end
 
+  # Read the next *content* frame (HEADERS/DATA/…), transparently skipping the
+  # connection-management control frames a compliant peer may interleave at any
+  # time: SETTINGS (the codec re-advertises MAX_CONCURRENT_STREAMS whenever the
+  # shared StreamBudget changes — which happens under full-suite load when other
+  # H2 tests churn the budget), WINDOW_UPDATE, and PING. Without this, a stray
+  # SETTINGS landing between request and response makes the strict
+  # `{{:headers, ...}, ps} = recv_one_frame(...)` matches flake.
+  defp recv_content_frame(sock, ps) do
+    case recv_one_frame(sock, ps) do
+      {{:settings, _ack, _}, ps} -> recv_content_frame(sock, ps)
+      {{:window_update, _sid, _}, ps} -> recv_content_frame(sock, ps)
+      {{:ping, _ack, _}, ps} -> recv_content_frame(sock, ps)
+      other -> other
+    end
+  end
+
   defp drain_body(sock, ps, sid, acc) do
     {frame, ps} = recv_one_frame(sock, ps)
 
@@ -219,7 +235,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         )
 
       # Response HEADERS on stream 1
-      {{:headers, 1, _end?, true, response_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, response_block}, ps} = recv_content_frame(test_sock, ps)
 
       {:ok, decoded, _} =
         H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
@@ -281,7 +297,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0, 1, "hello "))
       :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x1, 1, "bridge"))
 
-      {{:headers, 1, _end?, true, response_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, response_block}, ps} = recv_content_frame(test_sock, ps)
 
       {:ok, decoded, _} =
         H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
@@ -352,7 +368,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
 
       # Expect 502 response (HEADERS + DATA with bridge_not_allowed)
-      {{:headers, 1, _end?, true, response_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, response_block}, ps} = recv_content_frame(test_sock, ps)
 
       {:ok, decoded, _} =
         H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
@@ -366,7 +382,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       assert status == "502", "expected 502, got #{inspect(decoded)}"
 
       # Drain the body DATA frame
-      {{:data, 1, true, body, _}, _ps} = recv_one_frame(test_sock, ps)
+      {{:data, 1, true, body, _}, _ps} = recv_content_frame(test_sock, ps)
       assert body =~ "bridge_not_allowed"
 
       # Telemetry must have fired
@@ -466,7 +482,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       :ok =
         :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
 
-      {{:headers, 1, _end?, true, response_block}, _ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, response_block}, _ps} = recv_content_frame(test_sock, ps)
 
       {:ok, decoded, _} =
         H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
@@ -600,7 +616,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
 
       # Response HEADERS
-      {{:headers, 1, _end?, true, _response_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, _response_block}, ps} = recv_content_frame(test_sock, ps)
 
       # Collect every DATA frame and assert each fits the default
       # SETTINGS_MAX_FRAME_SIZE budget.
@@ -685,7 +701,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
       :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
 
-      {{:headers, 1, _end?, true, _response_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, _response_block}, ps} = recv_content_frame(test_sock, ps)
 
       {frame_sizes, _ps} = collect_data_frames(test_sock, ps, 1, [])
 
@@ -754,7 +770,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
       :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
 
-      {{:headers, 1, _end?, true, _response_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, _response_block}, ps} = recv_content_frame(test_sock, ps)
 
       # Drain DATA frames without ever sending WINDOW_UPDATE. The
       # codec's initial connection-send + stream-send windows are
@@ -840,58 +856,83 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       {:ok, header_block, _} = H2HpackCodecPair.encode(client_hpack, request_headers)
       :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, header_block))
 
-      {{:headers, 1, _end?, true, _block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, _block}, ps} = recv_content_frame(test_sock, ps)
 
-      # Read the initial window's worth WITHOUT replenishing. The codec stalls on
-      # the client's 64 KiB send window; the translator keeps reading the 4 MiB
-      # upstream body into pending_send until it crosses the 1 MiB high-water,
-      # then the codec sends :flow_paused and the translator stops reading —
-      # pending is bounded, NOT the whole 4 MiB.
-      {first_sizes, ps} = drain_until_idle(test_sock, ps, 1, [], 500)
-      total_first = Enum.sum(first_sizes)
-
-      # The pause MUST have engaged (proof the upstream read was throttled).
+      # We deliberately do NOT replenish the client's send window yet. The codec
+      # sends the client's initial 64 KiB window worth into the socket (H2 flow
+      # control is consumed on send, so this happens whether or not we read the
+      # bytes off the socket) then stalls. The translator keeps reading the 4 MiB
+      # upstream body into pending_send until it crosses the 1 MiB high-water, at
+      # which point the codec emits :flow_paused and the translator stops
+      # reading — pending is bounded, NOT the whole 4 MiB.
       assert_receive {:flow_evt, :flow_paused, %{queued_bytes: q}}, 2_000
       assert q > 1 * 1024 * 1024
 
-      # Now drain the rest: grant generous windows repeatedly and collect until
-      # the full body has arrived. Each drain below the low-water mark triggers
-      # :flow_resumed and the translator reads more upstream.
-      rest = drain_rest_with_windows(test_sock, ps, 1, total_first, 4 * 1024 * 1024)
+      # Grant generous connection+stream windows so the codec can drain the whole
+      # body, then read to the KNOWN 4 MiB target. Reading pulls the translator's
+      # pending_send below the low-water mark, which fires :flow_resumed and lets
+      # it finish the upstream read. Draining to an exact byte target (rather
+      # than waiting for the socket to fall idle) removes all per-drain
+      # idle-timeout dead time AND the flake where a late chunk riding a separate
+      # recv batch was mistaken for end-of-body.
+      grant = 4 * 1024 * 1024 + 65_535
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x8, 0, 0, <<0::1, grant::31>>))
+      :ok = :gen_tcp.send(test_sock, encode_frame(0x8, 0, 1, <<0::1, grant::31>>))
+
+      {total, _ps} = drain_data_to_target(test_sock, ps, 1, 4 * 1024 * 1024)
 
       # Resume MUST have fired at least once (proof the cycle recovered).
       assert_receive {:flow_evt, :flow_resumed, _}, 2_000
 
-      assert total_first + rest == 4 * 1024 * 1024,
-             "full 4 MiB body must arrive intact through pause/resume; " <>
-               "got #{total_first + rest}"
+      assert total == 4 * 1024 * 1024,
+             "full 4 MiB body must arrive intact through pause/resume; got #{total}"
 
       :gen_tcp.close(test_sock)
       assert_receive {:codec_done, _}, 5_000
     end
   end
 
-  # Repeatedly grant large connection+stream WINDOW_UPDATEs and collect DATA
-  # until `target` total bytes have been received. Returns bytes received here
-  # (excluding `already`).
-  defp drain_rest_with_windows(sock, ps, sid, already, target) do
-    grant = 512 * 1024
-    :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, 0, <<0::1, grant::31>>))
-    :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, sid, <<0::1, grant::31>>))
-    do_drain_rest(sock, ps, sid, already, target, 0)
+  # Read DATA payload bytes for `sid` until `target` bytes have arrived, then
+  # return. Unlike drain_until_idle/5 this never waits for the socket to fall
+  # silent — it returns the instant the known target is reached, so there is no
+  # per-call idle-timeout dead time and no risk of a late chunk (one riding a
+  # separate recv batch) being mistaken for end-of-body. The recv timeout is
+  # only a generous safety net that a healthy transfer never hits.
+  defp drain_data_to_target(sock, ps, sid, target, got \\ 0)
+
+  defp drain_data_to_target(_sock, ps, _sid, target, got) when got >= target do
+    {got, ps}
   end
 
-  defp do_drain_rest(sock, ps, sid, already, target, got) do
-    {sizes, ps} = drain_until_idle(sock, ps, sid, [], 300)
-    got = got + Enum.sum(sizes)
+  defp drain_data_to_target(sock, %{pending: [frame | rest]} = ps, sid, target, got) do
+    got =
+      case frame do
+        {:data, ^sid, _end?, payload, _} -> got + byte_size(payload)
+        _other -> got
+      end
 
-    if already + got >= target do
-      got
-    else
-      grant = 512 * 1024
-      :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, 0, <<0::1, grant::31>>))
-      :ok = :gen_tcp.send(sock, encode_frame(0x8, 0, sid, <<0::1, grant::31>>))
-      do_drain_rest(sock, ps, sid, already, target, got)
+    drain_data_to_target(sock, %{ps | pending: rest}, sid, target, got)
+  end
+
+  defp drain_data_to_target(sock, %{pending: []} = ps, sid, target, got) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, bytes} ->
+        case H2FrameRouter.feed(ps.router, bytes) do
+          {:ok, frames, router} ->
+            got =
+              Enum.reduce(frames, got, fn
+                {:data, ^sid, _end?, payload, _}, acc -> acc + byte_size(payload)
+                _other, acc -> acc
+              end)
+
+            drain_data_to_target(sock, %{ps | router: router}, sid, target, got)
+
+          err ->
+            raise "frame parse failed: #{inspect(err)}"
+        end
+
+      {:error, reason} ->
+        raise "drain_data_to_target recv failed after #{got}/#{target} bytes: #{inspect(reason)}"
     end
   end
 
@@ -1002,7 +1043,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       # Response HEADERS — transfer-encoding MUST be stripped on the H2
       # side (RFC 7540 §8.1.2.2).
-      {{:headers, 1, _end?, true, response_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, response_block}, ps} = recv_content_frame(test_sock, ps)
 
       {:ok, decoded, _} =
         H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)
@@ -1070,7 +1111,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       # The interim 100 HEADERS must arrive before we send any DATA — otherwise
       # the bridge would deadlock (it sends the body to H1 before reading the
       # response).
-      {{:headers, 1, false, true, interim_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, false, true, interim_block}, ps} = recv_content_frame(test_sock, ps)
 
       {:ok, interim_decoded, client_decoder} =
         H2HpackCodecPair.decode(client_decoder, interim_block)
@@ -1080,7 +1121,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       # Now release the body, as a 100-continue client would after seeing 100.
       :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x1, 1, "payload"))
 
-      {{:headers, 1, _end?, true, final_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, final_block}, ps} = recv_content_frame(test_sock, ps)
       {:ok, final_decoded, _} = H2HpackCodecPair.decode(client_decoder, final_block)
       assert {":status", "200"} in final_decoded
 
@@ -1146,7 +1187,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       # First response HEADERS on stream 1 = the forwarded 103 interim (no
       # END_STREAM — the final response still follows).
-      {{:headers, 1, false, true, interim_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, false, true, interim_block}, ps} = recv_content_frame(test_sock, ps)
 
       {:ok, interim_decoded, client_decoder} =
         H2HpackCodecPair.decode(client_decoder, interim_block)
@@ -1155,7 +1196,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       assert Enum.any?(interim_decoded, fn {k, v} -> k == "link" and v =~ "rel=preload" end)
 
       # Then the final 200.
-      {{:headers, 1, _end?, true, final_block}, ps} = recv_one_frame(test_sock, ps)
+      {{:headers, 1, _end?, true, final_block}, ps} = recv_content_frame(test_sock, ps)
       {:ok, final_decoded, _} = H2HpackCodecPair.decode(client_decoder, final_block)
       assert {":status", "200"} in final_decoded
 

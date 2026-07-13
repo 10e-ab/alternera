@@ -126,6 +126,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     end
   end
 
+  # Read the next *content* frame, skipping connection-management control frames
+  # (SETTINGS / WINDOW_UPDATE / PING) the codec may interleave at any time — e.g.
+  # a MAX_CONCURRENT_STREAMS re-advertisement when the shared StreamBudget is
+  # churned by other H2 tests under full-suite load. Keeps the strict
+  # `{{:headers, ...}, ps} = ...` match from flaking on a stray SETTINGS.
+  defp recv_content_frame(sock, ps) do
+    case recv_one_frame(sock, ps) do
+      {{:settings, _ack, _}, ps} -> recv_content_frame(sock, ps)
+      {{:window_update, _sid, _}, ps} -> recv_content_frame(sock, ps)
+      {{:ping, _ack, _}, ps} -> recv_content_frame(sock, ps)
+      other -> other
+    end
+  end
+
   defp drain_body(sock, ps, sid, acc) do
     {frame, ps} = recv_one_frame(sock, ps)
 
@@ -209,7 +223,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
 
     # Step 5: read stream 1 response HEADERS + DATA — the originating
     # request was injected as stream 1 and forwarded upstream.
-    {{:headers, 1, _end?, true, response_block}, ps} = recv_one_frame(client_sock, ps)
+    {{:headers, 1, _end?, true, response_block}, ps} = recv_content_frame(client_sock, ps)
 
     {:ok, decoded, _} =
       H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), response_block)

@@ -34,9 +34,21 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerShutdownTest do
       ConnectionTracker.init_table()
     end
 
+    # These tests build their handlers/state deterministically (no live accept
+    # workers race in a connection after the phase-1 snapshot), so the 300ms
+    # late-registration courtesy sweep in shutdown_all/1 has nothing to find.
+    # Pin it small so each terminate/2 doesn't burn ~300ms of dead time.
+    prev_sweep = Application.get_env(:reactive_proxy, :shutdown_late_sweep_max_ms)
+    Application.put_env(:reactive_proxy, :shutdown_late_sweep_max_ms, 20)
+
     on_exit(fn ->
       # Reset the global shutdown flag so it doesn't leak into other tests.
       :persistent_term.put(@shutdown_flag_key, false)
+
+      case prev_sweep do
+        nil -> Application.delete_env(:reactive_proxy, :shutdown_late_sweep_max_ms)
+        val -> Application.put_env(:reactive_proxy, :shutdown_late_sweep_max_ms, val)
+      end
     end)
 
     :ok
@@ -295,11 +307,13 @@ defmodule ReactiveProxy.Proxy.HttpProxyServerShutdownTest do
     # from GenServer.stop(:shutdown, ...) doesn't take the test down with it.
     Process.unlink(pid)
 
-    # Wait for handle_continue → start_accepting → AcceptWorkerSupervisor to
-    # actually spin up workers (otherwise :gen_tcp.connect might land before
-    # any accept() is blocked).
-    Process.sleep(200)
-
+    # `:status` is answered only after handle_continue(:start_accepting) has
+    # run — handle_continue always precedes the next message, and it starts the
+    # accept workers synchronously via AcceptWorkerSupervisor.start_workers/3.
+    # The listen socket is opened earlier in init/1, so the OS accept backlog
+    # absorbs any connect that lands during a worker's sub-millisecond
+    # accept-arming window. The call is thus the readiness barrier; no fixed
+    # sleep (which would only be a slower, flakier version of the same wait).
     %{port: port} = GenServer.call(name, :status)
     {pid, port}
   end

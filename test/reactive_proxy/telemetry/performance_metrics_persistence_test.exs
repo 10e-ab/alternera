@@ -84,12 +84,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
        %{tenant: tenant} do
     emit_total_request(tenant.id, :http2)
 
-    # `do_flush_to_db` skips intervals < 1s; wait so the flush actually
-    # persists (production flushes every 60s, so this guard never bites
-    # there). It also only snapshots tenants found by
-    # `get_unique_tenant_ids/1`, which scans `total_request` — a non-zero
-    # count proves that coupling.
-    Process.sleep(1_100)
+    # `do_flush_to_db` skips intervals < 1s (production flushes every 60s, so
+    # this guard never bites there). Rather than sleep 1.1s of real dead time,
+    # age the singleton's `start_time` so the elapsed interval clears the 1s
+    # floor deterministically — same code path, no wall-clock wait. The flush
+    # still only snapshots tenants found by `get_unique_tenant_ids/1`, which
+    # scans `total_request` — a non-zero count proves that coupling.
+    :sys.replace_state(PerformanceMetrics, fn state ->
+      %{state | start_time: state.start_time - 1_100}
+    end)
+
     assert {:ok, count} = PerformanceMetrics.flush_to_db()
     assert count >= 1
 

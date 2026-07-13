@@ -174,6 +174,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     end
   end
 
+  # Read the next *content* frame (HEADERS / DATA / RST_STREAM / GOAWAY …),
+  # transparently skipping the connection-management control frames a compliant
+  # peer may interleave at any time: SETTINGS (the codec re-advertises
+  # MAX_CONCURRENT_STREAMS whenever the shared StreamBudget changes — which
+  # happens under full-suite load when other H2 tests churn the budget),
+  # WINDOW_UPDATE, and PING. Without this, a stray SETTINGS landing between
+  # request and response makes the strict `{{:headers, ...}, ps} =
+  # recv_one_frame(...)` / `{:rst_stream, ...}` matches flake.
+  defp recv_content_frame(sock, ps) do
+    case recv_one_frame(sock, ps) do
+      {{:settings, _ack, _}, ps} -> recv_content_frame(sock, ps)
+      {{:window_update, _sid, _}, ps} -> recv_content_frame(sock, ps)
+      {{:ping, _ack, _}, ps} -> recv_content_frame(sock, ps)
+      other -> other
+    end
+  end
+
   defp encode_frame(type, flags, stream_id, payload) do
     length = byte_size(payload)
     <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
@@ -267,7 +284,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
       )
 
     # Read the response — expect HEADERS then DATA on stream 1.
-    {response_headers, ps} = recv_one_frame(test_sock, ps)
+    {response_headers, ps} = recv_content_frame(test_sock, ps)
     assert {:headers, 1, _end_stream?, true, response_block} = response_headers
 
     # Decode response headers using a fresh peer-side decoder seeded
@@ -418,7 +435,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     # First HEADERS on stream 1: the interim 103, forwarded verbatim,
     # WITHOUT END_STREAM. HPACK is stateful per connection — the same
     # client decoder must decode both blocks in arrival order.
-    {interim, ps} = recv_one_frame(test_sock, ps)
+    {interim, ps} = recv_content_frame(test_sock, ps)
     assert {:headers, 1, false, true, interim_block} = interim
 
     decoder = H2HpackCodecPair.new(4096, 4096)
@@ -431,7 +448,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
            end)
 
     # Then the final 200 HEADERS + DATA.
-    {final, ps} = recv_one_frame(test_sock, ps)
+    {final, ps} = recv_content_frame(test_sock, ps)
     assert {:headers, 1, _end_stream?, true, final_block} = final
     {:ok, final_decoded, _decoder} = H2HpackCodecPair.decode(decoder, final_block)
     assert {":status", "200"} in final_decoded
@@ -564,7 +581,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     {:ok, hb, _} = H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), headers)
     :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
 
-    {{:headers, 1, _, true, _block}, ps} = recv_one_frame(test_sock, ps)
+    {{:headers, 1, _, true, _block}, ps} = recv_content_frame(test_sock, ps)
     body = drain_body(test_sock, ps, 1, "")
 
     :gen_tcp.close(test_sock)
@@ -689,7 +706,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
     :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
 
-    {frame, _ps} = recv_one_frame(test_sock, ps)
+    {frame, _ps} = recv_content_frame(test_sock, ps)
 
     assert {:rst_stream, 1, 7} = frame,
            "expected RST_STREAM(REFUSED_STREAM), got: #{inspect(frame)}"
@@ -747,7 +764,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
     :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
 
-    {frame, _ps} = recv_one_frame(test_sock, ps)
+    {frame, _ps} = recv_content_frame(test_sock, ps)
 
     assert {:rst_stream, 1, 1} = frame,
            "expected RST_STREAM(PROTOCOL_ERROR), got: #{inspect(frame)}"
@@ -861,7 +878,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, trailer_block))
 
     # The bridged exchange must complete: 200 + body from the H1 upstream.
-    {{:headers, 1, _es?, true, block}, ps} = recv_one_frame(test_sock, ps)
+    {{:headers, 1, _es?, true, block}, ps} = recv_content_frame(test_sock, ps)
     assert response_status(block) == "200"
     assert drain_body(test_sock, ps, 1, "") == "hello from upstream"
 
@@ -905,7 +922,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
     :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x1 ||| 0x4, 1, hb))
 
-    {{:headers, 1, _es?, true, block}, ps} = recv_one_frame(test_sock, ps)
+    {{:headers, 1, _es?, true, block}, ps} = recv_content_frame(test_sock, ps)
     assert response_status(block) == "200"
     assert drain_body(test_sock, ps, 1, "") == "hello from upstream"
 
@@ -961,7 +978,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
     # The stream must be RST'd promptly — well before SlowPlug's 500ms
     # response or any idle timeout.
-    {frame, _ps} = recv_one_frame(test_sock, ps)
+    {frame, _ps} = recv_content_frame(test_sock, ps)
     assert {:rst_stream, 1, _code} = frame
 
     :gen_tcp.close(test_sock)
@@ -1181,7 +1198,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x0, 1, "ping-"))
     :ok = :gen_tcp.send(test_sock, encode_frame(0x0, 0x1, 1, "pong"))
 
-    {{:headers, 1, _es?, true, block}, ps} = recv_one_frame(test_sock, ps)
+    {{:headers, 1, _es?, true, block}, ps} = recv_content_frame(test_sock, ps)
     assert response_status(block) == "200"
     assert drain_body(test_sock, ps, 1, "") == "echo:ping-pong"
 

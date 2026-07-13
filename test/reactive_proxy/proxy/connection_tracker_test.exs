@@ -12,6 +12,22 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
     end
 
     ConnectionTracker.init_table()
+
+    # Handlers here are registered up front (never late), so the 300ms
+    # late-registration courtesy sweep in shutdown_all/1 always finds nothing.
+    # Pin it small so each shutdown_all/1 call doesn't burn ~250ms for nothing.
+    # This does NOT touch the soft-drain window, which the phase-1 timing
+    # assertion depends on.
+    prev_sweep = Application.get_env(:reactive_proxy, :shutdown_late_sweep_max_ms)
+    Application.put_env(:reactive_proxy, :shutdown_late_sweep_max_ms, 20)
+
+    on_exit(fn ->
+      case prev_sweep do
+        nil -> Application.delete_env(:reactive_proxy, :shutdown_late_sweep_max_ms)
+        val -> Application.put_env(:reactive_proxy, :shutdown_late_sweep_max_ms, val)
+      end
+    end)
+
     :ok
   end
 
@@ -204,6 +220,11 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
     end
 
     test "late-registration sweep catches connections registered after phase 1 snapshot" do
+      # This test exercises the sweep window itself: the file-wide setup pins it
+      # to 20ms for speed, but here a straggler is injected at +50ms and MUST be
+      # caught, so restore the production default. on_exit (from setup) resets it.
+      Application.put_env(:reactive_proxy, :shutdown_late_sweep_max_ms, 300)
+
       # Create one "early" connection that goes into the phase-1 snapshot, and
       # inject a second "late" one partway through the drain.
       test_pid = self()

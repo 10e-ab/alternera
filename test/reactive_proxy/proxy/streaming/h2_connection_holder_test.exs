@@ -1163,7 +1163,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
   # Read and parse frames until the socket goes quiet for 200 ms. Frames
   # already parsed-but-unconsumed (ps.pending) come first to preserve order.
   defp recv_frames_until_quiet(sock, ps) do
-    do_recv_quiet(sock, %{ps | pending: []}, ps.pending)
+    {frames, ps} = do_recv_quiet(sock, %{ps | pending: []}, ps.pending)
+
+    # Drop connection-management control frames (SETTINGS / WINDOW_UPDATE / PING)
+    # the codec may interleave at any time — e.g. a MAX_CONCURRENT_STREAMS
+    # re-advertisement when the shared StreamBudget is churned by other H2 tests
+    # under full-suite load. Callers reason only about content frames
+    # (DATA / HEADERS), so filtering here keeps their ordering assertions stable
+    # without changing intent.
+    content =
+      Enum.reject(frames, fn
+        {:settings, _, _} -> true
+        {:window_update, _, _} -> true
+        {:ping, _, _} -> true
+        _ -> false
+      end)
+
+    {content, ps}
   end
 
   defp do_recv_quiet(sock, ps, acc) do

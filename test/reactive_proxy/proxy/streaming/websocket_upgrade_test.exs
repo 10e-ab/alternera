@@ -334,7 +334,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
       inbound_socket: proxy_inbound,
       inbound_transport: :tcp,
       tenant_id: nil,
-      upstream_scheme: :http
+      upstream_scheme: :http,
+      # Pin the relay half-close grace to a tiny value so teardown (which
+      # happens after all frame assertions) doesn't eat the production 2000ms
+      # grace on every case. Prod state never sets this key.
+      ws_drain_timeout_ms: 100
     }
   end
 

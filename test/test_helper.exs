@@ -98,16 +98,25 @@ if Process.whereis(ReactiveProxy.Repo) do
           [dumped_id]
         )
 
-        try do
-          {:ok, tenant} =
-            ReactiveProxy.Accounts.Tenant.get_by_id(%{id: tenant_id}, authorize?: false)
+        case ReactiveProxy.Accounts.Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+          {:ok, tenant} ->
+            try do
+              Ash.destroy!(tenant, authorize?: false)
+            rescue
+              e ->
+                IO.warn(
+                  "after_suite: failed to destroy ConnRecorder tenant #{tenant_id}: #{inspect(e)}"
+                )
+            end
 
-          Ash.destroy!(tenant, authorize?: false)
-        rescue
-          e ->
-            IO.warn(
-              "after_suite: failed to destroy ConnRecorder tenant #{tenant_id}: #{inspect(e)}"
-            )
+          # Already gone — a test running in shared/auto sandbox mode can commit a
+          # tenant destroy that outlives its transaction, and a prior aborted run
+          # may have removed it too. The connection rows were deleted above and
+          # stale partitions are dropped at the next run's start, so there is
+          # nothing left to clean up. Absence is the desired end state, not a
+          # failure — don't warn.
+          {:error, _not_found} ->
+            :ok
         end
       end
     end)

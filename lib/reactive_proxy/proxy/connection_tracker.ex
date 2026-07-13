@@ -596,8 +596,14 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
   # died immediately), so we poll briefly before the snapshot to give
   # race-stragglers time to register.
   defp sweep_late_registrations(drain_timeout_ms, hard_deadline_ms, seen_ids) do
+    # Cap for how long we poll for connections that registered after the phase-1
+    # snapshot. Production default (300ms) is a courtesy window for the racy
+    # accept-worker handoff; tests with deterministic setups (no live accept
+    # workers) pin it small so terminate/2 doesn't sit here for nothing.
+    max_sweep_ms = Application.get_env(:reactive_proxy, :shutdown_late_sweep_max_ms, 300)
+
     poll_deadline =
-      System.monotonic_time(:millisecond) + min(300, max(div(drain_timeout_ms, 4), 50))
+      System.monotonic_time(:millisecond) + min(max_sweep_ms, max(div(drain_timeout_ms, 4), 50))
 
     entries = poll_for_late_entries(seen_ids, poll_deadline)
 
