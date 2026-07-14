@@ -843,22 +843,33 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
       query ->
         try do
+          # Track each key's occurrence index so a repeated key (?x=A&x=B) pairs
+          # its Nth occurrence with the Nth previous row of that key — matching
+          # by key alone would collapse every occurrence onto the first row and
+          # silently drop the later values' real (masked) content.
           query
           |> String.split("&")
           |> Enum.reject(&(&1 == ""))
-          |> Enum.map(&derive_param_row(&1, assigns, prev_params))
+          |> Enum.map_reduce(%{}, fn raw_pair, seen ->
+            {raw_key, _raw_value} = split_raw_pair(raw_pair)
+            key = URI.decode_www_form(raw_key)
+            occurrence = Map.get(seen, key, 0)
+            row = derive_param_row(raw_pair, assigns, prev_params, occurrence)
+            {row, Map.put(seen, key, occurrence + 1)}
+          end)
+          |> elem(0)
         rescue
           _ -> []
         end
     end
   end
 
-  defp derive_param_row(raw_pair, assigns, prev_params) do
+  defp derive_param_row(raw_pair, assigns, prev_params, occurrence) do
     {raw_key, raw_value} = split_raw_pair(raw_pair)
     key = URI.decode_www_form(raw_key)
     value = URI.decode_www_form(raw_value || "")
     masked = masked_key?(key, assigns.masking_enabled, assigns.mask_query_params)
-    prev = prev_param(prev_params, key)
+    prev = prev_param(prev_params, key, occurrence)
 
     {real_value, raw} = resolve_param_value(masked, value, prev, raw_pair)
 
@@ -885,8 +896,12 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     end
   end
 
-  defp prev_param(prev_params, key) do
-    Enum.find(prev_params, fn p -> p.key == key end)
+  # Returns the Nth (0-based) previous row with this key, so duplicate keys are
+  # matched positionally rather than all collapsing onto the first.
+  defp prev_param(prev_params, key, occurrence) do
+    prev_params
+    |> Enum.filter(fn p -> p.key == key end)
+    |> Enum.at(occurrence)
   end
 
   # Builds the URL shown in the field: masked param values render as the literal

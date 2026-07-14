@@ -98,7 +98,7 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
          {:ok, username} <- resolve_optional(profile.username, variables, "username"),
          {:ok, {body_params, extra_headers}} <- build_request(profile, client_id, scope, username),
          {:ok, response} <- post(token_url, body_params, extra_headers, tenant_id),
-         {:ok, parsed} <- parse_response(response, profile) do
+         {:ok, parsed} <- parse_response(response, profile, tenant_id) do
       {:ok, parsed}
     else
       {:error, detail} when is_binary(detail) -> {:error, err(detail)}
@@ -239,9 +239,14 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
   end
 
   # The inner TLS (through the CONNECT tunnel) terminates at the proxy's forged
-  # MITM leaf, which can never verify against public roots — skip verification,
-  # like `ReplayExecutor` proxy mode. The real upstream certificate is verified
-  # on the proxy→upstream leg per the tenant's `ssl_verification_mode`. TLS-only
+  # MITM leaf, which can never verify against public roots — skip verification.
+  # This is only safe because the proxy FORCES interception of internal traffic
+  # (`Connect.should_intercept_connect?/3` returns true for `method: "internal"`
+  # regardless of the tenant's ignored_hosts/record_selected config), so this
+  # token request can never fall through to a raw passthrough tunnel where
+  # verify_none would apply to the real upstream and expose the client
+  # credentials. The real upstream certificate is verified on the
+  # proxy→upstream leg per the tenant's `ssl_verification_mode`. TLS-only
   # options would error on the plain-TCP transport, so add them only for https.
   defp inner_tls_opts("https://" <> _rest), do: [transport_opts: [verify: :verify_none]]
   defp inner_tls_opts(_token_url), do: []
@@ -252,9 +257,11 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
 
   ## ── response parsing ─────────────────────────────────────────────────────
 
-  defp parse_response(%{status: status, body: body}, profile) when status in 200..299 do
+  defp parse_response(%{status: status, body: body}, profile, tenant_id)
+       when status in 200..299 do
     case Jason.decode(IO.iodata_to_binary(body)) do
       {:ok, %{"access_token" => access_token} = json} when is_binary(access_token) ->
+        maybe_persist_rotated_refresh_token(profile, tenant_id, json)
         {:ok, ok(access_token, expires_at_from(json), profile)}
 
       {:ok, _json} ->
@@ -265,8 +272,54 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
     end
   end
 
-  defp parse_response(%{status: status, body: body}, _profile) do
+  defp parse_response(%{status: status, body: body}, _profile, _tenant_id) do
     {:error, "token endpoint returned HTTP #{status}#{oauth_error_detail(body)}"}
+  end
+
+  # IdPs that rotate refresh tokens return a fresh one on every refresh_token
+  # grant and invalidate the old (some revoke the whole token family on reuse).
+  # Persist it so the next refresh doesn't fail permanently. Only for this grant,
+  # only when the value actually changed, and never fatal: the access token in
+  # hand is still valid, so a persistence failure is logged but the fetch
+  # succeeds.
+  defp maybe_persist_rotated_refresh_token(
+         %AuthProfile{grant_type: :oauth2_refresh_token} = profile,
+         tenant_id,
+         %{"refresh_token" => new_token}
+       )
+       when is_binary(new_token) and new_token != "" do
+    current =
+      case AuthProfile.get_decrypted_refresh_token(profile) do
+        {:ok, token} -> token
+        {:error, :decrypt_failed} -> nil
+      end
+
+    if new_token != current do
+      persist_rotated_refresh_token(profile, tenant_id, new_token)
+    end
+  end
+
+  defp maybe_persist_rotated_refresh_token(_profile, _tenant_id, _json), do: :ok
+
+  defp persist_rotated_refresh_token(profile, tenant_id, new_token) do
+    profile
+    |> Ash.Changeset.for_update(:rotate_refresh_token, %{refresh_token: new_token},
+      actor: ReactiveProxy.SystemActor.new(),
+      tenant: tenant_id
+    )
+    |> Ash.update()
+    |> case do
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "[AuthTokenFetcher] Failed to persist rotated refresh token for profile " <>
+            "#{profile.id}: #{inspect(error)}"
+        )
+
+        :ok
+    end
   end
 
   # RFC 6749 error responses carry machine-readable `error` /

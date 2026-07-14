@@ -253,6 +253,36 @@ defmodule ReactiveProxy.Testing.AuthProfile do
                  {:error, error}
              end)
     end
+
+    update :rotate_refresh_token do
+      description """
+      Persist a refresh token rotated by the IdP in a token response. Deliberately
+      minimal (accepts only the new refresh token) so a background refresh never
+      re-runs the primary update's validation set; called by AuthTokenFetcher with
+      the SystemActor.
+      """
+
+      primary? false
+      require_atomic? false
+
+      argument :refresh_token, :string do
+        allow_nil? false
+        sensitive? true
+      end
+
+      change fn changeset, _context ->
+        encrypt_argument(changeset, :refresh_token, :encrypted_refresh_token)
+      end
+
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 invalidate_caches(record)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
+             end)
+    end
   end
 
   policies do

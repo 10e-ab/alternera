@@ -133,6 +133,61 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
 
       assert {:ok, %{token: "tok-rt"}} = AuthTokenFetcher.fetch(profile, tenant_id, nil)
     end
+
+    test "persists a rotated refresh token returned by the IdP", %{tenant_id: tenant_id} do
+      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
+        {params, conn} = read_form(conn)
+        assert params["refresh_token"] == "rt-original"
+
+        Req.Test.json(conn, %{
+          "access_token" => "tok-rt",
+          "refresh_token" => "rt-rotated",
+          "expires_in" => 30
+        })
+      end)
+
+      profile =
+        create_profile(tenant_id, %{
+          grant_type: :oauth2_refresh_token,
+          token_url: "http://idp.example.com/token",
+          client_id: "demo",
+          refresh_token: "rt-original"
+        })
+
+      assert {:ok, %{token: "tok-rt"}} = AuthTokenFetcher.fetch(profile, tenant_id, nil)
+
+      reloaded = Ash.get!(AuthProfile, profile.id, tenant: tenant_id, authorize?: false)
+      assert {:ok, "rt-rotated"} = AuthProfile.get_decrypted_refresh_token(reloaded)
+    end
+
+    test "does not rewrite the refresh token when the IdP returns the same one", %{
+      tenant_id: tenant_id
+    } do
+      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
+        {_params, conn} = read_form(conn)
+
+        Req.Test.json(conn, %{
+          "access_token" => "tok-rt",
+          "refresh_token" => "rt-original",
+          "expires_in" => 30
+        })
+      end)
+
+      profile =
+        create_profile(tenant_id, %{
+          grant_type: :oauth2_refresh_token,
+          token_url: "http://idp.example.com/token",
+          client_id: "demo",
+          refresh_token: "rt-original"
+        })
+
+      updated_before = profile.updated_at
+
+      assert {:ok, %{token: "tok-rt"}} = AuthTokenFetcher.fetch(profile, tenant_id, nil)
+
+      reloaded = Ash.get!(AuthProfile, profile.id, tenant: tenant_id, authorize?: false)
+      assert reloaded.updated_at == updated_before
+    end
   end
 
   describe "variable resolution" do

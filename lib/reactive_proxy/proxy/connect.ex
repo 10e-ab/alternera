@@ -289,7 +289,7 @@ defmodule ReactiveProxy.Proxy.Connect do
        ) do
     tenant_id = Map.get(auth_info, :tenant_id)
 
-    if should_intercept_connect?(tenant_id, host) do
+    if should_intercept_connect?(tenant_id, host, auth_info) do
       Logger.debug("[CONNECT] Intercepting traffic for #{host}:#{port} (host not ignored)")
 
       handle_connect_with_protocol_detection(
@@ -306,17 +306,38 @@ defmodule ReactiveProxy.Proxy.Connect do
     end
   end
 
-  defp should_intercept_connect?(nil, _host), do: false
+  defp should_intercept_connect?(tenant_id, host, auth_info) do
+    cond do
+      # Internal traffic — host-bound probes, token fetches, and replay-via-proxy
+      # — is ALWAYS intercepted, regardless of the tenant's ignored_hosts /
+      # record_selected config. Two reasons:
+      #
+      #   1. SECURITY (025): these clients skip inner-TLS verification
+      #      (`verify: :verify_none`) on the assumption that the tunnel
+      #      terminates at our forged MITM leaf. If such a connection instead
+      #      fell through to raw passthrough, that verify_none would apply to the
+      #      REAL upstream, letting an on-path attacker present any cert and
+      #      capture the OAuth credentials we inject. Forcing interception keeps
+      #      that assumption true (fail-safe by construction).
+      #   2. Recording: `record_exchange` is only honored on the intercepted
+      #      path, so a passthrough'd probe would never be recorded.
+      Map.get(auth_info, :method) == "internal" ->
+        true
 
-  defp should_intercept_connect?(tenant_id, host) do
-    # BREAKING CHANGE (vs previous behavior): Previously, CONNECT tunnels were only
-    # intercepted when routing rules existed for the host. Now all non-ignored hosts
-    # are intercepted so HTTPS exchanges are recorded for record_all tenants.
-    # Tenants wanting transparent passthrough should add hosts to ignored_hosts.
-    #
-    # Routing rules can still selectively skip recording for specific hosts,
-    # but that happens after interception (requires decrypted traffic to evaluate rules).
-    not ProxyHelpers.should_ignore_host?(host, tenant_id)
+      # No tenant context: nothing to record against, so don't intercept.
+      is_nil(tenant_id) ->
+        false
+
+      # BREAKING CHANGE (vs previous behavior): Previously, CONNECT tunnels were only
+      # intercepted when routing rules existed for the host. Now all non-ignored hosts
+      # are intercepted so HTTPS exchanges are recorded for record_all tenants.
+      # Tenants wanting transparent passthrough should add hosts to ignored_hosts.
+      #
+      # Routing rules can still selectively skip recording for specific hosts,
+      # but that happens after interception (requires decrypted traffic to evaluate rules).
+      true ->
+        not ProxyHelpers.should_ignore_host?(host, tenant_id)
+    end
   end
 
   defp handle_connect_with_protocol_detection(

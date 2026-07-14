@@ -291,10 +291,15 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   end
 
   # The inner TLS (through the CONNECT tunnel) terminates at the proxy's forged
-  # MITM leaf, which can never verify against public roots — skip verification,
-  # like `ReplayExecutor` proxy mode. The real upstream certificate is verified
-  # on the proxy→upstream leg per the tenant's `ssl_verification_mode`. TLS-only
-  # options would error on the plain-TCP transport, so add them only for https.
+  # MITM leaf, which can never verify against public roots — skip verification.
+  # This is only safe because the proxy FORCES interception of internal traffic
+  # (`Connect.should_intercept_connect?/3` returns true for `method: "internal"`
+  # regardless of the tenant's ignored_hosts/record_selected config), so this
+  # request can never fall through to a raw passthrough tunnel where verify_none
+  # would apply to the real upstream and expose the injected credentials. The
+  # real upstream certificate is verified on the proxy→upstream leg per the
+  # tenant's `ssl_verification_mode`. TLS-only options would error on the
+  # plain-TCP transport, so add them only for https.
   defp inner_tls_opts("https://" <> _rest), do: [transport_opts: [verify: :verify_none]]
   defp inner_tls_opts(_url), do: []
 

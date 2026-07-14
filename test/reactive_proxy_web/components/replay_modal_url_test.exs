@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModalUrlTest do
 
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.DataMasker
   alias ReactiveProxyWeb.Components.ReplayModal
 
   @assigns %{masking_enabled: false, mask_query_params: []}
@@ -97,5 +98,26 @@ defmodule ReactiveProxyWeb.Components.ReplayModalUrlTest do
     assert Enum.map(params, & &1.value) == ["", "a b", ""]
 
     assert ReplayModal.outgoing_url(%{url: url, params: params}) == url
+  end
+
+  test "duplicate masked keys keep their distinct values across a re-derivation" do
+    masking = %{masking_enabled: true, mask_query_params: ["token"]}
+    url = "https://h.example/y?token=A&token=B"
+
+    # Initial load: both rows carry their real recorded values.
+    initial = ReplayModal.derive_params(url, masking, [])
+    assert Enum.map(initial, & &1.value) == ["A", "B"]
+
+    # A later URL edit re-derives from the DISPLAY string, where both masked
+    # values render as the mask token; the real values must be restored
+    # positionally (first→A, second→B), not both collapsed onto the first.
+    mask = DataMasker.mask_value()
+    display_url = "https://h.example/z?token=#{mask}&token=#{mask}"
+
+    re_derived = ReplayModal.derive_params(display_url, masking, initial)
+    assert Enum.map(re_derived, & &1.value) == ["A", "B"]
+
+    assert ReplayModal.outgoing_url(%{url: display_url, params: re_derived}) ==
+             "https://h.example/z?token=A&token=B"
   end
 end
