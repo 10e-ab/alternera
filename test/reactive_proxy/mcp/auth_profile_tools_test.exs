@@ -233,7 +233,7 @@ defmodule ReactiveProxy.Mcp.AuthProfileToolsTest do
       assert result.static_token == "••••••••"
 
       reloaded = Ash.get!(AuthProfile, profile.id, tenant: tenant.id, authorize?: false)
-      assert AuthProfile.get_decrypted_static_token(reloaded) == "new"
+      assert AuthProfile.get_decrypted_static_token(reloaded) == {:ok, "new"}
     end
 
     test "errors on a non-static_token profile", %{tenant: tenant} do

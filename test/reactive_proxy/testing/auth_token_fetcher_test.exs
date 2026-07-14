@@ -246,6 +246,24 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
       refute detail =~ "s3cret"
     end
 
+    test "non-2xx surfaces the RFC 6749 error body", %{tenant_id: tenant_id, profile: profile} do
+      Req.Test.stub(AuthTokenFetcherTest, fn conn ->
+        conn
+        |> Plug.Conn.put_status(401)
+        |> Req.Test.json(%{
+          "error" => "unauthorized_client",
+          "error_description" => "Invalid client or Invalid client credentials"
+        })
+      end)
+
+      assert {:error, %{type: :auth_token_fetch_failed, detail: detail}} =
+               AuthTokenFetcher.fetch(profile, tenant_id, nil)
+
+      assert detail =~ "401"
+      assert detail =~ "unauthorized_client: Invalid client or Invalid client credentials"
+      refute detail =~ "s3cret"
+    end
+
     test "non-JSON 2xx", %{tenant_id: tenant_id, profile: profile} do
       Req.Test.stub(AuthTokenFetcherTest, fn conn ->
         Plug.Conn.send_resp(conn, 200, "<html>not json</html>")

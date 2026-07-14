@@ -59,19 +59,32 @@ if System.get_env("PHX_SERVER") do
 end
 
 # Cloak encryption vault configuration
-# CLOAK_KEY is optional in dev/test (will use a default key)
-# In production, CLOAK_KEY must be set to a Base64-encoded 32-byte key
+# CLOAK_KEY must be a Base64-encoded 32-byte key.
 # Generate with: 32 |> :crypto.strong_rand_bytes() |> Base.encode64()
+#
+# The key MUST be stable across restarts: values encrypted under a previous key
+# cannot be decrypted (Cloak surfaces this as the atom :error — see
+# ReactiveProxy.Vault.safe_decrypt/1). So production refuses to boot without
+# CLOAK_KEY, and dev/test fall back to a FIXED, world-readable key (fine there:
+# it only guards local dev data, and a per-boot random key would brick every
+# stored secret on every restart).
+cloak_key =
+  System.get_env("CLOAK_KEY") ||
+    if config_env() == :prod do
+      raise """
+      environment variable CLOAK_KEY is missing.
+      Generate one with: 32 |> :crypto.strong_rand_bytes() |> Base.encode64()
+      """
+    else
+      # Fixed dev/test-only key — NOT a secret, never use in production.
+      "ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc="
+    end
+
 config :reactive_proxy, ReactiveProxy.Vault,
   ciphers: [
     default: {
       Cloak.Ciphers.AES.GCM,
-      tag: "AES.GCM.V1",
-      key:
-        Base.decode64!(
-          System.get_env("CLOAK_KEY") || Base.encode64(:crypto.strong_rand_bytes(32))
-        ),
-      iv_length: 12
+      tag: "AES.GCM.V1", key: Base.decode64!(cloak_key), iv_length: 12
     }
   ]
 

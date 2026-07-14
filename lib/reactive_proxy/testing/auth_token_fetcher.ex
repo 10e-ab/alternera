@@ -65,10 +65,13 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
 
   defp do_fetch(%AuthProfile{grant_type: :static_token} = profile, _tenant_id, _environment_id) do
     case AuthProfile.get_decrypted_static_token(profile) do
-      nil ->
+      {:ok, nil} ->
         {:error, err("static token is not set")}
 
-      token ->
+      {:error, :decrypt_failed} ->
+        {:error, err(decrypt_failed_detail("static token"))}
+
+      {:ok, token} ->
         case profile.static_token_expires_at do
           nil ->
             # nil expiry = never expires
@@ -91,7 +94,7 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
          {:ok, client_id} <- resolve(profile.client_id, variables, "client_id"),
          {:ok, scope} <- resolve_optional(profile.scope, variables, "scope"),
          {:ok, username} <- resolve_optional(profile.username, variables, "username"),
-         {body_params, extra_headers} <- build_request(profile, client_id, scope, username),
+         {:ok, {body_params, extra_headers}} <- build_request(profile, client_id, scope, username),
          {:ok, response} <- post(token_url, body_params, extra_headers, tenant_id),
          {:ok, parsed} <- parse_response(response, profile) do
       {:ok, parsed}
@@ -123,36 +126,58 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
 
   ## ── request building ─────────────────────────────────────────────────────
 
-  # Returns {body_params, extra_headers}. Client credentials go into the body
-  # (:body) or a Basic Authorization header (:basic_header) per the profile.
+  # Returns {:ok, {body_params, extra_headers}} or {:error, detail}. Client
+  # credentials go into the body (:body) or a Basic Authorization header
+  # (:basic_header) per the profile. An undecryptable stored secret (rotated
+  # CLOAK_KEY) fails HERE, before any HTTP call — it must never be sent as a
+  # bogus placeholder value.
   defp build_request(profile, client_id, scope, username) do
-    params =
-      [{"grant_type", grant_string(profile.grant_type)}] ++
-        grant_params(profile, username) ++ scope_param(scope)
+    with {:ok, secret} <- client_secret(profile),
+         {:ok, grant_params} <- grant_params(profile, username) do
+      params =
+        [{"grant_type", grant_string(profile.grant_type)}] ++
+          grant_params ++ scope_param(scope)
 
-    case profile.client_auth_method do
-      :basic_header ->
-        secret = AuthProfile.get_decrypted_client_secret(profile) || ""
-        basic = Base.encode64(client_id <> ":" <> secret)
-        {params, [{"authorization", "Basic " <> basic}]}
+      case profile.client_auth_method do
+        :basic_header ->
+          basic = Base.encode64(client_id <> ":" <> secret)
+          {:ok, {params, [{"authorization", "Basic " <> basic}]}}
 
-      _body ->
-        secret = AuthProfile.get_decrypted_client_secret(profile) || ""
-        {params ++ [{"client_id", client_id}, {"client_secret", secret}], []}
+        _body ->
+          {:ok, {params ++ [{"client_id", client_id}, {"client_secret", secret}], []}}
+      end
     end
   end
 
-  defp grant_params(%AuthProfile{grant_type: :oauth2_client_credentials}, _username), do: []
+  defp client_secret(profile) do
+    case AuthProfile.get_decrypted_client_secret(profile) do
+      {:ok, secret} -> {:ok, secret || ""}
+      {:error, :decrypt_failed} -> {:error, decrypt_failed_detail("client secret")}
+    end
+  end
+
+  defp grant_params(%AuthProfile{grant_type: :oauth2_client_credentials}, _username),
+    do: {:ok, []}
 
   defp grant_params(%AuthProfile{grant_type: :oauth2_password} = profile, username) do
-    [
-      {"username", username || ""},
-      {"password", AuthProfile.get_decrypted_password(profile) || ""}
-    ]
+    case AuthProfile.get_decrypted_password(profile) do
+      {:ok, password} ->
+        {:ok, [{"username", username || ""}, {"password", password || ""}]}
+
+      {:error, :decrypt_failed} ->
+        {:error, decrypt_failed_detail("password")}
+    end
   end
 
   defp grant_params(%AuthProfile{grant_type: :oauth2_refresh_token} = profile, _username) do
-    [{"refresh_token", AuthProfile.get_decrypted_refresh_token(profile) || ""}]
+    case AuthProfile.get_decrypted_refresh_token(profile) do
+      {:ok, token} -> {:ok, [{"refresh_token", token || ""}]}
+      {:error, :decrypt_failed} -> {:error, decrypt_failed_detail("refresh token")}
+    end
+  end
+
+  defp decrypt_failed_detail(what) do
+    "stored #{what} cannot be decrypted (encryption key changed?) — re-enter it on the profile"
   end
 
   defp grant_string(:oauth2_client_credentials), do: "client_credentials"
@@ -173,10 +198,11 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
         url: token_url,
         headers: extra_headers,
         form: body_params,
-        connect_options: [
-          proxy: {:http, @proxy_host, HttpProxyServer.bound_port(), []},
-          proxy_headers: [{"proxy-authorization", "Internal " <> token}]
-        ],
+        connect_options:
+          [
+            proxy: {:http, @proxy_host, HttpProxyServer.bound_port(), []},
+            proxy_headers: [{"proxy-authorization", "Internal " <> token}]
+          ] ++ inner_tls_opts(token_url),
         retry: false,
         decode_body: false
       ]
@@ -195,6 +221,14 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
   rescue
     error -> {:error, "token request crashed (#{inspect(error)})"}
   end
+
+  # The inner TLS (through the CONNECT tunnel) terminates at the proxy's forged
+  # MITM leaf, which can never verify against public roots — skip verification,
+  # like `ReplayExecutor` proxy mode. The real upstream certificate is verified
+  # on the proxy→upstream leg per the tenant's `ssl_verification_mode`. TLS-only
+  # options would error on the plain-TCP transport, so add them only for https.
+  defp inner_tls_opts("https://" <> _rest), do: [transport_opts: [verify: :verify_none]]
+  defp inner_tls_opts(_token_url), do: []
 
   defp extra_req_options do
     Application.get_env(:reactive_proxy, :auth_token_fetcher_req_options, [])
@@ -215,8 +249,31 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
     end
   end
 
-  defp parse_response(%{status: status}, _profile) do
-    {:error, "token endpoint returned HTTP #{status}"}
+  defp parse_response(%{status: status, body: body}, _profile) do
+    {:error, "token endpoint returned HTTP #{status}#{oauth_error_detail(body)}"}
+  end
+
+  # RFC 6749 error responses carry machine-readable `error` /
+  # `error_description` fields — surface them so a 401 says WHY (e.g.
+  # "unauthorized_client: Invalid client credentials"). IdP-authored text, no
+  # secret material; capped so a misbehaving endpoint can't bloat the detail.
+  defp oauth_error_detail(body) do
+    case Jason.decode(IO.iodata_to_binary(body)) do
+      {:ok, %{"error" => error} = json} when is_binary(error) ->
+        description = json["error_description"]
+
+        detail =
+          if is_binary(description) and description != "",
+            do: "#{error}: #{description}",
+            else: error
+
+        " (#{String.slice(detail, 0, 200)})"
+
+      _ ->
+        ""
+    end
+  rescue
+    _ -> ""
   end
 
   defp expires_at_from(%{"expires_in" => seconds}) when is_integer(seconds) do

@@ -110,6 +110,72 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAuthTest do
       assert render(view) =~ profile.name
     end
 
+    test "Manage link shown for tenant admins, hidden otherwise", %{tenant: tenant, user: user} do
+      create_profile(tenant, %{host_pattern: "api.example.com"})
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
+
+      # The setup user is a tenant admin (create_user with current_tenant_id
+      # auto-creates a tenant_admin membership) → link shown.
+      {:ok, admin_view, _html} = mount_modal(tenant, user, exchange)
+      assert has_element?(admin_view, "#replay-auth-indicator")
+      assert has_element?(admin_view, "#replay-auth-manage-link")
+
+      assert admin_view
+             |> element("#replay-auth-manage-link")
+             |> render() =~ "tenants_tab=authorization"
+
+      # A non-admin member sees the indicator but no link (the Authorization
+      # tab's page would bounce them at mount).
+      viewer = create_user(%{name: "Replay Viewer"})
+      create_membership(viewer, tenant, "log_viewer")
+
+      {:ok, viewer_view, _html} = mount_modal(tenant, viewer, exchange)
+      assert has_element?(viewer_view, "#replay-auth-indicator")
+      refute has_element?(viewer_view, "#replay-auth-manage-link")
+    end
+
+    test "re-authorize defaults ON when a profile matches on open", %{tenant: tenant, user: user} do
+      create_profile(tenant, %{host_pattern: "api.example.com"})
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
+
+      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+
+      assert has_element?(view, "#replay-reauthorize[checked]")
+    end
+
+    test "re-authorize defaults ON when a URL edit newly matches, and a manual uncheck survives further edits",
+         %{tenant: tenant, user: user} do
+      create_profile(tenant, %{host_pattern: "api.example.com"})
+      exchange = create_exchange(tenant, %{url: "https://other.example.com/users/123"})
+
+      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+
+      view
+      |> form("#replay-modal-form")
+      |> render_change(%{"url" => "https://api.example.com/users/123", "_target" => ["url"]})
+
+      assert has_element?(view, "#replay-reauthorize[checked]")
+
+      # Manual uncheck (the test harness merges DOM form values, so an absent
+      # checkbox can't be expressed — an explicit non-"true" value behaves the
+      # same in `form_changed`) ...
+      view
+      |> form("#replay-modal-form")
+      |> render_change(%{
+        "reauthorize" => "false",
+        "_target" => ["reauthorize"]
+      })
+
+      refute has_element?(view, "#replay-reauthorize[checked]")
+
+      # ... survives a URL edit that still matches the profile.
+      view
+      |> form("#replay-modal-form")
+      |> render_change(%{"url" => "https://api.example.com/users/456", "_target" => ["url"]})
+
+      refute has_element?(view, "#replay-reauthorize[checked]")
+    end
+
     test "absent when no profile matches the exchange host", %{tenant: tenant, user: user} do
       create_profile(tenant, %{host_pattern: "other.example.com"})
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
@@ -117,6 +183,28 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAuthTest do
       {:ok, view, _html} = mount_modal(tenant, user, exchange)
 
       refute has_element?(view, "#replay-auth-indicator")
+
+      # ... but an admin gets the discovery hint linking to the management page.
+      assert has_element?(view, "#replay-auth-nomatch-link")
+    end
+
+    test "no-match hint is hidden for non-admin members and when a profile matches", %{
+      tenant: tenant,
+      user: user
+    } do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
+
+      viewer = create_user(%{name: "Replay Viewer"})
+      create_membership(viewer, tenant, "log_viewer")
+
+      {:ok, viewer_view, _html} = mount_modal(tenant, viewer, exchange)
+      refute has_element?(viewer_view, "#replay-auth-nomatch-link")
+
+      create_profile(tenant, %{host_pattern: "api.example.com"})
+
+      {:ok, admin_view, _html} = mount_modal(tenant, user, exchange)
+      assert has_element?(admin_view, "#replay-auth-indicator")
+      refute has_element?(admin_view, "#replay-auth-nomatch-link")
     end
 
     test "absent when the only matching profile is disabled", %{tenant: tenant, user: user} do

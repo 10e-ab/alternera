@@ -26,16 +26,18 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   @default_timeout 30_000
 
   # Known HTTP methods (RFC 9110 + RFC 5789) - prevents atom table exhaustion
+  # Req accepts only lowercase method atoms (:get, :post, ...) — an uppercase
+  # atom raises ArgumentError inside Req and fails the probe.
   @known_methods %{
-    "GET" => :GET,
-    "HEAD" => :HEAD,
-    "POST" => :POST,
-    "PUT" => :PUT,
-    "DELETE" => :DELETE,
-    "CONNECT" => :CONNECT,
-    "OPTIONS" => :OPTIONS,
-    "TRACE" => :TRACE,
-    "PATCH" => :PATCH
+    "GET" => :get,
+    "HEAD" => :head,
+    "POST" => :post,
+    "PUT" => :put,
+    "DELETE" => :delete,
+    "CONNECT" => :connect,
+    "OPTIONS" => :options,
+    "TRACE" => :trace,
+    "PATCH" => :patch
   }
 
   @doc """
@@ -223,7 +225,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
 
   defp execute_request(test, tenant_id, timeout, scenario_execution_id) do
     url = test.target_url
-    method = Map.get(@known_methods, String.upcase(test.target_method || "GET"), :GET)
+    method = Map.get(@known_methods, String.upcase(test.target_method || "GET"), :get)
 
     # Build headers with identification
     base_headers =
@@ -257,11 +259,12 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       url: url,
       headers: headers,
       body: body,
-      connect_options: [
-        proxy: {:http, @proxy_host, HttpProxyServer.bound_port(), []},
-        proxy_headers: [{"proxy-authorization", "Internal " <> token}],
-        timeout: timeout
-      ],
+      connect_options:
+        [
+          proxy: {:http, @proxy_host, HttpProxyServer.bound_port(), []},
+          proxy_headers: [{"proxy-authorization", "Internal " <> token}],
+          timeout: timeout
+        ] ++ inner_tls_opts(url),
       receive_timeout: timeout,
       retry: false,
       decode_body: false
@@ -286,6 +289,14 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
         {:error, :error, "Request failed: #{inspect(error)}"}
     end
   end
+
+  # The inner TLS (through the CONNECT tunnel) terminates at the proxy's forged
+  # MITM leaf, which can never verify against public roots — skip verification,
+  # like `ReplayExecutor` proxy mode. The real upstream certificate is verified
+  # on the proxy→upstream leg per the tenant's `ssl_verification_mode`. TLS-only
+  # options would error on the plain-TCP transport, so add them only for https.
+  defp inner_tls_opts("https://" <> _rest), do: [transport_opts: [verify: :verify_none]]
+  defp inner_tls_opts(_url), do: []
 
   defp get_request_body(test) do
     cond do

@@ -186,7 +186,7 @@ defmodule ReactiveProxy.Testing.AuthProfileTest do
 
       assert is_binary(profile.encrypted_client_secret)
       refute profile.encrypted_client_secret == "s3cret"
-      assert AuthProfile.get_decrypted_client_secret(profile) == "s3cret"
+      assert AuthProfile.get_decrypted_client_secret(profile) == {:ok, "s3cret"}
 
       loaded = Ash.load!(profile, [:display_client_secret], authorize?: false)
       assert loaded.display_client_secret == "••••••••"
@@ -205,7 +205,7 @@ defmodule ReactiveProxy.Testing.AuthProfileTest do
         |> Ash.Changeset.for_update(:set_static_token, %{static_token: "new"}, authorize?: false)
         |> Ash.update(tenant: tenant.id, authorize?: false)
 
-      assert AuthProfile.get_decrypted_static_token(updated) == "new"
+      assert AuthProfile.get_decrypted_static_token(updated) == {:ok, "new"}
     end
   end
 end

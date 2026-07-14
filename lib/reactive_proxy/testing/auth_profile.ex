@@ -28,6 +28,8 @@ defmodule ReactiveProxy.Testing.AuthProfile do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  require Logger
+
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.AuthTokenCache
 
@@ -561,33 +563,55 @@ defmodule ReactiveProxy.Testing.AuthProfile do
   @doc """
   Get the decrypted client secret for an auth profile.
 
-  For executor use only, never for API responses.
+  Returns `{:ok, plaintext}`, `{:ok, nil}` when not set, or
+  `{:error, :decrypt_failed}` when the stored ciphertext can't be decrypted
+  (e.g. the CLOAK_KEY changed). For executor use only, never for API responses.
   """
   def get_decrypted_client_secret(profile),
-    do: decrypt_if_present(profile.encrypted_client_secret)
+    do: decrypt_if_present(profile.encrypted_client_secret, "client secret")
 
   @doc """
   Get the decrypted password for an auth profile.
 
-  For executor use only, never for API responses.
+  Same contract as `get_decrypted_client_secret/1`. For executor use only,
+  never for API responses.
   """
-  def get_decrypted_password(profile), do: decrypt_if_present(profile.encrypted_password)
+  def get_decrypted_password(profile),
+    do: decrypt_if_present(profile.encrypted_password, "password")
 
   @doc """
   Get the decrypted refresh token for an auth profile.
 
-  For executor use only, never for API responses.
+  Same contract as `get_decrypted_client_secret/1`. For executor use only,
+  never for API responses.
   """
   def get_decrypted_refresh_token(profile),
-    do: decrypt_if_present(profile.encrypted_refresh_token)
+    do: decrypt_if_present(profile.encrypted_refresh_token, "refresh token")
 
   @doc """
   Get the decrypted static token for an auth profile.
 
-  For executor use only, never for API responses.
+  Same contract as `get_decrypted_client_secret/1`. For executor use only,
+  never for API responses.
   """
-  def get_decrypted_static_token(profile), do: decrypt_if_present(profile.encrypted_static_token)
+  def get_decrypted_static_token(profile),
+    do: decrypt_if_present(profile.encrypted_static_token, "static token")
 
-  defp decrypt_if_present(nil), do: nil
-  defp decrypt_if_present(encrypted), do: ReactiveProxy.Vault.decrypt!(encrypted)
+  defp decrypt_if_present(nil, _field), do: {:ok, nil}
+
+  defp decrypt_if_present(encrypted, field) do
+    case ReactiveProxy.Vault.safe_decrypt(encrypted) do
+      {:ok, plaintext} ->
+        {:ok, plaintext}
+
+      {:error, reason} ->
+        Logger.error(
+          "[AuthProfile] Cannot decrypt stored #{field} (#{inspect(reason)}) — " <>
+            "the CLOAK_KEY encryption key likely changed since the secret was saved; " <>
+            "re-enter the secret on the profile"
+        )
+
+        {:error, :decrypt_failed}
+    end
+  end
 end
