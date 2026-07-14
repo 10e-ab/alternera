@@ -30,6 +30,12 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   @table :auth_profile_token_cache
   @skew_seconds 30
   @failure_ttl_seconds 30
+  # Minimum spacing between FORCED fetches (fetch_now) for the same key. fetch_now
+  # deliberately bypasses the token/negative cache, so without this any tenant
+  # member (UI "Fetch token now") or MCP log_viewer (fetch_auth_profile_token)
+  # could hammer the tenant's real IdP token endpoint. A single force still goes
+  # through; only rapid repeats are coalesced onto the last outcome.
+  @force_cooldown_seconds 5
   # Refresh does an HTTP round-trip through the proxy; allow generous headroom.
   @call_timeout 35_000
 
@@ -157,9 +163,17 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
   def handle_call({:force, tenant_id, profile, environment_id}, from, state) do
     key = key(tenant_id, profile.id, environment_id)
-    # Bypasses both the token cache and the negative cache; joins an already
-    # in-flight fetch for the same key rather than duplicating it.
-    join_or_start_fetch(key, tenant_id, profile, environment_id, from, state)
+
+    # Bypasses the token/negative cache, but rate-limited: a forced fetch within
+    # @force_cooldown_seconds of the previous one returns that outcome instead of
+    # hitting the IdP again. Otherwise stamp the attempt and fetch (joining an
+    # already in-flight fetch for the same key rather than duplicating it).
+    if within_force_cooldown?(key) do
+      {:reply, force_cooldown_reply(key), state}
+    else
+      stamp_forced(key)
+      join_or_start_fetch(key, tenant_id, profile, environment_id, from, state)
+    end
   end
 
   # Fetch task finished: store the result and answer everyone parked on it.
@@ -229,7 +243,10 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
       header_prefix: prefix,
       expires_at: expires_at,
       fetched_at: DateTime.utc_now(),
-      last_result: :ok
+      last_result: :ok,
+      # Carry the force-cooldown stamp across a successful store so repeated
+      # fetch_now calls stay throttled even after the token was refreshed.
+      forced_at: forced_at(key)
     }
 
     :ets.insert(@table, {key, entry})
@@ -270,6 +287,58 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
       _ ->
         nil
     end
+  end
+
+  ## ── forced-fetch cooldown (fetch_now rate limit) ─────────────────────────
+
+  defp forced_at(key) do
+    case ets_lookup(key) do
+      %{forced_at: %DateTime{} = at} -> at
+      _ -> nil
+    end
+  end
+
+  defp within_force_cooldown?(key) do
+    case forced_at(key) do
+      %DateTime{} = at -> DateTime.diff(DateTime.utc_now(), at, :second) < @force_cooldown_seconds
+      nil -> false
+    end
+  end
+
+  # Record that a forced fetch is starting now, preserving any existing cached
+  # token/status so the fast path and status/3 keep working while it runs.
+  defp stamp_forced(key) do
+    base =
+      ets_lookup(key) ||
+        %{token: nil, header_prefix: nil, expires_at: nil, fetched_at: nil, last_result: nil}
+
+    :ets.insert(@table, {key, Map.put(base, :forced_at, DateTime.utc_now())})
+  end
+
+  # A forced fetch suppressed by the cooldown returns the most recent outcome:
+  # the valid token if we have one, else the last error, else a throttle notice.
+  defp force_cooldown_reply(key) do
+    case ets_lookup(key) do
+      %{} = entry ->
+        cond do
+          valid?(entry) ->
+            {:ok, %{token: entry.token, header_prefix: entry.header_prefix}}
+
+          match?({:error, _}, Map.get(entry, :last_result)) ->
+            {:error, %{type: :auth_token_fetch_failed, detail: elem(entry.last_result, 1)}}
+
+          true ->
+            throttled_error()
+        end
+
+      _ ->
+        throttled_error()
+    end
+  end
+
+  defp throttled_error do
+    {:error,
+     %{type: :auth_token_fetch_failed, detail: "token fetch rate-limited; try again shortly"}}
   end
 
   defp lookup_valid(key) do

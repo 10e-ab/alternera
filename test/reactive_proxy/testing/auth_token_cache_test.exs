@@ -143,6 +143,21 @@ defmodule ReactiveProxy.Testing.AuthTokenCacheTest do
     assert Agent.get(hits, & &1) == 2
   end
 
+  test "fetch_now/3 is rate-limited: a rapid second force returns the cached outcome", %{
+    tenant_id: tenant_id,
+    profile: profile,
+    hits: hits
+  } do
+    install_stub(hits, ok_response(3600))
+
+    # First force hits the endpoint; the immediate repeat is coalesced onto that
+    # result within the cooldown window (protects the IdP from hammering).
+    assert {:ok, %{token: token}} = AuthTokenCache.fetch_now(tenant_id, profile, nil)
+    assert {:ok, %{token: ^token}} = AuthTokenCache.fetch_now(tenant_id, profile, nil)
+
+    assert Agent.get(hits, & &1) == 1
+  end
+
   test "invalidate_profile/1 clears cached tokens", %{
     tenant_id: tenant_id,
     profile: profile,
