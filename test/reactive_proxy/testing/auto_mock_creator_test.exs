@@ -118,6 +118,42 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
       assert test.response_headers["x-custom"] == "keep"
     end
 
+    test "strips content-encoding when the stored body was decompressed", %{tenant: tenant} do
+      # The stored body is decoded plaintext; replaying it labeled
+      # `content-encoding: gzip` would make clients fail to gunzip it.
+      exchange =
+        create_exchange(tenant, %{
+          response_headers: %{
+            "content-type" => "application/json",
+            "Content-Encoding" => "gzip"
+          },
+          response_body_decompressed: true
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      refute Enum.any?(test.response_headers, fn {k, _v} ->
+               String.downcase(k) == "content-encoding"
+             end)
+    end
+
+    test "keeps content-encoding when the stored body was NOT decompressed", %{tenant: tenant} do
+      # Decompression disabled → the stored body is the raw compressed bytes;
+      # the header still matches the body and must survive for replay.
+      exchange =
+        create_exchange(tenant, %{
+          response_headers: %{
+            "content-type" => "application/json",
+            "content-encoding" => "gzip"
+          },
+          response_body_decompressed: false
+        })
+
+      {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
+
+      assert test.response_headers["content-encoding"] == "gzip"
+    end
+
     test "applies labels from opts", %{tenant: tenant} do
       exchange = create_exchange(tenant)
 

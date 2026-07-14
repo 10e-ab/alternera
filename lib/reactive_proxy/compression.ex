@@ -177,36 +177,21 @@ defmodule ReactiveProxy.Compression do
         {:ok, data}
 
       normalized ->
-        case streaming_decompress_init(normalized) do
-          {:ok, stream} -> capped_decompress_loop(data, stream, [], 0, max_bytes)
-          {:error, reason} -> {:error, reason}
+        with {:ok, stream} <- streaming_decompress_init(normalized) do
+          case streaming_decompress_chunk_capped(stream, data, max_bytes) do
+            {:ok, decompressed, stream} ->
+              _ = streaming_decompress_finish(stream)
+              {:ok, decompressed}
+
+            {:capped, _prefix, stream} ->
+              _ = streaming_decompress_finish(stream)
+              {:error, :decompressed_too_large}
+
+            {:error, reason} ->
+              _ = streaming_decompress_finish(stream)
+              {:error, reason}
+          end
         end
-    end
-  end
-
-  defp capped_decompress_loop(<<>>, stream, acc, _size, _max_bytes) do
-    _ = streaming_decompress_finish(stream)
-    {:ok, IO.iodata_to_binary(acc)}
-  end
-
-  defp capped_decompress_loop(data, stream, acc, size, max_bytes) do
-    slice = min(byte_size(data), @capped_decompress_slice)
-    <<chunk::binary-size(^slice), rest::binary>> = data
-
-    case streaming_decompress_chunk(stream, chunk) do
-      {:ok, out, stream} ->
-        new_size = size + byte_size(out)
-
-        if new_size > max_bytes do
-          _ = streaming_decompress_finish(stream)
-          {:error, :decompressed_too_large}
-        else
-          capped_decompress_loop(rest, stream, [acc, out], new_size, max_bytes)
-        end
-
-      {:error, reason} ->
-        _ = streaming_decompress_finish(stream)
-        {:error, reason}
     end
   end
 
@@ -454,6 +439,47 @@ defmodule ReactiveProxy.Compression do
 
   def streaming_decompress_chunk(_, _data) do
     {:error, :invalid_stream_state}
+  end
+
+  @doc """
+  Bounded variant of `streaming_decompress_chunk/2` for capture-time
+  decompression: a single wire chunk can legally inflate ~1000× (zip bomb),
+  and the unbounded variant materializes all of that output in one call.
+
+  Feeds `data` through the stream in #{@capped_decompress_slice}-byte input
+  slices and stops once more than `max_bytes` of decoded output has
+  accumulated for THIS call, returning `{:capped, decoded_prefix, stream}` —
+  the prefix may overshoot `max_bytes` by up to one slice's inflation. The
+  caller owns the stream on every return, including `{:error, _}` — typically
+  it calls `streaming_decompress_finish/1` on the non-`:ok` shapes.
+  """
+  @spec streaming_decompress_chunk_capped(term(), binary(), pos_integer()) ::
+          {:ok, binary(), term()} | {:capped, binary(), term()} | {:error, term()}
+  def streaming_decompress_chunk_capped(stream, data, max_bytes)
+      when is_binary(data) and is_integer(max_bytes) and max_bytes > 0 do
+    capped_chunk_loop(stream, data, [], 0, max_bytes)
+  end
+
+  defp capped_chunk_loop(stream, <<>>, acc, _size, _max_bytes),
+    do: {:ok, IO.iodata_to_binary(acc), stream}
+
+  defp capped_chunk_loop(stream, data, acc, size, max_bytes) do
+    slice = min(byte_size(data), @capped_decompress_slice)
+    <<chunk::binary-size(^slice), rest::binary>> = data
+
+    case streaming_decompress_chunk(stream, chunk) do
+      {:ok, out, stream} ->
+        new_size = size + byte_size(out)
+
+        if new_size > max_bytes do
+          {:capped, IO.iodata_to_binary([acc, out]), stream}
+        else
+          capped_chunk_loop(stream, rest, [acc, out], new_size, max_bytes)
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
   end
 
   @doc """

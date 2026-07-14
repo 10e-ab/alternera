@@ -140,6 +140,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     end
   end
 
+  defp recv_until_settings_ack(sock, ps) do
+    case recv_one_frame(sock, ps) do
+      {{:settings, true, _}, ps} -> ps
+      {_other, ps} -> recv_until_settings_ack(sock, ps)
+    end
+  end
+
   defp drain_body(sock, ps, sid, acc) do
     {frame, ps} = recv_one_frame(sock, ps)
 
@@ -216,10 +223,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
     {{:settings, false, _}, ps} = recv_one_frame(client_sock, ps)
     {{:window_update, 0, _}, ps} = recv_one_frame(client_sock, ps)
 
-    # Step 4: ack the proxy's settings, send our own settings.
+    # Step 4: ack the proxy's settings, send our own settings. The proxy may
+    # interleave an unsolicited SETTINGS update before its ack — the
+    # StreamBudget governor grows max_concurrent_streams from the
+    # conservative initial value on its own schedule (legal H2; timing-
+    # dependent under load) — so skip frames until the ack arrives.
     :ok = :gen_tcp.send(client_sock, encode_frame(0x4, 0, 0, <<>>))
     :ok = :gen_tcp.send(client_sock, encode_frame(0x4, 0x1, 0, <<>>))
-    {{:settings, true, []}, ps} = recv_one_frame(client_sock, ps)
+    ps = recv_until_settings_ack(client_sock, ps)
 
     # Step 5: read stream 1 response HEADERS + DATA — the originating
     # request was injected as stream 1 and forwarded upstream.
