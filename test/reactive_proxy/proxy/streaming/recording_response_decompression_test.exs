@@ -212,13 +212,18 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingResponseDecompressionTest do
     assert size == byte_size(compressed)
   end
 
-  test "mid-stream corruption stores raw bytes and does NOT flag decompressed", %{tenant: tenant} do
-    # First chunk decodes fine (flag would be set), second chunk is garbage.
-    # The tee then holds decoded-prefix ++ raw bytes — flagging that as
-    # decompressed would make the recorder trust corrupt content as decoded.
+  test "mid-stream corruption keeps the clean decoded prefix, marked truncated", %{
+    tenant: tenant
+  } do
+    # First chunk decodes fine, second chunk is garbage. The raw form of the
+    # already-decoded prefix is gone, so appending raw bytes would persist
+    # mixed decoded+raw garbage that nothing can ever decode — instead the
+    # decoded prefix is kept, the capture is marked truncated, and the wire
+    # size stays honest.
     plain = ~s({"items":[) <> String.duplicate(~s({"k":"value"},), 100) <> ~s(]})
     compressed = :zlib.gzip(plain)
     valid_prefix = binary_part(compressed, 0, byte_size(compressed) - 8)
+    garbage = "XXXX-not-gzip-XXXX"
 
     acc =
       Recording.start_stream(
@@ -239,7 +244,53 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingResponseDecompressionTest do
         {"content-encoding", "gzip"}
       ])
       |> Recording.capture_response_data(valid_prefix)
-      |> Recording.capture_response_data("XXXX-not-gzip-XXXX")
+      |> Recording.capture_response_data(garbage)
+
+    assert acc.response_decompressed?
+
+    assert {:ok, view} =
+             Recording.emit(acc, %{
+               tenant_id: tenant.id,
+               client_ip: "127.0.0.1",
+               client_protocol: "HTTP/1.1"
+             })
+
+    assert {:ok, [text_body, _binary, size, truncated, decompressed]} = wait_for_row(view.id)
+
+    # A clean decoded prefix — never mixed with raw compressed bytes.
+    assert is_binary(text_body)
+    assert String.starts_with?(text_body, ~s({"items":[))
+    refute text_body =~ garbage
+    assert decompressed == true
+    assert truncated == true
+    assert size == byte_size(valid_prefix) + byte_size(garbage)
+  end
+
+  test "corruption before any decoded output stores the raw bytes", %{tenant: tenant} do
+    # Undecodable from the very first chunk: the tee holds pure raw bytes and
+    # the decompressed flag stays false, so the recorder still runs its own
+    # best-effort decode at commit (which fails on garbage → stored verbatim).
+    garbage = "XXXX-not-gzip-XXXX" <> String.duplicate("Y", 64)
+
+    acc =
+      Recording.start_stream(
+        request_headers: [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", "upstream.test"},
+          {":path", "/corrupt-first"}
+        ],
+        on_overflow: :truncate,
+        threshold: 64 * 1024,
+        tenant_id: tenant.id,
+        url: "https://upstream.test/corrupt-first"
+      )
+      |> Recording.capture_response_headers([
+        {":status", "200"},
+        {"content-type", "application/json"},
+        {"content-encoding", "gzip"}
+      ])
+      |> Recording.capture_response_data(garbage)
 
     refute acc.response_decompressed?
 
@@ -250,8 +301,11 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingResponseDecompressionTest do
                client_protocol: "HTTP/1.1"
              })
 
-    assert {:ok, [_text, _binary, _size, _truncated, decompressed]} = wait_for_row(view.id)
+    assert {:ok, [text_body, binary_body, size, _truncated, decompressed]} = wait_for_row(view.id)
+
+    assert (text_body || binary_body) == garbage
     assert decompressed in [false, nil]
+    assert size == byte_size(garbage)
   end
 
   test "spill-to-file captures store WIRE bytes (no capture-time inflation)", %{tenant: tenant} do

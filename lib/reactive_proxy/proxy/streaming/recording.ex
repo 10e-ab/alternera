@@ -445,22 +445,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         |> capture_into_response_tee(decoded)
 
       {:error, reason} ->
-        # Corrupt/undecodable mid-stream — stop decompressing and store this +
-        # subsequent chunks raw. Reset `response_decompressed?`: chunks decoded
-        # earlier left DECODED bytes in the tee, and flagging that mixed
-        # content as decompressed would make the recorder skip its own
-        # (best-effort) decode and persist garbage labeled as decoded. Mirrors
-        # the SSL collector, which flips `was_decompressed` back to false on
-        # exactly this failure.
+        # Corrupt/undecodable mid-stream — stop decompressing.
         Logger.warning(
-          "[Recording] response body decompression failed (#{inspect(reason)}); storing raw bytes"
+          "[Recording] response body decompression failed (#{inspect(reason)}); " <>
+            "storing #{if acc.response_decompressed?, do: "decoded prefix", else: "raw bytes"}"
         )
 
         _ = Compression.streaming_decompress_finish(stream)
-
-        %{acc | response_decompressor: nil, response_decompressed?: false}
-        |> capture_into_response_tee(payload)
+        handle_decode_failure(%{acc | response_decompressor: nil}, payload)
     end
+  end
+
+  # Nothing decoded yet: the tee is still pure raw bytes — store this and
+  # subsequent chunks raw too, and keep `response_decompressed?` false so the
+  # recorder still runs its own (best-effort) decode at commit.
+  defp handle_decode_failure(%Accumulator{response_decompressed?: false} = acc, payload) do
+    capture_into_response_tee(acc, payload)
+  end
+
+  # Earlier chunks already decoded into the tee, and their raw form is gone —
+  # appending raw bytes now would persist mixed decoded+raw garbage that
+  # nothing can ever decode. Keep the clean decoded prefix instead: account
+  # this payload via `add_uncaptured_size` (which marks the inline capture
+  # truncated; a truncated tee only accounts size for subsequent chunks) so
+  # the row stays honest — readable decompressed content, `is_truncated:
+  # true`, and the full wire size.
+  defp handle_decode_failure(%Accumulator{} = acc, payload) do
+    tee = acc.response_body_tee || init_body_tee(acc, :response)
+    %{acc | response_body_tee: BodyTee.add_uncaptured_size(tee, byte_size(payload))}
   end
 
   defp capture_into_response_tee(%Accumulator{} = acc, <<>>), do: acc

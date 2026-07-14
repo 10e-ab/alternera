@@ -177,36 +177,21 @@ defmodule ReactiveProxy.Compression do
         {:ok, data}
 
       normalized ->
-        case streaming_decompress_init(normalized) do
-          {:ok, stream} -> capped_decompress_loop(data, stream, [], 0, max_bytes)
-          {:error, reason} -> {:error, reason}
+        with {:ok, stream} <- streaming_decompress_init(normalized) do
+          case streaming_decompress_chunk_capped(stream, data, max_bytes) do
+            {:ok, decompressed, stream} ->
+              _ = streaming_decompress_finish(stream)
+              {:ok, decompressed}
+
+            {:capped, _prefix, stream} ->
+              _ = streaming_decompress_finish(stream)
+              {:error, :decompressed_too_large}
+
+            {:error, reason} ->
+              _ = streaming_decompress_finish(stream)
+              {:error, reason}
+          end
         end
-    end
-  end
-
-  defp capped_decompress_loop(<<>>, stream, acc, _size, _max_bytes) do
-    _ = streaming_decompress_finish(stream)
-    {:ok, IO.iodata_to_binary(acc)}
-  end
-
-  defp capped_decompress_loop(data, stream, acc, size, max_bytes) do
-    slice = min(byte_size(data), @capped_decompress_slice)
-    <<chunk::binary-size(^slice), rest::binary>> = data
-
-    case streaming_decompress_chunk(stream, chunk) do
-      {:ok, out, stream} ->
-        new_size = size + byte_size(out)
-
-        if new_size > max_bytes do
-          _ = streaming_decompress_finish(stream)
-          {:error, :decompressed_too_large}
-        else
-          capped_decompress_loop(rest, stream, [acc, out], new_size, max_bytes)
-        end
-
-      {:error, reason} ->
-        _ = streaming_decompress_finish(stream)
-        {:error, reason}
     end
   end
 
