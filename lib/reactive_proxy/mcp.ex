@@ -280,6 +280,44 @@ defmodule ReactiveProxy.Mcp do
       description "Delete a variable."
     end
 
+    # Admin tools - Auth Profiles
+    tool :list_auth_profiles, ReactiveProxy.Mcp.AdminTools, :list_auth_profiles do
+      description "List host-bound authorization profiles for the current tenant. Secret values are masked."
+    end
+
+    tool :get_auth_profile, ReactiveProxy.Mcp.AdminTools, :get_auth_profile do
+      description "Get an auth profile by ID, including token cache status."
+    end
+
+    tool :create_auth_profile, ReactiveProxy.Mcp.AdminTools, :create_auth_profile do
+      description """
+      Create a host-bound authorization profile. Requires tenant_admin role.
+      Secrets are write-only: encrypted at rest and masked in the response.
+      """
+    end
+
+    tool :update_auth_profile, ReactiveProxy.Mcp.AdminTools, :update_auth_profile do
+      description "Update an auth profile. Only provided fields are changed. Requires tenant_admin role."
+    end
+
+    tool :delete_auth_profile, ReactiveProxy.Mcp.AdminTools, :delete_auth_profile do
+      description "Delete an auth profile. Requires tenant_admin role."
+    end
+
+    tool :set_auth_profile_token, ReactiveProxy.Mcp.AdminTools, :set_auth_profile_token do
+      description """
+      Paste a new static token for a profile, replacing the managed current
+      token. Only valid for grant_type: static_token. Requires tenant_admin role.
+      """
+    end
+
+    tool :fetch_auth_profile_token, ReactiveProxy.Mcp.AdminTools, :fetch_auth_profile_token do
+      description """
+      Force a token fetch for a profile now (e.g. verification). Never
+      returns the token value itself.
+      """
+    end
+
     # Settings tools
     tool :get_tenant_settings, ReactiveProxy.Mcp.SettingsTools, :get_tenant_settings do
       description """

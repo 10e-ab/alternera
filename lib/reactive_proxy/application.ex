@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Telemetry.PassthroughMetrics
   alias ReactiveProxy.Telemetry.RoutingRulesHandler
+  alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Testing.VariableSubstitutor
@@ -54,6 +55,9 @@ defmodule ReactiveProxy.Application do
 
     # Initialize variable substitutor cache
     VariableSubstitutor.init_cache()
+
+    # Initialize host-bound authorization profile matcher cache
+    AuthHostMatcher.init_cache()
 
     # Initialize test compilation status cache
     TestsStorage.init_cache()

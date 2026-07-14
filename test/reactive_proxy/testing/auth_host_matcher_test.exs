@@ -1,0 +1,118 @@
+defmodule ReactiveProxy.Testing.AuthHostMatcherTest do
+  @moduledoc """
+  Contract tests for `AuthHostMatcher` (025 FR-008 / FR-009).
+
+  Host matching compares a target hostname (case-insensitive) against enabled
+  profile patterns: exact beats wildcard; among wildcards the longest suffix
+  wins; disabled profiles never participate.
+  """
+  use ReactiveProxy.DataCase, async: false
+
+  alias ReactiveProxy.Testing.AuthHostMatcher
+  alias ReactiveProxy.Testing.AuthProfile
+
+  setup do
+    tenant = ReactiveProxy.TestHelpers.create_tenant()
+    on_exit(fn -> AuthHostMatcher.invalidate(tenant.id) end)
+    {:ok, tenant_id: tenant.id}
+  end
+
+  defp create_profile(tenant_id, attrs) do
+    base = %{
+      name: "P-#{System.unique_integer([:positive])}",
+      grant_type: :static_token,
+      static_token: "tok-static"
+    }
+
+    AuthProfile
+    |> Ash.Changeset.for_create(:create, Map.merge(base, attrs), tenant: tenant_id)
+    |> Ash.create!(tenant: tenant_id, authorize?: false)
+  end
+
+  describe "match/2" do
+    test "exact hostname match", %{tenant_id: tenant_id} do
+      profile = create_profile(tenant_id, %{host_pattern: "api.example.com"})
+
+      assert {:ok, matched} = AuthHostMatcher.match(tenant_id, "api.example.com")
+      assert matched.id == profile.id
+    end
+
+    test "match is case-insensitive on the host", %{tenant_id: tenant_id} do
+      create_profile(tenant_id, %{host_pattern: "api.example.com"})
+
+      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "API.Example.COM")
+    end
+
+    test "*.example.com matches one or more leading labels but not the apex",
+         %{tenant_id: tenant_id} do
+      create_profile(tenant_id, %{host_pattern: "*.example.com"})
+
+      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "a.example.com")
+      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "a.b.example.com")
+      assert :nomatch = AuthHostMatcher.match(tenant_id, "example.com")
+    end
+
+    test "exact pattern beats a wildcard that also matches", %{tenant_id: tenant_id} do
+      exact = create_profile(tenant_id, %{host_pattern: "api.example.com"})
+      _wild = create_profile(tenant_id, %{host_pattern: "*.example.com"})
+
+      assert {:ok, matched} = AuthHostMatcher.match(tenant_id, "api.example.com")
+      assert matched.id == exact.id
+    end
+
+    test "among wildcards, the longest suffix wins", %{tenant_id: tenant_id} do
+      _short = create_profile(tenant_id, %{host_pattern: "*.example.com"})
+      long = create_profile(tenant_id, %{host_pattern: "*.svc.example.com"})
+
+      assert {:ok, matched} = AuthHostMatcher.match(tenant_id, "a.svc.example.com")
+      assert matched.id == long.id
+    end
+
+    test "disabled profiles are ignored", %{tenant_id: tenant_id} do
+      create_profile(tenant_id, %{host_pattern: "api.example.com", enabled: false})
+
+      assert :nomatch = AuthHostMatcher.match(tenant_id, "api.example.com")
+    end
+
+    test "nil / empty host is :nomatch", %{tenant_id: tenant_id} do
+      create_profile(tenant_id, %{host_pattern: "api.example.com"})
+
+      assert :nomatch = AuthHostMatcher.match(tenant_id, nil)
+      assert :nomatch = AuthHostMatcher.match(tenant_id, "")
+    end
+
+    test "no matching profile is :nomatch", %{tenant_id: tenant_id} do
+      create_profile(tenant_id, %{host_pattern: "api.example.com"})
+
+      assert :nomatch = AuthHostMatcher.match(tenant_id, "other.example.org")
+    end
+  end
+
+  describe "host_of/1" do
+    test "extracts lowercased hostname, ignoring scheme/port/path" do
+      assert AuthHostMatcher.host_of("https://API.Example.com:8443/orders?x=1") ==
+               "api.example.com"
+
+      assert AuthHostMatcher.host_of("http://api.example.com/health") == "api.example.com"
+    end
+
+    test "unparseable / hostless input is nil" do
+      assert AuthHostMatcher.host_of("not a url") == nil
+      assert AuthHostMatcher.host_of("") == nil
+    end
+  end
+
+  describe "invalidate/1" do
+    test "drops the per-tenant cache so a later profile change is seen",
+         %{tenant_id: tenant_id} do
+      create_profile(tenant_id, %{host_pattern: "api.example.com"})
+      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "api.example.com")
+
+      # A fresh profile added out-of-band is not seen until the cache is dropped.
+      create_profile(tenant_id, %{host_pattern: "other.example.com"})
+      AuthHostMatcher.invalidate(tenant_id)
+
+      assert {:ok, _} = AuthHostMatcher.match(tenant_id, "other.example.com")
+    end
+  end
+end

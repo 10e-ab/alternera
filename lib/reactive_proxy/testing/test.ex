@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Testing.Test do
     :description,
     :type,
     :enabled,
+    :use_host_auth,
     :priority,
     :conditions,
     :assertions,
@@ -748,6 +749,14 @@ defmodule ReactiveProxy.Testing.Test do
       default true
       public? true
       description "Whether this test is active"
+    end
+
+    attribute :use_host_auth, :boolean do
+      allow_nil? false
+      default true
+      public? true
+
+      description "Whether host-bound authorization profiles inject a token for this probe (default on; off supports deliberate bad-auth tests)"
     end
 
     attribute :priority, :integer do

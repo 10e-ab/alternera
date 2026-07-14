@@ -1,0 +1,281 @@
+<div>
+  <.reactive_section
+    title="Authorization Profiles"
+    description="Bind a hostname pattern to OAuth2 or static-token credentials so probe/replay requests to that host are automatically authorized."
+  >
+    <:action :if={@is_admin}>
+      <.reactive_button
+        type="button"
+        variant="primary"
+        phx-click="show_create_profile_modal"
+        phx-target={@myself}
+        data-palette-section="Actions"
+        data-palette-action
+      >
+        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Profile
+      </.reactive_button>
+    </:action>
+
+    <.reactive_simple_table
+      id="auth-profiles-table"
+      rows={@profiles}
+      empty_message="No authorization profiles. Create one to automatically attach credentials to requests for a given host."
+      resizable={false}
+    >
+      <:col :let={profile} label="Name" class="w-48">
+        <span class="font-medium text-gray-900 dark:text-white">
+          {profile.name}
+        </span>
+      </:col>
+      <:col :let={profile} label="Host Pattern" class="w-56">
+        <code class="text-sm font-mono text-purple-600 dark:text-purple-400">
+          {profile.host_pattern}
+        </code>
+      </:col>
+      <:col :let={profile} label="Grant Type" class="w-56">
+        <span class="text-sm text-gray-700 dark:text-gray-300">
+          {grant_type_label(profile.grant_type)}
+        </span>
+      </:col>
+      <:col :let={profile} label="Enabled" class="w-24">
+        <.reactive_badge :if={profile.enabled} color="green" variant="pill">
+          Enabled
+        </.reactive_badge>
+        <.reactive_badge :if={!profile.enabled} color="gray" variant="pill">
+          Disabled
+        </.reactive_badge>
+      </:col>
+      <:col :let={profile} label="Token Status" class="flex-1 min-w-0">
+        <span class="text-sm text-gray-500 dark:text-gray-400">
+          {token_status_label(Map.get(@token_statuses, profile.id))}
+        </span>
+      </:col>
+      <:col :let={profile} label="Actions" class="w-40">
+        <div class="flex items-center space-x-2">
+          <button
+            type="button"
+            id={"fetch-token-#{profile.id}"}
+            phx-click="fetch_token_now"
+            phx-value-id={profile.id}
+            phx-target={@myself}
+            class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+            title="Fetch token now"
+          >
+            <.icon name="hero-arrow-path" class="w-4 h-4" />
+          </button>
+          <button
+            :if={@is_admin}
+            type="button"
+            id={"toggle-profile-#{profile.id}"}
+            phx-click="toggle_enabled"
+            phx-value-id={profile.id}
+            phx-target={@myself}
+            class="text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-300"
+            title={if profile.enabled, do: "Disable", else: "Enable"}
+          >
+            <.icon
+              name={if profile.enabled, do: "hero-pause", else: "hero-play"}
+              class="w-4 h-4"
+            />
+          </button>
+          <button
+            :if={@is_admin}
+            type="button"
+            id={"edit-profile-#{profile.id}"}
+            phx-click="edit_profile"
+            phx-value-id={profile.id}
+            phx-target={@myself}
+            class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+            title="Edit"
+          >
+            <.icon name="hero-pencil-square" class="w-4 h-4" />
+          </button>
+          <button
+            :if={@is_admin}
+            type="button"
+            id={"delete-profile-#{profile.id}"}
+            phx-click="delete_profile"
+            phx-value-id={profile.id}
+            phx-target={@myself}
+            data-confirm="Are you sure you want to delete this authorization profile?"
+            class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+            title="Delete"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+      </:col>
+    </.reactive_simple_table>
+  </.reactive_section>
+
+  <%!-- Profile Modal (create/edit) --%>
+  <.reactive_modal
+    :if={@is_admin}
+    id="auth-profile-modal"
+    show={@show_profile_modal}
+    title={
+      if @editing_profile, do: "Edit Authorization Profile", else: "New Authorization Profile"
+    }
+    on_cancel="hide_profile_modal"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <form
+        id="auth-profile-form"
+        phx-submit="save_profile"
+        phx-change="update_profile_form"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.reactive_alert_box
+          :if={@profile_form_error}
+          variant="error"
+          message={@profile_form_error}
+        />
+
+        <.reactive_input
+          label="Name"
+          type="text"
+          name="profile_form[name]"
+          value={@profile_form["name"]}
+          placeholder="e.g., ERP QA Keycloak"
+          required
+        />
+
+        <.reactive_input
+          label="Host Pattern"
+          type="text"
+          name="profile_form[host_pattern]"
+          value={@profile_form["host_pattern"]}
+          placeholder="e.g., api.example.com or *.example.com"
+          class="font-mono"
+          required
+        />
+
+        <.reactive_select
+          label="Grant Type"
+          name="profile_form[grant_type]"
+          value={@profile_form["grant_type"]}
+          options={grant_type_options()}
+          required
+        />
+
+        <%= if @profile_form["grant_type"] in ["oauth2_client_credentials", "oauth2_password", "oauth2_refresh_token"] do %>
+          <.reactive_input
+            label="Token URL"
+            type="text"
+            name="profile_form[token_url]"
+            value={@profile_form["token_url"]}
+            placeholder="https://idp.example.com/oauth2/token"
+            required
+          />
+
+          <.reactive_input
+            label="Client ID"
+            type="text"
+            name="profile_form[client_id]"
+            value={@profile_form["client_id"]}
+            required
+          />
+
+          <.reactive_input
+            label={secret_label("Client Secret", @editing_profile, :display_client_secret)}
+            type="password"
+            name="profile_form[client_secret]"
+            value={@profile_form["client_secret"]}
+            placeholder={secret_placeholder(@editing_profile, :display_client_secret)}
+          />
+
+          <.reactive_input
+            label="Scope"
+            type="text"
+            name="profile_form[scope]"
+            value={@profile_form["scope"]}
+            placeholder="optional"
+          />
+
+          <.reactive_select
+            label="Client Auth Method"
+            name="profile_form[client_auth_method]"
+            value={@profile_form["client_auth_method"]}
+            options={client_auth_method_options()}
+          />
+        <% end %>
+
+        <%= if @profile_form["grant_type"] == "oauth2_password" do %>
+          <.reactive_input
+            label="Username"
+            type="text"
+            name="profile_form[username]"
+            value={@profile_form["username"]}
+            required
+          />
+
+          <.reactive_input
+            label={secret_label("Password", @editing_profile, :display_password)}
+            type="password"
+            name="profile_form[password]"
+            value={@profile_form["password"]}
+            placeholder={secret_placeholder(@editing_profile, :display_password)}
+          />
+        <% end %>
+
+        <%= if @profile_form["grant_type"] == "oauth2_refresh_token" do %>
+          <.reactive_input
+            label={secret_label("Refresh Token", @editing_profile, :display_refresh_token)}
+            type="password"
+            name="profile_form[refresh_token]"
+            value={@profile_form["refresh_token"]}
+            placeholder={secret_placeholder(@editing_profile, :display_refresh_token)}
+          />
+        <% end %>
+
+        <%= if @profile_form["grant_type"] == "static_token" do %>
+          <.reactive_input
+            label={secret_label("Static Token", @editing_profile, :display_static_token)}
+            type="password"
+            name="profile_form[static_token]"
+            value={@profile_form["static_token"]}
+            placeholder={secret_placeholder(@editing_profile, :display_static_token)}
+          />
+
+          <.reactive_input
+            label="Expires At"
+            type="datetime-local"
+            name="profile_form[static_token_expires_at]"
+            value={@profile_form["static_token_expires_at"]}
+            help="Optional manual expiry for the static token"
+          />
+        <% end %>
+
+        <.reactive_input
+          label="Authorization Header Prefix"
+          type="text"
+          name="profile_form[header_prefix]"
+          value={@profile_form["header_prefix"]}
+          placeholder="Bearer"
+        />
+
+        <.reactive_checkbox
+          label="Enabled"
+          name="profile_form[enabled]"
+          checked={@profile_form["enabled"] == "true"}
+        />
+      </form>
+    </:body>
+    <:actions>
+      <.reactive_button
+        type="button"
+        variant="secondary"
+        phx-click="hide_profile_modal"
+        phx-target={@myself}
+      >
+        Cancel
+      </.reactive_button>
+      <.reactive_button type="submit" variant="primary" form="auth-profile-form">
+        {if @editing_profile, do: "Update", else: "Create"}
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
+</div>

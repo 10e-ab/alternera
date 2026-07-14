@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   # Tab components
   alias ReactiveProxyWeb.TenantShow.{
     ApiTab,
+    AuthorizationTab,
     CertificatesTab,
     NotificationsTab,
     ProxyUsersTab,
@@ -534,6 +535,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_info({:variables_tab_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:authorization_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 

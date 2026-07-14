@@ -11,9 +11,16 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.InternalAuth
   alias ReactiveProxy.Testing.Assertions.Evaluator
+  alias ReactiveProxy.Testing.AuthHeaderWriter
+  alias ReactiveProxy.Testing.AuthHostMatcher
+  alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.VariableSubstitutor
+
+  # Distinct failure marker for host-auth token acquisition failures so the
+  # execution record (and tests) can identify them (025 FR-019).
+  @auth_token_fetch_failed "auth_token_fetch_failed"
 
   @proxy_host "127.0.0.1"
   @default_timeout 30_000
@@ -98,6 +105,47 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       "[ProbeExecutor] Executing probe test #{original_test.id} (#{original_test.name}) to #{substituted_test.target_url}"
     )
 
+    case apply_host_auth(original_test, substituted_test, tenant_id, environment_id) do
+      {:ok, authed_test} ->
+        run_substituted_request(
+          original_test,
+          authed_test,
+          tenant_id,
+          environment_id,
+          variables,
+          variables_used,
+          triggered_by,
+          actor,
+          scenario_execution_id,
+          timeout
+        )
+
+      {:error, detail} ->
+        # Token acquisition failed: the probe MUST NOT be sent unauthorized.
+        create_auth_failure_execution(
+          original_test,
+          tenant_id,
+          environment_id,
+          detail,
+          triggered_by,
+          actor,
+          scenario_execution_id
+        )
+    end
+  end
+
+  defp run_substituted_request(
+         original_test,
+         substituted_test,
+         tenant_id,
+         environment_id,
+         variables,
+         variables_used,
+         triggered_by,
+         actor,
+         scenario_execution_id,
+         timeout
+       ) do
     request_sent_at = DateTime.utc_now()
     start_time = System.monotonic_time(:microsecond)
 
@@ -424,6 +472,103 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       _ ->
         []
     end)
+  end
+
+  # Host-bound authorization (025): when the probe's substituted target host
+  # matches an enabled AuthProfile, ensure a valid token and inject it into the
+  # Authorization header (preserving any existing header-name casing). Returns
+  # the (possibly header-updated) test, or an error detail when token
+  # acquisition fails so the caller can fail the probe loudly (FR-016/017/019).
+  defp apply_host_auth(test, substituted_test, tenant_id, environment_id) do
+    if host_auth_enabled?(test) do
+      host = AuthHostMatcher.host_of(substituted_test.target_url || "")
+
+      case AuthHostMatcher.match(tenant_id, host) do
+        {:ok, profile} ->
+          ensure_and_inject(substituted_test, tenant_id, profile, environment_id)
+
+        :nomatch ->
+          {:ok, substituted_test}
+      end
+    else
+      {:ok, substituted_test}
+    end
+  end
+
+  defp host_auth_enabled?(%Test{use_host_auth: false}), do: false
+  defp host_auth_enabled?(_test), do: true
+
+  defp ensure_and_inject(substituted_test, tenant_id, profile, environment_id) do
+    case AuthTokenCache.ensure_token(tenant_id, profile, environment_id) do
+      {:ok, %{token: token, header_prefix: prefix}} ->
+        headers =
+          AuthHeaderWriter.put_authorization(
+            substituted_test.request_headers || %{},
+            "#{prefix} #{token}"
+          )
+
+        {:ok, %{substituted_test | request_headers: headers}}
+
+      {:error, %{detail: detail}} ->
+        {:error, detail}
+    end
+  end
+
+  # Create a failed execution record when host-auth token acquisition fails.
+  defp create_auth_failure_execution(
+         test,
+         tenant_id,
+         environment_id,
+         detail,
+         triggered_by,
+         actor,
+         scenario_execution_id
+       ) do
+    Logger.error(
+      "[ProbeExecutor] Host-auth token acquisition failed for test #{test.id} (#{test.name}): #{detail}"
+    )
+
+    now = DateTime.utc_now()
+
+    execution_attrs = %{
+      tenant_id: tenant_id,
+      test_id: test.id,
+      scenario_execution_id: scenario_execution_id,
+      environment_id: environment_id,
+      variables_used: %{},
+      match_type: :conditions,
+      matched_conditions: %{},
+      execution_type: :probe,
+      execution_result: :error,
+      assertion_results: %{},
+      failure_reason: "#{@auth_token_fetch_failed}: #{detail}",
+      execution_duration_us: 0,
+      response_time_us: 0,
+      request_snapshot: %{},
+      triggered_by: triggered_by,
+      request_sent_at: now,
+      response_received_at: now
+    }
+
+    case Ash.create(TestExecution, execution_attrs,
+           tenant: tenant_id,
+           actor: ReactiveProxy.SystemActor.new()
+         ) do
+      {:ok, execution} ->
+        update_test_execution_status(test, :error, actor)
+
+        Phoenix.PubSub.broadcast(
+          ReactiveProxy.PubSub,
+          "tenant:#{tenant_id}:tests",
+          {:test_execution, execution.test_id, execution.execution_result}
+        )
+
+        {:ok, execution}
+
+      {:error, error} ->
+        Logger.error("[ProbeExecutor] Failed to create execution record: #{inspect(error)}")
+        {:error, error}
+    end
   end
 
   # Create a failed execution record when a variable is missing

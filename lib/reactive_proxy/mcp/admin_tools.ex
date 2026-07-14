@@ -8,9 +8,25 @@ defmodule ReactiveProxy.Mcp.AdminTools do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Testing.AuthProfile
+  alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxy.Testing.Variable
   require Ash.Query
   require Logger
+
+  @auth_profile_grant_types [
+    :oauth2_client_credentials,
+    :oauth2_password,
+    :oauth2_refresh_token,
+    :static_token
+  ]
+
+  @auth_profile_masks [
+    :display_client_secret,
+    :display_password,
+    :display_refresh_token,
+    :display_static_token
+  ]
 
   actions do
     # --- User Lookup ---
@@ -878,6 +894,370 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         end
       end
     end
+
+    # --- Auth Profiles ---
+
+    action :list_auth_profiles, :map do
+      description """
+      List host-bound authorization profiles for the current tenant.
+
+      Secret values are masked. Use get_auth_profile for token status.
+      """
+
+      argument :limit, :integer do
+        description "Maximum number of results"
+        default 100
+        constraints max: 1000, min: 1
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          import Ash.Query
+
+          query =
+            AuthProfile
+            |> filter(tenant_id == ^tenant_id)
+            |> sort(host_pattern: :asc)
+            |> limit(input.arguments[:limit] || 100)
+            |> load(@auth_profile_masks)
+
+          case Ash.read(query, opts) do
+            {:ok, profiles} ->
+              {:ok,
+               %{
+                 auth_profiles: Enum.map(profiles, &format_auth_profile/1),
+                 count: length(profiles)
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to list auth profiles: #{inspect(error)}")
+              {:error, "Failed to list auth profiles: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_auth_profiles: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_auth_profile, :map do
+      description "Get an auth profile by ID, including token status."
+
+      argument :auth_profile_id, :string do
+        description "UUID of the auth profile"
+        allow_nil? false
+      end
+
+      argument :environment_id, :string do
+        description "Environment ID scope for token status (optional)"
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          get_opts = Keyword.put(get_opts(opts), :load, @auth_profile_masks)
+
+          case Ash.get(AuthProfile, input.arguments[:auth_profile_id], get_opts) do
+            {:ok, nil} ->
+              {:error, "Auth profile not found"}
+
+            {:ok, profile} ->
+              token_status =
+                AuthTokenCache.status(tenant_id, profile.id, input.arguments[:environment_id])
+
+              {:ok,
+               Map.put(
+                 format_auth_profile(profile),
+                 :token_status,
+                 format_token_status(token_status)
+               )}
+
+            {:error, error} ->
+              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              {:error, "Failed to get auth profile: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_auth_profile: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_auth_profile, :map do
+      description """
+      Create a host-bound authorization profile. Requires tenant_admin role.
+
+      Secret arguments (client_secret, password, refresh_token, static_token)
+      are write-only: encrypted at rest and masked in the response.
+      """
+
+      argument :name, :string, allow_nil?: false
+      argument :host_pattern, :string, allow_nil?: false
+
+      argument :grant_type, :atom do
+        allow_nil? false
+        constraints one_of: @auth_profile_grant_types
+      end
+
+      argument :token_url, :string, description: "OAuth2 token endpoint URL; may contain {{VARS}}"
+      argument :client_id, :string, description: "OAuth2 client id; may contain {{VARS}}"
+      argument :client_secret, :string, sensitive?: true
+      argument :username, :string, description: ":oauth2_password only; may contain {{VARS}}"
+      argument :password, :string, sensitive?: true
+      argument :refresh_token, :string, sensitive?: true
+      argument :static_token, :string, sensitive?: true
+      argument :static_token_expires_at, :utc_datetime_usec
+      argument :scope, :string, description: "OAuth2 scope; may contain {{VARS}}"
+
+      argument :client_auth_method, :atom do
+        description "How client credentials are sent: body or basic_header"
+        constraints one_of: [:body, :basic_header]
+      end
+
+      argument :header_prefix, :string,
+        description: "Prefix written before the token in the Authorization header"
+
+      argument :enabled, :boolean
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          attrs =
+            input.arguments
+            |> Map.put(:tenant_id, tenant_id)
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+          case Ash.create(AuthProfile, attrs, opts) do
+            {:ok, profile} ->
+              {:ok, format_auth_profile(load_auth_profile_masks!(profile, opts))}
+
+            {:error, error} ->
+              Logger.error("Failed to create auth profile: #{inspect(error)}")
+              {:error, "Failed to create auth profile: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_auth_profile: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :update_auth_profile, :map do
+      description "Update an auth profile. Only provided fields are changed."
+
+      argument :auth_profile_id, :string do
+        description "UUID of the auth profile"
+        allow_nil? false
+      end
+
+      argument :name, :string
+      argument :host_pattern, :string
+
+      argument :grant_type, :atom do
+        constraints one_of: @auth_profile_grant_types
+      end
+
+      argument :token_url, :string
+      argument :client_id, :string
+      argument :client_secret, :string, sensitive?: true
+      argument :username, :string
+      argument :password, :string, sensitive?: true
+      argument :refresh_token, :string, sensitive?: true
+      argument :static_token, :string, sensitive?: true
+      argument :static_token_expires_at, :utc_datetime_usec
+      argument :scope, :string
+
+      argument :client_auth_method, :atom do
+        constraints one_of: [:body, :basic_header]
+      end
+
+      argument :header_prefix, :string
+      argument :enabled, :boolean
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(AuthProfile, input.arguments[:auth_profile_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Auth profile not found"}
+
+            {:ok, profile} ->
+              attrs =
+                input.arguments
+                |> Map.drop([:auth_profile_id])
+                |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+              case Ash.update(profile, attrs, opts) do
+                {:ok, updated} ->
+                  {:ok, format_auth_profile(load_auth_profile_masks!(updated, opts))}
+
+                {:error, error} ->
+                  Logger.error("Failed to update auth profile: #{inspect(error)}")
+                  {:error, "Failed to update auth profile: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              {:error, "Failed to get auth profile: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in update_auth_profile: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_auth_profile, :map do
+      description "Delete an auth profile."
+
+      argument :auth_profile_id, :string do
+        description "UUID of the auth profile"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(AuthProfile, input.arguments[:auth_profile_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Auth profile not found"}
+
+            {:ok, profile} ->
+              case Ash.destroy(profile, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, auth_profile_id: input.arguments[:auth_profile_id]}}
+
+                {:error, error} ->
+                  Logger.error("Failed to delete auth profile: #{inspect(error)}")
+                  {:error, "Failed to delete auth profile: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              {:error, "Failed to get auth profile: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_auth_profile: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :set_auth_profile_token, :map do
+      description """
+      Paste a new static token for a profile, replacing the managed current
+      token. Only valid for grant_type: static_token.
+      """
+
+      argument :auth_profile_id, :string do
+        description "UUID of the auth profile"
+        allow_nil? false
+      end
+
+      argument :static_token, :string do
+        description "New static token value"
+        allow_nil? false
+        sensitive? true
+      end
+
+      argument :static_token_expires_at, :utc_datetime_usec,
+        description: "Optional manual expiry (ISO8601)"
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(AuthProfile, input.arguments[:auth_profile_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Auth profile not found"}
+
+            {:ok, %{grant_type: :static_token} = profile} ->
+              attrs =
+                %{
+                  static_token: input.arguments[:static_token],
+                  static_token_expires_at: input.arguments[:static_token_expires_at]
+                }
+                |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+              case Ash.update(profile, attrs, Keyword.put(opts, :action, :set_static_token)) do
+                {:ok, updated} ->
+                  {:ok, format_auth_profile(load_auth_profile_masks!(updated, opts))}
+
+                {:error, error} ->
+                  Logger.error("Failed to set auth profile token: #{inspect(error)}")
+                  {:error, "Failed to set auth profile token: #{inspect(error)}"}
+              end
+
+            {:ok, _profile} ->
+              {:error, "set_auth_profile_token is only valid for grant_type: static_token"}
+
+            {:error, error} ->
+              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              {:error, "Failed to get auth profile: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in set_auth_profile_token: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :fetch_auth_profile_token, :map do
+      description """
+      Force a token fetch for a profile now (e.g. verification). Never
+      returns the token value itself.
+      """
+
+      argument :auth_profile_id, :string do
+        description "UUID of the auth profile"
+        allow_nil? false
+      end
+
+      argument :environment_id, :string, description: "Environment ID scope (optional)"
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          case Ash.get(AuthProfile, input.arguments[:auth_profile_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Auth profile not found"}
+
+            {:ok, profile} ->
+              environment_id = input.arguments[:environment_id]
+
+              case AuthTokenCache.fetch_now(tenant_id, profile, environment_id) do
+                {:ok, _token} ->
+                  status = AuthTokenCache.status(tenant_id, profile.id, environment_id)
+                  {:ok, %{ok: true, expires_at: status.expires_at}}
+
+                {:error, %{detail: detail}} ->
+                  {:ok, %{ok: false, error: detail}}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get auth profile: #{inspect(error)}")
+              {:error, "Failed to get auth profile: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in fetch_auth_profile_token: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
   end
 
   policies do
@@ -927,6 +1307,24 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :variables}
 
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+    end
+
+    # Auth profile reads (incl. forcing a verification token fetch): any
+    # authenticated role may read/verify.
+    policy action([:list_auth_profiles, :get_auth_profile, :fetch_auth_profile_token]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # Auth profile writes: tenant_admin only (holds live upstream credentials,
+    # intentionally stricter than Variable).
+    policy action([
+             :create_auth_profile,
+             :update_auth_profile,
+             :delete_auth_profile,
+             :set_auth_profile_token
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end
 
@@ -998,6 +1396,49 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       updated_at: var.updated_at
     }
   end
+
+  defp format_auth_profile(profile) do
+    %{
+      id: profile.id,
+      name: profile.name,
+      host_pattern: profile.host_pattern,
+      grant_type: to_string(profile.grant_type),
+      token_url: profile.token_url,
+      client_id: profile.client_id,
+      client_secret: profile.display_client_secret,
+      username: profile.username,
+      password: profile.display_password,
+      refresh_token: profile.display_refresh_token,
+      static_token: profile.display_static_token,
+      static_token_expires_at: profile.static_token_expires_at,
+      scope: profile.scope,
+      client_auth_method: to_string(profile.client_auth_method),
+      header_prefix: profile.header_prefix,
+      enabled: profile.enabled
+    }
+  end
+
+  defp format_token_status(%{
+         state: state,
+         expires_at: expires_at,
+         fetched_at: fetched_at,
+         last_result: last_result
+       }) do
+    %{
+      state: to_string(state),
+      expires_at: expires_at,
+      fetched_at: fetched_at,
+      last_result: format_last_result(last_result)
+    }
+  end
+
+  defp format_last_result(:ok), do: "ok"
+  defp format_last_result(nil), do: nil
+  defp format_last_result({:error, detail}), do: detail
+
+  # Secret masking calculations aren't loaded by default; ensure they're
+  # present before formatting a create/update/set-token result.
+  defp load_auth_profile_masks!(profile, opts), do: Ash.load!(profile, @auth_profile_masks, opts)
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

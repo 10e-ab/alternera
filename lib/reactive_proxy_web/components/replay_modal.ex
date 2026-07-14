@@ -42,6 +42,10 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.ReplayExecutor
+  alias ReactiveProxy.Testing.AuthHeaderWriter
+  alias ReactiveProxy.Testing.AuthHostMatcher
+  alias ReactiveProxy.Testing.AuthProfile
+  alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxyWeb.JsonFormatter
 
   # Headers not surfaced for editing: framing headers are recomputed by the
@@ -104,6 +108,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     |> assign_new(:masking_enabled, fn -> false end)
     |> assign_new(:mask_headers, fn -> [] end)
     |> assign_new(:mask_query_params, fn -> [] end)
+    |> assign_new(:auth_profile_match, fn -> nil end)
+    |> assign_new(:reauthorize, fn -> false end)
   end
 
   defp load_exchange(socket, exchange_id) do
@@ -123,6 +129,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
         # Rows hold the real (recorded) param values; the URL shown masks any
         # masked param so the recorded secret never lands in the URL field.
         params = derive_params(url, socket.assigns, [])
+        display_url = rebuild_url(url, params)
 
         socket
         |> assign(
@@ -130,7 +137,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           exchange_record: exchange,
           method: exchange.method || "GET",
           client_protocol: exchange.client_protocol || "HTTP/1.1",
-          url: rebuild_url(url, params),
+          url: display_url,
           params: params,
           headers: build_header_rows(exchange.request_headers, socket.assigns),
           body: if(body_lock == nil, do: body || "", else: ""),
@@ -148,6 +155,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           response_headers: %{},
           response_error: nil
         )
+        |> compute_auth_match(display_url)
 
       {:error, error} ->
         Logger.warning("[ReplayModal] Failed to load exchange #{exchange_id}: #{inspect(error)}")
@@ -242,6 +250,63 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   defp mask_token, do: DataMasker.mask_value()
 
+  # Recomputes the host-bound auth-profile match (025 FR-008/FR-009/FR-023)
+  # against the current URL's host and stores it in `:auth_profile_match`.
+  # When the URL no longer matches an enabled profile, `:reauthorize` is reset
+  # to false — there's nothing left to re-authorize against.
+  defp compute_auth_match(socket, url) do
+    case match_auth_profile(socket.assigns[:tenant_id], url) do
+      {:ok, profile} -> assign(socket, auth_profile_match: profile)
+      :nomatch -> assign(socket, auth_profile_match: nil, reauthorize: false)
+    end
+  end
+
+  defp match_auth_profile(nil, _url), do: :nomatch
+
+  defp match_auth_profile(tenant_id, url),
+    do: AuthHostMatcher.match(tenant_id, AuthHostMatcher.host_of(url))
+
+  defp grant_type_label(:oauth2_client_credentials), do: "OAuth2 Client Credentials"
+  defp grant_type_label(:oauth2_password), do: "OAuth2 Password"
+  defp grant_type_label(:oauth2_refresh_token), do: "OAuth2 Refresh Token"
+  defp grant_type_label(:static_token), do: "Static Token"
+  defp grant_type_label(other), do: to_string(other)
+
+  @doc """
+  Resolves the header tuples to actually send for a replay, given the
+  re-authorize toggle and the current host-bound auth-profile match (025
+  FR-020/FR-021/FR-024).
+
+  When `reauthorize?` is false, or there is no matching enabled profile, the
+  base tuples are returned byte-identically — zero behavior change from the
+  pre-025 replay path (FR-021). When true and a profile matches, a token is
+  fetched (`AuthTokenCache.ensure_token/3`, with a `nil` environment_id — replay
+  has no environment concept) and written into the Authorization header
+  (`AuthHeaderWriter.put_authorization/2`, preserving any existing header's
+  casing). A token-fetch failure surfaces its detail as an error — the replay
+  is not sent (FR-024).
+  """
+  @spec resolve_outgoing_headers(
+          boolean(),
+          AuthProfile.t() | nil,
+          String.t() | nil,
+          [{String.t(), String.t()}]
+        ) :: {:ok, [{String.t(), String.t()}]} | {:error, String.t()}
+  def resolve_outgoing_headers(reauthorize, profile, tenant_id, headers)
+
+  def resolve_outgoing_headers(false, _profile, _tenant_id, headers), do: {:ok, headers}
+  def resolve_outgoing_headers(_reauthorize, nil, _tenant_id, headers), do: {:ok, headers}
+
+  def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers) do
+    case AuthTokenCache.ensure_token(tenant_id, profile, nil) do
+      {:ok, %{token: token, header_prefix: prefix}} ->
+        {:ok, AuthHeaderWriter.put_authorization(headers, prefix <> " " <> token)}
+
+      {:error, %{detail: detail}} ->
+        {:error, detail}
+    end
+  end
+
   @impl true
   def handle_event("close_replay", _params, socket) do
     {:noreply,
@@ -271,19 +336,23 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       |> assign(mode: form_params["mode"] || socket.assigns.mode)
       # An unchecked checkbox is absent from form params.
       |> assign(record_exchange: form_params["record_exchange"] == "true")
+      |> assign(reauthorize: form_params["reauthorize"] == "true")
 
     socket =
       case target do
         ["url" | _] ->
           # URL is the source of truth: re-derive the query-param rows, keeping
           # the previous rows so masked params' real values survive (the URL
-          # shows them as the mask token).
+          # shows them as the mask token). The auth-profile match is
+          # recomputed against the new host (FR-023).
           url = form_params["url"] || ""
 
-          assign(socket,
+          socket
+          |> assign(
             url: url,
             params: derive_params(url, socket.assigns, socket.assigns.params)
           )
+          |> compute_auth_match(url)
 
         ["params" | _] ->
           # Param rows changed: rebuild the URL's query string.
@@ -335,6 +404,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   def handle_event("send_replay", _params, socket) do
     mode = mode_atom(socket.assigns.mode)
+    tenant_id = socket.assigns[:tenant_id]
+    reauthorize = socket.assigns.reauthorize
+    profile = socket.assigns.auth_profile_match
 
     request = %{
       method: socket.assigns.method,
@@ -343,7 +415,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       body: outgoing_body(socket.assigns),
       client_protocol: socket.assigns.client_protocol,
       mode: mode,
-      tenant_id: socket.assigns[:tenant_id],
+      tenant_id: tenant_id,
       record_exchange: socket.assigns.record_exchange
     }
 
@@ -359,7 +431,15 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
         # drift if the user changes the selector while the result is shown.
         replay_summary: %{mode: socket.assigns.mode, recorded: will_record?(socket.assigns)}
       )
-      |> start_async(:send_replay, fn -> ReplayExecutor.replay(request) end)
+      |> start_async(:send_replay, fn ->
+        # Token fetch (when re-authorizing) happens here, off the LiveView
+        # process, so the UI stays responsive. When not re-authorizing (or no
+        # profile matches), this is byte-identical to the pre-025 send (FR-021).
+        with {:ok, headers} <-
+               resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers) do
+          ReplayExecutor.replay(%{request | headers: headers})
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -861,6 +941,35 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   <span :if={@mode == "direct"} class="text-xs text-gray-400 dark:text-gray-500">
                     Bypasses the proxy — no rules, mocks, or recording.
                   </span>
+                </div>
+
+                <%!-- Host-bound auth-profile match indicator (025 FR-020/FR-022/FR-023) --%>
+                <div
+                  :if={@auth_profile_match}
+                  id="replay-auth-indicator"
+                  class="mt-3 flex items-center gap-3 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2 text-sm"
+                >
+                  <.icon name="hero-key" class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span class="text-gray-700 dark:text-gray-200">
+                    Auth profile match: <span class="font-medium">{@auth_profile_match.name}</span>
+                    <span class="text-xs text-gray-500 dark:text-gray-400">
+                      ({grant_type_label(@auth_profile_match.grant_type)})
+                    </span>
+                  </span>
+
+                  <label class="ml-auto flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      id="replay-reauthorize"
+                      name="reauthorize"
+                      value="true"
+                      checked={@reauthorize}
+                      class="rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span class="text-gray-600 dark:text-gray-400">
+                      Re-authorize before sending (replaces recorded Authorization header)
+                    </span>
+                  </label>
                 </div>
 
                 <%!-- Tabs --%>

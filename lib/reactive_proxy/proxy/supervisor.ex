@@ -86,6 +86,11 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # Must start before HttpProxyServer so the Authenticator can consume
           # tokens on the first request.
           ReactiveProxy.Proxy.InternalAuth,
+          # In-memory single-flight cache of host-bound authorization tokens
+          # (025). ETS-in-init + re-acquire-on-restart, so ordering is not
+          # load-bearing; kept next to InternalAuth as it serves the same
+          # probe/replay executors.
+          ReactiveProxy.Testing.AuthTokenCache,
           # Reaps per-connection handler processes for ConnectionTracker cleanup.
           # Must start before AcceptWorkerSupervisor so workers can hand off
           # handler monitoring to it instead of blocking their own accept loops.
