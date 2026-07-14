@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
 
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.SSL.TenantCertificate
 
   alias ReactiveProxy.Testing.Test
 
@@ -134,7 +135,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   # Authoritative (DB, not the async settings cache) so the "no active CA"
   # banner flips the instant a cert is activated/deactivated on the Certs tab.
   defp tenant_has_active_ca?(tenant_id) do
-    case ReactiveProxy.SSL.TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
+    case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id,
            not_found_error?: false

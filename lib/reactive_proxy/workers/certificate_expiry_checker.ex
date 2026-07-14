@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   import Ash.Expr
 
   alias ReactiveProxy.Accounts.{Notification, Tenant}
-  alias ReactiveProxy.SSL.{TenantCertificate, UpstreamCaCertificate}
+  alias ReactiveProxy.SSL.{CaNotifications, TenantCertificate, UpstreamCaCertificate}
 
   @error_threshold_days 7
   @warning_threshold_days 30
@@ -46,7 +46,7 @@ defmodule ReactiveProxy.Workers.CertificateExpiryChecker do
   defp check_tenant_certificates(tenant, actor) do
     # Keep the "no active CA -> 100% HTTPS passthrough" warning in sync (own
     # broadcast on change). Independent of the expiry notifications below.
-    ReactiveProxy.SSL.CaNotifications.reconcile(tenant.id, actor)
+    CaNotifications.reconcile(tenant.id, actor)
 
     now = DateTime.utc_now()
     threshold = DateTime.add(now, @warning_threshold_days, :day)
