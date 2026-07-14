@@ -86,8 +86,9 @@ defmodule ReactiveProxy.SSL.TenantCaProvisioner do
     }
 
     with {:ok, %{cert_pem: cert_pem, key_pem: key_pem, metadata: metadata}} <-
-           CertificateHelper.generate_ca_certificate(gen_params),
-         encrypted_key = CertificateHelper.encrypt_private_key(key_pem, tenant_id) do
+           CertificateHelper.generate_ca_certificate(gen_params) do
+      encrypted_key = CertificateHelper.encrypt_private_key(key_pem, tenant_id)
+
       TenantCertificate.create(
         %{
           tenant_id: tenant_id,

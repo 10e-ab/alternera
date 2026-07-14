@@ -69,15 +69,13 @@ defmodule ReactiveProxy.SSL.TenantCaBackfill do
   end
 
   defp backfill_tenant(%{id: tenant_id, name: name}, activate?, acc) do
-    cond do
-      has_any_certificate?(tenant_id) ->
-        %{acc | skipped: acc.skipped + 1}
-
-      true ->
-        case provision(tenant_id, name, activate?) do
-          :ok -> %{acc | provisioned: acc.provisioned + 1}
-          :error -> %{acc | failed: acc.failed + 1}
-        end
+    if has_any_certificate?(tenant_id) do
+      %{acc | skipped: acc.skipped + 1}
+    else
+      case provision(tenant_id, name, activate?) do
+        :ok -> %{acc | provisioned: acc.provisioned + 1}
+        :error -> %{acc | failed: acc.failed + 1}
+      end
     end
   end
 
