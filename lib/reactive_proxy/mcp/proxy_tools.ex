@@ -344,7 +344,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       result =
         if exchange.request_body_size && exchange.request_body_size > 0 do
           Map.merge(result, %{
-            request_body: get_body_summary_for_exchange(exchange, :request),
+            request_body: get_body_summary_for_exchange(exchange, :request, tenant_id),
             request_body_size: exchange.request_body_size,
             request_content_type: exchange.request_content_type,
             request_body_info: get_body_info(exchange, :request)
@@ -368,7 +368,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         response_data =
           if exchange.response_body_size && exchange.response_body_size > 0 do
             Map.merge(response_data, %{
-              response_body: get_body_summary_for_exchange(exchange, :response),
+              response_body: get_body_summary_for_exchange(exchange, :response, tenant_id),
               response_body_size: exchange.response_body_size,
               response_content_type: exchange.response_content_type,
               response_body_info: get_body_info(exchange, :response)
@@ -385,7 +385,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Get a summary of body content for exchanges
-  defp get_body_summary_for_exchange(exchange, type) do
+  defp get_body_summary_for_exchange(exchange, type, tenant_id) do
     {text_body, binary_body, body_size} =
       case type do
         :request ->
@@ -398,8 +398,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
     cond do
       text_body && text_body != "" ->
-        # Return first 500 characters
-        String.slice(text_body, 0, 500)
+        # Mask per tenant mask_body_patterns BEFORE slicing (a masked span may
+        # straddle the cut), then return the first 500 characters.
+        text_body
+        |> DataMasker.mask_body(tenant_id)
+        |> String.slice(0, 500)
 
       binary_body ->
         "[Binary content - #{format_file_size(body_size)}]"
@@ -509,7 +512,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   # Save body content directly to a file, bypassing MCP size limits
-  defp save_body_to_file(exchange, body_type, file_path, _tenant_id) do
+  defp save_body_to_file(exchange, body_type, file_path, tenant_id) do
     require Logger
     alias ReactiveProxy.BodyStorage
 
@@ -521,10 +524,21 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       storage_result = build_storage_result(body_fields)
 
       with {:ok, body_content} <- retrieve_body_content(storage_result),
+           body_content = mask_text_body_content(body_content, body_fields, tenant_id),
            :ok <- ensure_directory_exists(file_path),
            :ok <- write_body_file(file_path, body_content, body_type, body_fields.body_size) do
         {:ok, build_save_success_result(file_path, body_fields)}
       end
+    end
+  end
+
+  # Saved files leave the server like any MCP response — mask text bodies per
+  # the tenant's mask_body_patterns; binary bodies are best-effort (unmasked).
+  defp mask_text_body_content(body_content, body_fields, tenant_id) do
+    if ReactiveProxy.BodyStorage.is_binary_content?(body_content, body_fields.content_type || "") do
+      body_content
+    else
+      DataMasker.mask_body(body_content, tenant_id)
     end
   end
 
@@ -619,19 +633,25 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     }
   end
 
-  # Format body content for MCP response, respecting size limits
+  # Format body content for MCP response, respecting size limits.
+  # Text bodies are masked per the tenant's mask_body_patterns before they
+  # leave the server — same display-time rule as the exchange UI. Binary
+  # bodies are best-effort (returned unmasked, like the UI's hex preview).
   defp format_body_for_mcp(
          body_content,
          content_type,
          original_size,
          storage_type,
          was_truncated_at_storage,
-         _tenant_id
+         tenant_id
        ) do
     alias ReactiveProxy.BodyStorage
 
     # Determine if content is binary
     is_binary_content = BodyStorage.is_binary_content?(body_content, content_type || "")
+
+    body_content =
+      if is_binary_content, do: body_content, else: DataMasker.mask_body(body_content, tenant_id)
 
     {content, encoding, returned_size, mcp_truncated} =
       if is_binary_content do
