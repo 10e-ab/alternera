@@ -506,10 +506,20 @@ config :reactive_proxy,
       ~s("token"\\s*:\\s*"[^"]*"),
       ~s("api_key"\\s*:\\s*"[^"]*"),
       ~s("apiKey"\\s*:\\s*"[^"]*"),
-      # OAuth patterns
+      # OAuth/OIDC credential fields, JSON bodies (token-endpoint responses).
+      # NOTE: the ~s("token"...) pattern above requires a leading quote, so it
+      # does NOT cover "access_token"/"refresh_token" — they need their own.
+      ~s("client_secret"\\s*:\\s*"[^"]*"),
+      ~s("access_token"\\s*:\\s*"[^"]*"),
+      ~s("refresh_token"\\s*:\\s*"[^"]*"),
+      ~s("id_token"\\s*:\\s*"[^"]*"),
+      # OAuth/login credential fields, form-encoded bodies (token requests,
+      # login forms)
       ~s(client_secret=[^&\\s]+),
       ~s(access_token=[^&\\s]+),
-      ~s(refresh_token=[^&\\s]+)
+      ~s(refresh_token=[^&\\s]+),
+      ~s(id_token=[^&\\s]+),
+      ~s(password=[^&\\s]+)
     ],
     # Redaction - permanently remove sensitive data before storage
     redact_headers: [],

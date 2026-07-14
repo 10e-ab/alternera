@@ -54,6 +54,37 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert Enum.any?(patterns, &String.contains?(&1, "password"))
     end
 
+    test "default mask_body_patterns fully mask a token-endpoint exchange" do
+      alias ReactiveProxy.DataMasker
+
+      patterns = Defaults.mask_body_patterns()
+
+      # Token-endpoint request (form-encoded) and response (JSON) — the
+      # credential values must all be masked, the non-secret fields kept.
+      request =
+        "grant_type=password&client_id=demo&client_secret=s3cret-1" <>
+          "&username=jo&password=pw-2&refresh_token=rt-3"
+
+      masked_request = DataMasker.mask_body_with_patterns(request, patterns)
+
+      refute masked_request =~ "s3cret-1"
+      refute masked_request =~ "pw-2"
+      refute masked_request =~ "rt-3"
+      assert masked_request =~ "grant_type=password"
+      assert masked_request =~ "client_id=demo"
+
+      response =
+        ~s({"access_token":"at-4","token_type":"Bearer","expires_in":180,) <>
+          ~s("refresh_token":"rt-5","id_token":"idt-6"})
+
+      masked_response = DataMasker.mask_body_with_patterns(response, patterns)
+
+      refute masked_response =~ "at-4"
+      refute masked_response =~ "rt-5"
+      refute masked_response =~ "idt-6"
+      assert masked_response =~ "expires_in"
+    end
+
     test "redact_headers/0 returns list (default empty)" do
       headers = Defaults.redact_headers()
       assert is_list(headers)
