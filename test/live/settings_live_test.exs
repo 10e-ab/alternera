@@ -137,20 +137,7 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
   end
 
   describe "SSL certificates tab" do
-    test "displays application CA certificate download", %{conn: conn, user: user} do
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/settings?settings_tab=certificates")
-
-      html = render(view)
-
-      # Should show application CA certificate
-      assert html =~ "Application CA Certificate"
-      assert html =~ "Default"
-      assert html =~ "/download-certificate"
-    end
-
-    test "shows 'Currently Active' badge when no tenant certificates exist", %{
+    test "shows no-active-CA warning when the tenant has no active CA", %{
       conn: conn,
       user: user
     } do
@@ -160,9 +147,23 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
 
       html = render(view)
 
-      # Application CA should show as currently active
-      assert html =~ "Currently Active"
-      assert html =~ "Currently in use for all SSL interception"
+      # No system/app CA anymore — a tenant with no active CA cannot intercept
+      # HTTPS, so the tab surfaces a warning instead of a CA download.
+      assert html =~ "No active CA"
+      assert html =~ "HTTPS interception disabled"
+      refute html =~ "/download-certificate"
+    end
+
+    test "does not reference the removed application CA", %{conn: conn, user: user} do
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=certificates")
+
+      html = render(view)
+
+      assert html =~ "SSL Certificates"
+      assert html =~ "there is no shared application CA"
+      refute html =~ "Application CA Certificate"
     end
 
     test "displays tenant certificates with active status", %{
@@ -211,7 +212,7 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
       assert html =~ "/api/certificates/tenant/"
     end
 
-    test "shows application CA as fallback when tenant cert is active", %{
+    test "shows the active tenant CA card when a tenant cert is active", %{
       conn: conn,
       user: user,
       tenant: tenant
@@ -242,9 +243,12 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
 
       html = render(view)
 
-      # Application CA should show as fallback
-      assert html =~ "Available as fallback"
-      refute html =~ "Currently Active"
+      # The active tenant CA drives the guide — its card is shown, not a warning.
+      # The download link targets the CA cert by id (download_tenant_ca/:id).
+      assert html =~ "Active Tenant CA"
+      assert html =~ "Active CA"
+      assert html =~ "/api/certificates/tenant/#{cert.id}/download"
+      refute html =~ "No active CA"
     end
 
     test "switches to certificates tab via settings_tab parameter", %{conn: conn, user: user} do
@@ -262,8 +266,8 @@ defmodule ReactiveProxyWeb.SettingsLiveTest do
       |> render_click()
 
       html = render(view)
-      assert html =~ "Application CA Certificate"
-      assert html =~ "Download certificates to enable HTTPS interception"
+      assert html =~ "SSL Certificates"
+      assert html =~ "enable HTTPS interception"
     end
   end
 

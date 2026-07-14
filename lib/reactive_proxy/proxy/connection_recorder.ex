@@ -37,6 +37,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         target_port: attrs[:target_port],
         connected_at: now,
         tenant_id: dump_uuid(attrs[:tenant_id]),
+        instance_id: ReactiveProxy.InstanceIdentity.id(),
         inserted_at: now,
         updated_at: now
       }
@@ -271,6 +272,7 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         max_concurrent_streams: attrs[:max_concurrent_streams],
         connected_at: now,
         tenant_id: dump_uuid(attrs[:tenant_id]),
+        instance_id: ReactiveProxy.InstanceIdentity.id(),
         inserted_at: now,
         updated_at: now
       }

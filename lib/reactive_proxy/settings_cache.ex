@@ -622,14 +622,33 @@ defmodule ReactiveProxy.SettingsCache do
 
   # Helper function to get active certificate ID from database for a specific tenant
   defp get_active_certificate_id_for_tenant(tenant_id) do
+    # `tenant:` is REQUIRED: TenantCertificate uses attribute multitenancy, so a
+    # read without it fails with Ash.Error.Invalid.TenantRequired. Omitting it
+    # made this return :no_active_cert for EVERY tenant — silently falling every
+    # tenant's MITM leaves back to the system CA instead of their own active CA.
+    # `not_found_error?: false` turns "tenant has no active cert" (a normal,
+    # expected state for most tenants) into `{:ok, nil}` instead of an
+    # Ash.Error.Query.NotFound — so only GENUINE failures reach the error
+    # branch and get logged.
     case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
-           actor: ReactiveProxy.SystemActor.new()
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id,
+           not_found_error?: false
          ) do
       {:ok, tenant_cert} when not is_nil(tenant_cert) ->
         tenant_cert.id
 
-      _ ->
-        # Use :no_active_cert as sentinel value to avoid repeated DB queries
+      {:ok, nil} ->
+        # Genuinely no active certificate for this tenant.
+        :no_active_cert
+
+      {:error, error} ->
+        # Never swallow silently — a real error here means the tenant is wrongly
+        # served the system CA (this masked the TenantRequired bug above).
+        Logger.error(
+          "Failed to resolve active certificate for tenant #{inspect(tenant_id)}: #{inspect(error)}"
+        )
+
         :no_active_cert
     end
   end

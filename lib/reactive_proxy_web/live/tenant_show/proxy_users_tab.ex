@@ -545,10 +545,13 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     GROUP BY proxy_user_id
     """
 
-    # Convert UUID to binary format for Postgrex
+    # Convert UUIDs to binary format for Postgrex — both `$1` and `$2` bind as
+    # `uuid`, so Postgrex needs the 16-byte binary, not the string form.
+    # (UUIDv7.from_datetime/1 returns a string, so cutoff_id must be dumped too.)
     {:ok, tenant_uuid_binary} = Ecto.UUID.dump(to_string(tenant_id))
+    {:ok, cutoff_id_binary} = Ecto.UUID.dump(to_string(cutoff_id))
 
-    case ReactiveProxy.Repo.query(sql, [tenant_uuid_binary, cutoff_id]) do
+    case ReactiveProxy.Repo.query(sql, [tenant_uuid_binary, cutoff_id_binary]) do
       {:ok, %{rows: rows}} ->
         rows
         |> Enum.into(%{}, fn [proxy_user_id_binary, total_requests, last_used_at] ->

@@ -421,6 +421,50 @@ defmodule ReactiveProxyWeb.CoreComponents do
     """
   end
 
+  @doc """
+  Warns that the current tenant has **no active MITM CA**, so its HTTPS traffic
+  is 100% passthrough — not intercepted, recorded, or modified.
+
+  Renders nothing when the tenant has an active CA. `active_ca?` must be resolved
+  by the caller from an **authoritative DB read** (not the settings cache, which
+  only converges cross-node after ~60s), so the banner flips the instant a cert
+  is activated/deactivated.
+
+  ## Examples
+
+      <.no_active_ca_banner active_ca?={Enum.any?(@all_certificates, & &1.active)} />
+      <.no_active_ca_banner active_ca?={@tenant_has_active_ca} />
+  """
+  attr :active_ca?, :boolean, required: true
+  attr :class, :string, default: nil
+
+  def no_active_ca_banner(assigns) do
+    ~H"""
+    <div
+      :if={not @active_ca?}
+      role="alert"
+      class={[
+        "flex items-start gap-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-4",
+        @class
+      ]}
+    >
+      <.icon
+        name="hero-exclamation-triangle"
+        class="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
+      />
+      <div class="text-sm">
+        <p class="font-semibold text-amber-900 dark:text-amber-200">
+          No active CA — HTTPS is 100% passthrough
+        </p>
+        <p class="text-amber-800 dark:text-amber-300 mt-0.5">
+          This tenant has no active CA certificate, so all HTTPS traffic is tunneled through
+          untouched — it is not intercepted, recorded, or modified.
+        </p>
+      </div>
+    </div>
+    """
+  end
+
   ## JS Commands
 
   def show(js \\ %JS{}, selector) do

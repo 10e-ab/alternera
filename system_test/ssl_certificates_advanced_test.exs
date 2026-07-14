@@ -80,20 +80,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
       end
     end
 
-    test "validates CA certificate exists and is readable" do
-      result = CertificateManager.get_ca_certificate()
-
-      case result do
-        {:ok, pem_content} ->
-          assert is_binary(pem_content)
-          assert pem_content =~ "-----BEGIN CERTIFICATE-----"
-          assert pem_content =~ "-----END CERTIFICATE-----"
-          Logger.info("CA certificate retrieved successfully (#{byte_size(pem_content)} bytes)")
-
-        {:error, message} ->
-          flunk("Failed to get CA certificate: #{message}")
-      end
-    end
   end
 
   describe "TLS version negotiation" do
@@ -193,23 +179,6 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
 
         assert result == expected,
                "Expected #{expected} for #{hostname}, got #{result}"
-      end
-    end
-  end
-
-  describe "serial file handling" do
-    test "serial file recovery works" do
-      result = CertificateManager.recover_serial_file()
-
-      case result do
-        {:ok, next_serial} ->
-          assert is_binary(next_serial)
-          # Serial should be hex format
-          assert Regex.match?(~r/^[0-9A-F]+$/i, next_serial)
-          Logger.info("Serial file recovered, next serial: #{next_serial}")
-
-        {:error, reason} ->
-          flunk("Serial file recovery failed: #{inspect(reason)}")
       end
     end
   end

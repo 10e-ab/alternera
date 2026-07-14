@@ -273,6 +273,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
       # Create database partitions for the new tenant to prevent rows
       # from landing in the default partition
       change ReactiveProxy.Accounts.Changes.CreateTenantPartitions
+
+      # Auto-provision a default per-tenant MITM CA so every active tenant owns
+      # its own CA (async; no-op under the SQL sandbox in tests)
+      change ReactiveProxy.Accounts.Changes.GenerateTenantCa
     end
 
     update :update do
@@ -1102,7 +1106,6 @@ defmodule ReactiveProxy.Accounts.Tenant do
     has_many :certificates, ReactiveProxy.SSL.TenantCertificate
 
     # SSL/TLS certificate verification
-    has_many :ca_certificates, ReactiveProxy.Accounts.CaCertificate
     has_many :certificate_errors, ReactiveProxy.Proxy.CertificateError
 
     # For AshAuthentication API key strategy

@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
 
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.SSL.TenantCertificate
 
   alias ReactiveProxy.Testing.Test
 
@@ -131,6 +132,19 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     end
   end
 
+  # Authoritative (DB, not the async settings cache) so the "no active CA"
+  # banner flips the instant a cert is activated/deactivated on the Certs tab.
+  defp tenant_has_active_ca?(tenant_id) do
+    case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id,
+           not_found_error?: false
+         ) do
+      {:ok, cert} when not is_nil(cert) -> true
+      _ -> false
+    end
+  end
+
   defp assign_base_tenant_state(
          socket,
          tenant,
@@ -146,6 +160,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:current_uri, current_uri)
     |> assign(:query_string, get_query_string(current_uri))
     |> assign(:tenant, tenant)
+    |> assign(:tenant_has_active_ca, tenant_has_active_ca?(tenant.id))
     |> assign(:is_super_admin, is_super_admin)
     |> assign(:active_tab, active_tab)
     |> assign(:editing_section, nil)
@@ -498,6 +513,11 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   end
 
   def handle_info({:certificates_tab_notify, msg}, socket) do
+    # A cert was activated/deactivated/deleted — recompute the active-CA state
+    # (authoritative DB read) so the "no active CA" banner appears/disappears.
+    socket =
+      assign(socket, :tenant_has_active_ca, tenant_has_active_ca?(socket.assigns.tenant.id))
+
     handle_component_notification(socket, msg)
   end
 

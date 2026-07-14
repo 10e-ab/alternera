@@ -87,13 +87,6 @@ defmodule ReactiveProxyWeb.Router do
   end
 
   # Public browser routes (no authentication required)
-  scope "/", ReactiveProxyWeb do
-    pipe_through :browser
-
-    # Public CA certificate download (shared across all tenants)
-    get "/download-certificate", CertificateController, :download
-  end
-
   # Authenticated browser routes (requires login)
   scope "/", ReactiveProxyWeb do
     pipe_through :browser_authenticated
@@ -116,10 +109,6 @@ defmodule ReactiveProxyWeb.Router do
     get "/api/certificates/tenant/:tenant_id/cert/:cert_id/bundle",
         CertificateController,
         :download_cert_bundle
-
-    get "/api/certificates/app-ca/bundle",
-        CertificateController,
-        :download_app_ca_bundle
 
     # Tenant switching route (requires authentication)
     get "/switch-tenant/:tenant_id", TenantSwitchController, :switch

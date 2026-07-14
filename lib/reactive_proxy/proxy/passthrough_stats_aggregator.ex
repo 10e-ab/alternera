@@ -1,21 +1,25 @@
 defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
   @moduledoc """
-  Background job for aggregating passthrough statistics and cleaning up old data.
+  Aggregation + cleanup logic for passthrough statistics.
 
   Aggregation strategy:
   - Minute-level data: Kept for 24 hours
   - Hourly aggregates: Created for data 24h-7d old
   - Daily aggregates: Created for data 7d-30d old
   - Data older than 30 days: Deleted
+
+  This used to be a per-node GenServer ticking hourly. That made it run on
+  EVERY instance, double-counting rollups and racing on the delete of the
+  aggregated minute rows. It is now driven by `PassthroughStatsWorker`, an Oban
+  cron job that (like the other rollup/cleanup workers) executes exactly once
+  cluster-wide via the shared DB. This module is now a plain library of
+  functions; `run/0` is the single entry point.
   """
 
-  use GenServer
   require Logger
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PassthroughStats
   alias ReactiveProxy.Settings.Defaults
-
-  @aggregation_interval :timer.hours(1)
 
   defp minute_retention_hours,
     do: Defaults.monitoring(:stats_minute_retention_hours, 24)
@@ -26,16 +30,12 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
   defp daily_retention_days,
     do: Defaults.monitoring(:stats_daily_retention_days, 30)
 
-  def start_link(_opts) do
-    GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
-  end
-
-  def init(state) do
-    schedule_aggregation()
-    {:ok, state}
-  end
-
-  def handle_info(:aggregate, state) do
+  @doc """
+  Runs one aggregation + cleanup pass. Invoked by `PassthroughStatsWorker`
+  (Oban), so it runs once per hour cluster-wide rather than once per node.
+  """
+  @spec run() :: :ok
+  def run do
     Logger.info("Starting passthrough stats aggregation and cleanup")
 
     try do
@@ -46,12 +46,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
         Logger.error("Error during aggregation: #{inspect(error)}")
     end
 
-    schedule_aggregation()
-    {:noreply, state}
-  end
-
-  defp schedule_aggregation do
-    Process.send_after(self(), :aggregate, @aggregation_interval)
+    :ok
   end
 
   defp perform_aggregation do
@@ -393,18 +388,6 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsAggregator do
     |> Map.put(:minute, 0)
     |> Map.put(:second, 0)
     |> Map.put(:microsecond, {0, 6})
-  end
-
-  # Manual trigger for testing
-  def run_aggregation do
-    GenServer.cast(__MODULE__, :run_aggregation)
-  end
-
-  def handle_cast(:run_aggregation, state) do
-    Logger.info("Manual aggregation triggered")
-    perform_aggregation()
-    cleanup_old_data()
-    {:noreply, state}
   end
 
   # Fields needed for aggregation calculations

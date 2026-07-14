@@ -3,8 +3,8 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
   Ash resource for upstream CA (Certificate Authority) certificates.
 
   Stores custom CA certificates that can be used to verify upstream server certificates
-  when making outbound HTTPS requests. This is separate from the proxy server's own
-  CA certificates stored in ReactiveProxy.Accounts.CaCertificate.
+  when making outbound HTTPS requests. This is separate from the per-tenant MITM CAs
+  (`ReactiveProxy.SSL.TenantCertificate`) used to sign leaf certificates.
   """
   use Ash.Resource,
     domain: ReactiveProxy.SSL,

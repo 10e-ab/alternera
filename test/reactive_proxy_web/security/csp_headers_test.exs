@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.Security.CspHeadersTest do
   describe "Content-Security-Policy headers" do
     test "CSP header is present on browser routes", %{conn: conn} do
       # Test a simple browser route (uses :browser pipeline)
-      conn = get(conn, ~p"/download-certificate")
+      conn = get(conn, ~p"/sign-in")
 
       # Get the CSP header
       csp_header = get_resp_header(conn, "content-security-policy")
@@ -29,7 +29,7 @@ defmodule ReactiveProxyWeb.Security.CspHeadersTest do
     end
 
     test "CSP header contains required LiveView directives", %{conn: conn} do
-      conn = get(conn, ~p"/download-certificate")
+      conn = get(conn, ~p"/sign-in")
       csp_header = get_resp_header(conn, "content-security-policy") |> List.first()
 
       # LiveView requirements
@@ -41,7 +41,7 @@ defmodule ReactiveProxyWeb.Security.CspHeadersTest do
     end
 
     test "CSP header includes security best practices", %{conn: conn} do
-      conn = get(conn, ~p"/download-certificate")
+      conn = get(conn, ~p"/sign-in")
       csp_header = get_resp_header(conn, "content-security-policy") |> List.first()
 
       # Security best practices

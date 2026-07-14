@@ -4,73 +4,76 @@
       SSL Certificates
     </h2>
     <p class="text-sm text-gray-600 dark:text-gray-400 mb-6">
-      Download certificates to enable HTTPS interception through the proxy.
-      Install these certificates in your browser or system trust store.
+      Download your tenant's CA certificate and install it in your browser or system
+      trust store to enable HTTPS interception through the proxy. Each tenant uses its
+      own CA — there is no shared application CA.
     </p>
 
-    <%!-- Application CA Certificate --%>
-    <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-4 sm:p-6 mb-4 bg-white dark:bg-gray-800">
-      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-        <div class="flex-1 min-w-0">
-          <div class="flex flex-wrap items-center gap-2 mb-2">
-            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
-              Application CA Certificate
-            </h3>
-            <span class="px-2 py-0.5 text-xs bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-200 rounded whitespace-nowrap">
-              Default
-            </span>
-            <%= if Enum.all?(@tenant_certificates, fn cert -> not cert.active end) do %>
+    <%!-- Active tenant CA certificate --%>
+    <%= if @active_ca do %>
+      <div class="border border-gray-200 dark:border-gray-700 rounded-lg p-4 sm:p-6 mb-4 bg-white dark:bg-gray-800">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+          <div class="flex-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2 mb-2">
+              <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
+                {@active_ca.name}
+              </h3>
               <span class="px-2 py-0.5 text-xs bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-200 rounded whitespace-nowrap">
-                Currently Active
+                Active CA
               </span>
-            <% end %>
-          </div>
-          <p class="text-sm text-gray-600 dark:text-gray-400 mb-3">
-            <%= if Enum.any?(@tenant_certificates, fn cert -> cert.active end) do %>
-              The application-wide CA certificate. Available as fallback.
-            <% else %>
-              The application-wide CA certificate. Currently in use for all SSL interception.
-            <% end %>
-          </p>
-          <%= if @app_ca_info do %>
+            </div>
+            <p class="text-sm text-gray-600 dark:text-gray-400 mb-3">
+              Your tenant's active CA. All HTTPS interception for this tenant is signed
+              by this certificate — install it as a trusted root on your clients.
+            </p>
             <div class="text-xs text-gray-500 dark:text-gray-400 space-y-1">
-              <div>
-                Valid Until: {Calendar.strftime(@app_ca_info.valid_until, "%Y-%m-%d")}
-              </div>
+              <%= if @active_ca.valid_until do %>
+                <div>
+                  Valid Until: {Calendar.strftime(@active_ca.valid_until, "%Y-%m-%d")}
+                </div>
+              <% end %>
               <div class="font-mono break-all">
-                Fingerprint: {if @app_ca_info.fingerprint,
-                  do: String.slice(@app_ca_info.fingerprint, 0..31) <> "...",
+                Fingerprint: {if @active_ca.fingerprint,
+                  do: String.slice(@active_ca.fingerprint, 0..31) <> "...",
                   else: "N/A"}
               </div>
             </div>
-          <% end %>
-        </div>
-        <div class="flex flex-col gap-2" data-palette-section="Actions">
-          <a
-            href="/download-certificate"
-            aria-label="Download App CA Certificate"
-            class="self-start inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 whitespace-nowrap"
-          >
-            <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
-            <span class="hidden sm:inline ml-1">
-              Download CA
-            </span>
-          </a>
-          <%= if @app_ca_domain_count > 0 do %>
+          </div>
+          <div class="flex flex-col gap-2" data-palette-section="Actions">
             <a
-              href="/api/certificates/app-ca/bundle"
-              aria-label="Download App CA Bundle"
-              class="self-start inline-flex items-center px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-lg hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 whitespace-nowrap"
+              href={~p"/api/certificates/tenant/#{@active_ca.id}/download"}
+              aria-label="Download tenant CA certificate"
+              class="self-start inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 whitespace-nowrap"
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
               <span class="hidden sm:inline ml-1">
-                Bundle ({@app_ca_domain_count})
+                Download CA
               </span>
             </a>
-          <% end %>
+          </div>
         </div>
       </div>
-    </div>
+    <% else %>
+      <div class="border border-amber-300 dark:border-amber-700 rounded-lg p-4 sm:p-6 mb-4 bg-amber-50 dark:bg-amber-900/20">
+        <div class="flex items-start gap-3">
+          <.icon
+            name="hero-exclamation-triangle"
+            class="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
+          />
+          <div>
+            <h3 class="text-base font-semibold text-amber-900 dark:text-amber-200">
+              No active CA — HTTPS interception disabled
+            </h3>
+            <p class="text-sm text-amber-800 dark:text-amber-300 mt-1">
+              This tenant has no active CA certificate, so HTTPS traffic is tunneled
+              through untouched (blind passthrough) and cannot be recorded or modified.
+              Create and activate a CA in the <strong>Tenant Certificates</strong>
+              section below, then download and install it here.
+            </p>
+          </div>
+        </div>
+      </div>
+    <% end %>
 
     <%!-- How to Install Certificate Guide --%>
     <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden mb-4">
@@ -141,7 +144,7 @@
                   <li>
                     Double-click
                     <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
-                      ReactiveProxy-CA.pem
+                      {@ca_filename}
                     </code>
                     — Keychain Access opens and adds it to your login keychain.
                   </li>
@@ -176,11 +179,11 @@
                 <div class="relative">
                   <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo security add-trusted-cert -d -r trustRoot \
   -k /Library/Keychains/System.keychain \
-  ~/Downloads/ReactiveProxy-CA.pem</pre>
+  ~/Downloads/{@ca_filename}</pre>
                   <button
                     id="copy-install-macos"
                     phx-hook="CopyContent"
-                    data-copy-text="sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/Downloads/ReactiveProxy-CA.pem"
+                    data-copy-text={"sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ~/Downloads/#{@ca_filename}"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -196,13 +199,13 @@
                   <li>Open <strong>Terminal</strong> and run:</li>
                 </ol>
                 <div class="relative">
-                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo cp ~/Downloads/ReactiveProxy-CA.pem \
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo cp ~/Downloads/{@ca_filename} \
   /usr/local/share/ca-certificates/ReactiveProxy-CA.crt
 sudo update-ca-certificates</pre>
                   <button
                     id="copy-install-ubuntu"
                     phx-hook="CopyContent"
-                    data-copy-text="sudo cp ~/Downloads/ReactiveProxy-CA.pem /usr/local/share/ca-certificates/ReactiveProxy-CA.crt && sudo update-ca-certificates"
+                    data-copy-text={"sudo cp ~/Downloads/#{@ca_filename} /usr/local/share/ca-certificates/ReactiveProxy-CA.crt && sudo update-ca-certificates"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -218,13 +221,13 @@ sudo update-ca-certificates</pre>
                   <li>Open <strong>Terminal</strong> and run:</li>
                 </ol>
                 <div class="relative">
-                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo cp ~/Downloads/ReactiveProxy-CA.pem \
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">sudo cp ~/Downloads/{@ca_filename} \
   /etc/pki/ca-trust/source/anchors/ReactiveProxy-CA.crt
 sudo update-ca-trust</pre>
                   <button
                     id="copy-install-rhel"
                     phx-hook="CopyContent"
-                    data-copy-text="sudo cp ~/Downloads/ReactiveProxy-CA.pem /etc/pki/ca-trust/source/anchors/ReactiveProxy-CA.crt && sudo update-ca-trust"
+                    data-copy-text={"sudo cp ~/Downloads/#{@ca_filename} /etc/pki/ca-trust/source/anchors/ReactiveProxy-CA.crt && sudo update-ca-trust"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -299,12 +302,12 @@ sudo update-ca-trust</pre>
   -keystore "$JAVA_HOME/lib/security/cacerts" \
   -storepass changeit \
   -alias ReactiveProxy-CA \
-  -file ~/Downloads/ReactiveProxy-CA.pem \
+  -file ~/Downloads/{@ca_filename} \
   -noprompt</pre>
                   <button
                     id="copy-install-java"
                     phx-hook="CopyContent"
-                    data-copy-text="keytool -importcert -trustcacerts -keystore &quot;$JAVA_HOME/lib/security/cacerts&quot; -storepass changeit -alias ReactiveProxy-CA -file ~/Downloads/ReactiveProxy-CA.pem -noprompt"
+                    data-copy-text={"keytool -importcert -trustcacerts -keystore \"$JAVA_HOME/lib/security/cacerts\" -storepass changeit -alias ReactiveProxy-CA -file ~/Downloads/#{@ca_filename} -noprompt"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -353,11 +356,11 @@ sudo update-ca-trust</pre>
                   <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">certutil -d sql:$HOME/.pki/nssdb \
   -A -t "C,," \
   -n "ReactiveProxy-CA" \
-  -i ~/Downloads/ReactiveProxy-CA.pem</pre>
+  -i ~/Downloads/{@ca_filename}</pre>
                   <button
                     id="copy-install-chrome-add"
                     phx-hook="CopyContent"
-                    data-copy-text="certutil -d sql:$HOME/.pki/nssdb -A -t &quot;C,,&quot; -n &quot;ReactiveProxy-CA&quot; -i ~/Downloads/ReactiveProxy-CA.pem"
+                    data-copy-text={"certutil -d sql:$HOME/.pki/nssdb -A -t \"C,,\" -n \"ReactiveProxy-CA\" -i ~/Downloads/#{@ca_filename}"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -379,7 +382,7 @@ sudo update-ca-trust</pre>
                   <li>
                     Select the downloaded
                     <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
-                      ReactiveProxy-CA.pem
+                      {@ca_filename}
                     </code>
                     file.
                   </li>
@@ -395,11 +398,11 @@ sudo update-ca-trust</pre>
                   <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">certutil -d sql:$HOME/.mozilla/firefox/*.default-release \
   -A -t "C,," \
   -n "ReactiveProxy-CA" \
-  -i ~/Downloads/ReactiveProxy-CA.pem</pre>
+  -i ~/Downloads/{@ca_filename}</pre>
                   <button
                     id="copy-install-firefox"
                     phx-hook="CopyContent"
-                    data-copy-text="certutil -d sql:$HOME/.mozilla/firefox/*.default-release -A -t &quot;C,,&quot; -n &quot;ReactiveProxy-CA&quot; -i ~/Downloads/ReactiveProxy-CA.pem"
+                    data-copy-text={"certutil -d sql:$HOME/.mozilla/firefox/*.default-release -A -t \"C,,\" -n \"ReactiveProxy-CA\" -i ~/Downloads/#{@ca_filename}"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -428,7 +431,7 @@ sudo update-ca-trust</pre>
                   <li>
                     Accept the warning and select the downloaded
                     <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">
-                      ReactiveProxy-CA.pem
+                      {@ca_filename}
                     </code>
                     file.
                   </li>
@@ -607,7 +610,7 @@ sudo update-ca-trust</pre>
                     <strong>CA certificate:</strong>
                     Postman v10+ on macOS/Windows reads from the system trust store, so the CA cert is trusted after OS installation. On Linux or with older versions, add it explicitly via
                     <strong>Settings → Certificates → CA Certificates</strong>
-                    → select the downloaded <code class="px-1 bg-blue-100 dark:bg-blue-800 rounded">ReactiveProxy-CA.pem</code>.
+                    → select the downloaded <code class="px-1 bg-blue-100 dark:bg-blue-800 rounded">{@ca_filename}</code>.
                   </p>
                 </div>
               <% @proxy_tool == "readyapi" -> %>
@@ -815,7 +818,7 @@ export HTTPS_PROXY=http://localhost:8888</pre>
                     <strong>CA certificate required:</strong>
                     Insomnia does not use the OS trust store. Add the CA cert via
                     <strong>Preferences → Security → CA Certificates</strong>
-                    → select the downloaded <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">ReactiveProxy-CA.pem</code>.
+                    → select the downloaded <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">{@ca_filename}</code>.
                   </p>
                 </div>
               <% @proxy_tool == "curl" -> %>
@@ -837,12 +840,12 @@ export HTTPS_PROXY=http://localhost:8888</pre>
                 </p>
                 <div class="relative">
                   <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">curl --proxy http://localhost:8888 \
-  --proxy-cacert ~/Downloads/ReactiveProxy-CA.pem \
+  --proxy-cacert ~/Downloads/{@ca_filename} \
   https://example.com</pre>
                   <button
                     id="copy-proxy-curl-cacert"
                     phx-hook="CopyContent"
-                    data-copy-text="curl --proxy http://localhost:8888 --proxy-cacert ~/Downloads/ReactiveProxy-CA.pem https://example.com"
+                    data-copy-text={"curl --proxy http://localhost:8888 --proxy-cacert ~/Downloads/#{@ca_filename} https://example.com"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -875,11 +878,11 @@ export HTTPS_PROXY=http://localhost:8888</pre>
                   Set the CA cert path so Node trusts the proxy's certificates:
                 </p>
                 <div class="relative">
-                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">export NODE_EXTRA_CA_CERTS=~/Downloads/ReactiveProxy-CA.pem</pre>
+                  <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">export NODE_EXTRA_CA_CERTS=~/Downloads/{@ca_filename}</pre>
                   <button
                     id="copy-proxy-node-cert"
                     phx-hook="CopyContent"
-                    data-copy-text="export NODE_EXTRA_CA_CERTS=~/Downloads/ReactiveProxy-CA.pem"
+                    data-copy-text={"export NODE_EXTRA_CA_CERTS=~/Downloads/#{@ca_filename}"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -915,11 +918,11 @@ axios.get('https://example.com', { httpsAgent: agent });</pre>
                 <div class="relative">
                   <pre class="p-3 pr-10 bg-gray-950 dark:bg-gray-900 rounded-lg text-xs text-green-400 font-mono overflow-x-auto leading-relaxed">npm config set proxy http://localhost:8888
 npm config set https-proxy http://localhost:8888
-npm config set cafile ~/Downloads/ReactiveProxy-CA.pem</pre>
+npm config set cafile ~/Downloads/{@ca_filename}</pre>
                   <button
                     id="copy-proxy-npm"
                     phx-hook="CopyContent"
-                    data-copy-text="npm config set proxy http://localhost:8888 && npm config set https-proxy http://localhost:8888 && npm config set cafile ~/Downloads/ReactiveProxy-CA.pem"
+                    data-copy-text={"npm config set proxy http://localhost:8888 && npm config set https-proxy http://localhost:8888 && npm config set cafile ~/Downloads/#{@ca_filename}"}
                     class="absolute top-2 right-2 p-1 text-gray-500 hover:text-gray-200 rounded transition-colors"
                     aria-label="Copy command"
                   >
@@ -1029,7 +1032,7 @@ systemProp.https.proxyPort=8888</pre>
                     → <strong>Server Certificates</strong>.
                   </li>
                   <li>
-                    Click <strong>+</strong>, select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">ReactiveProxy-CA.pem</code>, and click <strong>OK</strong>.
+                    Click <strong>+</strong>, select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">{@ca_filename}</code>, and click <strong>OK</strong>.
                   </li>
                 </ol>
                 <p class="text-xs text-gray-500 dark:text-gray-400">

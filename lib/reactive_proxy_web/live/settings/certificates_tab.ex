@@ -1,12 +1,14 @@
 defmodule ReactiveProxyWeb.Settings.CertificatesTab do
   @moduledoc """
   SSL Certificates tab for Settings.
-  Displays application CA and tenant-specific certificates for download,
-  along with collapsible guides for certificate installation and proxy configuration.
+  Displays the current tenant's active CA and its per-tenant certificates for
+  download, along with collapsible guides for certificate installation and proxy
+  configuration. There is no installation-wide app/system CA anymore (H5) — the
+  install guide is personalized to the tenant's active CA.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
-  alias ReactiveProxy.SSL.{CertificateBundleBuilder, CertificateManager, TenantCertificate}
+  alias ReactiveProxy.SSL.{CertificateManager, TenantCertificate}
 
   @impl true
   def mount(socket) do
@@ -59,18 +61,15 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
       current_tenant = socket.assigns.current_tenant
       current_user = socket.assigns.current_user
 
-      {tenant_certificates, app_ca_info} =
+      tenant_certificates =
         if current_tenant do
-          {
-            load_tenant_certificates(current_tenant.id, current_user),
-            load_app_ca_info()
-          }
+          load_tenant_certificates(current_tenant.id, current_user)
         else
-          {[], nil}
+          []
         end
 
-      # Count domain certs for the app CA
-      app_ca_domain_count = length(CertificateBundleBuilder.list_app_domain_certificates())
+      # The tenant's active CA drives the install guide (identity + download).
+      active_ca = Enum.find(tenant_certificates, & &1.active)
 
       # Build a map of cert_id -> domain cert count for each tenant certificate
       cert_domain_counts =
@@ -88,10 +87,25 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
       socket
       |> assign(:initialized, true)
       |> assign(:tenant_certificates, tenant_certificates)
-      |> assign(:app_ca_info, app_ca_info)
-      |> assign(:app_ca_domain_count, app_ca_domain_count)
+      |> assign(:active_ca, active_ca)
+      |> assign(:ca_filename, ca_download_filename(active_ca))
       |> assign(:cert_domain_counts, cert_domain_counts)
     end
+  end
+
+  # Filename the tenant-CA download saves as — mirrors CertificateController's
+  # `#{sanitize_filename(cert.name)}-CA.pem` so the install guide references the
+  # exact file the user downloads. Falls back to a generic name when there is no
+  # active CA (the guide still renders, just without a tenant-specific filename).
+  defp ca_download_filename(nil), do: "tenant-ca.pem"
+
+  defp ca_download_filename(active_ca) do
+    sanitized =
+      active_ca.name
+      |> String.replace(~r/[^a-zA-Z0-9-_.]/, "-")
+      |> String.slice(0..50)
+
+    "#{sanitized}-CA.pem"
   end
 
   # Private helpers
@@ -106,17 +120,6 @@ defmodule ReactiveProxyWeb.Settings.CertificatesTab do
       {:error, reason} ->
         Logger.error("Failed to load tenant certificates: #{inspect(reason)}")
         []
-    end
-  end
-
-  defp load_app_ca_info do
-    case CertificateBundleBuilder.get_app_ca_info() do
-      {:ok, info} ->
-        info
-
-      {:error, reason} ->
-        Logger.error("Failed to load app CA info: #{inspect(reason)}")
-        nil
     end
   end
 end

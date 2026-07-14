@@ -36,6 +36,16 @@ defmodule ReactiveProxy.Application do
       IO.puts("SSL low-level debugging enabled")
     end
 
+    # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
+    # falling back to node()). Must run before anything that stamps rows with
+    # it or scopes a sweep to it.
+    ReactiveProxy.InstanceIdentity.init()
+
+    # Boot timestamp used to scope this instance's orphan cleanup: runs left
+    # :running from before this boot are orphans; anything started after is
+    # live. Captured before the supervision tree starts.
+    boot_time = DateTime.utc_now()
+
     # Initialize SSL certificate manager
     CertificateManager.init()
 
@@ -111,6 +121,11 @@ defmodule ReactiveProxy.Application do
       {Task.Supervisor, name: ReactiveProxy.TaskSupervisor},
       # ProxyMonitor telemetry metrics
       ReactiveProxy.Telemetry.ProxyMonitorMetrics,
+      # Instance liveness beacon (multi-instance orphan-sweep coordination).
+      # Deliberately supervised here, NOT in the recording island: if that
+      # island escalates and dies, this node must keep heartbeating or a peer
+      # would declare it dead and close its live connection rows.
+      ReactiveProxy.Monitoring.InstanceHeartbeat,
 
       # Proxy infrastructure supervisor (manages all proxy-related processes)
       # Uses :rest_for_one strategy internally to handle dependencies
@@ -129,15 +144,24 @@ defmodule ReactiveProxy.Application do
 
     case Supervisor.start_link(children, opts) do
       {:ok, _pid} = result ->
-        # Clean up stale WebSocket sessions from previous server runs
+        # Clean up stale WebSocket sessions from THIS instance's previous run.
+        # Scoped to our own instance_id so, in a multi-instance deployment,
+        # booting here never closes another instance's live sessions. Dead
+        # instances' sessions are reaped by the cluster-wide OrphanSweepWorker.
         Task.start(fn ->
           # Use 0 minutes to close any "connected"/"connecting" sessions immediately
-          WebSocketSessionCleanup.cleanup_stale_sessions(stale_after_minutes: 0)
+          WebSocketSessionCleanup.cleanup_stale_sessions(
+            stale_after_minutes: 0,
+            instance_id: ReactiveProxy.InstanceIdentity.id()
+          )
         end)
 
-        # Mark any observatory runs stuck in running/pending as failed
+        # Promptly fail THIS instance's own runs left :running by the restart
+        # (instance-scoped, so it never touches runs executing on another
+        # instance). :pending runs and dead-instance runs are handled by the
+        # StuckRunCleanupWorker (5min timeout) and OrphanSweepWorker respectively.
         Task.start(fn ->
-          ObservatoryTestRun.fail_stuck_runs()
+          ObservatoryTestRun.fail_own_orphaned_runs(boot_time)
         end)
 
         # Attach telemetry handlers after supervisor starts

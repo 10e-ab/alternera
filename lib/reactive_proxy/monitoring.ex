@@ -7,5 +7,6 @@ defmodule ReactiveProxy.Monitoring do
 
   resources do
     resource ReactiveProxy.Monitoring.CleanupStats
+    resource ReactiveProxy.Monitoring.InstanceRegistry
   end
 end

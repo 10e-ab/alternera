@@ -16,13 +16,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     Application.get_env(:reactive_proxy, :storage_paths, [])
   end
 
-  defp ca_key_file do
-    Path.join(
-      Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem"),
-      "ca-key.pem"
-    )
-  end
-
   defp ca_cert_file do
     storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem"
   end
@@ -31,28 +24,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     storage_paths()[:ssl_certs_dir] || "priv/ssl/certs"
   end
 
-  defp serial_file do
-    storage_paths()[:ca_serial_file] || "priv/ssl/ca-cert.srl"
-  end
-
-  defp serial_backup_file do
-    storage_paths()[:ca_serial_backup_file] || "priv/ssl/ca-cert.srl.backup"
-  end
-
   # Certificate validity in days
-  # 10 years
-  @ca_validity_days 3650
   # 1 year
   @cert_validity_days 365
 
   # ETS table for concurrent cert path lookups
   @cert_cache_table :ssl_cert_path_cache
-
-  # GenServer state
-  defmodule State do
-    @moduledoc false
-    defstruct [:ca_key, :ca_cert, :generation_lock]
-  end
 
   @doc """
   Start the certificate manager GenServer
@@ -62,7 +39,13 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   @doc """
-  Initialize the certificate manager by ensuring CA certificate exists
+  Initialize the certificate manager.
+
+  As of the CA-removal initiative (H5) there is **no installation-wide system
+  CA**: the manager neither generates nor loads one at boot. Every MITM leaf is
+  signed by the requesting tenant's own active CA (materialized on demand from
+  the DB). A tenant with no active CA falls back to a blind passthrough tunnel;
+  the tenant-less (nil) signing path is refused outright.
   """
   @impl true
   def init(_opts) do
@@ -76,30 +59,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       {:read_concurrency, true}
     ])
 
-    # Ensure SSL directories exist
-    ssl_dir = Path.dirname(ca_cert_file())
-    File.mkdir_p!(ssl_dir)
+    # Ensure the SSL base + leaf-cert directories exist (tenant CA/leaf dirs
+    # live under the same base). No system CA is created here anymore.
+    File.mkdir_p!(Path.dirname(ca_cert_file()))
     File.mkdir_p!(certs_dir())
 
-    # Validate and repair serial file if needed
-    validate_and_repair_serial_file()
-
-    # Generate CA certificate if it doesn't exist
-    if not File.exists?(ca_cert_file()) or not File.exists?(ca_key_file()) do
-      Logger.info("Generating new proxy CA certificate...")
-      generate_ca_certificate()
-    else
-      Logger.info("Using existing proxy CA certificate")
-    end
-
-    {ca_key, ca_cert} = load_ca_certificate()
-
-    {:ok,
-     %State{
-       ca_key: ca_key,
-       ca_cert: ca_cert,
-       generation_lock: :atomics.new(1, [])
-     }}
+    {:ok, %{}}
   end
 
   @doc """
@@ -249,18 +214,50 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   end
 
   defp get_or_generate_certificate(hostname, tenant_id, state) do
-    cert_name = get_cert_name_for_host(hostname)
-    cert_dir = determine_cert_directory(tenant_id)
-    File.mkdir_p!(cert_dir)
+    # CA-removal invariant (H5): there is no installation-wide system CA. A leaf
+    # can only be signed by a tenant's own active CA — so a tenant with no active
+    # CA, AND the tenant-less (nil) path entirely, signals :no_active_ca and the
+    # CONNECT ingress falls back to a blind passthrough tunnel instead of
+    # MITM-ing with a cert the client won't trust. Checked up-front (before the
+    # leaf cache) so a stale leaf left over from before can't sneak past the
+    # invariant.
+    #
+    # The active-CA id is resolved ONCE here and threaded through the whole flow
+    # (storage dir + signing CA). Re-reading it at each step would let a
+    # concurrent activate/deactivate (another node, or a cache refresh) make the
+    # reads disagree — a leaf signed by one CA but filed under another's dir.
+    case active_cert_id(tenant_id) do
+      nil ->
+        Logger.debug(
+          "[cert] no active CA (tenant=#{inspect(tenant_id)}) — signalling passthrough for #{hostname}"
+        )
 
-    safe_cert_name = sanitize_filename(cert_name)
-    cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
-    key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
+        {:error, :no_active_ca}
 
-    if usable_cert_cache?(cert_file, key_file) do
-      {:ok, cert_file, key_file}
-    else
-      generate_certificate_files(hostname, safe_cert_name, tenant_id, state)
+      cert_id ->
+        cert_name = get_cert_name_for_host(hostname)
+        cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
+        File.mkdir_p!(cert_dir)
+
+        safe_cert_name = sanitize_filename(cert_name)
+        cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
+        key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
+
+        if usable_cert_cache?(cert_file, key_file) do
+          {:ok, cert_file, key_file}
+        else
+          generate_certificate_files(hostname, safe_cert_name, tenant_id, cert_id, state)
+        end
+    end
+  end
+
+  # The tenant's active CA id, or nil for the nil-tenant/no-active-CA cases.
+  defp active_cert_id(nil), do: nil
+
+  defp active_cert_id(tenant_id) do
+    case Settings.get_active_certificate_id(tenant_id) do
+      cert_id when is_binary(cert_id) -> cert_id
+      _ -> nil
     end
   end
 
@@ -283,16 +280,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     case File.read(path) do
       {:ok, content} -> String.contains?(content, "BEGIN CERTIFICATE")
       _ -> false
-    end
-  end
-
-  defp determine_cert_directory(nil), do: certs_dir()
-
-  defp determine_cert_directory(tenant_id) do
-    case Settings.get_active_certificate_id(tenant_id) do
-      :no_active_cert -> certs_dir()
-      nil -> certs_dir()
-      cert_id -> build_tenant_cert_directory(tenant_id, cert_id)
     end
   end
 
@@ -341,16 +328,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
           generate_private_key(key_file_out)
           generate_csr(key_file_out, csr_file, cn)
 
-          serial_file_path = Path.join(ca_dir, "ca-cert.srl")
-          ensure_serial_file_exists(serial_file_path)
-
           sign_certificate(
             csr_file,
             ca_cert_path,
             ca_key_path,
             cert_file_out,
-            config_file,
-            serial_file_path
+            config_file
           )
 
           File.rm(csr_file)
@@ -386,12 +369,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
             File.write!(ca_key_path, decrypted_key)
             File.chmod!(ca_key_path, 0o600)
 
-            serial_file = Path.join(ca_dir, "ca-cert.srl")
-
-            if not File.exists?(serial_file) do
-              File.write!(serial_file, "01\n")
-            end
-
             :ok
 
           {:error, reason} ->
@@ -409,8 +386,8 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       :error
   end
 
-  defp generate_certificate_files(hostname, safe_cert_name, tenant_id, state) do
-    case generate_domain_certificate_for_name(hostname, safe_cert_name, tenant_id, state) do
+  defp generate_certificate_files(hostname, safe_cert_name, tenant_id, cert_id, state) do
+    case generate_domain_certificate_for_name(hostname, safe_cert_name, tenant_id, cert_id, state) do
       {:ok, {_private_key, _cert_der, cert_path, key_path}} -> {:ok, cert_path, key_path}
       error -> error
     end
@@ -437,24 +414,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   # Removed load_and_cache_certificate function - no longer caching certificate data
 
   @doc """
-  Get the CA certificate content for client installation
-  """
-  def get_ca_certificate do
-    case File.read(ca_cert_file()) do
-      {:ok, content} -> {:ok, content}
-      {:error, reason} -> {:error, "Failed to read CA certificate: #{reason}"}
-    end
-  end
+  Validate all existing certificates and check for issues.
 
-  @doc """
-  Validate all existing certificates and check for issues
+  (No system-CA validation: there is no installation-wide CA anymore — H5.)
   """
   def validate_certificates do
     issues = []
-
-    # Check CA certificate
-    ca_issues = validate_ca_certificate()
-    issues = issues ++ ca_issues
 
     # Check all domain certificates
     cert_files =
@@ -475,50 +440,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     end
   end
 
-  @doc """
-  Recover serial file from existing certificates
-  """
-  def recover_serial_file do
-    cert_files =
-      Path.wildcard(Path.join(certs_dir(), "*.pem"))
-      |> Enum.reject(&String.contains?(&1, "-key.pem"))
-
-    max_serial =
-      cert_files
-      |> Enum.map(&get_certificate_serial/1)
-      |> Enum.reject(&is_nil/1)
-      |> Enum.map(&String.to_integer(&1, 16))
-      |> Enum.max(fn -> 0 end)
-
-    # Next serial should be max + 1
-    next_serial = max_serial + 1
-    next_serial_hex = even_length_serial_hex(next_serial)
-
-    # Backup current serial file if it exists
-    if File.exists?(serial_file()) do
-      File.copy!(serial_file(), serial_backup_file())
-    end
-
-    # Write new serial file
-    File.write!(serial_file(), next_serial_hex <> "\n")
-    Logger.info("Recovered serial file with next serial: #{next_serial_hex}")
-
-    {:ok, next_serial_hex}
-  end
-
-  # OpenSSL's serial (.srl) file is a hex-encoded byte string: it MUST have an
-  # EVEN number of digits, or `openssl x509 -CAserial` fails with
-  # "a2i_ASN1_INTEGER: odd number of chars" and cert signing dies. Serials like
-  # 0x110 render as "110" (3 chars) — `pad_leading(2)` guarantees ≥2 but not
-  # even, which is exactly how the .srl got wedged. Pad a leading zero when odd
-  # (this preserves the numeric value) and still guarantee the ≥2-digit minimum.
-  @spec even_length_serial_hex(non_neg_integer()) :: String.t()
-  def even_length_serial_hex(n) when is_integer(n) and n >= 0 do
-    hex = n |> Integer.to_string(16) |> String.upcase()
-    hex = if rem(String.length(hex), 2) == 1, do: "0" <> hex, else: hex
-    String.pad_leading(hex, 2, "0")
-  end
-
   # Private functions
 
   # Sanitize a string to be safe for use as a filename
@@ -534,75 +455,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     |> String.replace("<", "_")
     |> String.replace(">", "_")
     |> String.replace("|", "_")
-  end
-
-  defp validate_and_repair_serial_file do
-    if File.exists?(serial_file()) do
-      case File.read(serial_file()) do
-        {:ok, content} ->
-          # Validate format (should be hex string)
-          serial = String.trim(content)
-
-          cond do
-            not Regex.match?(~r/^[0-9A-Fa-f]+$/, serial) ->
-              Logger.error("Invalid serial file format: #{inspect(serial)}, recovering...")
-              recover_serial_file()
-
-            rem(String.length(serial), 2) == 1 ->
-              # Valid hex but ODD length — OpenSSL rejects it ("odd number of
-              # chars"), which is exactly what wedges cert signing. Pad a leading
-              # zero (preserves the value) rather than recomputing from certs.
-              padded = "0" <> String.upcase(serial)
-
-              Logger.warning("Serial file has odd hex length (#{serial}); padding to #{padded}")
-
-              File.copy!(serial_file(), serial_backup_file())
-              File.write!(serial_file(), padded <> "\n")
-              :ok
-
-            true ->
-              # Backup the valid serial file
-              File.copy!(serial_file(), serial_backup_file())
-              :ok
-          end
-
-        {:error, reason} ->
-          Logger.error("Failed to read serial file: #{reason}, recovering...")
-          recover_serial_file()
-      end
-    else
-      Logger.warning("Serial file missing, recovering from certificates...")
-      recover_serial_file()
-    end
-  end
-
-  defp validate_ca_certificate do
-    issues = []
-
-    # Check if CA files exist
-    issues =
-      if File.exists?(ca_cert_file()) do
-        issues
-      else
-        ["CA certificate file missing" | issues]
-      end
-
-    issues =
-      if File.exists?(ca_key_file()) do
-        issues
-      else
-        ["CA key file missing" | issues]
-      end
-
-    # Try to load and validate CA certificate
-    if File.exists?(ca_cert_file()) do
-      case validate_certificate_file(ca_cert_file()) do
-        {:error, msg} -> ["CA cert: #{msg}" | issues]
-        _ -> issues
-      end
-    else
-      issues
-    end
   end
 
   defp validate_domain_certificate(cert_file) do
@@ -677,19 +529,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
         nil
     end
   end
-
-  defp backup_serial_file do
-    if File.exists?(serial_file()) do
-      timestamp = :os.system_time(:second)
-      backup_file = "#{serial_file()}.#{timestamp}"
-      File.copy!(serial_file(), backup_file)
-      # Keep only the latest backup
-      File.copy!(backup_file, serial_backup_file())
-      File.rm!(backup_file)
-    end
-  end
-
-  # Removed unused atomic_write_serial function
 
   @doc """
   List generated domain certificates for a specific CA certificate.
@@ -791,7 +630,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
         ca_cert_path = Path.join(cert_dir, "ca.pem")
         ca_key_path = Path.join(cert_dir, "ca-key.pem")
-        serial_file_path = Path.join(cert_dir, "ca-cert.srl")
 
         # Write certificate files
         File.write!(ca_cert_path, tenant_cert.ca_cert_pem)
@@ -807,9 +645,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
         File.write!(ca_key_path, decrypted_key)
         File.chmod!(ca_key_path, 0o600)
-
-        # Reset serial number file
-        File.write!(serial_file_path, "01\n")
 
         # Refresh settings cache to include the newly activated certificate
         Settings.refresh()
@@ -942,80 +777,31 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     end
   end
 
-  defp generate_ca_certificate do
-    Logger.info("Generating CA certificate using openssl...")
+  defp generate_domain_certificate_for_name(hostname, cert_name, tenant_id, cert_id, state) do
+    # Get CA certificate and key paths for signing (using the snapshotted cert id).
+    case get_ca_paths_for_tenant(tenant_id, cert_id, state) do
+      {:ok, {ca_cert_file_path, ca_key_file_path}} ->
+        try do
+          generate_domain_certificate_with_ca(
+            hostname,
+            cert_name,
+            ca_cert_file_path,
+            ca_key_file_path,
+            tenant_id,
+            cert_id
+          )
+        rescue
+          e in File.Error ->
+            Logger.error("File system error during certificate generation: #{inspect(e)}")
+            {:error, {:file_system_error, e.reason}}
 
-    # Create a config file for the CA with proper extensions
-    ca_config = """
-    [req]
-    distinguished_name = req_distinguished_name
-    x509_extensions = v3_ca
+          e ->
+            Logger.error("Unexpected error during certificate generation: #{inspect(e)}")
+            {:error, {:generation_failed, e}}
+        end
 
-    [req_distinguished_name]
-
-    [v3_ca]
-    subjectKeyIdentifier = hash
-    authorityKeyIdentifier = keyid:always,issuer
-    basicConstraints = critical,CA:true
-    keyUsage = critical, digitalSignature, keyCertSign, cRLSign
-    """
-
-    config_file = Path.join(Path.dirname(ca_cert_file()), "ca.conf")
-    File.write!(config_file, ca_config)
-
-    # Use system openssl to generate certificates (more reliable)
-    # stderr_to_stdout suppresses OpenSSL progress indicator (+++++) from console
-    System.cmd(
-      "openssl",
-      [
-        "req",
-        "-x509",
-        "-newkey",
-        "rsa:2048",
-        "-keyout",
-        ca_key_file(),
-        "-out",
-        ca_cert_file(),
-        "-days",
-        to_string(@ca_validity_days),
-        "-nodes",
-        "-config",
-        config_file,
-        "-subj",
-        "/C=US/ST=CA/L=San Francisco/O=ReactiveProxy/CN=ReactiveProxy Root CA"
-      ],
-      stderr_to_stdout: true
-    )
-
-    # Clean up config file
-    File.rm(config_file)
-
-    Logger.info("Generated new CA certificate at #{ca_cert_file()}")
-    Logger.info("Install #{ca_cert_file()} as a trusted root certificate on client devices")
-
-    load_ca_certificate()
-  end
-
-  defp generate_domain_certificate_for_name(hostname, cert_name, tenant_id, state) do
-    # Get CA certificate and key paths for signing
-    {ca_cert_file_path, ca_key_file_path} = get_ca_paths_for_tenant(tenant_id, state)
-
-    try do
-      generate_domain_certificate_with_ca(
-        hostname,
-        cert_name,
-        ca_cert_file_path,
-        ca_key_file_path,
-        tenant_id
-      )
-    rescue
-      e in File.Error ->
-        Logger.error("File system error during certificate generation: #{inspect(e)}")
-        {:error, {:file_system_error, e.reason}}
-
-      e ->
-        Logger.error("Unexpected error during certificate generation: #{inspect(e)}")
-        {:error, {:generation_failed, e}}
+      {:error, :no_active_ca} = err ->
+        err
     end
   end
 
@@ -1024,9 +810,13 @@ defmodule ReactiveProxy.SSL.CertificateManager do
          cert_name,
          ca_cert_file_val,
          ca_key_file_val,
-         tenant_id
+         tenant_id,
+         cert_id
        ) do
-    cert_dir = get_domain_cert_dir(tenant_id)
+    # Same snapshotted cert id used for signing (get_ca_paths_for_tenant), so the
+    # leaf is always filed under the CA that actually signed it.
+    cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
+    File.mkdir_p!(cert_dir)
     san_entries = build_san_entries(cert_name, hostname)
     cn = build_cn(cert_name, hostname)
 
@@ -1040,15 +830,12 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     generate_private_key(key_file)
     generate_csr(key_file, csr_file, cn)
 
-    serial_file_path = get_serial_file_for_signing(tenant_id)
-
     sign_certificate(
       csr_file,
       ca_cert_file_val,
       ca_key_file_val,
       cert_file,
-      config_file,
-      serial_file_path
+      config_file
     )
 
     # Clean up temporary files
@@ -1056,38 +843,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     File.rm(config_file)
 
     load_domain_certificate(cert_name, cert_dir)
-  end
-
-  defp get_domain_cert_dir(nil), do: certs_dir()
-
-  defp get_domain_cert_dir(tenant_id) do
-    case get_tenant_active_cert_id(tenant_id) do
-      nil ->
-        certs_dir()
-
-      active_cert_id ->
-        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
-
-        tenant_cert_dir =
-          Path.join([
-            ssl_base_dir,
-            "tenants",
-            tenant_id,
-            "certificates",
-            "cert-#{active_cert_id}",
-            "domains"
-          ])
-
-        File.mkdir_p!(tenant_cert_dir)
-        tenant_cert_dir
-    end
-  end
-
-  defp get_tenant_active_cert_id(tenant_id) do
-    case Settings.get_active_certificate_id(tenant_id) do
-      :no_active_cert -> nil
-      cert_id -> cert_id
-    end
   end
 
   defp build_san_entries("wildcard." <> base_domain, _hostname) do
@@ -1187,65 +942,14 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
   defp escape_dn_value(value), do: value
 
-  defp get_serial_file_for_signing(nil) do
-    backup_serial_file()
-    serial_file()
-  end
-
-  defp get_serial_file_for_signing(tenant_id) do
-    case get_tenant_active_cert_id(tenant_id) do
-      nil ->
-        backup_serial_file()
-        serial_file()
-
-      active_cert_id ->
-        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
-
-        cert_dir =
-          Path.join([
-            ssl_base_dir,
-            "tenants",
-            tenant_id,
-            "certificates",
-            "cert-#{active_cert_id}"
-          ])
-
-        tenant_serial_file = Path.join(cert_dir, "ca-cert.srl")
-        ensure_serial_file_exists(tenant_serial_file)
-        tenant_serial_file
-    end
-  end
-
-  defp ensure_serial_file_exists(file) do
-    unless File.exists?(file), do: File.write!(file, "01\n")
-  end
-
-  # Lock timeout in milliseconds (30 seconds)
-  @lock_timeout_ms 30_000
-  # Stale lock threshold in seconds (locks older than this are considered stale)
-  @stale_lock_threshold_seconds 60
-
-  defp sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path) do
-    lock_file = serial_file_path <> ".lock"
-
-    # Acquire lock with retry logic to prevent race conditions on serial file
-    case acquire_serial_lock(lock_file) do
-      :ok ->
-        try do
-          do_sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path)
-        after
-          release_serial_lock(lock_file)
-        end
-
-      {:error, :timeout} ->
-        Logger.error("Failed to acquire serial file lock after timeout - proceeding without lock")
-        do_sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path)
-    end
-  end
-
-  defp do_sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file, serial_file_path) do
-    serial_args = ["-CAserial", serial_file_path]
-    sign_args = build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file, serial_args)
+  # Signs a leaf with the given CA. The serial is random per signature (see
+  # build_sign_args/random_serial), so there is no shared serial file to lock,
+  # wedge, or recover — signing is a single openssl call. Signing runs inside
+  # the CertificateManager GenServer (serialized), so no concurrency guard is
+  # needed. A failure now means a genuine problem (e.g. an unusable CA key),
+  # which is raised rather than papered over by re-signing with a different CA.
+  defp sign_certificate(csr_file, ca_cert, ca_key, cert_file, config_file) do
+    sign_args = build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file)
 
     case System.cmd("openssl", sign_args, stderr_to_stdout: true) do
       {_output, 0} ->
@@ -1253,82 +957,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
 
       {output, _exit_code} ->
         Logger.error("Certificate signing failed: #{output}")
-        recover_serial_file()
-        retry_sign_certificate(csr_file, cert_file, config_file, serial_args)
+        raise "Certificate signing failed for #{cert_file}: #{output}"
     end
   end
 
-  defp acquire_serial_lock(lock_file, start_time \\ nil) do
-    start_time = start_time || System.monotonic_time(:millisecond)
-    elapsed = System.monotonic_time(:millisecond) - start_time
-
-    if elapsed > @lock_timeout_ms do
-      {:error, :timeout}
-    else
-      # Check for stale lock
-      if File.exists?(lock_file) do
-        case File.stat(lock_file) do
-          {:ok, %{mtime: mtime}} ->
-            lock_age = :os.system_time(:second) - to_unix_timestamp(mtime)
-
-            if lock_age > @stale_lock_threshold_seconds do
-              Logger.warning("Removing stale serial file lock (age: #{lock_age}s)")
-              File.rm(lock_file)
-              acquire_serial_lock(lock_file, start_time)
-            else
-              # Lock is held by another process, wait and retry
-              Process.sleep(50)
-              acquire_serial_lock(lock_file, start_time)
-            end
-
-          {:error, _} ->
-            # Lock file gone, try to acquire
-            acquire_serial_lock(lock_file, start_time)
-        end
-      else
-        # Try to create lock file atomically
-        # Using :exclusive flag to prevent race conditions
-        case File.open(lock_file, [:write, :exclusive]) do
-          {:ok, file} ->
-            # Write our PID and timestamp for debugging
-            IO.write(file, "#{node()}:#{inspect(self())}:#{:os.system_time(:second)}")
-            File.close(file)
-            :ok
-
-          {:error, :eexist} ->
-            # Another process created the lock, retry
-            Process.sleep(50)
-            acquire_serial_lock(lock_file, start_time)
-
-          {:error, reason} ->
-            Logger.warning("Failed to create serial lock file: #{inspect(reason)}")
-            # Proceed without lock rather than fail completely
-            :ok
-        end
-      end
-    end
-  end
-
-  defp release_serial_lock(lock_file) do
-    case File.rm(lock_file) do
-      :ok ->
-        :ok
-
-      {:error, :enoent} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.warning("Failed to remove serial lock file: #{inspect(reason)}")
-        :ok
-    end
-  end
-
-  defp to_unix_timestamp({{year, month, day}, {hour, min, sec}}) do
-    :calendar.datetime_to_gregorian_seconds({{year, month, day}, {hour, min, sec}}) -
-      :calendar.datetime_to_gregorian_seconds({{1970, 1, 1}, {0, 0, 0}})
-  end
-
-  defp build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file, serial_args) do
+  defp build_sign_args(csr_file, ca_cert, ca_key, cert_file, config_file) do
     # Cap leaf validity at @cert_validity_days. Apple's Security framework rejects
     # TLS server certs valid for more than 398 days (CSSMERR_TP_CERT_SUSPENDED),
     # and .NET on macOS — which delegates validation to that framework — surfaces
@@ -1344,19 +977,31 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       "-CA",
       ca_cert,
       "-CAkey",
-      ca_key
-    ] ++
-      serial_args ++
-      [
-        "-out",
-        cert_file,
-        "-days",
-        to_string(validity_days),
-        "-extensions",
-        "v3_req",
-        "-extfile",
-        config_file
-      ]
+      ca_key,
+      "-set_serial",
+      random_serial(),
+      "-out",
+      cert_file,
+      "-days",
+      to_string(validity_days),
+      "-extensions",
+      "v3_req",
+      "-extfile",
+      config_file
+    ]
+  end
+
+  # A random 128-bit certificate serial, replacing the shared `.srl` counter
+  # file. With a fresh random serial per signature there is no file to wedge,
+  # lock, recover, or repair — and, critically, two instances signing leaves
+  # from the SAME tenant CA never collide on issuer+serial. RFC 5280 requires
+  # serials to be unique per issuer; browsers hard-fail
+  # SEC_ERROR_REUSED_ISSUER_AND_SERIAL on a collision. 16 random bytes with the
+  # top bit cleared: positive, well under the RFC 5280 20-octet limit, far above
+  # the CA/Browser-Forum 64-bit entropy floor.
+  defp random_serial do
+    <<first, rest::binary>> = :crypto.strong_rand_bytes(16)
+    "0x" <> Base.encode16(<<Bitwise.band(first, 0x7F), rest::binary>>, case: :lower)
   end
 
   defp ca_remaining_validity_days(ca_cert_file) do
@@ -1425,86 +1070,44 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     end
   end
 
-  defp retry_sign_certificate(csr_file, cert_file, config_file, serial_args) do
-    retry_args =
-      build_sign_args(
-        csr_file,
-        ca_cert_file(),
-        ca_key_file(),
-        cert_file,
-        config_file,
-        serial_args
+  # Resolve the CA (cert + key file paths) used to sign a leaf for this tenant,
+  # for the already-snapshotted active cert id (threaded from
+  # get_or_generate_certificate so signing + storage agree on one CA).
+  # Returns {:ok, {ca_cert_path, ca_key_path}} or {:error, :no_active_ca}.
+  #
+  # CA-removal invariant (H5): there is no installation-wide system CA, so a
+  # leaf can only be signed by a tenant's own active CA. A nil tenant or nil
+  # cert id is refused — the caller turns :no_active_ca into a blind passthrough
+  # tunnel.
+  defp get_ca_paths_for_tenant(nil, _cert_id, _state), do: {:error, :no_active_ca}
+  defp get_ca_paths_for_tenant(_tenant_id, nil, _state), do: {:error, :no_active_ca}
+
+  defp get_ca_paths_for_tenant(tenant_id, active_cert_id, _state) do
+    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+
+    cert_dir =
+      Path.join([ssl_base_dir, "tenants", tenant_id, "certificates", "cert-#{active_cert_id}"])
+
+    ca_cert_path = Path.join(cert_dir, "ca.pem")
+    ca_key_path = Path.join(cert_dir, "ca-key.pem")
+
+    # Materialize the CA from the DB on demand. On a multi-instance deploy the
+    # files may exist only on the node that handled activation; every other node
+    # writes them here on first use (same pattern as
+    # get_or_generate_certificate_for_cert/4).
+    if not (File.exists?(ca_cert_path) and File.exists?(ca_key_path)) do
+      ensure_ca_files_on_disk(cert_dir, ca_cert_path, ca_key_path, active_cert_id, tenant_id)
+    end
+
+    if File.exists?(ca_cert_path) and File.exists?(ca_key_path) do
+      {:ok, {ca_cert_path, ca_key_path}}
+    else
+      Logger.error(
+        "Active CA #{active_cert_id} for tenant #{tenant_id} could not be materialized; " <>
+          "refusing system-CA fallback (passthrough)"
       )
 
-    case System.cmd("openssl", retry_args, stderr_to_stdout: true) do
-      {_output, 0} -> :ok
-      {output, _} -> raise "Certificate signing failed after recovery: #{output}"
-    end
-  end
-
-  defp load_ca_certificate do
-    ca_key_path = ca_key_file()
-    ca_cert_path = ca_cert_file()
-
-    ca_key_pem = read_pem_file!(ca_key_path, "CA private key")
-    ca_key = decode_private_key!(ca_key_pem, "CA private key")
-
-    ca_cert_pem = read_pem_file!(ca_cert_path, "CA certificate")
-    ca_cert_der = decode_certificate!(ca_cert_pem, "CA certificate")
-    ca_cert = :public_key.pkix_decode_cert(ca_cert_der, :otp)
-
-    {ca_key, ca_cert}
-  end
-
-  # Get CA paths for a tenant, falling back to system CA if needed
-  defp get_ca_paths_for_tenant(nil, _state) do
-    # No tenant, use system CA
-    {ca_cert_file(), ca_key_file()}
-  end
-
-  defp get_ca_paths_for_tenant(tenant_id, _state) do
-    # Get active certificate ID from SettingsCache
-    active_cert_id =
-      case Settings.get_active_certificate_id(tenant_id) do
-        :no_active_cert ->
-          nil
-
-        cert_id when not is_nil(cert_id) ->
-          cert_id
-
-        nil ->
-          nil
-      end
-
-    if active_cert_id do
-      # Build path directly to certificate CA files
-      ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
-
-      cert_dir =
-        Path.join([
-          ssl_base_dir,
-          "tenants",
-          tenant_id,
-          "certificates",
-          "cert-#{active_cert_id}"
-        ])
-
-      ca_cert_path = Path.join(cert_dir, "ca.pem")
-      ca_key_path = Path.join(cert_dir, "ca-key.pem")
-
-      # Verify files exist
-      if File.exists?(ca_cert_path) and File.exists?(ca_key_path) do
-        {ca_cert_path, ca_key_path}
-      else
-        Logger.warning(
-          "CA files not found for active cert #{active_cert_id}, falling back to system CA"
-        )
-
-        {ca_cert_file(), ca_key_file()}
-      end
-    else
-      # No active certificate, use system CA
-      {ca_cert_file(), ca_key_file()}
+      {:error, :no_active_ca}
     end
   end
 

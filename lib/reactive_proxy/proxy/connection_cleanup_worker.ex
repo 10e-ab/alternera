@@ -15,6 +15,13 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
   falsely close every live connection's row. Anchoring to boot time makes a
   re-run a no-op: pre-boot rows are already closed, post-boot rows are live.
 
+  In a multi-instance deployment the sweep is ALSO scoped to this instance's
+  `instance_id` (`ReactiveProxy.InstanceIdentity.id/0`), so one instance
+  booting never closes another instance's live connection rows. Rows written
+  before multi-instance support (`instance_id IS NULL`) are left for the
+  cluster-wide `OrphanSweepWorker`, which also closes rows owned by instances
+  that died and never came back.
+
   The sweep runs in init and retries on the periodic tick until it succeeds
   once per boot (covers a DB that is unavailable at boot time); after that
   the ticks are no-ops.
@@ -95,10 +102,23 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
 
   defp run_sweep(boot_time) do
     now = DateTime.utc_now()
+    instance_id = ReactiveProxy.InstanceIdentity.id()
 
+    # Scope to THIS instance's own rows. Two independent guards, both required:
+    #   - instance_id == me: multi-instance safety — never touch another
+    #     instance's rows (they may be live on another node).
+    #   - inserted_at < boot_time: single-node island-restart safety — this
+    #     worker can restart alone while the listener keeps accepting, so rows
+    #     this same instance created AFTER this boot are live and must be left
+    #     alone.
+    # Rows with instance_id IS NULL (written before multi-instance support) are
+    # intentionally NOT closed here; the cluster-wide OrphanSweepWorker reaps
+    # them after a grace period.
     {inbound_count, _} =
       from(c in "inbound_connections",
-        where: is_nil(c.disconnected_at) and c.inserted_at < ^boot_time
+        where:
+          c.instance_id == ^instance_id and is_nil(c.disconnected_at) and
+            c.inserted_at < ^boot_time
       )
       |> Repo.update_all(
         set: [
@@ -110,7 +130,9 @@ defmodule ReactiveProxy.Proxy.ConnectionCleanupWorker do
 
     {outbound_count, _} =
       from(c in "outbound_connections",
-        where: is_nil(c.disconnected_at) and c.inserted_at < ^boot_time
+        where:
+          c.instance_id == ^instance_id and is_nil(c.disconnected_at) and
+            c.inserted_at < ^boot_time
       )
       |> Repo.update_all(
         set: [

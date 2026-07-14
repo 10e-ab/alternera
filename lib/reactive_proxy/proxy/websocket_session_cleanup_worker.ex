@@ -41,7 +41,13 @@ defmodule ReactiveProxy.Proxy.WebSocketSessionCleanupWorker do
   def handle_info(:cleanup, state) do
     Logger.debug("Running periodic WebSocket session cleanup")
 
-    case WebSocketSessionCleanup.cleanup_stale_sessions(stale_after_minutes: state.stale_minutes) do
+    # Scope to this instance's own sessions: the per-node periodic sweep must
+    # never close another instance's live sessions. Sessions owned by dead
+    # instances are handled by the cluster-wide OrphanSweepWorker.
+    case WebSocketSessionCleanup.cleanup_stale_sessions(
+           stale_after_minutes: state.stale_minutes,
+           instance_id: ReactiveProxy.InstanceIdentity.id()
+         ) do
       {:ok, count} when count > 0 ->
         Logger.info("Periodic cleanup removed #{count} stale WebSocket sessions")
 

@@ -21,6 +21,16 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     references do
       reference :tenant, on_delete: :delete
     end
+
+    custom_indexes do
+      # Sweeps filter `instance_id = me AND disconnected_at IS NULL` frequently on
+      # this large partitioned table (OrphanSweepWorker ~1min cluster-wide,
+      # ConnectionCleanupWorker on boot + hourly). Partial index confines them to
+      # the small "still open" subset instead of scanning full partitions.
+      index [:instance_id, :disconnected_at],
+        where: "disconnected_at IS NULL",
+        name: "inbound_connections_open_by_instance_idx"
+    end
   end
 
   json_api do
@@ -361,6 +371,11 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     # it should survive the user's deletion.
     attribute :proxy_user_id, :uuid do
       description "Proxy user this connection authenticated as (auth_method says HOW, this says WHO); nil when auth never resolved a user"
+    end
+
+    attribute :instance_id, :string do
+      description "Stable identity of the proxy instance that owns this connection (InstanceIdentity.id/0). Scopes orphan-cleanup sweeps so one instance never closes another's live rows. Nil for rows written before multi-instance support (treated as legacy-orphan candidates by the cluster sweeper)."
+      default &ReactiveProxy.InstanceIdentity.id/0
     end
 
     create_timestamp :inserted_at, public?: true

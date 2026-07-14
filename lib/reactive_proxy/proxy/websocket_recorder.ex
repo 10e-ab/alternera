@@ -149,6 +149,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       close_code: nil,
       close_reason: nil,
       inbound_connection_id: dump_uuid(attrs[:inbound_connection_id]),
+      instance_id: ReactiveProxy.InstanceIdentity.id(),
       inserted_at: now,
       updated_at: now
     }

@@ -20,6 +20,15 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
     references do
       reference :tenant, on_delete: :delete, on_update: :update
     end
+
+    custom_indexes do
+      # WS sweeps target still-open sessions per instance (boot WS cleanup +
+      # hourly WebSocketSessionCleanup). Partial index on the "still open" subset
+      # of this large partitioned table.
+      index [:instance_id, :disconnected_at],
+        where: "disconnected_at IS NULL",
+        name: "websocket_sessions_open_by_instance_idx"
+    end
   end
 
   json_api do
@@ -370,6 +379,12 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
     attribute :metadata, :map do
       default %{}
       description "Additional metadata about the WebSocket session"
+      public? true
+    end
+
+    attribute :instance_id, :string do
+      description "Stable identity of the proxy instance that owns this session (InstanceIdentity.id/0). Scopes orphan-cleanup sweeps so one instance never closes another's live sessions. Nil for rows written before multi-instance support (treated as legacy-orphan candidates by the cluster sweeper)."
+      default &ReactiveProxy.InstanceIdentity.id/0
       public? true
     end
 

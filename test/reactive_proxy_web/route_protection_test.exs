@@ -42,7 +42,6 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
       protected_routes = [
         "/api/certificates/tenant/#{uuid}/download",
         "/api/certificates/tenant/#{uuid}/domain-bundle",
-        "/api/certificates/app-ca/bundle",
         "/switch-tenant/#{uuid}"
       ]
 
@@ -208,8 +207,7 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
   describe "public routes remain accessible" do
     test "public routes work without auth", %{conn: conn} do
       public_routes = [
-        "/sign-in",
-        "/download-certificate"
+        "/sign-in"
       ]
 
       for path <- public_routes do

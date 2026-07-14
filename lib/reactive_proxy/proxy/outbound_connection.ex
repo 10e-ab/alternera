@@ -21,6 +21,15 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
     references do
       reference :tenant, on_delete: :delete
     end
+
+    custom_indexes do
+      # See InboundConnection: sweeps filter `instance_id = me AND
+      # disconnected_at IS NULL` on this large partitioned table. Partial index
+      # keeps them to the "still open" subset.
+      index [:instance_id, :disconnected_at],
+        where: "disconnected_at IS NULL",
+        name: "outbound_connections_open_by_instance_idx"
+    end
   end
 
   json_api do
@@ -317,6 +326,11 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
 
     attribute :tls_session_resumed, :boolean do
       description "Whether the upstream TLS handshake resumed a previous session (TLS 1.2 session ID / TLS 1.3 PSK) instead of a full handshake; nil when unknown (plain HTTP)"
+    end
+
+    attribute :instance_id, :string do
+      description "Stable identity of the proxy instance that owns this connection (InstanceIdentity.id/0). Scopes orphan-cleanup sweeps so one instance never closes another's live rows. Nil for rows written before multi-instance support (treated as legacy-orphan candidates by the cluster sweeper)."
+      default &ReactiveProxy.InstanceIdentity.id/0
     end
 
     create_timestamp :inserted_at, public?: true
