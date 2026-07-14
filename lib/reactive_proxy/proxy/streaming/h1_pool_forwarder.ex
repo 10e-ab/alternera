@@ -39,7 +39,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias Plug.Conn.Status
 
   alias ReactiveProxy.BodyStorage
-  alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
@@ -3324,23 +3323,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     result
   end
 
-  defp append_response_size(acc, size) when is_integer(size) and size > 0 do
+  defp append_response_size(acc, size) do
     # The translator already forwarded body bytes to the inbound socket;
     # we don't have them buffered, but we do have the total count, which
-    # is all the recorder needs for `response_body_size`. A zero-content
-    # capture call doesn't help (Recording short-circuits on `<<>>`), so
-    # route through `BodyTee.add_uncaptured_size/2`, which owns the
-    # invariant: bump `total_size` AND mark the inline capture truncated
-    # so the row carries the same `is_truncated` marker as a capture that
-    # crossed the tee threshold.
-    tee = acc.response_body_tee || init_zero_tee(acc)
-    bumped = BodyTee.add_uncaptured_size(tee, size)
-    %{acc | response_body_tee: bumped}
+    # is all the recorder needs for `response_body_size`. Recording owns
+    # the invariant: bump the tee's `total_size` (marking the inline
+    # capture truncated, same as a capture that crossed the tee
+    # threshold) AND the wire tally its emit reports — the tee total
+    # alone under-reports when the captured prefix was decompressed.
+    Recording.append_uncaptured_response_size(acc, size)
   end
-
-  defp append_response_size(acc, _), do: acc
-
-  defp init_zero_tee(_acc), do: BodyTee.init(on_overflow: :discard)
 
   defp append_response_trailers(acc, list) when is_list(list) and list != [] do
     Recording.capture_response_trailers(acc, list)

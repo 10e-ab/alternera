@@ -32,18 +32,9 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingResponseDecompressionTest do
     %{tenant: tenant}
   end
 
-  defp gzip(bin) do
-    z = :zlib.open()
-    :zlib.deflateInit(z, :default, :deflated, 16 + 15, 8, :default)
-    compressed = :zlib.deflate(z, bin, :finish)
-    :zlib.deflateEnd(z)
-    :zlib.close(z)
-    IO.iodata_to_binary(compressed)
-  end
-
   defp emit_gzip_response(tenant_id, plain, opts) do
     threshold = Keyword.fetch!(opts, :threshold)
-    compressed = gzip(plain)
+    compressed = :zlib.gzip(plain)
 
     acc =
       Recording.start_stream(
@@ -133,6 +124,128 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingResponseDecompressionTest do
     assert text_body == plain
     assert decompressed == true
     assert truncated in [false, nil]
+    assert size == byte_size(compressed)
+  end
+
+  test "truncated decoded body still goes through redaction" do
+    # Pre-fix, the truncated-compressed exclusion in needs_recorder_pipeline?
+    # kept the pre-baked storage map verbatim — correct for an un-inflatable
+    # gzip prefix, but a capture-DECODED prefix is readable plaintext that
+    # must not skip DataRedactor.
+    tenant =
+      create_tenant(%{
+        redaction_enabled: true,
+        redact_headers: [],
+        redact_query_params: [],
+        redact_body_patterns: ["secret-[a-z0-9]+"]
+      })
+
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    plain =
+      ~s({"token":"secret-abc123","items":[) <>
+        String.duplicate(~s({"k":"value"},), 400) <> ~s(]})
+
+    {view, compressed} = emit_gzip_response(tenant.id, plain, threshold: 256)
+
+    assert {:ok, [text_body, _binary, size, _truncated, decompressed]} =
+             wait_for_row(view.id)
+
+    assert is_binary(text_body)
+    refute text_body =~ "secret-abc123"
+    assert text_body =~ "[REDACTED]"
+    assert decompressed == true
+    assert size == byte_size(compressed)
+  end
+
+  test "mid-stream corruption stores raw bytes and does NOT flag decompressed", %{tenant: tenant} do
+    # First chunk decodes fine (flag would be set), second chunk is garbage.
+    # The tee then holds decoded-prefix ++ raw bytes — flagging that as
+    # decompressed would make the recorder trust corrupt content as decoded.
+    plain = ~s({"items":[) <> String.duplicate(~s({"k":"value"},), 100) <> ~s(]})
+    compressed = :zlib.gzip(plain)
+    valid_prefix = binary_part(compressed, 0, byte_size(compressed) - 8)
+
+    acc =
+      Recording.start_stream(
+        request_headers: [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", "upstream.test"},
+          {":path", "/corrupt"}
+        ],
+        on_overflow: :truncate,
+        threshold: 64 * 1024,
+        tenant_id: tenant.id,
+        url: "https://upstream.test/corrupt"
+      )
+      |> Recording.capture_response_headers([
+        {":status", "200"},
+        {"content-type", "application/json"},
+        {"content-encoding", "gzip"}
+      ])
+      |> Recording.capture_response_data(valid_prefix)
+      |> Recording.capture_response_data("XXXX-not-gzip-XXXX")
+
+    refute acc.response_decompressed?
+
+    assert {:ok, view} =
+             Recording.emit(acc, %{
+               tenant_id: tenant.id,
+               client_ip: "127.0.0.1",
+               client_protocol: "HTTP/1.1"
+             })
+
+    assert {:ok, [_text, _binary, _size, _truncated, decompressed]} = wait_for_row(view.id)
+    assert decompressed in [false, nil]
+  end
+
+  test "spill-to-file captures store WIRE bytes (no capture-time inflation)", %{tenant: tenant} do
+    # Spilled staging files hold the complete body, so the recorder's capped
+    # commit-time pipeline decompresses them — inflating at capture instead
+    # would write unbounded DECODED bytes to disk (zip-bomb amplification).
+    # Printable but incompressible, so the gzip output exceeds the spill
+    # threshold (repetitive text would compress below it and stay inline).
+    plain = Base.encode16(:crypto.strong_rand_bytes(512))
+    compressed = :zlib.gzip(plain)
+    assert byte_size(compressed) > 128
+
+    acc =
+      Recording.start_stream(
+        request_headers: [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", "upstream.test"},
+          {":path", "/spill"}
+        ],
+        on_overflow: :spill_to_file,
+        threshold: 128,
+        tenant_id: tenant.id,
+        url: "https://upstream.test/spill"
+      )
+      |> Recording.capture_response_headers([
+        {":status", "200"},
+        {"content-type", "application/json"},
+        {"content-encoding", "gzip"}
+      ])
+      |> Recording.capture_response_data(compressed)
+
+    # No decompressor was initialized; the staging file holds the wire bytes.
+    refute acc.response_decompressed?
+    staging_path = acc.response_body_tee.file_path
+    assert File.read!(staging_path) == compressed
+
+    assert {:ok, view} =
+             Recording.emit(acc, %{
+               tenant_id: tenant.id,
+               client_ip: "127.0.0.1",
+               client_protocol: "HTTP/1.1"
+             })
+
+    # The async commit still decompresses (complete file → decode succeeds).
+    assert {:ok, [text_body, _binary, size, _truncated, decompressed]} = wait_for_row(view.id)
+    assert text_body == plain
+    assert decompressed == true
     assert size == byte_size(compressed)
   end
 

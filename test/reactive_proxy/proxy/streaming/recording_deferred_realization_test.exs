@@ -13,9 +13,10 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
     * deferred: the view's response body is empty (nothing was read in
       the emit caller); the staging file is consumed by the async commit;
       the persisted row carries the DECOMPRESSED body (the pipeline ran).
-    * sync (auto-mock header): the view carries the staged bytes. Since
-      the streaming Recording path now decompresses at capture (parity with
-      the SSL collector), those staged bytes are the DECOMPRESSED plaintext.
+    * sync (auto-mock header): the view carries the staged bytes. Capture-
+      time decompression is scoped to `:truncate` captures, so a spilled
+      staging file holds the WIRE (still-compressed) bytes — that's what
+      the view carries; the persisted row is decompressed by the pipeline.
   """
 
   use ReactiveProxy.DataCase, async: false
@@ -36,19 +37,10 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
     %{tenant: tenant}
   end
 
-  defp gzip(bin) do
-    z = :zlib.open()
-    :zlib.deflateInit(z, :default, :deflated, 16 + 15, 8, :default)
-    compressed = :zlib.deflate(z, bin, :finish)
-    :zlib.deflateEnd(z)
-    :zlib.close(z)
-    IO.iodata_to_binary(compressed)
-  end
-
   # Accumulate a gzip response body large enough to spill to file, with
   # content-encoding: gzip so `needs_recorder_pipeline?` reroutes it.
   defp acc_with_spilled_gzip_response(tenant_id, plain, extra_request_headers) do
-    compressed = gzip(plain)
+    compressed = :zlib.gzip(plain)
     assert byte_size(compressed) > @threshold, "test body must exceed the spill threshold"
 
     Recording.start_stream(
@@ -138,6 +130,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
 
   test "auto-mock header keeps the synchronous realization for the view", %{tenant: tenant} do
     plain = random_text(512)
+    compressed = :zlib.gzip(plain)
 
     acc =
       acc_with_spilled_gzip_response(tenant.id, plain, [
@@ -153,11 +146,12 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
                client_protocol: "HTTP/1.1"
              })
 
-    # Sync path: the staged bytes were realized into the view for the auto-mock
-    # consumer. The Recording path decompresses at capture, so the staged file
-    # holds the DECOMPRESSED plaintext — that's what the view carries. The
-    # staging file is gone immediately (consumed by emit itself).
-    assert view.response_text_body == plain
+    # Sync path: the staged (still-compressed) bytes were realized into the
+    # view for the auto-mock consumer — capture-time decompression only
+    # applies to `:truncate` captures, so a spilled staging file holds the
+    # wire bytes. The staging file is gone immediately (consumed by emit
+    # itself).
+    assert view.response_text_body == compressed
     refute File.exists?(staging_path)
   end
 

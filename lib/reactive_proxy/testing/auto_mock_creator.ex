@@ -634,7 +634,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       conditions: conditions,
       labels: labels,
       status_code: exchange.status_code,
-      response_headers: filter_illegal_headers(exchange.response_headers),
+      response_headers: mock_response_headers(exchange),
       response_text_body: exchange.response_text_body,
       response_binary_body: exchange.response_binary_body,
       response_body_file_path: exchange.response_body_file_path,
@@ -737,7 +737,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       |> strip_sensitive_headers()
       |> Map.put("REACTIVE-PROXY-TEST-ID", test_id)
 
-    filtered_response_headers = filter_illegal_headers(exchange.response_headers)
+    filtered_response_headers = mock_response_headers(exchange)
 
     test_params = %{
       tenant_id: tenant_id,
@@ -843,6 +843,24 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
   # Headers that must not appear in mock responses
   @illegal_response_headers ~w(transfer-encoding content-length)
+
+  # Response headers to persist on a mock built from `exchange`. Beyond the
+  # always-illegal headers, drop `content-encoding` when the stored body was
+  # decompressed (capture-time on the streaming path, commit-time in the
+  # recorder): serving the stored plaintext labeled `content-encoding: gzip`
+  # would make clients that honor the header fail to decode the replay.
+  # `== true` also guards against `%Ash.NotLoaded{}` from restricted selects.
+  defp mock_response_headers(exchange) do
+    headers = filter_illegal_headers(exchange.response_headers)
+
+    if Map.get(exchange, :response_body_decompressed) == true do
+      Map.reject(headers, fn {k, _v} ->
+        String.downcase(to_string(k)) == "content-encoding"
+      end)
+    else
+      headers
+    end
+  end
 
   defp filter_illegal_headers(nil), do: %{}
 
