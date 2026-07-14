@@ -21,6 +21,15 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
     references do
       reference :tenant, on_delete: :delete
     end
+
+    custom_indexes do
+      # See InboundConnection: sweeps filter `instance_id = me AND
+      # disconnected_at IS NULL` on this large partitioned table. Partial index
+      # keeps them to the "still open" subset.
+      index [:instance_id, :disconnected_at],
+        where: "disconnected_at IS NULL",
+        name: "outbound_connections_open_by_instance_idx"
+    end
   end
 
   json_api do

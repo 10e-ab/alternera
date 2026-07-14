@@ -20,6 +20,15 @@ defmodule ReactiveProxy.Proxy.WebSocketSession do
     references do
       reference :tenant, on_delete: :delete, on_update: :update
     end
+
+    custom_indexes do
+      # WS sweeps target still-open sessions per instance (boot WS cleanup +
+      # hourly WebSocketSessionCleanup). Partial index on the "still open" subset
+      # of this large partitioned table.
+      index [:instance_id, :disconnected_at],
+        where: "disconnected_at IS NULL",
+        name: "websocket_sessions_open_by_instance_idx"
+    end
   end
 
   json_api do

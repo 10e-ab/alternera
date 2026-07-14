@@ -21,6 +21,16 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     references do
       reference :tenant, on_delete: :delete
     end
+
+    custom_indexes do
+      # Sweeps filter `instance_id = me AND disconnected_at IS NULL` frequently on
+      # this large partitioned table (OrphanSweepWorker ~1min cluster-wide,
+      # ConnectionCleanupWorker on boot + hourly). Partial index confines them to
+      # the small "still open" subset instead of scanning full partitions.
+      index [:instance_id, :disconnected_at],
+        where: "disconnected_at IS NULL",
+        name: "inbound_connections_open_by_instance_idx"
+    end
   end
 
   json_api do

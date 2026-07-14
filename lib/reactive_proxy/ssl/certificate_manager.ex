@@ -221,33 +221,43 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     # MITM-ing with a cert the client won't trust. Checked up-front (before the
     # leaf cache) so a stale leaf left over from before can't sneak past the
     # invariant.
-    if is_nil(tenant_id) or no_active_ca?(tenant_id) do
-      Logger.debug(
-        "[cert] no active CA (tenant=#{inspect(tenant_id)}) — signalling passthrough for #{hostname}"
-      )
+    #
+    # The active-CA id is resolved ONCE here and threaded through the whole flow
+    # (storage dir + signing CA). Re-reading it at each step would let a
+    # concurrent activate/deactivate (another node, or a cache refresh) make the
+    # reads disagree — a leaf signed by one CA but filed under another's dir.
+    case active_cert_id(tenant_id) do
+      nil ->
+        Logger.debug(
+          "[cert] no active CA (tenant=#{inspect(tenant_id)}) — signalling passthrough for #{hostname}"
+        )
 
-      {:error, :no_active_ca}
-    else
-      cert_name = get_cert_name_for_host(hostname)
-      cert_dir = determine_cert_directory(tenant_id)
-      File.mkdir_p!(cert_dir)
+        {:error, :no_active_ca}
 
-      safe_cert_name = sanitize_filename(cert_name)
-      cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
-      key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
+      cert_id ->
+        cert_name = get_cert_name_for_host(hostname)
+        cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
+        File.mkdir_p!(cert_dir)
 
-      if usable_cert_cache?(cert_file, key_file) do
-        {:ok, cert_file, key_file}
-      else
-        generate_certificate_files(hostname, safe_cert_name, tenant_id, state)
-      end
+        safe_cert_name = sanitize_filename(cert_name)
+        cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
+        key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
+
+        if usable_cert_cache?(cert_file, key_file) do
+          {:ok, cert_file, key_file}
+        else
+          generate_certificate_files(hostname, safe_cert_name, tenant_id, cert_id, state)
+        end
     end
   end
 
-  defp no_active_ca?(tenant_id) do
+  # The tenant's active CA id, or nil for the nil-tenant/no-active-CA cases.
+  defp active_cert_id(nil), do: nil
+
+  defp active_cert_id(tenant_id) do
     case Settings.get_active_certificate_id(tenant_id) do
-      cert_id when is_binary(cert_id) -> false
-      _ -> true
+      cert_id when is_binary(cert_id) -> cert_id
+      _ -> nil
     end
   end
 
@@ -270,16 +280,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     case File.read(path) do
       {:ok, content} -> String.contains?(content, "BEGIN CERTIFICATE")
       _ -> false
-    end
-  end
-
-  # Only ever called for a tenant with an active CA (the caller refuses
-  # no-active-CA up-front), so this always resolves to the tenant's cert dir.
-  # The certs_dir/0 arm is an inert total-function fallback, never reached.
-  defp determine_cert_directory(tenant_id) do
-    case Settings.get_active_certificate_id(tenant_id) do
-      cert_id when is_binary(cert_id) -> build_tenant_cert_directory(tenant_id, cert_id)
-      _ -> certs_dir()
     end
   end
 
@@ -386,8 +386,8 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       :error
   end
 
-  defp generate_certificate_files(hostname, safe_cert_name, tenant_id, state) do
-    case generate_domain_certificate_for_name(hostname, safe_cert_name, tenant_id, state) do
+  defp generate_certificate_files(hostname, safe_cert_name, tenant_id, cert_id, state) do
+    case generate_domain_certificate_for_name(hostname, safe_cert_name, tenant_id, cert_id, state) do
       {:ok, {_private_key, _cert_der, cert_path, key_path}} -> {:ok, cert_path, key_path}
       error -> error
     end
@@ -777,9 +777,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     end
   end
 
-  defp generate_domain_certificate_for_name(hostname, cert_name, tenant_id, state) do
-    # Get CA certificate and key paths for signing
-    case get_ca_paths_for_tenant(tenant_id, state) do
+  defp generate_domain_certificate_for_name(hostname, cert_name, tenant_id, cert_id, state) do
+    # Get CA certificate and key paths for signing (using the snapshotted cert id).
+    case get_ca_paths_for_tenant(tenant_id, cert_id, state) do
       {:ok, {ca_cert_file_path, ca_key_file_path}} ->
         try do
           generate_domain_certificate_with_ca(
@@ -787,7 +787,8 @@ defmodule ReactiveProxy.SSL.CertificateManager do
             cert_name,
             ca_cert_file_path,
             ca_key_file_path,
-            tenant_id
+            tenant_id,
+            cert_id
           )
         rescue
           e in File.Error ->
@@ -809,9 +810,13 @@ defmodule ReactiveProxy.SSL.CertificateManager do
          cert_name,
          ca_cert_file_val,
          ca_key_file_val,
-         tenant_id
+         tenant_id,
+         cert_id
        ) do
-    cert_dir = get_domain_cert_dir(tenant_id)
+    # Same snapshotted cert id used for signing (get_ca_paths_for_tenant), so the
+    # leaf is always filed under the CA that actually signed it.
+    cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
+    File.mkdir_p!(cert_dir)
     san_entries = build_san_entries(cert_name, hostname)
     cn = build_cn(cert_name, hostname)
 
@@ -838,38 +843,6 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     File.rm(config_file)
 
     load_domain_certificate(cert_name, cert_dir)
-  end
-
-  defp get_domain_cert_dir(nil), do: certs_dir()
-
-  defp get_domain_cert_dir(tenant_id) do
-    case get_tenant_active_cert_id(tenant_id) do
-      nil ->
-        certs_dir()
-
-      active_cert_id ->
-        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
-
-        tenant_cert_dir =
-          Path.join([
-            ssl_base_dir,
-            "tenants",
-            tenant_id,
-            "certificates",
-            "cert-#{active_cert_id}",
-            "domains"
-          ])
-
-        File.mkdir_p!(tenant_cert_dir)
-        tenant_cert_dir
-    end
-  end
-
-  defp get_tenant_active_cert_id(tenant_id) do
-    case Settings.get_active_certificate_id(tenant_id) do
-      :no_active_cert -> nil
-      cert_id -> cert_id
-    end
   end
 
   defp build_san_entries("wildcard." <> base_domain, _hostname) do
@@ -1097,56 +1070,44 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     end
   end
 
-  # Resolve the CA (cert + key file paths) used to sign a leaf for this tenant.
+  # Resolve the CA (cert + key file paths) used to sign a leaf for this tenant,
+  # for the already-snapshotted active cert id (threaded from
+  # get_or_generate_certificate so signing + storage agree on one CA).
   # Returns {:ok, {ca_cert_path, ca_key_path}} or {:error, :no_active_ca}.
   #
   # CA-removal invariant (H5): there is no installation-wide system CA, so a
-  # leaf can only be signed by a tenant's own active CA. The tenant-less (nil)
-  # path is refused; a tenant with no active CA is refused too. The caller turns
-  # :no_active_ca into a blind passthrough tunnel.
-  defp get_ca_paths_for_tenant(nil, _state) do
-    {:error, :no_active_ca}
-  end
+  # leaf can only be signed by a tenant's own active CA. A nil tenant or nil
+  # cert id is refused — the caller turns :no_active_ca into a blind passthrough
+  # tunnel.
+  defp get_ca_paths_for_tenant(nil, _cert_id, _state), do: {:error, :no_active_ca}
+  defp get_ca_paths_for_tenant(_tenant_id, nil, _state), do: {:error, :no_active_ca}
 
-  defp get_ca_paths_for_tenant(tenant_id, _state) do
-    case Settings.get_active_certificate_id(tenant_id) do
-      active_cert_id when is_binary(active_cert_id) ->
-        ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
+  defp get_ca_paths_for_tenant(tenant_id, active_cert_id, _state) do
+    ssl_base_dir = Path.dirname(storage_paths()[:ca_cert_file] || "priv/ssl/ca-cert.pem")
 
-        cert_dir =
-          Path.join([
-            ssl_base_dir,
-            "tenants",
-            tenant_id,
-            "certificates",
-            "cert-#{active_cert_id}"
-          ])
+    cert_dir =
+      Path.join([ssl_base_dir, "tenants", tenant_id, "certificates", "cert-#{active_cert_id}"])
 
-        ca_cert_path = Path.join(cert_dir, "ca.pem")
-        ca_key_path = Path.join(cert_dir, "ca-key.pem")
+    ca_cert_path = Path.join(cert_dir, "ca.pem")
+    ca_key_path = Path.join(cert_dir, "ca-key.pem")
 
-        # Materialize the CA from the DB on demand. On a multi-instance deploy
-        # the files may exist only on the node that handled activation; every
-        # other node writes them here on first use (same pattern as
-        # get_or_generate_certificate_for_cert/4).
-        if not (File.exists?(ca_cert_path) and File.exists?(ca_key_path)) do
-          ensure_ca_files_on_disk(cert_dir, ca_cert_path, ca_key_path, active_cert_id, tenant_id)
-        end
+    # Materialize the CA from the DB on demand. On a multi-instance deploy the
+    # files may exist only on the node that handled activation; every other node
+    # writes them here on first use (same pattern as
+    # get_or_generate_certificate_for_cert/4).
+    if not (File.exists?(ca_cert_path) and File.exists?(ca_key_path)) do
+      ensure_ca_files_on_disk(cert_dir, ca_cert_path, ca_key_path, active_cert_id, tenant_id)
+    end
 
-        if File.exists?(ca_cert_path) and File.exists?(ca_key_path) do
-          {:ok, {ca_cert_path, ca_key_path}}
-        else
-          Logger.error(
-            "Active CA #{active_cert_id} for tenant #{tenant_id} could not be materialized; " <>
-              "refusing system-CA fallback (passthrough)"
-          )
+    if File.exists?(ca_cert_path) and File.exists?(ca_key_path) do
+      {:ok, {ca_cert_path, ca_key_path}}
+    else
+      Logger.error(
+        "Active CA #{active_cert_id} for tenant #{tenant_id} could not be materialized; " <>
+          "refusing system-CA fallback (passthrough)"
+      )
 
-          {:error, :no_active_ca}
-        end
-
-      _ ->
-        # :no_active_cert / nil — no tenant CA. Passthrough, never the system CA.
-        {:error, :no_active_ca}
+      {:error, :no_active_ca}
     end
   end
 

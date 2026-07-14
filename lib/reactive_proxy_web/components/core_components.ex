@@ -425,31 +425,20 @@ defmodule ReactiveProxyWeb.CoreComponents do
   Warns that the current tenant has **no active MITM CA**, so its HTTPS traffic
   is 100% passthrough — not intercepted, recorded, or modified.
 
-  Renders nothing when the tenant has an active CA (or there is no tenant
-  context). Pass `active_ca?` directly when you already know the status (e.g. the
-  certificates page has the certs loaded); otherwise pass `tenant_id` and the
-  component resolves it from settings.
+  Renders nothing when the tenant has an active CA. `active_ca?` must be resolved
+  by the caller from an **authoritative DB read** (not the settings cache, which
+  only converges cross-node after ~60s), so the banner flips the instant a cert
+  is activated/deactivated.
 
   ## Examples
 
       <.no_active_ca_banner active_ca?={Enum.any?(@all_certificates, & &1.active)} />
-      <.no_active_ca_banner tenant_id={@tenant.id} />
+      <.no_active_ca_banner active_ca?={@tenant_has_active_ca} />
   """
-  attr :tenant_id, :string, default: nil
-  attr :active_ca?, :any, default: nil, doc: "boolean when known; nil derives from tenant_id"
+  attr :active_ca?, :boolean, required: true
   attr :class, :string, default: nil
 
   def no_active_ca_banner(assigns) do
-    active? =
-      cond do
-        is_boolean(assigns.active_ca?) -> assigns.active_ca?
-        is_binary(assigns.tenant_id) -> tenant_has_active_ca?(assigns.tenant_id)
-        # No tenant context — don't warn.
-        true -> true
-      end
-
-    assigns = assign(assigns, :active_ca?, active?)
-
     ~H"""
     <div
       :if={not @active_ca?}
@@ -474,10 +463,6 @@ defmodule ReactiveProxyWeb.CoreComponents do
       </div>
     </div>
     """
-  end
-
-  defp tenant_has_active_ca?(tenant_id) do
-    is_binary(ReactiveProxy.Settings.get_active_certificate_id(tenant_id))
   end
 
   ## JS Commands

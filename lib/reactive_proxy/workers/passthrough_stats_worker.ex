@@ -9,10 +9,16 @@ defmodule ReactiveProxy.Workers.PassthroughStatsWorker do
   per hour cluster-wide, coordinated through the shared DB.
   """
 
+  # The unique period MUST exceed the hourly cron interval: otherwise a run that
+  # is still :executing past the window no longer dedupes the next tick, and two
+  # concurrent runs would double-sum the (non-atomic) rollups and race on
+  # deleting the source rows — the exact bug this cluster-wide job prevents.
+  # 90 min covers overruns while still letting the next hour's run enqueue once
+  # the prior run has completed.
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: :timer.minutes(50)]
+    unique: [period: :timer.minutes(90)]
 
   alias ReactiveProxy.Proxy.PassthroughStatsAggregator
 
