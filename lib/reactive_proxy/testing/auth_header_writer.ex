@@ -13,8 +13,10 @@ defmodule ReactiveProxy.Testing.AuthHeaderWriter do
     * a header **map** (used by probe execution), and
     * a **tuple list** `[{key, value}]` (used by replay).
 
-  For the tuple-list variant, if multiple `Authorization` entries exist, the
-  first (in list order) receives the new value and the rest are dropped.
+  For both variants, if multiple `Authorization` entries exist (under
+  different casings in a map, or as duplicate tuples in a list), exactly one
+  survives with the new value and the rest are dropped — a stale credential
+  must never ride along beside the fresh token.
   """
 
   @default_key "Authorization"
@@ -24,8 +26,16 @@ defmodule ReactiveProxy.Testing.AuthHeaderWriter do
           [{String.t(), String.t()}]
   def put_authorization(headers, value) when is_map(headers) do
     case Enum.find(headers, fn {key, _value} -> authorization_key?(key) end) do
-      {existing_key, _value} -> Map.put(headers, existing_key, value)
-      nil -> Map.put(headers, @default_key, value)
+      {existing_key, _value} ->
+        # A map can legally hold the header under several casings
+        # ("Authorization" and "authorization" are distinct keys); drop them
+        # all so only the fresh credential goes out.
+        headers
+        |> Map.reject(fn {key, _value} -> authorization_key?(key) end)
+        |> Map.put(existing_key, value)
+
+      nil ->
+        Map.put(headers, @default_key, value)
     end
   end
 

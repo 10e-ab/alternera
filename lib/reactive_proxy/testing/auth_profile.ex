@@ -121,7 +121,17 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       change &encrypt_secrets/2
 
       # Invalidate token + matcher caches so credential/host changes take effect
-      change after_action(fn _changeset, record, _context -> invalidate_caches(record) end)
+      # (after_transaction to avoid a race where a concurrent reader repopulates
+      # the cache from uncommitted data, and to keep cache calls out of the
+      # DB transaction)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 invalidate_caches(record)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
+             end)
     end
 
     update :update do
@@ -170,7 +180,17 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       change &encrypt_secrets/2
 
       # Invalidate token + matcher caches so credential/host changes take effect
-      change after_action(fn _changeset, record, _context -> invalidate_caches(record) end)
+      # (after_transaction to avoid a race where a concurrent reader repopulates
+      # the cache from uncommitted data, and to keep cache calls out of the
+      # DB transaction)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 invalidate_caches(record)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
+             end)
     end
 
     destroy :destroy do
@@ -178,7 +198,17 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       require_atomic? false
 
       # Invalidate token + matcher caches so credential/host changes take effect
-      change after_action(fn _changeset, record, _context -> invalidate_caches(record) end)
+      # (after_transaction to avoid a race where a concurrent reader repopulates
+      # the cache from uncommitted data, and to keep cache calls out of the
+      # DB transaction)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 invalidate_caches(record)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
+             end)
     end
 
     read :by_tenant do
@@ -211,7 +241,17 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       end
 
       # Invalidate token + matcher caches so credential/host changes take effect
-      change after_action(fn _changeset, record, _context -> invalidate_caches(record) end)
+      # (after_transaction to avoid a race where a concurrent reader repopulates
+      # the cache from uncommitted data, and to keep cache calls out of the
+      # DB transaction)
+      change after_transaction(fn
+               _changeset, {:ok, record}, _context ->
+                 invalidate_caches(record)
+                 {:ok, record}
+
+               _changeset, {:error, error}, _context ->
+                 {:error, error}
+             end)
     end
   end
 
@@ -488,7 +528,7 @@ defmodule ReactiveProxy.Testing.AuthProfile do
   defp invalidate_caches(record) do
     AuthTokenCache.invalidate_profile(record.id)
     AuthHostMatcher.invalidate(record.tenant_id)
-    {:ok, record}
+    :ok
   end
 
   # Store host_pattern lowercased so matching (and the partial unique

@@ -256,12 +256,13 @@ defmodule ReactiveProxyWeb.AuthorizationTabTest do
 
       assert has_element?(view, "#fetch-token-#{profile.id}")
 
-      html =
-        view
-        |> element("#fetch-token-#{profile.id}")
-        |> render_click()
+      view
+      |> element("#fetch-token-#{profile.id}")
+      |> render_click()
 
-      assert html =~ "valid"
+      # The fetch runs in start_async so the tenant page never blocks on the
+      # token endpoint; the status column updates when the async completes.
+      assert render_async(view) =~ "valid"
     end
   end
 

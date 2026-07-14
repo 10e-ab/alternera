@@ -5,9 +5,12 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Mcp.QueryGuards
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Settings
   require Ash.Query
   require Logger
 
@@ -229,6 +232,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   @max_text_size 1_000_000
   # Account for Base64 encoding overhead (~33% increase)
   @max_binary_size 750_000
+  # Bomb-safe ceiling when decompressing stored bodies before masking (same
+  # cap as the replay modal's display decompression)
+  @max_decompressed_body_bytes 10_485_760
 
   policies do
     bypass actor_attribute_equals(:system, true) do
@@ -455,58 +461,24 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
   # Retrieve and format body content for MCP response
   defp retrieve_and_format_body(exchange, body_type, tenant_id) do
-    require Logger
-    alias ReactiveProxy.BodyStorage
+    body_fields = extract_body_fields(exchange, body_type)
 
-    # Get body fields based on type
-    {text_body, binary_body, file_path, content_type, body_size, storage_type, is_truncated} =
-      case body_type do
-        :request ->
-          {exchange.request_text_body, exchange.request_binary_body,
-           exchange.request_body_file_path, exchange.request_content_type,
-           exchange.request_body_size, exchange.request_storage_type,
-           exchange.request_is_truncated}
-
-        :response ->
-          {exchange.response_text_body, exchange.response_binary_body,
-           exchange.response_body_file_path, exchange.response_content_type,
-           exchange.response_body_size, exchange.response_storage_type,
-           exchange.response_is_truncated}
-      end
-
-    # Check if body exists
-    if body_size == 0 || body_size == nil do
+    if body_fields.body_size == 0 || body_fields.body_size == nil do
       {:error, "No #{body_type} body available for this exchange"}
     else
-      # Build storage result map for BodyStorage.retrieve_body/1
-      storage_result = %{
-        storage_type: storage_type,
-        content: text_body || binary_body,
-        file_path: file_path,
-        content_type: content_type,
-        size: body_size,
-        is_truncated: is_truncated,
-        was_decompressed: false
-      }
+      storage_result = build_storage_result(body_fields)
 
-      # Retrieve the body content
-      case BodyStorage.retrieve_body(storage_result) do
-        {:ok, body_content} ->
-          format_body_for_mcp(
-            body_content,
-            content_type,
-            body_size,
-            storage_type,
-            is_truncated,
-            tenant_id
-          )
-
-        {:error, :file_not_found} ->
-          {:error, "Body file not found on disk"}
-
-        {:error, reason} ->
-          Logger.error("Failed to retrieve body: #{inspect(reason)}")
-          {:error, "Failed to retrieve body content"}
+      with {:ok, body_content} <- retrieve_body_content(storage_result),
+           {:ok, body_content, _decompressed?} <-
+             prepare_body_for_egress(body_content, body_fields, tenant_id) do
+        format_body_for_mcp(
+          body_content,
+          body_fields.content_type,
+          body_fields.body_size,
+          body_fields.storage_type,
+          body_fields.is_truncated,
+          tenant_id
+        )
       end
     end
   end
@@ -524,21 +496,77 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       storage_result = build_storage_result(body_fields)
 
       with {:ok, body_content} <- retrieve_body_content(storage_result),
-           body_content = mask_text_body_content(body_content, body_fields, tenant_id),
+           {:ok, body_content, decompressed?} <-
+             prepare_body_for_egress(body_content, body_fields, tenant_id),
+           {body_content, masked?} = mask_text_body_content(body_content, body_fields, tenant_id),
            :ok <- ensure_directory_exists(file_path),
            :ok <- write_body_file(file_path, body_content, body_type, body_fields.body_size) do
-        {:ok, build_save_success_result(file_path, body_fields)}
+        {:ok,
+         build_save_success_result(file_path, body_fields, body_content, masked?, decompressed?)}
       end
     end
   end
 
   # Saved files leave the server like any MCP response — mask text bodies per
   # the tenant's mask_body_patterns; binary bodies are best-effort (unmasked).
+  # Returns {content, masked?} where masked? means the masking actually
+  # changed the content.
   defp mask_text_body_content(body_content, body_fields, tenant_id) do
     if ReactiveProxy.BodyStorage.is_binary_content?(body_content, body_fields.content_type || "") do
-      body_content
+      {body_content, false}
     else
-      DataMasker.mask_body(body_content, tenant_id)
+      masked = DataMasker.mask_body(body_content, tenant_id)
+      {masked, masked != body_content}
+    end
+  end
+
+  # The stored bytes are compressed at rest only when the exchange carries a
+  # non-identity content-encoding AND the recorder did not decompress before
+  # storage (tenant disabled decompression, the bomb cap was exceeded, or the
+  # encoding was unknown).
+  defp stored_content_encoding(%{decompressed: true}), do: "identity"
+
+  defp stored_content_encoding(%{headers: headers}) do
+    headers
+    |> HeaderUtils.get_header_case_insensitive("content-encoding")
+    |> Compression.normalize_encoding()
+  end
+
+  # Regex masking is blind to compressed bytes: patterns match nothing while
+  # the secrets stay gunzip-recoverable. Decompress (bomb-capped) before any
+  # classification or masking. When the bytes can't be decompressed and the
+  # tenant has mask patterns configured, refuse rather than leak; with no
+  # patterns configured there is nothing to mask and the raw bytes pass
+  # through.
+  defp prepare_body_for_egress(body_content, body_fields, tenant_id) do
+    case stored_content_encoding(body_fields) do
+      "identity" ->
+        {:ok, body_content, false}
+
+      encoding ->
+        case Compression.decompress_capped(body_content, encoding, @max_decompressed_body_bytes) do
+          {:ok, decompressed} ->
+            {:ok, decompressed, true}
+
+          {:error, reason} ->
+            if Settings.get_mask_body_patterns(tenant_id) == [] do
+              Logger.warning(
+                "Cannot decompress #{encoding} body for MCP egress (#{inspect(reason)}); " <>
+                  "no mask patterns configured, passing the stored bytes through"
+              )
+
+              {:ok, body_content, false}
+            else
+              Logger.error(
+                "Refusing MCP body egress: #{encoding} body cannot be decompressed " <>
+                  "(#{inspect(reason)}) so the tenant's mask_body_patterns cannot be applied"
+              )
+
+              {:error,
+               "Body is stored #{encoding}-compressed and cannot be decompressed, " <>
+                 "so masking cannot be applied"}
+            end
+        end
     end
   end
 
@@ -550,7 +578,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       content_type: exchange.request_content_type,
       body_size: exchange.request_body_size,
       storage_type: exchange.request_storage_type,
-      is_truncated: exchange.request_is_truncated
+      is_truncated: exchange.request_is_truncated,
+      headers: exchange.request_headers,
+      decompressed: exchange.request_body_decompressed
     }
   end
 
@@ -562,7 +592,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       content_type: exchange.response_content_type,
       body_size: exchange.response_body_size,
       storage_type: exchange.response_storage_type,
-      is_truncated: exchange.response_is_truncated
+      is_truncated: exchange.response_is_truncated,
+      headers: exchange.response_headers,
+      decompressed: exchange.response_body_decompressed
     }
   end
 
@@ -622,11 +654,18 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     end
   end
 
-  defp build_save_success_result(file_path, body_fields) do
+  # `size` is the ORIGINAL stored body size; `written_size` is the byte count
+  # actually written, which differs when masking substituted content or the
+  # body was decompressed before writing — callers doing byte-exact work need
+  # to know the file is not a verbatim copy.
+  defp build_save_success_result(file_path, body_fields, written_content, masked?, decompressed?) do
     %{
       saved: true,
       file_path: file_path,
       size: body_fields.body_size,
+      written_size: byte_size(written_content),
+      masked: masked?,
+      decompressed: decompressed?,
       content_type: body_fields.content_type,
       storage_type: body_fields.storage_type,
       was_truncated_at_storage: body_fields.is_truncated

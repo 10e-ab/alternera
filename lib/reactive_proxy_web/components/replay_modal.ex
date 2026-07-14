@@ -119,6 +119,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     |> assign_new(:mask_query_params, fn -> [] end)
     |> assign_new(:auth_profile_match, fn -> nil end)
     |> assign_new(:reauthorize, fn -> false end)
+    |> assign_new(:reauthorize_touched, fn -> false end)
   end
 
   defp load_exchange(socket, exchange_id) do
@@ -170,7 +171,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           # Reset so compute_auth_match sees a fresh no-match state and applies
           # the default-on rule below on every open, not just the first.
           auth_profile_match: nil,
-          reauthorize: false
+          reauthorize: false,
+          reauthorize_touched: false
         )
         |> compute_auth_match(display_url)
 
@@ -328,14 +330,17 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # Recomputes the host-bound auth-profile match (025 FR-008/FR-009/FR-023)
   # against the current URL's host and stores it in `:auth_profile_match`.
   # Re-authorize defaults ON when a profile newly matches (no-match → match,
-  # including modal open); a manual uncheck survives URL edits that keep
-  # matching. When the URL no longer matches an enabled profile, `:reauthorize`
-  # is reset to false — there's nothing left to re-authorize against.
+  # including modal open) — unless the user has explicitly touched the toggle
+  # this modal session, in which case their choice is preserved across any
+  # sequence of URL edits (including no-match round-trips). When the URL no
+  # longer matches an enabled profile, `:reauthorize` is reset to false —
+  # there's nothing left to re-authorize against.
   defp compute_auth_match(socket, url) do
     newly_matched? = socket.assigns[:auth_profile_match] == nil
+    touched? = socket.assigns[:reauthorize_touched] || false
 
     case match_auth_profile(socket.assigns[:tenant_id], url) do
-      {:ok, profile} when newly_matched? ->
+      {:ok, profile} when newly_matched? and not touched? ->
         assign(socket, auth_profile_match: profile, reauthorize: true)
 
       {:ok, profile} ->
@@ -350,6 +355,31 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   defp match_auth_profile(tenant_id, url),
     do: AuthHostMatcher.match(tenant_id, AuthHostMatcher.host_of(url))
+
+  # Re-resolves the matched profile at SEND time rather than reusing the
+  # struct captured when the modal opened: a profile edit or credential
+  # rotation between open and send must be honored, and a token fetched with
+  # rotated-away credentials would otherwise be re-cached under the shared
+  # {tenant, profile, nil} key that probes also use.
+  defp fresh_auth_profile(false, _had_match?, _tenant_id, _url), do: {:ok, nil}
+  defp fresh_auth_profile(_reauthorize, false, _tenant_id, _url), do: {:ok, nil}
+
+  defp fresh_auth_profile(true, true, tenant_id, url) do
+    case match_auth_profile(tenant_id, url) do
+      {:ok, profile} ->
+        {:ok, profile}
+
+      :nomatch ->
+        Logger.warning(
+          "[ReplayModal] Matched auth profile disappeared between open and send " <>
+            "for host #{inspect(AuthHostMatcher.host_of(url))}"
+        )
+
+        {:error,
+         "The authorization profile for this host was changed or disabled — " <>
+           "review the request and send again"}
+    end
+  end
 
   defp grant_type_label(:oauth2_client_credentials), do: "OAuth2 Client Credentials"
   defp grant_type_label(:oauth2_password), do: "OAuth2 Password"
@@ -423,6 +453,15 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       |> assign(record_exchange: form_params["record_exchange"] == "true")
       |> assign(reauthorize: form_params["reauthorize"] == "true")
 
+    # An explicit flip of the re-authorize toggle is remembered for the rest
+    # of this modal session so compute_auth_match never overrides it.
+    socket =
+      if target == ["reauthorize"] do
+        assign(socket, reauthorize_touched: true)
+      else
+        socket
+      end
+
     socket =
       case target do
         ["url" | _] ->
@@ -491,7 +530,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     mode = mode_atom(socket.assigns.mode)
     tenant_id = socket.assigns[:tenant_id]
     reauthorize = socket.assigns.reauthorize
-    profile = socket.assigns.auth_profile_match
+    had_match? = socket.assigns.auth_profile_match != nil
     body_decompressed = socket.assigns.body_decompressed
 
     request = %{
@@ -521,7 +560,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
         # Token fetch (when re-authorizing) happens here, off the LiveView
         # process, so the UI stays responsive. When not re-authorizing (or no
         # profile matches), this is byte-identical to the pre-025 send (FR-021).
-        with {:ok, headers} <-
+        with {:ok, profile} <- fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
+             {:ok, headers} <-
                resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers),
              {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
           ReplayExecutor.replay(%{request | headers: headers, body: body})

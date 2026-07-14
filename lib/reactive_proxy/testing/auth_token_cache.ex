@@ -5,10 +5,15 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
   A public named ETS table gives probe/replay a lock-free fast path for valid
   tokens. When a token is stale (within the 30s refresh skew) or absent, the
-  refresh is serialized through this GenServer: the first caller fetches and
-  stores; concurrent callers queue, re-check the cache inside the call, and
-  reuse the just-fetched token — so exactly one token request hits the endpoint
-  (no thundering herd).
+  GenServer coordinates the refresh but never blocks on it: each fetch runs in
+  a supervised Task keyed by `{tenant, profile, environment}`, callers for the
+  same key park on that one in-flight fetch (single-flight, no thundering
+  herd), and independent keys fetch concurrently — one slow token endpoint
+  cannot head-of-line-block other tenants or profiles.
+
+  A failed fetch is negatively cached for 30s: `ensure_token/3` returns the
+  cached error without re-hitting a known-bad endpoint (`fetch_now/3`
+  bypasses this, so an explicit retry is always possible).
 
   Tokens are never persisted; a restart re-acquires on first use. Editing,
   disabling, or deleting a profile invalidates its cached tokens via
@@ -17,11 +22,14 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
   use GenServer
 
+  require Logger
+
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenFetcher
 
   @table :auth_profile_token_cache
   @skew_seconds 30
+  @failure_ttl_seconds 30
   # Refresh does an HTTP round-trip through the proxy; allow generous headroom.
   @call_timeout 35_000
 
@@ -48,7 +56,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
         {:ok, %{token: entry.token, header_prefix: entry.header_prefix}}
 
       :stale ->
-        GenServer.call(__MODULE__, {:refresh, tenant_id, profile, environment_id}, @call_timeout)
+        call_refresh({:refresh, tenant_id, profile, environment_id})
     end
   end
 
@@ -58,7 +66,18 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   @spec fetch_now(String.t(), AuthProfile.t(), String.t() | nil) ::
           {:ok, token()} | {:error, error()}
   def fetch_now(tenant_id, %AuthProfile{} = profile, environment_id) do
-    GenServer.call(__MODULE__, {:force, tenant_id, profile, environment_id}, @call_timeout)
+    call_refresh({:force, tenant_id, profile, environment_id})
+  end
+
+  # Callers must always get a loud {:error, _} rather than a bare exit —
+  # probes turn it into an auth-failure execution record (FR-019) and
+  # LiveViews into a flash, neither of which happens if the caller crashes.
+  defp call_refresh(request) do
+    GenServer.call(__MODULE__, request, @call_timeout)
+  catch
+    :exit, reason ->
+      Logger.error("[AuthTokenCache] token refresh call failed: #{inspect(reason)}")
+      {:error, %{type: :auth_token_fetch_failed, detail: "token refresh unavailable"}}
   end
 
   @doc """
@@ -87,10 +106,21 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
   @doc """
   Removes all cache entries for a profile across environments (FR-015).
+
+  Operates directly on the public ETS table (no GenServer round-trip) so
+  callers — notably AuthProfile's after_transaction hooks — never block
+  behind an in-flight token fetch.
   """
   @spec invalidate_profile(String.t()) :: :ok
   def invalidate_profile(profile_id) do
-    GenServer.call(__MODULE__, {:invalidate_profile, profile_id})
+    if :ets.info(@table) != :undefined do
+      # Match on the profile_id element of the {tenant, profile, environment} key.
+      :ets.select_delete(@table, [
+        {{{:"$1", :"$2", :"$3"}, :_}, [{:==, :"$2", profile_id}], [true]}
+      ])
+    end
+
+    :ok
   end
 
   ## ── GenServer ──────────────────────────────────────────────────────────
@@ -108,73 +138,138 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   end
 
   @impl true
-  def handle_call({:refresh, tenant_id, profile, environment_id}, _from, state) do
+  def handle_call({:refresh, tenant_id, profile, environment_id}, from, state) do
     key = key(tenant_id, profile.id, environment_id)
 
-    # Double-check: a caller ahead of us in the queue may have just refreshed.
-    reply =
-      case lookup_valid(key) do
-        {:ok, entry} -> {:ok, %{token: entry.token, header_prefix: entry.header_prefix}}
-        :stale -> fetch_and_store(key, tenant_id, profile, environment_id)
-      end
+    # Double-check: a fetch may have completed between the caller's fast-path
+    # miss and this call being served.
+    case lookup_valid(key) do
+      {:ok, entry} ->
+        {:reply, {:ok, %{token: entry.token, header_prefix: entry.header_prefix}}, state}
 
-    {:reply, reply, state}
+      :stale ->
+        case recent_failure(key) do
+          {:error, _} = error -> {:reply, error, state}
+          nil -> join_or_start_fetch(key, tenant_id, profile, environment_id, from, state)
+        end
+    end
   end
 
-  def handle_call({:force, tenant_id, profile, environment_id}, _from, state) do
+  def handle_call({:force, tenant_id, profile, environment_id}, from, state) do
     key = key(tenant_id, profile.id, environment_id)
-    {:reply, fetch_and_store(key, tenant_id, profile, environment_id), state}
+    # Bypasses both the token cache and the negative cache; joins an already
+    # in-flight fetch for the same key rather than duplicating it.
+    join_or_start_fetch(key, tenant_id, profile, environment_id, from, state)
   end
 
-  def handle_call({:invalidate_profile, profile_id}, _from, state) do
-    # Match on the profile_id element of the {tenant, profile, environment} key.
-    :ets.select_delete(@table, [
-      {{{:"$1", :"$2", :"$3"}, :_}, [{:==, :"$2", profile_id}], [true]}
-    ])
+  # Fetch task finished: store the result and answer everyone parked on it.
+  @impl true
+  def handle_info({ref, result}, state) when is_reference(ref) do
+    Process.demonitor(ref, [:flush])
 
-    {:reply, :ok, state}
+    case pop_inflight(state, ref) do
+      nil ->
+        {:noreply, state}
+
+      {key, callers, state} ->
+        reply = store_result(key, result)
+        Enum.each(callers, &GenServer.reply(&1, reply))
+        {:noreply, state}
+    end
+  end
+
+  # Fetch task crashed: fail loudly to everyone parked on it.
+  def handle_info({:DOWN, ref, :process, _pid, reason}, state) do
+    case pop_inflight(state, ref) do
+      nil ->
+        {:noreply, state}
+
+      {key, callers, state} ->
+        Logger.error(
+          "[AuthTokenCache] token fetch task crashed for #{inspect(key)}: " <>
+            inspect(reason)
+        )
+
+        detail = "token fetch crashed: #{inspect(reason)}"
+        record_failure(key, detail)
+        error = {:error, %{type: :auth_token_fetch_failed, detail: detail}}
+        Enum.each(callers, &GenServer.reply(&1, error))
+        {:noreply, state}
+    end
   end
 
   ## ── internals ───────────────────────────────────────────────────────────
 
-  defp fetch_and_store(key, tenant_id, profile, environment_id) do
-    case AuthTokenFetcher.fetch(profile, tenant_id, environment_id) do
-      {:ok, %{token: token, expires_at: expires_at, header_prefix: header_prefix}} ->
-        entry = %{
-          token: token,
-          header_prefix: header_prefix,
-          expires_at: expires_at,
-          fetched_at: DateTime.utc_now(),
-          last_result: :ok
-        }
+  # state maps key => %{task_ref: ref, callers: [from]} for in-flight fetches.
+  defp join_or_start_fetch(key, tenant_id, profile, environment_id, from, state) do
+    case Map.fetch(state, key) do
+      {:ok, inflight} ->
+        {:noreply, Map.put(state, key, %{inflight | callers: [from | inflight.callers]})}
 
-        :ets.insert(@table, {key, entry})
-        {:ok, %{token: token, header_prefix: header_prefix}}
+      :error ->
+        task =
+          Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, fn ->
+            AuthTokenFetcher.fetch(profile, tenant_id, environment_id)
+          end)
 
-      {:error, %{detail: detail} = error} ->
-        # Never cache a failure as a usable token; record it for status only.
-        record_failure(key, detail)
-        {:error, error}
+        {:noreply, Map.put(state, key, %{task_ref: task.ref, callers: [from]})}
     end
   end
 
-  defp record_failure(key, detail) do
-    entry =
-      case ets_lookup(key) do
-        nil ->
-          %{
-            token: nil,
-            header_prefix: nil,
-            expires_at: nil,
-            fetched_at: DateTime.utc_now(),
-            last_result: {:error, detail}
-          }
+  defp pop_inflight(state, ref) do
+    case Enum.find(state, fn {_key, %{task_ref: task_ref}} -> task_ref == ref end) do
+      nil -> nil
+      {key, %{callers: callers}} -> {key, callers, Map.delete(state, key)}
+    end
+  end
 
-        existing ->
-          %{existing | last_result: {:error, detail}}
-      end
+  defp store_result(key, {:ok, %{token: token, expires_at: expires_at, header_prefix: prefix}}) do
+    entry = %{
+      token: token,
+      header_prefix: prefix,
+      expires_at: expires_at,
+      fetched_at: DateTime.utc_now(),
+      last_result: :ok
+    }
 
     :ets.insert(@table, {key, entry})
+    {:ok, %{token: token, header_prefix: prefix}}
+  end
+
+  defp store_result(key, {:error, %{detail: detail} = error}) do
+    # Never cache a failure as a usable token; record it for status display
+    # and the negative cache.
+    record_failure(key, detail)
+    {:error, error}
+  end
+
+  defp record_failure(key, detail) do
+    base =
+      ets_lookup(key) ||
+        %{token: nil, header_prefix: nil, expires_at: nil, fetched_at: DateTime.utc_now()}
+
+    entry =
+      base
+      |> Map.put(:last_result, {:error, detail})
+      |> Map.put(:failed_at, DateTime.utc_now())
+
+    :ets.insert(@table, {key, entry})
+  end
+
+  # Within @failure_ttl_seconds of a failed fetch (and with no valid token),
+  # ensure_token returns the cached error instead of hammering a known-bad
+  # endpoint. fetch_now bypasses this so explicit retries always go through.
+  defp recent_failure(key) do
+    case ets_lookup(key) do
+      %{last_result: {:error, detail}, failed_at: %DateTime{} = failed_at} = entry ->
+        if not valid?(entry) and
+             DateTime.diff(DateTime.utc_now(), failed_at, :second) < @failure_ttl_seconds do
+          {:error, %{type: :auth_token_fetch_failed, detail: detail}}
+        end
+
+      _ ->
+        nil
+    end
   end
 
   defp lookup_valid(key) do

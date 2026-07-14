@@ -273,7 +273,20 @@ defmodule ReactiveProxy.Testing.VariableSubstitutor do
             secrets_acc
           end
 
-        {Map.put(vars_acc, var.key, value), new_secrets}
+        # A variable whose value cannot be produced (undecryptable secret or
+        # absent value) must not enter the map as nil: substitute/2 would
+        # crash on a nil replacement, and Map.has_key?-based checks would
+        # treat it as resolved. Deleting the key (including a global value
+        # this variable overrides) makes consumers report it as missing and
+        # fail loudly instead.
+        vars_acc =
+          if is_nil(value) do
+            Map.delete(vars_acc, var.key)
+          else
+            Map.put(vars_acc, var.key, value)
+          end
+
+        {vars_acc, new_secrets}
       end)
 
     {variables, secret_keys}

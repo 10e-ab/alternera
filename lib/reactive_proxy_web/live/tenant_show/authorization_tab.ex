@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
 
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
 
   @oauth2_grant_types ~w(oauth2_client_credentials oauth2_password oauth2_refresh_token)
 
@@ -37,6 +38,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       |> assign(:editing_profile, nil)
       |> assign(:profile_form, default_profile_form())
       |> assign(:profile_form_error, nil)
+      |> assign(:fetching_token_id, nil)
 
     {:ok, socket}
   end
@@ -50,6 +52,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:is_admin, is_admin)
+      |> assign(:timezone, current_user.timezone || "UTC")
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
@@ -87,7 +90,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
           socket
           |> assign(:show_profile_modal, true)
           |> assign(:editing_profile, profile)
-          |> assign(:profile_form, profile_to_form(profile))
+          |> assign(:profile_form, profile_to_form(profile, socket.assigns.timezone))
           |> assign(:profile_form_error, nil)
 
         {:noreply, socket}
@@ -119,7 +122,10 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     guard_admin(socket, fn -> delete_profile(id, socket) end)
   end
 
-  # Available to all tenant members, not just admins.
+  # Available to all tenant members, not just admins. The fetch is an HTTP
+  # round-trip, so it runs in start_async — a slow token endpoint must not
+  # freeze the whole tenant page (the LiveComponent shares the LiveView
+  # process).
   def handle_event("fetch_token_now", %{"id" => id}, socket) do
     case find_profile(socket, id) do
       nil ->
@@ -128,23 +134,49 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
         {:noreply, socket}
 
       profile ->
-        result = AuthTokenCache.fetch_now(socket.assigns.tenant.id, profile, nil)
-        # AuthTokenCache mutates external ETS state; the token-status column
-        # is rendered from the `token_statuses` assign (not a direct cache
-        # read) specifically so LiveView's change tracking re-renders it here.
-        socket = refresh_token_statuses(socket)
+        tenant_id = socket.assigns.tenant.id
 
-        case result do
-          {:ok, _token} ->
-            notify_parent({:success, "Token fetched for #{profile.name}"})
-            {:noreply, socket}
-
-          {:error, %{detail: detail}} ->
-            Logger.warning("Auth token fetch failed for profile #{id}: #{inspect(detail)}")
-            notify_parent({:error, "Token fetch failed: #{detail}"})
-            {:noreply, socket}
-        end
+        {:noreply,
+         socket
+         |> assign(:fetching_token_id, profile.id)
+         |> start_async(:fetch_token_now, fn ->
+           {profile, AuthTokenCache.fetch_now(tenant_id, profile, nil)}
+         end)}
     end
+  end
+
+  @impl true
+  def handle_async(:fetch_token_now, {:ok, {profile, result}}, socket) do
+    # AuthTokenCache mutates external ETS state; the token-status column
+    # is rendered from the `token_statuses` assign (not a direct cache
+    # read) specifically so LiveView's change tracking re-renders it here.
+    socket =
+      socket
+      |> assign(:fetching_token_id, nil)
+      |> refresh_token_statuses()
+
+    case result do
+      {:ok, _token} ->
+        notify_parent({:success, "Token fetched for #{profile.name}"})
+        {:noreply, socket}
+
+      {:error, %{detail: detail}} ->
+        Logger.warning("Auth token fetch failed for profile #{profile.id}: #{inspect(detail)}")
+        notify_parent({:error, "Token fetch failed: #{detail}"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_async(:fetch_token_now, {:exit, reason}, socket) do
+    Logger.error("Auth token fetch task crashed: #{inspect(reason)}")
+
+    socket =
+      socket
+      |> assign(:fetching_token_id, nil)
+      |> refresh_token_statuses()
+
+    notify_parent({:error, "Token fetch failed unexpectedly"})
+    {:noreply, socket}
   end
 
   # Render helpers (public so the .heex template can call them)
@@ -212,7 +244,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
 
     create_attrs =
       params
-      |> profile_attrs(grant_type)
+      |> profile_attrs(grant_type, socket.assigns.timezone)
       |> Map.put(:tenant_id, tenant_id)
 
     case AuthProfile
@@ -239,7 +271,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   defp update_profile(profile, params, socket) do
     tenant_id = socket.assigns.tenant.id
     grant_type = params["grant_type"]
-    update_attrs = profile_attrs(params, grant_type)
+    update_attrs = profile_attrs(params, grant_type, socket.assigns.timezone)
 
     case profile
          |> Ash.Changeset.for_update(:update, update_attrs,
@@ -383,7 +415,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     }
   end
 
-  defp profile_to_form(profile) do
+  defp profile_to_form(profile, timezone) do
     %{
       "name" => profile.name || "",
       "host_pattern" => profile.host_pattern || "",
@@ -399,7 +431,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
       "password" => "",
       "refresh_token" => "",
       "static_token" => "",
-      "static_token_expires_at" => datetime_local_value(profile.static_token_expires_at)
+      "static_token_expires_at" => datetime_local_value(profile.static_token_expires_at, timezone)
     }
   end
 
@@ -408,7 +440,7 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
   # blanking a secret field on edit leaves the previously-stored value intact
   # (the resource's change functions only encrypt/overwrite when the argument
   # is present).
-  defp profile_attrs(params, grant_type) do
+  defp profile_attrs(params, grant_type, timezone) do
     is_oauth2 = grant_type in @oauth2_grant_types
 
     %{
@@ -423,9 +455,9 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
     |> maybe_put(:scope, params["scope"], is_oauth2)
     |> maybe_put(:client_auth_method, params["client_auth_method"], is_oauth2)
     |> maybe_put(:username, params["username"], grant_type == "oauth2_password")
-    |> maybe_put(
-      :static_token_expires_at,
-      parse_datetime_local(params["static_token_expires_at"]),
+    |> put_expires_at(
+      params["static_token_expires_at"],
+      timezone,
       grant_type == "static_token"
     )
     |> maybe_put_secret(:client_secret, params["client_secret"], is_oauth2)
@@ -453,22 +485,51 @@ defmodule ReactiveProxyWeb.TenantShow.AuthorizationTab do
 
   defp blank_or(value, default), do: if(blank?(value), do: default, else: value)
 
-  defp datetime_local_value(nil), do: ""
+  # Handles the static-token expiry attr with three distinct outcomes: a blank
+  # input clears the stored expiry (explicit user intent), a parseable input
+  # is converted from the user's timezone to UTC, and an unparseable input is
+  # logged and SKIPPED — never silently written as nil, which would turn an
+  # expiring token into a never-expiring one.
+  defp put_expires_at(map, _value, _timezone, false), do: map
 
-  defp datetime_local_value(%DateTime{} = dt) do
-    dt
+  defp put_expires_at(map, value, _timezone, true) when value in [nil, ""],
+    do: Map.put(map, :static_token_expires_at, nil)
+
+  defp put_expires_at(map, value, timezone, true) do
+    case DatetimeHelpers.parse_datetime(value, timezone) do
+      %DateTime{} = dt ->
+        Map.put(map, :static_token_expires_at, dt)
+
+      nil ->
+        Logger.warning(
+          "[AuthorizationTab] Unparseable static-token expiry #{inspect(value)}; " <>
+            "keeping the stored value"
+        )
+
+        map
+    end
+  end
+
+  defp datetime_local_value(nil, _timezone), do: ""
+
+  # Stored UTC → the user's local wall-clock for the datetime-local input,
+  # mirroring the parse direction in put_expires_at.
+  defp datetime_local_value(%DateTime{} = dt, timezone) do
+    case DateTime.shift_zone(dt, timezone) do
+      {:ok, local} ->
+        local
+
+      {:error, reason} ->
+        Logger.warning(
+          "[AuthorizationTab] Cannot shift expiry to timezone #{inspect(timezone)} " <>
+            "(#{inspect(reason)}); displaying UTC"
+        )
+
+        dt
+    end
     |> DateTime.to_naive()
     |> NaiveDateTime.to_iso8601()
     |> String.slice(0, 16)
-  end
-
-  defp parse_datetime_local(value) when value in [nil, ""], do: nil
-
-  defp parse_datetime_local(value) do
-    case NaiveDateTime.from_iso8601(value <> ":00") do
-      {:ok, naive} -> DateTime.from_naive!(naive, "Etc/UTC")
-      {:error, _reason} -> nil
-    end
   end
 
   defp format_ash_error(%Ash.Error.Forbidden{}) do

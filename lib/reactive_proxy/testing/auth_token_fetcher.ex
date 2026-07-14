@@ -30,6 +30,8 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
   the proxy path is always taken there.
   """
 
+  require Logger
+
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.InternalAuth
   alias ReactiveProxy.Testing.AuthProfile
@@ -213,13 +215,27 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
         {:ok, response}
 
       {:error, %Req.TransportError{reason: reason}} ->
+        Logger.warning(
+          "[AuthTokenFetcher] Token endpoint unreachable for tenant #{tenant_id}: " <>
+            "#{inspect(reason)}"
+        )
+
         {:error, "token endpoint unreachable (#{inspect(reason)})"}
 
       {:error, error} ->
+        Logger.warning(
+          "[AuthTokenFetcher] Token request failed for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
         {:error, "token request failed (#{inspect(error)})"}
     end
   rescue
-    error -> {:error, "token request crashed (#{inspect(error)})"}
+    error ->
+      Logger.error(
+        "[AuthTokenFetcher] Token request crashed for tenant #{tenant_id}: #{inspect(error)}"
+      )
+
+      {:error, "token request crashed (#{inspect(error)})"}
   end
 
   # The inner TLS (through the CONNECT tunnel) terminates at the proxy's forged
