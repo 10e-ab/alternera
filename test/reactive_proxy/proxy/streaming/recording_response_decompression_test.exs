@@ -127,6 +127,60 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingResponseDecompressionTest do
     assert size == byte_size(compressed)
   end
 
+  # br and zstd stream through different NIF APIs (`:brotli_decoder.stream/2`,
+  # `:ezstd.decompress_streaming/2`) than zlib's `:zlib.inflate/2`, with their
+  # own statefulness — lock in that the 16KB-slice cap loop and truncation
+  # behave the same across all supported encodings, not just gzip.
+  for encoding <- ["br", "zstd"] do
+    test "truncated #{encoding} body is stored as a readable decoded prefix", %{tenant: tenant} do
+      encoding = unquote(encoding)
+      plain = ~s({"items":[) <> String.duplicate(~s({"k":"value"},), 400) <> ~s(]})
+      {:ok, compressed} = ReactiveProxy.Compression.compress(plain, encoding)
+      threshold = 128
+
+      acc =
+        Recording.start_stream(
+          request_headers: [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", "upstream.test"},
+            {":path", "/body-#{encoding}"}
+          ],
+          on_overflow: :truncate,
+          threshold: threshold,
+          tenant_id: tenant.id,
+          url: "https://upstream.test/body-#{encoding}"
+        )
+        |> Recording.capture_response_headers([
+          {":status", "200"},
+          {"content-type", "application/json"},
+          {"content-encoding", encoding}
+        ])
+        |> Recording.capture_response_data(compressed)
+
+      assert acc.response_decompressed?
+
+      assert {:ok, view} =
+               Recording.emit(acc, %{
+                 tenant_id: tenant.id,
+                 client_ip: "127.0.0.1",
+                 client_protocol: "HTTP/1.1"
+               })
+
+      assert {:ok, [text_body, binary_body, size, truncated, decompressed]} =
+               wait_for_row(view.id)
+
+      assert is_binary(text_body)
+      assert is_nil(binary_body)
+      assert String.starts_with?(text_body, ~s({"items":[))
+      assert byte_size(text_body) <= threshold
+
+      assert decompressed == true
+      assert truncated == true
+      assert size == byte_size(compressed)
+    end
+  end
+
   test "truncated decoded body still goes through redaction" do
     # Pre-fix, the truncated-compressed exclusion in needs_recorder_pipeline?
     # kept the pre-baked storage map verbatim — correct for an un-inflatable
