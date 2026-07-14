@@ -673,35 +673,39 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     previous
     |> Enum.with_index()
     |> Enum.map(fn {prev, index} ->
-      case Map.get(rows, Integer.to_string(index)) do
-        nil ->
-          %{prev | enabled: false}
-
-        row ->
-          cond do
-            Map.get(prev, :masked, false) and Map.get(prev, :override, false) ->
-              %{prev | override_value: row["value"] || "", enabled: row["enabled"] == "true"}
-
-            Map.get(prev, :masked, false) ->
-              %{prev | enabled: row["enabled"] == "true"}
-
-            true ->
-              key = row["key"] || ""
-              value = row["value"] || ""
-
-              updated = %{prev | key: key, value: value, enabled: row["enabled"] == "true"}
-
-              # An edited pair loses its raw wire form — it gets re-encoded on
-              # send (`outgoing_param/1`). Only meaningful for param rows;
-              # header rows never carry :raw.
-              if key != prev.key or value != prev.value do
-                Map.put(updated, :raw, nil)
-              else
-                updated
-              end
-          end
-      end
+      merge_form_row(prev, Map.get(rows, Integer.to_string(index)))
     end)
+  end
+
+  defp merge_form_row(prev, nil), do: %{prev | enabled: false}
+
+  defp merge_form_row(prev, row) do
+    cond do
+      Map.get(prev, :masked, false) and Map.get(prev, :override, false) ->
+        %{prev | override_value: row["value"] || "", enabled: row["enabled"] == "true"}
+
+      Map.get(prev, :masked, false) ->
+        %{prev | enabled: row["enabled"] == "true"}
+
+      true ->
+        merge_editable_row(prev, row)
+    end
+  end
+
+  defp merge_editable_row(prev, row) do
+    key = row["key"] || ""
+    value = row["value"] || ""
+
+    updated = %{prev | key: key, value: value, enabled: row["enabled"] == "true"}
+
+    # An edited pair loses its raw wire form — it gets re-encoded on send
+    # (`outgoing_param/1`). Only meaningful for param rows; header rows never
+    # carry :raw.
+    if key != prev.key or value != prev.value do
+      Map.put(updated, :raw, nil)
+    else
+      updated
+    end
   end
 
   defp enabled_header_tuples(rows) do
@@ -810,30 +814,35 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   end
 
   defp derive_param_row(raw_pair, assigns, prev_params) do
-    {raw_key, raw_value} =
-      case String.split(raw_pair, "=", parts: 2) do
-        [k] -> {k, nil}
-        [k, v] -> {k, v}
-      end
-
+    {raw_key, raw_value} = split_raw_pair(raw_pair)
     key = URI.decode_www_form(raw_key)
     value = URI.decode_www_form(raw_value || "")
     masked = masked_key?(key, assigns.masking_enabled, assigns.mask_query_params)
     prev = prev_param(prev_params, key)
 
-    {real_value, raw} =
-      cond do
-        masked and value == mask_token() ->
-          {(prev && prev.value) || "", prev && Map.get(prev, :raw)}
-
-        prev != nil and prev.value == value ->
-          {value, Map.get(prev, :raw) || raw_pair}
-
-        true ->
-          {value, raw_pair}
-      end
+    {real_value, raw} = resolve_param_value(masked, value, prev, raw_pair)
 
     %{key: key, value: real_value, enabled: true, masked: masked, raw: raw}
+  end
+
+  defp split_raw_pair(raw_pair) do
+    case String.split(raw_pair, "=", parts: 2) do
+      [k] -> {k, nil}
+      [k, v] -> {k, v}
+    end
+  end
+
+  defp resolve_param_value(masked, value, prev, raw_pair) do
+    cond do
+      masked and value == mask_token() ->
+        {(prev && prev.value) || "", prev && Map.get(prev, :raw)}
+
+      prev != nil and prev.value == value ->
+        {value, Map.get(prev, :raw) || raw_pair}
+
+      true ->
+        {value, raw_pair}
+    end
   end
 
   defp prev_param(prev_params, key) do

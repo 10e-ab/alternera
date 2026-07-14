@@ -12,6 +12,7 @@ defmodule ReactiveProxy.VaultTest do
 
   use ExUnit.Case, async: true
 
+  alias Cloak.Ciphers.AES.GCM
   alias ReactiveProxy.Vault
 
   test "round-trips a value encrypted under the configured key" do
@@ -24,7 +25,7 @@ defmodule ReactiveProxy.VaultTest do
     # Same cipher tag as the vault config, different key — exactly what stored
     # secrets look like after the encryption key changes.
     {:ok, foreign_ciphertext} =
-      Cloak.Ciphers.AES.GCM.encrypt("s3cret",
+      GCM.encrypt("s3cret",
         tag: "AES.GCM.V1",
         key: :crypto.strong_rand_bytes(32),
         iv_length: 12
@@ -35,7 +36,7 @@ defmodule ReactiveProxy.VaultTest do
 
   test "ciphertext with an unknown cipher tag returns an error tuple" do
     {:ok, foreign_ciphertext} =
-      Cloak.Ciphers.AES.GCM.encrypt("s3cret",
+      GCM.encrypt("s3cret",
         tag: "AES.GCM.OTHER",
         key: :crypto.strong_rand_bytes(32),
         iv_length: 12
