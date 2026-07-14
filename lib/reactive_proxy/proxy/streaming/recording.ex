@@ -50,6 +50,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.HeaderUtils
@@ -98,7 +99,26 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               #     url: binary() | nil,
               #     request_content_type: binary() | nil,
               #     response_content_type: binary() | nil}
-              body_storage_config: nil
+              body_storage_config: nil,
+              # Streaming response-body decompressor + flag. Mirrors the SSL
+              # `StreamingBodyCollector`: decompress each response chunk BEFORE
+              # the tee so a truncated large body is stored as readable DECODED
+              # bytes (a JSON prefix) instead of an un-inflatable gzip prefix.
+              # Initialized in `capture_response_headers/2` when the upstream
+              # response carries a supported `content-encoding` and the tenant
+              # has decompression enabled. The `response_decompressed?` flag is
+              # threaded to the recorder (`private.body_decompressed`) so its
+              # commit-time pipeline does NOT re-decompress. `nil` decompressor ⇒
+              # store raw (identity / unsupported / disabled / decode error).
+              response_decompressor: nil,
+              response_decompressed?: false,
+              # Wire (on-the-wire, still-compressed) byte count of the response
+              # body. When we decompress at capture the tee holds DECODED bytes,
+              # so its size no longer equals the wire size the recorder reports
+              # as `response_body_size`. Sum the raw payloads here to preserve
+              # the wire size. Only consulted when `response_decompressed?` is
+              # true; otherwise the tee size already IS the wire size.
+              response_wire_size: 0
   end
 
   @typedoc "Connection-level context the codec passes at emit time."
@@ -218,7 +238,70 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         response_status: status,
         body_storage_config: body_storage_config
     }
+    |> maybe_init_response_decompressor(decoded)
   end
+
+  # Store the DECODED response body (not the compressed wire bytes) when the
+  # upstream sent a supported `content-encoding` and the tenant has response
+  # decompression enabled — parity with the SSL `StreamingBodyCollector`, which
+  # decompresses before storage/truncation. The streaming codecs/bridges
+  # otherwise stored the raw bytes, so a truncated compressed body ended up as
+  # an un-inflatable gzip prefix in the monitor. Idempotent.
+  defp maybe_init_response_decompressor(%Accumulator{response_decompressor: d} = acc, _decoded)
+       when d != nil,
+       do: acc
+
+  defp maybe_init_response_decompressor(%Accumulator{} = acc, decoded) do
+    with encoding when is_binary(encoding) <- response_content_encoding(decoded),
+         true <- encoding not in ["", "identity"] and Compression.supported?(encoding),
+         true <- response_decompression_enabled?(acc),
+         {:ok, stream} <- Compression.streaming_decompress_init(encoding) do
+      %{acc | response_decompressor: stream}
+    else
+      _ -> acc
+    end
+  end
+
+  # Single content-encoding value, lowercased. A comma-joined list (rare, e.g.
+  # "gzip, br") or multiple content-encoding header lines aren't handled —
+  # return nil so we store raw rather than mis-decode.
+  defp response_content_encoding(decoded) do
+    case Enum.filter(decoded, fn {k, _v} -> String.downcase(k) == "content-encoding" end) do
+      [{_k, v}] ->
+        value = v |> String.downcase() |> String.trim()
+        if String.contains?(value, ","), do: nil, else: value
+
+      _ ->
+        nil
+    end
+  end
+
+  defp response_decompression_enabled?(%Accumulator{body_storage_config: %{tenant_id: tid}})
+       when is_binary(tid) do
+    ReactiveProxy.Settings.get_enable_response_decompression(tid)
+  end
+
+  defp response_decompression_enabled?(_acc), do: true
+
+  defp finish_response_decompressor(%Accumulator{response_decompressor: nil}), do: :ok
+
+  defp finish_response_decompressor(%Accumulator{response_decompressor: stream}) do
+    _ = Compression.streaming_decompress_finish(stream)
+    :ok
+  end
+
+  # Stamp a pre-baked BodyTee storage map so the persisted row reflects the
+  # capture-time decompression: `was_decompressed: true` and the WIRE size (the
+  # tee counted decoded bytes). A `realize_before_store: true` map is later
+  # re-stored by the recorder from `private.body_decompressed` + the wire
+  # `original_body_size`, so stamping it is harmless. No-op when we didn't
+  # decompress or there is no storage map (small inline body).
+  defp mark_response_storage_decompressed({:ok, storage}, true, wire_size)
+       when is_map(storage) do
+    {:ok, %{storage | was_decompressed: true, size: wire_size}}
+  end
+
+  defp mark_response_storage_decompressed(storage, _decompressed?, _wire_size), do: storage
 
   defp extract_content_type(decoded) do
     Enum.find_value(decoded, fn {k, v} ->
@@ -246,9 +329,71 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   @spec capture_response_data(Accumulator.t(), binary()) :: Accumulator.t()
   def capture_response_data(%Accumulator{} = acc, <<>>), do: acc
 
-  def capture_response_data(%Accumulator{} = acc, payload) when is_binary(payload) do
+  def capture_response_data(%Accumulator{response_decompressor: nil} = acc, payload)
+      when is_binary(payload) do
     tee = acc.response_body_tee || init_body_tee(acc, :response)
-    %{acc | response_body_tee: BodyTee.capture(tee, payload)}
+
+    %{
+      acc
+      | response_body_tee: BodyTee.capture(tee, payload),
+        response_wire_size: acc.response_wire_size + byte_size(payload)
+    }
+  end
+
+  # A `:truncate`-mode tee that has already overflowed only accounts size from
+  # here on — the decoded bytes would be thrown away. Stop inflating (bounds
+  # zip-bomb CPU, mirrors the collector's `truncated_at_inline_threshold` early
+  # exit) but keep the wire tally and the already-set `response_decompressed?`.
+  def capture_response_data(
+        %Accumulator{response_decompressor: stream, response_body_tee: %BodyTee{truncated?: true}} =
+          acc,
+        payload
+      )
+      when is_binary(payload) and stream != nil do
+    _ = Compression.streaming_decompress_finish(stream)
+
+    %{
+      acc
+      | response_body_tee: BodyTee.capture(acc.response_body_tee, payload),
+        response_decompressor: nil,
+        response_wire_size: acc.response_wire_size + byte_size(payload)
+    }
+  end
+
+  def capture_response_data(%Accumulator{response_decompressor: stream} = acc, payload)
+      when is_binary(payload) do
+    wire_size = acc.response_wire_size + byte_size(payload)
+
+    case Compression.streaming_decompress_chunk(stream, payload) do
+      {:ok, decoded, new_stream} ->
+        tee = acc.response_body_tee || init_body_tee(acc, :response)
+
+        %{
+          acc
+          | response_body_tee: BodyTee.capture(tee, decoded),
+            response_decompressor: new_stream,
+            response_decompressed?: true,
+            response_wire_size: wire_size
+        }
+
+      {:error, reason} ->
+        # Corrupt/undecodable mid-stream — stop decompressing and store this +
+        # subsequent chunks raw. If nothing decoded yet, response_decompressed?
+        # stays false so the recorder still runs its own (best-effort) decode.
+        Logger.warning(
+          "[Recording] response body decompression failed (#{inspect(reason)}); storing raw bytes"
+        )
+
+        _ = Compression.streaming_decompress_finish(stream)
+        tee = acc.response_body_tee || init_body_tee(acc, :response)
+
+        %{
+          acc
+          | response_body_tee: BodyTee.capture(tee, payload),
+            response_decompressor: nil,
+            response_wire_size: wire_size
+        }
+    end
   end
 
   # Lazily allocate a tee on first capture. With `body_storage_config`
@@ -296,6 +441,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def emit(%Accumulator{} = _acc, %{record_exchange: false}), do: :noop
 
   def emit(%Accumulator{} = acc, ctx) when is_map(ctx) do
+    # Release the streaming decompressor (zlib port / NIF resource) now that the
+    # body is fully captured. (Abnormal paths that never reach emit rely on the
+    # codec process's exit to reclaim it.)
+    finish_response_decompressor(acc)
+
     # Per-exchange dashboard telemetry. Emitted for EVERY served
     # exchange — before the recording rate-limit gate below — because
     # the Live Monitor → Metrics tab counts requests served, not rows
@@ -439,10 +589,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       BodyTee.to_recording_result(acc.request_body_tee, request_headers_map)
       |> realize_body_if_needed(request_headers_map, ctx.tenant_id, sync_view?)
 
-    {response_body, response_original_size, response_body_storage,
-     response_content_type_for_storage} =
+    {response_body, response_tee_size, response_body_storage0, response_content_type_for_storage} =
       BodyTee.to_recording_result(acc.response_body_tee, response_headers_map)
       |> realize_body_if_needed(response_headers_map, ctx.tenant_id, sync_view?)
+
+    # `response_body_size` records the on-the-wire size. When we decompressed at
+    # capture the tee holds DECODED bytes, so its size is the decoded size — use
+    # the separately-summed wire total instead. Otherwise the tee size already
+    # is the wire size.
+    response_original_size =
+      if acc.response_decompressed?, do: acc.response_wire_size, else: response_tee_size
+
+    # A pre-baked BodyTee storage map (truncated-inline / spilled) is carried to
+    # the recorder verbatim — it never passes through
+    # `store_regular_response_body`, so it still claims `was_decompressed: false`
+    # and a decoded `size`. When we decompressed at capture, correct both so the
+    # persisted row reports the decompression and the wire size (parity with the
+    # inline `store_regular_response_body` path and the SSL collector).
+    response_body_storage =
+      mark_response_storage_decompressed(
+        response_body_storage0,
+        acc.response_decompressed?,
+        response_original_size
+      )
 
     client_ip = Map.get(ctx, :client_ip) || "127.0.0.1"
 
@@ -588,7 +757,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         # it through so the recorder can populate
         # `response_body_size` instead of recording 0 for every
         # streaming-path exchange.
-        original_body_size: response_original_size
+        original_body_size: response_original_size,
+        # True when this module already decompressed the body at capture (so the
+        # tee holds decoded bytes). Signals the recorder to skip its commit-time
+        # decompression — mirrors the collector's `was_decompressed`.
+        body_decompressed: acc.response_decompressed?
       }
     }
     |> maybe_put_response_storage(response_body_storage)

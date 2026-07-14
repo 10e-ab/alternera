@@ -13,8 +13,9 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
     * deferred: the view's response body is empty (nothing was read in
       the emit caller); the staging file is consumed by the async commit;
       the persisted row carries the DECOMPRESSED body (the pipeline ran).
-    * sync (auto-mock header): the view carries the staged bytes, same
-      as before 7.3.
+    * sync (auto-mock header): the view carries the staged bytes. Since
+      the streaming Recording path now decompresses at capture (parity with
+      the SSL collector), those staged bytes are the DECOMPRESSED plaintext.
   """
 
   use ReactiveProxy.DataCase, async: false
@@ -137,7 +138,6 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
 
   test "auto-mock header keeps the synchronous realization for the view", %{tenant: tenant} do
     plain = random_text(512)
-    compressed = gzip(plain)
 
     acc =
       acc_with_spilled_gzip_response(tenant.id, plain, [
@@ -153,10 +153,11 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingDeferredRealizationTest do
                client_protocol: "HTTP/1.1"
              })
 
-    # Sync path: the staged (still-compressed) bytes were realized into the
-    # view for the auto-mock consumer — pre-7.3 behavior, unchanged. The
+    # Sync path: the staged bytes were realized into the view for the auto-mock
+    # consumer. The Recording path decompresses at capture, so the staged file
+    # holds the DECOMPRESSED plaintext — that's what the view carries. The
     # staging file is gone immediately (consumed by emit itself).
-    assert view.response_text_body == compressed
+    assert view.response_text_body == plain
     refute File.exists?(staging_path)
   end
 

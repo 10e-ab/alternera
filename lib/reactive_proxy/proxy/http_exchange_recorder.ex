@@ -1093,7 +1093,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # `response.private.original_body_size` so we can recover it
       # when `body: <<>>` (the discard-tee shape) — see
       # `empty_response_storage_with_original_size/1`.
-      response_original_body_size: get_in(response.private, [:original_body_size])
+      response_original_body_size: get_in(response.private, [:original_body_size]),
+      # True when the streaming Recording path already decompressed the body at
+      # capture (so the stored bytes are decoded). We must NOT re-decompress at
+      # commit — the content-encoding header still says gzip. Mirrors the
+      # collector's `was_decompressed` signal.
+      response_body_decompressed: get_in(response.private, [:body_decompressed]) || false
     }
 
     case Map.get(response, :body_storage) do
@@ -1257,12 +1262,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         _ -> byte_size(body)
       end
 
-    decompression_enabled = get_decompression_enabled(storage_context.tenant)
-
     {decompressed_body, was_decompressed} =
-      BodyStorage.decompress_response_body(body, storage_context.normalized_headers,
-        enable_decompression: decompression_enabled
-      )
+      if Map.get(storage_context, :response_body_decompressed, false) do
+        # The streaming Recording path already decompressed at capture (the
+        # stored bytes are decoded, even when truncated). Re-inflating here
+        # would fail on the truncated prefix and fall back to raw — exactly the
+        # bug we're fixing. Trust the flag and record was_decompressed: true.
+        {body, true}
+      else
+        decompression_enabled = get_decompression_enabled(storage_context.tenant)
+
+        BodyStorage.decompress_response_body(body, storage_context.normalized_headers,
+          enable_decompression: decompression_enabled
+        )
+      end
 
     redacted_body = DataRedactor.redact_body(decompressed_body, storage_context.tenant_id)
     content_type = ContentTypeDetector.detect_content_type(storage_context.headers, redacted_body)
