@@ -229,6 +229,14 @@ defmodule ReactiveProxyWeb.Router do
         :create_variable,
         :update_variable,
         :delete_variable,
+        # Admin tools - Auth Profiles
+        :list_auth_profiles,
+        :get_auth_profile,
+        :create_auth_profile,
+        :update_auth_profile,
+        :delete_auth_profile,
+        :set_auth_profile_token,
+        :fetch_auth_profile_token,
         # Settings tools
         :get_tenant_settings,
         :update_tenant_basic,

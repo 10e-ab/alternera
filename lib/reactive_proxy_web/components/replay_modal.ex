@@ -37,11 +37,17 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_modal: 1]
 
+  alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.ReplayExecutor
+  alias ReactiveProxy.Testing.AuthHeaderWriter
+  alias ReactiveProxy.Testing.AuthHostMatcher
+  alias ReactiveProxy.Testing.AuthProfile
+  alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxyWeb.JsonFormatter
 
   # Headers not surfaced for editing: framing headers are recomputed by the
@@ -56,6 +62,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # Cap the response body preview embedded in the modal (the full response is
   # recorded as a new exchange).
   @max_displayed_response_bytes 102_400
+
+  # Ceiling for inflating a compressed request/response body for display
+  # (bomb-safe via `Compression.decompress_capped/3`); above it the raw body
+  # is shown instead.
+  @max_decompressed_body_bytes 10_485_760
 
   @impl true
   def update(assigns, socket) do
@@ -91,7 +102,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     |> assign_new(:body_original, fn -> nil end)
     |> assign_new(:body_lock, fn -> nil end)
     |> assign_new(:body_size, fn -> 0 end)
+    |> assign_new(:body_decompressed, fn -> false end)
     |> assign_new(:body_truncated, fn -> false end)
+    |> assign_can_manage_auth()
     |> assign_new(:active_tab, fn -> "params" end)
     |> assign_new(:mode, fn -> "proxy" end)
     |> assign_new(:record_exchange, fn -> true end)
@@ -104,6 +117,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     |> assign_new(:masking_enabled, fn -> false end)
     |> assign_new(:mask_headers, fn -> [] end)
     |> assign_new(:mask_query_params, fn -> [] end)
+    |> assign_new(:auth_profile_match, fn -> nil end)
+    |> assign_new(:reauthorize, fn -> false end)
+    |> assign_new(:reauthorize_touched, fn -> false end)
   end
 
   defp load_exchange(socket, exchange_id) do
@@ -119,10 +135,14 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
          ) do
       {:ok, exchange} ->
         url = exchange.url || ""
-        {body, body_lock, body_size} = load_request_body(exchange, socket.assigns[:tenant_id])
+
+        {body, body_lock, body_size, body_decompressed} =
+          load_request_body(exchange, socket.assigns[:tenant_id])
+
         # Rows hold the real (recorded) param values; the URL shown masks any
         # masked param so the recorded secret never lands in the URL field.
         params = derive_params(url, socket.assigns, [])
+        display_url = rebuild_url(url, params)
 
         socket
         |> assign(
@@ -130,13 +150,14 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           exchange_record: exchange,
           method: exchange.method || "GET",
           client_protocol: exchange.client_protocol || "HTTP/1.1",
-          url: rebuild_url(url, params),
+          url: display_url,
           params: params,
           headers: build_header_rows(exchange.request_headers, socket.assigns),
           body: if(body_lock == nil, do: body || "", else: ""),
           body_original: body,
           body_lock: body_lock,
           body_size: body_size,
+          body_decompressed: body_decompressed,
           body_truncated: exchange.request_is_truncated || false,
           active_tab: "params",
           mode: "proxy",
@@ -146,8 +167,14 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           response: nil,
           response_record: nil,
           response_headers: %{},
-          response_error: nil
+          response_error: nil,
+          # Reset so compute_auth_match sees a fresh no-match state and applies
+          # the default-on rule below on every open, not just the first.
+          auth_profile_match: nil,
+          reauthorize: false,
+          reauthorize_touched: false
         )
+        |> compute_auth_match(display_url)
 
       {:error, error} ->
         Logger.warning("[ReplayModal] Failed to load exchange #{exchange_id}: #{inspect(error)}")
@@ -155,7 +182,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     end
   end
 
-  # Returns {body_binary_or_nil, lock_reason_or_nil, size}
+  # Returns {body_binary_or_nil, lock_reason_or_nil, size, decompressed?}
   defp load_request_body(exchange, tenant_id) do
     storage_info = %{
       storage_type: exchange.request_storage_type,
@@ -165,10 +192,47 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
     case BodyStorage.retrieve_body(storage_info) do
       {:ok, body} when is_binary(body) and body != "" ->
-        {body, body_lock_reason(body, tenant_id), byte_size(body)}
+        {body, decompressed?} = inflate_request_body(body, exchange)
+        {body, body_lock_reason(body, tenant_id), byte_size(body), decompressed?}
 
       _ ->
-        {nil, nil, 0}
+        {nil, nil, 0, false}
+    end
+  end
+
+  # Hands the editor the body in the DEcompressed domain. The recorder stores
+  # request bodies inflated when tenant decompression is enabled
+  # (`request_body_decompressed: true`); otherwise the stored bytes are the raw
+  # wire payload, inflated here when the recorded request carries a supported
+  # `content-encoding`. Returns `{body, decompressed?}` — when `decompressed?`
+  # is true the body is recompressed to match the outgoing header on send
+  # (`outgoing_wire_body/3`). On inflate failure the raw bytes are kept and
+  # sent as recorded.
+  defp inflate_request_body(body, %{request_body_decompressed: true}), do: {body, true}
+
+  defp inflate_request_body(body, exchange) do
+    encoding =
+      exchange.request_headers
+      |> HeaderUtils.get_header_case_insensitive("content-encoding")
+      |> Compression.normalize_encoding()
+
+    case encoding do
+      "identity" ->
+        {body, false}
+
+      _ ->
+        case Compression.decompress_capped(body, encoding, @max_decompressed_body_bytes) do
+          {:ok, inflated} ->
+            {inflated, true}
+
+          {:error, reason} ->
+            Logger.warning(
+              "[ReplayModal] Failed to decompress #{encoding} recorded request body " <>
+                "(#{byte_size(body)} B): #{inspect(reason)}; replaying the recorded bytes"
+            )
+
+            {body, false}
+        end
     end
   end
 
@@ -242,6 +306,122 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   defp mask_token, do: DataMasker.mask_value()
 
+  # The Authorization tab lives on the tenant settings page, whose mount admits
+  # licensed super admins and (non-disabled) tenant admins only — mirror that
+  # gate so the modal never renders a "Manage" link the target page would
+  # bounce. Computed once per modal instance (assign_new).
+  defp assign_can_manage_auth(socket) do
+    assign_new(socket, :can_manage_auth_profiles, fn ->
+      manage_auth_profiles_allowed?(socket.assigns[:current_user], socket.assigns[:tenant_id])
+    end)
+  end
+
+  defp manage_auth_profiles_allowed?(nil, _tenant_id), do: false
+  defp manage_auth_profiles_allowed?(_user, nil), do: false
+
+  defp manage_auth_profiles_allowed?(user, tenant_id) do
+    (user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)) or
+      case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
+        {:ok, [membership | _]} -> membership.role == :tenant_admin and not membership.disabled
+        _ -> false
+      end
+  end
+
+  # Recomputes the host-bound auth-profile match (025 FR-008/FR-009/FR-023)
+  # against the current URL's host and stores it in `:auth_profile_match`.
+  # Re-authorize defaults ON when a profile newly matches (no-match → match,
+  # including modal open) — unless the user has explicitly touched the toggle
+  # this modal session, in which case their choice is preserved across any
+  # sequence of URL edits (including no-match round-trips). When the URL no
+  # longer matches an enabled profile, `:reauthorize` is reset to false —
+  # there's nothing left to re-authorize against.
+  defp compute_auth_match(socket, url) do
+    newly_matched? = socket.assigns[:auth_profile_match] == nil
+    touched? = socket.assigns[:reauthorize_touched] || false
+
+    case match_auth_profile(socket.assigns[:tenant_id], url) do
+      {:ok, profile} when newly_matched? and not touched? ->
+        assign(socket, auth_profile_match: profile, reauthorize: true)
+
+      {:ok, profile} ->
+        assign(socket, auth_profile_match: profile)
+
+      :nomatch ->
+        assign(socket, auth_profile_match: nil, reauthorize: false)
+    end
+  end
+
+  defp match_auth_profile(nil, _url), do: :nomatch
+
+  defp match_auth_profile(tenant_id, url),
+    do: AuthHostMatcher.match(tenant_id, AuthHostMatcher.host_of(url))
+
+  # Re-resolves the matched profile at SEND time rather than reusing the
+  # struct captured when the modal opened: a profile edit or credential
+  # rotation between open and send must be honored, and a token fetched with
+  # rotated-away credentials would otherwise be re-cached under the shared
+  # {tenant, profile, nil} key that probes also use.
+  defp fresh_auth_profile(false, _had_match?, _tenant_id, _url), do: {:ok, nil}
+  defp fresh_auth_profile(_reauthorize, false, _tenant_id, _url), do: {:ok, nil}
+
+  defp fresh_auth_profile(true, true, tenant_id, url) do
+    case match_auth_profile(tenant_id, url) do
+      {:ok, profile} ->
+        {:ok, profile}
+
+      :nomatch ->
+        Logger.warning(
+          "[ReplayModal] Matched auth profile disappeared between open and send " <>
+            "for host #{inspect(AuthHostMatcher.host_of(url))}"
+        )
+
+        {:error,
+         "The authorization profile for this host was changed or disabled — " <>
+           "review the request and send again"}
+    end
+  end
+
+  defp grant_type_label(:oauth2_client_credentials), do: "OAuth2 Client Credentials"
+  defp grant_type_label(:oauth2_password), do: "OAuth2 Password"
+  defp grant_type_label(:oauth2_refresh_token), do: "OAuth2 Refresh Token"
+  defp grant_type_label(:static_token), do: "Static Token"
+  defp grant_type_label(other), do: to_string(other)
+
+  @doc """
+  Resolves the header tuples to actually send for a replay, given the
+  re-authorize toggle and the current host-bound auth-profile match (025
+  FR-020/FR-021/FR-024).
+
+  When `reauthorize?` is false, or there is no matching enabled profile, the
+  base tuples are returned byte-identically — zero behavior change from the
+  pre-025 replay path (FR-021). When true and a profile matches, a token is
+  fetched (`AuthTokenCache.ensure_token/3`, with a `nil` environment_id — replay
+  has no environment concept) and written into the Authorization header
+  (`AuthHeaderWriter.put_authorization/2`, preserving any existing header's
+  casing). A token-fetch failure surfaces its detail as an error — the replay
+  is not sent (FR-024).
+  """
+  @spec resolve_outgoing_headers(
+          boolean(),
+          AuthProfile.t() | nil,
+          String.t() | nil,
+          [{String.t(), String.t()}]
+        ) :: {:ok, [{String.t(), String.t()}]} | {:error, String.t()}
+  def resolve_outgoing_headers(reauthorize, profile, tenant_id, headers)
+
+  def resolve_outgoing_headers(false, _profile, _tenant_id, headers), do: {:ok, headers}
+  def resolve_outgoing_headers(_reauthorize, nil, _tenant_id, headers), do: {:ok, headers}
+
+  def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers) do
+    case AuthTokenCache.ensure_token(tenant_id, profile, nil) do
+      {:ok, %{token: token, header_prefix: prefix}} ->
+        {:ok, AuthHeaderWriter.put_authorization(headers, prefix <> " " <> token)}
+
+      {:error, %{detail: detail}} ->
+        {:error, detail}
+    end
+  end
+
   @impl true
   def handle_event("close_replay", _params, socket) do
     {:noreply,
@@ -271,19 +451,32 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       |> assign(mode: form_params["mode"] || socket.assigns.mode)
       # An unchecked checkbox is absent from form params.
       |> assign(record_exchange: form_params["record_exchange"] == "true")
+      |> assign(reauthorize: form_params["reauthorize"] == "true")
+
+    # An explicit flip of the re-authorize toggle is remembered for the rest
+    # of this modal session so compute_auth_match never overrides it.
+    socket =
+      if target == ["reauthorize"] do
+        assign(socket, reauthorize_touched: true)
+      else
+        socket
+      end
 
     socket =
       case target do
         ["url" | _] ->
           # URL is the source of truth: re-derive the query-param rows, keeping
           # the previous rows so masked params' real values survive (the URL
-          # shows them as the mask token).
+          # shows them as the mask token). The auth-profile match is
+          # recomputed against the new host (FR-023).
           url = form_params["url"] || ""
 
-          assign(socket,
+          socket
+          |> assign(
             url: url,
             params: derive_params(url, socket.assigns, socket.assigns.params)
           )
+          |> compute_auth_match(url)
 
         ["params" | _] ->
           # Param rows changed: rebuild the URL's query string.
@@ -335,6 +528,10 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   def handle_event("send_replay", _params, socket) do
     mode = mode_atom(socket.assigns.mode)
+    tenant_id = socket.assigns[:tenant_id]
+    reauthorize = socket.assigns.reauthorize
+    had_match? = socket.assigns.auth_profile_match != nil
+    body_decompressed = socket.assigns.body_decompressed
 
     request = %{
       method: socket.assigns.method,
@@ -343,7 +540,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       body: outgoing_body(socket.assigns),
       client_protocol: socket.assigns.client_protocol,
       mode: mode,
-      tenant_id: socket.assigns[:tenant_id],
+      tenant_id: tenant_id,
       record_exchange: socket.assigns.record_exchange
     }
 
@@ -359,7 +556,17 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
         # drift if the user changes the selector while the result is shown.
         replay_summary: %{mode: socket.assigns.mode, recorded: will_record?(socket.assigns)}
       )
-      |> start_async(:send_replay, fn -> ReplayExecutor.replay(request) end)
+      |> start_async(:send_replay, fn ->
+        # Token fetch (when re-authorizing) happens here, off the LiveView
+        # process, so the UI stays responsive. When not re-authorizing (or no
+        # profile matches), this is byte-identical to the pre-025 send (FR-021).
+        with {:ok, profile} <- fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
+             {:ok, headers} <-
+               resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers),
+             {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
+          ReplayExecutor.replay(%{request | headers: headers, body: body})
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -506,28 +713,39 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     previous
     |> Enum.with_index()
     |> Enum.map(fn {prev, index} ->
-      case Map.get(rows, Integer.to_string(index)) do
-        nil ->
-          %{prev | enabled: false}
-
-        row ->
-          cond do
-            Map.get(prev, :masked, false) and Map.get(prev, :override, false) ->
-              %{prev | override_value: row["value"] || "", enabled: row["enabled"] == "true"}
-
-            Map.get(prev, :masked, false) ->
-              %{prev | enabled: row["enabled"] == "true"}
-
-            true ->
-              %{
-                prev
-                | key: row["key"] || "",
-                  value: row["value"] || "",
-                  enabled: row["enabled"] == "true"
-              }
-          end
-      end
+      merge_form_row(prev, Map.get(rows, Integer.to_string(index)))
     end)
+  end
+
+  defp merge_form_row(prev, nil), do: %{prev | enabled: false}
+
+  defp merge_form_row(prev, row) do
+    cond do
+      Map.get(prev, :masked, false) and Map.get(prev, :override, false) ->
+        %{prev | override_value: row["value"] || "", enabled: row["enabled"] == "true"}
+
+      Map.get(prev, :masked, false) ->
+        %{prev | enabled: row["enabled"] == "true"}
+
+      true ->
+        merge_editable_row(prev, row)
+    end
+  end
+
+  defp merge_editable_row(prev, row) do
+    key = row["key"] || ""
+    value = row["value"] || ""
+
+    updated = %{prev | key: key, value: value, enabled: row["enabled"] == "true"}
+
+    # An edited pair loses its raw wire form — it gets re-encoded on send
+    # (`outgoing_param/1`). Only meaningful for param rows; header rows never
+    # carry :raw.
+    if key != prev.key or value != prev.value do
+      Map.put(updated, :raw, nil)
+    else
+      updated
+    end
   end
 
   defp enabled_header_tuples(rows) do
@@ -562,41 +780,128 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   defp outgoing_body(%{body_lock: nil, body: body}), do: body
   defp outgoing_body(%{body_original: body}), do: body
 
+  # The editor holds the body in the DEcompressed domain when the recorded
+  # request carried a supported `content-encoding` (see `inflate_request_body/2`),
+  # so the wire payload must be compressed back to match the content-encoding
+  # header actually being sent — including a user-edited body, and including an
+  # edited/re-chosen encoding value. A body that could NOT be inflated is still
+  # raw wire bytes and is sent untouched; disabling/removing the header sends
+  # the body uncompressed. A compression failure aborts the send: silently
+  # sending plaintext under a content-encoding header would corrupt the request.
+  # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
+  @doc false
+  @spec outgoing_wire_body(binary() | nil, [{String.t(), String.t()}], boolean()) ::
+          {:ok, binary() | nil} | {:error, String.t()}
+  def outgoing_wire_body(body, _headers, false), do: {:ok, body}
+  def outgoing_wire_body(body, _headers, _decompressed?) when body in [nil, ""], do: {:ok, body}
+
+  def outgoing_wire_body(body, headers, true) do
+    encoding =
+      headers
+      |> HeaderUtils.get_header_case_insensitive("content-encoding")
+      |> Compression.normalize_encoding()
+
+    case encoding do
+      "identity" ->
+        {:ok, body}
+
+      _ ->
+        case Compression.compress(body, encoding) do
+          {:ok, compressed} ->
+            {:ok, compressed}
+
+          {:error, reason} ->
+            Logger.warning(
+              "[ReplayModal] Failed to #{encoding}-compress the outgoing request body: " <>
+                inspect(reason)
+            )
+
+            {:error, "Cannot compress the request body as #{encoding} — replay not sent"}
+        end
+    end
+  end
+
   # Derive query-param rows from the URL. The URL field DISPLAYS masked params
   # as the mask token (see `rebuild_url/2`), never the recorded secret, so when
   # the parsed value is still the mask token we restore the real value from the
   # previous rows rather than overwriting it. A user who types a real value over
   # the token in the URL overrides it (the parsed value is then used as-is).
-  defp derive_params(url, assigns, prev_params) do
+  #
+  # Each row also carries `raw` — the verbatim "key=value" substring the pair
+  # arrived with (recorded wire bytes on load, the user's literal typing on URL
+  # edits). `outgoing_url/1` re-emits it untouched: re-encoding a query nobody
+  # edited breaks picky upstreams (OData rejects `+` for space — ERP answers
+  # "The URI is malformed"). When the decoded value is unchanged from the
+  # previous row, the previous `raw` wins — the display URL re-encodes values,
+  # so a path-only edit must not launder the query through display encoding.
+  # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
+  @doc false
+  def derive_params(url, assigns, prev_params) do
     case URI.parse(url).query do
       nil ->
         []
 
       query ->
         try do
+          # Track each key's occurrence index so a repeated key (?x=A&x=B) pairs
+          # its Nth occurrence with the Nth previous row of that key — matching
+          # by key alone would collapse every occurrence onto the first row and
+          # silently drop the later values' real (masked) content.
           query
-          |> URI.query_decoder()
-          |> Enum.map(fn {key, value} ->
-            value = value || ""
-            masked = masked_key?(key, assigns.masking_enabled, assigns.mask_query_params)
-
-            real_value =
-              if masked and value == mask_token() do
-                prev_param_value(prev_params, key) || ""
-              else
-                value
-              end
-
-            %{key: key, value: real_value, enabled: true, masked: masked}
+          |> String.split("&")
+          |> Enum.reject(&(&1 == ""))
+          |> Enum.map_reduce(%{}, fn raw_pair, seen ->
+            {raw_key, _raw_value} = split_raw_pair(raw_pair)
+            key = URI.decode_www_form(raw_key)
+            occurrence = Map.get(seen, key, 0)
+            row = derive_param_row(raw_pair, assigns, prev_params, occurrence)
+            {row, Map.put(seen, key, occurrence + 1)}
           end)
+          |> elem(0)
         rescue
           _ -> []
         end
     end
   end
 
-  defp prev_param_value(prev_params, key) do
-    Enum.find_value(prev_params, fn p -> if p.key == key, do: p.value end)
+  defp derive_param_row(raw_pair, assigns, prev_params, occurrence) do
+    {raw_key, raw_value} = split_raw_pair(raw_pair)
+    key = URI.decode_www_form(raw_key)
+    value = URI.decode_www_form(raw_value || "")
+    masked = masked_key?(key, assigns.masking_enabled, assigns.mask_query_params)
+    prev = prev_param(prev_params, key, occurrence)
+
+    {real_value, raw} = resolve_param_value(masked, value, prev, raw_pair)
+
+    %{key: key, value: real_value, enabled: true, masked: masked, raw: raw}
+  end
+
+  defp split_raw_pair(raw_pair) do
+    case String.split(raw_pair, "=", parts: 2) do
+      [k] -> {k, nil}
+      [k, v] -> {k, v}
+    end
+  end
+
+  defp resolve_param_value(masked, value, prev, raw_pair) do
+    cond do
+      masked and value == mask_token() ->
+        {(prev && prev.value) || "", prev && Map.get(prev, :raw)}
+
+      prev != nil and prev.value == value ->
+        {value, Map.get(prev, :raw) || raw_pair}
+
+      true ->
+        {value, raw_pair}
+    end
+  end
+
+  # Returns the Nth (0-based) previous row with this key, so duplicate keys are
+  # matched positionally rather than all collapsing onto the first.
+  defp prev_param(prev_params, key, occurrence) do
+    prev_params
+    |> Enum.filter(fn p -> p.key == key end)
+    |> Enum.at(occurrence)
   end
 
   # Builds the URL shown in the field: masked param values render as the literal
@@ -626,23 +931,44 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
   # The URL actually sent: real query-param values (including masked ones, which
   # are masked only for display), spliced onto the edited scheme/host/path.
-  defp outgoing_url(%{url: url, params: params}) do
+  # Untouched pairs re-emit their raw wire form verbatim; only edited/new pairs
+  # are encoded, RFC 3986-style (%20 for space — `URI.encode_query/1`'s
+  # www-form `+` breaks OData upstreams).
+  # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
+  @doc false
+  def outgoing_url(%{url: url, params: params}) do
     uri = URI.parse(url)
 
     query =
-      case for %{key: key, value: value, enabled: true} <- params, key != "", do: {key, value} do
+      case for %{key: key, enabled: true} = row <- params, key != "", do: outgoing_param(row) do
         [] -> nil
-        pairs -> URI.encode_query(pairs)
+        pairs -> Enum.join(pairs, "&")
       end
 
     URI.to_string(%{uri | query: query})
+  end
+
+  defp outgoing_param(row) do
+    raw = Map.get(row, :raw)
+    overridden? = Map.get(row, :masked, false) and Map.get(row, :override, false)
+
+    if raw != nil and not overridden? do
+      raw
+    else
+      URI.encode_query([{row.key, effective_value(row)}], :rfc3986)
+    end
   end
 
   # Synthesizes an HttpExchange-shaped map so the shared body_display pipeline
   # (masking, prettify controls, hex preview) renders the in-memory replay
   # response. A fresh id per replay remounts the BodyDisplay hook so stale
   # prettified state can't leak between sends.
-  defp build_response_record(%{body: body} = response) when is_binary(body) and body != "" do
+  # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
+  @doc false
+  @spec build_response_record(%{body: binary() | nil, headers: [{String.t(), String.t()}]}) ::
+          map() | nil
+  def build_response_record(%{body: body} = response) when is_binary(body) and body != "" do
+    {body, decompressed?} = maybe_decompress(body, response.headers)
     text? = String.valid?(body)
     {display_body, preview_truncated} = truncate_preview(body, text?)
 
@@ -655,12 +981,43 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
         HeaderUtils.get_header_case_insensitive(response.headers, "content-type"),
       response_body_size: byte_size(body),
       response_is_truncated: false,
-      response_body_decompressed: false,
+      response_body_decompressed: decompressed?,
       preview_truncated: preview_truncated
     }
   end
 
-  defp build_response_record(_response), do: nil
+  def build_response_record(_response), do: nil
+
+  # Recorded exchanges store the body already inflated (the recording pipeline
+  # decompresses before storage), but the in-memory replay response is raw wire
+  # bytes — inflate here so a gzip/br/zstd JSON body renders as text instead of
+  # a hex dump. On any failure (unsupported encoding, corrupt data, output over
+  # the cap) the raw body is shown as before.
+  defp maybe_decompress(body, headers) do
+    encoding =
+      headers
+      |> HeaderUtils.get_header_case_insensitive("content-encoding")
+      |> Compression.normalize_encoding()
+
+    case encoding do
+      "identity" ->
+        {body, false}
+
+      _ ->
+        case Compression.decompress_capped(body, encoding, @max_decompressed_body_bytes) do
+          {:ok, inflated} ->
+            {inflated, true}
+
+          {:error, reason} ->
+            Logger.warning(
+              "[ReplayModal] Failed to decompress #{encoding} replay response body " <>
+                "(#{byte_size(body)} B): #{inspect(reason)}; showing raw body"
+            )
+
+            {body, false}
+        end
+    end
+  end
 
   defp truncate_preview(body, true) when byte_size(body) > @max_displayed_response_bytes do
     {valid_utf8_prefix(binary_part(body, 0, @max_displayed_response_bytes)), true}
@@ -863,6 +1220,64 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   </span>
                 </div>
 
+                <%!-- Host-bound auth-profile match indicator (025 FR-020/FR-022/FR-023) --%>
+                <div
+                  :if={@auth_profile_match}
+                  id="replay-auth-indicator"
+                  class="mt-3 flex items-center gap-3 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2 text-sm"
+                >
+                  <.icon name="hero-key" class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span class="text-gray-700 dark:text-gray-200">
+                    Auth profile match: <span class="font-medium">{@auth_profile_match.name}</span>
+                    <span class="text-xs text-gray-500 dark:text-gray-400">
+                      ({grant_type_label(@auth_profile_match.grant_type)})
+                    </span>
+                  </span>
+
+                  <.link
+                    :if={@can_manage_auth_profiles}
+                    id="replay-auth-manage-link"
+                    navigate={~p"/tenants/#{@tenant_id}?tenants_tab=authorization"}
+                    class="text-xs text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+                  >
+                    Manage
+                  </.link>
+
+                  <label class="ml-auto flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      id="replay-reauthorize"
+                      name="reauthorize"
+                      value="true"
+                      checked={@reauthorize}
+                      class="rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span class="text-gray-600 dark:text-gray-400">
+                      Re-authorize before sending (replaces recorded Authorization header)
+                    </span>
+                  </label>
+                </div>
+
+                <%!-- No profile matches: point admins at the management page so
+                     they discover host-bound auth exists (FR-023 discovery). --%>
+                <div
+                  :if={!@auth_profile_match && @can_manage_auth_profiles}
+                  id="replay-auth-nomatch-link"
+                  class="mt-3 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400"
+                >
+                  <.icon name="hero-key" class="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    No authorization profile matches this host —
+                    <.link
+                      navigate={~p"/tenants/#{@tenant_id}?tenants_tab=authorization"}
+                      class="text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      add one
+                    </.link>
+                    to auto-inject a fresh token on replay.
+                  </span>
+                </div>
+
                 <%!-- Tabs --%>
                 <div class="mt-4 flex items-center gap-1 border-b border-gray-200 dark:border-gray-700 pb-2">
                   <button
@@ -959,6 +1374,16 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   >
                     <.icon name="hero-exclamation-triangle" class="w-4 h-4" />
                     The recorded body was truncated — the replay sends only the stored prefix.
+                  </div>
+
+                  <div
+                    :if={@body_decompressed && @body_lock == nil}
+                    id="replay-body-decompressed-note"
+                    class="mb-2 text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1"
+                  >
+                    <.icon name="hero-arrows-pointing-out" class="w-3.5 h-3.5" />
+                    Body shown decompressed — it is recompressed to match the
+                    content-encoding header when sent.
                   </div>
 
                   <textarea

@@ -78,15 +78,19 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
     end
 
     test "returns current counter value after increments", %{tenant: tenant, server: server} do
+      # Use a wide window: a :second counter legitimately resets when the wall
+      # clock crosses a second boundary mid-test, which flaked in CI (2 of 3
+      # increments landed in the expiring window). The contract under test is
+      # counting, not window width.
       # Synchronize after each increment to ensure sequential processing
-      RateLimitManager.increment_counter(tenant.id, :http, :second)
+      RateLimitManager.increment_counter(tenant.id, :http, :month)
       :sys.get_state(server)
-      RateLimitManager.increment_counter(tenant.id, :http, :second)
+      RateLimitManager.increment_counter(tenant.id, :http, :month)
       :sys.get_state(server)
-      RateLimitManager.increment_counter(tenant.id, :http, :second)
+      RateLimitManager.increment_counter(tenant.id, :http, :month)
       :sys.get_state(server)
 
-      counter = RateLimitManager.get_counter(tenant.id, :http, :second)
+      counter = RateLimitManager.get_counter(tenant.id, :http, :month)
       assert counter == 3
     end
   end

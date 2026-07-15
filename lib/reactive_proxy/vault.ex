@@ -20,4 +20,24 @@ defmodule ReactiveProxy.Vault do
   """
 
   use Cloak.Vault, otp_app: :reactive_proxy
+
+  @doc """
+  Decrypt that surfaces an AES-GCM authentication failure as an error.
+
+  When the configured key differs from the one the ciphertext was encrypted
+  under (rotated/regenerated `CLOAK_KEY`), `:crypto`'s AEAD decrypt returns the
+  atom `:error` — which Cloak's cipher wraps as `{:ok, :error}`, so `decrypt!/1`
+  hands back `:error` as if it were plaintext. Callers that treat that atom as
+  a real secret then leak the literal string \"error\" into requests. Always
+  prefer this over `decrypt/1`/`decrypt!/1` for stored secrets.
+  """
+  @spec safe_decrypt(binary()) :: {:ok, binary()} | {:error, term()}
+  def safe_decrypt(ciphertext) when is_binary(ciphertext) do
+    case decrypt(ciphertext) do
+      {:ok, plaintext} when is_binary(plaintext) -> {:ok, plaintext}
+      {:ok, :error} -> {:error, :decrypt_failed}
+      {:ok, other} -> {:error, {:unexpected_plaintext, other}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
 end

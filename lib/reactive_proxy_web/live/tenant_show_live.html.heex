@@ -137,6 +137,7 @@
         id="variables"
         label="Variables"
       />
+      <:tab id="authorization" label="Authorization" />
       <:tab id="notifications" label="Notifications" />
       <:tab id="storage" label="Storage" />
       <:tab id="history" label="History" />
@@ -211,6 +212,14 @@
           </p>
         </div>
       <% end %>
+    <% "authorization" -> %>
+      <.live_component
+        module={AuthorizationTab}
+        id="authorization-tab"
+        tenant={@tenant}
+        current_user={@current_user}
+        is_admin={tenant_admin_for?(@current_user, @tenant.id)}
+      />
     <% "notifications" -> %>
       <.live_component
         module={NotificationsTab}

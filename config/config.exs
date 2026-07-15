@@ -499,17 +499,32 @@ config :reactive_proxy,
       "client_secret",
       "client-secret"
     ],
+    # Each pattern is prefixed with the `(?i)` inline flag so the KEY name matches
+    # case-insensitively (`Password=`, `Access_Token`) — an upstream using
+    # non-conforming casing would otherwise silently bypass masking. The value
+    # char classes (`[^"]*`, `[^&\s]+`) are case-agnostic already, so this only
+    # broadens key matching.
     mask_body_patterns: [
       # JSON password patterns
-      ~s("password"\\s*:\\s*"[^"]*"),
-      ~s("secret"\\s*:\\s*"[^"]*"),
-      ~s("token"\\s*:\\s*"[^"]*"),
-      ~s("api_key"\\s*:\\s*"[^"]*"),
-      ~s("apiKey"\\s*:\\s*"[^"]*"),
-      # OAuth patterns
-      ~s(client_secret=[^&\\s]+),
-      ~s(access_token=[^&\\s]+),
-      ~s(refresh_token=[^&\\s]+)
+      ~s/(?i)"password"\\s*:\\s*"[^"]*"/,
+      ~s/(?i)"secret"\\s*:\\s*"[^"]*"/,
+      ~s/(?i)"token"\\s*:\\s*"[^"]*"/,
+      ~s/(?i)"api_key"\\s*:\\s*"[^"]*"/,
+      ~s/(?i)"apiKey"\\s*:\\s*"[^"]*"/,
+      # OAuth/OIDC credential fields, JSON bodies (token-endpoint responses).
+      # NOTE: the "token" pattern above requires a leading quote, so it does NOT
+      # cover "access_token"/"refresh_token" — they need their own.
+      ~s/(?i)"client_secret"\\s*:\\s*"[^"]*"/,
+      ~s/(?i)"access_token"\\s*:\\s*"[^"]*"/,
+      ~s/(?i)"refresh_token"\\s*:\\s*"[^"]*"/,
+      ~s/(?i)"id_token"\\s*:\\s*"[^"]*"/,
+      # OAuth/login credential fields, form-encoded bodies (token requests,
+      # login forms)
+      ~s/(?i)client_secret=[^&\\s]+/,
+      ~s/(?i)access_token=[^&\\s]+/,
+      ~s/(?i)refresh_token=[^&\\s]+/,
+      ~s/(?i)id_token=[^&\\s]+/,
+      ~s/(?i)password=[^&\\s]+/
     ],
     # Redaction - permanently remove sensitive data before storage
     redact_headers: [],

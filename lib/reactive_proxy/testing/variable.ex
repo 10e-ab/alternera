@@ -22,6 +22,8 @@ defmodule ReactiveProxy.Testing.Variable do
   Environment variables override global variables with the same key.
   """
 
+  require Logger
+
   alias ReactiveProxy.Testing.VariableSubstitutor
 
   use Ash.Resource,
@@ -193,11 +195,26 @@ defmodule ReactiveProxy.Testing.Variable do
             current = Ash.Changeset.get_data(changeset, :encrypted_value)
 
             if current do
-              decrypted = ReactiveProxy.Vault.decrypt!(current)
+              case ReactiveProxy.Vault.safe_decrypt(current) do
+                {:ok, decrypted} ->
+                  changeset
+                  |> Ash.Changeset.force_change_attribute(:value, decrypted)
+                  |> Ash.Changeset.force_change_attribute(:encrypted_value, nil)
 
-              changeset
-              |> Ash.Changeset.force_change_attribute(:value, decrypted)
-              |> Ash.Changeset.force_change_attribute(:encrypted_value, nil)
+                {:error, reason} ->
+                  Logger.error(
+                    "[Variable] Cannot decrypt secret variable while converting to " <>
+                      "non-secret (#{inspect(reason)}) — the CLOAK_KEY encryption key " <>
+                      "likely changed since the value was saved"
+                  )
+
+                  Ash.Changeset.add_error(changeset,
+                    field: :is_secret,
+                    message:
+                      "stored value cannot be decrypted (encryption key changed?) — " <>
+                        "provide a new value to convert this variable"
+                  )
+              end
             else
               changeset
             end
@@ -435,7 +452,19 @@ defmodule ReactiveProxy.Testing.Variable do
   def get_decrypted_value(variable) do
     cond do
       variable.is_secret && variable.encrypted_value ->
-        ReactiveProxy.Vault.decrypt!(variable.encrypted_value)
+        case ReactiveProxy.Vault.safe_decrypt(variable.encrypted_value) do
+          {:ok, plaintext} ->
+            plaintext
+
+          {:error, reason} ->
+            Logger.error(
+              "[Variable] Cannot decrypt secret variable #{inspect(variable.key)} " <>
+                "(#{inspect(reason)}) — the CLOAK_KEY encryption key likely changed " <>
+                "since the value was saved; re-enter the value"
+            )
+
+            nil
+        end
 
       !variable.is_secret ->
         variable.value
