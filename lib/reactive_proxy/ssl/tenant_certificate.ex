@@ -290,7 +290,13 @@ defmodule ReactiveProxy.SSL.TenantCertificate do
 
     attribute :tenant_id, :uuid do
       allow_nil? false
-      public? false
+      # Public so the nested JSON:API route `/tenants/:tenant_id/certificates/:id`
+      # can scope the get-by-id on the `:tenant_id` path param (AshJsonApi filters
+      # the nested get on this field, which must be public). Not listed in
+      # `default_fields`, so it is not exposed in responses by default. Mirrors the
+      # working `UpstreamCaCertificate` resource, whose multitenancy attribute is
+      # filterable. Was `public? false`, which broke get-by-id after the Ash upgrade.
+      public? true
     end
 
     create_timestamp :inserted_at, public?: true
