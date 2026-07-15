@@ -64,20 +64,22 @@ end
 #
 # The key MUST be stable across restarts: values encrypted under a previous key
 # cannot be decrypted (Cloak surfaces this as the atom :error — see
-# ReactiveProxy.Vault.safe_decrypt/1). So production refuses to boot without
-# CLOAK_KEY, and dev/test fall back to a FIXED, world-readable key (fine there:
-# it only guards local dev data, and a per-boot random key would brick every
-# stored secret on every restart).
+# ReactiveProxy.Vault.safe_decrypt/1). Only dev/test fall back to a FIXED,
+# world-readable key (fine there: it only guards local dev data, and a per-boot
+# random key would brick every stored secret on every restart). Every other env
+# — prod and anything else — refuses to boot without CLOAK_KEY, so a new or
+# misconfigured environment fails closed rather than silently using the
+# world-readable key.
 cloak_key =
   System.get_env("CLOAK_KEY") ||
-    if config_env() == :prod do
+    if config_env() in [:dev, :test] do
+      # Fixed dev/test-only key — NOT a secret, never use in production.
+      "ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc="
+    else
       raise """
       environment variable CLOAK_KEY is missing.
       Generate one with: 32 |> :crypto.strong_rand_bytes() |> Base.encode64()
       """
-    else
-      # Fixed dev/test-only key — NOT a secret, never use in production.
-      "ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc="
     end
 
 config :reactive_proxy, ReactiveProxy.Vault,

@@ -619,6 +619,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         {:ok, body_content}
 
       {:error, :file_not_found} ->
+        Logger.error("Body file not found on disk: #{inspect(storage_result[:file_path])}")
         {:error, "Body file not found on disk"}
 
       {:error, reason} ->

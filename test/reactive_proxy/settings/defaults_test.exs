@@ -85,6 +85,27 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert masked_response =~ "expires_in"
     end
 
+    test "default mask_body_patterns mask credential fields regardless of key casing" do
+      alias ReactiveProxy.DataMasker
+
+      patterns = Defaults.mask_body_patterns()
+
+      # A non-conforming upstream that cases its keys differently must not slip
+      # secrets past the default patterns.
+      request = "Client_Secret=s3cret-1&PASSWORD=pw-2&Refresh_Token=rt-3"
+      masked_request = DataMasker.mask_body_with_patterns(request, patterns)
+
+      refute masked_request =~ "s3cret-1"
+      refute masked_request =~ "pw-2"
+      refute masked_request =~ "rt-3"
+
+      response = ~s({"Access_Token":"at-4","Refresh_Token":"rt-5"})
+      masked_response = DataMasker.mask_body_with_patterns(response, patterns)
+
+      refute masked_response =~ "at-4"
+      refute masked_response =~ "rt-5"
+    end
+
     test "redact_headers/0 returns list (default empty)" do
       headers = Defaults.redact_headers()
       assert is_list(headers)
