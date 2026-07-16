@@ -1367,7 +1367,10 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   </p>
                 </div>
 
-                <div class={["mt-3", @active_tab != "body" && "hidden"]}>
+                <%!-- pl-1: inset the textarea slightly from the column's left
+                     edge so its border/focus ring isn't flush against (and
+                     clipped by) the scroll container. --%>
+                <div class={["mt-3 pl-1", @active_tab != "body" && "hidden"]}>
                   <div
                     :if={@body_truncated}
                     class="mb-2 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1"
@@ -1418,7 +1421,10 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
             </div>
 
             <%!-- Response column --%>
-            <div class="pl-6 h-full overflow-y-auto">
+            <%!-- Flex column so the body display can grow to the bottom of the
+                 modal (`fill_height` on `.body_display` below); every level
+                 down to the pre is a `flex flex-col min-h-0` chain. --%>
+            <div class="pl-6 h-full min-h-0 flex flex-col">
               <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
                 Response
               </h4>
@@ -1437,7 +1443,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                 <p class="text-sm">Send the request to see the response here</p>
               </div>
 
-              <div :if={@response} class="space-y-4">
+              <div :if={@response} class="space-y-4 flex-1 min-h-0 flex flex-col">
                 <div class="flex items-center gap-3 text-sm">
                   <.status_badge status_code={@response.status} />
                   <span class="text-gray-500 dark:text-gray-400">
@@ -1460,19 +1466,27 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   value_class_fn={&masked_value_class/1}
                 />
 
-                <div :if={@response_record}>
+                <div :if={@response_record} class="flex-1 min-h-0 flex flex-col">
                   <.body_display
                     record={@response_record}
                     tenant_id={@tenant_id}
                     body_type="response"
                     id={"replay-response-body-#{@response_record.id}"}
                     target={@myself}
+                    fill_height
                   />
+                  <%!-- Only claim what is always true: whether the full body is
+                       available anywhere depends on the send mode, the record
+                       toggle, and the recording pipeline's own truncation. --%>
                   <p
                     :if={@response_record.preview_truncated}
                     class="mt-1 text-xs text-gray-500 dark:text-gray-400"
                   >
-                    Preview truncated — the full response is in the recorded exchange.
+                    Preview truncated — showing the first {ReactiveProxyWeb.CoreComponents.format_bytes(
+                      byte_size(@response_record.response_text_body)
+                    )} of {ReactiveProxyWeb.CoreComponents.format_bytes(
+                      @response_record.response_body_size
+                    )}.
                   </p>
                 </div>
 

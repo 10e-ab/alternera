@@ -969,6 +969,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     * `label` - Label text (default: "Body")
     * `show_label` - Whether to show the header row (default: true)
     * `show_copy` - Whether to show copy button (default: true)
+    * `fill_height` - Grow to fill the parent's remaining vertical space
+      instead of capping the text body at `max-h-96`. Requires every
+      ancestor up to the height-constrained container to be a
+      `flex flex-col min-h-0` chain (text bodies only; binary/empty
+      states keep their natural height)
 
   ## Examples
 
@@ -995,6 +1000,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :label, :string, default: "Body"
   attr :show_label, :boolean, default: true
   attr :show_copy, :boolean, default: true
+  attr :fill_height, :boolean, default: false
 
   def body_display(assigns) do
     record_type = determine_body_record_type(assigns.record, assigns[:body_type])
@@ -1061,7 +1067,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       |> assign(:content_type, content_type)
 
     ~H"""
-    <div id={@container_id}>
+    <div id={@container_id} class={@fill_height && "flex-1 min-h-0 flex flex-col"}>
       <.body_header
         :if={@show_label}
         label={@label}
@@ -1071,7 +1077,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         copy_button_id={"copy-#{@container_id}"}
       />
 
-      <div class="mt-1">
+      <div class={["mt-1", @fill_height && "flex-1 min-h-0 flex flex-col"]}>
         <.body_truncation_warning
           :if={@is_truncated}
           storage_type={@storage_type}
@@ -1092,6 +1098,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           has_nested={@has_nested}
           is_prettified={@is_prettified}
           target={@target}
+          fill_height={@fill_height}
         />
 
         <.body_file_info
@@ -1317,6 +1324,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     * `has_nested` - Whether JSON has nested JSON strings
     * `is_prettified` - Whether content is already prettified
     * `target` - phx-target for events
+    * `fill_height` - Grow the pre to fill the parent flex column instead
+      of capping at `max-h-96` (parent chain must be `flex flex-col min-h-0`)
   """
   attr :content, :string, required: true
   attr :raw_content, :string, default: ""
@@ -1329,10 +1338,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :has_nested, :boolean, default: false
   attr :is_prettified, :boolean, default: false
   attr :target, :any, default: nil
+  attr :fill_height, :boolean, default: false
 
   def body_text_display(assigns) do
     ~H"""
-    <div class="relative">
+    <div class={["relative", @fill_height && "flex-1 min-h-0 flex flex-col"]}>
       <div class="absolute top-2 right-2 z-10 flex gap-1">
         <button
           :if={(@is_json || @is_xml || @is_html) && !@is_prettified}
@@ -1378,7 +1388,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
       <pre
         id={@body_id}
-        class="text-xs text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all"
+        class={[
+          "text-xs text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-auto whitespace-pre-wrap break-all",
+          if(@fill_height, do: "flex-1 min-h-0", else: "max-h-96")
+        ]}
         phx-hook="BodyDisplay"
         data-original-content={@raw_content || @content}
         data-is-prettified={to_string(@is_prettified)}
