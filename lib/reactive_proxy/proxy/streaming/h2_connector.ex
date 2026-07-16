@@ -295,6 +295,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   # TLS base options for upstream H2. Includes TCP_NODELAY for the same
   # reason as the plaintext path — see tcp_connect_options/0.
+  #
+  # ALPN advertises BOTH h2 and http/1.1 (like browsers do), even though this
+  # connector only ever speaks h2: some TLS frontends (observed on Azure App
+  # Service with HTTP/2 disabled) answer an h2-ONLY offer with a fatal
+  # `protocol_version` alert instead of RFC 7301's `no_application_protocol`,
+  # killing the handshake before the codec's ALPN fallback can engage. With
+  # http/1.1 as the second choice the handshake completes, `verify_alpn_h2/2`
+  # returns `{:alpn_negotiated_other, "http/1.1"}`, and the H2→H1 bridge
+  # fallback serves the request. h2-capable upstreams still pick h2 (ALPN is
+  # client-preference-ordered).
   @doc false
   @spec tls_connect_base_options(binary()) :: list()
   def tls_connect_base_options(host) do
@@ -304,7 +314,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
       nodelay: true,
       send_timeout: @send_timeout,
       send_timeout_close: true,
-      alpn_advertised_protocols: [<<"h2">>],
+      alpn_advertised_protocols: [<<"h2">>, <<"http/1.1">>],
       server_name_indication: String.to_charlist(host),
       versions: [:"tlsv1.3", :"tlsv1.2"],
       session_tickets: :auto,

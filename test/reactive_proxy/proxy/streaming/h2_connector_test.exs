@@ -49,10 +49,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
              "H2 upstream TLS socket must set TCP_NODELAY; got #{inspect(opts)}"
     end
 
-    test "advertises only h2 in ALPN — the connector enforces this for :https" do
+    test "advertises h2 first with an http/1.1 fallback in ALPN" do
       opts = H2Connector.tls_connect_base_options("example.test")
 
-      assert Keyword.get(opts, :alpn_advertised_protocols) == [<<"h2">>]
+      # h2 must be the first (preferred) entry — this connector only speaks
+      # h2, and verify_alpn_h2/2 rejects anything else, engaging the H2→H1
+      # bridge fallback. http/1.1 is advertised as a second choice because
+      # some TLS frontends (Azure App Service with HTTP/2 disabled) answer an
+      # h2-ONLY offer with a fatal protocol_version alert, killing the
+      # handshake before the fallback can engage.
+      assert Keyword.get(opts, :alpn_advertised_protocols) == [<<"h2">>, <<"http/1.1">>]
     end
   end
 
