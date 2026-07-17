@@ -35,6 +35,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   # RFC 7540 §7 error code — stream no longer needed.
   @h2_cancel 0x8
+  # RFC 7540 §7 error code — stream refused BEFORE any processing occurred.
+  # §8.1.4: a request on a REFUSED_STREAM-reset stream "can be safely
+  # retried" — this is the one upstream failure where an automatic retry is
+  # provably duplicate-safe, even for non-idempotent methods.
+  @h2_refused_stream 0x7
 
   # Components of the `start/5` init backstop: the child's
   # `H2ConnectionHolder.open_stream/3` is a GenServer.call with an EXPLICIT
@@ -155,13 +160,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # once the handshake has succeeded.
         init =
           try do
-            # Each step logs + tags its own failure, so the `with` needs no
-            # `else`: a non-`{:ok, _}` short-circuits to the already-normalised
-            # `{:error, {…_failed, reason}}` tuple.
-            with {:ok, holder} <-
-                   acquire_holder(tenant_id, host, port, scheme, connect_timeout) do
-              open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port)
-            end
+            acquire_and_open_stream(
+              tenant_id,
+              host,
+              port,
+              scheme,
+              connect_timeout,
+              decoded_h2_headers,
+              end_stream_on_headers?
+            )
           rescue
             e ->
               # Log with the stacktrace while it's still in scope — by the time
@@ -187,11 +194,33 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             send(parent, {init_ref, {:ok, %{pid: self(), ref: stream_handle.ref}}})
 
             state = %{
+              # Owner-facing ref, FROZEN for the translator's lifetime: the
+              # owner (H1PoolForwarder) matches `:exchange_done` /
+              # `:flow_paused` / `:flow_resumed` on the handle ref from the
+              # init handshake. A refused-stream retry swaps `stream_handle`
+              # (whose `.ref` is what `{:h2_stream, ref, _}` events are
+              # matched against), never this.
               ref: stream_handle.ref,
               owner_pid: owner_pid,
               inbound_socket: inbound_socket,
               transport: transport,
               stream_handle: stream_handle,
+              # Upstream coordinates + request head, retained so a stream the
+              # upstream provably never processed (GOAWAY / REFUSED_STREAM)
+              # can be retried once on a fresh holder.
+              host: host,
+              port: port,
+              scheme: scheme,
+              connect_timeout: connect_timeout,
+              decoded_h2_headers: decoded_h2_headers,
+              end_stream_on_headers?: end_stream_on_headers?,
+              # True once ANY request-DATA left for the upstream (async cast
+              # or successful sync send). Sent bytes are not retained, so a
+              # retry is only safe while this is false.
+              request_data_sent?: false,
+              # One refused-stream retry per exchange — a second refusal
+              # finalizes like today (best-effort 502).
+              refused_stream_retried?: false,
               request_line: request_line,
               h1_request_headers: h1_request_headers,
               response_framing: :unset,
@@ -329,6 +358,134 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
+  # The full acquire→open pipeline, shared by init and the refused-stream
+  # retry so the two call sites cannot drift. Each step logs + tags its own
+  # failure, so the `with` needs no `else`: a non-`{:ok, _}` short-circuits
+  # to the already-normalised `{:error, {…_failed, reason}}` tuple.
+  defp acquire_and_open_stream(
+         tenant_id,
+         host,
+         port,
+         scheme,
+         connect_timeout,
+         decoded_h2_headers,
+         end_stream_on_headers?
+       ) do
+    with {:ok, holder} <- acquire_holder(tenant_id, host, port, scheme, connect_timeout) do
+      open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port)
+    end
+  end
+
+  # One-shot retry for a stream the upstream REFUSED before processing
+  # (GOAWAY last_stream_id below ours, or RST_STREAM(REFUSED_STREAM)) — the
+  # reuse race every idle-closing h2 upstream produces: the holder hands out
+  # a connection, the upstream's GOAWAY lands right after our stream opened
+  # on it, and the request provably never ran (RFC 7540 §8.1.4: safe to
+  # retry). After a GOAWAY the refused holder is draining, so the re-acquire
+  # lands on a fresh (or different live) holder. A GENUINE upstream
+  # RST_STREAM(REFUSED_STREAM) does NOT drain the holder, so the re-acquire
+  # may return the same connection — still worth one shot (the refused
+  # stream's slot was freed and REFUSED_STREAM is usually transient
+  # concurrency shedding), but that is the known limit of this mechanism.
+  #
+  # Only retries while the FULL request is still in hand: no response head
+  # written (interim 1xx included), no request DATA sent (sent chunks are
+  # not retained), not trailer-terminated (trailers are not retained),
+  # inbound still open, and at most once per exchange. `pending_final_body`
+  # carries the final DATA frame when the refusal surfaced as
+  # `:no_such_stream` on the terminal `send_data` — that frame is the entire
+  # unsent body (the `request_data_sent?` guard excludes multi-chunk sends).
+  #
+  # Returns `{:ok, state}` with the swapped stream handle/ref, or
+  # `:not_retryable` — the caller then fails exactly as it did before this
+  # retry existed.
+  defp try_refused_stream_retry(state, pending_final_body \\ nil) do
+    # `response_status` alone is not enough: interim 1xx heads keep it
+    # nil by design, yet a 1xx already written to the inbound client
+    # proves the upstream DID begin processing (and a retry would emit a
+    # second head sequence). `response_framing` flips off `:unset` on
+    # EVERY forwarded head, interim or final.
+    # Trailer-terminated requests are excluded: trailers are not
+    # retained, so a replayed stream (HEADERS without END_STREAM) could
+    # never be completed — it would sit half-open until the idle
+    # timeout, worse than failing now. `request_done?` while
+    # `end_stream_on_headers?` is false (and no DATA sent) can only mean
+    # `forward_request_trailers/2` ended the request half.
+    retryable? =
+      not state.refused_stream_retried? and
+        is_nil(state.response_status) and
+        state.response_framing == :unset and
+        not state.request_data_sent? and
+        (state.end_stream_on_headers? or not state.request_done?) and
+        not state.inbound_closed?
+
+    if retryable? do
+      do_refused_stream_retry(state, pending_final_body)
+    else
+      :not_retryable
+    end
+  end
+
+  defp do_refused_stream_retry(state, pending_final_body) do
+    # Warning, not info: the logging guidelines put "a retried connection"
+    # at warning level — a REFUSED_STREAM-flapping upstream must stay
+    # visible even when every retry succeeds.
+    Logger.warning(
+      "[H1ToH2Translator] upstream refused stream " <>
+        "#{state.stream_handle.upstream_stream_id} before processing; " <>
+        "retrying once (#{state.host}:#{state.port})"
+    )
+
+    case acquire_and_open_stream(
+           state.tenant_id,
+           state.host,
+           state.port,
+           state.scheme,
+           state.connect_timeout,
+           state.decoded_h2_headers,
+           state.end_stream_on_headers?
+         ) do
+      {:ok, handle} ->
+        do_refused_stream_retry_send(state, handle, pending_final_body)
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H1ToH2Translator] refused-stream retry could not reopen: #{inspect(reason)}"
+        )
+
+        :not_retryable
+    end
+  end
+
+  defp do_refused_stream_retry_send(state, handle, pending_final_body) do
+    state = %{
+      state
+      | stream_handle: handle,
+        refused_stream_retried?: true
+    }
+
+    case pending_final_body do
+      nil ->
+        {:ok, state}
+
+      bytes ->
+        case H2ConnectionHolder.send_data(handle, bytes, true) do
+          :ok ->
+            {:ok, %{state | request_done?: true, request_data_sent?: true}}
+
+          {:error, reason} ->
+            Logger.warning(
+              "[H1ToH2Translator] refused-stream retry body send failed: #{inspect(reason)}"
+            )
+
+            # Release the fresh stream we just opened; the caller finalizes
+            # on its pre-retry state exactly as without the retry.
+            _ = H2ConnectionHolder.reset_stream(handle, @h2_cancel)
+            :not_retryable
+        end
+    end
+  end
+
   @doc "Push an additional H1 request body chunk to the outbound H2 DATA."
   @spec feed_body(handle(), binary(), boolean()) :: :ok
   def feed_body(%{pid: pid}, bytes, end_stream?) do
@@ -406,8 +563,27 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {:feed_trailers, h1_trailers} ->
         {:cont, forward_request_trailers(state, h1_trailers)}
 
-      {:h2_stream, ref, event} when ref == state.ref ->
+      {:h2_stream, ref, event} when ref == state.stream_handle.ref ->
         {:cont, handle_outbound_event(state, event)}
+
+      # Events for a PREVIOUS stream (a refused-stream retry swapped
+      # `stream_handle`) — e.g. the old holder's synthetic
+      # `{:rst_stream, REFUSED_STREAM}` when the goaway broadcast was
+      # processed first. Without this clause they'd sit unmatched in the
+      # mailbox for the translator's lifetime. Only silent AFTER a retry —
+      # before one, `ref == stream_handle.ref` always holds, so a mismatch
+      # can only be a holder mis-dispatch bug and must not vanish traceless
+      # (no-silent-errors rule).
+      {:h2_stream, stale_ref, stale_event} ->
+        unless state.refused_stream_retried? do
+          Logger.warning(
+            "[H1ToH2Translator] dropping stream event with unknown ref " <>
+              "#{inspect(stale_ref)} (no retry occurred — possible holder " <>
+              "mis-dispatch): #{inspect(stale_event)}"
+          )
+        end
+
+        {:cont, state}
 
       # Holder-level broadcasts (`H2ConnectionHolder.broadcast_close/2` /
       # `broadcast_goaway/3`). Without these clauses the messages sit
@@ -415,11 +591,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # for the full `recv_timeout_ms`, holding the inbound socket and a
       # StreamBudget slot. Finalize immediately instead — `finalize/2`
       # writes a best-effort 502 when no response head went out yet.
-      {:h2_holder, _holder_pid, {:closed, reason}} ->
-        Logger.warning("[H1ToH2Translator] holder closed mid-exchange: #{inspect(reason)}")
-        {:done, finalize(state, {:upstream_closed, reason})}
+      # The `holder_pid` guard drops broadcasts from a PREVIOUS holder
+      # after a refused-stream retry — the old (draining) holder's close
+      # must not tear down the exchange now riding a fresh holder.
+      {:h2_holder, holder_pid, {:closed, reason}} ->
+        if holder_pid == state.stream_handle.holder do
+          Logger.warning("[H1ToH2Translator] holder closed mid-exchange: #{inspect(reason)}")
+          {:done, finalize(state, {:upstream_closed, reason})}
+        else
+          {:cont, state}
+        end
 
-      {:h2_holder, _holder_pid, {:goaway, last_id, code}} ->
+      {:h2_holder, holder_pid, {:goaway, last_id, code}} ->
         # GOAWAY is a broadcast to ALL of the holder's callers, but per
         # RFC 7540 §6.8 the upstream still completes streams with id <=
         # last_stream_id — only streams ABOVE it were refused. The holder
@@ -428,27 +611,39 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # Finalizing indiscriminately here turned every in-flight bridged
         # exchange into a 502 (pre-headers) or a truncated body (mid-body)
         # the moment the upstream began a graceful drain.
-        if state.stream_handle.upstream_stream_id <= last_id do
-          Logger.debug(
-            "[H1ToH2Translator] holder GOAWAY (last_id=#{last_id}, " <>
-              "code=0x#{Integer.to_string(code, 16)}) does not refuse our stream " <>
-              "#{state.stream_handle.upstream_stream_id}; continuing"
-          )
+        cond do
+          # A stale broadcast from a previous holder after a refused-stream
+          # retry — its stream ids say nothing about our current stream.
+          holder_pid != state.stream_handle.holder ->
+            {:cont, state}
 
-          {:cont, state}
-        else
-          Logger.warning(
-            "[H1ToH2Translator] holder GOAWAY refused our stream " <>
-              "#{state.stream_handle.upstream_stream_id} (last_id=#{last_id}, " <>
-              "code=0x#{Integer.to_string(code, 16)})"
-          )
+          state.stream_handle.upstream_stream_id <= last_id ->
+            Logger.debug(
+              "[H1ToH2Translator] holder GOAWAY (last_id=#{last_id}, " <>
+                "code=0x#{Integer.to_string(code, 16)}) does not refuse our stream " <>
+                "#{state.stream_handle.upstream_stream_id}; continuing"
+            )
 
-          # Our stream id > last_id: the upstream provably never processed
-          # the request, so use a REFUSED-style (retry-safe) reason. The
-          # holder's synthetic `{:rst_stream, REFUSED_STREAM}` for this
-          # stream is moot — finalize exits the process and the message is
-          # dropped.
-          {:done, finalize(state, {:goaway_refused, code})}
+            {:cont, state}
+
+          true ->
+            Logger.warning(
+              "[H1ToH2Translator] holder GOAWAY refused our stream " <>
+                "#{state.stream_handle.upstream_stream_id} (last_id=#{last_id}, " <>
+                "code=0x#{Integer.to_string(code, 16)})"
+            )
+
+            # Our stream id > last_id: the upstream provably never processed
+            # the request (RFC 7540 §8.1.4 — safe to retry, even POST). Try
+            # once on a fresh holder; only when that's not possible finalize
+            # with the REFUSED-style reason. The old holder's synthetic
+            # `{:rst_stream, REFUSED_STREAM}` for this stream is consumed by
+            # the stale-stream clause above (after a retry) or dropped
+            # with the mailbox (after finalize).
+            case try_refused_stream_retry(state) do
+              {:ok, state} -> {:cont, state}
+              :not_retryable -> {:done, finalize(state, {:goaway_refused, code})}
+            end
         end
 
       {:h2_holder, _holder_pid, {:settings_changed, _diff}} ->
@@ -490,7 +685,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # `:flow_paused` / `:flow_resumed` already arrive as holder events, never
     # via the sync reply.
     H2ConnectionHolder.send_data_async(state.stream_handle, bytes, false)
-    state
+    # The cast is fire-and-forget: these bytes may reach the wire and are not
+    # retained, so from here on a refused-stream retry is no longer safe.
+    %{state | request_data_sent?: true}
   end
 
   defp forward_request_body(state, bytes, true = _end_stream?) do
@@ -503,29 +700,66 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # delivered in order.
     case H2ConnectionHolder.send_data(state.stream_handle, bytes, true) do
       :ok ->
-        %{state | request_done?: true}
+        %{state | request_done?: true, request_data_sent?: true}
 
-      {:error, reason} ->
-        Logger.warning("[H1ToH2Translator] outbound send_data failed: #{inspect(reason)}")
+      {:error, :no_such_stream} = err ->
+        # The stream vanished between open and this send. If the holder
+        # released it as goaway-refused, its synthetic
+        # `{:rst_stream, REFUSED_STREAM}` was dispatched to us BEFORE this
+        # call was answered, so it is already in the mailbox — consume it as
+        # proof the upstream never processed the request (RFC 7540 §8.1.4:
+        # safe to retry). This final frame IS the whole unsent body (the
+        # retry guard requires no earlier chunk left), so replay it on a
+        # fresh holder. Any other cause of `:no_such_stream` (e.g. the
+        # upstream RST after processing) leaves no such evidence and takes
+        # the plain failure path below.
+        if consume_refused_stream_evidence(state) do
+          case try_refused_stream_retry(state, bytes) do
+            {:ok, state} -> state
+            :not_retryable -> fail_final_body_send(state, err)
+          end
+        else
+          fail_final_body_send(state, err)
+        end
 
-        # We can't complete the request body, so the upstream stream must
-        # not be left half-open waiting for DATA that will never arrive
-        # (it would hold a holder stream slot until the idle timer fires).
-        # RST_STREAM(CANCEL) releases it immediately. Mirrors the holder's
-        # own caller-down / send-failure teardown.
-        _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+      {:error, _} = err ->
+        fail_final_body_send(state, err)
+    end
+  end
 
-        # Drive to finalize NOW. Previously only `request_done?` was set, so
-        # the loop fell back to waiting for `{:h2_stream, ref, _}` events that
-        # never arrive (the holder drops the stream after RST), stalling the
-        # translator — and the inbound socket + a StreamBudget slot — until
-        # `recv_timeout_ms` (default 60s) fired.
-        %{
-          state
-          | request_done?: true,
-            response_done?: true,
-            finalize_reason: {:send_error, reason}
-        }
+  defp fail_final_body_send(state, {:error, reason}) do
+    Logger.warning("[H1ToH2Translator] outbound send_data failed: #{inspect(reason)}")
+
+    # We can't complete the request body, so the upstream stream must
+    # not be left half-open waiting for DATA that will never arrive
+    # (it would hold a holder stream slot until the idle timer fires).
+    # RST_STREAM(CANCEL) releases it immediately. Mirrors the holder's
+    # own caller-down / send-failure teardown.
+    _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+
+    # Drive to finalize NOW. Previously only `request_done?` was set, so
+    # the loop fell back to waiting for `{:h2_stream, ref, _}` events that
+    # never arrive (the holder drops the stream after RST), stalling the
+    # translator — and the inbound socket + a StreamBudget slot — until
+    # `recv_timeout_ms` (default 60s) fired.
+    %{
+      state
+      | request_done?: true,
+        response_done?: true,
+        finalize_reason: {:send_error, reason}
+    }
+  end
+
+  # Non-blocking scan for the holder's synthetic REFUSED_STREAM reset of the
+  # CURRENT stream (dispatched when a GOAWAY refused it before processing).
+  # Consumes the message so the event loop doesn't see it again after a retry.
+  defp consume_refused_stream_evidence(state) do
+    stream_ref = state.stream_handle.ref
+
+    receive do
+      {:h2_stream, ^stream_ref, {:rst_stream, @h2_refused_stream}} -> true
+    after
+      0 -> false
     end
   end
 
@@ -644,23 +878,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
-  defp handle_outbound_event(state, {:rst_stream, code}) do
-    # Log the upstream RST_STREAM code — without it, abort patterns
-    # (ENHANCE_YOUR_CALM rate-limiting, CANCEL, INTERNAL_ERROR) are invisible
-    # when diagnosing truncated/empty bridged responses.
-    Logger.warning(
-      "[H1ToH2Translator] upstream RST_STREAM received: 0x#{Integer.to_string(code, 16)}"
-    )
+  defp handle_outbound_event(state, {:rst_stream, @h2_refused_stream = code}) do
+    # REFUSED_STREAM — either the holder's synthetic reset for a stream a
+    # GOAWAY refused, or a genuine upstream RST_STREAM(REFUSED_STREAM). Both
+    # mean the request was refused BEFORE any processing (RFC 7540 §8.1.4:
+    # safe to retry, even for non-idempotent methods). Retry once on a fresh
+    # holder when the full request is still in hand; otherwise fall through
+    # to the plain abort handling.
+    case try_refused_stream_retry(state) do
+      {:ok, state} ->
+        state
 
-    # Carry the RST code into the finalize reason — otherwise the loop guard
-    # falls back to `:complete` and the recorded exchange shows a clean
-    # completion for what was actually an upstream abort.
-    %{
-      state
-      | response_done?: true,
-        request_done?: true,
-        finalize_reason: state.finalize_reason || {:rst_stream, code}
-    }
+      :not_retryable ->
+        handle_rst_stream_abort(state, code)
+    end
+  end
+
+  defp handle_outbound_event(state, {:rst_stream, code}) do
+    handle_rst_stream_abort(state, code)
   end
 
   # Async request-DATA send failure (`send_data_async/3` in
@@ -698,6 +933,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp handle_outbound_event(state, _other), do: state
+
+  defp handle_rst_stream_abort(state, code) do
+    # Log the upstream RST_STREAM code — without it, abort patterns
+    # (ENHANCE_YOUR_CALM rate-limiting, CANCEL, INTERNAL_ERROR) are invisible
+    # when diagnosing truncated/empty bridged responses.
+    Logger.warning(
+      "[H1ToH2Translator] upstream RST_STREAM received: 0x#{Integer.to_string(code, 16)}"
+    )
+
+    # Carry the RST code into the finalize reason — otherwise the loop guard
+    # falls back to `:complete` and the recorded exchange shows a clean
+    # completion for what was actually an upstream abort.
+    %{
+      state
+      | response_done?: true,
+        request_done?: true,
+        finalize_reason: state.finalize_reason || {:rst_stream, code}
+    }
+  end
 
   # Frame + write one outbound DATA chunk according to the decided response
   # framing. Returns the raw `inbound_send/2` result, `:ok` (nothing to write),

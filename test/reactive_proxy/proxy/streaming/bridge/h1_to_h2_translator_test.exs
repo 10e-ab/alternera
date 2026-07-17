@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator
-  alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
+  alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
 
   setup do
     # Drain registry between tests.
@@ -367,5 +367,229 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       assert summary.spy_result.spy_info.test_id == "spy-abort-test"
     end
+  end
+
+  describe "refused-stream retry (upstream GOAWAY before processing)" do
+    # Regression for the h2 connection-reuse race behind the flaky
+    # `h2c with all HTTP methods` system test: the holder hands out a
+    # connection, the upstream's GOAWAY(last_stream_id < ours) lands right
+    # after the stream opened, and the request was provably never processed
+    # (RFC 7540 §8.1.4 — safe to retry). Pre-fix the translator finalized
+    # into a best-effort 502; now it must retry once on a fresh connection
+    # and complete normally.
+    test "GOAWAY(last_id=0) right after stream open retries on a fresh connection → 200" do
+      parent = self()
+
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+
+      # Scripted h2c upstream. Connection 1: full H2 handshake, then GOAWAY
+      # (last_stream_id=0, NO_ERROR) the moment the request HEADERS arrive —
+      # our stream id (1) > 0, so the holder must synthesize
+      # RST_STREAM(REFUSED_STREAM) for it. Connection 2 (the retry): serve a
+      # real 200 with a marker body.
+      upstream = spawn_link(fn -> scripted_refusing_upstream(listener, parent) end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+
+      request_line = {"GET", "/refused-retry", "HTTP/1.1"}
+
+      h1_headers = [
+        {"host", "127.0.0.1:#{upstream_port}"},
+        {"accept", "text/plain"}
+      ]
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          request_line,
+          h1_headers,
+          {"127.0.0.1", upstream_port, :http},
+          # Unique tenant so the holder registry key can't collide with other
+          # tests' holders for recycled ports.
+          tenant_id: "tenant-refused-retry-#{System.unique_integer([:positive])}",
+          request_end_stream?: true,
+          owner_pid: self()
+        )
+
+      ref = handle.ref
+
+      # The retry MUST have dialed a second upstream connection.
+      assert_receive {:upstream_conn, 1}, 5_000
+      assert_receive {:upstream_conn, 2}, 5_000
+
+      # And the client sees the retried 200, not a 502.
+      raw = recv_until(test_sock, "retried-ok", 5_000)
+      assert String.starts_with?(raw, "HTTP/1.1 200")
+      assert raw =~ "retried-ok"
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{status: 200, reason: :complete}}},
+                     5_000
+
+      :gen_tcp.close(test_sock)
+      Process.exit(upstream, :kill)
+    end
+
+    test "refusal after trailers is NOT retried (trailers cannot be replayed)" do
+      parent = self()
+
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+
+      # Scripted upstream: handshake, read request HEADERS and the trailer
+      # HEADERS, then GOAWAY(last_id=0). If (buggily) a retry dials a second
+      # connection, report it so the assertion below fails loudly.
+      upstream = spawn_link(fn -> scripted_trailer_refusing_upstream(listener, parent) end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+
+      request_line = {"POST", "/refused-after-trailers", "HTTP/1.1"}
+
+      h1_headers = [
+        {"host", "127.0.0.1:#{upstream_port}"},
+        {"transfer-encoding", "chunked"},
+        {"trailer", "x-checksum"}
+      ]
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          request_line,
+          h1_headers,
+          {"127.0.0.1", upstream_port, :http},
+          tenant_id: "tenant-refused-trailers-#{System.unique_integer([:positive])}",
+          request_end_stream?: false,
+          owner_pid: self()
+        )
+
+      ref = handle.ref
+      assert_receive {:upstream_conn, 1}, 5_000
+
+      # Zero-chunk chunked body: only trailers end the request half — the
+      # exact shape whose replay is impossible (trailers are not retained).
+      :ok = H1ToH2Translator.feed_trailers(handle, [{"x-checksum", "abc"}])
+      assert_receive {:upstream_trailers_seen}, 5_000
+
+      # The refusal must finalize PROMPTLY as a refused-style failure — not
+      # retry into a half-open stream that stalls to the idle timeout. Both
+      # reasons are valid depending on whether the goaway broadcast or the
+      # synthetic RST is processed first.
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{status: 502, reason: reason}}},
+                     3_000
+
+      assert match?({:goaway_refused, _}, reason) or match?({:rst_stream, 0x7}, reason),
+             "expected refused-style finalize reason, got: #{inspect(reason)}"
+
+      # And no second upstream connection was dialed.
+      refute_receive {:upstream_conn, 2}, 300
+
+      :gen_tcp.close(test_sock)
+      Process.exit(upstream, :kill)
+    end
+  end
+
+  # ── scripted refusing upstream (fake h2c server) ─────────────────────────
+
+  defp scripted_refusing_upstream(listener, parent) do
+    # Connection 1: handshake, read request HEADERS, refuse via GOAWAY.
+    {:ok, s1} = :gen_tcp.accept(listener, 5_000)
+    send(parent, {:upstream_conn, 1})
+    ps1 = h2_server_handshake(s1)
+    {_headers_frame, _ps1} = server_recv_frame_of_type(s1, ps1, :headers)
+
+    # GOAWAY(last_stream_id=0, NO_ERROR): stream 1 provably unprocessed.
+    :ok = :gen_tcp.send(s1, encode_frame(0x7, 0, 0, <<0::1, 0::31, 0::32>>))
+
+    # Connection 2 (the translator's retry): serve a 200.
+    {:ok, s2} = :gen_tcp.accept(listener, 5_000)
+    send(parent, {:upstream_conn, 2})
+    ps2 = h2_server_handshake(s2)
+    {{:headers, sid, _es?, _eh?, _block}, _ps2} = server_recv_frame_of_type(s2, ps2, :headers)
+
+    hpack = H2HpackCodecPair.new(4096, 4096)
+    body = "retried-ok"
+
+    {:ok, header_block, _hpack} =
+      H2HpackCodecPair.encode(hpack, [
+        {":status", "200"},
+        {"content-type", "text/plain"},
+        {"content-length", Integer.to_string(byte_size(body))}
+      ])
+
+    # HEADERS (END_HEADERS) + DATA (END_STREAM).
+    :ok = :gen_tcp.send(s2, encode_frame(0x1, 0x4, sid, header_block))
+    :ok = :gen_tcp.send(s2, encode_frame(0x0, 0x1, sid, body))
+
+    # Hold both sockets open until the test tears us down — closing early
+    # would race a holder `{:closed, _}` broadcast into the exchange.
+    receive do
+      :never -> :ok
+    end
+  end
+
+  # Like `scripted_refusing_upstream/2`, but refuses AFTER the trailer
+  # HEADERS arrived (last_id=0 still — the stream was never processed) and
+  # then watches for a second connection: a (buggy) retry would dial one,
+  # which the test asserts never happens.
+  defp scripted_trailer_refusing_upstream(listener, parent) do
+    {:ok, s1} = :gen_tcp.accept(listener, 5_000)
+    send(parent, {:upstream_conn, 1})
+    ps = h2_server_handshake(s1)
+
+    # Request head (HEADERS, no END_STREAM), then the trailer HEADERS.
+    {{:headers, _sid, _es?, _eh?, _}, ps} = server_recv_frame_of_type(s1, ps, :headers)
+    {{:headers, _sid2, _es2?, _eh2?, _}, _ps} = server_recv_frame_of_type(s1, ps, :headers)
+    send(parent, {:upstream_trailers_seen})
+
+    :ok = :gen_tcp.send(s1, encode_frame(0x7, 0, 0, <<0::1, 0::31, 0::32>>))
+
+    # A retry (which must NOT happen) would dial a second connection.
+    case :gen_tcp.accept(listener, 5_000) do
+      {:ok, _s2} -> send(parent, {:upstream_conn, 2})
+      {:error, _} -> :ok
+    end
+
+    receive do
+      :never -> :ok
+    end
+  end
+
+  # Server side of the H2Connector handshake: consume the 24-byte client
+  # preface, then advertise empty server SETTINGS and ACK the client's
+  # SETTINGS (mirrors the fake servers in `h2_connector_test.exs`).
+  defp h2_server_handshake(sock) do
+    {:ok, _preface} = :gen_tcp.recv(sock, 24, 5_000)
+    :ok = :gen_tcp.send(sock, encode_frame(0x4, 0x0, 0, <<>>))
+    :ok = :gen_tcp.send(sock, encode_frame(0x4, 0x1, 0, <<>>))
+    %{router: H2FrameRouter.new(), pending: []}
+  end
+
+  # Read frames (via H2FrameRouter) until one of the wanted type arrives,
+  # skipping the connector/holder's SETTINGS / ACKs / WINDOW_UPDATEs.
+  defp server_recv_frame_of_type(sock, %{pending: [frame | rest]} = ps, type) do
+    if elem(frame, 0) == type do
+      {frame, %{ps | pending: rest}}
+    else
+      server_recv_frame_of_type(sock, %{ps | pending: rest}, type)
+    end
+  end
+
+  defp server_recv_frame_of_type(sock, %{pending: []} = ps, type) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, bytes} ->
+        {:ok, frames, router} = H2FrameRouter.feed(ps.router, bytes)
+        server_recv_frame_of_type(sock, %{ps | router: router, pending: frames}, type)
+
+      other ->
+        raise "scripted upstream recv failed: #{inspect(other)}"
+    end
+  end
+
+  defp encode_frame(type, flags, stream_id, payload) do
+    <<byte_size(payload)::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
   end
 end

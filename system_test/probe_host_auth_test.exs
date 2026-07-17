@@ -279,15 +279,32 @@ defmodule ReactiveProxy.SystemTest.ProbeHostAuthTest do
     {_exchange, auth_value} = recorded_request_header(tenant.id, "/orders_s3", "authorization")
     assert auth_value in ["Bearer tok-1", "Bearer tok-2"]
 
+    # Exchange recording is async, so run 2's /orders_s3 exchange (the one
+    # carrying the refreshed tok-2) may not be persisted the instant
+    # run_probe/2 returns. Wait for the exchange that carries tok-2 rather than
+    # reading whichever exchange is "latest" right now — that races the async
+    # write and can still surface run 1's tok-1 (the ~35% flake this fixes). If
+    # the refresh were genuinely broken, no tok-2 exchange is ever written and
+    # this times out, correctly failing the test.
     latest =
-      DbVerifier.get_latest_exchange(tenant.id, &(URI.parse(&1.url || "").path == "/orders_s3"))
+      DbVerifier.wait_for_exchange(
+        tenant.id,
+        fn ex ->
+          URI.parse(ex.url || "").path == "/orders_s3" and
+            request_auth_header(ex) == "Bearer tok-2"
+        end,
+        timeout: 5000
+      )
 
-    latest_auth =
-      Enum.find_value(latest.request_headers || %{}, fn {k, v} ->
-        if String.downcase(to_string(k)) == "authorization", do: v
-      end)
+    assert request_auth_header(latest) == "Bearer tok-2"
+  end
 
-    assert latest_auth == "Bearer tok-2"
+  # Extracts the Authorization header value from a recorded exchange
+  # (case-insensitive header key), or nil if absent.
+  defp request_auth_header(exchange) do
+    Enum.find_value(exchange.request_headers || %{}, fn {k, v} ->
+      if String.downcase(to_string(k)) == "authorization", do: v
+    end)
   end
 
   test "s4: pre-set Authorization header value is replaced", %{tenant: tenant, host: host} do
