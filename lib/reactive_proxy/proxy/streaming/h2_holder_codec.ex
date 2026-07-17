@@ -29,7 +29,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.BodyStorage
 
   alias ReactiveProxy.Proxy.Streaming.{
-    H1PoolForwarder,
     H2ConnectionHolder,
     H2FlowControl,
     H2FrameRouter,
@@ -47,6 +46,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.AutoMockDispatch
   alias ReactiveProxy.Testing.TestExecutor
@@ -3182,18 +3182,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               # was a TLS handshake error (expired/self-signed/unknown-CA).
               maybe_record_upstream_tls_error(state, host, port, reason)
 
+              failure_body = upstream_failure_body(host, port, reason)
+
               emit_bridge_refusal_recording(state, inbound_sid, %{
                 scheme: scheme,
                 host: host,
                 port: port,
                 decoded_headers: decoded_headers,
                 error_status: 502,
+                error_body: failure_body,
                 # The failed connect was the holder path — it would have
                 # spoken H2 to the upstream.
                 upstream_protocol: "HTTP/2"
               })
 
-              state = send_bridge_refused(state, inbound_sid, 502, "upstream_unreachable\r\n")
+              state = send_bridge_refused(state, inbound_sid, 502, failure_body <> "\r\n")
               # Same refuse-before-promote leak guard as the sibling paths (drop
               # on the post-send state so the updated HPACK/byte accounting survives).
               drop_pending_meta(state, inbound_sid)
@@ -3543,7 +3546,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp emit_bridge_refusal_recording(state, inbound_sid, refusal) do
     url = build_request_url(refusal.scheme, refusal.host, refusal.port, refusal.decoded_headers)
     status = refusal.error_status
-    body = refusal_recording_body(status)
+    # Prefer the body the client actually received (e.g. the TLS-failure
+    # reason) over the generic status text, so the monitor row shows the
+    # real cause instead of a bare "Bad Gateway".
+    body = Map.get(refusal, :error_body) || refusal_recording_body(status)
 
     rec =
       Recording.start_stream(
@@ -3593,8 +3599,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # (connect refused, SETTINGS timeout, …) are a no-op.
   defp maybe_record_upstream_tls_error(state, host, port, {:tls_alert, _} = reason) do
     if state.tenant_id do
-      {error_type, error_message} =
-        H1PoolForwarder.classify_upstream_tls_error(reason)
+      {error_type, error_message} = UpstreamFailure.classify_tls_error(reason)
 
       _ =
         CertificateErrorRecorder.create(%{
@@ -3613,6 +3618,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp maybe_record_upstream_tls_error(_state, _host, _port, _reason), do: :ok
+
+  # Client-facing 502 body for a failed upstream dial. TLS handshake
+  # failures carry the classified reason (hostname mismatch / expired /
+  # unknown CA / self-signed) and transport failures the concrete cause
+  # (connection refused / DNS / timeout / SSRF block) — a bare
+  # "upstream_unreachable" sent users hunting for network problems when
+  # the real cause was a rejected certificate or a policy block. Format
+  # matches `H1PoolForwarder.handle_tls_failure/4`.
+  defp upstream_failure_body(host, port, reason) do
+    UpstreamFailure.dial_failure_body(host, port, reason)
+  end
 
   defp upstream_protocol_for(atom) when atom in [:h2, :h2c], do: "HTTP/2"
   defp upstream_protocol_for(_), do: "HTTP/1.1"

@@ -52,11 +52,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
   alias ReactiveProxy.Proxy.WebSocketFrameRecorder
   alias ReactiveProxy.Proxy.WebSocketRecorder
@@ -220,8 +222,15 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       "[WebSocketUpgrade] upstream connect failed #{parsed.host}:#{parsed.port} #{inspect(reason)}"
     )
 
-    send_error(state, 502)
-    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+    # Parity with the HTTP paths (H1PoolForwarder.handle_tls_failure,
+    # H2HolderCodec.maybe_record_upstream_tls_error): a certificate failure
+    # on a WSS upstream lands in the Certificate Errors monitor, and both
+    # the wire and the recorded row carry the concrete reason instead of a
+    # bare "Bad Gateway".
+    maybe_record_ws_tls_error(state, parsed, reason)
+    failure_body = UpstreamFailure.dial_failure_body(parsed.host, parsed.port, reason)
+    send_error(state, 502, failure_body)
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body)
     {:error, {:upstream_connect, reason}}
   end
 
@@ -233,8 +242,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          started_us
        ) do
     Logger.warning("[WebSocketUpgrade] upstream send failed: #{inspect(reason)}")
-    send_error(state, 502)
-    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+
+    failure_body =
+      "WebSocket upgrade failed for #{parsed.host}:#{parsed.port} - " <>
+        "could not send the upgrade request (#{UpstreamFailure.describe(reason)})"
+
+    send_error(state, 502, failure_body)
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body)
     {:error, {:upstream_send, reason}}
   end
 
@@ -253,8 +267,14 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     # WSS-verification tests) tell a TLS/connect failure apart from a
     # reachable-but-uncooperative upstream.
     Logger.warning("[WebSocketUpgrade] upstream recv failed: #{inspect(reason)}")
-    send_error(state, 500)
-    safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us)
+
+    failure_body =
+      "WebSocket upgrade failed for #{parsed.host}:#{parsed.port} - upstream " <>
+        "accepted the connection but sent no upgrade response " <>
+        "(#{UpstreamFailure.describe(reason)})"
+
+    send_error(state, 500, failure_body)
+    safe_record_upgrade_exchange(state, parsed, 500, %{}, requested_at, started_us, failure_body)
     {:error, {:upstream_recv, reason}}
   end
 
@@ -291,10 +311,42 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   defp handle_upgrade_error({:error, reason} = err, state, parsed, requested_at, started_us) do
     Logger.warning("[WebSocketUpgrade] handshake failed: #{inspect(reason)}")
-    send_error(state, 502)
-    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us)
+
+    failure_body =
+      "WebSocket upgrade failed for #{parsed.host}:#{parsed.port} - " <>
+        UpstreamFailure.describe(reason)
+
+    send_error(state, 502, failure_body)
+    safe_record_upgrade_exchange(state, parsed, 502, %{}, requested_at, started_us, failure_body)
     err
   end
+
+  # WSS-upstream certificate failures were a Certificate Errors monitor
+  # blind spot — both HTTP paths record them; this is the WS twin.
+  defp maybe_record_ws_tls_error(
+         %{tenant_id: tenant_id} = state,
+         parsed,
+         {:tls_alert, _} = reason
+       )
+       when is_binary(tenant_id) do
+    {error_type, error_message} = UpstreamFailure.classify_tls_error(reason)
+
+    _ =
+      CertificateErrorRecorder.create(%{
+        tenant_id: tenant_id,
+        host: parsed.host,
+        port: parsed.port,
+        error_direction: :upstream,
+        error_type: error_type,
+        error_message: error_message,
+        inbound_connection_id: inbound_connection_id_from(state),
+        occurred_at: DateTime.utc_now()
+      })
+
+    :ok
+  end
+
+  defp maybe_record_ws_tls_error(_state, _parsed, _reason), do: :ok
 
   # ── validation ────────────────────────────────────────────────────────
 
@@ -715,11 +767,13 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp maybe_send_client_carryover(upstream, transport, bytes),
     do: send_request_to_upstream(upstream, transport, bytes)
 
-  defp send_error(state, code) do
+  defp send_error(state, code, body_override \\ nil) do
     # `send_error` is called with 400 / 403 / 500 / 502; without explicit
     # phrases the catch-all emitted `HTTP/1.1 403 Error` (wrong RFC 7231
     # reason phrase) for the policy-refusal (403) and upstream-failure (500)
-    # paths. Body mirrors the reason phrase.
+    # paths. Body mirrors the reason phrase unless the caller supplies the
+    # concrete failure (TLS classification / connect reason) — callers then
+    # record the same string so the monitor mirrors the wire.
     reason =
       case code do
         400 -> "Bad Request"
@@ -729,7 +783,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         _ -> "Error"
       end
 
-    body = reason
+    body = body_override || reason
 
     payload =
       "HTTP/1.1 #{code} #{reason}\r\n" <>
@@ -1021,12 +1075,23 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # rejected upgrade attempts in the monitor.
 
   defp safe_record_upgrade_exchange(
+         state,
+         parsed,
+         status,
+         resp_headers,
+         req_at,
+         start_us,
+         body \\ <<>>
+       )
+
+  defp safe_record_upgrade_exchange(
          %{tenant_id: nil},
          _parsed,
          _status,
          _resp_headers,
          _req_at,
-         _start_us
+         _start_us,
+         _body
        ),
        do: :ok
 
@@ -1036,7 +1101,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          status,
          response_headers_list,
          requested_at,
-         started_us
+         started_us,
+         body
        ) do
     response_time_us = System.monotonic_time(:microsecond) - started_us
     request_headers_map = headers_list_to_map(parsed.headers)
@@ -1066,7 +1132,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     response_struct = %Response{
       status: status,
       headers: response_headers_list,
-      body: <<>>,
+      # The synthesized error body the client received (empty for
+      # forwarded upstream responses) — an empty 502 body in the monitor
+      # is indistinguishable from a successful empty response.
+      body: body,
       trailers: [],
       private: %{}
     }

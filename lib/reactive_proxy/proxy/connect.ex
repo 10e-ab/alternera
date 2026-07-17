@@ -514,12 +514,15 @@ defmodule ReactiveProxy.Proxy.Connect do
 
           error_message = "Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
 
+          # Record the same detail the client received on the wire (the
+          # `send_error_response` above formats `reason` into the body) —
+          # a bare "Connection failed" row hid the concrete dial failure.
           HttpExchangeRecorder.record_failed_exchange_async(
             prepared_request,
             error_message,
             connect_duration,
             502,
-            "Connection failed",
+            error_message,
             "text/plain"
           )
         end
@@ -1102,12 +1105,14 @@ defmodule ReactiveProxy.Proxy.Connect do
 
           error_reason = "Certificate generation failed for mocked host: #{inspect(reason)}"
 
+          # Row body carries the concrete failure, matching the detailed
+          # body the client received from `send_error_response`.
           HttpExchangeRecorder.record_failed_exchange_async(
             prepared_request,
             error_reason,
             response_time,
             502,
-            "Certificate generation failed",
+            error_reason,
             "text/plain"
           )
         end

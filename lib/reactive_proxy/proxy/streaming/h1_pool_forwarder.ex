@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.StreamBudget
+  alias ReactiveProxy.Proxy.UpstreamFailure
 
   alias ReactiveProxy.Proxy.Streaming.{
     H1ChunkedDecoder,
@@ -2300,10 +2301,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] h2c upgrade body gather failed: #{inspect(reason)}")
-        emit_failure_recording(state, parsed, start_recording(state, parsed), 502)
+        # Pre-101: the upgrade response hasn't been sent, so a real H1 502
+        # can (and now does) reach the client — previously the connection
+        # just closed while the recorded row claimed a 502 was served.
+        failure_body = h2c_gather_failure_body(reason)
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 502, failure_body)
+        send_error_safe(state, 502, failure_body)
         :ok
     end
   end
+
+  defp h2c_gather_failure_body(:h2c_body_too_large),
+    do: "h2c upgrade refused - request body exceeds the buffering cap"
+
+  defp h2c_gather_failure_body(:h2c_chunked_body_unsupported),
+    do: "h2c upgrade refused - chunked request body is not supported"
+
+  defp h2c_gather_failure_body(_reason),
+    do: "h2c upgrade failed - could not read the request body"
 
   # The ENTIRE request body must be drained off the inbound socket and framed as
   # stream-1 DATA before handoff: after `execute_upgrade` hands the socket to
@@ -2375,8 +2390,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] h2c upgrade failed: #{inspect(reason)}")
         # Record the failed upgrade so it's visible in the monitor, matching
-        # the other early-exit failure paths in forward/2.
-        emit_failure_recording(state, parsed, start_recording(state, parsed), 502)
+        # the other early-exit failure paths in forward/2. No H1 error can be
+        # sent here — the 101 already went out (or its send itself failed),
+        # so the client sees a bare close; the row says so instead of
+        # claiming a 502 response was served.
+        failure_body =
+          "h2c upgrade failed (#{inspect(reason)}) - connection closed " <>
+            "without an HTTP response"
+
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 502, failure_body)
         # `execute_upgrade` does NOT close inbound on failure, so return `:ok`
         # and let `handle_connection/2`'s cleanup close it (mirrors the
         # WebSocket sibling `handoff_to_legacy_for_ws/2`). Returning `:hijacked`
@@ -2465,8 +2487,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # FR-012: record the refused exchange so operators see a row in the
     # monitor, not just `[:bridge, :decided]` telemetry. No upstream was
     # contacted; `emit_failure_recording` synthesizes the 403 response.
-    emit_failure_recording(state, parsed, start_recording(state, parsed), 403)
-    send_error(state, 403)
+    # Body names the refusal (parity with the H2 sibling's
+    # `bridge_not_allowed` body) so a policy refusal is distinguishable
+    # from an auth 403 on the wire and in the monitor.
+    failure_body = "bridge_not_allowed"
+    emit_failure_recording(state, parsed, start_recording(state, parsed), 403, failure_body)
+    send_error(state, 403, failure_body)
     {:ok, :close, state}
   end
 
@@ -2482,8 +2508,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
         # FR-012: record the refused exchange (row in the monitor, not
         # just telemetry). No upstream contacted; synthesize the 403.
-        emit_failure_recording(state, parsed, start_recording(state, parsed), 403)
-        send_error(state, 403)
+        # Body names the policy refusal so it is distinguishable from an
+        # auth 403 on the wire and in the monitor.
+        failure_body = "Forbidden - outbound protocol refused by tenant policy (#{reason})"
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 403, failure_body)
+        send_error(state, 403, failure_body)
         {:ok, :close, state}
     end
   end
@@ -2533,8 +2562,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # record the refused exchange so operators see a row in the
         # monitor, mirroring the policy-refusal legs above and the
         # `:pool_full` 503 in `run_transaction/4`.
-        emit_failure_recording(state, parsed, start_recording(state, parsed), 503)
-        send_error(state, 503)
+        failure_body =
+          "Service unavailable - tenant concurrent-stream budget exhausted, retry shortly"
+
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 503, failure_body)
+        send_error(state, 503, failure_body)
         {:ok, :close, state}
     end
   end
@@ -2756,8 +2788,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           do_forward(state, parsed)
         else
           Logger.warning("[H1PoolForwarder] H1→H2 bridge start failed: #{inspect(reason)}")
-          emit_bridge_failure_recording(state, parsed, rec_acc, 502)
-          send_error(state, 502)
+
+          # A TLS handshake failure on the bridge's holder dial was
+          # previously invisible to the Certificate Errors monitor (the
+          # H2-inbound path records these; this H1-inbound bridge leg did
+          # not). Classify + record for parity, and carry the concrete
+          # reason on the wire and in the exchange row.
+          maybe_record_bridge_tls_error(state, parsed, reason)
+          failure_body = UpstreamFailure.dial_failure_body(parsed.host, parsed.port, reason)
+          emit_bridge_failure_recording(state, parsed, rec_acc, 502, failure_body)
+          send_error(state, 502, failure_body)
           {:ok, :close, state}
         end
     end
@@ -2792,8 +2832,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         H1ToH2Translator.abort(handle, reason)
         status = bridge_body_error_status(reason)
-        emit_bridge_failure_recording(state, parsed, rec_acc, status)
-        send_error_safe(state, status)
+
+        failure_body =
+          case status do
+            400 -> "Bad request - failed to read the request body from the client"
+            504 -> "Gateway timeout - bridged upstream stalled (backpressure timeout)"
+            _ -> upstream_502_body(parsed, reason)
+          end
+
+        emit_bridge_failure_recording(state, parsed, rec_acc, status, failure_body)
+        send_error_safe(state, status, failure_body)
         {:ok, :close, state}
     end
   end
@@ -2829,6 +2877,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # A translator crash mid-drain is a pure proxy-side failure → 502, same
   # as `wait_for_bridge_completion/4`'s DOWN path. Inbound read/parse
   # errors (client closed / malformed body) stay 400.
+  # Upstream certificate failures on the H1-in→H2-out bridge dial were a
+  # Certificate Errors monitor blind spot — the H2-inbound path records
+  # them (H2HolderCodec.maybe_record_upstream_tls_error/4); this is the
+  # H1-inbound bridge's twin.
+  defp maybe_record_bridge_tls_error(state, parsed, {:tls_alert, _} = reason) do
+    if state.tenant_id do
+      {error_type, error_message} = UpstreamFailure.classify_tls_error(reason)
+
+      _ =
+        CertificateErrorRecorder.create(%{
+          tenant_id: state.tenant_id,
+          host: parsed.host,
+          port: parsed.port,
+          error_direction: :upstream,
+          error_type: error_type,
+          error_message: error_message,
+          inbound_connection_id: state.inbound_connection_id,
+          occurred_at: DateTime.utc_now()
+        })
+    end
+
+    :ok
+  end
+
+  defp maybe_record_bridge_tls_error(_state, _parsed, _reason), do: :ok
+
   defp bridge_body_error_status(:backpressure_timeout), do: 504
   defp bridge_body_error_status({:translator_down, _}), do: 502
   defp bridge_body_error_status(_), do: 400
@@ -3166,8 +3240,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           0 ->
             Logger.warning("[H1PoolForwarder] H1→H2 bridge translator died: #{inspect(reason)}")
 
-            emit_bridge_failure_recording(state, parsed, rec_acc, 502)
-            send_error_safe(state, 502)
+            failure_body = "Bad gateway - proxy bridge translator failed"
+            emit_bridge_failure_recording(state, parsed, rec_acc, 502, failure_body)
+            send_error_safe(state, 502, failure_body)
             {:ok, :close, state}
         end
     after
@@ -3180,7 +3255,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # the slot until its own idle timer (~recv_timeout_ms) fires. Mirrors
         # the body-forwarding error path's abort/2 call.
         H1ToH2Translator.abort(handle, :owner_timeout)
-        emit_bridge_failure_recording(state, parsed, rec_acc, 504)
+
+        # Best-effort 504 to the client — previously nothing was sent and
+        # the connection just closed while the recorded row claimed a 504
+        # response was served. The translator may have partially written a
+        # response to the inbound socket (same accepted risk as the
+        # translator-died arm's best-effort 502 above).
+        failure_body =
+          "Gateway timeout - bridged upstream did not complete within the backstop timeout"
+
+        send_error_safe(state, 504, failure_body)
+        emit_bridge_failure_recording(state, parsed, rec_acc, 504, failure_body)
         {:ok, :close, state}
     end
   end
@@ -3295,8 +3380,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     if failure?, do: Map.put(ctx, :failure?, true), else: ctx
   end
 
-  defp emit_bridge_failure_recording(state, parsed, rec_acc, status) do
-    body = http_status_body(status)
+  defp emit_bridge_failure_recording(state, parsed, rec_acc, status, body_override) do
+    body = body_override || http_status_body(status)
 
     synthesized = [
       {":status", Integer.to_string(status)},
@@ -3403,8 +3488,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {_outcome, acc, state} =
           drain_request_body_to_acc(state, parsed, start_recording(state, parsed))
 
-        emit_failure_recording(state, parsed, acc, 502)
-        send_error(state, 502)
+        # Both the wire and the row carry the concrete dial failure
+        # (connection refused / DNS / timeout) instead of a bare
+        # "Bad Gateway" — parity with handle_tls_failure/4.
+        failure_body = UpstreamFailure.dial_failure_body(parsed.host, parsed.port, reason)
+
+        emit_failure_recording(state, parsed, acc, 502, failure_body)
+        send_error(state, 502, failure_body)
         emit_request_stop(state, parsed, started_us, nil, {:error, {:pool_acquire, reason}})
         {:ok, :close, state}
     end
@@ -3559,8 +3649,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, :pool_full} ->
         emit_checkout_full(state, parsed)
-        emit_failure_recording(state, parsed, start_recording(state, parsed), 503)
-        send_error(state, 503)
+
+        # Name WHICH capacity gate fired — pool-full, stream-budget, and
+        # connect-gate 503s were previously indistinguishable on the wire
+        # and in the monitor.
+        failure_body =
+          "Service unavailable - HTTP/1.1 connection pool for " <>
+            "#{parsed.host}:#{parsed.port} is exhausted, retry shortly"
+
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 503, failure_body)
+        send_error(state, 503, failure_body)
         emit_request_stop(state, parsed, started_us, nil, {:error, :pool_full})
         {:ok, :close, state}
 
@@ -3572,8 +3670,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # When retries run out, no row was ever written — fill that gap
         # here so operators see the 502 in the monitor.
         Logger.warning("[H1PoolForwarder] transaction failed: #{inspect(reason)}")
-        emit_failure_recording(state, parsed, start_recording(state, parsed), 502)
-        send_error_safe(state, 502)
+        {:retry_exhausted, inner} = reason
+        failure_body = upstream_502_body(parsed, inner)
+        emit_failure_recording(state, parsed, start_recording(state, parsed), 502, failure_body)
+        send_error_safe(state, 502, failure_body)
         emit_request_stop(state, parsed, started_us, nil, {:error, reason})
         {:error, reason}
 
@@ -3586,11 +3686,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # Inner phase functions emit the failure recording with the
         # captured-so-far accumulator (headers + any partial body) before
         # returning the error here. Do NOT re-emit at this layer — that
-        # would double-record.
-        send_error_safe(state, 502)
+        # would double-record. The body matches what the inner phase
+        # recorded: both derive from the same `reason` via
+        # `upstream_502_body/2`.
+        send_error_safe(state, 502, upstream_502_body(parsed, reason))
         emit_request_stop(state, parsed, started_us, nil, {:error, reason})
         {:error, reason}
     end
+  end
+
+  # Client-facing 502 body carrying the concrete upstream failure. Inner
+  # exchange phases record this string into the exchange row and
+  # `run_transaction`'s error arm sends the same string on the wire —
+  # deriving both from the same `reason` keeps the monitor's view equal
+  # to what the client received.
+  defp upstream_502_body(parsed, reason) do
+    "Upstream request failed for #{parsed.host}:#{parsed.port} - " <>
+      UpstreamFailure.describe(reason)
   end
 
   # Runs inside the NimblePool checkout fn — this IS the codec process.
@@ -3634,8 +3746,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # send_inbound_status would silently omit it). A 502 via
         # handle_tls_failure would read as an upstream fault and file a
         # bogus cert error.
-        emit_failure_recording(state, parsed, acc, 503)
-        send_error(state, 503)
+        failure_body =
+          "Service unavailable - outbound TLS handshake concurrency " <>
+            "limit reached, retry shortly"
+
+        emit_failure_recording(state, parsed, acc, 503, failure_body)
+        send_error(state, 503, failure_body)
         {:close, {:close, state, 503}}
 
       {:error, {:tls_connect_failed, _} = reason, _conn} ->
@@ -3659,7 +3775,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               acc
           end
 
-        emit_failure_recording(state, parsed, acc, 502)
+        # `run_transaction`'s error arm sends the same string on the wire.
+        emit_failure_recording(state, parsed, acc, 502, upstream_502_body(parsed, reason))
         {:error, reason}
     end
   end
@@ -3686,63 +3803,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         })
     end
 
-    body = "TLS handshake failed for #{parsed.host}:#{parsed.port} — #{error_message}"
-    emit_failure_recording(state, parsed, acc, 502)
+    body = "TLS handshake failed for #{parsed.host}:#{parsed.port} - #{error_message}"
+    emit_failure_recording(state, parsed, acc, 502, body)
     send_inbound_status(state, 502, body)
     {:close, {:close, state, 502}}
   end
 
-  # Classify upstream-side TLS handshake failures into the error_type
-  # values stored in `certificate_errors.error_type`. The legacy parse-
-  # reserialize path uses the same simple-name set (no `alert_*` prefix
-  # — those are for client→proxy direction). Keeping the vocabulary
-  # consistent so monitor filters / alerts work across paths.
-  #
-  # Public (`@doc false`) because `H2HolderCodec` records the same
-  # `certificate_errors` rows for TLS failures on the H2-inbound upstream
-  # connect path — one classifier keeps the vocabulary in sync.
+  # Classification moved to the shared `UpstreamFailure` module (the
+  # WebSocket upgrade path needs it too and must not depend on an HTTP
+  # forwarder). Kept as a delegate because `H2HolderCodec` and tests
+  # reach it through this module's public (`@doc false`) API.
   @doc false
-  def classify_upstream_tls_error({:tls_alert, {:unknown_ca, _}}),
-    do: {:unknown_ca, "Certificate signed by unknown authority"}
-
-  def classify_upstream_tls_error({:tls_alert, {:bad_certificate, msg}}) do
-    msg_str = to_string(msg)
-
-    cond do
-      String.contains?(msg_str, "selfsigned_peer") ->
-        {:self_signed, "Self-signed certificate rejected"}
-
-      String.contains?(msg_str, "unknown_ca") ->
-        {:unknown_ca, "Certificate signed by unknown authority"}
-
-      true ->
-        {:unknown, "Bad certificate: #{msg_str}"}
-    end
-  end
-
-  def classify_upstream_tls_error({:tls_alert, {:certificate_expired, _}}),
-    do: {:expired, "Certificate has expired"}
-
-  def classify_upstream_tls_error({:tls_alert, {:handshake_failure, msg}}) do
-    msg_str = to_string(msg)
-
-    cond do
-      String.contains?(msg_str, "selfsigned_peer") ->
-        {:self_signed, "Self-signed certificate rejected"}
-
-      String.contains?(msg_str, "unknown_ca") ->
-        {:unknown_ca, "Certificate signed by unknown authority"}
-
-      true ->
-        {:unknown, "TLS handshake failed: #{msg_str}"}
-    end
-  end
-
-  def classify_upstream_tls_error({:tls_alert, alert}),
-    do: {:unknown, "TLS alert: #{inspect(alert)}"}
-
-  def classify_upstream_tls_error(reason),
-    do: {:unknown, "TLS handshake failed: #{inspect(reason)}"}
+  defdelegate classify_upstream_tls_error(reason),
+    to: ReactiveProxy.Proxy.UpstreamFailure,
+    as: :classify_tls_error
 
   # Send a custom-body error response to the inbound client. Mirrors the
   # canned `send_error/2` wire format but lets callers supply a status-
@@ -3778,7 +3852,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         if transient_transport_error?(reason) do
           {:retry, reason}
         else
-          emit_failure_recording(state, parsed, acc, 502)
+          emit_failure_recording(state, parsed, acc, 502, upstream_502_body(parsed, reason))
           {:error, reason}
         end
     end
@@ -3819,7 +3893,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         if parsed.body_mode == :none and transient_transport_error?(reason) do
           {:retry, reason}
         else
-          emit_failure_recording(state, parsed, acc, 502)
+          emit_failure_recording(state, parsed, acc, 502, upstream_502_body(parsed, reason))
           {:error, reason}
         end
     end
@@ -3959,8 +4033,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # outer `run_transaction` records status 504 and drops the
       # upstream worker without re-sending a generic 502 error
       # (which would double-write on the inbound socket).
-      emit_failure_recording(state, parsed, acc, 504)
-      send_error(state, 504)
+      failure_body =
+        "Gateway timeout - upstream #{parsed.host}:#{parsed.port} did not " <>
+          "produce a response head within the read timeout"
+
+      emit_failure_recording(state, parsed, acc, 504, failure_body)
+      send_error(state, 504, failure_body)
       {:close, {:close, state, 504}}
     end
   end
@@ -3975,7 +4053,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          transient_transport_error?(reason) do
       {:retry, reason}
     else
-      emit_failure_recording(state, parsed, acc, 502)
+      emit_failure_recording(state, parsed, acc, 502, upstream_502_body(parsed, reason))
       {:error, reason}
     end
   end
@@ -4530,14 +4608,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # failures that already saw upstream headers) the real upstream status —
   # but in that case `emit_failure_recording_with_status/3` is used
   # instead to preserve it.
-  defp emit_failure_recording(state, parsed, acc, status) do
+  defp emit_failure_recording(state, parsed, acc, status, body_override \\ nil) do
     # Mirror the bytes the client receives in `send_error/2` so the
     # recorded exchange shows `response_text_body` (e.g. "Bad Gateway",
     # "Gateway Timeout") and a `content-type` header — operators
     # diagnosing 502/503/504s in the monitor previously saw an empty
     # body and no content-type, which is indistinguishable from a
-    # successful empty response.
-    body = http_status_body(status)
+    # successful empty response. Callers that send the client a MORE
+    # specific body (e.g. handle_tls_failure's certificate reason) pass it
+    # as `body_override` so the recorded row matches the wire instead of
+    # regressing to the generic status text.
+    body = body_override || http_status_body(status)
 
     synthesized_headers =
       [
@@ -5271,8 +5352,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp retry_after_headers(_status), do: []
 
-  defp send_error(state, code) do
-    body = http_status_body(code)
+  # `body_override` lets failure paths that KNOW the reason (TLS
+  # classification, connect refused, pool exhaustion) put it on the wire
+  # instead of the bare status text — callers must record the same string
+  # via `emit_failure_recording/5` so the monitor mirrors the wire.
+  defp send_error(state, code, body_override \\ nil) do
+    body = body_override || http_status_body(code)
 
     retry_after =
       Enum.map_join(retry_after_headers(code), fn {name, value} -> "#{name}: #{value}\r\n" end)
@@ -5292,8 +5377,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp send_error_safe(state, code) do
-    send_error(state, code)
+  defp send_error_safe(state, code, body_override \\ nil) do
+    send_error(state, code, body_override)
   rescue
     _ -> :ok
   catch
