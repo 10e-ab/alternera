@@ -140,6 +140,29 @@
             Set retention to 0 or leave empty to disable automatic cleanup for that data type.
           </p>
 
+          <%!-- Pending partition-interval transition banner --%>
+          <%= if @interval_transition_banner do %>
+            <.reactive_alert_box
+              id="partition-interval-transition-banner"
+              variant="info"
+              icon="hero-information-circle"
+              border
+              class="mb-4"
+            >
+              <h3 class="text-sm font-medium text-blue-800 dark:text-blue-200">
+                Partition interval change not yet in effect
+              </h3>
+              <p class="mt-1 text-sm text-blue-700 dark:text-blue-300">
+                This tenant is configured for {@interval_transition_banner.configured_label} partitions,
+                but {@interval_transition_banner.old_label} partitions were already created ahead of
+                time and cover dates through {@interval_transition_banner.covers_through}. Partitions
+                are non-overlapping time ranges, so existing ones can't be re-split — {@interval_transition_banner.configured_label} partitions will begin automatically
+                on {@interval_transition_banner.begins_on}. Until then, new data continues to be
+                stored in the existing {@interval_transition_banner.old_label} partitions.
+              </p>
+            </.reactive_alert_box>
+          <% end %>
+
           <%= if @editing_section == "retention_policies" do %>
             <.reactive_inline_form
               id="edit-retention-policies-form"

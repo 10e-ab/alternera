@@ -283,6 +283,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
       primary? true
       accept @tenant_settings_fields ++ [:partition_interval]
       require_atomic? false
+
+      # A partition_interval change is deferred while old-interval partitions
+      # still cover future dates — warn on every write path, not just the UI
+      change ReactiveProxy.Accounts.Changes.WarnPendingIntervalTransition
     end
 
     # Focused update actions for specific concerns

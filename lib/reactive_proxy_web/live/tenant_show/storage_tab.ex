@@ -29,6 +29,8 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:default_partition_rows, nil)
       |> assign(:expanded_tables, MapSet.new())
       |> assign(:editing_partition_interval, nil)
+      |> assign(:interval_transition, nil)
+      |> assign(:interval_transition_banner, nil)
 
     {:ok, socket}
   end
@@ -36,15 +38,22 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   @impl true
   def update(%{tenant: tenant, current_user: current_user} = assigns, socket) do
     # Check if we need to trigger async data loading
+    tenant_changed = Map.get(socket.assigns, :tenant_id) != tenant.id
+
     needs_data_load =
       socket.assigns[:data_stats] == nil and
         assigns[:data_stats] == nil and
-        Map.get(socket.assigns, :tenant_id) != tenant.id
+        tenant_changed
 
     # Trigger async load if needed (parent will handle this)
     if needs_data_load do
       send(self(), {:load_storage_tab_data, tenant.id})
     end
+
+    # The parent owns and caches :interval_transition (loaded in the same async
+    # path as data_stats) — the component just reads it from assigns.
+    interval_transition =
+      Map.get(assigns, :interval_transition, socket.assigns[:interval_transition])
 
     # Use data_stats from parent if provided
     data_stats = assigns[:data_stats] || socket.assigns[:data_stats]
@@ -63,6 +72,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:data_stats_loading, data_stats_loading)
       |> assign(:default_partition_rows, default_partition_rows)
       |> assign(:current_week, PartitionNaming.current_week())
+      |> assign(:interval_transition, interval_transition)
+      |> assign(
+        :interval_transition_banner,
+        interval_transition_banner(interval_transition, tenant)
+      )
 
     # Load storage stats (file stats - this is fast)
     socket =
@@ -366,12 +380,39 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       {:ok, updated_tenant} ->
         Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
 
+        # Only recompute the pending transition when the partition interval
+        # actually changed (compared before the tenant assign is overwritten).
+        interval_changed? =
+          updated_tenant.partition_interval != socket.assigns.tenant.partition_interval
+
         socket =
           socket
           |> assign(:editing_section, nil)
           |> assign(:form_data, %{})
           |> assign(:error, nil)
           |> assign(:editing_partition_interval, nil)
+          |> assign(:tenant, updated_tenant)
+
+        socket =
+          if interval_changed? do
+            transition =
+              PartitionManager.pending_interval_transition(
+                updated_tenant.id,
+                updated_tenant.partition_interval || :week
+              )
+
+            # Keep the parent's cached :interval_transition in sync
+            notify_parent({:interval_transition_updated, transition})
+
+            socket
+            |> assign(:interval_transition, transition)
+            |> assign(
+              :interval_transition_banner,
+              interval_transition_banner(transition, updated_tenant)
+            )
+          else
+            socket
+          end
 
         notify_parent({:tenant_updated, updated_tenant})
         notify_parent({:success, "Retention policies updated successfully"})
@@ -578,6 +619,44 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   defp format_partition_interval(:week), do: "Weekly"
   defp format_partition_interval(:month), do: "Monthly"
   defp format_partition_interval(_), do: "Weekly"
+
+  # Derives the banner display strings from a pending interval transition, or
+  # nil when no banner should be shown. Single place for the staleness guard
+  # and the formatted labels the template interpolates.
+  defp interval_transition_banner(nil, _tenant), do: nil
+
+  defp interval_transition_banner(transition, tenant) do
+    if show_interval_transition?(transition, tenant) do
+      configured_label = format_partition_interval(transition.configured_interval)
+
+      %{
+        configured_label: configured_label,
+        old_label: format_old_intervals(transition.old_intervals),
+        begins_on: format_transition_date(transition.effective_date),
+        covers_through: format_transition_date(Date.add(transition.effective_date, -1))
+      }
+    else
+      nil
+    end
+  end
+
+  # Staleness guards: the cached transition must not be rendered when
+  # (a) its effective date has already passed (long-lived session crossed it —
+  #     the transition has completed), or
+  # (b) it describes a different configured interval than the tenant's current
+  #     setting (the setting changed out-of-band).
+  defp show_interval_transition?(transition, tenant) do
+    Date.after?(transition.effective_date, Date.utc_today()) and
+      transition.configured_interval == (tenant.partition_interval || :week)
+  end
+
+  defp format_old_intervals(intervals) do
+    Enum.map_join(intervals, "/", &format_partition_interval/1)
+  end
+
+  defp format_transition_date(%Date{} = date) do
+    Calendar.strftime(date, "%b %-d, %Y")
+  end
 
   defp format_disk_size(nil), do: "—"
   defp format_disk_size(bytes) when not is_integer(bytes), do: "—"

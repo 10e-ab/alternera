@@ -1,51 +1,43 @@
 defmodule ReactiveProxy.Contract.PartitionCleanupConnectionsTest do
   @moduledoc """
-  Contract tests verifying that PartitionCleanupWorker, PartitionMaintenanceWorker,
-  and CreateTenantPartitions all include connection table types.
+  Contract tests verifying that partition maintenance covers the connection
+  table types.
+
+  PartitionCleanupWorker, PartitionMaintenanceWorker, and CreateTenantPartitions
+  all derive their `@table_types` from the canonical `Naming.table_types/0`
+  (backed by `Naming.@table_configs`), so covering a table type means: it is in
+  the canonical list, and each module still sources its list from there instead
+  of re-hardcoding it.
   """
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Accounts.Changes.CreateTenantPartitions
+  alias ReactiveProxy.Partition.Naming
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Workers.{PartitionCleanupWorker, PartitionMaintenanceWorker}
 
-  describe "PartitionCleanupWorker" do
-    test "includes :inbound_connections in table types" do
-      table_types = get_module_attribute(PartitionCleanupWorker)
+  describe "canonical table types" do
+    test "include :inbound_connections and :outbound_connections" do
+      table_types = Naming.table_types()
       assert :inbound_connections in table_types
-    end
-
-    test "includes :outbound_connections in table types" do
-      table_types = get_module_attribute(PartitionCleanupWorker)
       assert :outbound_connections in table_types
     end
   end
 
-  describe "PartitionMaintenanceWorker" do
-    test "includes :inbound_connections in table types" do
-      table_types = get_module_attribute(PartitionMaintenanceWorker)
-      assert :inbound_connections in table_types
-    end
+  describe "table-type list is not re-hardcoded" do
+    # Module attributes aren't accessible at runtime, so verify from source
+    # that each module derives @table_types from the canonical helper rather
+    # than duplicating the list (duplication is how connection tables went
+    # missing from maintenance in the past).
+    for module <- [PartitionCleanupWorker, PartitionMaintenanceWorker, CreateTenantPartitions] do
+      test "#{inspect(module)} derives @table_types from Naming.table_types/0" do
+        source =
+          unquote(module).module_info(:compile)[:source]
+          |> to_string()
+          |> File.read!()
 
-    test "includes :outbound_connections in table types" do
-      table_types = get_module_attribute(PartitionMaintenanceWorker)
-      assert :outbound_connections in table_types
-    end
-  end
-
-  describe "CreateTenantPartitions" do
-    test "includes :inbound_connections in table types" do
-      table_types =
-        get_module_attribute(CreateTenantPartitions)
-
-      assert :inbound_connections in table_types
-    end
-
-    test "includes :outbound_connections in table types" do
-      table_types =
-        get_module_attribute(CreateTenantPartitions)
-
-      assert :outbound_connections in table_types
+        assert source =~ "@table_types ReactiveProxy.Partition.Naming.table_types()"
+      end
     end
   end
 
@@ -66,30 +58,6 @@ defmodule ReactiveProxy.Contract.PartitionCleanupConnectionsTest do
       section = Defaults.section(:retention)
       assert Map.has_key?(section, :inbound_connections_retention)
       assert Map.has_key?(section, :outbound_connections_retention)
-    end
-  end
-
-  # Helper to get @table_types module attribute via reflection.
-  # Since module attributes are compile-time, we check if the module
-  # has a function that exposes them, or we verify behavior indirectly.
-  defp get_module_attribute(module) do
-    # Module attributes aren't accessible at runtime, so we read from source
-    source_path = module.module_info(:compile)[:source] |> to_string()
-
-    source_path
-    |> File.read!()
-    |> extract_table_types()
-  end
-
-  defp extract_table_types(source) do
-    # Extract atoms from @table_types list in source
-    case Regex.scan(~r/@table_types\s*\[([\s\S]*?)\]/, source) do
-      [[_full, content]] ->
-        Regex.scan(~r/:(\w+)/, content)
-        |> Enum.map(fn [_, atom] -> String.to_existing_atom(atom) end)
-
-      _ ->
-        []
     end
   end
 end

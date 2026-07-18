@@ -18,18 +18,7 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
   alias ReactiveProxy.Partition.Period
 
   # All partitioned table types that need tenant partitions
-  @table_types [
-    :http_exchanges,
-    :websocket_sessions,
-    :websocket_messages,
-    :rule_executions,
-    :test_executions,
-    :passthrough_stats,
-    :certificate_errors,
-    :performance_metrics,
-    :inbound_connections,
-    :outbound_connections
-  ]
+  @table_types ReactiveProxy.Partition.Naming.table_types()
 
   @impl true
   def change(changeset, _opts, _context) do

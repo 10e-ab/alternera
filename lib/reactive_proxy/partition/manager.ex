@@ -135,20 +135,7 @@ defmodule ReactiveProxy.Partition.Manager do
   """
   @spec count_default_partition_rows(String.t()) :: %{atom() => non_neg_integer()}
   def count_default_partition_rows(tenant_id) when is_binary(tenant_id) do
-    table_types = [
-      :http_exchanges,
-      :websocket_sessions,
-      :websocket_messages,
-      :rule_executions,
-      :test_executions,
-      :passthrough_stats,
-      :certificate_errors,
-      :performance_metrics,
-      :inbound_connections,
-      :outbound_connections
-    ]
-
-    Map.new(table_types, fn table_type ->
+    Map.new(Naming.table_types(), fn table_type ->
       count = count_default_rows_for_table(table_type, tenant_id)
       {table_type, count}
     end)
@@ -600,6 +587,98 @@ defmodule ReactiveProxy.Partition.Manager do
           | {:error, term()}
   def list_partitions(tenant_id) when is_binary(tenant_id) do
     list_partitions(@default_table_type, tenant_id)
+  end
+
+  @doc """
+  Detects a pending partition-interval transition for a tenant.
+
+  Changing a tenant's `partition_interval` cannot re-slice partitions that
+  already exist: sub-partitions are non-overlapping `RANGE (id)` tables, so a
+  partition at the new interval cannot be created for dates an existing
+  partition already covers. `ensure_future_periods/4` therefore only creates
+  new-interval partitions after the latest existing partition ends — until
+  then, data keeps landing in the old-interval partitions.
+
+  Returns `nil` when no future partition deviates from `configured_interval`
+  (no transition in progress). Otherwise returns:
+
+    * `:configured_interval` — the interval the transition was computed for
+      (so cached results can be invalidated when the setting changes again)
+    * `:old_intervals` — distinct intervals of future partitions that don't
+      match the configured interval
+    * `:effective_date` — the first date the configured interval takes effect
+
+  The effective date is snapped forward to the configured interval's natural
+  boundary: `ensure_future_periods/4` only creates partitions from
+  `Period.periods_ahead/2` (Monday-aligned weeks, first-of-month months), so
+  when the last old-interval partition ends mid-period, the new interval
+  actually starts at the next boundary, not at that raw end date.
+  """
+  @spec pending_interval_transition(String.t(), Period.interval()) ::
+          nil
+          | %{
+              configured_interval: Period.interval(),
+              old_intervals: [Period.interval()],
+              effective_date: Date.t()
+            }
+  def pending_interval_transition(tenant_id, configured_interval)
+      when is_binary(tenant_id) and configured_interval in [:day, :week, :month] do
+    today = Date.utc_today()
+
+    # Default sub-partitions ("..._default") don't parse and are skipped
+    mismatched_periods =
+      for name <- list_time_partition_names(tenant_id),
+          {:ok, %{period: %Period{} = period}} <- [Naming.parse_partition_name(name)],
+          period.interval != configured_interval,
+          Date.after?(period.end_date, today),
+          do: period
+
+    if mismatched_periods == [] do
+      nil
+    else
+      raw_end = mismatched_periods |> Enum.map(& &1.end_date) |> Enum.max(Date)
+
+      %{
+        configured_interval: configured_interval,
+        old_intervals: mismatched_periods |> Enum.map(& &1.interval) |> Enum.uniq(),
+        effective_date: snap_to_period_start(configured_interval, raw_end)
+      }
+    end
+  end
+
+  # Fetches the names of every time partition for the tenant across all table
+  # types in one catalog query. pending_interval_transition/2 only needs the
+  # names (the period is encoded in them), so this skips the per-partition
+  # pg_table_size/pg_stat work that list_partitions/2 pays.
+  defp list_time_partition_names(tenant_id) do
+    parent_names =
+      Enum.map(Naming.table_types(), &Naming.tenant_partition_name(&1, tenant_id))
+
+    sql = """
+    SELECT c.relname
+    FROM pg_class c
+    JOIN pg_inherits i ON c.oid = i.inhrelid
+    JOIN pg_class parent ON i.inhparent = parent.oid
+    WHERE parent.relname = ANY($1)
+    """
+
+    case Repo.query(sql, [parent_names]) do
+      {:ok, %{rows: rows}} ->
+        Enum.map(rows, fn [name] -> name end)
+
+      {:error, reason} ->
+        Logger.error("Failed to list partition names for tenant #{tenant_id}: #{inspect(reason)}")
+
+        []
+    end
+  end
+
+  # First natural boundary of `interval` on or after `date` — the date
+  # ensure_future_periods/4 will actually start creating partitions from.
+  defp snap_to_period_start(interval, date) do
+    %Period{start_date: start_date, end_date: end_date} = Period.from_date(interval, date)
+
+    if Date.compare(start_date, date) == :eq, do: date, else: end_date
   end
 
   # ============================================================================

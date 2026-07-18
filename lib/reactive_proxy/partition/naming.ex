@@ -127,6 +127,17 @@ defmodule ReactiveProxy.Partition.Naming do
   # ============================================================================
 
   @doc """
+  Returns all partitioned table types.
+
+  ## Examples
+
+      iex> :http_exchanges in Naming.table_types()
+      true
+  """
+  @spec table_types() :: [table_type()]
+  def table_types, do: Map.keys(@table_configs)
+
+  @doc """
   Returns the parent partitioned table name for a given table type.
 
   ## Examples

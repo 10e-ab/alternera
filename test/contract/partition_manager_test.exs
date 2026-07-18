@@ -397,6 +397,55 @@ defmodule ReactiveProxy.Contract.PartitionManagerTest do
     end
   end
 
+  describe "pending_interval_transition/2" do
+    setup do
+      :ok = Manager.create_tenant_partition(:http_exchanges, @tenant_id)
+      :ok
+    end
+
+    test "returns nil when future partitions match the configured interval" do
+      assert :ok = Manager.ensure_future_periods(:http_exchanges, @tenant_id, :week, 2)
+      assert Manager.pending_interval_transition(@tenant_id, :week) == nil
+    end
+
+    test "returns nil when only past partitions used a different interval" do
+      past_period = Period.from_date(:week, Date.add(Date.utc_today(), -21))
+      assert :ok = Manager.create_time_partition(:http_exchanges, @tenant_id, past_period)
+      assert Manager.pending_interval_transition(@tenant_id, :day) == nil
+    end
+
+    test "detects a pending transition and reports the effective date" do
+      assert :ok = Manager.ensure_future_periods(:http_exchanges, @tenant_id, :week, 2)
+
+      # :day boundaries snap to any date, so the effective date is exactly the
+      # exclusive end of the last weekly partition
+      expected_effective =
+        :week |> Period.periods_ahead(2) |> Enum.map(& &1.end_date) |> Enum.max(Date)
+
+      assert %{configured_interval: :day, old_intervals: [:week], effective_date: effective_date} =
+               Manager.pending_interval_transition(@tenant_id, :day)
+
+      assert effective_date == expected_effective
+      assert Date.after?(effective_date, Date.utc_today())
+    end
+
+    test "snaps the effective date to the configured interval's natural boundary" do
+      assert :ok = Manager.ensure_future_periods(:http_exchanges, @tenant_id, :day, 2)
+
+      raw_end = :day |> Period.periods_ahead(2) |> Enum.map(& &1.end_date) |> Enum.max(Date)
+
+      assert %{configured_interval: :month, effective_date: effective_date} =
+               Manager.pending_interval_transition(@tenant_id, :month)
+
+      # The reported date must be one ensure_future_periods would actually
+      # create a month partition for: a first-of-month boundary at or after
+      # the last day partition ends
+      assert Period.from_date(:month, effective_date).start_date == effective_date
+      refute Date.before?(effective_date, raw_end)
+      assert Date.diff(effective_date, raw_end) < 31
+    end
+  end
+
   describe "get_expired_periods/3" do
     setup do
       :ok = Manager.create_tenant_partition(@tenant_id)

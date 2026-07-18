@@ -36,16 +36,21 @@ defmodule ReactiveProxyWeb.ReactiveAlertBox do
   attr :border, :boolean, default: false, doc: "Show border around alert"
   attr :class, :string, default: "", doc: "Additional CSS classes"
 
+  attr :rest, :global, doc: "Additional HTML attributes (e.g. id) applied to the outer div"
+
   slot :inner_block, doc: "Alert content (alternative to message attr)"
 
   def reactive_alert_box(assigns) do
     ~H"""
-    <div class={[
-      "rounded-lg p-3",
-      background_classes(@variant),
-      border_classes(@variant, @border),
-      @class
-    ]}>
+    <div
+      class={[
+        "rounded-lg p-3",
+        background_classes(@variant),
+        border_classes(@variant, @border),
+        @class
+      ]}
+      {@rest}
+    >
       <div class={["flex", @icon && "items-center"]}>
         <%= if @icon do %>
           <.icon name={@icon} class={"w-5 h-5 mr-2 #{icon_color_class(@variant)}"} />

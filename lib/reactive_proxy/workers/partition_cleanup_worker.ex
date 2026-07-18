@@ -46,18 +46,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   alias ReactiveProxy.Settings.Defaults
 
   # All partitioned table types
-  @table_types [
-    :http_exchanges,
-    :websocket_sessions,
-    :websocket_messages,
-    :rule_executions,
-    :test_executions,
-    :passthrough_stats,
-    :certificate_errors,
-    :performance_metrics,
-    :inbound_connections,
-    :outbound_connections
-  ]
+  @table_types ReactiveProxy.Partition.Naming.table_types()
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"tenant_id" => tenant_id} = args}) do

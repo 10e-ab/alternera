@@ -255,6 +255,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:tenant_data_loading, true)
     |> assign(:pending_loads, 0)
     |> assign(:default_partition_rows, nil)
+    |> assign(:interval_transition, nil)
   end
 
   # Load tenant data asynchronously to improve mount performance
@@ -566,7 +567,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     load_storage_tab_data(socket, tenant_id, opts)
   end
 
-  def handle_info({:storage_tab_data_loaded, tenant_id, stats, default_rows}, socket) do
+  def handle_info({:storage_tab_data_loaded, tenant_id, stats, default_rows, transition}, socket) do
     # Verify we're still on the same tenant before updating
     if socket.assigns.tenant.id == tenant_id do
       # Sync exchange_count in stat card from storage tab data
@@ -581,6 +582,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
        socket
        |> assign(:data_stats, stats)
        |> assign(:default_partition_rows, default_rows)
+       |> assign(:interval_transition, transition)
        |> assign(:stats, %{socket.assigns.stats | exchange_count: exchange_count})}
     else
       {:noreply, socket}
@@ -616,7 +618,14 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       Task.start(fn ->
         stats = load_data_stats_async(tenant, current_user, analyze?)
         default_rows = PartitionManager.count_default_partition_rows(tenant_id)
-        send(liveview_pid, {:storage_tab_data_loaded, tenant_id, stats, default_rows})
+
+        transition =
+          PartitionManager.pending_interval_transition(
+            tenant.id,
+            tenant.partition_interval || :week
+          )
+
+        send(liveview_pid, {:storage_tab_data_loaded, tenant_id, stats, default_rows, transition})
       end)
     end
 
@@ -641,6 +650,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   defp handle_component_notification(socket, {:tenant_updated, updated_tenant}) do
     {:noreply, assign(socket, :tenant, updated_tenant)}
+  end
+
+  defp handle_component_notification(socket, {:interval_transition_updated, transition}) do
+    {:noreply, assign(socket, :interval_transition, transition)}
   end
 
   defp handle_component_notification(socket, _msg) do
