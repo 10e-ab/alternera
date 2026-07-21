@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.RateLimiting.RateLimitChecker
+  alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Settings.Defaults
 
   defmodule Accumulator do
@@ -638,10 +639,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   defp rate_limit_admits?(%{failure?: true}), do: true
 
   defp rate_limit_admits?(%{tenant_id: tenant_id}) do
-    case RateLimitChecker.check_http_limit(tenant_id) do
-      {:ok, :record} -> true
-      {:error, :rate_limited, _reason} -> false
-    end
+    not manually_paused?(tenant_id) and
+      case RateLimitChecker.check_http_limit(tenant_id) do
+        {:ok, :record} -> true
+        {:error, :rate_limited, _reason} -> false
+      end
+  end
+
+  # An admin's manual recording pause (`RateLimitChecker.manual_pause/2`,
+  # the monitor's pause button) must skip success rows even when the tenant
+  # has `rate_limit_enabled: false` — `check_http_limit/1` short-circuits
+  # to `{:ok, :record}` for such tenants without ever consulting the mode
+  # table, silently ignoring the explicit override. Threshold semantics
+  # stay owned by the checker; only the manual override is honored here.
+  # Checked FIRST so a paused tenant's traffic doesn't increment the
+  # rate-limit window counters either. `get_mode_with_reason/2` is a plain
+  # ETS read with `{:recording, nil}` defaults (nil tenant included).
+  defp manually_paused?(tenant_id) do
+    RateLimitManager.get_mode_with_reason(tenant_id, :http) ==
+      {:passthrough, RateLimitManager.manual_override_reason()}
   end
 
   ## ── internals ──────────────────────────────────────────────────────────
@@ -760,6 +776,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         record_execution: Map.get(rule_meta, :record_execution, false),
         original_body_size: request_original_size,
         inbound_connection_id: Map.get(ctx, :inbound_connection_id),
+        # Traffic direction (feature 026). Reverse-ingress codecs put
+        # `direction: :reverse` + `reverse_site_id` into ctx; forward
+        # (explicit-proxy) ctx maps carry neither key, so the defaults
+        # keep every forward row at :forward / nil.
+        direction: Map.get(ctx, :direction, :forward),
+        reverse_site_id: Map.get(ctx, :reverse_site_id),
         request_trailing_headers: []
       }
       |> maybe_put(:body_storage, request_body_storage)

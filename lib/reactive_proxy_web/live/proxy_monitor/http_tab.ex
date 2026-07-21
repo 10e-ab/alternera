@@ -1151,6 +1151,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       "status" => "",
       "protocol" => "",
       "client_protocol" => "",
+      "direction" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -1294,6 +1295,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       client_ip: Map.get(request, :client_ip),
       # Include request body preview for filtering pending requests
       request_body_preview: Map.get(request, :request_body_preview),
+      # Pending rows come from the legacy broadcast path, which is forward
+      # (explicit proxy) only — reverse-ingress exchanges arrive completed.
+      direction: Map.get(request, :direction, :forward),
       expanded: false
     }
   end
@@ -1425,6 +1429,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       exchange_status_matches?(exchange, filters["status"]) and
       exchange_protocol_matches?(exchange, filters_lc.protocol) and
       exchange_client_protocol_matches?(exchange, filters_lc.client_protocol) and
+      exchange_direction_matches?(exchange, filters["direction"]) and
       exchange_response_time_matches?(exchange, filters)
   end
 
@@ -1488,6 +1493,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp exchange_client_protocol_matches?(exchange, protocol_filter_lc) do
     exchange_protocol = Map.get(exchange, :client_protocol) || ""
     String.downcase(exchange_protocol) == protocol_filter_lc
+  end
+
+  # Traffic direction filter (feature 026): "" / nil = all, "forward" =
+  # outbound (explicit proxy), "reverse" = inbound (reverse-proxy ingress).
+  # Rows predating the field (or pending rows from the legacy broadcast,
+  # which is forward-path only) default to :forward — same default as the
+  # NOT NULL DB column. Direction arrives as an atom from Ash reads and
+  # broadcasts, but tolerate strings defensively.
+  defp exchange_direction_matches?(_exchange, direction) when direction in [nil, ""], do: true
+
+  defp exchange_direction_matches?(exchange, direction_filter) do
+    exchange_direction =
+      case Map.get(exchange, :direction) || :forward do
+        atom when is_atom(atom) -> Atom.to_string(atom)
+        binary when is_binary(binary) -> binary
+      end
+
+    exchange_direction == direction_filter
   end
 
   defp exchange_response_time_matches?(exchange, filters) do
@@ -2016,7 +2039,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :http2_stream_id,
       :http2_multiplexed,
       :inbound_connection_id,
-      :outbound_connection_id
+      :outbound_connection_id,
+      :direction
     ]
   end
 
@@ -2048,6 +2072,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_status_filter(filters["status"])
     |> QueryBuilder.apply_protocol_filter(filters["protocol"])
     |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
+    |> QueryBuilder.apply_direction_filter(filters["direction"])
     |> QueryBuilder.apply_response_time_filter(
       filters["response_time_min"],
       filters["response_time_max"]

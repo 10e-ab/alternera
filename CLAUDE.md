@@ -268,6 +268,33 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**026-reverse-proxy-support** — Reverse Proxy (inbound traffic recording). Two shared
+vhost-routed listeners (TLS :8443 / plain :8080) under
+`ReactiveProxy.ReverseProxy.{Supervisor, Listener, Ingress, SiteCache}`
+(`lib/reactive_proxy/reverse_proxy/`), a `:one_for_one` **sibling** of the forward
+`Proxy.Supervisor`. TLS uses a paused handshake (`handshake: :hello`) → SNI →
+`SiteCache.match/1` → continue with the site's cert (ALPN h2+http/1.1) or
+`handshake_cancel` (no cert ever served for unknown SNI). Ingress enforces the wire
+contract (`specs/026-reverse-proxy-support/contracts/ingress_behavior.md`): 421 on
+SNI/Host mismatch or unknown Host, 405 CONNECT, 502/503; then dispatches into
+`Streaming.Forwarder.handle_connection/3` with **`ctx.reverse`**
+(`%{site_id, fixed_upstream, host_header_policy, forward_headers, client_ip}` — see
+forwarder.ex moduledoc; codecs treat a missing key as forward behavior). **Four gate
+layers**, all must hold: installation flag `config :reactive_proxy, :reverse_proxy,
+enabled:` (boot-time, `REVERSE_PROXY_*` env) → Licensing `:reverse_proxy` → tenant
+`reverse_proxy_enabled` (+ `max_reverse_sites`, default 10) → site `enabled`; layers
+2–4 evaluated by the SiteCache loader (per-node ETS `:reverse_proxy_vhosts` /
+`:reverse_proxy_cert_paths`, write-hook local refresh + 30s periodic). Recording:
+`http_exchanges.direction` (`:forward|:reverse`, partial index) + `reverse_site_id`
+(nilify); inbound_connection rows reuse existing fields (`sni_hostname`, ALPN,
+local_port); monitor HTTP tab gained a direction filter. Resources:
+`Proxy.ReverseSite`/`ReverseSiteHostname` (hostname globally UNIQUE),
+`SSL.ServerCertificate` (Vault-encrypted key, 0600 files, never logged; uploaded only —
+ACME future). Surfaces: tenant UI tabs (reverse_sites_tab, server_certificates_tab),
+JSON:API `/reverse-sites` + `/server-certificates`, MCP `mcp/reverse_proxy_tools.ex` +
+`update_tenant_reverse_proxy`. Docs: `docs/REVERSE_PROXY.md`. Tests:
+`test/integration/reverse_proxy_*.exs`.
+
 **023-streaming-proxy / 024-streaming-bridging** — Streaming Proxy (unified forwarding
 path, supersedes 021/022). The streaming path is now the **default and only configured
 forwarding path**: `Streaming.Forwarder.handle_connection/3` dispatches to per-protocol

@@ -1,0 +1,474 @@
+defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
+  @moduledoc """
+  T010 — Reverse-proxy HTTP/2 ingress + bridging integration tests.
+
+  Contract: `specs/026-reverse-proxy-support/contracts/ingress_behavior.md`
+    - TLS handshake: SNI selects site cert; ALPN offers h2.
+    - H2 stream `:authority` mismatch vs the SNI site → per-stream refusal
+      (RST_STREAM or 421-style response); the connection may continue for
+      valid streams (FR-003).
+    - H2 client ↔ H1 upstream bridged per existing bridging behavior (FR-022):
+      the upstream here is a raw, HTTP/1.1-only TCP server, so a successful
+      H2 request proves the bridge.
+    - Every proxied request → recorded `http_exchange` (FR-024).
+
+  TDD (Phase 3.2): written BEFORE the reverse ingress exists. Fixture helpers
+  live in `ReactiveProxy.ReverseProxyTestHelpers` (authored concurrently in
+  test/support/). Until Phase 3.3 lands these tests are expected to FAIL at
+  runtime — they must compile standalone and assert the final contract.
+  """
+
+  # async: false — the DataCase sandbox must run in SHARED mode so the reverse
+  # listener's handler/recorder processes can reach Repo + TrafficRepo.
+  use ReactiveProxy.DataCase, async: false
+
+  @moduletag :integration
+  @moduletag :use_traffic_repo
+  @moduletag timeout: 120_000
+
+  import Bitwise
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
+  alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
+  alias ReactiveProxy.TrafficRepo
+
+  @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+  setup do
+    # reverse_proxy_enabled tenant (gating layer 3) via :update_reverse_proxy.
+    tenant =
+      RP.create_reverse_tenant!(%{name: "Reverse H2 #{System.unique_integer([:positive])}"})
+
+    upstream_a = start_h1_upstream("bridged-h1-body-a")
+    upstream_b = start_h1_upstream("bridged-h1-body-b")
+
+    host_a = RP.unique_hostname("h2-a")
+    host_b = RP.unique_hostname("h2-b")
+
+    {cert_a, _fixture_a} = RP.create_server_certificate!(tenant, hostname: host_a)
+    {cert_b, _fixture_b} = RP.create_server_certificate!(tenant, hostname: host_b)
+
+    site_a =
+      RP.create_reverse_site!(tenant,
+        hostnames: [host_a],
+        upstream_scheme: :http,
+        upstream_host: "127.0.0.1",
+        upstream_port: upstream_a.port,
+        server_certificate_id: cert_a.id
+      )
+
+    site_b =
+      RP.create_reverse_site!(tenant,
+        hostnames: [host_b],
+        upstream_scheme: :http,
+        upstream_host: "127.0.0.1",
+        upstream_port: upstream_b.port,
+        server_certificate_id: cert_b.id
+      )
+
+    # Enables the installation flag + licensing feature and binds both ports.
+    %{tls_port: tls_port} = RP.start_reverse_listeners!()
+
+    on_exit(fn ->
+      :gen_tcp.close(upstream_a.listener)
+      :gen_tcp.close(upstream_b.listener)
+    end)
+
+    %{
+      tenant: tenant,
+      tls_port: tls_port,
+      host_a: host_a,
+      host_b: host_b,
+      site_a: site_a,
+      site_b: site_b,
+      upstream_a: upstream_a,
+      upstream_b: upstream_b
+    }
+  end
+
+  describe "H2 ingress bridging to an HTTP/1.1-only upstream" do
+    test "request over ALPN-negotiated h2 succeeds and answers on the same stream", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-bridge"},
+          {"user-agent", "reverse-h2-integration-test"}
+        ])
+
+      {status, body, _ps, _pair} = read_response(sock, ps, pair, 1)
+
+      assert status == "200",
+             "expected 200 from the H2->H1 bridge, got #{inspect(status)}"
+
+      assert body == "bridged-h1-body-a",
+             "response body must be the HTTP/1.1 upstream's body, got: #{inspect(body)}"
+
+      # The upstream is HTTP/1.1-only, so a successful round trip proves the
+      # H2-in / H1-out bridge ran. It must have been contacted exactly once.
+      assert :counters.get(ctx.upstream_a.hits, 1) == 1
+
+      :ssl.close(sock)
+
+      # FR-024: the proxied request is recorded as an http_exchange under the
+      # site's tenant.
+      assert_eventually(
+        fn ->
+          rows = exchange_rows(ctx.tenant.id, "/h2-bridge", "method, url")
+
+          assert [[method, url] | _] = rows,
+                 "expected a recorded http_exchange for /h2-bridge"
+
+          assert method == "GET"
+          assert url =~ "/h2-bridge"
+        end,
+        timeout: 10_000
+      )
+    end
+  end
+
+  describe ":authority routing and per-stream mismatch refusal" do
+    test "stream naming a different site than the SNI is refused; the connection survives",
+         ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      # Stream 1 — valid: :authority matches the SNI-selected site.
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/valid-before"},
+          {"user-agent", "reverse-h2-integration-test"}
+        ])
+
+      {status, body, ps, pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+      assert body == "bridged-h1-body-a"
+
+      hits_b_before = :counters.get(ctx.upstream_b.hits, 1)
+
+      # Stream 3 — :authority names site B while the connection's SNI selected
+      # site A. Per contract this exact stream is refused (RST_STREAM or a
+      # 421-style response) and site B's upstream is never contacted.
+      pair =
+        send_request(sock, pair, 3, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_b},
+          {":path", "/cross-site"},
+          {"user-agent", "reverse-h2-integration-test"}
+        ])
+
+      {ps, pair} = expect_stream_refusal(sock, ps, pair, 3)
+
+      assert :counters.get(ctx.upstream_b.hits, 1) == hits_b_before,
+             "the mismatched site's upstream must never be contacted (FR-003)"
+
+      # Stream 5 — the SAME connection must still serve valid streams.
+      pair =
+        send_request(sock, pair, 5, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/valid-after"},
+          {"user-agent", "reverse-h2-integration-test"}
+        ])
+
+      {status, body, _ps, _pair} = read_response(sock, ps, pair, 5)
+
+      assert status == "200",
+             "a valid stream after a per-stream refusal must still be served"
+
+      assert body == "bridged-h1-body-a"
+
+      :ssl.close(sock)
+    end
+  end
+
+  # ── recording helpers ────────────────────────────────────────────────────
+
+  defp exchange_rows(tenant_id, url_fragment, cols) do
+    sql = "SELECT " <> cols <> " FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2"
+
+    case TrafficRepo.query(sql, [Ecto.UUID.dump!(tenant_id), "%" <> url_fragment <> "%"]) do
+      {:ok, %{rows: rows}} ->
+        rows
+
+      {:error, _} ->
+        # Treat query errors (e.g. a not-yet-migrated column) as "no rows yet"
+        # so assert_eventually reports a clean assertion failure.
+        []
+    end
+  end
+
+  # ── raw HTTP/1.1-only upstream (bridge target + connect spy) ─────────────
+
+  defp start_h1_upstream(body) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    hits = :counters.new(1, [])
+
+    spawn(fn -> h1_accept_loop(listener, hits, body) end)
+
+    %{listener: listener, port: port, hits: hits, body: body}
+  end
+
+  defp h1_accept_loop(listener, hits, body) do
+    case :gen_tcp.accept(listener) do
+      {:ok, sock} ->
+        :counters.add(hits, 1, 1)
+
+        handler =
+          spawn(fn ->
+            receive do
+              {:go, s} -> h1_serve_loop(s, body)
+            end
+          end)
+
+        case :gen_tcp.controlling_process(sock, handler) do
+          :ok -> send(handler, {:go, sock})
+          {:error, _} -> :gen_tcp.close(sock)
+        end
+
+        h1_accept_loop(listener, hits, body)
+
+      {:error, _} ->
+        :ok
+    end
+  end
+
+  defp h1_serve_loop(sock, body) do
+    case read_h1_request(sock, <<>>) do
+      :closed ->
+        :ok
+
+      {:ok, _head} ->
+        resp =
+          "HTTP/1.1 200 OK\r\n" <>
+            "Content-Type: text/plain\r\n" <>
+            "Content-Length: #{byte_size(body)}\r\n" <>
+            "Connection: keep-alive\r\n\r\n" <> body
+
+        _ = :gen_tcp.send(sock, resp)
+        h1_serve_loop(sock, body)
+    end
+  end
+
+  defp read_h1_request(sock, acc) do
+    case :binary.match(acc, "\r\n\r\n") do
+      {idx, 4} ->
+        head = binary_part(acc, 0, idx)
+        rest_start = idx + 4
+        rest = binary_part(acc, rest_start, byte_size(acc) - rest_start)
+        cl = content_length_of(head)
+        :ok = read_exact(sock, byte_size(rest), cl)
+        {:ok, head}
+
+      :nomatch ->
+        case :gen_tcp.recv(sock, 0, 30_000) do
+          {:ok, bytes} -> read_h1_request(sock, acc <> bytes)
+          {:error, _} -> :closed
+        end
+    end
+  end
+
+  defp read_exact(_sock, have, want) when have >= want, do: :ok
+
+  defp read_exact(sock, have, want) do
+    case :gen_tcp.recv(sock, 0, 30_000) do
+      {:ok, bytes} -> read_exact(sock, have + byte_size(bytes), want)
+      {:error, _} -> :ok
+    end
+  end
+
+  defp content_length_of(head) do
+    head
+    |> String.split("\r\n")
+    |> Enum.find_value(0, fn line ->
+      case String.split(line, ":", parts: 2) do
+        [k, v] ->
+          if String.downcase(String.trim(k)) == "content-length" do
+            case Integer.parse(String.trim(v)) do
+              {n, _} -> n
+              _ -> nil
+            end
+          end
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  # ── H2-over-TLS client helpers ───────────────────────────────────────────
+
+  defp h2_connect(tls_port, sni) do
+    {:ok, %{transport: :ssl, socket: sock}} =
+      RP.open_tls_client(tls_port, sni: sni, alpn: ["h2"])
+
+    assert {:ok, "h2"} = :ssl.negotiated_protocol(sock),
+           "the reverse TLS listener must negotiate h2 via ALPN"
+
+    # Client connection preface + our (empty/default) SETTINGS.
+    :ok = :ssl.send(sock, @h2_preface <> encode_frame(0x4, 0, 0, <<>>))
+
+    ps = await_server_settings(sock, peer_state())
+
+    # ACK the server's SETTINGS.
+    :ok = :ssl.send(sock, encode_frame(0x4, 0x1, 0, <<>>))
+
+    {sock, ps}
+  end
+
+  defp await_server_settings(sock, ps) do
+    case recv_one_frame(sock, ps) do
+      {{:settings, false, _kw}, ps} -> ps
+      {{:settings, true, _}, ps} -> await_server_settings(sock, ps)
+      {{:window_update, _sid, _incr}, ps} -> await_server_settings(sock, ps)
+      {{:ping, _ack, _}, ps} -> await_server_settings(sock, ps)
+      {other, _ps} -> flunk("expected server SETTINGS, got: #{inspect(other)}")
+    end
+  end
+
+  defp send_request(sock, pair, stream_id, headers) do
+    {:ok, block, pair} = H2HpackCodecPair.encode(pair, headers)
+    # HEADERS with END_STREAM | END_HEADERS.
+    :ok = :ssl.send(sock, encode_frame(0x1, 0x1 ||| 0x4, stream_id, block))
+    pair
+  end
+
+  defp read_response(sock, ps, pair, stream_id) do
+    case recv_content_frame(sock, ps) do
+      {{:headers, ^stream_id, end_stream?, true, block}, ps} ->
+        {:ok, resp_headers, pair} = H2HpackCodecPair.decode(pair, block)
+        status = header_value(resp_headers, ":status")
+
+        if end_stream? do
+          {status, "", ps, pair}
+        else
+          {body, ps} = drain_data(sock, ps, stream_id, <<>>)
+          {status, body, ps, pair}
+        end
+
+      {other, _ps} ->
+        flunk("expected response HEADERS on stream #{stream_id}, got: #{inspect(other)}")
+    end
+  end
+
+  defp drain_data(sock, ps, stream_id, acc) do
+    case recv_content_frame(sock, ps) do
+      {{:data, ^stream_id, true, data, _flow}, ps} ->
+        {acc <> data, ps}
+
+      {{:data, ^stream_id, false, data, _flow}, ps} ->
+        drain_data(sock, ps, stream_id, acc <> data)
+
+      # Trailers (HEADERS with END_STREAM) end the stream.
+      {{:headers, ^stream_id, true, true, _block}, ps} ->
+        {acc, ps}
+
+      {other, _ps} ->
+        flunk("unexpected frame while reading DATA: #{inspect(other)}")
+    end
+  end
+
+  # Per contract, refusal is RST_STREAM *or* a 421-style response on the
+  # refused stream. Both are accepted here.
+  defp expect_stream_refusal(sock, ps, pair, stream_id) do
+    case recv_content_frame(sock, ps) do
+      {{:rst_stream, ^stream_id, _error_code}, ps} ->
+        {ps, pair}
+
+      {{:headers, ^stream_id, end_stream?, true, block}, ps} ->
+        {:ok, resp_headers, pair} = H2HpackCodecPair.decode(pair, block)
+        status = header_value(resp_headers, ":status")
+
+        assert status == "421",
+               "a cross-site :authority stream must be refused (RST or 421), got status #{inspect(status)}"
+
+        ps =
+          if end_stream? do
+            ps
+          else
+            {_body, ps} = drain_data(sock, ps, stream_id, <<>>)
+            ps
+          end
+
+        {ps, pair}
+
+      {other, _ps} ->
+        flunk("expected stream #{stream_id} refusal (RST_STREAM or 421), got: #{inspect(other)}")
+    end
+  end
+
+  defp header_value(headers, name) do
+    Enum.find_value(headers, fn
+      {^name, v} -> v
+      _ -> nil
+    end)
+  end
+
+  defp peer_state, do: %{router: H2FrameRouter.new(), pending: []}
+
+  defp recv_one_frame(_sock, %{pending: [frame | rest]} = ps) do
+    {frame, %{ps | pending: rest}}
+  end
+
+  defp recv_one_frame(sock, %{pending: []} = ps) do
+    case :ssl.recv(sock, 0, 5_000) do
+      {:ok, bytes} ->
+        case H2FrameRouter.feed(ps.router, bytes) do
+          {:ok, frames, router} ->
+            case frames do
+              [f | rest] -> {f, %{ps | router: router, pending: rest}}
+              [] -> recv_one_frame(sock, %{ps | router: router})
+            end
+
+          err ->
+            raise "H2 frame parse failed: #{inspect(err)}"
+        end
+
+      err ->
+        raise "H2 frame recv failed: #{inspect(err)}"
+    end
+  end
+
+  # Read the next *content* frame (HEADERS / DATA / RST_STREAM / GOAWAY),
+  # transparently handling interleaved connection-management frames.
+  defp recv_content_frame(sock, ps) do
+    case recv_one_frame(sock, ps) do
+      {{:settings, false, _kw}, ps} ->
+        :ok = :ssl.send(sock, encode_frame(0x4, 0x1, 0, <<>>))
+        recv_content_frame(sock, ps)
+
+      {{:settings, true, _}, ps} ->
+        recv_content_frame(sock, ps)
+
+      {{:window_update, _sid, _incr}, ps} ->
+        recv_content_frame(sock, ps)
+
+      {{:ping, false, payload}, ps} ->
+        :ok = :ssl.send(sock, encode_frame(0x6, 0x1, 0, payload))
+        recv_content_frame(sock, ps)
+
+      {{:ping, true, _}, ps} ->
+        recv_content_frame(sock, ps)
+
+      other ->
+        other
+    end
+  end
+
+  defp encode_frame(type, flags, stream_id, payload) do
+    length = byte_size(payload)
+    <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+end

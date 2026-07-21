@@ -1,0 +1,47 @@
+defmodule ReactiveProxy.SSL.Changes.ValidateAndDeriveCertificateMetadata do
+  @moduledoc """
+  Runs `ReactiveProxy.SSL.ServerCertificateValidation.validate/3` against
+  the uploaded PEM material on `ServerCertificate` create (FR-013).
+
+  On success, derives `subjects`, `not_before`, `not_after`, and
+  `fingerprint_sha256`, and Vault-encrypts the write-only `key_pem`
+  argument into `key_pem_encrypted` — the raw key never gets persisted or
+  echoed back (contracts/server_certificates_api.md).
+
+  On failure, adds the specific `ReactiveProxy.SSL.Errors.*` exception so
+  the JSON:API layer renders the exact FR-013 error code (`invalid_pem`,
+  `key_mismatch`, `certificate_expired`) instead of a generic validation
+  error.
+  """
+  use Ash.Resource.Change
+
+  alias ReactiveProxy.SSL.Errors.{CertificateExpired, InvalidPem, KeyMismatch}
+  alias ReactiveProxy.SSL.ServerCertificateValidation
+
+  @impl true
+  def change(changeset, _opts, _context) do
+    cert_pem = Ash.Changeset.get_attribute(changeset, :cert_pem)
+    chain_pem = Ash.Changeset.get_attribute(changeset, :chain_pem)
+    key_pem = Ash.Changeset.get_argument(changeset, :key_pem)
+
+    case ServerCertificateValidation.validate(cert_pem, chain_pem, key_pem) do
+      {:ok, meta} ->
+        changeset
+        |> Ash.Changeset.force_change_attribute(:subjects, meta.subjects)
+        |> Ash.Changeset.force_change_attribute(:not_before, meta.not_before)
+        |> Ash.Changeset.force_change_attribute(:not_after, meta.not_after)
+        |> Ash.Changeset.force_change_attribute(:fingerprint_sha256, meta.fingerprint_sha256)
+        |> Ash.Changeset.force_change_attribute(
+          :key_pem_encrypted,
+          ReactiveProxy.Vault.encrypt!(key_pem)
+        )
+
+      {:error, reason} ->
+        Ash.Changeset.add_error(changeset, error_for(reason))
+    end
+  end
+
+  defp error_for(:invalid_pem), do: InvalidPem.exception([])
+  defp error_for(:key_mismatch), do: KeyMismatch.exception([])
+  defp error_for(:certificate_expired), do: CertificateExpired.exception([])
+end

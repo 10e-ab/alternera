@@ -1,0 +1,357 @@
+defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
+  @moduledoc """
+  T011 — Reverse-proxy WebSocket integration tests.
+
+  Contract: `specs/026-reverse-proxy-support/contracts/ingress_behavior.md`
+    - WebSocket upgrades are relayed to the site's fixed upstream; frames flow
+      in both directions (FR-005).
+    - Recording: the session and its messages are recorded under the site's
+      tenant (FR-024..026), via the existing WebSocket recorder.
+
+  The upgrade goes through the reverse PLAIN-HTTP port (Host-routed), to a
+  raw-TCP WebSocket echo upstream defined in this module (accepts the RFC 6455
+  handshake, greets with a server-initiated frame, echoes client text frames).
+
+  TDD (Phase 3.2): written BEFORE the reverse ingress exists. Fixture helpers
+  live in `ReactiveProxy.ReverseProxyTestHelpers` (authored concurrently in
+  test/support/). Runtime failures are the expected state until Phase 3.3.
+  """
+
+  # async: false — shared-mode sandbox so the relay/recorder processes can
+  # reach Repo + TrafficRepo.
+  use ReactiveProxy.DataCase, async: false
+
+  @moduletag :integration
+  @moduletag :use_traffic_repo
+  @moduletag timeout: 120_000
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
+  alias ReactiveProxy.TrafficRepo
+
+  @ws_guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+  # RFC 6455 §1.3 sample nonce.
+  @ws_key "dGhlIHNhbXBsZSBub25jZQ=="
+
+  setup do
+    # reverse_proxy_enabled tenant (gating layer 3) via :update_reverse_proxy.
+    tenant =
+      RP.create_reverse_tenant!(%{name: "Reverse WS #{System.unique_integer([:positive])}"})
+
+    upstream = start_ws_upstream()
+
+    host = RP.unique_hostname("ws")
+
+    # No server certificate — a plain-HTTP-only site (FR-016) is all the plain
+    # listener needs.
+    site =
+      RP.create_reverse_site!(tenant,
+        hostnames: [host],
+        upstream_scheme: :http,
+        upstream_host: "127.0.0.1",
+        upstream_port: upstream.port
+      )
+
+    # Enables the installation flag + licensing feature and binds both ports.
+    %{http_port: http_port} = RP.start_reverse_listeners!()
+
+    on_exit(fn -> :gen_tcp.close(upstream.listener) end)
+
+    %{
+      tenant: tenant,
+      site: site,
+      host: host,
+      http_port: http_port,
+      upstream: upstream
+    }
+  end
+
+  describe "WebSocket upgrade through the reverse listener" do
+    test "upgrade is relayed, frames flow both ways, session + messages recorded", ctx do
+      {:ok, sock} =
+        :gen_tcp.connect({127, 0, 0, 1}, ctx.http_port, [:binary, active: false], 5_000)
+
+      upgrade =
+        "GET /ws/chat HTTP/1.1\r\n" <>
+          "Host: #{ctx.host}\r\n" <>
+          "Upgrade: websocket\r\n" <>
+          "Connection: Upgrade\r\n" <>
+          "Sec-WebSocket-Key: #{@ws_key}\r\n" <>
+          "Sec-WebSocket-Version: 13\r\n\r\n"
+
+      :ok = :gen_tcp.send(sock, upgrade)
+
+      # The relayed 101 head and the upstream's greeting frame may share a TCP
+      # segment — keep any leftover bytes past the header terminator.
+      {:ok, head, buf} = read_head_keep_rest(sock, 5_000)
+
+      assert head =~ "HTTP/1.1 101",
+             "expected 101 Switching Protocols relayed from the upstream, got: #{inspect(head)}"
+
+      expected_accept = Base.encode64(:crypto.hash(:sha, @ws_key <> @ws_guid))
+
+      assert head =~ expected_accept,
+             "the upstream's Sec-WebSocket-Accept must be relayed verbatim"
+
+      assert :counters.get(ctx.upstream.hits, 1) == 1,
+             "the upgrade must reach the site's fixed upstream"
+
+      # Server → client: the upstream greets right after the handshake.
+      greeting = <<0x81, 12, "server-hello">>
+      {received, buf} = recv_buffered(sock, buf, byte_size(greeting), 5_000)
+      assert received == greeting
+
+      # Client → server: masked text frame (clients MUST mask, RFC 6455 §5.1).
+      mask = <<0xDE, 0xAD, 0xBE, 0xEF>>
+      :ok = :gen_tcp.send(sock, <<0x81, 0x86>> <> mask <> mask_payload("ping-1", mask))
+
+      # Server → client: the upstream echoes with an unmasked text frame.
+      echoed = <<0x81, 11, "echo:ping-1">>
+      {received, buf} = recv_buffered(sock, buf, byte_size(echoed), 5_000)
+      assert received == echoed
+
+      # Close handshake: masked client close, upstream close reply relayed back.
+      :ok = :gen_tcp.send(sock, <<0x88, 0x80>> <> mask)
+      {received, _buf} = recv_buffered(sock, buf, 2, 5_000)
+      assert received == <<0x88, 0x00>>
+
+      :gen_tcp.close(sock)
+
+      # ── Recording: session under the tenant, pointing at the site upstream ──
+      session_id =
+        assert_eventually(
+          fn ->
+            rows =
+              ws_query(
+                "SELECT id, upstream_host, upstream_port FROM websocket_sessions WHERE tenant_id = $1",
+                [Ecto.UUID.dump!(ctx.tenant.id)]
+              )
+
+            assert [[session_id, upstream_host, upstream_port] | _] = rows,
+                   "expected a websocket_sessions row recorded under the tenant"
+
+            assert upstream_host == "127.0.0.1"
+            assert upstream_port == ctx.upstream.port
+            session_id
+          end,
+          timeout: 10_000
+        )
+
+      # ── Recording: messages for both directions ──
+      assert_eventually(
+        fn ->
+          rows =
+            ws_query(
+              "SELECT direction, payload_text, payload_preview FROM websocket_messages " <>
+                "WHERE tenant_id = $1 AND session_id = $2",
+              [Ecto.UUID.dump!(ctx.tenant.id), session_id]
+            )
+
+          messages =
+            Enum.map(rows, fn [direction, payload_text, payload_preview] ->
+              {direction, payload_text || payload_preview || ""}
+            end)
+
+          assert Enum.any?(messages, fn {_d, payload} -> payload =~ "ping-1" end),
+                 "expected the client->server frame to be recorded, got: #{inspect(messages)}"
+
+          assert Enum.any?(messages, fn {_d, payload} ->
+                   payload =~ "server-hello" or payload =~ "echo:ping-1"
+                 end),
+                 "expected a server->client frame to be recorded, got: #{inspect(messages)}"
+
+          directions = messages |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+
+          assert length(directions) >= 2,
+                 "expected messages recorded in BOTH directions, got: #{inspect(messages)}"
+        end,
+        timeout: 10_000
+      )
+    end
+  end
+
+  # ── recording query helper ───────────────────────────────────────────────
+
+  defp ws_query(sql, params) do
+    case TrafficRepo.query(sql, params) do
+      {:ok, %{rows: rows}} ->
+        rows
+
+      {:error, _} ->
+        # Treat query errors as "no rows yet" so assert_eventually reports a
+        # clean assertion failure.
+        []
+    end
+  end
+
+  # ── raw-TCP WebSocket echo upstream ──────────────────────────────────────
+  #
+  # Accepts the RFC 6455 handshake, immediately sends a "server-hello" text
+  # frame, echoes client text frames as "echo:<payload>", and answers the
+  # close handshake. Also counts accepted connections (upgrade spy).
+
+  defp start_ws_upstream do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    hits = :counters.new(1, [])
+
+    spawn(fn -> ws_accept_loop(listener, hits) end)
+
+    %{listener: listener, port: port, hits: hits}
+  end
+
+  defp ws_accept_loop(listener, hits) do
+    case :gen_tcp.accept(listener) do
+      {:ok, sock} ->
+        :counters.add(hits, 1, 1)
+
+        handler =
+          spawn(fn ->
+            receive do
+              {:go, s} -> ws_handle(s)
+            end
+          end)
+
+        case :gen_tcp.controlling_process(sock, handler) do
+          :ok -> send(handler, {:go, sock})
+          {:error, _} -> :gen_tcp.close(sock)
+        end
+
+        ws_accept_loop(listener, hits)
+
+      {:error, _} ->
+        :ok
+    end
+  end
+
+  defp ws_handle(sock) do
+    with {:ok, head} <- read_until_double_crlf(sock, 10_000),
+         {:ok, key} <- ws_key_of(head) do
+      accept = Base.encode64(:crypto.hash(:sha, key <> @ws_guid))
+
+      response =
+        "HTTP/1.1 101 Switching Protocols\r\n" <>
+          "Upgrade: websocket\r\n" <>
+          "Connection: Upgrade\r\n" <>
+          "Sec-WebSocket-Accept: #{accept}\r\n\r\n"
+
+      :ok = :gen_tcp.send(sock, response)
+
+      # Server-initiated greeting frame (server frames are unmasked).
+      :ok = :gen_tcp.send(sock, <<0x81, 12, "server-hello">>)
+
+      ws_echo_loop(sock)
+    else
+      _ -> :gen_tcp.close(sock)
+    end
+  end
+
+  defp ws_key_of(head) do
+    head
+    |> String.split("\r\n")
+    |> Enum.find_value({:error, :no_key}, fn line ->
+      case String.split(line, ":", parts: 2) do
+        [k, v] ->
+          if String.downcase(String.trim(k)) == "sec-websocket-key" do
+            {:ok, String.trim(v)}
+          end
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  # Minimal frame loop: handles masked client frames with payload < 126 bytes
+  # (all this test sends). Text → echo back "echo:<payload>". Close → reply
+  # close and shut down.
+  defp ws_echo_loop(sock) do
+    with {:ok, <<fin_op, mask_len>>} <- recv_exact(sock, 2, 30_000),
+         opcode = Bitwise.band(fin_op, 0x0F),
+         len = Bitwise.band(mask_len, 0x7F),
+         true <- Bitwise.band(mask_len, 0x80) == 0x80 or {:error, :unmasked_client_frame},
+         {:ok, mask} <- recv_exact(sock, 4, 30_000),
+         {:ok, masked_payload} <- recv_exact(sock, len, 30_000) do
+      payload = mask_payload(masked_payload, mask)
+
+      case opcode do
+        # Text: echo.
+        0x1 ->
+          resp = "echo:" <> payload
+          :ok = :gen_tcp.send(sock, <<0x81, byte_size(resp)>> <> resp)
+          ws_echo_loop(sock)
+
+        # Close: reply close, done.
+        0x8 ->
+          _ = :gen_tcp.send(sock, <<0x88, 0x00>>)
+          :gen_tcp.close(sock)
+
+        _ ->
+          ws_echo_loop(sock)
+      end
+    else
+      _ -> :gen_tcp.close(sock)
+    end
+  end
+
+  defp recv_exact(_sock, 0, _timeout), do: {:ok, <<>>}
+
+  defp recv_exact(sock, n, timeout), do: :gen_tcp.recv(sock, n, timeout)
+
+  defp mask_payload(payload, mask) do
+    payload
+    |> :binary.bin_to_list()
+    |> Enum.with_index()
+    |> Enum.map(fn {byte, i} -> Bitwise.bxor(byte, :binary.at(mask, rem(i, 4))) end)
+    |> :binary.list_to_bin()
+  end
+
+  defp read_until_double_crlf(sock, timeout), do: do_read_head(sock, <<>>, timeout)
+
+  defp do_read_head(sock, acc, timeout) do
+    if String.contains?(acc, "\r\n\r\n") do
+      {:ok, acc}
+    else
+      case :gen_tcp.recv(sock, 0, timeout) do
+        {:ok, bytes} -> do_read_head(sock, acc <> bytes, timeout)
+        err -> err
+      end
+    end
+  end
+
+  # Like read_until_double_crlf/2 but splits off (and returns) any bytes that
+  # arrived after the header terminator.
+  defp read_head_keep_rest(sock, timeout), do: do_read_head_keep_rest(sock, <<>>, timeout)
+
+  defp do_read_head_keep_rest(sock, acc, timeout) do
+    case :binary.match(acc, "\r\n\r\n") do
+      {idx, 4} ->
+        head = binary_part(acc, 0, idx + 4)
+        rest = binary_part(acc, idx + 4, byte_size(acc) - idx - 4)
+        {:ok, head, rest}
+
+      :nomatch ->
+        case :gen_tcp.recv(sock, 0, timeout) do
+          {:ok, bytes} -> do_read_head_keep_rest(sock, acc <> bytes, timeout)
+          err -> err
+        end
+    end
+  end
+
+  # Buffered exact-size read: consume from `buf` first, then the socket.
+  defp recv_buffered(sock, buf, n, timeout) do
+    if byte_size(buf) >= n do
+      <<wanted::binary-size(^n), rest::binary>> = buf
+      {wanted, rest}
+    else
+      case :gen_tcp.recv(sock, 0, timeout) do
+        {:ok, bytes} ->
+          recv_buffered(sock, buf <> bytes, n, timeout)
+
+        err ->
+          flunk("expected #{n} more bytes from the relay, got: #{inspect(err)}")
+      end
+    end
+  end
+end

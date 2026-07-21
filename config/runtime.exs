@@ -223,6 +223,21 @@ proxy_overrides =
 
 if proxy_overrides != [], do: config(:reactive_proxy, :proxy, proxy_overrides)
 
+# Reverse-proxy ingress overrides (feature 026).
+# Defaults live in config.exs under :reverse_proxy; only explicitly set env
+# vars override them.
+reverse_proxy_overrides =
+  [
+    if(val = System.get_env("REVERSE_PROXY_ENABLED"), do: {:enabled, val == "true"}),
+    if(val = env_int.("REVERSE_PROXY_TLS_PORT"), do: {:tls_port, val}),
+    if(val = env_int.("REVERSE_PROXY_HTTP_PORT"), do: {:http_port, val}),
+    if(val = env_int.("REVERSE_PROXY_ACCEPT_WORKERS"), do: {:accept_workers, val})
+  ]
+  |> Enum.reject(&is_nil/1)
+
+if reverse_proxy_overrides != [],
+  do: config(:reactive_proxy, :reverse_proxy, reverse_proxy_overrides)
+
 # Inbound timeouts (client -> proxy) in milliseconds
 # Only set when environment variables are explicitly provided.
 #

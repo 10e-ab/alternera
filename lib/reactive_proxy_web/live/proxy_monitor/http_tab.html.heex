@@ -433,6 +433,18 @@
           ]}
           id="client-protocol-filter"
         />
+        <%!-- Traffic Direction Filter (feature 026: reverse-proxy support) --%>
+        <.reactive_filter_select
+          label="Direction"
+          name="filters[direction]"
+          value={@filters["direction"] || ""}
+          options={[
+            {"All", ""},
+            {"Outbound (forward)", "forward"},
+            {"Inbound (reverse)", "reverse"}
+          ]}
+          id="direction-filter"
+        />
         <%!-- Response Time Min --%>
         <.reactive_filter_text_input
           label="Min Time (ms)"

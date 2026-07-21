@@ -1,0 +1,209 @@
+<div class="space-y-6">
+  <div :if={!@licensed} id="server-certificates-license-notice">
+    <.reactive_alert_box
+      variant="warning"
+      icon="hero-lock-closed"
+      border
+      message="Reverse proxy requires a license. Server certificates below are read-only until the reverse_proxy licensed feature is enabled for this installation."
+    />
+  </div>
+
+  <.reactive_section
+    title="Server Certificates"
+    description="TLS certificates that reverse sites present to inbound clients. Only derived metadata is shown — the private key is encrypted at rest and never displayed."
+  >
+    <:action>
+      <.reactive_button
+        type="button"
+        id="new-server-certificate"
+        variant="primary"
+        phx-click="show_upload_certificate_modal"
+        phx-target={@myself}
+        disabled={!@licensed}
+        data-palette-section="Actions"
+        data-palette-action
+      >
+        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Upload Certificate
+      </.reactive_button>
+    </:action>
+
+    <div :if={@list_error} id="server-certificates-error">
+      <.reactive_alert_box variant="error" class="mb-4" message={@list_error} />
+    </div>
+
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-gray-600">
+      <div class="overflow-x-auto">
+        <div class="min-w-[52rem]">
+          <%!-- Header row --%>
+          <div class="flex items-center w-full bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+            <div class="px-4 py-3 w-44 flex-shrink-0">Name</div>
+            <div class="px-4 py-3 flex-1 min-w-0">Subjects</div>
+            <div class="px-4 py-3 w-48 flex-shrink-0">Expires</div>
+            <div class="px-4 py-3 w-52 flex-shrink-0">Fingerprint (SHA-256)</div>
+            <div class="px-4 py-3 w-20 flex-shrink-0">Actions</div>
+          </div>
+          <div
+            id="server-certificates-list"
+            phx-update="stream"
+            class="divide-y divide-gray-200 dark:divide-gray-700"
+          >
+            <div
+              id="server-certificates-empty"
+              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-400 text-center"
+            >
+              No server certificates yet. Upload one to serve reverse sites over HTTPS.
+            </div>
+            <div
+              :for={{dom_id, cert} <- @streams.certificates}
+              id={dom_id}
+              class="flex items-center w-full text-sm"
+            >
+              <div class="px-4 py-3 w-44 flex-shrink-0 font-medium text-gray-900 dark:text-white truncate">
+                {cert.name}
+              </div>
+              <div class="px-4 py-3 flex-1 min-w-0">
+                <code class="text-sm font-mono text-purple-600 dark:text-purple-400 break-all">
+                  {Enum.join(cert.subjects || [], ", ")}
+                </code>
+              </div>
+              <div class="px-4 py-3 w-48 flex-shrink-0">
+                <% {badge_color, badge_label} = expiry_badge(cert.not_after) %>
+                <div class="flex items-center gap-2">
+                  <span class="text-gray-700 dark:text-gray-300">
+                    {format_not_after(cert.not_after)}
+                  </span>
+                  <span id={"expiry-badge-#{cert.id}"}>
+                    <.reactive_badge color={badge_color} variant="pill">
+                      {badge_label}
+                    </.reactive_badge>
+                  </span>
+                </div>
+              </div>
+              <div class="px-4 py-3 w-52 flex-shrink-0">
+                <div class="flex items-center gap-1">
+                  <code class="text-xs font-mono text-gray-600 dark:text-gray-400">
+                    {truncated_fingerprint(cert.fingerprint_sha256)}
+                  </code>
+                  <button
+                    :if={cert.fingerprint_sha256}
+                    type="button"
+                    id={"copy-fingerprint-#{cert.id}"}
+                    phx-hook="CopyContent"
+                    data-copy-text={cert.fingerprint_sha256}
+                    class="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded transition-colors"
+                    aria-label="Copy full fingerprint"
+                    title="Copy full fingerprint"
+                  >
+                    <.icon name="hero-clipboard-document" class="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div class="px-4 py-3 w-20 flex-shrink-0">
+                <button
+                  type="button"
+                  id={"delete-certificate-#{cert.id}"}
+                  phx-click="delete_certificate"
+                  phx-value-id={cert.id}
+                  phx-target={@myself}
+                  disabled={!@licensed}
+                  data-confirm={"Are you sure you want to delete the certificate \"#{cert.name}\"? Sites referencing it must be updated first."}
+                  class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 disabled:opacity-50"
+                  title="Delete"
+                >
+                  <.icon name="hero-trash" class="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </.reactive_section>
+
+  <%!-- Upload Modal --%>
+  <.reactive_modal
+    id="server-certificate-modal"
+    show={@show_certificate_modal}
+    title="Upload Server Certificate"
+    on_cancel="hide_certificate_modal"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <form
+        id="server-certificate-form"
+        phx-submit="save_certificate"
+        phx-change="update_certificate_form"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.reactive_alert_box
+          :if={@certificate_form_error}
+          variant="error"
+          message={@certificate_form_error}
+        />
+
+        <.reactive_input
+          label="Name"
+          type="text"
+          name="certificate_form[name]"
+          value={@certificate_form["name"]}
+          placeholder="e.g., api.example.com 2026"
+          required
+        />
+
+        <.reactive_input
+          label="Certificate (PEM)"
+          type="textarea"
+          rows={6}
+          name="certificate_form[cert_pem]"
+          value={@certificate_form["cert_pem"]}
+          placeholder="-----BEGIN CERTIFICATE-----"
+          class="font-mono text-xs"
+          help="PEM-encoded leaf certificate."
+          required
+        />
+
+        <.reactive_input
+          label="Intermediate Chain (PEM, optional)"
+          type="textarea"
+          rows={4}
+          name="certificate_form[chain_pem]"
+          value={@certificate_form["chain_pem"]}
+          placeholder="-----BEGIN CERTIFICATE-----"
+          class="font-mono text-xs"
+          help="PEM-encoded intermediate certificates, if any."
+        />
+
+        <.reactive_input
+          label="Private Key (PEM)"
+          type="textarea"
+          rows={6}
+          name="certificate_form[key_pem]"
+          value={@certificate_form["key_pem"]}
+          class="font-mono text-xs"
+          help="Write-only: encrypted at rest on upload and never shown again."
+          required
+        />
+      </form>
+    </:body>
+    <:actions>
+      <.reactive_button
+        type="button"
+        variant="secondary"
+        phx-click="hide_certificate_modal"
+        phx-target={@myself}
+      >
+        Cancel
+      </.reactive_button>
+      <.reactive_button
+        type="submit"
+        variant="primary"
+        form="server-certificate-form"
+        id="save-server-certificate"
+      >
+        Upload
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
+</div>

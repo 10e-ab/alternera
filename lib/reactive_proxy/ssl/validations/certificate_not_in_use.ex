@@ -1,0 +1,48 @@
+defmodule ReactiveProxy.SSL.Validations.CertificateNotInUse do
+  @moduledoc """
+  Refuses to destroy a `ReactiveProxy.SSL.ServerCertificate` while it is
+  referenced by any `ReactiveProxy.Proxy.ReverseSite`
+  (specs/026-reverse-proxy-support/data-model.md §3: "Destroy validation:
+  refused while referenced by any site").
+
+  Defensive by design: `ReverseSite` (feature 026 T015) is being
+  implemented concurrently and may not be a compiled Ash resource yet in
+  any given build. This module references it only by module name (never
+  in a `relationships do` block, which would force a compile-time
+  dependency), and treats a not-yet-loaded/not-yet-an-Ash-resource module
+  as "no sites reference this certificate" rather than failing to compile
+  or raising at runtime. Once `ReverseSite` lands, this check activates
+  automatically — no further change needed here.
+  """
+  use Ash.Resource.Validation
+
+  require Ash.Query
+
+  alias ReactiveProxy.SSL.Errors.CertificateInUse
+
+  @reverse_site_module ReactiveProxy.Proxy.ReverseSite
+
+  @impl true
+  def validate(changeset, _opts, _context) do
+    if in_use?(changeset) do
+      {:error, CertificateInUse.exception([])}
+    else
+      :ok
+    end
+  end
+
+  defp in_use?(changeset) do
+    if Ash.Resource.Info.resource?(@reverse_site_module) do
+      cert_id = changeset.data.id
+      tenant_id = changeset.data.tenant_id
+
+      @reverse_site_module
+      |> Ash.Query.filter(server_certificate_id == ^cert_id)
+      |> Ash.exists?(authorize?: false, tenant: tenant_id)
+    else
+      false
+    end
+  rescue
+    _ -> false
+  end
+end

@@ -1524,6 +1524,33 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
+  Filter by traffic direction (feature 026: reverse-proxy support).
+
+  `http_exchanges.direction` is `:forward` (outbound/explicit proxy) or
+  `:reverse` (inbound traffic recorded by the reverse-proxy ingress). The
+  reverse case is confined by the partial index
+  `http_exchanges_reverse_direction_idx` (`WHERE direction = 'reverse'`).
+  Unknown values are ignored rather than raised so a stale URL param can
+  never break the monitor query.
+
+  ## Examples
+
+      apply_direction_filter(query, "forward")   # outbound only
+      apply_direction_filter(query, "reverse")   # inbound only
+      apply_direction_filter(query, "")          # all traffic
+  """
+  def apply_direction_filter(query, nil), do: query
+  def apply_direction_filter(query, ""), do: query
+
+  def apply_direction_filter(query, "forward"), do: filter(query, direction == :forward)
+  def apply_direction_filter(query, "reverse"), do: filter(query, direction == :reverse)
+
+  def apply_direction_filter(query, other) do
+    Logger.warning("[QueryBuilder] Ignoring unknown direction filter value: #{inspect(other)}")
+    query
+  end
+
+  @doc """
   Filter by request ID (supports partial matching with OR).
 
   ## Examples

@@ -252,12 +252,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         do: :https,
         else: Keyword.get(opts, :upstream_scheme, :http)
 
+    # Feature 026 (T022): reverse-proxy ingress context. nil on the forward
+    # path — every reverse-gated branch in this module MUST no-op then.
+    # Shape (see `Forwarder` moduledoc): %{site_id:, fixed_upstream:
+    # %{scheme:, host:, port:}, host_header_policy:, forward_headers:,
+    # client_ip:}. When present, the site's fixed upstream scheme drives
+    # TLS-vs-plain upstream dialing — the inbound listener transport says
+    # nothing about how the ORIGIN is dialed (a TLS reverse listener may
+    # front a plain-HTTP upstream).
+    reverse = Keyword.get(opts, :reverse)
+
+    upstream_scheme =
+      case reverse do
+        %{fixed_upstream: %{scheme: scheme}} when scheme in [:http, :https] ->
+          scheme
+
+        _ ->
+          Keyword.get(opts, :upstream_scheme, default_upstream)
+      end
+
     %{
       inbound_socket: inbound_socket,
       inbound_transport: transport,
       tenant_id: Keyword.get(opts, :tenant_id),
       client_ip: Keyword.get(opts, :client_ip),
-      upstream_scheme: Keyword.get(opts, :upstream_scheme, default_upstream),
+      upstream_scheme: upstream_scheme,
+      reverse: reverse,
       # The inbound connection's `ConnectionRecorder` UUID. Threaded
       # from the dispatcher's ctx → Forwarder.dispatch_h1_via_pool →
       # this opts. Emitted on the http_exchange row's
@@ -289,6 +309,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # every branch below (forward, mock, ws/h2c handoff).
         note_request_activity(state)
         touch_tracker_activity()
+
+        # Feature 026 (T022): in reverse mode the site's fixed upstream is
+        # the DIAL baseline only — it is applied late (top of `forward/2`,
+        # and just before the WS/h2c handoffs) so that the rule engine and
+        # mock/test matching below run against the CLIENT-FACING identity
+        # (`parsed.host/port` = the site hostname the client requested),
+        # not the origin IP the site dials. A rewrite_host/rewrite_url rule
+        # still wins: `apply_reverse_baseline/2` no-ops when the rules
+        # moved the target. `parsed.original_host/original_port/
+        # original_host_header` were captured at parse time and keep the
+        # client-facing identity for recording. Everything is a no-op when
+        # `state.reverse` is nil (forward path).
         handle_parsed_request(state, parsed)
 
       {:error, :closed} ->
@@ -308,8 +340,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp handle_parsed_request(state, parsed) do
     cond do
+      # No rule engine runs on the WS/h2c handoff branches, so the reverse
+      # dial baseline is resolved here (unconditionally — nothing could
+      # have rewritten the target yet). The forward branch resolves it in
+      # `forward/2`, AFTER rules/mocks matched the client-facing identity.
       parsed.ws_upgrade? ->
-        handoff_to_legacy_for_ws(state, parsed)
+        handoff_to_legacy_for_ws(state, apply_reverse_baseline(state, parsed))
 
       # RFC 7540 §3.2: the h2c Upgrade mechanism is defined for CLEARTEXT
       # HTTP only — over TLS, HTTP/2 is negotiated via ALPN, never Upgrade.
@@ -325,7 +361,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # H2HolderCodec which runs the connection to its natural
         # close. When the tenant doesn't allow h2c inbound (or the request
         # arrived over TLS), fall through to the regular H1 forward path.
-        handoff_to_h2c_upgrade(state, parsed)
+        handoff_to_h2c_upgrade(state, apply_reverse_baseline(state, parsed))
 
       true ->
         forward_parsed_request(state, parsed)
@@ -793,7 +829,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     {clean_path, query_string, query_params} = split_target(raw_target)
     headers_map = headers_list_to_map(parsed.headers)
-    scheme = to_string(state.upstream_scheme)
+    scheme = rule_request_scheme(state, parsed)
 
     %{
       method: parsed.method,
@@ -814,6 +850,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       auth_info: Map.get(state, :auth_info),
       body: <<>>
     }
+  end
+
+  # Scheme for rule/mock/test matching. Forward path: the upstream scheme
+  # (unchanged legacy behavior). Reverse mode (feature 026): rules/mocks/
+  # tests match the CLIENT-FACING identity, so use the listener-transport
+  # scheme captured at parse time (`:original_scheme`) — the site's fixed
+  # ORIGIN scheme in `state.upstream_scheme` is a dial detail (a TLS
+  # reverse listener may front a plain-HTTP upstream). A rule-rewritten
+  # scheme still wins, mirroring `upstream_scheme_for/2`.
+  defp rule_request_scheme(state, parsed) do
+    case Map.get(state, :reverse) do
+      nil ->
+        to_string(state.upstream_scheme)
+
+      _ ->
+        to_string(
+          Map.get(parsed, :rewritten_scheme) || Map.get(parsed, :original_scheme) ||
+            state.upstream_scheme
+        )
+    end
   end
 
   defp split_target(target) do
@@ -1040,6 +1096,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       test_execution_id: Map.get(parsed, :mock_test_execution_id),
       record_exchange: record_exchange?(state)
     }
+
+    ctx = put_reverse_recording_ctx(ctx, state)
 
     # Parity with do_emit_recording: thread rule_meta so a mock fired BY a
     # routing rule records `routing_rules_applied: true` (+ applied_rule_ids)
@@ -1804,6 +1862,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # We signal that by returning `:hijacked` so the existing dispatch
   # table at line ~96 leaves inbound alone.
   defp handoff_to_legacy_for_ws(state, parsed) do
+    # Feature 026: `state.reverse` rides along inside the full state map
+    # (T026 consumes it in WebSocketUpgrade for reverse-mode header
+    # handling), and `parsed.host/port` carry the site's fixed upstream —
+    # `handle_parsed_request/2` applies `apply_reverse_baseline/2` before
+    # this handoff (no rules run on the WS branch), so the WS dial targets
+    # the configured origin without further threading.
     case WebSocketUpgrade.upgrade_and_relay(state, parsed) do
       :ok ->
         # Relay completed; inbound is closed by the relay. Tell the
@@ -2301,7 +2365,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Pick the effective upstream scheme for this request. Absolute-URI
   # proxy-form requests carry their own scheme — honor it. Otherwise fall
   # back to the connection-level default derived at `init_state/2`.
+  #
+  # Feature 026: in reverse mode the site's fixed upstream scheme is the
+  # baseline (already resolved into `state.upstream_scheme` at init) — an
+  # absolute-form target's scheme must NOT override it (the ingress only
+  # lets through absolute-form requests naming the site's own hostname,
+  # and the origin dial is fixed by site config). A rule-rewritten scheme
+  # still wins, matching forward-path semantics.
   defp upstream_scheme_for(state, parsed) do
+    case Map.get(state, :reverse) do
+      %{fixed_upstream: %{scheme: fixed_scheme}} ->
+        Map.get(parsed, :rewritten_scheme) || fixed_scheme
+
+      _ ->
+        forward_upstream_scheme_for(state, parsed)
+    end
+  end
+
+  defp forward_upstream_scheme_for(state, parsed) do
     case parsed.target do
       "https://" <> _ ->
         :https
@@ -2319,6 +2400,205 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           state.upstream_scheme
     end
   end
+
+  ## ── Feature 026 (T022/T023): reverse-proxy mode ───────────────────────
+  #
+  # `state.reverse` (nil on the forward path) carries the matched site's
+  # config: `%{site_id:, fixed_upstream: %{scheme:, host:, port:},
+  # host_header_policy: :preserve | :rewrite, forward_headers: boolean,
+  # client_ip:}`. Two seams:
+  #
+  #   * `apply_reverse_baseline/2` — the fixed upstream replaces the
+  #     Host-derived (or absolute-form) target as the pool/dial target.
+  #     Applied AFTER the rule engine + mock/test matching (top of
+  #     `forward/2`; the WS/h2c handoffs apply it inline since no rules
+  #     run there), so rules/mocks/tests match the CLIENT-FACING identity
+  #     (site hostname) while the origin dial still lands on the site's
+  #     fixed upstream. A `rewrite_host`/`rewrite_url` rule wins: when
+  #     the rules moved `parsed.host/port` away from the parse-time
+  #     original, the baseline no-ops and the rule target is dialed.
+  #   * `reverse_upstream_headers_block/2` — Host rewrite + X-Forwarded-*
+  #     injection on the raw wire bytes at send time. Every untouched byte
+  #     (casing, order, values) is preserved; values are only ever replaced
+  #     under the EXISTING key (project rule: never manipulate header case).
+
+  defp apply_reverse_baseline(state, parsed) do
+    case Map.get(state, :reverse) do
+      %{fixed_upstream: %{host: host, port: port}} when is_binary(host) and is_integer(port) ->
+        if reverse_rule_rewrote_target?(parsed) do
+          parsed
+        else
+          %{parsed | host: host, port: port}
+        end
+
+      _ ->
+        parsed
+    end
+  end
+
+  # True when a `rewrite_host`/`rewrite_url` rule moved the upstream target
+  # away from the client-facing identity captured at parse time (in reverse
+  # mode `parsed.host/port` stay the originals until `apply_reverse_baseline/2`
+  # runs, so any divergence can only come from `apply_upstream_target_rewrite/3`).
+  # Rule rewrites win over the site's fixed upstream — matching forward-path
+  # semantics. Callers without a parse-time original (no `:original_host`)
+  # can't have run the rewrite path, so the baseline applies.
+  defp reverse_rule_rewrote_target?(parsed) do
+    case Map.get(parsed, :original_host) do
+      nil ->
+        false
+
+      original_host ->
+        parsed.host != original_host or parsed.port != Map.get(parsed, :original_port)
+    end
+  end
+
+  # Reverse-mode wire header block for the upstream send. Identity when
+  # `state.reverse` is nil. Header lines keep their exact original bytes
+  # unless named by a policy below; obs-fold continuation lines (leading
+  # SP/HT, RFC 7230 §3.2.4) never start a header and are passed through
+  # untouched (a folded Host/X-Forwarded-* value keeps only its first
+  # line's value on rewrite — obs-fold is deprecated and the parse layer
+  # ignores continuations for routing already).
+  defp reverse_upstream_headers_block(state, parsed) do
+    case Map.get(state, :reverse) do
+      %{fixed_upstream: fixed} = reverse ->
+        # `headers_block` is `Name: value\r\n` lines plus the terminating
+        # blank line (`...\r\n\r\n`). Split into header lines vs. the tail
+        # (first empty split element onward) so appended lines land before
+        # the terminator regardless of exact trailing shape.
+        {header_lines, tail} =
+          parsed.headers_block
+          |> :binary.split("\r\n", [:global])
+          |> Enum.split_while(&(&1 != ""))
+
+        header_lines
+        |> reverse_apply_host_policy(reverse, fixed)
+        |> reverse_apply_forwarded_headers(state, parsed, reverse)
+        |> Kernel.++(tail)
+        |> Enum.join("\r\n")
+
+      _ ->
+        parsed.headers_block
+    end
+  end
+
+  # `:rewrite` — replace the Host VALUE under the existing key (original
+  # key bytes kept; RFC 7230 §5.4 duplicate-Host requests were already
+  # rejected at parse, so at most one line matches). `:preserve` (and any
+  # unknown value, fail-safe) — verbatim. Port is appended only when it
+  # isn't the scheme default, mirroring what clients themselves send.
+  defp reverse_apply_host_policy(lines, %{host_header_policy: :rewrite}, fixed) do
+    new_value = reverse_host_value(fixed)
+
+    case replace_header_line_value(lines, "host", fn _old -> new_value end) do
+      {:replaced, lines} ->
+        lines
+
+      :not_found ->
+        # No Host header on the wire (HTTP/1.0-style request that the
+        # ingress routed by SNI/default). The rewrite policy asks for the
+        # upstream's identity — inject it.
+        lines ++ ["Host: " <> new_value]
+    end
+  end
+
+  defp reverse_apply_host_policy(lines, _reverse, _fixed), do: lines
+
+  defp reverse_host_value(%{scheme: scheme, host: host, port: port}) do
+    if port == reverse_default_port(scheme), do: host, else: "#{host}:#{port}"
+  end
+
+  defp reverse_default_port(:https), do: 443
+  defp reverse_default_port(_), do: 80
+
+  # `forward_headers: true` — inject the standard X-Forwarded-* trio.
+  # Client-supplied values are chained/replaced, never trusted for
+  # attribution (the recording uses `reverse.client_ip`, not the header):
+  #
+  #   * X-Forwarded-For   — append our client IP to the existing chain
+  #     (comma-space, on the LAST existing line so overall chain order is
+  #     kept), else append a new line.
+  #   * X-Forwarded-Proto — the LISTENER transport ("https"/"http" from
+  #     the inbound socket type, NOT the upstream scheme), replacing any
+  #     client-supplied value under its existing key.
+  #   * X-Forwarded-Host  — the ORIGINAL client Host value captured at
+  #     parse time (before any Host rewrite), same replace-or-append.
+  defp reverse_apply_forwarded_headers(lines, state, parsed, %{forward_headers: true} = reverse) do
+    client_ip = Map.get(reverse, :client_ip) || state.client_ip
+    proto = if state.inbound_transport == :tls, do: "https", else: "http"
+    original_host = Map.get(parsed, :original_host_header)
+
+    lines
+    |> reverse_chain_xff(client_ip)
+    |> reverse_replace_or_append("x-forwarded-proto", "X-Forwarded-Proto", proto)
+    |> reverse_replace_or_append("x-forwarded-host", "X-Forwarded-Host", original_host)
+  end
+
+  defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
+
+  defp reverse_chain_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "" do
+    # Chain onto the LAST existing X-Forwarded-For line: with multiple XFF
+    # lines the chain is their in-order concatenation, so the nearest-hop
+    # entry belongs at the end of the last one. Implemented by replacing
+    # the FIRST match over the reversed list.
+    case replace_header_line_value(Enum.reverse(lines), "x-forwarded-for", fn old ->
+           old <> ", " <> client_ip
+         end) do
+      {:replaced, reversed} -> Enum.reverse(reversed)
+      :not_found -> lines ++ ["X-Forwarded-For: " <> client_ip]
+    end
+  end
+
+  defp reverse_chain_xff(lines, _client_ip), do: lines
+
+  defp reverse_replace_or_append(lines, _lname, _canonical, value)
+       when not is_binary(value) or value == "" do
+    lines
+  end
+
+  defp reverse_replace_or_append(lines, lname, canonical, value) do
+    case replace_header_line_value(lines, lname, fn _old -> value end) do
+      {:replaced, lines} -> lines
+      :not_found -> lines ++ [canonical <> ": " <> value]
+    end
+  end
+
+  # Replace the VALUE of the first line whose header name matches `lname`
+  # (case-insensitive), keeping the original key bytes exactly as sent.
+  # Returns `{:replaced, lines}` or `:not_found`. Lines starting with
+  # SP/HT are obs-fold continuations, never a header start.
+  defp replace_header_line_value(lines, lname, value_fun) do
+    do_replace_header_line_value(lines, lname, value_fun, [])
+  end
+
+  defp do_replace_header_line_value([], _lname, _value_fun, _acc), do: :not_found
+
+  defp do_replace_header_line_value([line | rest], lname, value_fun, acc) do
+    case reverse_header_line_parts(line, lname) do
+      {raw_key, old_value} ->
+        {:replaced, Enum.reverse(acc, [raw_key <> ": " <> value_fun.(old_value) | rest])}
+
+      nil ->
+        do_replace_header_line_value(rest, lname, value_fun, [line | acc])
+    end
+  end
+
+  # `{raw_key_bytes, trimmed_value}` when `line` starts a header named
+  # `lname` (case-insensitive); nil otherwise.
+  defp reverse_header_line_parts(<<c, _::binary>> = line, lname) when c != ?\s and c != ?\t do
+    case :binary.split(line, ":") do
+      [raw_key, raw_value] ->
+        if String.downcase(String.trim(raw_key)) == lname do
+          {raw_key, String.trim(raw_value)}
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp reverse_header_line_parts(_line, _lname), do: nil
 
   ## ── forward one request/response ──────────────────────────────────────
 
@@ -2450,6 +2730,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp forward(state, parsed) do
+    # Feature 026: resolve the reverse-mode DIAL target now — the rule
+    # engine and mock/test matching already ran against the client-facing
+    # identity, so if no rule moved the target, the site's fixed upstream
+    # becomes the dial target from here on (bridge, pool acquire, 502
+    # bodies, telemetry all see the final target). No-op on the forward
+    # path and after a rule rewrite.
+    parsed = apply_reverse_baseline(state, parsed)
+
     if parsed.host == "" do
       refuse_empty_host(state)
     else
@@ -3477,6 +3765,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       record_exchange: record_exchange?(state)
     }
+    |> put_reverse_recording_ctx(state)
   end
 
   defp do_forward(state, parsed) do
@@ -3752,13 +4041,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp do_proxy_exchange(state, conn, parsed) do
     acc = start_recording(state, parsed)
 
+    # Feature 026 (T023): reverse-mode Host rewrite + X-Forwarded-*
+    # injection, applied to the wire bytes at the last moment before the
+    # upstream send. Pure function of (state, parsed) — the `{:retry, _}`
+    # path re-enters here with the same `parsed`, recomputing an identical
+    # block. Identity when `state.reverse` is nil (forward path: the
+    # original `parsed.headers_block` bytes go out verbatim).
+    upstream_headers_block = reverse_upstream_headers_block(state, parsed)
+
     # The first `send_request_head` is the canonical "is this socket
     # still alive?" probe. If it fails with a transient transport
     # error (mostly :closed / :tls_closed from a stale keep-alive
     # connection that the upstream silently dropped), we haven't
     # consumed any inbound bytes yet — safe to ask the pool to retry
     # with a fresh worker. Mirrors legacy `:retry_with_fresh_upstream`.
-    case H1Connection.send_request_head(conn, parsed.request_line, parsed.headers_block) do
+    case H1Connection.send_request_head(conn, parsed.request_line, upstream_headers_block) do
       {:ok, conn} ->
         continue_exchange(state, conn, parsed, acc)
 
@@ -4702,6 +4999,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # requests don't deduct from the tenant's rate-limit budget.
       failure?: true
     }
+    |> put_reverse_recording_ctx(state)
   end
 
   # An internal-token replay can opt out of being recorded as a new exchange.
@@ -4709,6 +5007,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # every recording ctx builder so `Recording.emit/2` can skip the row.
   defp record_exchange?(state) do
     get_in(state.auth_info || %{}, [:record_exchange]) != false
+  end
+
+  # Feature 026 (T022): reverse-proxy recording attribution. Stamped on
+  # EVERY recording ctx this module emits (success / failure / mock /
+  # bridge) so `Streaming.Recording` (T027) can write the exchange with
+  # `direction: :reverse` + `reverse_site_id`. Identity on the forward
+  # path (keys simply absent — Recording defaults direction to :forward).
+  defp put_reverse_recording_ctx(ctx, state) do
+    case Map.get(state, :reverse) do
+      %{site_id: site_id} ->
+        ctx
+        |> Map.put(:direction, :reverse)
+        |> Map.put(:reverse_site_id, site_id)
+
+      _ ->
+        ctx
+    end
   end
 
   defp emit_recording(acc, state, parsed, conn) do
@@ -4791,6 +5106,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       record_exchange: record_exchange?(state)
     }
+
+    ctx = put_reverse_recording_ctx(ctx, state)
 
     # Thread rule-engine bookkeeping (rules_applied / matching_rules) and,
     # when a spy ran this request, the assertion result so the recorder

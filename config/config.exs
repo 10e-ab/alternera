@@ -566,6 +566,18 @@ config :reactive_proxy,
 #   session_cache_client_max: 1000,
 #   session_cache_server_max: 1000
 
+# Reverse-proxy ingress (feature 026). Off by default: with enabled: false the
+# reverse listener supervisor is never started and no reverse ports are open,
+# regardless of tenant configuration or licensing. Licensed via the
+# :reverse_proxy feature (Licensing).
+# Runtime overrides: REVERSE_PROXY_ENABLED / REVERSE_PROXY_TLS_PORT /
+# REVERSE_PROXY_HTTP_PORT / REVERSE_PROXY_ACCEPT_WORKERS.
+config :reactive_proxy, :reverse_proxy,
+  enabled: false,
+  tls_port: 8443,
+  http_port: 8080,
+  accept_workers: 4
+
 # Configures the endpoint
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   url: [host: "localhost"],

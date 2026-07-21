@@ -1,0 +1,330 @@
+defmodule ReactiveProxy.ReverseProxy.Listener do
+  @moduledoc """
+  Reverse-proxy listeners (feature 026, T020 plain + T024 TLS).
+
+  One module, started twice under `ReactiveProxy.ReverseProxy.Supervisor`
+  with `mode: :plain` and `mode: :tls`. The listen socket is opened in
+  `init/1`, so both ports are BOUND by the time `Supervisor.start_link/2`
+  returns (the listener contract the integration test helper relies on);
+  accept workers spin up in `handle_continue`.
+
+  ## Plain listener (`mode: :plain`)
+
+  Accept → hand the raw socket to `Ingress.handle_plain/1`, which reads the
+  request head and routes by Host (contracts/ingress_behavior.md).
+
+  ## TLS listener (`mode: :tls`)
+
+  Accept → paused handshake (`:ssl.handshake/3` with `handshake: :hello`):
+  the handshake stops after the ClientHello, the SNI is read from the hello
+  extensions in the handler process, and the site is resolved via
+  `SiteCache.match/1`:
+
+    * match with a certificate → `:ssl.handshake_continue/3` with that
+      site's materialized `certfile`/`keyfile` and
+      `alpn_preferred_protocols: ["h2", "http/1.1"]`;
+    * no match / absent SNI / site without certificate →
+      `:ssl.handshake_cancel/1` — the handshake aborts with a fatal alert
+      and **no certificate is ever served**, with no existence distinction
+      (FR-004; no default certificate in v1).
+
+  A one-shot `:ssl.handshake/3` with only an `sni_fun` cannot implement
+  this: OTP requires a certificate in the base server options and fails
+  with `{:options, {:certs_keys, :cert_and_key_required}}` before reading
+  the ClientHello (verified empirically). No client certificate is ever
+  requested (no `verify`/CA options at all — FR-017).
+
+  The SNI-matched site is pinned for FR-003 by construction — the entry
+  resolved at hello time is handed directly to the ingress. Post-handshake,
+  `:ssl.negotiated_protocol/1` picks the entry point: `"h2"` →
+  `Ingress.handle_h2/3`, anything else → `Ingress.handle_h1_tls/3`.
+
+  All refusals are logged with context (FR-027); TLS key material is never
+  logged.
+  """
+
+  use GenServer
+
+  require Logger
+
+  alias ReactiveProxy.ReverseProxy.Ingress
+  alias ReactiveProxy.ReverseProxy.SiteCache
+
+  @handshake_timeout_ms 10_000
+  @accept_timeout_ms 5_000
+
+  # ── Supervision API ──────────────────────────────────────────────────
+
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts, name: name(Keyword.fetch!(opts, :mode)))
+  end
+
+  def child_spec(opts) do
+    %{
+      id: {__MODULE__, Keyword.fetch!(opts, :mode)},
+      start: {__MODULE__, :start_link, [opts]},
+      type: :worker
+    }
+  end
+
+  defp name(:plain), do: __MODULE__.Plain
+  defp name(:tls), do: __MODULE__.TLS
+
+  # ── GenServer callbacks ──────────────────────────────────────────────
+
+  @impl true
+  def init(opts) do
+    mode = Keyword.fetch!(opts, :mode)
+    port = Keyword.fetch!(opts, :port)
+    accept_workers = Keyword.get(opts, :accept_workers, 4)
+
+    listen_opts = [
+      :binary,
+      {:ip, {0, 0, 0, 0}},
+      active: false,
+      reuseaddr: true,
+      packet: :raw,
+      backlog: 128,
+      nodelay: true,
+      keepalive: true
+    ]
+
+    case :gen_tcp.listen(port, listen_opts) do
+      {:ok, listen_socket} ->
+        actual_port =
+          case :inet.port(listen_socket) do
+            {:ok, p} -> p
+            _ -> port
+          end
+
+        Logger.info(
+          "[ReverseProxy.Listener] #{mode} listener bound on port #{actual_port} " <>
+            "(#{accept_workers} accept workers)"
+        )
+
+        state = %{
+          mode: mode,
+          port: actual_port,
+          listen_socket: listen_socket,
+          accept_workers: accept_workers
+        }
+
+        {:ok, state, {:continue, :start_accepting}}
+
+      {:error, reason} ->
+        Logger.error(
+          "[ReverseProxy.Listener] failed to bind #{mode} listener on port #{port}: " <>
+            inspect(reason)
+        )
+
+        {:stop, {:listen_failed, mode, port, reason}}
+    end
+  end
+
+  @impl true
+  def handle_continue(:start_accepting, state) do
+    # Workers are spawn_linked: a crashed worker takes this listener down
+    # and the supervisor restarts it (rebinding via reuseaddr). Workers
+    # exit :normal when the listen socket closes (graceful shutdown).
+    for worker_id <- 1..state.accept_workers do
+      spawn_link(fn -> accept_loop(state.listen_socket, state.mode, worker_id) end)
+    end
+
+    {:noreply, state}
+  end
+
+  # ── Accept loop ──────────────────────────────────────────────────────
+
+  defp accept_loop(listen_socket, mode, worker_id) do
+    case :gen_tcp.accept(listen_socket, @accept_timeout_ms) do
+      {:ok, socket} ->
+        start_handler(socket, mode, worker_id)
+        accept_loop(listen_socket, mode, worker_id)
+
+      {:error, :timeout} ->
+        accept_loop(listen_socket, mode, worker_id)
+
+      {:error, :closed} ->
+        # Listen socket closed — listener shutting down.
+        :ok
+
+      {:error, :emfile} ->
+        Logger.error(
+          "[ReverseProxy.Listener #{mode}/#{worker_id}] too many open files, backing off"
+        )
+
+        Process.sleep(1_000)
+        accept_loop(listen_socket, mode, worker_id)
+
+      {:error, reason} ->
+        Logger.error(
+          "[ReverseProxy.Listener #{mode}/#{worker_id}] accept error: #{inspect(reason)}"
+        )
+
+        Process.sleep(100)
+        accept_loop(listen_socket, mode, worker_id)
+    end
+  end
+
+  defp start_handler(socket, mode, worker_id) do
+    handler =
+      spawn(fn ->
+        receive do
+          :socket_ready -> :ok
+        after
+          @handshake_timeout_ms -> exit(:normal)
+        end
+
+        Logger.metadata(con_id: :erlang.unique_integer([:positive]))
+
+        try do
+          case mode do
+            :plain -> Ingress.handle_plain(socket)
+            :tls -> handle_tls_connection(socket)
+          end
+        rescue
+          e ->
+            Logger.error(
+              "[ReverseProxy.Listener #{mode}] handler crashed: " <>
+                Exception.format(:error, e, __STACKTRACE__)
+            )
+
+            safe_close(socket)
+        end
+      end)
+
+    case :gen_tcp.controlling_process(socket, handler) do
+      :ok ->
+        send(handler, :socket_ready)
+
+      {:error, reason} ->
+        Logger.error(
+          "[ReverseProxy.Listener #{mode}/#{worker_id}] failed to transfer socket " <>
+            "ownership: #{inspect(reason)}"
+        )
+
+        safe_close(socket)
+    end
+  end
+
+  # ── TLS handshake (T024) ─────────────────────────────────────────────
+
+  # Paused handshake: OTP's `:ssl` REQUIRES a certificate in the base
+  # server options when doing a one-shot `:ssl.handshake/3` — even with an
+  # `sni_fun` — failing with `{:options, {:certs_keys,
+  # :cert_and_key_required}}` before reading the ClientHello (verified
+  # empirically). So instead we pause at the hello (`handshake: :hello`),
+  # read the SNI from the ClientHello extensions in THIS handler process,
+  # resolve the site, and either `handshake_continue/3` with that site's
+  # certificate or `handshake_cancel/1` (fatal user_canceled alert — no
+  # certificate is ever served, and unknown / tenant-disabled / unlicensed
+  # / absent SNI are indistinguishable, FR-004). This also pins the
+  # SNI-matched site naturally: the entry resolved here is passed straight
+  # to the ingress for FR-003 Host-vs-SNI comparison.
+  defp handle_tls_connection(tcp_socket) do
+    hello_opts = [handshake: :hello, mode: :binary, active: false]
+
+    case :ssl.handshake(tcp_socket, hello_opts, @handshake_timeout_ms) do
+      {:ok, hello_socket, extensions} ->
+        sni = extension_sni(extensions)
+
+        case SiteCache.match(sni) do
+          {:ok, entry} ->
+            continue_handshake(hello_socket, entry, sni)
+
+          :no_match ->
+            Logger.warning(
+              "[ReverseProxy.Listener] TLS handshake with unmatched SNI " <>
+                "#{inspect(SiteCache.Matcher.normalize(sni))} — aborting " <>
+                "(no certificate served)"
+            )
+
+            _ = :ssl.handshake_cancel(hello_socket)
+        end
+
+      {:error, reason} ->
+        Logger.warning("[ReverseProxy.Listener] TLS hello failed: #{inspect(reason)}")
+
+        safe_close(tcp_socket)
+    end
+  end
+
+  defp continue_handshake(hello_socket, entry, sni) do
+    case site_cert_options(entry) do
+      {:ok, cert_opts} ->
+        continue_opts = cert_opts ++ [alpn_preferred_protocols: ["h2", "http/1.1"]]
+
+        case :ssl.handshake_continue(hello_socket, continue_opts, @handshake_timeout_ms) do
+          {:ok, ssl_socket} ->
+            alpn =
+              case :ssl.negotiated_protocol(ssl_socket) do
+                {:ok, protocol} -> protocol
+                {:error, _} -> nil
+              end
+
+            tls_meta = %{
+              sni_hostname: SiteCache.Matcher.normalize(sni),
+              alpn_protocol: alpn
+            }
+
+            case alpn do
+              "h2" -> Ingress.handle_h2(ssl_socket, entry, tls_meta)
+              _ -> Ingress.handle_h1_tls(ssl_socket, entry, tls_meta)
+            end
+
+          {:error, reason} ->
+            Logger.warning(
+              "[ReverseProxy.Listener] TLS handshake failed for SNI site " <>
+                "#{entry.hostname}: #{inspect(reason)}"
+            )
+
+            safe_close(hello_socket)
+        end
+
+      {:error, _reason} ->
+        # Already logged with context by site_cert_options/1.
+        _ = :ssl.handshake_cancel(hello_socket)
+    end
+  end
+
+  defp site_cert_options(%{cert_id: cert_id, tenant_id: tenant_id, hostname: hostname})
+       when is_binary(cert_id) do
+    case SiteCache.materialize_cert(cert_id, tenant_id) do
+      {:ok, {certfile, keyfile}} ->
+        {:ok, [certfile: String.to_charlist(certfile), keyfile: String.to_charlist(keyfile)]}
+
+      {:error, reason} ->
+        Logger.error(
+          "[ReverseProxy.Listener] failed to materialize certificate #{cert_id} " <>
+            "for site hostname #{hostname}: #{inspect(reason)} — aborting handshake"
+        )
+
+        {:error, reason}
+    end
+  end
+
+  defp site_cert_options(%{hostname: hostname}) do
+    Logger.warning(
+      "[ReverseProxy.Listener] site hostname #{hostname} has no server " <>
+        "certificate — aborting TLS handshake"
+    )
+
+    {:error, :no_certificate}
+  end
+
+  # The `:sni` ClientHello extension arrives as a charlist hostname on
+  # current OTP (`~c"host"`); handle the tagged/binary shapes defensively
+  # and `:undefined`/absent as nil (→ `SiteCache.match(nil)` = :no_match).
+  defp extension_sni(extensions) when is_map(extensions) do
+    case Map.get(extensions, :sni) do
+      {:sni, host} -> host
+      host when is_list(host) or is_binary(host) -> host
+      _ -> nil
+    end
+  end
+
+  defp extension_sni(_), do: nil
+
+  defp safe_close(socket) when is_port(socket), do: :gen_tcp.close(socket)
+  defp safe_close(socket), do: :ssl.close(socket)
+end

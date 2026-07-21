@@ -377,6 +377,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           Pending
         </span>
       </:col>
+      <:col :let={exchange} label="Dir" class="hidden lg:flex w-16">
+        <.direction_badge direction={Map.get(exchange, :direction, :forward)} />
+      </:col>
       <:col :let={exchange} label="Protocol" class="hidden xl:flex w-52">
         <div class="flex items-center gap-1">
           <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
@@ -560,6 +563,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           />
 
           <.protocol_flow exchange={@full_exchange} />
+
+          <div id={"exchange-direction-#{@full_exchange.id}"}>
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Direction:</span>
+            <div class="mt-1 flex items-center gap-2">
+              <.direction_badge direction={Map.get(@full_exchange, :direction, :forward)} />
+              <span class="text-xs text-gray-500 dark:text-gray-400">
+                {if normalize_direction(Map.get(@full_exchange, :direction, :forward)) == :reverse,
+                  do: "Inbound (reverse proxy)",
+                  else: "Outbound (forward proxy)"}
+              </span>
+            </div>
+          </div>
 
           <.details_field
             :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
@@ -909,6 +924,45 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </.badge>
     """
   end
+
+  @doc """
+  Renders a compact traffic-direction indicator (feature 026:
+  reverse-proxy support).
+
+  `:forward` (outbound, explicit-proxy traffic) renders an up-right arrow
+  with "out"; `:reverse` (inbound traffic recorded by the reverse-proxy
+  ingress) renders a down-left arrow with "in". Accepts the atom from Ash
+  reads, the string form from broadcasts, or nil/missing (treated as
+  `:forward` — the NOT NULL DB column's default).
+  """
+  attr :direction, :any, default: :forward
+
+  def direction_badge(assigns) do
+    assigns = assign(assigns, :reverse?, normalize_direction(assigns.direction) == :reverse)
+
+    ~H"""
+    <.badge
+      color={if @reverse?, do: "purple", else: "gray"}
+      variant="outline"
+      class="text-xs"
+      title={
+        if @reverse?,
+          do: "Inbound (reverse proxy)",
+          else: "Outbound (forward proxy)"
+      }
+    >
+      <.icon
+        name={if @reverse?, do: "hero-arrow-down-left-mini", else: "hero-arrow-up-right-mini"}
+        class="w-3 h-3 mr-0.5"
+      />
+      {if @reverse?, do: "in", else: "out"}
+    </.badge>
+    """
+  end
+
+  defp normalize_direction(:reverse), do: :reverse
+  defp normalize_direction("reverse"), do: :reverse
+  defp normalize_direction(_), do: :forward
 
   @doc """
   Renders the protocol flow for an exchange — `Client → Upstream` — derived

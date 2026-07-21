@@ -1,0 +1,299 @@
+<div class="space-y-6">
+  <div :if={!@licensed} id="reverse-proxy-license-notice">
+    <.reactive_alert_box
+      variant="warning"
+      icon="hero-lock-closed"
+      border
+      message="Reverse proxy requires a license. The configuration below is read-only until the reverse_proxy licensed feature is enabled for this installation."
+    />
+  </div>
+
+  <.reactive_section
+    title="Reverse Proxy"
+    description="Tenant-level master switch for serving reverse-proxy sites. Individual sites below are only served while this is enabled."
+  >
+    <.reactive_alert_box
+      :if={@master_switch_error}
+      variant="error"
+      class="mb-4"
+      message={@master_switch_error}
+    />
+
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <.reactive_badge :if={@rp_enabled} color="green" variant="pill">
+          Enabled
+        </.reactive_badge>
+        <.reactive_badge :if={!@rp_enabled} color="gray" variant="pill">
+          Disabled
+        </.reactive_badge>
+        <span id="reverse-sites-usage" class="text-sm text-gray-600 dark:text-gray-400">
+          Using {@site_count} of {@rp_max_sites} sites
+        </span>
+      </div>
+      <.reactive_button
+        type="button"
+        id="toggle-reverse-proxy"
+        variant={if @rp_enabled, do: "secondary", else: "primary"}
+        phx-click="toggle_reverse_proxy"
+        phx-target={@myself}
+        disabled={!@licensed && !@rp_enabled}
+      >
+        {if @rp_enabled, do: "Disable Reverse Proxy", else: "Enable Reverse Proxy"}
+      </.reactive_button>
+    </div>
+  </.reactive_section>
+
+  <.reactive_section
+    title="Reverse Sites"
+    description="Map public hostnames to an upstream target. Each hostname is claimed globally — no two sites may serve the same hostname."
+  >
+    <:action>
+      <.reactive_button
+        type="button"
+        id="new-reverse-site"
+        variant="primary"
+        phx-click="show_create_site_modal"
+        phx-target={@myself}
+        disabled={!@licensed}
+        data-palette-section="Actions"
+        data-palette-action
+      >
+        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Site
+      </.reactive_button>
+    </:action>
+
+    <.reactive_alert_box
+      :if={@list_error}
+      variant="error"
+      class="mb-4"
+      message={@list_error}
+    />
+
+    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden border border-gray-200 dark:border-gray-600">
+      <div class="overflow-x-auto">
+        <div class="min-w-[56rem]">
+          <%!-- Header row --%>
+          <div class="flex items-center w-full bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 text-left text-xs font-semibold text-gray-700 dark:text-gray-100 uppercase tracking-wider">
+            <div class="px-4 py-3 w-40 flex-shrink-0">Name</div>
+            <div class="px-4 py-3 flex-1 min-w-0">Hostnames</div>
+            <div class="px-4 py-3 w-56 flex-shrink-0">Upstream</div>
+            <div class="px-4 py-3 w-40 flex-shrink-0">Certificate</div>
+            <div class="px-4 py-3 w-24 flex-shrink-0">Enabled</div>
+            <div class="px-4 py-3 w-28 flex-shrink-0">Actions</div>
+          </div>
+          <div
+            id="reverse-sites-list"
+            phx-update="stream"
+            class="divide-y divide-gray-200 dark:divide-gray-700"
+          >
+            <div
+              id="reverse-sites-empty"
+              class="hidden only:block px-4 py-6 text-sm text-gray-500 dark:text-gray-400 text-center"
+            >
+              No reverse sites yet. Create one to serve a public hostname through the proxy.
+            </div>
+            <div
+              :for={{dom_id, site} <- @streams.sites}
+              id={dom_id}
+              class="flex items-center w-full text-sm"
+            >
+              <div class="px-4 py-3 w-40 flex-shrink-0 font-medium text-gray-900 dark:text-white truncate">
+                {site.name}
+              </div>
+              <div class="px-4 py-3 flex-1 min-w-0">
+                <code class="text-sm font-mono text-purple-600 dark:text-purple-400 break-all">
+                  {Enum.join(site.hostnames || [], ", ")}
+                </code>
+              </div>
+              <div class="px-4 py-3 w-56 flex-shrink-0 font-mono text-gray-700 dark:text-gray-300 truncate">
+                {upstream_label(site)}
+              </div>
+              <div class="px-4 py-3 w-40 flex-shrink-0 text-gray-700 dark:text-gray-300 truncate">
+                {certificate_label(site.server_certificate_id, @cert_names)}
+              </div>
+              <div class="px-4 py-3 w-24 flex-shrink-0">
+                <.reactive_badge :if={site.enabled} color="green" variant="pill">
+                  Enabled
+                </.reactive_badge>
+                <.reactive_badge :if={!site.enabled} color="gray" variant="pill">
+                  Disabled
+                </.reactive_badge>
+              </div>
+              <div class="px-4 py-3 w-28 flex-shrink-0">
+                <div class="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    id={"toggle-site-#{site.id}"}
+                    phx-click="toggle_site"
+                    phx-value-id={site.id}
+                    phx-target={@myself}
+                    disabled={!@licensed}
+                    class="text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-300 disabled:opacity-50"
+                    title={if site.enabled, do: "Disable", else: "Enable"}
+                  >
+                    <.icon
+                      name={if site.enabled, do: "hero-pause", else: "hero-play"}
+                      class="w-4 h-4"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    id={"edit-site-#{site.id}"}
+                    phx-click="edit_site"
+                    phx-value-id={site.id}
+                    phx-target={@myself}
+                    disabled={!@licensed}
+                    class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 disabled:opacity-50"
+                    title="Edit"
+                  >
+                    <.icon name="hero-pencil-square" class="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    id={"delete-site-#{site.id}"}
+                    phx-click="delete_site"
+                    phx-value-id={site.id}
+                    phx-target={@myself}
+                    disabled={!@licensed}
+                    data-confirm={"Are you sure you want to delete the reverse site \"#{site.name}\"?"}
+                    class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 disabled:opacity-50"
+                    title="Delete"
+                  >
+                    <.icon name="hero-trash" class="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </.reactive_section>
+
+  <%!-- Site Modal (create/edit) --%>
+  <.reactive_modal
+    id="reverse-site-modal"
+    show={@show_site_modal}
+    title={if @editing_site, do: "Edit Reverse Site", else: "New Reverse Site"}
+    on_cancel="hide_site_modal"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <form
+        id="reverse-site-form"
+        phx-submit="save_site"
+        phx-change="update_site_form"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.reactive_alert_box
+          :if={@site_form_error}
+          variant="error"
+          message={@site_form_error}
+        />
+
+        <.reactive_input
+          label="Name"
+          type="text"
+          name="site_form[name]"
+          value={@site_form["name"]}
+          placeholder="e.g., Public API"
+          required
+        />
+
+        <.reactive_input
+          label="Hostnames"
+          type="textarea"
+          rows={3}
+          name="site_form[hostnames]"
+          value={@site_form["hostnames"]}
+          placeholder="api.example.com\n*.example.com"
+          class="font-mono"
+          help="One hostname per line. A single leading *. wildcard label is allowed. Hostnames are claimed globally across all tenants."
+          required
+        />
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <.reactive_select
+            label="Upstream Scheme"
+            name="site_form[upstream_scheme]"
+            value={@site_form["upstream_scheme"]}
+            options={scheme_options()}
+            required
+          />
+
+          <.reactive_input
+            label="Upstream Host"
+            type="text"
+            name="site_form[upstream_host]"
+            value={@site_form["upstream_host"]}
+            placeholder="10.0.0.12 or app.internal"
+            class="font-mono"
+            required
+          />
+
+          <.reactive_input
+            label="Upstream Port"
+            type="number"
+            name="site_form[upstream_port]"
+            value={@site_form["upstream_port"]}
+            min="1"
+            max="65535"
+            placeholder="8080"
+            required
+          />
+        </div>
+
+        <.reactive_select
+          label="Host Header Policy"
+          name="site_form[host_header_policy]"
+          value={@site_form["host_header_policy"]}
+          options={host_header_policy_options()}
+          help="Whether the inbound Host header is forwarded unchanged or rewritten to the upstream host."
+        />
+
+        <.reactive_select
+          label="Server Certificate"
+          name="site_form[server_certificate_id]"
+          value={@site_form["server_certificate_id"]}
+          options={Enum.map(@server_certificates, &{&1.id, &1.name})}
+          prompt="None (plain HTTP only)"
+          help="TLS certificate presented to inbound clients. Upload certificates in the Server Certificates tab."
+        />
+
+        <.reactive_checkbox
+          label="Forward headers"
+          name="site_form[forward_headers]"
+          checked={@site_form["forward_headers"] == "true"}
+          help="Inject X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host on upstream requests."
+        />
+
+        <.reactive_checkbox
+          label="Enabled"
+          name="site_form[enabled]"
+          checked={@site_form["enabled"] == "true"}
+        />
+      </form>
+    </:body>
+    <:actions>
+      <.reactive_button
+        type="button"
+        variant="secondary"
+        phx-click="hide_site_modal"
+        phx-target={@myself}
+      >
+        Cancel
+      </.reactive_button>
+      <.reactive_button
+        type="submit"
+        variant="primary"
+        form="reverse-site-form"
+        id="save-reverse-site"
+      >
+        {if @editing_site, do: "Update", else: "Create"}
+      </.reactive_button>
+    </:actions>
+  </.reactive_modal>
+</div>

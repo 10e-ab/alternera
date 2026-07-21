@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAuthentication, AshJsonApi.Resource, AshPaperTrail.Resource]
 
+  require Logger
+
   alias ReactiveProxy.Settings.Defaults
 
   # Focused field groups for specific update actions
@@ -141,6 +143,16 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :max_concurrent_connections
   ]
 
+  # Feature 026: reverse-proxy gating layer 3 (tenant-level enable switch) +
+  # per-tenant site cap. `reverse_proxy_enabled` additionally requires the
+  # `:reverse_proxy` licensed feature to be flipped true->true — enforced in
+  # `validate_reverse_proxy_license/2` below (turning it off, or lowering
+  # `max_reverse_sites`, remains allowed even when unlicensed).
+  @reverse_proxy_fields [
+    :reverse_proxy_enabled,
+    :max_reverse_sites
+  ]
+
   @testing_fields [
     :default_test_organize_by,
     :auto_mock_create_enabled,
@@ -160,7 +172,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
                             @storage_tuning_fields ++
                             @monitor_fields ++
                             @connection_quota_fields ++
-                            @testing_fields
+                            @testing_fields ++
+                            @reverse_proxy_fields
 
   postgres do
     table "tenants"
@@ -188,6 +201,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       patch :update_storage_settings, route: "/:id/storage"
       patch :update_connection_quota, route: "/:id/connection-quota"
       patch :update_testing, route: "/:id/testing"
+      patch :update_reverse_proxy, route: "/:id/reverse-proxy"
     end
 
     default_fields [
@@ -362,6 +376,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Update testing and auto-mock settings"
     end
 
+    update :update_reverse_proxy do
+      accept @reverse_proxy_fields
+      require_atomic? false
+      description "Update reverse-proxy enablement and per-tenant site limit"
+
+      change {ReactiveProxy.ReverseProxy.SiteCache.RefreshChange, []}
+    end
+
     read :get_by_id do
       argument :id, :uuid, allow_nil?: false
       get? true
@@ -483,6 +505,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
               [fun: &__MODULE__.validate_allowed_protocol_bridges/2]}
 
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_body_patterns/2]}
+
+    validate {Ash.Resource.Validation.Function,
+              [fun: &__MODULE__.validate_reverse_proxy_license/2]}
   end
 
   attributes do
@@ -702,6 +727,26 @@ defmodule ReactiveProxy.Accounts.Tenant do
         (curl 7.66+) will retry on HTTP/1.1. Most modern H2 libraries do NOT auto-retry; use only with known-good clients.
       Note: for H1 inbound refusals, :retry_on_h1 silently downgrades to :error with a log warning (H1 has no RST_STREAM).
       """
+    end
+
+    # Feature 026: reverse-proxy support. Operator-facing settings — NOT
+    # derived flags, so they belong in @reverse_proxy_fields / :update_reverse_proxy,
+    # not TenantFlags.
+    attribute :reverse_proxy_enabled, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Enables serving reverse-proxy sites for this tenant (gating layer 3). Turning this on requires the :reverse_proxy licensed feature; turning it off remains allowed even if unlicensed."
+    end
+
+    attribute :max_reverse_sites, :integer do
+      allow_nil? false
+      default 10
+      public? true
+      constraints min: 0
+
+      description "Maximum number of reverse-proxy sites this tenant may create (enforced at ReverseSite create time, FR-020)."
     end
 
     attribute :body_inspection_required, :boolean do
@@ -1575,4 +1620,31 @@ defmodule ReactiveProxy.Accounts.Tenant do
   end
 
   defp validate_pattern_list(_patterns, _field), do: :ok
+
+  # Feature 026: `reverse_proxy_enabled` transitioning false/nil -> true requires
+  # the `:reverse_proxy` licensed feature. Turning it OFF, or changing
+  # `max_reverse_sites` alone, is always allowed (even unlicensed) — only the
+  # false->true transition is gated, per FR-018/FR-030. Deliberately a
+  # validation rather than an action-level policy check: policies can't see
+  # "which way is this boolean flipping", only whether the action is allowed
+  # at all.
+  def validate_reverse_proxy_license(changeset, _context) do
+    new_value = Ash.Changeset.get_attribute(changeset, :reverse_proxy_enabled)
+    previously_enabled? = Map.get(changeset.data, :reverse_proxy_enabled) == true
+    turning_on? = new_value == true and not previously_enabled?
+
+    if turning_on? and not ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do
+      tenant_id = Map.get(changeset.data, :id)
+
+      Logger.warning(
+        "Refused reverse_proxy_enabled=true for tenant #{inspect(tenant_id)}: :reverse_proxy feature not licensed"
+      )
+
+      {:error,
+       field: :reverse_proxy_enabled,
+       message: "the reverse_proxy feature is not licensed for this installation"}
+    else
+      :ok
+    end
+  end
 end

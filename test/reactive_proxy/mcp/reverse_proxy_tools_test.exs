@@ -1,0 +1,135 @@
+defmodule ReactiveProxy.Mcp.ReverseProxyToolsTest do
+  @moduledoc """
+  Happy-path MCP tests for the feature-026 reverse-proxy tools (T028), per
+  `specs/026-reverse-proxy-support/contracts/reverse_sites_api.md` and
+  `contracts/server_certificates_api.md`:
+
+  - `create_reverse_site` creates a tenant-scoped site with claimed hostnames.
+  - `upload_server_certificate` returns metadata only — never key material.
+  - `update_tenant_reverse_proxy` flips the tenant setting via the
+    `:update_reverse_proxy` action.
+
+  MCP tools are plain Ash generic actions authorized by
+  `ReactiveProxy.Checks.ApiKeyRole` (actor-metadata role check), so a
+  lightweight plain-map actor is sufficient — same approach as
+  `ReactiveProxy.Mcp.AuthProfileToolsTest`. `async: false` because the
+  licensing override lives in the (global) application env.
+  """
+  use ReactiveProxy.DataCase, async: false
+
+  alias ReactiveProxy.Mcp.ReverseProxyTools
+  alias ReactiveProxy.Mcp.SettingsTools
+  alias ReactiveProxy.Proxy.ReverseSite
+  alias ReactiveProxy.ReverseProxyTestHelpers
+  alias ReactiveProxy.SSL.ServerCertificate
+  alias ReactiveProxy.TestHelpers
+
+  setup do
+    ReverseProxyTestHelpers.put_reverse_proxy_feature(true)
+    tenant = TestHelpers.create_tenant()
+    {:ok, tenant: tenant}
+  end
+
+  defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
+
+  defp run(resource, action, args, tenant, role) do
+    resource
+    |> Ash.ActionInput.for_action(action, args, actor: actor(role), tenant: tenant.id)
+    |> Ash.run_action()
+  end
+
+  describe "create_reverse_site" do
+    test "tenant_admin creates a site with claimed hostnames", %{tenant: tenant} do
+      hostname = ReverseProxyTestHelpers.unique_hostname("mcp")
+
+      assert {:ok, result} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 %{
+                   name: "mcp-site",
+                   hostnames: [hostname],
+                   upstream_scheme: :http,
+                   upstream_host: "127.0.0.1",
+                   upstream_port: 8080
+                 },
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert result.name == "mcp-site"
+      assert result.enabled == true
+      assert result.hostnames == [hostname]
+      assert result.upstream_scheme == :http
+      assert result.upstream_host == "127.0.0.1"
+      assert result.upstream_port == 8080
+      assert result.host_header_policy == :preserve
+      assert result.forward_headers == true
+      assert result.server_certificate_id == nil
+
+      assert {:ok, _site} =
+               Ash.get(ReverseSite, result.id, tenant: tenant.id, authorize?: false)
+    end
+  end
+
+  describe "upload_server_certificate" do
+    test "tenant_admin uploads a certificate; response is metadata only", %{tenant: tenant} do
+      hostname = ReverseProxyTestHelpers.unique_hostname("cert")
+      fixture = ReverseProxyTestHelpers.generate_self_signed_cert(hostname)
+
+      assert {:ok, result} =
+               run(
+                 ReverseProxyTools,
+                 :upload_server_certificate,
+                 %{
+                   name: "mcp-cert",
+                   cert_pem: fixture.cert_pem,
+                   key_pem: fixture.key_pem
+                 },
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert result.name == "mcp-cert"
+      assert result.source == :uploaded
+      assert hostname in result.subjects
+      # ServerCertificate stores the fingerprint as colon-separated uppercase
+      # hex; the fixture helper yields bare lowercase hex — compare normalized.
+      assert String.downcase(String.replace(result.fingerprint_sha256, ":", "")) ==
+               fixture.fingerprint_sha256
+
+      assert %DateTime{} = result.not_before
+      assert %DateTime{} = result.not_after
+
+      # Never any key material — or even the cert PEM — in the response.
+      refute Map.has_key?(result, :key_pem)
+      refute Map.has_key?(result, :key_pem_encrypted)
+      refute Map.has_key?(result, :cert_pem)
+      refute inspect(result) =~ "PRIVATE KEY"
+
+      assert {:ok, _cert} =
+               Ash.get(ServerCertificate, result.id, tenant: tenant.id, authorize?: false)
+    end
+  end
+
+  describe "update_tenant_reverse_proxy" do
+    test "tenant_admin enables reverse proxy and sets the site limit", %{tenant: tenant} do
+      assert {:ok, result} =
+               run(
+                 SettingsTools,
+                 :update_tenant_reverse_proxy,
+                 %{reverse_proxy_enabled: true, max_reverse_sites: 5},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert result.id == tenant.id
+
+      reloaded =
+        Ash.get!(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+
+      assert reloaded.reverse_proxy_enabled == true
+      assert reloaded.max_reverse_sites == 5
+    end
+  end
+end

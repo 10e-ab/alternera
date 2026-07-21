@@ -100,11 +100,59 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     requested_at = DateTime.utc_now()
     started_us = System.monotonic_time(:microsecond)
 
+    # Feature 026 (T026): reverse-proxy mode. `state.reverse` (nil on the
+    # forward path) carries the matched site's config — see the T022/T023
+    # twin in `H1PoolForwarder`: `%{site_id:, fixed_upstream: %{scheme:,
+    # host:, port:}, host_header_policy:, forward_headers:, client_ip:}`.
+    # The site's FIXED upstream is the dial target, never the client's
+    # Host/target derivation. `H1PoolForwarder.apply_reverse_baseline/2`
+    # normally already stamped `parsed.host/port` (and `init_state/2` the
+    # scheme) before handing off here, so this re-application is an
+    # idempotent no-op on that path — but re-deriving from `state.reverse`
+    # keeps the invariant local: a reverse WS upgrade can NEVER dial a
+    # client-chosen origin, regardless of caller ordering.
+    case reverse_dial_override(state) do
+      :forward ->
+        do_upgrade_and_relay(state, parsed, requested_at, started_us)
+
+      {:ok, scheme, host, port} ->
+        state = Map.put(state, :upstream_scheme, scheme)
+        parsed = %{parsed | host: host, port: port}
+        do_upgrade_and_relay(state, parsed, requested_at, started_us)
+
+      {:error, bad} ->
+        # Reverse mode with a malformed fixed_upstream: fail CLOSED. Falling
+        # through to the Host-derived target would turn the reverse listener
+        # into an open proxy for exactly the misconfigured site.
+        Logger.error(
+          "[WebSocketUpgrade] reverse mode with invalid fixed_upstream " <>
+            "#{inspect(bad)}#{reverse_log_suffix(state)} — refusing upgrade"
+        )
+
+        failure_body = "Reverse proxy site upstream configuration is invalid"
+        send_error(state, 502, failure_body)
+
+        safe_record_upgrade_exchange(
+          state,
+          parsed,
+          502,
+          %{},
+          requested_at,
+          started_us,
+          failure_body
+        )
+
+        {:error, :invalid_reverse_config}
+    end
+  end
+
+  defp do_upgrade_and_relay(state, parsed, requested_at, started_us) do
     with :ok <- validate_request(parsed),
          :ok <- check_ws_inbound_allowed(state),
          :ok <- check_ws_outbound_allowed(state),
          {:ok, upstream, transport} <- open_upstream(state, parsed),
-         :ok <- send_request_to_upstream(upstream, transport, upstream_request_bytes(parsed)),
+         :ok <-
+           send_request_to_upstream(upstream, transport, upstream_request_bytes(state, parsed)),
          {:ok, head_bytes, rest, status} <- recv_upstream_response_head(upstream, transport),
          :ok <- expect_status_101(status, head_bytes, rest, upstream, transport) do
       # Past the 101 the upstream socket is open and ours to close on any
@@ -219,7 +267,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          started_us
        ) do
     Logger.warning(
-      "[WebSocketUpgrade] upstream connect failed #{parsed.host}:#{parsed.port} #{inspect(reason)}"
+      "[WebSocketUpgrade] upstream connect failed #{parsed.host}:#{parsed.port}" <>
+        "#{reverse_log_suffix(state)} #{inspect(reason)}"
     )
 
     # Parity with the HTTP paths (H1PoolForwarder.handle_tls_failure,
@@ -310,7 +359,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp handle_upgrade_error({:error, reason} = err, state, parsed, requested_at, started_us) do
-    Logger.warning("[WebSocketUpgrade] handshake failed: #{inspect(reason)}")
+    Logger.warning(
+      "[WebSocketUpgrade] handshake failed#{reverse_log_suffix(state)}: #{inspect(reason)}"
+    )
 
     failure_body =
       "WebSocket upgrade failed for #{parsed.host}:#{parsed.port} - " <>
@@ -498,10 +549,188 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # — a strict origin server (Bandit) closes the connection on absolute-form,
   # which surfaced as a spurious 502 on the WS upgrade. Headers (incl. Host)
   # are forwarded unchanged; WS upgrades carry no body.
-  defp upstream_request_bytes(parsed) do
+  defp upstream_request_bytes(state, parsed) do
     origin_target = origin_form_target(parsed.target)
     request_line = "#{parsed.method} #{origin_target} #{parsed.version}\r\n"
-    request_line <> parsed.headers_block
+    request_line <> reverse_upgrade_headers_block(state, parsed)
+  end
+
+  # ── Feature 026 (T026): reverse-mode upgrade-request headers ─────────
+  #
+  # Byte-level twin of `H1PoolForwarder.reverse_upstream_headers_block/2`
+  # (T023) for the WS upgrade request: Host policy + X-Forwarded-* applied
+  # to the raw wire lines. Identity when `state.reverse` is nil — the
+  # forward path keeps forwarding `parsed.headers_block` verbatim. Every
+  # untouched line keeps its exact original bytes; values are only ever
+  # replaced under the EXISTING key (project rule: never manipulate header
+  # case). Obs-fold continuation lines (leading SP/HT) never start a
+  # header and pass through untouched.
+  defp reverse_upgrade_headers_block(state, parsed) do
+    case Map.get(state, :reverse) do
+      %{fixed_upstream: fixed} = reverse ->
+        # `headers_block` is `Name: value\r\n` lines plus the terminating
+        # blank line. Split header lines from the tail (first empty split
+        # element onward) so appended lines land before the terminator.
+        {header_lines, tail} =
+          parsed.headers_block
+          |> :binary.split("\r\n", [:global])
+          |> Enum.split_while(&(&1 != ""))
+
+        header_lines
+        |> reverse_apply_host_policy(reverse, fixed)
+        |> reverse_apply_forwarded_headers(state, parsed, reverse)
+        |> Kernel.++(tail)
+        |> Enum.join("\r\n")
+
+      _ ->
+        parsed.headers_block
+    end
+  end
+
+  # `:rewrite` — replace the Host VALUE under the existing key (original
+  # key bytes kept). `:preserve` (and any unknown value, fail-safe) —
+  # verbatim. Port appended only when it isn't the scheme default,
+  # mirroring what clients themselves send.
+  defp reverse_apply_host_policy(lines, %{host_header_policy: :rewrite}, fixed) do
+    new_value = reverse_host_value(fixed)
+
+    case replace_header_line_value(lines, "host", fn _old -> new_value end) do
+      {:replaced, lines} ->
+        lines
+
+      :not_found ->
+        # No Host header on the wire (HTTP/1.0-style request routed by
+        # SNI/default). The rewrite policy asks for the upstream's
+        # identity — inject it.
+        lines ++ ["Host: " <> new_value]
+    end
+  end
+
+  defp reverse_apply_host_policy(lines, _reverse, _fixed), do: lines
+
+  defp reverse_host_value(%{scheme: scheme, host: host, port: port}) do
+    if port == reverse_default_port(scheme), do: host, else: "#{host}:#{port}"
+  end
+
+  defp reverse_default_port(:https), do: 443
+  defp reverse_default_port(_), do: 80
+
+  # `forward_headers: true` — inject the standard X-Forwarded-* trio on the
+  # upgrade request (contract `ingress_behavior.md` "Forwarding" applies to
+  # WS upgrades too). Client-supplied values are chained/replaced, never
+  # trusted for attribution (recording uses `reverse.client_ip`):
+  #
+  #   * X-Forwarded-For   — append our client IP to the existing chain
+  #     (comma-space, on the LAST existing line), else append a new line.
+  #   * X-Forwarded-Proto — the LISTENER transport ("https"/"http" from the
+  #     inbound socket type, NOT the upstream scheme), replace-or-append.
+  #   * X-Forwarded-Host  — the ORIGINAL client Host value (captured at
+  #     parse time, before any Host rewrite), replace-or-append.
+  defp reverse_apply_forwarded_headers(lines, state, parsed, %{forward_headers: true} = reverse) do
+    client_ip = Map.get(reverse, :client_ip) || Map.get(state, :client_ip)
+    proto = if state.inbound_transport == :tls, do: "https", else: "http"
+
+    # `original_host_header` is stamped at parse time by H1PoolForwarder;
+    # fall back to the (untouched) parsed header list — same value, since
+    # this module never mutates `parsed.headers`.
+    original_host =
+      Map.get(parsed, :original_host_header) || find_header(parsed.headers, "host")
+
+    lines
+    |> reverse_chain_xff(client_ip)
+    |> reverse_replace_or_append("x-forwarded-proto", "X-Forwarded-Proto", proto)
+    |> reverse_replace_or_append("x-forwarded-host", "X-Forwarded-Host", original_host)
+  end
+
+  defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
+
+  defp reverse_chain_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "" do
+    # Chain onto the LAST existing X-Forwarded-For line: with multiple XFF
+    # lines the chain is their in-order concatenation, so the nearest-hop
+    # entry belongs at the end of the last one — implemented by replacing
+    # the FIRST match over the reversed list.
+    case replace_header_line_value(Enum.reverse(lines), "x-forwarded-for", fn old ->
+           old <> ", " <> client_ip
+         end) do
+      {:replaced, reversed} -> Enum.reverse(reversed)
+      :not_found -> lines ++ ["X-Forwarded-For: " <> client_ip]
+    end
+  end
+
+  defp reverse_chain_xff(lines, _client_ip), do: lines
+
+  defp reverse_replace_or_append(lines, _lname, _canonical, value)
+       when not is_binary(value) or value == "" do
+    lines
+  end
+
+  defp reverse_replace_or_append(lines, lname, canonical, value) do
+    case replace_header_line_value(lines, lname, fn _old -> value end) do
+      {:replaced, lines} -> lines
+      :not_found -> lines ++ [canonical <> ": " <> value]
+    end
+  end
+
+  # Replace the VALUE of the first line whose header name matches `lname`
+  # (case-insensitive), keeping the original key bytes exactly as sent.
+  # Returns `{:replaced, lines}` or `:not_found`.
+  defp replace_header_line_value(lines, lname, value_fun) do
+    do_replace_header_line_value(lines, lname, value_fun, [])
+  end
+
+  defp do_replace_header_line_value([], _lname, _value_fun, _acc), do: :not_found
+
+  defp do_replace_header_line_value([line | rest], lname, value_fun, acc) do
+    case reverse_header_line_parts(line, lname) do
+      {raw_key, old_value} ->
+        {:replaced, Enum.reverse(acc, [raw_key <> ": " <> value_fun.(old_value) | rest])}
+
+      nil ->
+        do_replace_header_line_value(rest, lname, value_fun, [line | acc])
+    end
+  end
+
+  # `{raw_key_bytes, trimmed_value}` when `line` starts a header named
+  # `lname` (case-insensitive); nil otherwise. Lines starting with SP/HT
+  # are obs-fold continuations, never a header start.
+  defp reverse_header_line_parts(<<c, _::binary>> = line, lname) when c != ?\s and c != ?\t do
+    case :binary.split(line, ":") do
+      [raw_key, raw_value] ->
+        if String.downcase(String.trim(raw_key)) == lname do
+          {raw_key, String.trim(raw_value)}
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp reverse_header_line_parts(_line, _lname), do: nil
+
+  # {:ok, scheme, host, port} when reverse mode carries a well-formed
+  # fixed upstream; :forward when not in reverse mode; {:error, bad}
+  # when reverse is set but the fixed upstream is malformed (fail closed
+  # — see upgrade_and_relay/2).
+  defp reverse_dial_override(state) do
+    case Map.get(state, :reverse) do
+      nil ->
+        :forward
+
+      %{fixed_upstream: %{scheme: scheme, host: host, port: port}}
+      when scheme in [:http, :https] and is_binary(host) and host != "" and
+             is_integer(port) and port > 0 ->
+        {:ok, scheme, host, port}
+
+      bad ->
+        {:error, bad}
+    end
+  end
+
+  defp reverse_log_suffix(state) do
+    case Map.get(state, :reverse) do
+      %{site_id: site_id} -> " (reverse site #{site_id})"
+      _ -> ""
+    end
   end
 
   defp origin_form_target("http://" <> _ = target), do: uri_path_and_query(target)
@@ -523,22 +752,34 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   # ── upstream socket ───────────────────────────────────────────────────
 
-  defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id}, parsed) do
-    with :ok <- ssrf_check(parsed.host, parsed.port) do
+  defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id} = state, parsed) do
+    with :ok <- ssrf_check(state, parsed.host, parsed.port) do
       connect_tls(parsed.host, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
     end
   end
 
-  defp open_upstream(%{tenant_id: tenant_id}, parsed) do
-    with :ok <- ssrf_check(parsed.host, parsed.port) do
+  defp open_upstream(%{tenant_id: tenant_id} = state, parsed) do
+    with :ok <- ssrf_check(state, parsed.host, parsed.port) do
       connect_tcp(parsed.host, parsed.port, ws_connect_timeout(tenant_id))
     end
   end
 
-  # SECURITY (SSRF): the upstream host/port come from the client-controlled
-  # WebSocket upgrade target, so apply the same SSRF guard as the CONNECT
-  # tunnel and the H1/H2 streaming connect paths.
-  defp ssrf_check(host, port) do
+  # SECURITY (SSRF): on the FORWARD path the upstream host/port come from
+  # the client-controlled WebSocket upgrade target, so apply the same SSRF
+  # guard as the CONNECT tunnel. In REVERSE mode (Feature 026) the dial
+  # target is the site's operator-configured fixed upstream — enforced by
+  # `reverse_dial_override/1` before any client input can influence it —
+  # and reverse sites legitimately front internal/loopback services, so
+  # the client-SSRF guard does not apply (parity with the reverse H1/H2
+  # paths, which perform no SSRF check on the fixed upstream).
+  defp ssrf_check(state, host, port) do
+    case Map.get(state, :reverse) do
+      %{fixed_upstream: _} -> :ok
+      _ -> client_target_ssrf_check(host, port)
+    end
+  end
+
+  defp client_target_ssrf_check(host, port) do
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
     case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
@@ -822,10 +1063,17 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     {path, query_params} = split_path_and_query(parsed.target)
     session_id = Uniq.UUID.uuid7()
 
+    # Feature 026: in reverse mode `parsed.host/port` are the site's fixed
+    # upstream (stamped by `reverse_dial_override/1` at entry — the actual
+    # dial target), so `upstream_host/upstream_port/upstream_url` record the
+    # origin that was really dialed, not the client's Host. Tenant
+    # attribution stays `state.tenant_id` (the site's tenant, threaded by
+    # the reverse ingress). `client_ip` prefers the reverse ctx's
+    # attribution IP over any header-derived value.
     attrs = %{
       session_id: session_id,
       tenant_id: state.tenant_id,
-      client_ip: Map.get(state, :client_ip),
+      client_ip: effective_client_ip(state),
       client_port: 0,
       upstream_url: build_websocket_url(state, parsed, path),
       query_params: query_params,
@@ -833,7 +1081,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       upstream_port: parsed.port,
       protocol: ws_protocol(state),
       headers: request_headers_map,
-      metadata: %{forwarding_mode: "streaming"},
+      metadata: ws_session_metadata(state),
       inbound_connection_id: inbound_connection_id_from(state)
     }
 
@@ -1065,6 +1313,50 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp inbound_connection_id_from(%{inbound_connection_id: id}), do: id
   defp inbound_connection_id_from(_), do: nil
 
+  # Feature 026: recording attribution IP. The reverse ingress captures the
+  # real peer IP into `reverse.client_ip`; client-supplied headers are never
+  # trusted for attribution (contract `ingress_behavior.md` "Forwarding").
+  # Forward path unchanged: `state.client_ip`.
+  defp effective_client_ip(state) do
+    case Map.get(state, :reverse) do
+      %{client_ip: ip} when is_binary(ip) and ip != "" -> ip
+      _ -> Map.get(state, :client_ip)
+    end
+  end
+
+  # websocket_sessions has no dedicated direction/site columns (unlike
+  # http_exchanges) — carry the reverse provenance in the session's
+  # free-form metadata so operators can tell reverse sessions apart.
+  defp ws_session_metadata(state) do
+    base = %{forwarding_mode: "streaming"}
+
+    case Map.get(state, :reverse) do
+      %{site_id: site_id} ->
+        Map.merge(base, %{direction: "reverse", reverse_site_id: site_id})
+
+      _ ->
+        base
+    end
+  end
+
+  # Twin of `H1PoolForwarder.put_reverse_recording_ctx/2` for the WS 101 /
+  # 4xx / 5xx upgrade exchange rows: `HttpExchangeRecorder` reads
+  # `:direction` (default :forward) and `:reverse_site_id` straight off
+  # `prepared_request`, so reverse upgrade rows land with
+  # `direction: "reverse"` + the site id (FR-024..026). Identity on the
+  # forward path.
+  defp put_reverse_exchange_fields(prepared_request, state) do
+    case Map.get(state, :reverse) do
+      %{site_id: site_id} ->
+        prepared_request
+        |> Map.put(:direction, :reverse)
+        |> Map.put(:reverse_site_id, site_id)
+
+      _ ->
+        prepared_request
+    end
+  end
+
   # ── http_exchange recording for the WS upgrade itself ────────────────
   #
   # Contract pinned by `system_test/websocket_session_recording_test`
@@ -1108,26 +1400,28 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     request_headers_map = headers_list_to_map(parsed.headers)
     {clean_path, query_params} = split_path_and_query(Map.get(parsed, :target, "/"))
 
-    prepared_request = %{
-      record_id: Uniq.UUID.uuid7(),
-      method: "GET",
-      url: build_request_url(state, parsed, clean_path),
-      headers: request_headers_map,
-      query_params: query_params,
-      body: <<>>,
-      client_ip: Map.get(state, :client_ip),
-      user_agent: header_value_ci(request_headers_map, "user-agent"),
-      requested_at: requested_at,
-      user_id: auth_info_field(state, :proxy_user_id),
-      proxy_user_id: auth_info_field(state, :proxy_user_id),
-      tenant_id: state.tenant_id,
-      auth_method: auth_info_field(state, :method),
-      auth_ip: Map.get(state, :client_ip),
-      client_protocol: "HTTP/1.1",
-      original_body_size: 0,
-      inbound_connection_id: inbound_connection_id_from(state),
-      request_trailing_headers: []
-    }
+    prepared_request =
+      %{
+        record_id: Uniq.UUID.uuid7(),
+        method: "GET",
+        url: build_request_url(state, parsed, clean_path),
+        headers: request_headers_map,
+        query_params: query_params,
+        body: <<>>,
+        client_ip: effective_client_ip(state),
+        user_agent: header_value_ci(request_headers_map, "user-agent"),
+        requested_at: requested_at,
+        user_id: auth_info_field(state, :proxy_user_id),
+        proxy_user_id: auth_info_field(state, :proxy_user_id),
+        tenant_id: state.tenant_id,
+        auth_method: auth_info_field(state, :method),
+        auth_ip: effective_client_ip(state),
+        client_protocol: "HTTP/1.1",
+        original_body_size: 0,
+        inbound_connection_id: inbound_connection_id_from(state),
+        request_trailing_headers: []
+      }
+      |> put_reverse_exchange_fields(state)
 
     response_struct = %Response{
       status: status,
