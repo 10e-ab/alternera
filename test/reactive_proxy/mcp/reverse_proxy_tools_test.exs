@@ -112,6 +112,46 @@ defmodule ReactiveProxy.Mcp.ReverseProxyToolsTest do
     end
   end
 
+  describe "generate_server_certificate" do
+    test "tenant_admin mints a certificate from the tenant CA; metadata only", %{tenant: tenant} do
+      # The tenant-create CA hook is a no-op under the SQL sandbox, so the
+      # active CA is provisioned explicitly here.
+      assert {:ok, _ca} =
+               ReactiveProxy.SSL.TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+
+      hostname = ReverseProxyTestHelpers.unique_hostname("gen")
+
+      assert {:ok, result} =
+               run(
+                 ReverseProxyTools,
+                 :generate_server_certificate,
+                 %{
+                   name: "mcp-generated-cert",
+                   subjects: [hostname],
+                   validity_days: 30
+                 },
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert result.name == "mcp-generated-cert"
+      assert result.source == :tenant_ca
+      assert hostname in result.subjects
+      assert %DateTime{} = result.not_before
+      assert %DateTime{} = result.not_after
+      assert is_binary(result.fingerprint_sha256)
+
+      # Never any key material — or even the cert PEM — in the response.
+      refute Map.has_key?(result, :key_pem)
+      refute Map.has_key?(result, :key_pem_encrypted)
+      refute Map.has_key?(result, :cert_pem)
+      refute inspect(result) =~ "PRIVATE KEY"
+
+      assert {:ok, _cert} =
+               Ash.get(ServerCertificate, result.id, tenant: tenant.id, authorize?: false)
+    end
+  end
+
   describe "update_tenant_reverse_proxy" do
     test "tenant_admin enables reverse proxy and sets the site limit", %{tenant: tenant} do
       assert {:ok, result} =

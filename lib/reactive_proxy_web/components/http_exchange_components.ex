@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.RecordCache
+  alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
@@ -377,7 +378,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           Pending
         </span>
       </:col>
-      <:col :let={exchange} label="Dir" class="hidden lg:flex w-16">
+      <%!-- Only meaningful once the reverse-proxy ingress can run: with the
+            installation flag off, every exchange is outbound and this column
+            would repeat "OUT" on every row forever. --%>
+      <:col
+        :let={exchange}
+        :if={SiteCache.installation_enabled?()}
+        label="Dir"
+        class="hidden lg:flex w-16"
+      >
         <.direction_badge direction={Map.get(exchange, :direction, :forward)} />
       </:col>
       <:col :let={exchange} label="Protocol" class="hidden xl:flex w-52">
@@ -564,7 +573,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <.protocol_flow exchange={@full_exchange} />
 
-          <div id={"exchange-direction-#{@full_exchange.id}"}>
+          <div
+            :if={SiteCache.installation_enabled?()}
+            id={"exchange-direction-#{@full_exchange.id}"}
+          >
             <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Direction:</span>
             <div class="mt-1 flex items-center gap-2">
               <.direction_badge direction={Map.get(@full_exchange, :direction, :forward)} />
@@ -929,33 +941,38 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   Renders a compact traffic-direction indicator (feature 026:
   reverse-proxy support).
 
-  `:forward` (outbound, explicit-proxy traffic) renders an up-right arrow
-  with "out"; `:reverse` (inbound traffic recorded by the reverse-proxy
-  ingress) renders a down-left arrow with "in". Accepts the atom from Ash
-  reads, the string form from broadcasts, or nil/missing (treated as
-  `:forward` — the NOT NULL DB column's default).
+  Renders "out" for `:forward` (outbound, explicit-proxy traffic) and "in"
+  for `:reverse` (inbound traffic recorded by the reverse-proxy ingress).
+  Accepts the atom from Ash reads, the string form from broadcasts, or
+  nil/missing (treated as `:forward` — the NOT NULL DB column's default).
+
+  Deliberately text-only: an icon alongside the label overflowed the
+  table's narrow direction column (stacking into a two-line pill and
+  squeezing the protocol column), and the word alone reads faster in a
+  dense table. Colour plus the tooltip carry the rest.
   """
   attr :direction, :any, default: :forward
 
   def direction_badge(assigns) do
-    assigns = assign(assigns, :reverse?, normalize_direction(assigns.direction) == :reverse)
+    reverse? = normalize_direction(assigns.direction) == :reverse
+
+    assigns =
+      assigns
+      |> assign(:reverse?, reverse?)
+      |> assign(
+        :label,
+        if(reverse?, do: "Inbound (reverse proxy)", else: "Outbound (forward proxy)")
+      )
 
     ~H"""
     <.badge
       color={if @reverse?, do: "purple", else: "gray"}
       variant="outline"
-      class="text-xs"
-      title={
-        if @reverse?,
-          do: "Inbound (reverse proxy)",
-          else: "Outbound (forward proxy)"
-      }
+      class="text-xs whitespace-nowrap"
+      title={@label}
     >
-      <.icon
-        name={if @reverse?, do: "hero-arrow-down-left-mini", else: "hero-arrow-up-right-mini"}
-        class="w-3 h-3 mr-0.5"
-      />
-      {if @reverse?, do: "in", else: "out"}
+      {if @reverse?, do: "IN", else: "OUT"}
+      <span class="sr-only">{@label}</span>
     </.badge>
     """
   end

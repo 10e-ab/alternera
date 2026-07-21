@@ -535,6 +535,17 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    tool :generate_server_certificate,
+         ReactiveProxy.Mcp.ReverseProxyTools,
+         :generate_server_certificate do
+      description """
+      Generate a TLS server certificate by minting it from the tenant's own CA
+      (no upload). Requires an active tenant CA. Only clients that already trust
+      that CA will accept the result — public hostnames still need an uploaded
+      certificate. The private key is never returned.
+      """
+    end
+
     tool :delete_server_certificate,
          ReactiveProxy.Mcp.ReverseProxyTools,
          :delete_server_certificate do

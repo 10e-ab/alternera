@@ -417,6 +417,66 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
       end
     end
 
+    action :generate_server_certificate, :map do
+      description """
+      Generate a TLS server certificate for reverse-proxy sites by minting it
+      from the tenant's own certificate authority (no upload required).
+
+      Requires the tenant to have an active CA. The resulting certificate is
+      only trusted by clients that already trust that CA (typically internal
+      callers that trust it for interception) — public hostnames still need an
+      uploaded, publicly-trusted certificate. The generated private key is
+      encrypted at rest and never returned. Requires the reverse_proxy
+      licensed feature.
+      """
+
+      argument :name, :string do
+        description "Display name for the certificate"
+        allow_nil? false
+      end
+
+      argument :subjects, {:array, :string} do
+        description "DNS names to cover (exact or a single leading *. wildcard label); the first also becomes the Common Name"
+        allow_nil? false
+        constraints min_length: 1
+      end
+
+      argument :validity_days, :integer do
+        description "Requested lifetime in days (default 365, capped at 398 and at the CA's remaining lifetime)"
+        constraints min: 1
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          with :ok <- require_reverse_proxy_license() do
+            attrs =
+              input.arguments
+              |> Map.take([:name, :subjects, :validity_days])
+              |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+            case Ash.create(
+                   ServerCertificate,
+                   attrs,
+                   Keyword.put(opts, :action, :generate_from_tenant_ca)
+                 ) do
+              {:ok, cert} ->
+                {:ok, format_server_certificate(cert)}
+
+              {:error, error} ->
+                Logger.error("Failed to generate server certificate: #{inspect(error)}")
+                {:error, "Failed to generate server certificate: #{inspect(error)}"}
+            end
+          end
+        rescue
+          error ->
+            Logger.error("Error in generate_server_certificate: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
     action :delete_server_certificate, :map do
       description "Delete a server certificate (refused while referenced by a reverse site)."
 
@@ -480,6 +540,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
              :update_reverse_site,
              :delete_reverse_site,
              :upload_server_certificate,
+             :generate_server_certificate,
              :delete_server_certificate
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}

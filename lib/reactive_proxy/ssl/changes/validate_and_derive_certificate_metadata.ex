@@ -19,10 +19,13 @@ defmodule ReactiveProxy.SSL.Changes.ValidateAndDeriveCertificateMetadata do
   alias ReactiveProxy.SSL.ServerCertificateValidation
 
   @impl true
-  def change(changeset, _opts, _context) do
+  def change(changeset, opts, _context) do
     cert_pem = Ash.Changeset.get_attribute(changeset, :cert_pem)
     chain_pem = Ash.Changeset.get_attribute(changeset, :chain_pem)
-    key_pem = Ash.Changeset.get_argument(changeset, :key_pem)
+    # `:key_pem` is the write-only argument on the upload action. Actions that
+    # produce the key themselves (`:generate_from_tenant_ca`) have no such
+    # argument to set, so they hand it over as an option instead.
+    key_pem = opts[:key_pem] || Ash.Changeset.get_argument(changeset, :key_pem)
 
     case ServerCertificateValidation.validate(cert_pem, chain_pem, key_pem) do
       {:ok, meta} ->

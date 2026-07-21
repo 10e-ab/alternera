@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
 
   alias ReactiveProxy.Proxy.ReverseSite
   alias ReactiveProxy.SSL.ServerCertificate
+  alias ReactiveProxy.SSL.TenantCaProvisioner
 
   setup_all do
     valid = generate_cert_suite(hostnames: ["api.acme.example"], days: 365)
@@ -203,6 +204,151 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
 
       assert html =~ "could not be parsed as PEM"
       assert has_element?(view, "form#server-certificate-form")
+    end
+  end
+
+  describe "generate from tenant CA" do
+    setup %{tenant: tenant} do
+      # Tenant creation only auto-provisions a CA outside the SQL sandbox
+      # (see Accounts.Changes.GenerateTenantCa), so tests provision one
+      # explicitly. provision_default_ca/2 persists it *active*.
+      assert {:ok, _ca} = TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+      :ok
+    end
+
+    test "the generate form renders with the trust caveat", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert has_element?(view, "#generate-server-certificate")
+
+      html =
+        view
+        |> element("#generate-server-certificate")
+        |> render_click()
+
+      assert has_element?(view, "form#generate-certificate-form")
+      assert has_element?(view, "#generate-certificate-trust-note")
+      # An active CA exists, so the "no CA" warning must not be shown.
+      refute has_element?(view, "#generate-certificate-no-ca-note")
+      assert html =~ "only trusted by clients that already trust that CA"
+    end
+
+    test "generating from the tenant CA lists the certificate with a Tenant CA badge", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#generate-server-certificate")
+      |> render_click()
+
+      html =
+        view
+        |> form("form#generate-certificate-form", %{
+          "generate_form" => %{
+            "name" => "Generated Cert",
+            "subjects" => "internal.acme.example\n*.internal.acme.example",
+            "validity_days" => "30"
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "Generated Cert"
+      assert html =~ "internal.acme.example"
+      refute has_element?(view, "form#generate-certificate-form")
+
+      cert =
+        ServerCertificate
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.find(&(&1.name == "Generated Cert"))
+
+      assert cert.source == :tenant_ca
+      assert "internal.acme.example" in cert.subjects
+      assert has_element?(view, "#source-badge-#{cert.id}", "Tenant CA")
+
+      # No PEM or key material is ever rendered back.
+      refute html =~ "PRIVATE KEY"
+      refute html =~ "BEGIN CERTIFICATE"
+    end
+
+    test "uploaded certificates render an Uploaded source badge", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      cert = create_cert(tenant, suite, %{name: "Uploaded Source Cert"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert has_element?(view, "#source-badge-#{cert.id}", "Uploaded")
+    end
+
+    test "an invalid subject surfaces the backend error and keeps the form open", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#generate-server-certificate")
+      |> render_click()
+
+      html =
+        view
+        |> form("form#generate-certificate-form", %{
+          "generate_form" => %{
+            "name" => "Bad Subject Cert",
+            "subjects" => "not a hostname!",
+            "validity_days" => ""
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "is not a valid certificate subject"
+      assert has_element?(view, "form#generate-certificate-form")
+    end
+  end
+
+  describe "generate gating" do
+    test "the generate control is disabled when :reverse_proxy is not licensed", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      put_reverse_proxy_feature(false)
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert has_element?(view, "#generate-server-certificate[disabled]")
+      refute has_element?(view, "form#generate-certificate-form")
+    end
+
+    test "the modal warns when the tenant has no active CA", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#generate-server-certificate")
+      |> render_click()
+
+      assert has_element?(view, "#generate-certificate-no-ca-note")
     end
   end
 

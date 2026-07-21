@@ -11,6 +11,12 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   Vault and never renders key or certificate PEM material back out. Only
   derived metadata (subjects, validity window, fingerprint) is displayed.
 
+  Certificates come from one of two sources (`source`): `:uploaded` material,
+  or `:tenant_ca` — minted here from the tenant's own CA via the
+  `:generate_from_tenant_ca` action. A tenant-CA-signed certificate is only
+  trusted by clients that already trust that CA, so public hostnames still
+  need an upload; the generate form states this inline.
+
   License gating (FR-030): the tab is always visible; when the
   `:reverse_proxy` licensed feature is off, write controls are disabled and a
   "requires license" notice is shown.
@@ -20,8 +26,10 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   require Logger
 
   alias ReactiveProxy.SSL.ServerCertificate
+  alias ReactiveProxy.SSL.TenantCertificate
 
   @expiry_warning_days 30
+  @default_validity_days 365
 
   @impl true
   def mount(socket) do
@@ -32,6 +40,10 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
       |> assign(:show_certificate_modal, false)
       |> assign(:certificate_form, default_certificate_form())
       |> assign(:certificate_form_error, nil)
+      |> assign(:show_generate_modal, false)
+      |> assign(:generate_form, default_generate_form())
+      |> assign(:generate_form_error, nil)
+      |> assign(:tenant_ca_available, false)
       |> assign(:list_error, nil)
       |> stream(:certificates, [])
 
@@ -49,6 +61,7 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
+        |> assign(:tenant_ca_available, tenant_ca_available?(tenant.id))
         |> reload_certificates()
       else
         socket
@@ -120,6 +133,72 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
     end)
   end
 
+  def handle_event("show_generate_certificate_modal", _params, socket) do
+    guard_licensed(socket, fn ->
+      socket =
+        socket
+        |> assign(:show_generate_modal, true)
+        |> assign(:generate_form, default_generate_form())
+        |> assign(:generate_form_error, nil)
+        # Cheap single-row existence read, only on modal open (never per render).
+        |> assign(:tenant_ca_available, tenant_ca_available?(socket.assigns.tenant_id))
+
+      {:noreply, socket}
+    end)
+  end
+
+  def handle_event("hide_generate_modal", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:show_generate_modal, false)
+     |> assign(:generate_form, default_generate_form())}
+  end
+
+  def handle_event("update_generate_form", %{"generate_form" => params}, socket) do
+    {:noreply, assign(socket, :generate_form, params)}
+  end
+
+  def handle_event("generate_certificate", %{"generate_form" => params}, socket) do
+    guard_licensed(socket, fn ->
+      tenant_id = socket.assigns.tenant_id
+
+      attrs =
+        %{
+          name: params["name"],
+          subjects: parse_subjects(params["subjects"])
+        }
+        |> put_validity_days(params["validity_days"])
+
+      case ServerCertificate
+           |> Ash.Changeset.for_create(:generate_from_tenant_ca, attrs,
+             tenant: tenant_id,
+             actor: socket.assigns.current_user
+           )
+           |> Ash.create() do
+        {:ok, _cert} ->
+          socket =
+            socket
+            |> assign(:show_generate_modal, false)
+            |> assign(:generate_form, default_generate_form())
+            |> assign(:generate_form_error, nil)
+            |> reload_certificates()
+
+          notify_parent({:success, "Server certificate generated from the tenant CA"})
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to generate server certificate from tenant CA for tenant #{tenant_id}: #{inspect(error)}"
+          )
+
+          # Backend messages (TenantCaUnavailable / InvalidSubject /
+          # CertificateGenerationFailed) are written for operators — surface
+          # them verbatim rather than rewording.
+          {:noreply, assign(socket, :generate_form_error, format_ash_error(error))}
+      end
+    end)
+  end
+
   def handle_event("delete_certificate", %{"id" => id}, socket) do
     guard_licensed(socket, fn ->
       case Map.get(socket.assigns.certificates_by_id, id) do
@@ -169,6 +248,14 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
         {"green", "Valid"}
     end
   end
+
+  @doc """
+  Source presentation for a certificate: `{color, label}` for a
+  `reactive_badge`. Distinguishes tenant-CA-minted certificates from
+  uploaded ones.
+  """
+  def source_badge(:tenant_ca), do: {"purple", "Tenant CA"}
+  def source_badge(_other), do: {"gray", "Uploaded"}
 
   def format_not_after(nil), do: "—"
   def format_not_after(%DateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%d")
@@ -236,6 +323,65 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
       "chain_pem" => "",
       "key_pem" => ""
     }
+  end
+
+  defp default_generate_form do
+    %{
+      "name" => "",
+      "subjects" => "",
+      "validity_days" => to_string(@default_validity_days)
+    }
+  end
+
+  # One DNS name per line, same shape as the reverse-sites hostnames textarea.
+  defp parse_subjects(nil), do: []
+
+  defp parse_subjects(raw) do
+    raw
+    |> String.split(~r/[\r\n]+/)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  # Omit the argument entirely when left blank so the action's own default
+  # (365 days) applies; a non-integer value is passed through so the action's
+  # constraint produces the error message.
+  defp put_validity_days(attrs, raw) do
+    case blank_to_nil(raw) do
+      nil ->
+        attrs
+
+      value ->
+        case Integer.parse(String.trim(value)) do
+          {days, ""} -> Map.put(attrs, :validity_days, days)
+          _ -> Map.put(attrs, :validity_days, value)
+        end
+    end
+  end
+
+  # Existence check for the tenant's active CA, used to annotate the generate
+  # control. Deliberately called only on tenant load and modal open — never
+  # from render.
+  defp tenant_ca_available?(nil), do: false
+
+  defp tenant_ca_available?(tenant_id) do
+    case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, %{ca_cert_pem: ca_cert_pem}} when is_binary(ca_cert_pem) and ca_cert_pem != "" ->
+        true
+
+      {:ok, _other} ->
+        false
+
+      {:error, reason} ->
+        Logger.warning(
+          "No active tenant CA for tenant #{tenant_id} (server certificates tab): #{inspect(reason)}"
+        )
+
+        false
+    end
   end
 
   defp blank_to_nil(nil), do: nil

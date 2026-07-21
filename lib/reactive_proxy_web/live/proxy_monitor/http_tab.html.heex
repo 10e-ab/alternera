@@ -433,8 +433,12 @@
           ]}
           id="client-protocol-filter"
         />
-        <%!-- Traffic Direction Filter (feature 026: reverse-proxy support) --%>
+        <%!-- Traffic Direction Filter (feature 026: reverse-proxy support).
+              Hidden unless the reverse-proxy ingress is switched on for this
+              installation — otherwise "Inbound (reverse)" could only ever
+              match zero exchanges. --%>
         <.reactive_filter_select
+          :if={@reverse_proxy_enabled}
           label="Direction"
           name="filters[direction]"
           value={@filters["direction"] || ""}

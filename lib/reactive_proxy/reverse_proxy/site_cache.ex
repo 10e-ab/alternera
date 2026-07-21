@@ -355,7 +355,18 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
     }
   end
 
-  defp installation_enabled? do
+  @doc """
+  Whether the reverse-proxy ingress is switched on for this installation
+  (`config :reactive_proxy, :reverse_proxy, enabled:`) — gating layer 1.
+
+  Public because the UI gates reverse-proxy-specific affordances (the
+  monitor's direction column and filter) on the same flag, and both must
+  read it from one place: a listener that never starts can never produce
+  inbound traffic, so those controls would otherwise be permanent dead
+  weight on every forward-only installation.
+  """
+  @spec installation_enabled?() :: boolean()
+  def installation_enabled? do
     :reactive_proxy
     |> Application.get_env(:reverse_proxy, [])
     |> Keyword.get(:enabled, false) == true

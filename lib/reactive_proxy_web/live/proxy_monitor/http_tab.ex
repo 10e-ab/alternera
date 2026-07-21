@@ -46,6 +46,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:ok,
      socket
      |> assign(:initialized, false)
+     # Gating layer 1 (feature 026): with the reverse-proxy ingress switched
+     # off for this installation there can be no inbound traffic, so the
+     # direction filter is hidden rather than offering a choice that matches
+     # nothing.
+     |> assign(
+       :reverse_proxy_enabled,
+       ReactiveProxy.ReverseProxy.SiteCache.installation_enabled?()
+     )
      |> assign(:filters, default_filters())
      |> assign(:filters_lowercase, precompute_lowercase_filters(default_filters()))
      |> assign(:filter_form, to_form(default_filters()))

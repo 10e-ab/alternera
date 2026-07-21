@@ -106,6 +106,23 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidation do
     end
   end
 
+  @doc """
+  Returns the validity window of a single PEM-encoded certificate.
+
+  Exposed for callers that need to reason about a certificate's lifetime
+  without a matching private key — notably
+  `ReactiveProxy.SSL.LeafCertificateMinter`, which caps a minted leaf's
+  validity at the signing CA's remaining lifetime.
+  """
+  @spec certificate_window(String.t()) ::
+          {:ok, DateTime.t(), DateTime.t()} | {:error, :invalid_pem}
+  def certificate_window(cert_pem) do
+    with {:ok, der} <- decode_leaf_der(cert_pem),
+         {:ok, otp_cert} <- decode_otp_certificate(der) do
+      validity_window(otp_cert)
+    end
+  end
+
   # -- leaf certificate --------------------------------------------------
 
   defp decode_leaf_der(cert_pem) when is_binary(cert_pem) do

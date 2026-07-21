@@ -35,6 +35,7 @@ defmodule ReactiveProxy.SSL.ServerCertificate do
       index :api_read
       get :read
       post :create
+      post :generate_from_tenant_ca, route: "/generate"
       patch :update
       delete :destroy
     end
@@ -55,6 +56,7 @@ defmodule ReactiveProxy.SSL.ServerCertificate do
   code_interface do
     domain ReactiveProxy.SSL
     define :create
+    define :generate_from_tenant_ca
     define :read
     define :update
     define :destroy
@@ -84,6 +86,39 @@ defmodule ReactiveProxy.SSL.ServerCertificate do
       end
 
       change ReactiveProxy.SSL.Changes.ValidateAndDeriveCertificateMetadata
+    end
+
+    create :generate_from_tenant_ca do
+      description """
+      Mint a server certificate from the tenant's own CA instead of
+      uploading one. Only clients that trust the tenant CA will accept the
+      result — public hostnames still need an uploaded certificate.
+      """
+
+      accept [:name]
+
+      argument :subjects, {:array, :string} do
+        allow_nil? false
+
+        description """
+        DNS names the certificate must cover (exact or `*.`-wildcard). All
+        become subjectAltName entries; the first is also the Common Name.
+        """
+      end
+
+      argument :validity_days, :integer do
+        allow_nil? true
+        constraints min: 1
+
+        description """
+        Requested lifetime in days (default 365). Capped at the signing
+        CA's remaining lifetime and at 398 days, the maximum Apple's
+        Security framework accepts for a server certificate.
+        """
+      end
+
+      change set_attribute(:source, :tenant_ca)
+      change ReactiveProxy.SSL.Changes.GenerateFromTenantCa
     end
 
     update :update do
@@ -173,11 +208,14 @@ defmodule ReactiveProxy.SSL.ServerCertificate do
       allow_nil? false
       default :uploaded
       public? true
-      constraints one_of: [:uploaded]
+      constraints one_of: [:uploaded, :tenant_ca]
 
       description """
-      How this certificate's material was obtained. ACME becomes a new
-      value later (FR-015); the only value today is :uploaded.
+      How this certificate's material was obtained: `:uploaded` for
+      externally-issued material, `:tenant_ca` for a leaf minted from the
+      tenant's own CA by `:generate_from_tenant_ca`. ACME becomes a third
+      value later (FR-015). Consumers must not branch on this — every
+      source produces the same validated material and metadata.
       """
     end
 

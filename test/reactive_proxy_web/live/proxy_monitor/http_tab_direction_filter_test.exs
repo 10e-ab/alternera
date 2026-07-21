@@ -5,9 +5,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   The monitor must show reverse (inbound) exchanges alongside forward
   (outbound) ones and let tenants narrow the list by direction via the
   `#direction-filter` select in `#filter-form`.
+
+  The direction affordances are gated on the installation flag (gating
+  layer 1): an installation whose reverse-proxy ingress never starts can
+  only ever record outbound traffic, so the filter and the Dir column are
+  hidden there. These tests therefore switch the flag on, except for the
+  gating test at the bottom which asserts the hidden case.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: true
+  # async: false — the installation flag is global application config.
+  use ReactiveProxyWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
@@ -15,6 +22,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
   @reverse_url "https://reverse.example.test/only-reverse"
 
   setup do
+    put_reverse_proxy_enabled(true)
     tenant = create_tenant()
 
     user =
@@ -103,6 +111,45 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabDirectionFilterTest do
     html = render(view)
     assert html =~ "only-reverse"
     refute html =~ "only-forward"
+  end
+
+  describe "installation-flag gating" do
+    test "hides the direction filter when the reverse proxy is off for this installation",
+         %{conn: conn, user: user} do
+      put_reverse_proxy_enabled(false)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/monitor")
+
+      refute has_element?(view, "#direction-filter")
+    end
+
+    test "still lists exchanges of both directions when the filter is hidden",
+         %{conn: conn, user: user} do
+      put_reverse_proxy_enabled(false)
+
+      conn = log_in_user(conn, user)
+      {:ok, _view, html} = live(conn, "/monitor")
+
+      # Gating hides the affordance, never the recorded data — an operator
+      # who turns the flag off must not lose sight of traffic already
+      # recorded while it was on.
+      assert html =~ "only-forward"
+      assert html =~ "only-reverse"
+    end
+  end
+
+  # Flips the installation flag for one test, restoring the prior value.
+  defp put_reverse_proxy_enabled(enabled?) do
+    previous = Application.get_env(:reactive_proxy, :reverse_proxy, [])
+
+    Application.put_env(
+      :reactive_proxy,
+      :reverse_proxy,
+      Keyword.put(previous, :enabled, enabled?)
+    )
+
+    on_exit(fn -> Application.put_env(:reactive_proxy, :reverse_proxy, previous) end)
   end
 
   # One forward + one reverse exchange row for the same tenant, distinct URLs.
