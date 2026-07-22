@@ -59,6 +59,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:tenant_id, tenant.id)
       |> assign(:current_user, current_user)
       |> assign(:is_super_admin, assigns[:is_super_admin] || false)
+      |> assign(:can_manage_tenant_data, assigns[:can_manage_tenant_data] || false)
       |> assign(:data_stats, data_stats)
       |> assign(:data_stats_loading, data_stats_loading)
       |> assign(:default_partition_rows, default_partition_rows)
@@ -127,67 +128,23 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("save_retention_policies", params, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-
-    update_params =
-      retention_table_configs()
-      |> Enum.reduce(%{}, fn {key, _label}, acc ->
-        field = :"#{key}_retention"
-        Map.put(acc, field, parse_integer_field(params["#{key}_retention"]))
-      end)
-      |> Map.put(:cleanup_interval_hours, parse_integer_field(params["cleanup_interval_hours"]))
-
-    update_params =
-      case params["partition_interval"] do
-        interval when interval in ["day", "week", "month"] ->
-          Map.put(update_params, :partition_interval, String.to_existing_atom(interval))
-
-        _ ->
-          update_params
-      end
-
-    case Tenant.update(tenant, update_params, actor: current_user) do
-      {:ok, updated_tenant} ->
-        Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
-
-        socket =
-          socket
-          |> assign(:editing_section, nil)
-          |> assign(:form_data, %{})
-          |> assign(:error, nil)
-          |> assign(:editing_partition_interval, nil)
-
-        notify_parent({:tenant_updated, updated_tenant})
-        notify_parent({:success, "Retention policies updated successfully"})
-        {:noreply, socket}
-
-      {:error, changeset} ->
-        error_message = format_changeset_errors(changeset)
-        {:noreply, assign(socket, :error, error_message)}
+    # Guarded server-side, not only by hiding the section: a LiveView event can
+    # be pushed by anything holding the socket, so template-only gating is not
+    # an authorization boundary.
+    if socket.assigns.can_manage_tenant_data do
+      do_save_retention_policies(params, socket)
+    else
+      notify_parent({:error, "You don't have permission to change retention policies"})
+      {:noreply, socket}
     end
   end
 
   def handle_event("trigger_cleanup_job", _params, socket) do
-    tenant = socket.assigns.tenant
-
-    case DataCleanupWorker.new(
-           %{tenant_id: tenant.id, manual_trigger: true},
-           unique: [period: 60]
-         )
-         |> Oban.insert() do
-      {:ok, job} ->
-        Logger.info("Manually triggered cleanup job #{job.id} for tenant #{tenant.id}")
-        notify_parent({:success, "Cleanup job has been queued and will run shortly"})
-        {:noreply, socket}
-
-      {:error, changeset} ->
-        Logger.error(
-          "Failed to enqueue cleanup job for tenant #{tenant.id}: #{inspect(changeset)}"
-        )
-
-        notify_parent({:error, "Failed to queue cleanup job. Please try again."})
-        {:noreply, socket}
+    if socket.assigns.can_manage_tenant_data do
+      do_trigger_cleanup_job(socket)
+    else
+      notify_parent({:error, "You don't have permission to run cleanup for this tenant"})
+      {:noreply, socket}
     end
   end
 
@@ -282,7 +239,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("drop_partition", %{"partition" => partition_name}, socket) do
-    if socket.assigns.is_super_admin do
+    if socket.assigns.can_manage_tenant_data do
       case PartitionNaming.parse_partition_name(partition_name) do
         {:ok, %{table_type: table_type, period: %Period{} = period}} ->
           if partition_droppable?(partition_name, socket.assigns.current_week) do
@@ -322,13 +279,13 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
           {:noreply, socket}
       end
     else
-      notify_parent({:error, "You must be a super admin to drop partitions"})
+      notify_parent({:error, "You don't have permission to drop partitions for this tenant"})
       {:noreply, socket}
     end
   end
 
   def handle_event("truncate_partition", %{"partition" => partition_name}, socket) do
-    if socket.assigns.is_super_admin do
+    if socket.assigns.can_manage_tenant_data do
       case PartitionNaming.parse_partition_name(partition_name) do
         {:ok, %{table_type: table_type, period: %Period{} = period}} ->
           if partition_truncatable?(partition_name, socket.assigns.current_week) do
@@ -369,12 +326,77 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
           {:noreply, socket}
       end
     else
-      notify_parent({:error, "You must be a super admin to truncate partitions"})
+      notify_parent({:error, "You don't have permission to truncate partitions for this tenant"})
       {:noreply, socket}
     end
   end
 
   # Private helpers
+
+  defp do_save_retention_policies(params, socket) do
+    tenant = socket.assigns.tenant
+    current_user = socket.assigns.current_user
+
+    update_params =
+      retention_table_configs()
+      |> Enum.reduce(%{}, fn {key, _label}, acc ->
+        field = :"#{key}_retention"
+        Map.put(acc, field, parse_integer_field(params["#{key}_retention"]))
+      end)
+      |> Map.put(:cleanup_interval_hours, parse_integer_field(params["cleanup_interval_hours"]))
+
+    update_params =
+      case params["partition_interval"] do
+        interval when interval in ["day", "week", "month"] ->
+          Map.put(update_params, :partition_interval, String.to_existing_atom(interval))
+
+        _ ->
+          update_params
+      end
+
+    case Tenant.update(tenant, update_params, actor: current_user) do
+      {:ok, updated_tenant} ->
+        Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
+
+        socket =
+          socket
+          |> assign(:editing_section, nil)
+          |> assign(:form_data, %{})
+          |> assign(:error, nil)
+          |> assign(:editing_partition_interval, nil)
+
+        notify_parent({:tenant_updated, updated_tenant})
+        notify_parent({:success, "Retention policies updated successfully"})
+        {:noreply, socket}
+
+      {:error, changeset} ->
+        error_message = format_changeset_errors(changeset)
+        {:noreply, assign(socket, :error, error_message)}
+    end
+  end
+
+  defp do_trigger_cleanup_job(socket) do
+    tenant = socket.assigns.tenant
+
+    case DataCleanupWorker.new(
+           %{tenant_id: tenant.id, manual_trigger: true},
+           unique: [period: 60]
+         )
+         |> Oban.insert() do
+      {:ok, job} ->
+        Logger.info("Manually triggered cleanup job #{job.id} for tenant #{tenant.id}")
+        notify_parent({:success, "Cleanup job has been queued and will run shortly"})
+        {:noreply, socket}
+
+      {:error, changeset} ->
+        Logger.error(
+          "Failed to enqueue cleanup job for tenant #{tenant.id}: #{inspect(changeset)}"
+        )
+
+        notify_parent({:error, "Failed to queue cleanup job. Please try again."})
+        {:noreply, socket}
+    end
+  end
 
   defp update_partition_in_stats(socket, table_type, partition_name, mode) do
     with data_stats when is_map(data_stats) <- socket.assigns[:data_stats],

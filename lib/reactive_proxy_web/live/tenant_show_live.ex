@@ -163,6 +163,17 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     |> assign(:tenant, tenant)
     |> assign(:tenant_has_active_ca, tenant_has_active_ca?(tenant.id))
     |> assign(:is_super_admin, is_super_admin)
+    # Retention policies, manual cleanup and partition drop/truncate are all
+    # scoped to this one tenant, so a tenant admin may run them on their own
+    # data. They used to be gated on :is_super_admin, which is PRO-only — so on
+    # a Free installation they were hidden from everyone, including the person
+    # who owns the install. mount/3 already rejects anyone who is neither a
+    # super admin nor a tenant admin here, but this is computed rather than
+    # hardcoded true so it stays correct if those mount rules change.
+    |> assign(
+      :can_manage_tenant_data,
+      is_super_admin or tenant_admin_for?(current_user, tenant.id)
+    )
     |> assign(:active_tab, active_tab)
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})

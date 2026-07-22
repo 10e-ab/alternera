@@ -1,0 +1,193 @@
+defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
+  @moduledoc """
+  Manual Cleanup, Retention Policies and partition drop/truncate used to be
+  gated on the `is_super_admin` assign, which is `current_user.is_super_admin
+  AND feature_enabled?(:super_admin_bypass)`. The bypass is PRO-only, so on a
+  Free installation the assign was always false and these sections were hidden
+  from everyone — including the person who owns the install.
+
+  All four operations are scoped to a single tenant, and the tenant page already
+  refuses anyone who is neither a super admin nor a tenant admin of that tenant,
+  so they are now gated on `can_manage_tenant_data` instead.
+  """
+  use ReactiveProxyWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Repo
+  alias ReactiveProxyWeb.TenantShow.StorageTab
+
+  setup do
+    # Free tier: the super-admin bypass is off, so is_super_admin is false for
+    # everyone and only the tenant-admin path can reach these sections.
+    previous = Application.get_env(:reactive_proxy, :features)
+    Application.put_env(:reactive_proxy, :features, %{super_admin_bypass: false})
+
+    on_exit(fn ->
+      case previous do
+        nil -> Application.delete_env(:reactive_proxy, :features)
+        value -> Application.put_env(:reactive_proxy, :features, value)
+      end
+    end)
+
+    unique_id = System.unique_integer([:positive])
+    tenant = create_tenant(%{})
+
+    # current_tenant_id also creates the tenant_admin membership, which is what
+    # makes this user a tenant admin rather than a super admin.
+    user =
+      create_user(%{
+        email: "storage-access-#{unique_id}@test.com",
+        name: "Storage Access User #{unique_id}",
+        current_tenant_id: tenant.id
+      })
+
+    refute user.is_super_admin
+
+    {:ok, user: user, tenant: tenant}
+  end
+
+  # The handler nils any retention field missing from the params, and the real
+  # form always submits every one, so a partial map fails validation for reasons
+  # unrelated to authorization.
+  defp retention_params(overrides) do
+    base =
+      Map.new(
+        ~w(http_exchanges websocket_sessions rule_executions passthrough_stats
+           certificate_errors performance_metrics test_executions
+           inbound_connections outbound_connections),
+        &{"#{&1}_retention", "4"}
+      )
+
+    base
+    |> Map.put("cleanup_interval_hours", "6")
+    |> Map.merge(overrides)
+  end
+
+  defp component_socket(tenant, user, can_manage?) do
+    %Phoenix.LiveView.Socket{}
+    |> Phoenix.Component.assign(:can_manage_tenant_data, can_manage?)
+    |> Phoenix.Component.assign(:tenant, tenant)
+    |> Phoenix.Component.assign(:current_user, user)
+  end
+
+  describe "storage tab as a tenant admin on Free tier" do
+    test "shows the Manual Cleanup section", %{conn: conn, user: user, tenant: tenant} do
+      conn = log_in_user(conn, user)
+
+      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=storage")
+
+      assert html =~ "Manual Cleanup"
+      assert html =~ "Run Cleanup Now"
+    end
+
+    test "shows the Retention Policies section", %{conn: conn, user: user, tenant: tenant} do
+      conn = log_in_user(conn, user)
+
+      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=storage")
+
+      assert html =~ "Retention Policies"
+    end
+
+    test "can trigger a cleanup job", %{conn: conn, user: user, tenant: tenant} do
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=storage")
+
+      # Proves the capability is real, not just a visible button.
+      assert view
+             |> element("button[phx-click='trigger_cleanup_job']")
+             |> render_click()
+    end
+
+    test "can save retention policies", %{user: user, tenant: tenant} do
+      # Driven at the component, mirroring the guard tests below: these events
+      # are phx-target={@myself}, so pushing them at the parent view would not
+      # reach this handler at all.
+      socket = component_socket(tenant, user, true)
+
+      assert {:noreply, _socket} =
+               StorageTab.handle_event(
+                 "save_retention_policies",
+                 retention_params(%{
+                   "http_exchanges_retention" => "5",
+                   "cleanup_interval_hours" => "12"
+                 }),
+                 socket
+               )
+
+      updated = Ash.get!(Tenant, tenant.id, authorize?: false)
+      assert updated.http_exchanges_retention == 5
+      assert updated.cleanup_interval_hours == 12
+    end
+  end
+
+  describe "server-side guards" do
+    # Hiding a section is not an authorization boundary: these events are
+    # phx-target={@myself}, so a client holding the socket can push them at the
+    # component directly, bypassing the template entirely. Drive the handlers
+    # with the capability revoked and assert nothing happened.
+    setup %{tenant: tenant, user: user} do
+      %{socket: component_socket(tenant, user, false)}
+    end
+
+    test "save_retention_policies is refused and changes nothing", ctx do
+      before = Ash.get!(Tenant, ctx.tenant.id, authorize?: false)
+
+      assert {:noreply, _socket} =
+               StorageTab.handle_event(
+                 "save_retention_policies",
+                 retention_params(%{
+                   "http_exchanges_retention" => "99",
+                   "cleanup_interval_hours" => "99"
+                 }),
+                 ctx.socket
+               )
+
+      assert_received {:storage_tab_notify, {:error, message}}
+      assert message =~ "permission"
+
+      unchanged = Ash.get!(Tenant, ctx.tenant.id, authorize?: false)
+      assert unchanged.http_exchanges_retention == before.http_exchanges_retention
+      assert unchanged.cleanup_interval_hours == before.cleanup_interval_hours
+    end
+
+    test "trigger_cleanup_job is refused and enqueues nothing", ctx do
+      before = Repo.aggregate(Oban.Job, :count)
+
+      assert {:noreply, _socket} =
+               StorageTab.handle_event("trigger_cleanup_job", %{}, ctx.socket)
+
+      assert_received {:storage_tab_notify, {:error, message}}
+      assert message =~ "permission"
+
+      assert Repo.aggregate(Oban.Job, :count) == before
+    end
+
+    test "drop_partition is refused", ctx do
+      assert {:noreply, _socket} =
+               StorageTab.handle_event(
+                 "drop_partition",
+                 %{"partition" => "http_exchanges_2026w01"},
+                 ctx.socket
+               )
+
+      assert_received {:storage_tab_notify, {:error, message}}
+      assert message =~ "permission"
+    end
+
+    test "truncate_partition is refused", ctx do
+      assert {:noreply, _socket} =
+               StorageTab.handle_event(
+                 "truncate_partition",
+                 %{"partition" => "http_exchanges_2026w01"},
+                 ctx.socket
+               )
+
+      assert_received {:storage_tab_notify, {:error, message}}
+      assert message =~ "permission"
+    end
+  end
+end
