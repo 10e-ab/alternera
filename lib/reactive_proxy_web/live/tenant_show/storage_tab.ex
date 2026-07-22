@@ -58,7 +58,6 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:tenant, tenant)
       |> assign(:tenant_id, tenant.id)
       |> assign(:current_user, current_user)
-      |> assign(:is_super_admin, assigns[:is_super_admin] || false)
       |> assign(:can_manage_tenant_data, assigns[:can_manage_tenant_data] || false)
       |> assign(:data_stats, data_stats)
       |> assign(:data_stats_loading, data_stats_loading)
@@ -176,33 +175,11 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("confirm_cleanup", _params, socket) do
-    tenant = socket.assigns.tenant
-
-    tenant_id =
-      case tenant.id do
-        <<_::128>> = uuid -> Ecto.UUID.cast!(uuid)
-        id when is_binary(id) -> id
-        _ -> to_string(tenant.id)
-      end
-
-    case ReactiveProxy.BodyStorage.cleanup_tenant_files(tenant_id) do
-      {:ok, file_count} ->
-        Logger.info("Successfully cleaned up #{file_count} files for tenant #{tenant_id}")
-
-        socket =
-          socket
-          |> assign(:show_cleanup_confirmation, false)
-          |> load_storage_stats()
-
-        notify_parent({:success, "Cleaned up #{file_count} files successfully"})
-        {:noreply, socket}
-
-      {:error, reason} ->
-        Logger.error("Failed to cleanup storage for tenant #{tenant_id}: #{inspect(reason)}")
-
-        socket = assign(socket, :show_cleanup_confirmation, false)
-        notify_parent({:error, "Failed to cleanup storage: #{inspect(reason)}"})
-        {:noreply, socket}
+    if socket.assigns.can_manage_tenant_data do
+      do_confirm_cleanup(socket)
+    else
+      notify_parent({:error, "You don't have permission to delete stored files for this tenant"})
+      {:noreply, assign(socket, :show_cleanup_confirmation, false)}
     end
   end
 
@@ -332,6 +309,37 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   # Private helpers
+
+  defp do_confirm_cleanup(socket) do
+    tenant = socket.assigns.tenant
+
+    tenant_id =
+      case tenant.id do
+        <<_::128>> = uuid -> Ecto.UUID.cast!(uuid)
+        id when is_binary(id) -> id
+        _ -> to_string(tenant.id)
+      end
+
+    case ReactiveProxy.BodyStorage.cleanup_tenant_files(tenant_id) do
+      {:ok, file_count} ->
+        Logger.info("Successfully cleaned up #{file_count} files for tenant #{tenant_id}")
+
+        socket =
+          socket
+          |> assign(:show_cleanup_confirmation, false)
+          |> load_storage_stats()
+
+        notify_parent({:success, "Cleaned up #{file_count} files successfully"})
+        {:noreply, socket}
+
+      {:error, reason} ->
+        Logger.error("Failed to cleanup storage for tenant #{tenant_id}: #{inspect(reason)}")
+
+        socket = assign(socket, :show_cleanup_confirmation, false)
+        notify_parent({:error, "Failed to cleanup storage: #{inspect(reason)}"})
+        {:noreply, socket}
+    end
+  end
 
   defp do_save_retention_policies(params, socket) do
     tenant = socket.assigns.tenant

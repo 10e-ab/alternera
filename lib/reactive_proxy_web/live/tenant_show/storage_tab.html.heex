@@ -332,22 +332,28 @@
           </dl>
         </div>
 
-        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Delete all large body files stored on disk for this tenant.
-          This only removes files, not database records. This action cannot be undone.
-        </p>
+        <%= if @can_manage_tenant_data do %>
+          <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
+            Delete all large body files stored on disk for this tenant.
+            This only removes files, not database records. This action cannot be undone.
+          </p>
+        <% end %>
 
         <div class="flex items-center gap-3">
-          <button
-            type="button"
-            phx-click="show_cleanup_confirmation"
-            phx-target={@myself}
-            data-palette-section="Actions"
-            data-palette-action
-            class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
-          >
-            <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Clean Up Storage
-          </button>
+          <%!-- Destructive and irreversible, so gated like the other data
+                operations. Refresh below is read-only and stays available. --%>
+          <%= if @can_manage_tenant_data do %>
+            <button
+              type="button"
+              phx-click="show_cleanup_confirmation"
+              phx-target={@myself}
+              data-palette-section="Actions"
+              data-palette-action
+              class="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+            >
+              <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Clean Up Storage
+            </button>
+          <% end %>
 
           <button
             type="button"

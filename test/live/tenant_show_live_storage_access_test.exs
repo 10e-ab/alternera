@@ -166,6 +166,18 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
       assert Repo.aggregate(Oban.Job, :count) == before
     end
 
+    test "confirm_cleanup is refused and deletes no files", ctx do
+      # The most destructive handler in the component — it removes every stored
+      # body file for the tenant and cannot be undone.
+      socket = Phoenix.Component.assign(ctx.socket, :show_cleanup_confirmation, true)
+
+      assert {:noreply, updated} = StorageTab.handle_event("confirm_cleanup", %{}, socket)
+
+      assert_received {:storage_tab_notify, {:error, message}}
+      assert message =~ "permission"
+      refute updated.assigns.show_cleanup_confirmation
+    end
+
     test "drop_partition is refused", ctx do
       assert {:noreply, _socket} =
                StorageTab.handle_event(
