@@ -1103,11 +1103,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         metadata_headers
       end
 
-    # Add assertion result only for mocks that have assertions (test_execution_id is set)
+    # Add assertion result only for mocks that have assertions (test_execution_id is set).
+    # Name matches the spy paths (`SpyInjection.build_header_lines/4`,
+    # `H2HolderCodec.inject_spy_result_headers/4`) so a consumer can read one
+    # header for both test types. Was `Reactive-Proxy-Assert-Result`.
     metadata_headers =
       if test_response.metadata[:test_execution_id] do
         result = if test_response.metadata.assertion_failed, do: "failure", else: "success"
-        Map.put(metadata_headers, "Reactive-Proxy-Assert-Result", result)
+        Map.put(metadata_headers, "Reactive-Proxy-Test-Result", result)
       else
         metadata_headers
       end

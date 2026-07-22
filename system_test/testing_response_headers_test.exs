@@ -261,6 +261,137 @@ defmodule ReactiveProxy.SystemTest.TestingResponseHeadersTest do
       delete_test(tenant.id, mock.id, api_key)
     end
 
+    test "mock with a passing request assertion reports success in the result header", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      {:ok, mock} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Header Result Mock Success",
+            conditions: %{
+              "url" => %{
+                "type" => "url",
+                "operator" => "contains",
+                "pattern" => "/mock-hdr-result-ok"
+              }
+            },
+            # Mock assertions are *request* assertions, keyed under "request".
+            assertions: %{
+              "request" => %{
+                "enabled" => true,
+                "combinator" => "and",
+                "not" => false,
+                "groups" => [],
+                "assertions" => [
+                  %{
+                    "id" => "assertion-1",
+                    "type" => "request_method",
+                    "operator" => "equals",
+                    "value" => "GET",
+                    "enabled" => true
+                  }
+                ]
+              }
+            },
+            response_text_body: "mocked"
+          },
+          api_key
+        )
+
+      {response, _test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-result-ok"))
+
+      assert response.status == 200
+      # Same header name the spy paths emit, so one read covers both types.
+      assert find_header(response.headers, "reactive-proxy-test-result") == "success"
+
+      delete_test(tenant.id, mock.id, api_key)
+    end
+
+    test "mock with a failing request assertion reports failure in the result header", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      {:ok, mock} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Header Result Mock Failure",
+            conditions: %{
+              "url" => %{
+                "type" => "url",
+                "operator" => "contains",
+                "pattern" => "/mock-hdr-result-fail"
+              }
+            },
+            assertions: %{
+              "request" => %{
+                "enabled" => true,
+                "combinator" => "and",
+                "not" => false,
+                "groups" => [],
+                "assertions" => [
+                  %{
+                    "id" => "assertion-1",
+                    "type" => "request_method",
+                    "operator" => "equals",
+                    "value" => "POST",
+                    "enabled" => true
+                  }
+                ]
+              }
+            },
+            response_text_body: "mocked"
+          },
+          api_key
+        )
+
+      # A GET against a mock asserting POST: the mock response is still served,
+      # the assertion result is reported in the header.
+      {response, _test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-result-fail"))
+
+      assert response.status == 200
+      assert find_header(response.headers, "reactive-proxy-test-result") == "failure"
+
+      delete_test(tenant.id, mock.id, api_key)
+    end
+
+    test "mock without assertions omits the result header", %{
+      tenant: tenant,
+      api_key: api_key
+    } do
+      {:ok, mock} =
+        create_mock(
+          tenant.id,
+          %{
+            name: "Test: Header Result Mock None",
+            conditions: %{
+              "url" => %{
+                "type" => "url",
+                "operator" => "contains",
+                "pattern" => "/mock-hdr-result-none"
+              }
+            },
+            response_text_body: "mocked"
+          },
+          api_key
+        )
+
+      {response, _test_id} =
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/mock-hdr-result-none"))
+
+      assert response.status == 200
+      assert find_header(response.headers, "reactive-proxy-test-executed") == "true"
+      # No assertions evaluated → nothing to report, so consumers counting
+      # success/failure will legitimately see fewer than "matched".
+      assert find_header(response.headers, "reactive-proxy-test-result") == nil
+
+      delete_test(tenant.id, mock.id, api_key)
+    end
+
     test "mock response includes test name header", %{
       tenant: tenant,
       api_key: api_key
