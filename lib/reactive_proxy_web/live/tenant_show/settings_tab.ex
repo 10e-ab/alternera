@@ -142,23 +142,19 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end
   end
 
-  def handle_event("load_defaults", %{"section" => section}, socket) do
-    case validate_section(section) do
-      {:ok, section_atom} ->
-        defaults = Defaults.section(section_atom)
-        form_data = build_default_form_data(section, defaults, socket.assigns.tenant)
-
-        socket =
-          socket
-          |> assign(:form_data, form_data)
-          |> assign(:error, nil)
-
-        {:noreply, socket}
-
-      :error ->
-        Logger.warning("Invalid section requested for load_defaults: #{inspect(section)}")
-        {:noreply, assign(socket, :error, "Invalid section")}
+  def handle_event("load_defaults", %{"section" => "redaction"}, socket) do
+    # Disabling the button only hides the affordance; the event can still be
+    # pushed. Loading defaults writes the redact_* lists, so it is refused for
+    # the same reason those fields are locked.
+    if redaction_editable?(socket.assigns.form_data) do
+      load_section_defaults("redaction", socket)
+    else
+      {:noreply, socket}
     end
+  end
+
+  def handle_event("load_defaults", %{"section" => section}, socket) do
+    load_section_defaults(section, socket)
   end
 
   def handle_event("force_apply_pools", _params, socket) do
@@ -178,6 +174,25 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     notify_parent({:success, "Pool settings applied. #{total_removed} pools cleared."})
 
     {:noreply, socket}
+  end
+
+  defp load_section_defaults(section, socket) do
+    case validate_section(section) do
+      {:ok, section_atom} ->
+        defaults = Defaults.section(section_atom)
+        form_data = build_default_form_data(section, defaults, socket.assigns.tenant)
+
+        socket =
+          socket
+          |> assign(:form_data, form_data)
+          |> assign(:error, nil)
+
+        {:noreply, socket}
+
+      :error ->
+        Logger.warning("Invalid section requested for load_defaults: #{inspect(section)}")
+        {:noreply, assign(socket, :error, "Invalid section")}
+    end
   end
 
   defp save_section(socket, tenant, current_user, section, form_params) do
@@ -771,6 +786,15 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp format_changeset_errors(_), do: "Unknown error"
 
   defp format_bytes(bytes), do: FormatHelpers.format_bytes(bytes)
+
+  @doc false
+  # Redaction patterns only take effect when the enable flag is ticked, and a
+  # form full of patterns otherwise reads as "sensitive data is being removed"
+  # when nothing is. The inputs are readonly rather than disabled on purpose:
+  # a disabled input submits no value, so saving with the flag off would run
+  # parse_list_field/1 over a missing param and silently wipe patterns the
+  # tenant had already configured.
+  def redaction_editable?(form_data), do: form_data["redaction_enabled"] == "true"
 
   defp pro_only_section?(section) when section in ~w(rate_limits), do: true
   defp pro_only_section?(_), do: false

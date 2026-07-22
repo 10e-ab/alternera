@@ -350,6 +350,13 @@
                   Enable permanent data redaction
                 </span>
               </label>
+              <%= if not redaction_editable?(@form_data) do %>
+                <p class="mt-2 text-sm text-amber-700 dark:text-amber-400">
+                  Redaction is off, so the fields below are locked and nothing is
+                  being redacted — patterns listed there have no effect until you
+                  tick the box above.
+                </p>
+              <% end %>
             </div>
             <%!-- Info box about redaction behavior --%>
             <div class="rounded-md bg-blue-50 dark:bg-blue-900/20 p-4 border border-blue-200 dark:border-blue-800">
@@ -396,7 +403,14 @@
               <textarea
                 name="form[redact_headers]"
                 rows="3"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class={[
+                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600 dark:text-white",
+                  if(redaction_editable?(@form_data),
+                    do: "dark:bg-gray-700",
+                    else: "opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
+                  )
+                ]}
+                readonly={not redaction_editable?(@form_data)}
                 placeholder={Enum.join(@defaults.redact_headers || [], "\n")}
               >{@form_data["redact_headers"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -411,7 +425,14 @@
               <textarea
                 name="form[redact_query_params]"
                 rows="3"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class={[
+                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600 dark:text-white",
+                  if(redaction_editable?(@form_data),
+                    do: "dark:bg-gray-700",
+                    else: "opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
+                  )
+                ]}
+                readonly={not redaction_editable?(@form_data)}
                 placeholder={Enum.join(@defaults.redact_query_params || [], "\n")}
               >{@form_data["redact_query_params"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -426,7 +447,15 @@
               <textarea
                 name="form[redact_body_patterns]"
                 rows="4"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-sm"
+                class={[
+                  "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-gray-600 dark:text-white",
+                  "font-mono text-sm",
+                  if(redaction_editable?(@form_data),
+                    do: "dark:bg-gray-700",
+                    else: "opacity-60 cursor-not-allowed bg-gray-100 dark:bg-gray-900"
+                  )
+                ]}
+                readonly={not redaction_editable?(@form_data)}
                 placeholder={Enum.join(@defaults.redact_body_patterns || [], "\n")}
               >{@form_data["redact_body_patterns"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -444,12 +473,24 @@
             <% end %>
 
             <div class="flex justify-between items-center">
+              <%!-- Gated on the same flag as the fields it writes into: without
+                    this it fills the locked boxes in one click, which is the
+                    exact thing the lock exists to prevent. --%>
               <button
                 type="button"
                 phx-click="load_defaults"
                 phx-target={@myself}
                 phx-value-section="redaction"
-                class="px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 rounded-md hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30"
+                disabled={not redaction_editable?(@form_data)}
+                class={[
+                  "px-4 py-2 text-sm font-medium rounded-md border",
+                  if(redaction_editable?(@form_data),
+                    do:
+                      "text-blue-700 bg-blue-50 border-blue-300 hover:bg-blue-100 dark:bg-blue-900/20 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-blue-900/30",
+                    else:
+                      "opacity-60 cursor-not-allowed text-gray-500 bg-gray-100 border-gray-300 dark:bg-gray-900 dark:text-gray-500 dark:border-gray-700"
+                  )
+                ]}
               >
                 Load Defaults
               </button>
