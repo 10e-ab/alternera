@@ -225,6 +225,14 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     end
   end
 
+  changes do
+    # Disabling, deleting, regenerating a password or editing a proxy user must
+    # take effect on the next request, not up to auth_cache_ttl_ms later.
+    # :regenerate is an update action, so it is covered by :update.
+    change {ReactiveProxy.Accounts.Changes.InvalidateProxyUserAuthCache, field: :id},
+      on: [:update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id

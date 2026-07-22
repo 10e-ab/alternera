@@ -250,13 +250,32 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
       # First auth loads from database and caches
       assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
 
-      # Delete the IP from database
+      # Assert the caching directly rather than by deleting the row and
+      # expecting auth to survive — that is revocation lag, not caching, and
+      # ProxyIpAddress now invalidates on write (see the test below).
+      assert Authenticator.ip_table_name()
+             |> :ets.tab2list()
+             |> Enum.any?(
+               &(is_tuple(&1) and tuple_size(&1) == 9 and elem(&1, 1) == proxy_user.id)
+             )
+
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
+    end
+
+    test "deleting an allowlisted IP revokes access immediately", %{tenant: tenant} do
+      # Previously this authenticated for up to auth_cache_ttl_ms (5 minutes)
+      # after the row was gone.
+      proxy_user = create_proxy_user(tenant, %{auth_mode: :ip})
+      _ip = create_proxy_ip(proxy_user, tenant, "192.168.1.101")
+
+      assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.101")
+
       ProxyIpAddress
-      |> filter(ip_address == "192.168.1.100")
+      |> filter(ip_address == "192.168.1.101")
       |> Ash.bulk_destroy!(:destroy, %{}, authorize?: false, tenant: tenant.id)
 
-      # Should still authenticate from cache
-      assert {:ok, _, _} = Authenticator.authenticate(%{}, "192.168.1.100")
+      assert {:error, :authentication_failed} =
+               Authenticator.authenticate(%{}, "192.168.1.101")
     end
   end
 

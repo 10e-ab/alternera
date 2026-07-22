@@ -107,6 +107,14 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
     end
   end
 
+  changes do
+    # The IP allowlist is cached alongside the auth decision, so allowlist edits
+    # need the same treatment. :create counts here too — the cache can hold a
+    # "not allowed" decision for an address being added right now.
+    change {ReactiveProxy.Accounts.Changes.InvalidateProxyUserAuthCache, field: :proxy_user_id},
+      on: [:create, :update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
