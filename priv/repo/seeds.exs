@@ -5,34 +5,10 @@
 # This will create an initial admin user and proxy user for new installations.
 
 # Get or create the default tenant first
-require Ash.Query
-
-existing_tenant =
-  ReactiveProxy.Accounts.Tenant
-  |> Ash.Query.filter(name: "Default Organization")
-  |> Ash.read_one(authorize?: false)
-
-default_tenant =
-  case existing_tenant do
-    {:ok, tenant} when not is_nil(tenant) ->
-      tenant
-
-    _ ->
-      # Create default tenant if it doesn't exist
-      Ash.Seed.seed!(ReactiveProxy.Accounts.Tenant, %{
-        name: "Default Organization",
-        ignored_hosts: [],
-        mask_headers: [],
-        mask_query_params: [],
-        mask_body_patterns: [],
-        allow_filter_on_masked_data: false,
-        redaction_enabled: false,
-        redact_headers: [],
-        redact_query_params: [],
-        redact_body_patterns: [],
-        save_large_payload_to_file_domains: []
-      })
-  end
+# Creation lives in ReactiveProxy.Seeds so it can be tested. It goes through
+# the :create action, which applies the configured :default_settings — the
+# tenant must not be seeded with explicit empty masking lists.
+default_tenant = ReactiveProxy.Seeds.default_tenant!()
 
 # Check if any users exist
 existing_users =
