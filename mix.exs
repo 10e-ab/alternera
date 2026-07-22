@@ -122,7 +122,10 @@ defmodule ReactiveProxy.MixProject do
       # Log rotation is handled by Erlang's built-in :logger_std_h handlers
       # No external dependencies needed (OTP 21+)
       {:oban, "~> 2.20"},
-      {:oban_web, "~> 2.11", only: [:dev, :test]},
+      # Included in all envs (like live_dashboard) so the router compiles in
+      # prod: the dead `if dev_routes` branch still expands `import
+      # Oban.Web.Router`. The /dev/oban routes themselves stay dev/test-only.
+      {:oban_web, "~> 2.11"},
       {:crontab, "~> 1.1"},
 
       # Test dependencies

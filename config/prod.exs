@@ -6,7 +6,15 @@ import Config
 # which you should run after static files are built and
 # before starting your production server.
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
-  cache_static_manifest: "priv/static/cache_manifest.json"
+  cache_static_manifest: "priv/static/cache_manifest.json",
+  # force_ssl is compile-time endpoint config (validate_compile_env aborts the
+  # release if it is only set in runtime.exs). HSTS + honor the LB's
+  # X-Forwarded-Proto header so requests arriving over TLS-terminating proxies
+  # are not redirect-looped.
+  force_ssl: [
+    hsts: true,
+    rewrite_on: [:x_forwarded_proto]
+  ]
 
 # Configures Swoosh API Client
 config :swoosh, api_client: Swoosh.ApiClient.Req

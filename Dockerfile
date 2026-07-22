@@ -22,7 +22,7 @@ FROM ${BUILDER_IMAGE} AS builder
 
 # install build dependencies
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends build-essential git \
+  && apt-get install -y --no-install-recommends build-essential git nodejs npm \
   && rm -rf /var/lib/apt/lists/*
 
 # prepare build dir
@@ -47,6 +47,11 @@ COPY config/config.exs config/${MIX_ENV}.exs config/
 RUN mix deps.compile
 
 RUN mix assets.setup
+
+# JS deps (apexcharts, sortablejs) needed by mix assets.deploy. node_modules
+# is dockerignored, so this install is the only source of it in the image.
+COPY assets/package.json assets/package-lock.json assets/
+RUN npm ci --prefix assets
 
 COPY priv priv
 

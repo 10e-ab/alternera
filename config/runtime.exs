@@ -118,6 +118,24 @@ config :reactive_proxy, storage_paths: storage_paths
 config :reactive_proxy,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
+# Licensing tier at runtime. dev.exs defaults this to true (compile time);
+# releases default to the config.exs value (false) unless the env var is set.
+# Set to true only with a valid ReactiveProxy PRO license.
+if env = System.get_env("REACTIVE_PROXY_PRO") do
+  config :reactive_proxy, pro: env == "true"
+end
+
+# SSRF connect allowlist — hosts exempt from the loopback/private-address block
+# on upstream/CONNECT dials. Empty by default in a release (config.exs), which
+# blocks loopback upstreams. dev/test allow "localhost,127.0.0.1" so the load/
+# system test suites (mock upstreams on loopback) work. Set this env var
+# (comma-separated) to enable those suites against a release build, e.g. on a
+# staging/test host: SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1
+if env = System.get_env("SSRF_CONNECT_ALLOWLIST") do
+  allowlist = env |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+  config :reactive_proxy, ssrf_connect_allowlist: allowlist
+end
+
 # Feature flags from environment variables
 # These override the compile-time defaults in dev.exs/prod.exs
 feature_overrides =
@@ -550,14 +568,8 @@ if config_env() == :prod do
       ip: {0, 0, 0, 0, 0, 0, 0, 0},
       port: port
     ],
-    # Force SSL in production - redirect HTTP to HTTPS and set HSTS headers
-    # HSTS (HTTP Strict Transport Security) tells browsers to only use HTTPS
-    # This prevents man-in-the-middle attacks and protocol downgrade attacks
-    force_ssl: [
-      hsts: true,
-      # Rewrite requests that come through a reverse proxy with X-Forwarded-Proto header
-      rewrite_on: [:x_forwarded_proto]
-    ],
+    # force_ssl lives in config/prod.exs — it is compile-time endpoint config;
+    # setting it here makes the release abort boot on validate_compile_env.
     secret_key_base: secret_key_base,
     live_view: [signing_salt: live_view_signing_salt]
 
