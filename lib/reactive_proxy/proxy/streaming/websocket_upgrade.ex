@@ -58,8 +58,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
-  alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
+  alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Proxy.WebSocketFrameRecorder
   alias ReactiveProxy.Proxy.WebSocketRecorder
   alias ReactiveProxy.SSL.CertificateVerifier

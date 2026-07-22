@@ -39,12 +39,18 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
     end
 
     test "handles concurrent increments correctly", %{tenant: tenant, server: server} do
+      # Use a wide window for the same reason as the get_counter test below:
+      # windows are calendar-aligned, so a :second counter starting at .997s
+      # gets a 3 ms window. Spawning and awaiting 100 tasks reliably outruns
+      # that on a loaded CI runner — the increments split across the boundary
+      # and the read lands in a fresh (zero) window. The contract under test
+      # is atomic counting, not window width.
       # Spawn 100 concurrent processes to increment counter
       # Pass server name to each task since process dictionary isn't inherited
       tasks =
         for _ <- 1..100 do
           Task.async(fn ->
-            GenServer.cast(server, {:increment, tenant.id, :http, :second})
+            GenServer.cast(server, {:increment, tenant.id, :http, :month})
           end)
         end
 
@@ -55,7 +61,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
       :sys.get_state(server)
 
       # Counter should be exactly 100 (atomic operations)
-      counter = RateLimitManager.get_counter(tenant.id, :http, :second)
+      counter = RateLimitManager.get_counter(tenant.id, :http, :month)
       assert counter == 100
     end
 
