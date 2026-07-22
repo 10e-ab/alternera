@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Licensing do
 
   @valid_features ~w(
     super_admin_bypass
+    multi_user
     multi_tenant
     compiled_rules
     compiled_proxy_users

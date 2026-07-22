@@ -23,12 +23,19 @@ defmodule ReactiveProxy.Policies.SharesTenantWithActor do
     # `^actor(:id)` (template, filled by Ash) rather than eager `^actor.id`:
     # the generated `strict_check(nil, …)` probes this filter with a nil actor,
     # which must deny rather than raise on `nil.id`.
+    # The membership test is one whole-boolean fragment rather than
+    # `tenant_id in fragment("SELECT ...")`. The `in` form makes AshPostgres
+    # emit `tenant_id = ANY((SELECT ...)::uuid[])`, and Postgres cannot cast a
+    # subquery result to an array type — it fails at query time with
+    # "cannot cast type uuid to uuid[]". Writing `IN (SELECT ...)` inside the
+    # fragment keeps it a plain subquery predicate.
     Ash.Expr.expr(
       exists(
         tenant_memberships,
-        tenant_id in fragment(
-          "SELECT tenant_id FROM user_tenant_memberships WHERE user_id = ? AND role = ?",
-          ^actor(:id),
+        fragment(
+          "? IN (SELECT tenant_id FROM user_tenant_memberships WHERE user_id = ? AND role = ?)",
+          tenant_id,
+          type(^actor(:id), :uuid),
           ^@required_role
         )
       )

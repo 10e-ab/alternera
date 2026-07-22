@@ -416,10 +416,31 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if expr(id == ^actor(:id))
     end
 
-    # Default deny for everything else
-    policy always() do
-      forbid_if always()
+    # Free tier is a single-user installation: the seeded default admin, which
+    # can still be updated (see the self-service bypasses above). Creation is
+    # already impossible there without this policy — the super-admin bypass is
+    # PRO-gated and nothing else authorizes creates, so Ash's default deny
+    # applies — but that is emergent, not stated. Spelling it out means adding
+    # a create policy later (say, for tenant admins) cannot silently hand user
+    # creation to Free-tier installations.
+    policy action_type(:create) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :multi_user}
+      authorize_if {ReactiveProxy.Policies.SuperAdminCheck, []}
     end
+
+    # NOTE: no blanket default-deny policy here on purpose. Ash already denies
+    # when no policy condition matches (the authorization expression is
+    # "at least one non-bypass condition matched AND all matching policies
+    # authorized", seeded false), so anything not covered above — create,
+    # destroy, generic update — is still forbidden.
+    #
+    # A `policy always() do forbid_if always() end` block looks like belt-and-
+    # braces but is actively harmful: its condition matches every request while
+    # it can never authorize, so it ANDs away the action_type(:read) policy
+    # above and denies self-reads too. That broke the profile/security tab
+    # ("Failed to load user data") and therefore password changes for every
+    # non-super-admin — which on a Free-tier installation is every user, since
+    # the super-admin bypass is PRO-gated.
   end
 
   attributes do
