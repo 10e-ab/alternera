@@ -109,6 +109,40 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
     end
   end
 
+  @doc """
+  Drops cached authentications belonging to a user.
+
+  Entries are keyed by the raw API key, which never reaches the database — only
+  a hash is stored — so a revoked key cannot be located by key. The cached value
+  is the authenticated subject, so we clear by that subject's id instead: every
+  key belonging to the user is dropped and re-verified against the database on
+  the next call.
+
+  Without this, deleting or regenerating an API key left it working for the rest
+  of `api_key_cache_ttl_ms` (60s by default). Entries were only ever removed by
+  a lookup finding them expired.
+  """
+  @spec invalidate_user(String.t() | nil) :: :ok
+  def invalidate_user(nil), do: :ok
+
+  def invalidate_user(user_id) do
+    if :ets.whereis(@table) != :undefined do
+      # A match spec cannot reach inside the subject struct, so scan. This runs
+      # only on API key mutations, which are rare, and the table holds one entry
+      # per active key.
+      @table
+      |> :ets.tab2list()
+      |> Enum.each(fn
+        {key, %{id: ^user_id}, _inserted_at} -> :ets.delete(@table, key)
+        _ -> :ok
+      end)
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
   defp cache_put(api_key, subject) do
     ensure_table()
     :ets.insert(@table, {api_key, subject, System.monotonic_time(:millisecond)})

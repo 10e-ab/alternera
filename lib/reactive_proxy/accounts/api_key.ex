@@ -112,6 +112,14 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     end
   end
 
+  changes do
+    # Disabling, re-roling or deleting a key must take effect on the next
+    # request, not up to api_key_cache_ttl_ms later. :create is excluded — a
+    # brand-new key cannot already be cached.
+    change ReactiveProxy.Accounts.Changes.InvalidateApiKeyCache,
+      on: [:update, :destroy]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id

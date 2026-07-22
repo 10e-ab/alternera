@@ -132,6 +132,10 @@ defmodule ReactiveProxy.Accounts.User do
 
     update :update_admin_status do
       accept [:is_super_admin, :disabled]
+
+      # Disabling a user, or changing their super-admin status, must take effect
+      # on the next request rather than after api_key_cache_ttl_ms.
+      change {ReactiveProxy.Accounts.Changes.InvalidateApiKeyCache, field: :id}
       require_atomic? false
     end
 
@@ -441,6 +445,15 @@ defmodule ReactiveProxy.Accounts.User do
     # ("Failed to load user data") and therefore password changes for every
     # non-super-admin — which on a Free-tier installation is every user, since
     # the super-admin bypass is PRO-gated.
+  end
+
+  changes do
+    # Deleting a user must revoke their cached API key authentications too.
+    # Scoped to :destroy here; the disable path is on :update_admin_status
+    # below, deliberately not on every update — record_sign_in and preference
+    # writes fire during ordinary UI use and would flush the cache needlessly.
+    change {ReactiveProxy.Accounts.Changes.InvalidateApiKeyCache, field: :id},
+      on: [:destroy]
   end
 
   attributes do
