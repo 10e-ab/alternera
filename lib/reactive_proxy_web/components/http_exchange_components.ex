@@ -359,8 +359,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </:col>
       <:col :let={exchange} label="URL" class="flex-[4] min-w-0" field={:url} sortable>
         <div class="truncate font-mono">
-          <span class="cursor-help" title={exchange.url}>
-            {exchange.url}
+          <%!-- Query string stripped: it is shown (masked) in Query Parameters. --%>
+          <span class="cursor-help" title={display_url(exchange.url)}>
+            {display_url(exchange.url)}
           </span>
         </div>
       </:col>
@@ -526,7 +527,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <.details_field
             label="URL"
-            value={@request.url}
+            value={display_url(@request.url)}
             id={"copy-url-#{@request.id}"}
             copy
             monospace
@@ -1219,6 +1220,31 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       (Map.has_key?(exchange, :response_binary_body) and
          not match?(%Ash.NotLoaded{}, Map.get(exchange, :response_binary_body)))
   end
+
+  @doc """
+  Strips the query string from a URL for display.
+
+  Query parameters are rendered in their own "Query Parameters" section, where
+  they go through `mask_sensitive_data_with_list/4` and honour the tenant's
+  `mask_query_params` patterns. The URL itself is not masked, so showing the
+  raw query string next to it leaks exactly the values the masking config was
+  set up to hide (tokens, api keys, …). Strip it here so the masked section is
+  the only place query params are shown.
+
+  Everything from the first `?` on is dropped — a bare `?` with no query is
+  dropped too, since it carries no information.
+
+      iex> display_url("https://api.example.com/v1/x?token=secret")
+      "https://api.example.com/v1/x"
+  """
+  def display_url(url) when is_binary(url) do
+    case :binary.split(url, "?") do
+      [base, _query] -> base
+      [base] -> base
+    end
+  end
+
+  def display_url(url), do: url
 
   # Helper function to normalize exchange data structure
   defp normalize_exchange_data(%{request: request, response: response, exchange: full_exchange}) do
