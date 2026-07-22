@@ -94,6 +94,13 @@ defmodule ReactiveProxy.Proxy.AuthRateLimiter do
           # Already blocked, nothing to do
           {:blocked, blocked_until - now}
 
+        {_count, _first_failure, blocked_until} when is_integer(blocked_until) ->
+          # A previous block has expired (the guard above didn't match). Start
+          # a fresh window instead of carrying the old count forward — otherwise
+          # a single new failure would instantly re-block the IP forever.
+          :ets.insert(@failed_auth_table, {ip_key, 1, now, nil})
+          :ok
+
         {count, first_failure, _blocked_until} ->
           new_count = count + 1
 
