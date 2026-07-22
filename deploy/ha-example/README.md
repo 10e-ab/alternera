@@ -1,0 +1,123 @@
+# HA Example — HAProxy + two proxy instances
+
+A runnable, single-machine demonstration of the round-one production topology
+from `docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md` ("Production LB rollout"):
+HAProxy load-balancing **two** reactive_proxy instances, with PROXY protocol
+v1 on the proxy port and cookie-sticky HTTP (WebSocket-ready) for the web UI.
+
+The database is deliberately **not** part of this stack: both instances
+connect to the already-running dev Postgres container
+(`reactive_proxy_postgres_18`) via the external `reactive_proxy_default`
+Docker network. Multi-instance safety against a shared DB is exactly what
+PR #66 (instance identity + orphan sweeps) made safe.
+
+```
+                 ┌──────────────────────────────┐
+  curl/browser ─▶│ HAProxy (rp_ha_lb)           │
+   :8888 proxy   │  :8888 tcp, send-proxy,      │
+   :4000 UI      │        leastconn             │
+   :8404 stats   │  :4000 http, cookie sticky   │
+   :9999 API     │                              │
+                 └───────┬──────────────┬───────┘
+                         ▼              ▼
+                  ┌───────────┐  ┌───────────┐
+                  │ rp1       │  │ rp2       │   INSTANCE_ID=rp1 / rp2
+                  │ 8888/4000 │  │ 8888/4000 │   prod release image
+                  └─────┬─────┘  └─────┬─────┘
+                        └──────┬───────┘
+                               ▼
+              reactive_proxy_postgres_18 (existing dev DB)
+```
+
+## Run it
+
+```bash
+cd deploy/ha-example
+docker compose build          # first build takes a while (full prod release)
+docker compose up -d
+docker compose logs -f rp1 rp2
+```
+
+- Web UI through the LB: http://localhost:4000 (dev credentials work — same DB)
+- Proxy through the LB: `curl -x http://localhost:8888 https://example.com`
+  (authenticate with a proxy user from the dev DB: `curl -x http://USER:PASS@localhost:8888 ...`)
+- HAProxy stats: http://localhost:8404/stats — watch which node takes traffic
+
+⚠️ HAProxy publishes the **standard ports** (`8888`/`4000`) — stop the native
+dev server first; the two cannot run at the same time.
+
+## Things to try
+
+**Failover** — kill a node mid-traffic:
+
+```bash
+docker stop rp_ha_rp1      # SIGTERM → graceful drain (20s budget)
+# stats page: rp1 goes DOWN after ~2 failed checks; traffic continues on rp2
+docker start rp_ha_rp1     # rp1 returns after 2 green checks
+```
+
+**Graceful drain** — `docker stop` sends SIGTERM, which triggers the app's
+multi-phase drain (close listener → finish in-flight → H2 GOAWAY / WS Close →
+force-kill stragglers). `stop_grace_period: 35s` in the compose file keeps
+Docker's SIGKILL beyond the 20s drain budget — the kill-grace rule from the
+plan doc.
+
+**Stickiness** — sign in at :4000, note the `SERVERID` cookie; your LiveView
+session stays on one node. Delete the cookie and reload a few times to hop.
+
+**Stopping one node the production way (LB-first drain)** — instead of just
+killing it, drain it at the LB so it stops receiving NEW connections while
+existing tunnels ride on, then stop it once quiet:
+
+```bash
+# 1. Drain rp1 on both backends (one command per connection)
+printf "set server proxy_nodes/rp1 state drain\n" | nc -w 2 localhost 9999
+printf "set server ui_nodes/rp1 state drain\n"    | nc -w 2 localhost 9999
+# stats page now shows rp1 as DRAIN; all new traffic goes to rp2
+
+# 2. Wait for rp1's active sessions to bleed off (stats page / CSV), then:
+docker stop rp_ha_rp1        # SIGTERM → app's graceful drain handles stragglers
+
+# 3. Bring it back — after restart, clear the drain state:
+docker start rp_ha_rp1
+printf "set server proxy_nodes/rp1 state ready\n" | nc -w 2 localhost 9999
+printf "set server ui_nodes/rp1 state ready\n"    | nc -w 2 localhost 9999
+```
+
+The drain state is HAProxy-side and **survives the backend's restart** — a
+drained server stays drained until you set it `ready` again. The same actions
+are available by ticking a server in the stats web UI (`stats admin` is
+enabled — example-only, never expose that unauthenticated in production).
+Caveat: on the UI backend, `drain` still admits clients whose `SERVERID`
+cookie pins them to the draining node (that's what stickiness means); use
+`state maint` to evict them immediately instead.
+
+In production this LB-side lever pairs with the app-side preemptive drain
+(`/up` returning 503 — round-one item 2), which does the same thing from the
+node's side and works with any LB.
+
+## Deliberate limitations (this is a demo, not production)
+
+| Limitation | Production answer (plan doc) |
+|---|---|
+| Health check is `GET /` on :4000 | The unauthenticated `/up` readiness endpoint (round-one item 1 — not built yet) |
+| No preemptive drain — only SIGTERM drain | Round-one item 2 (`start_draining` hook flipping `/up` to 503) |
+| Nodes are NOT clustered | Monitor live-tail only shows traffic proxied by the node your UI session landed on; production sets `DNS_CLUSTER_QUERY` + `RELEASE_DISTRIBUTION=name` |
+| Dev-only public secrets, shared dev DB | Real secrets per environment; managed/dedicated Postgres |
+| Single machine, single HAProxy | 2–3 VMs, keepalived/VRRP HAProxy pair |
+| `X-Forwarded-Proto: https` is a lie | HAProxy terminates real TLS for the UI |
+| Per-tenant quotas/rate limits are per-instance | ≈2× configured values here — Phase 3 policy decision |
+
+## Gotchas
+
+- **Don't connect directly to an instance's :8888.** `PROXY_PROTOCOL_ENABLED=true`
+  means the listener expects a PROXY header; only HAProxy sends one.
+- **Certificate/body storage is ephemeral** (inside the containers). Leaf
+  certs are a cache and regenerate; recorded bodies above the disk threshold
+  vanish on container recreation. Fine for a demo.
+- The two instances heartbeat into `instance_registry` as `rp1`/`rp2`. After
+  you tear the stack down, their rows go stale and the orphan sweeper (any
+  live instance, e.g. the dev server) closes their leftover connection rows —
+  that's the designed behavior, not a bug.
+- Traffic recorded through this stack lands in the same dev DB you browse at
+  the dev server's monitor — expect to see it there too.

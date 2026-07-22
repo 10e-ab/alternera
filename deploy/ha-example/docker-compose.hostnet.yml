@@ -1,0 +1,71 @@
+# EXPERIMENTAL host-networked instances for running the test SUITES on macOS.
+#
+# Requires Docker Desktop "host networking" ENABLED (Settings → Resources →
+# Network). With it on, a host-networked container can reach the Mac host's
+# 127.0.0.1 (so the proxy reaches the suites' mock upstreams), while native
+# HAProxy in front supplies the real client IP via the PROXY header (Docker
+# re-originates the TCP peer as ::1, so we rely on the header, not the peer).
+#
+# Two instances on distinct ports (no SO_REUSEPORT); native HAProxy
+# (haproxy-native.cfg) fronts them on 127.0.0.1:18881/18882 (proxy) and
+# 14001/14002 (UI). DB reached via the Mac's published 127.0.0.1:5432.
+#
+#   docker compose -f docker-compose.hostnet.yml up -d
+#   ./run-haproxy.sh -D
+
+name: reactive-proxy-ha-example
+
+x-hostnet-common: &hostnet-common
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+  image: reactive_proxy:ha-example
+  restart: unless-stopped
+  network_mode: host
+  stop_grace_period: 35s
+  ulimits:
+    nofile: { soft: 65536, hard: 524288 }
+
+x-hostnet-env: &hostnet-env
+  PHX_HOST: localhost
+  # Mac-published Postgres (host networking bridges 127.0.0.1 to the Mac host).
+  DATABASE_URL: ecto://postgres:postgres@127.0.0.1:5432/reactive_proxy_dev
+  POOL_SIZE: "5"
+  TRAFFIC_POOL_SIZE: "10"
+  SEARCH_POOL_SIZE: "2"
+  OBAN_POOL_SIZE: "1"
+  SECRET_KEY_BASE: iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM
+  LIVE_VIEW_SIGNING_SALT: CRkBk+h4
+  TOKEN_SIGNING_SECRET: vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO
+  CLOAK_KEY: ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc=
+  PROXY_PROTOCOL_ENABLED: "true"
+  # Host networking makes both containers share the VM's EPMD, so identical
+  # distributed node names collide. This experiment doesn't need clustering.
+  RELEASE_DISTRIBUTION: "none"
+  REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS: "20"
+  OBSERVATORY_ENABLED: "false"
+  # The suites drive /api/test/* to reset/configure tenants and toggle metrics.
+  TEST_MODE_ENABLED: "true"
+  # The suites' mock upstreams live on loopback; a release blocks loopback
+  # dials (SSRF) unless allowlisted. Required for the suites to pass here.
+  SSRF_CONNECT_ALLOWLIST: "localhost,127.0.0.1"
+  REACTIVE_PROXY_PRO: ${REACTIVE_PROXY_PRO:-false}
+
+services:
+  rp1:
+    <<: *hostnet-common
+    container_name: rp_ha_rp1
+    environment:
+      <<: *hostnet-env
+      INSTANCE_ID: rp1
+      REACTIVE_PROXY_PORT: "18881"
+      PORT: "14001"
+
+  rp2:
+    <<: *hostnet-common
+    container_name: rp_ha_rp2
+    environment:
+      <<: *hostnet-env
+      INSTANCE_ID: rp2
+      REACTIVE_PROXY_PORT: "18882"
+      PORT: "14002"

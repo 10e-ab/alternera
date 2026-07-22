@@ -1,0 +1,130 @@
+# HA example: HAProxy in front of TWO reactive_proxy instances.
+#
+# Demonstrates the round-one production topology from
+# docs/MULTI_INSTANCE_DEPLOYMENT_PLAN.md ("Production LB rollout") on a single
+# machine. The database is NOT part of this stack — it connects to the
+# already-running dev Postgres container (`reactive_proxy_postgres_18`) over
+# the external `reactive_proxy_default` network.
+#
+# Run from this directory:
+#   docker compose build
+#   docker compose up -d
+#
+# Entry points (standard ports — the native dev server must NOT be running,
+# HAProxy takes its place on 8888/4000):
+#   http://localhost:8888   - proxy (goes through HAProxy, PROXY protocol v1)
+#   http://localhost:4000   - web UI (mode http, cookie stickiness, WS-ready)
+#   http://localhost:8404/stats - HAProxy stats (watch failover live)
+#   localhost:9999          - HAProxy runtime API (drain/ready/maint via nc)
+#
+# ⚠️ All secrets below are the PUBLIC dev-only defaults (they must match the
+# dev database this example shares). Never copy this file into a real
+# production setup — see the plan doc for the production checklist.
+
+name: reactive-proxy-ha-example
+
+x-proxy-common: &proxy-common
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+  image: reactive_proxy:ha-example
+  restart: unless-stopped
+  # Must exceed REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS + Phoenix drainers (~10s)
+  stop_grace_period: 35s
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 524288
+  networks:
+    - default
+    - rp_db
+  depends_on: []
+
+x-proxy-env: &proxy-env
+  PHX_HOST: localhost
+  PORT: "4000"
+  REACTIVE_PROXY_PORT: "8888"
+  # Dev Postgres container, reachable via its `postgres-18` network alias on
+  # the external reactive_proxy_default network.
+  DATABASE_URL: ecto://postgres:postgres@postgres-18:5432/reactive_proxy_dev
+  # Keep pools modest: 2 instances + the native dev server share
+  # max_connections=200 on the dev Postgres.
+  POOL_SIZE: "5"
+  TRAFFIC_POOL_SIZE: "10"
+  SEARCH_POOL_SIZE: "2"
+  OBAN_POOL_SIZE: "1"
+  # Dev-only public secrets — MUST match what the dev server uses, because the
+  # shared dev DB contains data encrypted/signed under them (Cloak-encrypted
+  # tenant CA keys, auth tokens). Both instances share them so LiveView
+  # tokens/cookies verify on either node.
+  SECRET_KEY_BASE: iZEGapmlBLJ5KLn2+CdDJHEHD2FVpG5bhOW4df4AW/0pyY1b3n2skfNApaXaO+oM
+  LIVE_VIEW_SIGNING_SALT: CRkBk+h4
+  TOKEN_SIGNING_SECRET: vcq3Jj0JV0F6TbPqgqZle69vgj/Dh3NO
+  CLOAK_KEY: ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc=
+  # HAProxy sends PROXY protocol v1 (send-proxy) so instances see real client
+  # IPs. NOTE: with this enabled, connecting directly to an instance's :8888
+  # (bypassing HAProxy) will NOT work — the listener expects the PROXY header.
+  PROXY_PROTOCOL_ENABLED: "true"
+  REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS: "20"
+  # Feature toggles — defaults are conservative; override in `.env` (compose
+  # reads it automatically from this directory, see .env.example).
+  OBSERVATORY_ENABLED: ${OBSERVATORY_ENABLED:-false}
+  OBSERVATORY_SCENARIOS: ${OBSERVATORY_SCENARIOS:-1,2,3,4}
+  TEST_MODE_ENABLED: ${TEST_MODE_ENABLED:-false}
+  # PRO licensing tier: DISABLED by default; enable via .env
+  # (REACTIVE_PROXY_PRO=true) only with a valid license.
+  REACTIVE_PROXY_PRO: ${REACTIVE_PROXY_PRO:-false}
+
+services:
+  rp1:
+    <<: *proxy-common
+    container_name: rp_ha_rp1
+    environment:
+      <<: *proxy-env
+      INSTANCE_ID: rp1
+    # Per-instance ports for the NATIVE HAProxy (./run-haproxy.sh) — bound to
+    # 127.0.0.1 only: with PROXY protocol enabled the app trusts the client-IP
+    # header, so these ports must not be reachable from other machines.
+    ports:
+      - "127.0.0.1:18881:8888"
+      - "127.0.0.1:14001:4000"
+
+  rp2:
+    <<: *proxy-common
+    container_name: rp_ha_rp2
+    environment:
+      <<: *proxy-env
+      INSTANCE_ID: rp2
+    ports:
+      - "127.0.0.1:18882:8888"
+      - "127.0.0.1:14002:4000"
+
+  # OPTIONAL containerized LB (docker compose --profile containerized-lb up -d).
+  # Caveat on Docker Desktop (macOS): its NAT rewrites ALL host traffic to
+  # 192.168.65.1 before it reaches this container, so source-IP-based tenant
+  # auth (and the system/load test suites, which bind 127.0.0.3/4/5) cannot
+  # work through it. Default setup is the NATIVE HAProxy (./run-haproxy.sh),
+  # which sees true loopback source IPs. Don't run both (port collision).
+  haproxy:
+    profiles: ["containerized-lb"]
+    image: haproxy:3.0-alpine
+    container_name: rp_ha_lb
+    restart: unless-stopped
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "8888:8888" # proxy (same port as the native dev server — stop it first)
+      - "4000:4000" # web UI
+      - "8404:8404" # stats
+      - "9999:9999" # runtime API (drain/ready/maint via `nc localhost 9999`)
+    depends_on:
+      - rp1
+      - rp2
+    networks:
+      - default
+
+networks:
+  # Shared with the dev docker-compose project so we can reach its Postgres.
+  rp_db:
+    external: true
+    name: reactive_proxy_default
