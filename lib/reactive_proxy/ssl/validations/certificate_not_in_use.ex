@@ -18,6 +18,7 @@ defmodule ReactiveProxy.SSL.Validations.CertificateNotInUse do
 
   require Ash.Query
 
+  alias Ash.Resource.Info
   alias ReactiveProxy.SSL.Errors.CertificateInUse
 
   @reverse_site_module ReactiveProxy.Proxy.ReverseSite
@@ -32,7 +33,7 @@ defmodule ReactiveProxy.SSL.Validations.CertificateNotInUse do
   end
 
   defp in_use?(changeset) do
-    if Ash.Resource.Info.resource?(@reverse_site_module) do
+    if Info.resource?(@reverse_site_module) do
       cert_id = changeset.data.id
       tenant_id = changeset.data.tenant_id
 

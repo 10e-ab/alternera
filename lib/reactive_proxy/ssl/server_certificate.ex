@@ -22,6 +22,8 @@ defmodule ReactiveProxy.SSL.ServerCertificate do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  alias ReactiveProxy.SSL.Errors.FeatureNotLicensed
+
   postgres do
     table "server_certificates"
     repo ReactiveProxy.Repo
@@ -163,7 +165,7 @@ defmodule ReactiveProxy.SSL.ServerCertificate do
       authorize_if always()
 
       error_message fn _subject, _context ->
-        ReactiveProxy.SSL.Errors.FeatureNotLicensed.exception(feature: :reverse_proxy)
+        FeatureNotLicensed.exception(feature: :reverse_proxy)
       end
     end
 

@@ -223,6 +223,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.ReverseEchoUpstream
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias X509.Certificate.Extension
 
   require Ash.Query
   require Logger
@@ -356,7 +357,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
       X509.Certificate.self_signed(key, "/CN=#{hostname}",
         template: :server,
         extensions: [
-          subject_alt_name: X509.Certificate.Extension.subject_alt_name([hostname])
+          subject_alt_name: Extension.subject_alt_name([hostname])
         ]
       )
 

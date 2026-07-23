@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
+  alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Telemetry.PassthroughMetrics
@@ -87,7 +88,7 @@ defmodule ReactiveProxy.Application do
 
     # Reverse-proxy vhost + cert-path ETS tables owned here so cached sites
     # survive ReverseProxy.SiteCache restarts (feature 026, same pattern)
-    ReactiveProxy.ReverseProxy.SiteCache.init_tables()
+    SiteCache.init_tables()
 
     # Record this application start's boot time. ConnectionCleanupWorker uses
     # it as the sweep cutoff: only connection rows inserted BEFORE this boot

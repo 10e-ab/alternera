@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyToolsTest do
   alias ReactiveProxy.Proxy.ReverseSite
   alias ReactiveProxy.ReverseProxyTestHelpers
   alias ReactiveProxy.SSL.ServerCertificate
+  alias ReactiveProxy.SSL.TenantCaProvisioner
   alias ReactiveProxy.TestHelpers
 
   setup do
@@ -117,7 +118,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyToolsTest do
       # The tenant-create CA hook is a no-op under the SQL sandbox, so the
       # active CA is provisioned explicitly here.
       assert {:ok, _ca} =
-               ReactiveProxy.SSL.TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+               TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
 
       hostname = ReverseProxyTestHelpers.unique_hostname("gen")
 

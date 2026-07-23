@@ -72,7 +72,9 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
         }
       )
 
-      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :connection], _, metadata}
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :connection], _,
+                      %{tenant_id: ^tenant_id} = metadata}
+
       assert metadata.tenant_id == tenant_id
 
       # Test fallback event
@@ -89,7 +91,9 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
         }
       )
 
-      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :fallback], _, metadata}
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :fallback], _,
+                      %{tenant_id: ^tenant_id} = metadata}
+
       assert metadata.tenant_id == tenant_id
 
       # Test HTTP event
@@ -107,7 +111,9 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
         }
       )
 
-      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :http], _, metadata}
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :http], _,
+                      %{tenant_id: ^tenant_id} = metadata}
+
       assert metadata.tenant_id == tenant_id
 
       # Test tunnel_bytes event
@@ -125,7 +131,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
       )
 
       assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_bytes], _,
-                      metadata}
+                      %{tenant_id: ^tenant_id} = metadata}
 
       assert metadata.tenant_id == tenant_id
 
@@ -148,7 +154,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
       )
 
       assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_closed], _,
-                      metadata}
+                      %{tenant_id: ^tenant_id} = metadata}
 
       assert metadata.tenant_id == tenant_id
     end
@@ -269,10 +275,17 @@ defmodule ReactiveProxy.Telemetry.PassthroughTenantTest do
         }
       )
 
-      # Verify all events have the same tenant_id
-      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :connection], _, meta1}
-      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_bytes], _, meta2}
-      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_closed], _, meta3}
+      # Verify all events have the same tenant_id. Pin this test's tenant_id in
+      # each pattern: the telemetry handler is VM-global, so a concurrent async
+      # test emitting passthrough events would otherwise be matched here first.
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :connection], _,
+                      %{tenant_id: ^tenant_id} = meta1}
+
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_bytes], _,
+                      %{tenant_id: ^tenant_id} = meta2}
+
+      assert_receive {:telemetry_event, [:reactive_proxy, :passthrough, :tunnel_closed], _,
+                      %{tenant_id: ^tenant_id} = meta3}
 
       assert meta1.tenant_id == tenant_id
       assert meta2.tenant_id == tenant_id

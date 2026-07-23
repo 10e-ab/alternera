@@ -170,14 +170,12 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   # ── Routing (contracts/ingress_behavior.md) ──────────────────────────
 
   defp resolve_route(parsed, pinned_entry, client_ip) do
-    cond do
-      connect_method?(parsed.method) ->
-        {:refuse, 405,
-         "CONNECT refused on reverse listener (client=#{client_ip} " <>
-           "target=#{inspect(parsed.path)}) — never tunneled"}
-
-      true ->
-        route_by_host(parsed, pinned_entry, client_ip)
+    if connect_method?(parsed.method) do
+      {:refuse, 405,
+       "CONNECT refused on reverse listener (client=#{client_ip} " <>
+         "target=#{inspect(parsed.path)}) — never tunneled"}
+    else
+      route_by_host(parsed, pinned_entry, client_ip)
     end
   end
 
@@ -186,14 +184,12 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
     case SiteCache.match(host) do
       {:ok, host_site} ->
-        cond do
-          pinned_entry != nil and host_site.site_id != pinned_entry.site_id ->
-            {:refuse, 421,
-             "SNI/Host cross-site mismatch (client=#{client_ip} " <>
-               "sni_site=#{pinned_entry.hostname} host=#{host}) — FR-003"}
-
-          true ->
-            check_absolute_form(parsed, host_site, client_ip)
+        if pinned_entry != nil and host_site.site_id != pinned_entry.site_id do
+          {:refuse, 421,
+           "SNI/Host cross-site mismatch (client=#{client_ip} " <>
+             "sni_site=#{pinned_entry.hostname} host=#{host}) — FR-003"}
+        else
+          check_absolute_form(parsed, host_site, client_ip)
         end
 
       :no_match ->

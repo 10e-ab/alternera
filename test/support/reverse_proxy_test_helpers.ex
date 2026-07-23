@@ -168,7 +168,10 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
   before the write returns.
   """
   def refresh_site_cache do
-    # apply/3 keeps the compiler from warning about the not-yet-existing module
+    # apply/3 keeps this shared helper free of a compile-time dependency on the
+    # reverse-proxy modules (see moduledoc); the arity is fixed, so Credo's
+    # Apply check is suppressed here rather than obeyed.
+    # credo:disable-for-next-line Credo.Check.Refactor.Apply
     apply(ReactiveProxy.ReverseProxy.SiteCache, :refresh, [])
   end
 

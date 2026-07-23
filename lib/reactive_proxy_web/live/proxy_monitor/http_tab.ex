@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
+  alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
@@ -52,7 +53,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      # nothing.
      |> assign(
        :reverse_proxy_enabled,
-       ReactiveProxy.ReverseProxy.SiteCache.installation_enabled?()
+       SiteCache.installation_enabled?()
      )
      |> assign(:filters, default_filters())
      |> assign(:filters_lowercase, precompute_lowercase_filters(default_filters()))
