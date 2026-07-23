@@ -292,9 +292,23 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
             # ConnectionAdmission's monitor when this handler exits.
             :hijacked
 
-          _other ->
+          other ->
             # The codec has closed/flushed the inbound; close_socket is
-            # idempotent and releases this handler's tenant slot.
+            # idempotent and releases this handler's tenant slot. An error-shaped
+            # return (e.g. an upstream connect failure the codec surfaced as
+            # 502/503) is logged so reverse-ingress upstream failures are visible
+            # in logs/error.log without reproducing them live.
+            case other do
+              {:error, reason} ->
+                Logger.warning(
+                  "[ReverseProxy.Ingress] forwarder returned error " <>
+                    "(tenant=#{entry.tenant_id} site=#{entry.site_id}): #{inspect(reason)}"
+                )
+
+              _ ->
+                :ok
+            end
+
             ProxyHelpers.close_socket(socket)
             :ok
         end

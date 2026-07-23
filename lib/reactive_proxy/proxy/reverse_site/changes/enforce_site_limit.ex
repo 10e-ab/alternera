@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.EnforceSiteLimit do
   alias ReactiveProxy.Proxy.ReverseSite.Errors.SiteLimitReached
 
   require Ash.Query
+  require Logger
 
   @default_limit 10
 
@@ -49,8 +50,16 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.EnforceSiteLimit do
 
   defp max_reverse_sites(tenant_id) do
     case Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false) do
-      {:ok, tenant} -> Map.get(tenant, :max_reverse_sites, @default_limit) || @default_limit
-      {:error, _reason} -> @default_limit
+      {:ok, tenant} ->
+        Map.get(tenant, :max_reverse_sites, @default_limit) || @default_limit
+
+      {:error, reason} ->
+        Logger.warning(
+          "[EnforceSiteLimit] could not load tenant #{inspect(tenant_id)} to read " <>
+            "max_reverse_sites; falling back to default #{@default_limit}: #{inspect(reason)}"
+        )
+
+        @default_limit
     end
   end
 end

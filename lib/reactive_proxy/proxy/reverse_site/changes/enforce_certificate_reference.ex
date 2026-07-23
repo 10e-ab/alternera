@@ -22,6 +22,8 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.EnforceCertificateReference do
 
   alias ReactiveProxy.Proxy.ReverseSite.Errors.InvalidCertificateReference
 
+  require Logger
+
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.before_action(changeset, &check/1)
@@ -42,7 +44,15 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.EnforceCertificateReference do
           {:ok, _certificate} ->
             changeset
 
-          {:error, _reason} ->
+          {:error, reason} ->
+            # Fires for a genuinely missing certificate, a cross-tenant
+            # reference (the get is tenant-scoped), or a transient lookup error
+            # — indistinguishable to the caller, so log the real reason.
+            Logger.warning(
+              "[EnforceCertificateReference] certificate #{inspect(cert_id)} not " <>
+                "resolvable for tenant #{inspect(tenant_id)}: #{inspect(reason)}"
+            )
+
             Ash.Changeset.add_error(
               changeset,
               InvalidCertificateReference.exception(server_certificate_id: cert_id)

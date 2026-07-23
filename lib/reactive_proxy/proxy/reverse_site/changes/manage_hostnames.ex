@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
   alias ReactiveProxy.Proxy.ReverseSiteHostname
 
   require Ash.Query
+  require Logger
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -123,8 +124,21 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
       |> Ash.Changeset.for_create(:create, attrs)
       |> Ash.create(authorize?: false)
       |> case do
-        {:ok, _hostname_record} -> {:cont, :ok}
-        {:error, _reason} -> {:halt, {:error, HostnameTaken.exception(hostname: hostname)}}
+        {:ok, _hostname_record} ->
+          {:cont, :ok}
+
+        {:error, reason} ->
+          # The expected failure here is the unique-index violation from a
+          # concurrent claim of the same exact hostname, reported to the caller
+          # via the (non-tenant-identifying) hostname string. Log the real
+          # reason so a genuine bug/DB error isn't silently misreported as
+          # "hostname taken".
+          Logger.warning(
+            "[ManageHostnames] insert of hostname #{inspect(hostname)} failed; " <>
+              "reporting as hostname_taken: #{inspect(reason)}"
+          )
+
+          {:halt, {:error, HostnameTaken.exception(hostname: hostname)}}
       end
     end)
   end
