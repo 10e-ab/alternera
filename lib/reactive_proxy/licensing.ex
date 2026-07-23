@@ -68,6 +68,27 @@ defmodule ReactiveProxy.Licensing do
           "Unknown feature: #{inspect(feature)}. Valid features: #{inspect(@valid_features)}"
   end
 
+  @doc """
+  Returns `true` when `value` differs from the declared default of `field` on
+  the given Ash resource.
+
+  License gates use this to let writes that move a field *back to* its
+  free-tier default (nil / false / `:any` / …) through even when the feature is
+  disabled — otherwise a downgraded install would be locked into licensed
+  settings it can no longer change. Every install starts at the attribute
+  defaults, so "attribute default" and "free-tier default" are the same value.
+
+  Unknown fields and function defaults (which can't be compared statically)
+  conservatively count as non-default, i.e. the gate applies.
+  """
+  @spec sets_non_default?(module(), atom(), term()) :: boolean()
+  def sets_non_default?(resource, field, value) do
+    case Ash.Resource.Info.attribute(resource, field) do
+      %{default: default} when not is_function(default) -> value != default
+      _ -> true
+    end
+  end
+
   @boot_snapshot_key {__MODULE__, :boot_features}
 
   @doc """

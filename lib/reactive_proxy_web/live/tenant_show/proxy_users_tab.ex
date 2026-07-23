@@ -259,25 +259,39 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         %{"user-id" => user_id, "type" => type, "version" => version_str},
         socket
       ) do
-    tenant_id = socket.assigns.tenant.id
-    current_user = socket.assigns.current_user
     version = parse_version(version_str)
-    attr_key = version_type_to_attr(type)
 
-    case get_proxy_user(user_id, tenant_id, current_user) do
-      {:ok, proxy_user} ->
-        apply_user_version_update(
-          socket,
-          proxy_user,
-          attr_key,
-          version,
-          type,
-          tenant_id,
-          current_user
-        )
+    # Only PINNING a version is licensed — clearing the pin (version nil =
+    # tenant default) reverts to the free-tier default and must stay possible
+    # after a license lapse.
+    if not is_nil(version) and
+         not ReactiveProxy.Licensing.feature_enabled?(:compiled_proxy_users) do
+      Logger.warning(
+        "[ProxyUsersTab] update_user_version blocked: :compiled_proxy_users feature not licensed (user_id=#{user_id}, type=#{type})"
+      )
 
-      _ ->
-        {:noreply, socket}
+      notify_parent({:error, "Compiled proxy user versions are not available"})
+      {:noreply, socket}
+    else
+      tenant_id = socket.assigns.tenant.id
+      current_user = socket.assigns.current_user
+      attr_key = version_type_to_attr(type)
+
+      case get_proxy_user(user_id, tenant_id, current_user) do
+        {:ok, proxy_user} ->
+          apply_user_version_update(
+            socket,
+            proxy_user,
+            attr_key,
+            version,
+            type,
+            tenant_id,
+            current_user
+          )
+
+        _ ->
+          {:noreply, socket}
+      end
     end
   end
 

@@ -519,22 +519,73 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
     attrs = Map.reject(arguments, fn {_k, v} -> is_nil(v) end)
 
-    if map_size(attrs) == 0 do
-      {:ok, format_tenant_settings(tenant)}
-    else
-      case Ash.update(tenant, attrs, Keyword.put(opts, :action, action_name)) do
-        {:ok, updated} ->
-          {:ok, format_tenant_settings(updated)}
+    case gate_licensed_fields(attrs, action_name) do
+      {:error, reason} ->
+        {:error, reason}
 
-        {:error, error} ->
-          Logger.error("Failed to update tenant (#{action_name}): #{inspect(error)}")
-          {:error, "Failed to update: #{inspect(error)}"}
-      end
+      {:ok, attrs} ->
+        if map_size(attrs) == 0 do
+          {:ok, format_tenant_settings(tenant)}
+        else
+          case Ash.update(tenant, attrs, Keyword.put(opts, :action, action_name)) do
+            {:ok, updated} ->
+              {:ok, format_tenant_settings(updated)}
+
+            {:error, error} ->
+              Logger.error("Failed to update tenant (#{action_name}): #{inspect(error)}")
+              {:error, "Failed to update: #{inspect(error)}"}
+          end
+        end
     end
   rescue
     error ->
       Logger.error("Error in #{action_name}: #{Exception.message(error)}")
       {:error, "Error processing request: #{Exception.message(error)}"}
+  end
+
+  # Several tenant-setting groups are licensed. do_update runs with
+  # authorize?: false (see load_tenant), so the Tenant resource's data-layer
+  # policies do NOT apply on this path — gate the licensed fields explicitly.
+  # Rate limiting has a dedicated action, so reject the whole call; protocol
+  # bridging shares its action with free-tier fields, so strip only the gated
+  # fields and let the rest through. In both cases only fields set to a
+  # NON-default value are gated — reverting to the free-tier default (e.g.
+  # rate_limit_enabled: false, protocol_bridging: :any) must stay possible
+  # after a license lapse. See Licensing.sets_non_default?/3.
+  defp gate_licensed_fields(attrs, :update_rate_limits) do
+    if non_default_fields(attrs, @rate_limit_fields) != [] and
+         not ReactiveProxy.Licensing.feature_enabled?(:rate_limiting) do
+      Logger.warning("MCP update_tenant_rate_limits blocked: :rate_limiting not enabled")
+      {:error, "Rate limiting requires a license"}
+    else
+      {:ok, attrs}
+    end
+  end
+
+  defp gate_licensed_fields(attrs, :update_protocol) do
+    bridging_fields = [:protocol_bridging, :allowed_protocol_bridges]
+    gated = non_default_fields(attrs, bridging_fields)
+
+    if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging) do
+      Logger.warning(
+        "MCP update_tenant_protocol: stripping #{inspect(gated)}, :protocol_bridging not enabled"
+      )
+
+      {:ok, Map.drop(attrs, gated)}
+    else
+      {:ok, attrs}
+    end
+  end
+
+  defp gate_licensed_fields(attrs, _action_name), do: {:ok, attrs}
+
+  # Fields present in attrs whose value differs from the Tenant attribute
+  # default (= the free-tier default).
+  defp non_default_fields(attrs, fields) do
+    Enum.filter(fields, fn field ->
+      Map.has_key?(attrs, field) and
+        ReactiveProxy.Licensing.sets_non_default?(Tenant, field, Map.get(attrs, field))
+    end)
   end
 
   defp format_tenant_settings(tenant) do

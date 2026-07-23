@@ -563,6 +563,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
 
       run fn input, context ->
         try do
+          ensure_multi_tenant_enabled!()
           {_actor, tenant_id, opts} = extract_context(context)
 
           attrs = %{
@@ -606,6 +607,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
 
       run fn input, context ->
         try do
+          ensure_multi_tenant_enabled!()
           {_actor, tenant_id, opts} = extract_context(context)
 
           case Ash.get(UserTenantMembership, input.arguments[:membership_id], get_opts(opts)) do
@@ -650,6 +652,9 @@ defmodule ReactiveProxy.Mcp.AdminTools do
 
       run fn input, context ->
         try do
+          # Deliberately NOT license-gated: removing a member moves back toward
+          # the free-tier single-user shape, and must stay possible after a
+          # license lapse (adding/updating members stays gated).
           {_actor, tenant_id, opts} = extract_context(context)
 
           case Ash.get(UserTenantMembership, input.arguments[:membership_id], get_opts(opts)) do
@@ -1345,6 +1350,19 @@ defmodule ReactiveProxy.Mcp.AdminTools do
   # Ash.get needs error?: false to return {:ok, nil} instead of {:error, NotFound}.
   # This option is invalid for Ash.read/Ash.destroy, so only use for Ash.get calls.
   defp get_opts(opts), do: Keyword.put(opts, :error?, false)
+
+  # Tenant-membership management is a licensed feature (:multi_tenant). These MCP
+  # tools run with authorize?: false (see extract_context), so the
+  # UserTenantMembership data-layer policy does NOT apply here — gate explicitly.
+  # Only add/update are gated; remove_tenant_member stays open (it moves back
+  # toward the free-tier single-user shape).
+  # Raised message is surfaced/logged by each action's rescue clause.
+  defp ensure_multi_tenant_enabled! do
+    unless ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do
+      Logger.warning("Tenant-membership MCP action blocked: :multi_tenant not enabled")
+      raise "Managing tenant members requires a license"
+    end
+  end
 
   # Formatters
 

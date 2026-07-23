@@ -1,0 +1,328 @@
+defmodule ReactiveProxy.LicensingEnforcementTest do
+  @moduledoc """
+  Regression tests: licensed features must be blocked at the action/data layer on
+  the free tier, not merely hidden in the UI. Each test flips the relevant feature
+  off (via the `:features` config override, `pro` stays true so *other* features
+  remain enabled) and asserts the enforcing entry path denies the operation. A
+  positive control (feature on) is included wherever cheap, so a test can't pass
+  just because the setup errored for an unrelated reason.
+
+  Covers the six leaks fixed alongside `docs/LICENSED_FEATURES.md`:
+  `multi_tenant`, `test_staleness`, `rate_limiting`, `compiled_rules`,
+  `compiled_proxy_users`, `protocol_bridging`.
+
+  Also covers the inverse guarantee: moves BACK to the free-tier default
+  (disable rate limiting, bridging policy → :any, clear a version pin, remove a
+  member, deactivate compiled rules) must stay allowed with the feature off, so
+  a downgraded install is never locked into licensed settings.
+  """
+  use ReactiveProxy.DataCase, async: false
+
+  alias ReactiveProxy.TestHelpers
+  alias ReactiveProxy.Mcp.{AdminTools, RulesTools, SettingsTools}
+  alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.RoutingRules.CompilationSupervisor
+  alias ReactiveProxy.Testing.TestUpdateCandidate
+  alias ReactiveProxy.Workers.TestStalenessChecker
+
+  # Run `fun` with a single licensing feature forced off. Preserves any other
+  # keys already in the `:features` config (e.g. probes_enabled) and restores the
+  # original value afterward.
+  defp with_feature_disabled(feature, fun) do
+    original = Application.get_env(:reactive_proxy, :features)
+
+    base =
+      case original do
+        m when is_map(m) -> m
+        kw when is_list(kw) -> Map.new(kw)
+        _ -> %{}
+      end
+
+    Application.put_env(:reactive_proxy, :features, Map.put(base, feature, false))
+
+    try do
+      fun.()
+    after
+      if is_nil(original),
+        do: Application.delete_env(:reactive_proxy, :features),
+        else: Application.put_env(:reactive_proxy, :features, original)
+    end
+  end
+
+  # MCP tools are Ash generic actions authorized by ApiKeyRole, which only
+  # inspects actor.__metadata__.api_key.role — a plain-map actor suffices.
+  defp api_actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
+
+  defp run_mcp(mod, action, args, tenant, role) do
+    mod
+    |> Ash.ActionInput.for_action(action, args, actor: api_actor(role), tenant: tenant.id)
+    |> Ash.run_action()
+  end
+
+  setup do
+    {:ok, tenant: TestHelpers.create_tenant()}
+  end
+
+  describe "multi_tenant" do
+    test "MCP add_tenant_member is blocked when disabled", %{tenant: tenant} do
+      user = TestHelpers.create_user()
+
+      # Positive control: allowed when the feature is on.
+      assert {:ok, _} =
+               run_mcp(
+                 AdminTools,
+                 :add_tenant_member,
+                 %{user_id: user.id, role: :tenant_admin},
+                 tenant,
+                 :tenant_admin
+               )
+
+      other = TestHelpers.create_user()
+
+      with_feature_disabled(:multi_tenant, fn ->
+        assert {:error, _} =
+                 run_mcp(
+                   AdminTools,
+                   :add_tenant_member,
+                   %{user_id: other.id, role: :tenant_admin},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+    end
+
+    test "data-layer UserTenantMembership create is forbidden when disabled", %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+      new_user = TestHelpers.create_user()
+
+      with_feature_disabled(:multi_tenant, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 UserTenantMembership
+                 |> Ash.Changeset.for_create(
+                   :create,
+                   %{user_id: new_user.id, tenant_id: tenant.id, role: :test_admin},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.create(tenant: tenant.id)
+      end)
+    end
+
+    test "membership destroy stays allowed when disabled (revert to free tier)", %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+      other = TestHelpers.create_user()
+      membership = TestHelpers.create_membership(other, tenant, "test_admin")
+
+      with_feature_disabled(:multi_tenant, fn ->
+        assert :ok = UserTenantMembership.destroy(membership, actor: admin, tenant: tenant.id)
+      end)
+    end
+  end
+
+  describe "rate_limiting" do
+    test "MCP update_tenant_rate_limits is blocked when disabled", %{tenant: tenant} do
+      with_feature_disabled(:rate_limiting, fn ->
+        assert {:error, _} =
+                 run_mcp(
+                   SettingsTools,
+                   :update_tenant_rate_limits,
+                   %{rate_limit_enabled: true},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+
+      # Verify it did NOT persist.
+      {:ok, reloaded} = Ash.get(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+      refute reloaded.rate_limit_enabled
+    end
+
+    test "disabling rate limiting stays allowed when disabled (revert to free tier)", %{
+      tenant: tenant
+    } do
+      # Simulate a licensed install that enabled rate limiting, then downgraded.
+      # (Enabling requires at least one configured limit.)
+      {:ok, tenant} =
+        Ash.update(tenant, %{rate_limit_enabled: true, rate_limit_http_per_second: 100},
+          action: :update_rate_limits,
+          authorize?: false
+        )
+
+      with_feature_disabled(:rate_limiting, fn ->
+        assert {:ok, _} =
+                 run_mcp(
+                   SettingsTools,
+                   :update_tenant_rate_limits,
+                   %{rate_limit_enabled: false},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+
+      {:ok, reloaded} = Ash.get(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+      refute reloaded.rate_limit_enabled
+    end
+
+    test "data-layer rate_limit_enabled -> false is allowed when disabled", %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      {:ok, tenant} =
+        Ash.update(tenant, %{rate_limit_enabled: true, rate_limit_http_per_second: 100},
+          action: :update_rate_limits,
+          authorize?: false
+        )
+
+      with_feature_disabled(:rate_limiting, fn ->
+        assert {:ok, updated} =
+                 Ash.update(tenant, %{rate_limit_enabled: false},
+                   action: :update_rate_limits,
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+
+        refute updated.rate_limit_enabled
+      end)
+    end
+  end
+
+  describe "protocol_bridging" do
+    test "MCP update_tenant_protocol strips the bridging policy when disabled", %{tenant: tenant} do
+      with_feature_disabled(:protocol_bridging, fn ->
+        run_mcp(
+          SettingsTools,
+          :update_tenant_protocol,
+          %{protocol_bridging: :same_only},
+          tenant,
+          :tenant_admin
+        )
+      end)
+
+      {:ok, reloaded} = Ash.get(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+      # Stripped -> stays at the default (:any), never :same_only.
+      assert reloaded.protocol_bridging in [nil, :any]
+    end
+
+    test "reverting the bridging policy to :any stays allowed when disabled", %{tenant: tenant} do
+      # Simulate a licensed install that restricted bridging, then downgraded.
+      {:ok, tenant} =
+        Ash.update(tenant, %{protocol_bridging: :same_only},
+          action: :update_protocol,
+          authorize?: false
+        )
+
+      with_feature_disabled(:protocol_bridging, fn ->
+        assert {:ok, _} =
+                 run_mcp(
+                   SettingsTools,
+                   :update_tenant_protocol,
+                   %{protocol_bridging: :any},
+                   tenant,
+                   :tenant_admin
+                 )
+      end)
+
+      {:ok, reloaded} = Ash.get(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+      assert reloaded.protocol_bridging == :any
+    end
+  end
+
+  describe "compiled_rules" do
+    test "CompilationSupervisor.compile_tenant is blocked when disabled", %{tenant: tenant} do
+      with_feature_disabled(:compiled_rules, fn ->
+        assert {:error, :feature_not_enabled} = CompilationSupervisor.compile_tenant(tenant.id)
+      end)
+    end
+
+    test "MCP deactivate_rules stays allowed when disabled (revert to interpreted)", %{
+      tenant: tenant
+    } do
+      with_feature_disabled(:compiled_rules, fn ->
+        # No compiled rules exist for this tenant; the point is that the call
+        # proceeds past the license gate instead of erroring with
+        # "Rule compilation requires a license".
+        assert {:ok, %{status: "idle"}} =
+                 run_mcp(RulesTools, :deactivate_rules, %{}, tenant, :tenant_admin)
+      end)
+    end
+  end
+
+  describe "compiled_proxy_users" do
+    test "data-layer version pin is forbidden when disabled", %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+      proxy_user = TestHelpers.create_proxy_user(tenant)
+
+      with_feature_disabled(:compiled_proxy_users, fn ->
+        assert {:error, %Ash.Error.Forbidden{}} =
+                 proxy_user
+                 |> Ash.Changeset.for_update(:update, %{mock_version: 1},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.update(actor: admin, authorize?: true, tenant: tenant.id)
+      end)
+    end
+
+    test "clearing a version pin stays allowed when disabled (revert to free tier)", %{
+      tenant: tenant
+    } do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+      proxy_user = TestHelpers.create_proxy_user(tenant)
+
+      # Simulate a licensed install that pinned a version, then downgraded.
+      {:ok, pinned} =
+        Ash.update(proxy_user, %{mock_version: 1}, authorize?: false, tenant: tenant.id)
+
+      with_feature_disabled(:compiled_proxy_users, fn ->
+        assert {:ok, cleared} =
+                 pinned
+                 |> Ash.Changeset.for_update(:update, %{mock_version: nil},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.update(actor: admin, authorize?: true, tenant: tenant.id)
+
+        assert is_nil(cleared.mock_version)
+      end)
+    end
+  end
+
+  describe "test_staleness" do
+    test "worker returns a tagged {:ok, _} (not bare :ok) when disabled", %{tenant: tenant} do
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => Ecto.UUID.generate()}}
+
+      with_feature_disabled(:test_staleness, fn ->
+        assert {:ok, %{skipped: true}} = TestStalenessChecker.perform(job)
+      end)
+    end
+
+    test "data-layer TestUpdateCandidate create is forbidden when disabled", %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      changeset =
+        Ash.Changeset.for_create(
+          TestUpdateCandidate,
+          :create,
+          %{
+            tenant_id: tenant.id,
+            test_id: Ecto.UUID.generate(),
+            exchange_id: Ecto.UUID.generate()
+          },
+          actor: admin,
+          tenant: tenant.id
+        )
+
+      # Positive control: the create is authorized when the feature is on.
+      assert Ash.can?(changeset, admin, tenant: tenant.id)
+
+      with_feature_disabled(:test_staleness, fn ->
+        refute Ash.can?(changeset, admin, tenant: tenant.id)
+      end)
+    end
+  end
+end

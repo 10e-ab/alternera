@@ -99,6 +99,7 @@ defmodule ReactiveProxyWeb.SystemController do
       params
       |> Map.drop(["id"])
       |> convert_atom_params()
+      |> strip_licensed_fields()
 
     case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
       {:ok, tenant} ->
@@ -438,6 +439,64 @@ defmodule ReactiveProxyWeb.SystemController do
       "tests:changes",
       {:tests_changed, tenant_id}
     )
+  end
+
+  # Licensed tenant-setting fields. This endpoint calls Tenant.update with
+  # authorize?: false, so the Tenant resource's data-layer license policies do
+  # NOT run here — strip these fields when the feature is disabled so a free-tier
+  # tenant API key can't set them via this path. Note: the streaming-bridge
+  # fields (streaming_bridge_*, bridge_refusal_action) are NOT licensed and pass
+  # through; only the protocol-bridging *policy* fields are gated.
+  @licensed_rate_limit_fields [
+    :rate_limit_enabled,
+    :rate_limit_persist_second,
+    :rate_limit_persist_minute,
+    :rate_limit_persist_hour,
+    :rate_limit_persist_day,
+    :rate_limit_persist_week,
+    :rate_limit_persist_month,
+    :rate_limit_http_per_second,
+    :rate_limit_http_per_minute,
+    :rate_limit_http_per_hour,
+    :rate_limit_http_per_day,
+    :rate_limit_http_per_week,
+    :rate_limit_http_per_month,
+    :rate_limit_websocket_per_second,
+    :rate_limit_websocket_per_minute,
+    :rate_limit_websocket_per_hour,
+    :rate_limit_websocket_per_day,
+    :rate_limit_websocket_per_week,
+    :rate_limit_websocket_per_month
+  ]
+  @licensed_bridging_fields [:protocol_bridging, :allowed_protocol_bridges]
+
+  defp strip_licensed_fields(params) do
+    params
+    |> maybe_drop_licensed_fields(@licensed_rate_limit_fields, :rate_limiting)
+    |> maybe_drop_licensed_fields(@licensed_bridging_fields, :protocol_bridging)
+  end
+
+  # Only fields set to a NON-default value are dropped — reverting to the
+  # free-tier default (rate_limit_enabled: false, protocol_bridging: :any, …)
+  # must stay possible after a license lapse. See Licensing.sets_non_default?/3.
+  defp maybe_drop_licensed_fields(params, fields, feature) do
+    if ReactiveProxy.Licensing.feature_enabled?(feature) do
+      params
+    else
+      gated =
+        Enum.filter(fields, fn field ->
+          Map.has_key?(params, field) and
+            ReactiveProxy.Licensing.sets_non_default?(Tenant, field, Map.get(params, field))
+        end)
+
+      if gated != [] do
+        Logger.warning(
+          "[SystemController] Dropping licensed fields #{inspect(gated)}: #{feature} not enabled"
+        )
+      end
+
+      Map.drop(params, gated)
+    end
   end
 
   # Convert known string params to atoms for Ash

@@ -175,37 +175,35 @@ defmodule ReactiveProxyWeb.TenantShow.UsersTab do
     end
   end
 
+  # Deliberately NOT license-gated (unlike add/update/toggle): removing a member
+  # moves back toward the free-tier single-user shape, and must stay possible
+  # after a license lapse.
   def handle_event("delete_member", %{"member-id" => member_id}, socket) do
-    if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do
-      current_user = socket.assigns.current_user
+    current_user = socket.assigns.current_user
 
-      case get_membership(member_id, current_user) do
-        {:ok, membership} ->
-          # Don't allow deleting yourself
-          if membership.user_id == current_user.id do
-            notify_parent({:error, "You cannot remove yourself from the organization"})
-            {:noreply, socket}
-          else
-            case UserTenantMembership.destroy(membership, actor: current_user) do
-              :ok ->
-                socket = load_members(socket)
-                notify_parent({:success, "Member removed successfully"})
-                {:noreply, socket}
-
-              {:error, error} ->
-                Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
-                notify_parent({:error, "Failed to remove member"})
-                {:noreply, socket}
-            end
-          end
-
-        _ ->
-          notify_parent({:error, "Member not found"})
+    case get_membership(member_id, current_user) do
+      {:ok, membership} ->
+        # Don't allow deleting yourself
+        if membership.user_id == current_user.id do
+          notify_parent({:error, "You cannot remove yourself from the organization"})
           {:noreply, socket}
-      end
-    else
-      notify_parent({:error, "This feature requires a PRO license"})
-      {:noreply, socket}
+        else
+          case UserTenantMembership.destroy(membership, actor: current_user) do
+            :ok ->
+              socket = load_members(socket)
+              notify_parent({:success, "Member removed successfully"})
+              {:noreply, socket}
+
+            {:error, error} ->
+              Logger.error("Failed to delete member #{member_id}: #{inspect(error)}")
+              notify_parent({:error, "Failed to remove member"})
+              {:noreply, socket}
+          end
+        end
+
+      _ ->
+        notify_parent({:error, "Member not found"})
+        {:noreply, socket}
     end
   end
 

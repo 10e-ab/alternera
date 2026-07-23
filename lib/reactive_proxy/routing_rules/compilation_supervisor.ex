@@ -74,6 +74,21 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
   """
   @spec compile_tenant(binary(), keyword()) :: :ok | {:error, term()}
   def compile_tenant(tenant_id, opts \\ []) do
+    # Rule compilation is a licensed feature. Gate at this single choke point so
+    # every caller (LiveView, MCP `compile_rules`, test controller) is covered —
+    # interpreted rule evaluation stays free, only compilation is blocked.
+    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
+      do_compile_tenant(tenant_id, opts)
+    else
+      Logger.warning(
+        "Rule compilation blocked for tenant #{tenant_id}: :compiled_rules feature not enabled"
+      )
+
+      {:error, :feature_not_enabled}
+    end
+  end
+
+  defp do_compile_tenant(tenant_id, opts) do
     force = Keyword.get(opts, :force, false)
     load_after_compile = Keyword.get(opts, :load_after_compile, true)
     async = Keyword.get(opts, :async, true)

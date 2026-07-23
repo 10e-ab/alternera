@@ -97,12 +97,30 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     # For create actions, we can't use expr() with relationships as the record doesn't exist yet
     # The tenant admin check should be done in the calling code (LiveView/Controller)
     # Super admin bypass above handles admin users
+    #
+    # Managing tenant memberships IS the multi_tenant feature (adding a second
+    # user to a tenant), so the whole action is gated, not just specific
+    # fields. The system-actor bypass above exempts seeding (default admin
+    # membership creation) and background jobs.
     policy action_type(:create) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :multi_tenant}
       authorize_if actor_present()
     end
 
-    # Tenant admins can update/destroy memberships for their tenant
-    policy action_type([:update, :destroy]) do
+    # Tenant admins can update memberships for their tenant.
+    # Same licensing rationale as :create above.
+    policy action_type(:update) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :multi_tenant}
+
+      authorize_if expr(
+                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
+                   )
+    end
+
+    # Destroy is deliberately NOT license-gated: removing a member moves back
+    # toward the free-tier single-user shape, and must stay possible after a
+    # license lapse (otherwise a downgraded tenant is stuck with its members).
+    policy action_type(:destroy) do
       authorize_if expr(
                      exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
                    )

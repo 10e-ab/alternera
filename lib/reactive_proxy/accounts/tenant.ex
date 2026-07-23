@@ -388,6 +388,37 @@ defmodule ReactiveProxy.Accounts.Tenant do
       forbid_if always()
     end
 
+    # Rate limiting is a licensed feature. `:update` and `:update_rate_limits`
+    # both accept the rate-limit fields, and `:update` also accepts many
+    # free-tier fields in the same request, so this only engages when a
+    # rate-limit field is actually changing to a NON-default value — it must
+    # not block an unrelated `:update` (e.g. renaming the tenant), and
+    # reverting to the free-tier default (rate_limit_enabled: false, nil
+    # thresholds) must stay possible after a license lapse.
+    # This is an EXTRA gate; the role policies below (tenant_admin membership)
+    # still apply on top of it.
+    policy [
+      action_type(:update),
+      {ReactiveProxy.Policies.ChangingAnyAttribute, attributes: @rate_limit_fields}
+    ] do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :rate_limiting}
+      authorize_if always()
+    end
+
+    # Protocol bridging is a licensed feature. Same rationale as the
+    # rate-limiting gate above: only engage when the bridging fields
+    # themselves are changing to a non-default value (reverting to :any / []
+    # stays free), since `:update` mixes them with unrelated protocol
+    # settings.
+    policy [
+      action_type(:update),
+      {ReactiveProxy.Policies.ChangingAnyAttribute,
+       attributes: [:protocol_bridging, :allowed_protocol_bridges]}
+    ] do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :protocol_bridging}
+      authorize_if always()
+    end
+
     # Tenant admins can read and update their tenant
     policy action_type(:read) do
       authorize_if relates_to_actor_via([:memberships, :user])

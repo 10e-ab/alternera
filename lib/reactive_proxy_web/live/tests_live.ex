@@ -705,63 +705,71 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
+    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
+      Logger.warning(
+        "[TestsLive] apply_update blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
+      )
 
-    try do
-      alias ReactiveProxy.Testing.TestUpdateCandidate
+      {:noreply, notify_error(socket, "Test staleness updates are not available")}
+    else
+      current_user = socket.assigns.current_user
+      tenant_id = socket.assigns.tenant_id
 
-      # Get the candidate and exchange
-      candidate =
-        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+      try do
+        alias ReactiveProxy.Testing.TestUpdateCandidate
 
-      exchange =
-        Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
-          actor: current_user,
-          tenant: tenant_id
-        )
+        # Get the candidate and exchange
+        candidate =
+          Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
 
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+        exchange =
+          Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+            actor: current_user,
+            tenant: tenant_id
+          )
 
-      # Update the test with the exchange's response
-      update_params = %{
-        status_code: exchange.status_code,
-        response_headers: exchange.response_headers,
-        response_text_body: exchange.response_text_body,
-        response_binary_body: exchange.response_binary_body,
-        response_content_type: exchange.response_content_type,
-        response_body_size: exchange.response_body_size,
-        last_updated_from_exchange_id: exchange.id
-      }
+        test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
 
-      case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
-        {:ok, _updated_test} ->
-          # Mark candidate as applied
-          TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
+        # Update the test with the exchange's response
+        update_params = %{
+          status_code: exchange.status_code,
+          response_headers: exchange.response_headers,
+          response_text_body: exchange.response_text_body,
+          response_binary_body: exchange.response_binary_body,
+          response_content_type: exchange.response_content_type,
+          response_body_size: exchange.response_body_size,
+          last_updated_from_exchange_id: exchange.id
+        }
 
-          # Update the test's update_available flag based on remaining pending candidates
-          update_test_update_available_flag(test_id, current_user, tenant_id)
+        case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
+          {:ok, _updated_test} ->
+            # Mark candidate as applied
+            TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
 
-          socket =
-            socket
-            |> assign(:show_diff_modal, false)
-            |> assign(:diff_candidate, nil)
-            |> assign(:diff_test, nil)
-            |> notify_success("Test updated successfully from exchange")
-            |> load_tests()
+            # Update the test's update_available flag based on remaining pending candidates
+            update_test_update_available_flag(test_id, current_user, tenant_id)
 
-          {:noreply, socket}
+            socket =
+              socket
+              |> assign(:show_diff_modal, false)
+              |> assign(:diff_candidate, nil)
+              |> assign(:diff_test, nil)
+              |> notify_success("Test updated successfully from exchange")
+              |> load_tests()
 
-        {:error, error} ->
-          Logger.error("Failed to apply update: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to apply update")
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to apply update: #{inspect(error)}")
+            socket = notify_error(socket, "Failed to apply update")
+            {:noreply, socket}
+        end
+      rescue
+        e ->
+          Logger.error("Exception in apply_update: #{inspect(e)}")
+          socket = notify_error(socket, "An error occurred while applying the update")
           {:noreply, socket}
       end
-    rescue
-      e ->
-        Logger.error("Exception in apply_update: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while applying the update")
-        {:noreply, socket}
     end
   end
 
@@ -770,45 +778,53 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
+    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
+      Logger.warning(
+        "[TestsLive] dismiss_update blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
+      )
 
-    try do
-      alias ReactiveProxy.Testing.TestUpdateCandidate
+      {:noreply, notify_error(socket, "Test staleness updates are not available")}
+    else
+      current_user = socket.assigns.current_user
+      tenant_id = socket.assigns.tenant_id
 
-      candidate =
-        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+      try do
+        alias ReactiveProxy.Testing.TestUpdateCandidate
 
-      case TestUpdateCandidate.dismiss_update(
-             candidate,
-             %{dismissed_reason: "User dismissed"},
-             actor: current_user,
-             tenant: tenant_id
-           ) do
-        {:ok, _dismissed_candidate} ->
-          # Update the test's update_available flag based on remaining pending candidates
-          update_test_update_available_flag(test_id, current_user, tenant_id)
+        candidate =
+          Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
 
-          socket =
-            socket
-            |> assign(:show_diff_modal, false)
-            |> assign(:diff_candidate, nil)
-            |> assign(:diff_test, nil)
-            |> notify_success("Update dismissed")
-            |> load_tests()
+        case TestUpdateCandidate.dismiss_update(
+               candidate,
+               %{dismissed_reason: "User dismissed"},
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, _dismissed_candidate} ->
+            # Update the test's update_available flag based on remaining pending candidates
+            update_test_update_available_flag(test_id, current_user, tenant_id)
 
-          {:noreply, socket}
+            socket =
+              socket
+              |> assign(:show_diff_modal, false)
+              |> assign(:diff_candidate, nil)
+              |> assign(:diff_test, nil)
+              |> notify_success("Update dismissed")
+              |> load_tests()
 
-        {:error, error} ->
-          Logger.error("Failed to dismiss update: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to dismiss update")
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to dismiss update: #{inspect(error)}")
+            socket = notify_error(socket, "Failed to dismiss update")
+            {:noreply, socket}
+        end
+      rescue
+        e ->
+          Logger.error("Exception in dismiss_update: #{inspect(e)}")
+          socket = notify_error(socket, "An error occurred while dismissing the update")
           {:noreply, socket}
       end
-    rescue
-      e ->
-        Logger.error("Exception in dismiss_update: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while dismissing the update")
-        {:noreply, socket}
     end
   end
 
@@ -817,59 +833,67 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
+    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
+      Logger.warning(
+        "[TestsLive] apply_body_only blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
+      )
 
-    try do
-      alias ReactiveProxy.Testing.TestUpdateCandidate
+      {:noreply, notify_error(socket, "Test staleness updates are not available")}
+    else
+      current_user = socket.assigns.current_user
+      tenant_id = socket.assigns.tenant_id
 
-      candidate =
-        Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
+      try do
+        alias ReactiveProxy.Testing.TestUpdateCandidate
 
-      exchange =
-        Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
-          actor: current_user,
-          tenant: tenant_id
-        )
+        candidate =
+          Ash.get!(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id)
 
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+        exchange =
+          Ash.get!(ReactiveProxy.Proxy.HttpExchange, candidate.exchange_id,
+            actor: current_user,
+            tenant: tenant_id
+          )
 
-      # Update only body-related fields
-      update_params = %{
-        response_text_body: exchange.response_text_body,
-        response_binary_body: exchange.response_binary_body,
-        response_content_type: exchange.response_content_type,
-        response_body_size: exchange.response_body_size,
-        last_updated_from_exchange_id: exchange.id
-      }
+        test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
 
-      case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
-        {:ok, _updated_test} ->
-          TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
+        # Update only body-related fields
+        update_params = %{
+          response_text_body: exchange.response_text_body,
+          response_binary_body: exchange.response_binary_body,
+          response_content_type: exchange.response_content_type,
+          response_body_size: exchange.response_body_size,
+          last_updated_from_exchange_id: exchange.id
+        }
 
-          # Update the test's update_available flag based on remaining pending candidates
-          update_test_update_available_flag(test_id, current_user, tenant_id)
+        case Test.update(test, update_params, actor: current_user, tenant: tenant_id) do
+          {:ok, _updated_test} ->
+            TestUpdateCandidate.apply_update(candidate, actor: current_user, tenant: tenant_id)
 
-          socket =
-            socket
-            |> assign(:show_diff_modal, false)
-            |> assign(:diff_candidate, nil)
-            |> assign(:diff_test, nil)
-            |> notify_success("Response body updated successfully")
-            |> load_tests()
+            # Update the test's update_available flag based on remaining pending candidates
+            update_test_update_available_flag(test_id, current_user, tenant_id)
 
-          {:noreply, socket}
+            socket =
+              socket
+              |> assign(:show_diff_modal, false)
+              |> assign(:diff_candidate, nil)
+              |> assign(:diff_test, nil)
+              |> notify_success("Response body updated successfully")
+              |> load_tests()
 
-        {:error, error} ->
-          Logger.error("Failed to apply body update: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to apply body update")
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to apply body update: #{inspect(error)}")
+            socket = notify_error(socket, "Failed to apply body update")
+            {:noreply, socket}
+        end
+      rescue
+        e ->
+          Logger.error("Exception in apply_body_only: #{inspect(e)}")
+          socket = notify_error(socket, "An error occurred while applying body update")
           {:noreply, socket}
       end
-    rescue
-      e ->
-        Logger.error("Exception in apply_body_only: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while applying body update")
-        {:noreply, socket}
     end
   end
 
@@ -878,23 +902,31 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-    skipped_headers = socket.assigns.skipped_headers
-
-    try do
-      do_apply_headers_only(
-        socket,
-        candidate_id,
-        test_id,
-        current_user,
-        tenant_id,
-        skipped_headers
+    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
+      Logger.warning(
+        "[TestsLive] apply_headers_only blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
       )
-    rescue
-      e ->
-        Logger.error("Exception in apply_headers_only: #{inspect(e)}")
-        {:noreply, notify_error(socket, "An error occurred while applying headers update")}
+
+      {:noreply, notify_error(socket, "Test staleness updates are not available")}
+    else
+      current_user = socket.assigns.current_user
+      tenant_id = socket.assigns.tenant_id
+      skipped_headers = socket.assigns.skipped_headers
+
+      try do
+        do_apply_headers_only(
+          socket,
+          candidate_id,
+          test_id,
+          current_user,
+          tenant_id,
+          skipped_headers
+        )
+      rescue
+        e ->
+          Logger.error("Exception in apply_headers_only: #{inspect(e)}")
+          {:noreply, notify_error(socket, "An error occurred while applying headers update")}
+      end
     end
   end
 
@@ -956,35 +988,43 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"test-id" => test_id, "status-code" => status_code_str},
         socket
       ) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
+    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
+      Logger.warning(
+        "[TestsLive] apply_status_code blocked: :test_staleness feature not licensed (test_id=#{test_id})"
+      )
 
-    try do
-      test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
-      status_code = String.to_integer(status_code_str)
+      {:noreply, notify_error(socket, "Test staleness updates are not available")}
+    else
+      current_user = socket.assigns.current_user
+      tenant_id = socket.assigns.tenant_id
 
-      case Test.update(test, %{status_code: status_code},
-             actor: current_user,
-             tenant: tenant_id
-           ) do
-        {:ok, updated_test} ->
-          socket =
-            socket
-            |> assign(:diff_test, updated_test)
-            |> notify_success("Status code updated to #{status_code}")
+      try do
+        test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
+        status_code = String.to_integer(status_code_str)
 
-          {:noreply, socket}
+        case Test.update(test, %{status_code: status_code},
+               actor: current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, updated_test} ->
+            socket =
+              socket
+              |> assign(:diff_test, updated_test)
+              |> notify_success("Status code updated to #{status_code}")
 
-        {:error, error} ->
-          Logger.error("Failed to apply status code: #{inspect(error)}")
-          socket = notify_error(socket, "Failed to apply status code")
+            {:noreply, socket}
+
+          {:error, error} ->
+            Logger.error("Failed to apply status code: #{inspect(error)}")
+            socket = notify_error(socket, "Failed to apply status code")
+            {:noreply, socket}
+        end
+      rescue
+        e ->
+          Logger.error("Exception in apply_status_code: #{inspect(e)}")
+          socket = notify_error(socket, "An error occurred while applying status code")
           {:noreply, socket}
       end
-    rescue
-      e ->
-        Logger.error("Exception in apply_status_code: #{inspect(e)}")
-        socket = notify_error(socket, "An error occurred while applying status code")
-        {:noreply, socket}
     end
   end
 
@@ -1226,12 +1266,14 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def handle_event("toggle_compiled_enabled", _params, socket) do
-    if ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
-      tenant_id = socket.assigns.tenant_id
-      current_status = socket.assigns.compilation_status
-      current_enabled = (current_status && current_status.compiled_enabled) || false
-      new_enabled = !current_enabled
+    tenant_id = socket.assigns.tenant_id
+    current_status = socket.assigns.compilation_status
+    current_enabled = (current_status && current_status.compiled_enabled) || false
+    new_enabled = !current_enabled
 
+    # Only ENABLING compiled tests is licensed — disabling reverts to the free
+    # interpreted mode and must stay possible after a license lapse.
+    if not new_enabled or ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
       case TestsStorage.set_compiled_enabled(tenant_id, new_enabled) do
         {:ok, status} ->
           socket =

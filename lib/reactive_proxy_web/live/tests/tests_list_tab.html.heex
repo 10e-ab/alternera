@@ -481,7 +481,7 @@
                   </button>
                 <% end %>
 
-                <%= if test.type == :mock do %>
+                <%= if test.type == :mock and ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do %>
                   <button
                     type="button"
                     data-no-expand

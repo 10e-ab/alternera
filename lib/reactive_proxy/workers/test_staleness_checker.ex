@@ -68,11 +68,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   """
   @impl Oban.Worker
   def perform(%Oban.Job{} = job) do
-    # Skip on Free tier
+    # Skip on Free tier. Return a tagged `{:ok, _}` (not a bare `:ok`) so callers
+    # that pattern-match `{:ok, result}` / `{:error, _}` — e.g. the manual
+    # "Check Staleness" handler in TestsListTab — don't hit a CaseClauseError.
     if ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
       do_perform(job)
     else
-      :ok
+      {:ok, %{skipped: true, reason: :feature_not_enabled}}
     end
   end
 

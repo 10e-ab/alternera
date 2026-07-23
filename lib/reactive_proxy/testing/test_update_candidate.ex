@@ -116,6 +116,24 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
       authorize_if always()
     end
 
+    # Test staleness detection (and the update candidates it produces) is a
+    # licensed feature. `ReactiveProxy.Workers.TestStalenessChecker.perform/1`
+    # already refuses to run at all when :test_staleness is disabled (it never
+    # reaches `TestUpdateCandidate.create/1` on free tier), so this gate is
+    # about closing the data-layer hole for MCP/JSON:API/controller paths that
+    # could otherwise create, read, apply, or dismiss candidates directly.
+    #
+    # NOTE: this resource has no `actor_attribute_equals(:system, true)`
+    # bypass (unlike most other resources in this codebase) — only the
+    # AshAuthentication interaction and super-admin bypasses above. The
+    # staleness worker's create call passes no actor at all (see
+    # TestStalenessChecker), so it isn't exempted by an actor-based bypass;
+    # it is exempted upstream by the worker's own license check instead.
+    policy always() do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :test_staleness}
+      authorize_if always()
+    end
+
     # For create actions, check actor's membership directly
     policy action_type(:create) do
       authorize_if always()

@@ -152,23 +152,35 @@ defmodule ReactiveProxy.Mcp.SessionTools do
         session_id = context.source_context[:session_id]
         tenant_id = input.arguments[:tenant_id]
 
-        if is_nil(actor) do
-          {:error, "Authentication required"}
-        else
-          api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+        cond do
+          # Tenant switching is a licensed feature; match the HTTP
+          # tenant_switch_controller, which also gates on :multi_tenant.
+          not ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) ->
+            Logger.warning("switch_tenant MCP blocked: :multi_tenant not enabled")
+            {:error, "Tenant switching requires a license"}
 
-          cond do
-            api_key && !is_nil(api_key.tenant_id) ->
-              {:error, "Tenant-scoped API keys cannot switch tenants"}
+          is_nil(actor) ->
+            {:error, "Authentication required"}
 
-            api_key && api_key.role == :super_admin ->
-              switch_tenant_super_admin(session_id, tenant_id, actor)
-
-            true ->
-              {:error, "Could not determine key scope"}
-          end
+          true ->
+            handle_switch_body(session_id, tenant_id, actor)
         end
       end
+    end
+  end
+
+  defp handle_switch_body(session_id, tenant_id, actor) do
+    api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+
+    cond do
+      api_key && !is_nil(api_key.tenant_id) ->
+        {:error, "Tenant-scoped API keys cannot switch tenants"}
+
+      api_key && api_key.role == :super_admin ->
+        switch_tenant_super_admin(session_id, tenant_id, actor)
+
+      true ->
+        {:error, "Could not determine key scope"}
     end
   end
 

@@ -1,8 +1,11 @@
 # Multi-Instance Deployment Plan
 
-Status: **Phase 1 complete + CA-removal initiative in progress** (2026-07-12,
-branch `feature/multi-instance-deployment`, not pushed). Remaining
-multi-instance phases (2–4) and the final CA-removal steps are below.
+Status: **Phase 1 + CA-removal complete and MERGED TO MAIN** via PR #66
+(merge `d4c6e97b`, verified on main 2026-07-18 — H6 compile retry, system-CA
+removal, and the `drop_legacy_ca_certificates` migration are all present).
+Remaining: H7/H8, Q1–Q4 quota policy, clustering, and the production LB
+rollout — see **"Production LB rollout — round-one scope"** below (decided
+2026-07-18).
 
 ## Implementation progress (committed)
 
@@ -96,14 +99,14 @@ serials.
   it (only `certificate_extractor_test` + the expiry-checker's `valid_until`
   scan touch it). So the prescribed fix (add a `certificate_pem` column +
   materialize) would re-solve an already-solved problem on a dead resource.
-  **Cleanup done (2026-07-13, uncommitted):** retired `Accounts.CaCertificate` —
+  **Cleanup done (2026-07-13, merged via PR #66):** retired `Accounts.CaCertificate` —
   deleted the resource, its domain registration, the `Tenant` `has_many`, the
   expiry-checker scan (+ `:ca_cert` notification handling), and the stale
   `UpstreamCaCertificate` doc mention; refactored `certificate_extractor_test`
   off it; generated `drop_legacy_ca_certificates` migration (drops the
-  `ca_certificates` table). **Run `mix ecto.migrate` to apply on dev** (deferred
-  to avoid booting a second app instance against the running server's DB).
-- **H6** — ✅ **DONE (2026-07-13, uncommitted).** Went with catch-the-conflict-
+  `ca_certificates` table). ✅ Applied on dev (verified against
+  `schema_migrations` 2026-07-18; the table is gone).
+- **H6** — ✅ **DONE (2026-07-13, merged via PR #66).** Went with catch-the-conflict-
   and-retry (not the advisory lock: the compile runs in a separate `Task`/
   connection, so a `pg_advisory_xact_lock` can't span get_next_version→store
   without a long transaction). `CompilationSupervisor.compile_and_store_with_retry/4`
@@ -122,8 +125,162 @@ serials.
   stream budget, auth ban). Policy decision (Phase 3).
 - **Clustering** — make `DNS_CLUSTER_QUERY` first-class (fixes D5 cross-node
   live tail + D2/D3 cache-invalidation broadcasts); `RELEASE_DISTRIBUTION=name`.
-- **`/up` health endpoint** + **HAProxy** L4 config w/ PROXY v1 + rolling-restart
-  script (Phase 4).
+- **`/up` health endpoint** + **preemptive drain** + **HAProxy** L4 config w/
+  PROXY v1 + rolling-restart script — scoped in detail below (Phase 4).
+
+## Production LB rollout — round-one scope (decided 2026-07-18)
+
+Agreed scope for putting a load balancer in front of N proxy instances.
+Not yet implemented; this section is the decision record.
+
+1. **Unauthenticated `GET /up` readiness endpoint.** Reflects the
+   `:shutting_down` persistent_term flag (503 when set) + proxy listener
+   bound; expose `ConnectionTracker.count()` (and `counts_by_type/0`) in the
+   body for drain observability. **Revision to item 10 below:** DB
+   reachability must **NOT** fail the LB-facing check — SettingsCache is
+   built to survive a DB outage and the node keeps proxying, so failing
+   readiness on DB-down would pull *all* N nodes out of the LB for a shared
+   dependency. Report DB state as an informational field (or a separate
+   `/up/full`), not as the health verdict. The proxy port itself gets
+   TCP-connect checks only.
+2. **Preemptive drain hook (new work item — exists nowhere today).**
+   A way to mark a *running* node as draining without terminating it:
+   authenticated admin action (API endpoint and/or RPC, e.g.
+   `HttpProxyServer.start_draining/0`) that flips `/up` to 503 while the
+   node **keeps accepting** until the LB reacts (avoids a refused-connection
+   window); undoable via `stop_draining`. Today `:shutting_down` is only set
+   inside `terminate/2`, so the only drain is SIGTERM. Operator flow:
+   drain → watch `ConnectionTracker.count()` fall → SIGTERM (internal drain
+   handles stragglers). HAProxy's `set server state drain` remains the
+   LB-side second lever.
+3. **HAProxy topology:** `mode tcp`, `balance leastconn` (long-lived tunnels
+   skew round-robin), `send-proxy` + `PROXY_PROTOCOL_ENABLED=true`, health
+   checks against `/up` (`check port 4000`), 2–3 nodes, rolling deploys
+   gated on `/up` green, orchestrator kill-grace >
+   `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS + 5s`, alerting on fleet health.
+   HAProxy itself made redundant (keepalived/VRRP or cloud VIP). Default
+   drain budget of 10s is likely too short for production tunnels/WS —
+   revisit (30–60s+).
+   **⚠️ PROXY-header trust boundary (hard requirement, not hygiene):** with
+   `PROXY_PROTOCOL_ENABLED=true` the app believes whatever client IP the
+   header claims — that's what keeps IP auth working for arbitrary user IPs
+   through the LB. The flip-side: anyone who can reach an instance's proxy
+   port *directly* can forge `PROXY TCP4 127.0.0.1 ...` and impersonate any
+   IP-authorized proxy user. Instances' proxy ports MUST be firewalled to
+   accept connections only from the LB hosts. (Also the reason a NAT hop in
+   front of the LB degrades IP auth to per-NAT granularity — the LB can only
+   forward the source IP it actually sees, e.g. Docker Desktop's
+   192.168.65.1 in the local example.)
+4. **Quota semantics:** Phase 3 Option A — document connection quotas and
+   rate limits as **per-instance** (effective ≈ N× configured), optionally
+   divide at the settings layer. Global counters only if a real need shows.
+
+### Deployment shape — Docker Compose per host (decided 2026-07-18)
+
+Compose is the **per-host runtime**, not the orchestrator: it is single-host
+by design, and the availability comes from 2–3 separate VMs. Shape:
+
+- **A new production compose file per proxy VM** (do NOT reuse the dev
+  `docker-compose.yml` — that one builds `Dockerfile.dev`, mounts source,
+  runs `MIX_ENV: dev`, and co-hosts Postgres). Keep its hard-won details:
+  `stop_grace_period` sized to the drain budget, `ulimits.nofile`,
+  `network_mode: host` (skips Docker NAT/userland-proxy — matters at high
+  connection counts — and avoids conntrack sizing surprises).
+- Per-VM container: production `Dockerfile` release, pinned image tag
+  (rollback = re-up previous tag), `restart: unless-stopped`, unique
+  `INSTANCE_ID`, `PROXY_PROTOCOL_ENABLED=true`, production-sized
+  `REACTIVE_PROXY_SHUTDOWN_DRAIN_SECONDS` (30–60s) with
+  `stop_grace_period` > drain + 5s.
+- **HAProxy**: keepalived/VRRP pair — either tiny dedicated VMs (cleanest)
+  or containers on the proxy VMs floating a VIP (fewer machines, coupled
+  failure domains). Containerizing HAProxy in the same compose file is fine.
+- **Postgres is the deliberate exception — never a compose service on a
+  proxy VM.** Never-drop recording means a DB stall backpressures every
+  instance (§5), so the DB deserves more HA care than the app: managed
+  Postgres, or a dedicated host (+ streaming replica later).
+- **Deploys**: a script looping over hosts — preemptive drain (item 2) →
+  watch `ConnectionTracker.count()` fall → `docker compose pull && up -d` →
+  `/up` green → next host. At 2–3 nodes this script IS the orchestrator.
+- Declined: Kubernetes (operational weight unneeded at this scale), Swarm
+  (legacy), Fly (fly.toml already does LB+proxy_proto+SIGTERM managed — the
+  escape hatch if self-hosting stops being worth it).
+- Note for later clustering: cross-host BEAM distribution needs EPMD +
+  distribution ports open between VMs and `RELEASE_DISTRIBUTION=name`;
+  workable with host networking.
+
+### Web UI tier (Phoenix/LiveView + WebSockets) behind HAProxy (2026-07-18)
+
+The web app (:4000) goes behind the same HAProxy, but in **`mode http`**
+(unlike the proxy port's `mode tcp`) — HAProxy handles the WebSocket
+upgrade natively and the connection becomes a tunnel. Findings from
+LiveView-at-scale research:
+
+- **Timeouts:** after upgrade, `timeout tunnel` supersedes client/server
+  timeouts — set it generous (e.g. `timeout tunnel 1h`); keep normal
+  `timeout client/server` moderate for plain HTTP. LiveView heartbeats
+  every 30s, so anything ≥60s avoids idle kills.
+- **Shared signing secrets are the actual cross-node requirement:** all
+  instances must share `SECRET_KEY_BASE` (and LiveView signing salt) so the
+  session cookie and the LiveView connect token verify on whichever node
+  the WS lands on. With that in place, pure-WebSocket LiveView needs **no
+  stickiness** — the WS may land on a different node than the dead render;
+  state rebuilds on mount.
+- **BUT: longpoll fallback breaks that.** The generated `app.js` enables
+  `longPollFallbackMs` (Phoenix ≥1.7.11), and long-polling is a series of
+  separate HTTP requests that must all find the same stateful process —
+  requiring clustering, or stickiness, or disabling the fallback.
+  **Decision: enable cookie stickiness on the UI backend**
+  (`cookie SERVERID insert indirect nocache`) — harmless for WS, fixes
+  longpoll, and **solves H8 for free** (node-local MCP sessions keep
+  hitting the node that created them).
+- **Clustering is effectively REQUIRED once the UI is balanced across
+  nodes** (upgraded from "optional"): the monitor's live tail fans out via
+  node-local StreamBuffer→PubSub (D5), so a monitor session on node B is
+  blind to traffic proxied through node A until nodes are clustered
+  (`DNS_CLUSTER_QUERY` + `RELEASE_DISTRIBUTION=name`). Interim alternative
+  if clustering is deferred: run the UI backend active/backup in HAProxy
+  (all UI traffic to one node — its view of live traffic is still partial
+  with N proxy nodes, so clustering remains the real fix; DB-backed
+  history/search/replay work regardless).
+- Health check `/up` per node; `check_origin`/`PHX_HOST` must be the
+  public LB hostname; rolling restarts are already handled (Endpoint
+  drainer + LiveView auto-reconnect/remount — users see a brief reconnect).
+
+### Lifeboat fallback — investigated, deliberately SKIPPED (2026-07-18)
+
+Considered: a minimal no-auth/no-DB/no-recording passthrough proxy as an
+HAProxy `backup` server receiving traffic only when every fleet node is
+down. **Decision: do not build it in round one.** Rationale:
+
+- The failure modes it covers are thin: bad deploys are stopped at node 1
+  by `/up`-gated rolling deploys; shared-DB outage is already survived by
+  design (SettingsCache); infra death likely kills the lifeboat too unless
+  it gets its own failure domain (real ops cost).
+- It introduces an always-listening unauthenticated proxy (firewall/patch
+  surface) and a **silent policy-bypass mode**: masking and host-bound
+  credential injection quietly stop while traffic "works" — for tenants
+  using the proxy as an enforcement point that is failure disguised as
+  success. Traffic depending on injected credentials fails upstream anyway.
+- The zero-cost fallback already exists client-side: unsetting
+  `HTTPS_PROXY` is an explicit, client-owned bypass decision.
+
+If a future deployment justifies it (clients that cannot be reconfigured,
+contractual path-uptime, tenants preferring unrecorded traffic over none),
+the shelved design ranked by cost: (a) **tinyproxy ≥1.11.3** behind
+`Allow`-ACLs + `ConnectPort 443/80`, no `send-proxy` on its server line —
+cheapest, but C with a 9.8-CVSS UAF-RCE history (CVE-2023-49606);
+(b) **~50-line Go wrapper over `elazarl/goproxy`** — memory-safe,
+maintained, minimal; MITM capability exists but stays unwired; best if the
+team will own Go; (c) **bespoke ~300-line Elixir relay on ThousandIsland**
+— CONNECT-first, deliberately crude plain-HTTP (`Connection: close`),
+no-features-by-constitution; best team ownership. No maintained BEAM
+forward proxy exists. Performance is not the deciding axis: Go tunnels get
+`splice(2)` zero-copy (lower CPU/byte), but pure passthrough is so much
+cheaper than MITM+recording that one node carries the fleet's load in
+either language. Fail-open vs fail-closed should be a per-deployment
+product decision, never a silent default. Any lifeboat needs anti-rot
+canary traffic and a loud "lifeboat is taking sessions" alert (HAProxy
+per-server stats).
 
 Original goal / investigation follows.
 
@@ -171,7 +328,10 @@ performance implications.
 - Phoenix UI (:4000/:8080) can be balanced L4 or L7. Cookie sessions are
   self-contained (no server-side session store), and LiveView state rebuilds on
   mount, so **no sticky sessions are required** for the web UI — with one
-  exception (MCP sessions, see H8).
+  exception (MCP sessions, see H8). *(Revised 2026-07-18: this holds for the
+  WebSocket transport only — the default longpoll fallback DOES need
+  stickiness on unclustered nodes; decision is cookie stickiness on the UI
+  backend. See "Web UI tier" in the round-one scope section.)*
 
 ### Why this shape
 
@@ -335,10 +495,12 @@ rows" from "your live rows".
    Requires `RELEASE_DISTRIBUTION=name`, unique node names, shared cookie —
    already handled in `rel/env.sh.eex` for Fly; needs equivalents elsewhere.
 10. **Health endpoint:** add an unauthenticated `GET /up` on the Phoenix
-    endpoint (readiness = DB reachable + proxy listener bound) and have it
-    return 503 once the `:shutting_down` persistent_term flag is set, so the
-    LB stops routing *before* drain starts. The proxy port itself gets
-    TCP-connect checks only (it's a forward proxy, no HTTP surface).
+    endpoint and have it return 503 once the `:shutting_down` persistent_term
+    flag is set, so the LB stops routing *before* drain starts. The proxy
+    port itself gets TCP-connect checks only (it's a forward proxy, no HTTP
+    surface). *(Revised 2026-07-18: DB reachability is informational only,
+    NOT part of the LB health verdict — see "Production LB rollout —
+    round-one scope" above.)*
 11. **RateLimitManager persistence (H7):** key persisted counters by
     `instance_id` (restore = sum, or restore own rows only).
 
@@ -388,8 +550,10 @@ Fly.io's proxy (already does all of this — fly.toml already enables
 need v2 parsing added). LB redundancy itself: keepalived/VRRP pair, DNS
 round-robin, or the cloud LB's own HA.
 
-For the Phoenix UI, the same HAProxy can front :4000/:8080 in HTTP mode
-(no stickiness needed except optionally for `/mcp` until H8 is fixed).
+For the Phoenix UI, the same HAProxy can front :4000/:8080 in HTTP mode.
+*(Revised 2026-07-18: enable cookie stickiness on the whole UI backend — the
+default longpoll fallback in `app.js` needs it on unclustered nodes, and it
+solves H8/MCP for free. See "Web UI tier" in the round-one scope section.)*
 
 ---
 

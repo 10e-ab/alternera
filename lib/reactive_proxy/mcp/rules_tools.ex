@@ -488,6 +488,12 @@ defmodule ReactiveProxy.Mcp.RulesTools do
             raise "Tenant context required"
           end
 
+          # Activating a compiled version is licensed; setting nil reverts to
+          # the free interpreted mode and must stay open after a license lapse.
+          if not is_nil(input.arguments[:version]) do
+            ensure_compiled_rules_enabled!(tenant_id)
+          end
+
           read_opts = [actor: actor, tenant: tenant_id]
 
           import Ash.Query
@@ -540,6 +546,11 @@ defmodule ReactiveProxy.Mcp.RulesTools do
           unless tenant_id do
             raise "Tenant context required"
           end
+
+          # Deliberately NOT license-gated: deactivating reverts to the free
+          # interpreted mode, and that path must stay open after a license
+          # lapse (otherwise a downgraded tenant is stuck running a stale
+          # compiled version).
 
           read_opts = [actor: actor, tenant: tenant_id]
 
@@ -659,6 +670,21 @@ defmodule ReactiveProxy.Mcp.RulesTools do
   end
 
   # Private helper functions
+
+  # Compiled-rules is a licensed feature. MCP actions that activate a compiled
+  # version do so via a SystemActor (bypassing authorization), so gate them
+  # explicitly here. Only *activation* is gated — deactivate_rules and
+  # set_active_rule_version(nil) revert to the free interpreted mode and stay
+  # open. Raised message is surfaced by each action's rescue clause.
+  defp ensure_compiled_rules_enabled!(tenant_id) do
+    unless ReactiveProxy.Licensing.feature_enabled?(:compiled_rules) do
+      Logger.warning(
+        "Compiled-rules MCP action blocked: :compiled_rules not enabled (tenant #{tenant_id})"
+      )
+
+      raise "Rule compilation requires a license"
+    end
+  end
 
   defp build_rules_query(arguments) do
     import Ash.Query

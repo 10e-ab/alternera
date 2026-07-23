@@ -1,0 +1,443 @@
+# Licensed Features
+
+This document catalogs every feature gated behind the license/"PRO" system, what
+each gate actually blocks, and how the installation behaves on the free tier.
+
+It was compiled by verifying each feature against the enforcement code — not the
+config or the UI labels — because several "licensed" features gate only a
+*control* or *config surface* while the underlying engine runs unrestricted on
+free tier. Treat this file as the source of truth for what "licensed" means
+per-feature; verify against code before relying on any status here.
+
+## Mechanics
+
+- **Central check:** `ReactiveProxy.Licensing.feature_enabled?/1`
+  (`lib/reactive_proxy/licensing.ex`). Each feature reads
+  `config :reactive_proxy, :features` per-feature and falls back to the global
+  `pro?()` flag (`config :reactive_proxy, :pro`, default `false`). On the free
+  tier every feature returns `false` unless individually overridden.
+- **Boot-safe variant:** `feature_enabled_at_boot?/1` reads a `persistent_term`
+  snapshot taken at app start; used only in supervisor `init/1` (must not call
+  `feature_enabled?/1` there).
+- **Canonical enumeration:** `@valid_features` in
+  `lib/reactive_proxy/licensing.ex`. `feature_enabled?/1` raises `ArgumentError`
+  on unknown atoms.
+- **Ash policy wrapper:** `ReactiveProxy.Policies.FeatureEnabled` — a `SimpleCheck`
+  used as `forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :x}`.
+- **Super-admin wrapper:** `ReactiveProxy.Policies.SuperAdminCheck` — returns true
+  only if `actor.is_super_admin AND feature_enabled?(:super_admin_bypass)`.
+
+> **Not the license system.** `ReactiveProxy.Features`
+> (`lib/reactive_proxy/features.ex`) is a separate, plain on/off toggle set
+> (`probes_enabled`, `scenarios_enabled`, `observatory_enabled`) read from the
+> same `:features` config key. These are operational toggles, **not** licensing.
+> The schedulers check licensing first, then `Features.*`.
+
+## What "licensed" means per feature
+
+Every feature falls into one of three categories:
+
+- **Fully gated** — the feature genuinely does not work on free tier.
+- **Control/config gate** — the runtime engine runs free on the interpreted or
+  default path; only a control, config surface, or restriction knob is licensed.
+- **Automation gate** — manual/on-demand use is free; only scheduled/automated
+  execution is licensed.
+
+| Feature | Category | What's gated | Free-tier reality |
+|---|---|---|---|
+| `super_admin_bypass` | Fully gated | Cross-tenant "god mode", denied at Ash authz + routes + JSON:API | Super-admin demoted to a normal tenant admin |
+| `multi_user` | Fully gated | User-record *creation* (Ash `create` policy) | Single-user install; can't invite/create users |
+| `multi_tenant` | Mostly controls | Tenant switcher, switch action, member CRUD, search-share flag; plus membership list truncated to 1 | Pinned to one org; engine runs single-tenant |
+| `compiled_rules` | Control only | *Compiling* rules/tests into versioned modules; evaluation is free | Rules & mocks/spies run, always interpreted |
+| `compiled_proxy_users` | Control only | Per-proxy-user version-pinning dropdowns | Proxy users work; can't pin per-user versions |
+| `protocol_bridging` | Control only | The bridging *restriction policy* dropdown | Unlimited bridging (`:any`); can't restrict pairs |
+| `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
+| `scheduled_probes` | Automation only | The cron worker; manual runs are free | Run probes manually; no cron scheduling |
+| `scheduled_scenarios` | Automation only | The cron worker; manual/webhook/API runs are free | Run scenarios manually/webhook/MCP; no cron |
+| `test_staleness` | Fully gated | Both cron worker and manual "check for updates" | No staleness detection at all |
+| `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
+| `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
+
+## Per-feature detail
+
+### `super_admin_bypass` — Fully gated
+
+Gates whether the `is_super_admin` user attribute actually grants cross-tenant
+access. The attribute always exists; this flag decides whether it does anything.
+Enforced at the data/authorization layer, so a free-tier super admin is
+functionally a plain tenant admin everywhere — not merely hidden buttons.
+
+**Free tier:** No cross-tenant access, no `/admin` panel, no tenant
+create/delete/disable, no super-admin API keys. Acts only within tenants they are
+an explicit member of.
+
+**Enforcement:**
+- `lib/reactive_proxy/policies/super_admin_check.ex:21` — core Ash check
+  (`bypass` in resource policies, e.g. `accounts/user.ex:388`)
+- `lib/reactive_proxy_web/plugs/require_super_admin.ex:17` — `/admin` route plug
+- `lib/reactive_proxy_web/live/admin_live.ex:27` — Admin LiveView mount
+- `lib/reactive_proxy_web/ash_json_api_router.ex:105` — JSON:API cross-tenant access
+- `lib/reactive_proxy_web/live_user_auth.ex:137` — LiveView tenant resolution
+- `lib/reactive_proxy_web/components/layouts.ex:249` — top-nav Admin link
+- `lib/reactive_proxy_web/live/tenant_show_live.ex:49,677,718` — tenant mgmt actions
+- `lib/reactive_proxy_web/live/tenant_show/api_tab.ex:75,110,323` — super-admin API keys
+- `lib/reactive_proxy_web/live/tenant_show/user_api_tab.ex:482` — Super Admin key role
+- `lib/reactive_proxy_web/components/replay_modal.ex:323` — auth-profile mgmt path
+
+### `multi_user` — Fully gated
+
+Gates creation of additional `User` records. Enforced at exactly one site — the
+Ash `create` policy on the User resource — as a hard functional gate, not a hidden
+button.
+
+**Free tier:** Single-user installation. Only the seeded default admin exists;
+cannot create/invite new users. Existing users can still self-update.
+
+**Interaction note:** the create policy sits after three `bypass` policies
+(AshAuthentication interaction, `SuperAdminCheck`, system actor). The invite flow
+passes `actor: current_user` via a plain `Ash.create`, so the AshAuthentication
+bypass does not apply; `SuperAdminCheck` is itself PRO-gated, so on free tier even
+a super admin cannot create users.
+
+**Enforcement:**
+- `lib/reactive_proxy/accounts/user.ex:430` —
+  `policy action_type(:create)` with `forbid_unless {FeatureEnabled, feature: :multi_user}`
+  (only `multi_user` reference in `lib/`)
+
+### `multi_tenant` — Mostly controls
+
+Gates the ability to belong to, switch between, and manage membership of more than
+one tenant, plus cross-tenant search sharing. The multi-tenancy engine itself
+always runs (every install has ≥1 tenant, `tenant_id` scoping is everywhere);
+what's gated is the multi-org controls layered on top. One functional exception:
+`load_user_tenants/1` truncates the membership list to the first tenant on free
+tier.
+
+**Free tier:** Single-organization experience. Tenant switcher hidden; switching
+rejected; member add/role/disable return "requires a PRO license" (member
+*removal* stays allowed — it moves back toward the single-user shape); saved
+searches can only be private.
+
+**Enforcement:**
+- `lib/reactive_proxy_web/live_user_auth.ex:169` — membership list truncated to 1 (functional)
+- `lib/reactive_proxy_web/controllers/tenant_switch_controller.ex:15` — switch blocked
+- `lib/reactive_proxy_web/components/layouts.ex:189` — tenant switcher hidden (UI only)
+- `lib/reactive_proxy_web/live/tenant_show/users_tab.ex:80,144,179,229` — member CRUD events
+- `lib/reactive_proxy_web/live/search/advanced_search_tab.ex:348` — `shared` flag forced false (control only)
+
+### `compiled_rules` — Control only
+
+Gates *compiling* routing rules and mock/spy tests into persisted, versioned
+compiled modules. Does **not** gate rule/test evaluation. The runtime evaluator
+(`routing_rules/rule_evaluator.ex`) runs in compiled-or-interpreted mode with no
+license check; rules and mocks/spies still evaluate and apply on free tier via the
+interpreted path.
+
+**Free tier:** Rules and mock/spy tests run, but always interpreted. Cannot build
+or activate compiled versions; compile controls hidden.
+
+**Enforcement:**
+- `lib/reactive_proxy_web/live/tests_live.ex:1191,1210,1229` — compile-action handlers
+- `lib/reactive_proxy_web/live/tests_live.html.heex:39` — Compilation Controls bar hidden
+- `lib/reactive_proxy_web/live/routing_rules_live/index.ex:1789` — compile permission ANDs the feature
+
+### `compiled_proxy_users` — Control only
+
+Gates only the per-proxy-user version-pinning selectors (assigning a specific
+compiled mock/spy/rule version to an individual proxy user). Proxy-user CRUD is
+ungated, and the per-user version attributes (`mock_version`, `spy_version`,
+`rule_version`) are honored at runtime unconditionally.
+
+**Redundancy note:** the dropdown only appears when compiled versions exist, and
+those can only be created via `compiled_rules`. With no compiled versions there is
+nothing to pin regardless, so this gate is largely secondary.
+
+**Free tier:** Proxy users work normally; per-user compiled-version dropdowns
+hidden.
+
+**Enforcement:**
+- `lib/reactive_proxy_web/live/tenant_show/proxy_users_tab.ex:696` — `has_any_versions?/2`
+- `lib/reactive_proxy_web/live/tenant_show/proxy_users_tab.html.heex:172` — version dropdowns wrapped
+
+### `protocol_bridging` — Control only
+
+Gates the **Protocol Bridging policy** selector — restricting which HTTP-version
+pairings may bridge (`:any` / `:same_only` / `:upgrade_only` / `:explicit`). The
+bridging *engine* is free: the "H2 → H1 / H1 → H2 Streaming Bridge" Auto/Force
+toggles and "Bridge Refusal Action" are **not** gated. `BridgePolicy` defaults to
+`:any` (no restriction), so free tier bridges every combination.
+
+**Free tier:** Unlimited bridging; the policy selector that would restrict
+version-pairs is hidden.
+
+**Enforcement:**
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex:467` — save gated on the feature
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.html.heex:776,1221` — policy selector / display hidden
+- Policy evaluated in `lib/reactive_proxy/proxy/bridge_policy.ex:99` (`:any` short-circuits to `:ok`)
+
+### `rate_limiting` — Config only
+
+Gates only the tenant Settings "Rate Limiting" configuration card (view/edit/save
+of thresholds and the enabled toggle). Runtime enforcement is **not** gated:
+`RateLimiting.RateLimitChecker` reads only the tenant DB flag
+(`Settings.get_rate_limit_enabled/1`), with no license check anywhere in the
+enforcement path.
+
+**Free tier:** Rate limiting stays at its disabled default (DB default is `false`,
+and the only way to enable it / set thresholds is the licensed Settings UI or the
+MCP `update_tenant_rate_limits` tool).
+
+> **⚠️ Sharp edge:** because the checker never consults the license, a tenant that
+> already has rate limiting enabled (set while licensed, or via a super-admin /
+> system actor / MCP tool) will **still be enforced on free tier**, even though
+> the config card is hidden.
+
+**Enforcement:**
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex:802` — `section_feature_enabled?("rate_limits")`
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.ex:103,138` — edit/save blocked
+- `lib/reactive_proxy_web/live/tenant_show/settings_tab.html.heex:1482` — settings card hidden
+- Enforcement (ungated): `lib/reactive_proxy/rate_limiting/rate_limit_checker.ex:38,87,141`
+
+### `scheduled_probes` — Automation only
+
+Gates the `ProbeScheduler` Oban worker (runs every minute to enqueue due,
+schedule-enabled probe tests). When disabled, `perform/1` returns `:ok`
+immediately. Manual probe execution is **not** gated — the UI "run" handlers call
+`ProbeExecutor.execute/…` directly.
+
+**Free tier:** Create and run probe tests manually on demand; `schedule_enabled` /
+cron settings are never acted on.
+
+**Enforcement:**
+- `lib/reactive_proxy/workers/probe_scheduler.ex:28` — worker `perform/1` gate
+- Ungated manual runs: `lib/reactive_proxy_web/live/tests_live.ex:1580`,
+  `lib/reactive_proxy_web/live/tests/tests_list_tab.ex:2258`
+
+### `scheduled_scenarios` — Automation only
+
+Gates the `ScenarioScheduler` Oban worker (enqueues cron-scheduled scenarios).
+Disabled → `perform/1` returns `:ok` and skips. Manual, webhook, and API/MCP
+scenario execution are **not** gated.
+
+**Free tier:** Build and run scenarios manually, via webhook, and via the API/MCP
+`run_scenario` tool. Only cron-based recurring execution is withheld.
+
+**Enforcement:**
+- `lib/reactive_proxy/workers/scenario_scheduler.ex:27` — worker `perform/1` gate
+- Ungated runs: `lib/reactive_proxy_web/live/tests/scenarios_tab.ex:204` (manual),
+  `lib/reactive_proxy_web/controllers/webhook_controller.ex:34` (webhook),
+  `lib/reactive_proxy/mcp/testing_tools.ex:1001` (MCP)
+
+### `test_staleness` — Fully gated
+
+Gates the `TestStalenessChecker` Oban worker (compares mock tests against newer
+exchanges, creates `TestUpdateCandidate` records). **Both** the cron run and the
+manual "Check for updates" button funnel through the same gated `perform/1` — the
+manual path builds a fake `Oban.Job` and calls `perform/1`, which returns bare
+`:ok` on free tier and produces no candidates. So the entire detection engine is
+off for free users.
+
+**Free tier:** No automatic staleness detection; manual "check for updates"
+produces nothing; tests never get `update_available` flags.
+
+**Enforcement:**
+- `lib/reactive_proxy/workers/test_staleness_checker.ex:72` — worker `perform/1` gate
+- Manual path routes through the same gate:
+  `lib/reactive_proxy_web/live/tests/tests_list_tab.ex:1080`
+
+### `metrics` — Fully gated
+
+Gates the performance-metrics collection engine itself, not just the dashboard.
+The `Telemetry.PerformanceMetrics` GenServer is left out of the supervision tree
+when disabled, and every public API goes through `ensure_started/0` which returns
+`:disabled`. The Metrics tab is also hidden.
+
+**Free tier:** No metrics collection, no snapshots, no Metrics tab. (Underlying
+`:telemetry` events still fire system-wide, but nothing collects/aggregates them.)
+
+**Enforcement:**
+- `lib/reactive_proxy/proxy/recording_and_cleanup_supervisor.ex:108` —
+  `feature_enabled_at_boot?(:metrics)`; collector not started when false
+- `lib/reactive_proxy/telemetry/performance_metrics.ex:5767` — `enabled?/0` +
+  `ensure_started/0` short-circuit all APIs
+- `lib/reactive_proxy_web/live/proxy_monitor_live.ex:1388` and
+  `proxy_monitor_live.html.heex:57,112` — Metrics tab hidden
+
+### `variables` — Fully gated
+
+Gates the Variables/Environments feature at the data layer. A top-level
+`policy always()` with `forbid_unless {FeatureEnabled, feature: :variables}`
+precedes the role policies on the `Variable` resource, so disabling the feature
+forbids **all** non-bypass actions including reads. Bypasses (AshAuthentication
+interaction, `SuperAdminCheck`, system actors) are exempt, so background/system
+actors still function.
+
+The substitution primitive (`Testing.VariableSubstitutor`) is not itself licensed,
+but with no stored variables retrievable the substitution map is empty, so
+`{{VAR}}` tokens don't resolve.
+
+**Free tier:** No Variables tab, no environment selectors in the test editor or
+scenarios; the `Variable` Ash resource and variable MCP tools are fully forbidden
+for normal actors.
+
+**Enforcement:**
+- `lib/reactive_proxy/testing/variable.ex:304` — top-level `forbid_unless` policy (the real gate)
+- `lib/reactive_proxy/mcp/admin_tools.ex:1279,1307` — MCP variable tools
+- UI (on top of the data gate):
+  `lib/reactive_proxy_web/live/tenant_show_live.html.heex:136,201`,
+  `lib/reactive_proxy_web/live/tests_live/editor.ex:704,3498`,
+  `lib/reactive_proxy_web/live/tests/scenarios_tab.ex:995`
+
+## Enforcement audit — is each feature actually blocked?
+
+A gate is only real if it blocks the functionality at the action/data layer.
+Hiding a button or tab in the UI does **not** block the feature — LiveView events
+can be pushed directly, and the MCP tools and HTTP controllers are separate entry
+paths that never touch the UI. This section records, per feature, whether it is
+blocked at a layer that covers **all** entry paths (LiveView events, `.heex`
+templates, HTTP controllers, MCP tools, Ash policies, Oban workers).
+
+**Audited 2026-07-23.** The audit originally found 6 of 12 features properly
+blocked and 6 with bypass routes. **All 6 leaks were fixed the same day** (see
+"Fixes applied" below); every feature is now enforced at the action/data layer,
+covered by `test/reactive_proxy/licensing_enforcement_test.exs`. Verify against
+code before relying on this — enforcement drifts.
+
+### Properly blocked (defense in depth — no leak)
+
+| Feature | Enforcement layer that covers all paths |
+|---|---|
+| `super_admin_bypass` | `SuperAdminCheck` Ash policy on ~20 resources; all paths deny on free tier |
+| `multi_user` | Single Ash `create` policy on `User`; MCP `create_user` routes through it (no `authorize?: false`) |
+| `metrics` | Collector GenServer not started; all APIs funnel through `ensure_started/0` → `:disabled` |
+| `variables` | Top-level `forbid_unless` Ash policy on `Variable` blocks all actions incl. read |
+| `scheduled_probes` | Oban worker gate blocks cron cleanly (manual execution intentionally free) |
+| `scheduled_scenarios` | Oban worker gate blocks cron cleanly (manual/webhook/API intentionally free) |
+
+### Leaks found by the audit (now fixed)
+
+| # | Feature | Leak (original) | Severity |
+|---|---|---|---|
+| 1 | `multi_tenant` | MCP `add_tenant_member` / `update_member_role` / `remove_tenant_member` ran with `authorize?: false` and no license check; MCP `switch_tenant` ungated (HTTP path *was* gated). No `FeatureEnabled` policy on `UserTenantMembership`. | HIGH |
+| 2 | `test_staleness` | Two visible "Check Staleness" buttons (guarded only by `type == :mock`); `check_staleness` handler ungated → `CaseClauseError` on free tier; apply/dismiss candidate handlers ungated; no data-layer gate on `TestUpdateCandidate`. | HIGH |
+| 3 | `rate_limiting` | MCP `update_tenant_rate_limits` ungated; `PATCH /api/system/tenants/:id` uses `authorize?: false` and accepted rate-limit fields — reachable by any User API key. | HIGH |
+| 4 | `compiled_rules` | MCP `compile_rules` / `set_active_rule_version` / `deactivate_rules` ungated; `CompilationSupervisor.compile_tenant` choke point had no check. | MEDIUM |
+| 5 | `compiled_proxy_users` | LiveView `update_user_version` handler ungated (the version-pin MCP tools don't expose those fields, so no MCP vector). | MEDIUM |
+| 6 | `protocol_bridging` | MCP `update_tenant_protocol`, `PATCH /api/system/tenants/:id`, and Ash `:update_protocol` all accepted the policy field with no license check. | LOW (only lets a free user *restrict* their own bridging) |
+
+### Fixes applied (2026-07-23)
+
+Every leak is now closed with defense in depth — a data-layer/action-layer gate
+plus a UI/handler gate. Regression tests live in
+`test/reactive_proxy/licensing_enforcement_test.exs` (each flips one feature off
+and asserts the enforcing path denies the operation, with a positive control).
+
+**Design rule: reverting to the free-tier default is always allowed.** Every
+gate only blocks moves *away from* the free-tier default. Moves *back to* it —
+`rate_limit_enabled: false`, `protocol_bridging: :any`, clearing a proxy-user
+version pin (nil), removing a tenant member, deactivating compiled rules /
+`set_active_rule_version(null)`, disabling compiled tests — stay open with the
+feature off, so a downgraded install is never locked into licensed settings it
+can no longer change. "Free-tier default" = the Ash attribute default (every
+install starts there); the comparison lives in
+`ReactiveProxy.Licensing.sets_non_default?/3`.
+
+**New reusable building blocks**
+- `ReactiveProxy.Policies.ChangingAnyAttribute` — a policy condition that is true
+  when a changeset changes **any** of a set of attributes *to a non-default
+  value*. Needed because the built-in `changing_attributes/1` is **AND**
+  semantics (true only when *all* listed attributes change), which is wrong for
+  field-level license gating; the default-awareness implements the revert rule
+  above. Atomic-update aware: on Ash 3 atomic updates the new value lives in
+  `changeset.atomics` (as a cast literal), not `changeset.attributes` — a
+  non-literal expression atomic can't be compared statically and conservatively
+  counts as non-default. Used for the rate-limit, protocol-bridging, and
+  proxy-user-version field gates.
+- `ReactiveProxy.Licensing.sets_non_default?/3` — true when a value differs from
+  the attribute's declared default; shared by the Ash check and the two
+  `authorize?: false` source-level gates.
+
+**Data-layer (Ash policy) gates** — cover UI, MCP, and JSON:API paths that
+authorize normally (all field-level gates apply only to non-default values, per
+the revert rule above):
+- `UserTenantMembership` create/update → `forbid_unless :multi_tenant`.
+  `:destroy` is deliberately ungated (removal moves back toward single-user).
+- `Tenant` `:update`/`:update_rate_limits` when a rate-limit field changes →
+  `forbid_unless :rate_limiting`.
+- `Tenant` `:update`/`:update_protocol` when `protocol_bridging`/
+  `allowed_protocol_bridges` changes → `forbid_unless :protocol_bridging`.
+- `ProxyUser` create/update when a version-pin field changes →
+  `forbid_unless :compiled_proxy_users`.
+- `TestUpdateCandidate` all actions → `forbid_unless :test_staleness`
+  (`policy always()`). On reads this manifests as an empty result set (Ash
+  filters unauthorized reads), which is still "blocked".
+
+**Source-level gates** — for the two paths that use `authorize?: false` and so
+skip Ash policies (both only gate non-default values, per the revert rule):
+- `SystemController.update_tenant` (`PATCH /api/system/tenants/:id`) strips
+  rate-limit and protocol-bridging fields set to non-default values when the
+  feature is off (`strip_licensed_fields/1`). The streaming-bridge fields stay
+  free.
+- MCP `SettingsTools.do_update` rejects `update_tenant_rate_limits` (when a
+  field is set to a non-default value) and strips non-default bridging fields
+  on `update_tenant_protocol` when disabled.
+- MCP `AdminTools` add/update membership tools and `SessionTools.switch_tenant`
+  gate on `:multi_tenant` explicitly (they run with `authorize?: false`);
+  `remove_tenant_member` stays open.
+
+**Choke-point / return-shape fixes**
+- `CompilationSupervisor.compile_tenant/2` gates on `:compiled_rules` at the one
+  choke point every compile path funnels through; MCP `set_active_rule_version`
+  gets an explicit guard when activating a version (activating `null` — back to
+  interpreted — and `deactivate_rules` stay open).
+- `TestStalenessChecker.perform/1` now returns `{:ok, %{skipped: true}}` instead
+  of a bare `:ok` on free tier (fixes the manual-button `CaseClauseError`).
+
+**UI/handler gates** (defense in depth on top of the above)
+- Both "Check Staleness" buttons hidden via `:if feature_enabled?(:test_staleness)`;
+  the `check_staleness` handler and all apply/dismiss candidate handlers (in both
+  `tests_list_tab.ex` and `tests_live.ex`) gate early.
+- The proxy-user `update_user_version` handler gates on `:compiled_proxy_users`
+  only when pinning a version (clearing the pin stays open).
+- `tests_live.ex` `toggle_compiled_enabled` gates only the enabling direction;
+  `users_tab.ex` `delete_member` is ungated (matches the destroy policy).
+
+### Two systemic root causes
+
+Most leaks trace to two shared patterns, not twelve independent bugs:
+
+1. **`SystemController.update_tenant` does `Tenant.update(..., authorize?: false)`**
+   (`controllers/system_controller.ex:96-150`) with a broad field allowlist
+   (`:434`) → it bypasses *every* Ash policy for `rate_limiting` and
+   `protocol_bridging`, and is reachable by any tenant API key on the `:tenant_api`
+   pipeline. Adding data-layer policies will **not** protect this path; it must
+   strip gated fields explicitly on free tier (or stop bypassing authorization).
+2. **`admin_tools.ex extract_context/1` passes `authorize?: false`**
+   (`mcp/admin_tools.ex:1333`) → all MCP membership tools skip data-layer policies
+   entirely. This is what makes `multi_tenant` fully open over MCP.
+
+Plus a structural gap (**since addressed** — see "Fixes applied" above): the audit
+found **no `FeatureEnabled` policy on `Tenant`, `UserTenantMembership`, `ProxyUser`,
+or `TestUpdateCandidate`** — those features were enforced only in LiveView/UI
+handlers, which MCP and controllers bypass. The fix replicated the data-layer Ash
+policy pattern already used by the two airtight features (`multi_user`,
+`variables`), and added explicit source-level strips/guards for the two
+`authorize?: false` paths (`SystemController.update_tenant` and the MCP membership
+tools) that Ash policies cannot cover.
+
+## Sharp edges worth knowing
+
+1. **`rate_limiting` enforcement ignores the license.** The checker reads only the
+   tenant DB flag, so a tenant enabled while licensed (or via super-admin / system
+   actor) is still rate-limited on free tier despite the hidden config card.
+   Mitigated by the revert rule: setting `rate_limit_enabled: false` (and
+   nil-ing thresholds) stays allowed on free tier through every surface.
+2. **`compiled_proxy_users` is effectively redundant.** It hides dropdowns that can
+   only be populated by `compiled_rules`; with no compiled versions there is
+   nothing to pin.
+3. **`:features` config key is shared** by both `ReactiveProxy.Licensing` overrides
+   and the unrelated `ReactiveProxy.Features` toggle module — a namespace collision
+   to be aware of when editing that config.
+4. **`multi_user` enforcement depends on default domain authorization.** If anyone
+   adds `authorize?: false` to the MCP `create_user` tool (as the membership tools
+   already do), `multi_user` leaks instantly. Worth a regression test.

@@ -214,6 +214,22 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       authorize_if always()
     end
 
+    # Compiled proxy-user version pinning (mock_version/spy_version/rule_version)
+    # is a licensed feature. `:create` and `:update` both accept these fields
+    # alongside free-tier fields (display_name, active, auth_mode), so this
+    # only engages when a pinned-version field is actually changing to a
+    # non-default (non-nil) value — clearing a pin back to nil stays free, so
+    # a downgraded install can unpin. This is an EXTRA gate on top of the
+    # tenant-admin role policy below.
+    policy [
+      action_type([:create, :update]),
+      {ReactiveProxy.Policies.ChangingAnyAttribute,
+       attributes: [:mock_version, :spy_version, :rule_version]}
+    ] do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :compiled_proxy_users}
+      authorize_if always()
+    end
+
     # Tenant admins can manage proxy users in their tenant
     policy always() do
       authorize_if expr(
