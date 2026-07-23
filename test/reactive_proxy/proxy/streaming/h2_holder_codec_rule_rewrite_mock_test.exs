@@ -1,0 +1,98 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
+  # H2 half of the `rewrite_host` matching regression (see
+  # `h1_pool_forwarder_rule_rewrite_mock_test.exs`): mock/spy matching must run
+  # against the client's ORIGINAL `:scheme`/`:authority`, not the ones a
+  # routing rule rewrote before forwarding.
+  #
+  # Drives `run_test_executor/4` directly — the identity override is the whole
+  # behavior under test, and the codec's socket-level path is covered
+  # elsewhere.
+  use ReactiveProxy.DataCase, async: false
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
+  alias ReactiveProxy.Testing.{Test, TestMatcher}
+
+  setup do
+    tenant = create_tenant()
+
+    {:ok, _mock} =
+      Test
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "GET mule.test /mockme",
+        type: :mock,
+        enabled: true,
+        priority: 100,
+        conditions: %{
+          "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
+          "2" => %{
+            "type" => "url",
+            "pattern" => "https://mule.test/mockme",
+            "operator" => "equals_without_query",
+            "enabled" => true
+          }
+        },
+        status_code: 200,
+        response_text_body: ~s({"served":"mock"}),
+        response_headers: %{"content-type" => "application/json"}
+      })
+      |> Ash.create(authorize?: false, tenant: tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+    :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
+
+    original = [
+      {":method", "GET"},
+      {":scheme", "https"},
+      {":authority", "mule.test"},
+      {":path", "/mockme"}
+    ]
+
+    # What a `rewrite_host` rule leaves behind: the upstream target.
+    rewritten = [
+      {":method", "GET"},
+      {":scheme", "http"},
+      {":authority", "127.0.0.1:8112"},
+      {":path", "/mockme"}
+    ]
+
+    state = %{tenant_id: tenant.id, client_ip: "127.0.0.1"}
+
+    {:ok, state: state, original: original, rewritten: rewritten}
+  end
+
+  test "matches on the original :authority when the rule rewrote it", ctx do
+    assert {:mock, _response} =
+             H2HolderCodec.run_test_executor(ctx.state, ctx.rewritten, <<>>, ctx.original)
+  end
+
+  test "the rewritten target alone does not match (pre-fix behavior)", ctx do
+    assert :no_mock = H2HolderCodec.run_test_executor(ctx.state, ctx.rewritten, <<>>)
+  end
+
+  test "unrewritten requests are unaffected", ctx do
+    assert {:mock, _response} =
+             H2HolderCodec.run_test_executor(ctx.state, ctx.original, <<>>, ctx.original)
+
+    assert {:mock, _response} = H2HolderCodec.run_test_executor(ctx.state, ctx.original, <<>>)
+  end
+
+  test "restores the original :path too (path-rewriting rule)", ctx do
+    # A `rewrite_url`/`path` rule rewrote BOTH the authority and the path.
+    # The mock's URL condition (`/mockme`) is keyed to the original path, which
+    # H2 recording preserves — matching must revert to it as well.
+    path_rewritten = [
+      {":method", "GET"},
+      {":scheme", "http"},
+      {":authority", "127.0.0.1:8112"},
+      {":path", "/internal/rewritten/target"}
+    ]
+
+    assert {:mock, _response} =
+             H2HolderCodec.run_test_executor(ctx.state, path_rewritten, <<>>, ctx.original)
+
+    assert :no_mock = H2HolderCodec.run_test_executor(ctx.state, path_rewritten, <<>>)
+  end
+end

@@ -116,6 +116,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       flunk("T009 + T010 + T012: dispatch ordering — rule first, then mock")
     end
 
+    # Exception to the above: the request IDENTITY (scheme/authority/host/port
+    # + Host header) reverts to what the client sent, so a mock authored
+    # against the client-facing URL still fires behind a `rewrite_host` rule.
+    # Covered by `h2_holder_codec_rule_rewrite_mock_test.exs`.
+
     test "over-cap body: body matcher skipped, URL-only mock still fires" do
       flunk("T011 + T012: requires InspectionBuffer over-cap dispatch")
     end

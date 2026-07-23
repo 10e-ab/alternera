@@ -717,7 +717,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp maybe_serve_url_header_mock(%{tenant_id: nil}, _parsed), do: :no_mock
 
   defp maybe_serve_url_header_mock(state, parsed) do
-    rule_request = build_rule_request(state, parsed)
+    # Match on the ORIGINAL client-facing request (pre-rewrite), the same
+    # identity recording and auto-mock creation use — see
+    # `with_original_identity/2`.
+    rule_request = with_original_identity(build_rule_request(state, parsed), parsed)
 
     try do
       case TestExecutor.execute(rule_request, state.tenant_id) do
@@ -949,13 +952,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end)
   end
 
+  # Path-and-query for the recorded/matched identity, taken from the ORIGINAL
+  # request-line target (pre-rule) so a `path`/`rewrite_url` rule that mutated
+  # `parsed.target` doesn't leak the rewritten upstream path into the exchange.
+  # Absolute-form targets (proxy-form request line, `GET http://h:p/abs`) are
+  # reduced to their path-and-query — `Recording.build_url/3` and the URL
+  # matcher both expect just the path in `:path`. Falls back to the live target
+  # for callers that didn't go through `parse_request_head/2`.
+  defp recorded_path(parsed) do
+    case Map.get(parsed, :original_target) || parsed.target do
+      "http://" <> _ = t -> uri_path_and_query(t)
+      "https://" <> _ = t -> uri_path_and_query(t)
+      other -> other
+    end
+  end
+
   defp start_mock_recording(state, parsed) do
-    path =
-      case parsed.target do
-        "http://" <> _ -> uri_path_and_query(parsed.target)
-        "https://" <> _ -> uri_path_and_query(parsed.target)
-        other -> other
-      end
+    path = recorded_path(parsed)
 
     # Record the ORIGINAL client-facing identity (pre-rewrite), not the
     # rewritten upstream target. Falls back to live values when no original
@@ -1984,15 +1997,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       keep_alive?: keep_alive?,
       ws_upgrade?: ws_upgrade?,
       # Original client-facing identity, captured BEFORE any
-      # rewrite_host/rewrite_url rule mutates host/port/scheme/headers.
-      # Recording and auto-mock use these so the exchange and the
-      # generated mock reflect what the CLIENT requested
-      # (https://mule.local:443/…), not the rewritten upstream target
-      # (localhost:8110) the proxy actually dials.
+      # rewrite_host/rewrite_url/path rule mutates host/port/scheme/target/
+      # headers. Recording, auto-mock, and mock/spy matching use these so the
+      # exchange and the generated mock reflect what the CLIENT requested
+      # (https://mule.local:443/foo), not the rewritten upstream target
+      # (localhost:8110/bar) the proxy actually dials. `original_target` is the
+      # raw request-line target pre-rule (path — and query — for origin-form,
+      # absolute-URI for proxy-form); `recorded_path/1` derives the path from
+      # it. Parity with H2's `restore_original_pseudos/2`, which reverts
+      # `:authority`, `:scheme`, AND `:path`.
       original_host: host,
       original_port: port,
       original_scheme: if(inbound_transport == :tls, do: "https", else: "http"),
-      original_host_header: extracted.host
+      original_host_header: extracted.host,
+      original_target: target
     }
 
     {:ok, parsed}
@@ -3938,6 +3956,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     rule_request =
       state
       |> build_rule_request(parsed)
+      |> with_original_identity(parsed)
       |> Map.put(:body, body)
 
     try do
@@ -4475,16 +4494,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   ## ── recording helpers ─────────────────────────────────────────────────
 
   defp start_recording(state, parsed) do
-    # Recording's `build_url/3` joins `:scheme`, `:authority`, `:path` —
-    # if `:path` is an absolute-URI (proxy-form request line, e.g.
-    # `GET http://h:p/abs HTTP/1.1`), passing it raw would produce
-    # "http://h:p" + "http://h:p/abs". Extract the path-and-query.
-    path =
-      case parsed.target do
-        "http://" <> _ -> uri_path_and_query(parsed.target)
-        "https://" <> _ -> uri_path_and_query(parsed.target)
-        other -> other
-      end
+    # Recording's `build_url/3` joins `:scheme`, `:authority`, `:path`; the
+    # ORIGINAL request-line path (pre-rule) is used so a path/rewrite_url rule
+    # doesn't record the rewritten upstream path. `recorded_path/1` also
+    # reduces absolute-URI proxy-form targets to path-and-query.
+    path = recorded_path(parsed)
 
     # Record the ORIGINAL client-facing identity (pre-rewrite), not the
     # rewritten upstream target. Falls back to live values when no original
@@ -4809,9 +4823,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp dispatch_auto_mock(_other, _state, _parsed), do: :ok
 
-  # Override a rule_request's identity (scheme/host/port/url + Host header)
-  # with the original client-facing target captured at parse time. No-op when
-  # nothing was stashed.
+  # Override a rule_request's identity (scheme/host/port/path/query/url + Host
+  # header) with the original client-facing target captured at parse time.
+  # No-op when nothing was stashed.
+  #
+  # Used by BOTH auto-mock creation and mock/spy matching: a `rewrite_host`
+  # (mule.local:443 -> localhost:8112) or `path`/`rewrite_url` rule mutates
+  # `parsed` in place, so without this the matcher would evaluate conditions
+  # against the rewritten upstream target while every test authored from a
+  # recorded exchange carries the original client URL — the two could never
+  # agree and the test never fired. The path reverts via `recorded_path/1`
+  # (the same source `start_recording/2` records from), keeping matching and
+  # recording consistent — and at parity with H2's identity revert. Rule-
+  # added/modified headers other than Host are preserved, so header matchers
+  # still see the post-rule request.
   defp with_original_identity(request_data, parsed) do
     case Map.get(parsed, :original_host) do
       nil ->
@@ -4820,18 +4845,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       orig_host ->
         orig_port = Map.get(parsed, :original_port) || request_data.port
         orig_scheme = Map.get(parsed, :original_scheme) || request_data.scheme
+        {clean_path, query_string, query_params} = split_target(recorded_path(parsed))
 
         path_q =
-          case request_data.query_string do
-            q when is_binary(q) and q != "" -> "#{request_data.path}?#{q}"
-            _ -> request_data.path
-          end
+          if query_string == "", do: clean_path, else: "#{clean_path}?#{query_string}"
 
         %{
           request_data
           | scheme: orig_scheme,
             host: orig_host,
             port: orig_port,
+            path: clean_path,
+            query_string: query_string,
+            query_params: query_params,
             url: "#{orig_scheme}://#{orig_host}:#{orig_port}#{path_q}",
             headers: headers_list_to_map(recorded_request_headers(parsed))
         }

@@ -779,7 +779,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_after_rules(state, sid, decoded, end_stream?) do
-    case run_test_executor(state, decoded, <<>>) do
+    # Mock/spy matching runs against the client's pre-rule identity (stashed by
+    # `stash_pending_rule_meta/5` just above); the rewritten `decoded` still
+    # drives upstream forwarding.
+    original_decoded = pending_meta_for(state, sid).original_decoded
+
+    case run_test_executor(state, decoded, <<>>, original_decoded) do
       {:mock, mock_response} ->
         test_response = TestExecutor.create_response(mock_response)
         payload = response_to_mock_payload(test_response)
@@ -991,8 +996,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           end
 
         headers = entry.deferred_headers
+        original_decoded = pending_meta_for(state, sid).original_decoded
 
-        case run_test_executor(state, headers, body) do
+        case run_test_executor(state, headers, body, original_decoded) do
           {:mock, mock_response} ->
             test_response = TestExecutor.create_response(mock_response)
             payload = response_to_mock_payload(test_response)
@@ -1701,16 +1707,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   Run TestExecutor against a rule_request built from `(state, headers, body)`.
   Returns `{:mock, mock_response}` or `:no_mock`. Public for testing.
 
+  `original_decoded` is the client's decoded header list captured BEFORE the
+  routing-rule engine ran; when given, the request's identity
+  (scheme/authority/host/port/url + Host header) reverts to it for matching —
+  see `with_original_identity/2`.
+
   Nil-tenant short-circuit: no DB lookup, returns `:no_mock` immediately.
   """
-  @spec run_test_executor(map(), [{String.t(), String.t()}], binary()) ::
+  @spec run_test_executor(map(), [{String.t(), String.t()}], binary(), [
+          {String.t(), String.t()}
+        ]) ::
           {:mock, map()} | {:spy, map()} | :no_mock
-  def run_test_executor(%{tenant_id: nil}, _headers, _body), do: :no_mock
+  def run_test_executor(state, headers, body, original_decoded \\ nil)
 
-  def run_test_executor(state, headers, body) do
+  def run_test_executor(%{tenant_id: nil}, _headers, _body, _original_decoded), do: :no_mock
+
+  def run_test_executor(state, headers, body, original_decoded) do
     rule_request =
       state
       |> build_rule_request(headers)
+      |> with_original_identity(original_decoded)
       |> Map.put(:body, body)
 
     try do
@@ -1732,6 +1748,62 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         )
 
         :no_mock
+    end
+  end
+
+  # Override a rule_request's identity (scheme/authority/host/port/path/url +
+  # Host header) with the client's original pseudo-headers — the SAME identity
+  # H2 recording restores via `restore_original_pseudos/2` (:authority,
+  # :scheme, :path) and auto-mock creation keys on (`auto_mock_request_data/2`).
+  #
+  # Without this, a `rewrite_host` (mule.local:443 -> localhost:8112) or
+  # `rewrite_url`/`path` rule would make the matcher evaluate conditions
+  # against the rewritten upstream target while every test authored from a
+  # recorded exchange carries the original client URL — the two could never
+  # agree and the test never fired. Restoring :path too keeps matching
+  # consistent with recording for path-mutating rules, not just host rewrites.
+  #
+  # Rule-added/modified *headers* other than Host are preserved, so header
+  # matchers still see the post-rule request. Mirrors
+  # `H1PoolForwarder.with_original_identity/2` (which reverts host/scheme/port
+  # but — matching H1 recording — keeps the rewritten path).
+  defp with_original_identity(rule_request, nil), do: rule_request
+
+  defp with_original_identity(rule_request, original_decoded) do
+    scheme = pseudo_value_from(original_decoded, ":scheme") || rule_request.scheme
+
+    case pseudo_value_from(original_decoded, ":authority") do
+      authority when is_binary(authority) and authority != "" ->
+        {host, port} = parse_host_port(authority, scheme)
+        raw_path = pseudo_value_from(original_decoded, ":path") || rule_request.path
+        {clean_path, query_params} = split_path_and_query(raw_path)
+
+        %{
+          rule_request
+          | scheme: scheme,
+            host: host,
+            port: port,
+            path: clean_path,
+            query_string: query_string_of(raw_path),
+            query_params: query_params,
+            url: "#{scheme}://#{authority}#{raw_path}",
+            headers: restore_original_host_header(rule_request.headers, original_decoded)
+        }
+
+      _ ->
+        rule_request
+    end
+  end
+
+  # A `host` regular header is legal (and sent by some H1->H2 bridged clients)
+  # alongside `:authority`; revert it too so header matchers on Host see what
+  # the client sent. Untouched when the original request had none.
+  defp restore_original_host_header(headers, original_decoded) do
+    case Enum.find_value(original_decoded, fn {k, v} ->
+           if String.downcase(k) == "host", do: v
+         end) do
+      nil -> headers
+      original -> Map.put(headers, "host", original)
     end
   end
 
