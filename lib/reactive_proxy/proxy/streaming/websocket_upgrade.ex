@@ -770,8 +770,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # target is the site's operator-configured fixed upstream — enforced by
   # `reverse_dial_override/1` before any client input can influence it —
   # and reverse sites legitimately front internal/loopback services, so
-  # the client-SSRF guard does not apply (parity with the reverse H1/H2
-  # paths, which perform no SSRF check on the fixed upstream).
+  # the client-SSRF guard does not apply. The reverse H1/H2 paths do the
+  # same via a `reverse_trusted?` flag that is part of their pool/holder key
+  # (H1ConnectionPool / H2ConnectionHolder), so a forward request can never
+  # reuse a reverse-trusted connection and inherit the bypass.
   defp ssrf_check(state, host, port) do
     case Map.get(state, :reverse) do
       %{fixed_upstream: _} -> :ok

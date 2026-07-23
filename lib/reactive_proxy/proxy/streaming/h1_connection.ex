@@ -639,25 +639,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       # client-controlled request target, so it must enforce the same SSRF guard
       # the CONNECT tunnel does — otherwise a request to a private/loopback/cloud-
       # metadata address would be forwarded unchecked.
-      ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+      #
+      # Exception (feature 026): reverse-proxy connections dial the site's
+      # operator-configured `fixed_upstream` (validated at ingress admission,
+      # NOT client-controlled), and reverse sites legitimately front internal/
+      # private origins — so the client-SSRF guard does not apply. This flag is
+      # part of the H1 pool key (see H1ConnectionPool), so a forward request can
+      # never reuse a reverse-trusted pooled connection. The self-loop guard
+      # above still applies.
+      if Keyword.get(opts, :reverse_trusted?, false) do
+        connect_by_scheme(scheme, host, port, timeout, opts)
+      else
+        ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-      case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-        :ok ->
-          case scheme do
-            :http ->
-              connect_tcp(host, port, timeout)
+        case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
+          :ok ->
+            connect_by_scheme(scheme, host, port, timeout, opts)
 
-            :https ->
-              tenant_id = Keyword.get(opts, :tenant_id)
-              explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
-              connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
-          end
-
-        {:error, reason} ->
-          Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
-          {:error, {:ssrf_blocked, reason}}
+          {:error, reason} ->
+            Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
+            {:error, {:ssrf_blocked, reason}}
+        end
       end
     end
+  end
+
+  defp connect_by_scheme(:http, host, port, timeout, _opts), do: connect_tcp(host, port, timeout)
+
+  defp connect_by_scheme(:https, host, port, timeout, opts) do
+    tenant_id = Keyword.get(opts, :tenant_id)
+    explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
+    connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
   end
 
   # The proxy's own listen port. A resolved upstream port equal to this means

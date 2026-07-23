@@ -110,7 +110,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     try do
-      result = loop(state)
+      # Feature 026 (defense in depth): a reverse connection whose fixed
+      # upstream is malformed must fail CLOSED, never fall back to the client's
+      # Host (which would make the reverse listener an open proxy). Mirrors the
+      # WS path's reverse_dial_override/1. The forward path (reverse == nil) is
+      # unaffected. Routed through the same flush/close below via its result.
+      result =
+        if reverse_upstream_valid?(state) do
+          loop(state)
+        else
+          refuse_invalid_reverse_upstream(state)
+        end
 
       # `:hijacked` (WS upgrade taken over by the relay, or an h2c upgrade
       # taken over by the holder codec) transfers inbound ownership to a
@@ -3067,6 +3077,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            request_body: <<>>,
            request_end_stream?: not has_body?,
            transport: state.inbound_transport,
+           # Feature 026: reverse H1→H2 bridge dials the site's fixed upstream;
+           # skip the client-SSRF guard (key-isolated in the H2 holder).
+           reverse_trusted?: reverse_trusted?(state),
            # Tune the translator's per-event idle guard to the tenant's
            # `read_timeout_ms` (was the translator's hardcoded 60s default) so
            # slow-uplink tenants can raise it, and so the owner's completion
@@ -5787,13 +5800,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # poolboy-era contract called for it but switching to NimblePool was a
   # ~17% throughput win that we did not give back for that ergonomic.
   defp pool_acquire_opts(state) do
-    case ReactiveProxy.SettingsCache.get_settings(state.tenant_id) do
-      %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 ->
-        [size: size]
+    base =
+      case ReactiveProxy.SettingsCache.get_settings(state.tenant_id) do
+        %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 ->
+          [size: size]
+
+        _ ->
+          []
+      end
+
+    # Feature 026: mark reverse-proxy connections so the H1 pool key isolates
+    # them and H1Connection.connect_upstream skips the client-SSRF guard for the
+    # site's operator-configured fixed upstream. Malformed reverse upstreams
+    # never reach here (handle_connection/2 fails closed).
+    if reverse_trusted?(state) do
+      [{:reverse_trusted?, true} | base]
+    else
+      base
+    end
+  end
+
+  # A reverse connection with a well-formed fixed upstream dials an operator-
+  # configured origin, so it skips the client-SSRF guard (key-isolated in the H1
+  # pool / H2 holder). Malformed reverse upstreams never reach a dial —
+  # handle_connection/2 fails closed first.
+  defp reverse_trusted?(state) do
+    Map.get(state, :reverse) != nil and reverse_upstream_valid?(state)
+  end
+
+  # `state.reverse` is built by the ingress from the site's fixed_upstream.
+  # Forward path (`reverse == nil`) is always valid. A reverse map is valid only
+  # with a well-formed `%{scheme:, host:, port:}`; anything else fails closed.
+  defp reverse_upstream_valid?(%{reverse: nil}), do: true
+
+  defp reverse_upstream_valid?(%{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}})
+       when is_binary(h) and is_integer(p) and s in [:http, :https],
+       do: true
+
+  defp reverse_upstream_valid?(%{reverse: _}), do: false
+  defp reverse_upstream_valid?(_), do: true
+
+  defp refuse_invalid_reverse_upstream(state) do
+    Logger.error(
+      "[H1PoolForwarder] reverse fixed_upstream malformed " <>
+        "(tenant=#{inspect(state.tenant_id)} reverse=#{inspect(Map.get(state, :reverse))}) " <>
+        "— refusing connection (fail closed), NOT falling back to client Host"
+    )
+
+    case send_error(state, 502, "Reverse-proxy upstream misconfigured\n") do
+      {:error, reason} ->
+        Logger.error(
+          "[H1PoolForwarder] failed to send 502 (invalid reverse upstream): #{inspect(reason)}"
+        )
 
       _ ->
-        []
+        :ok
     end
+
+    {:ok, :close, state}
   end
 
   ## ── telemetry ─────────────────────────────────────────────────────────

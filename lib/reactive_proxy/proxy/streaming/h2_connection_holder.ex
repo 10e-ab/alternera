@@ -155,7 +155,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     # Fast path: registry hit without coordinator round-trip. The
     # coordinator only matters when no holder exists yet for this key
     # — once one is registered, every caller can find it directly.
-    key = {tenant_id, host, port, scheme}
+    #
+    # `reverse_trusted?` is part of the key so reverse-proxy holders (which skip
+    # the client-SSRF guard on their operator-configured fixed upstream) are
+    # never reused by a forward request — that would inherit the SSRF bypass.
+    key = {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false)}
 
     case pick_holder(key) do
       {:ok, pid} ->
@@ -204,9 +208,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def list_holders do
     entries =
       Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
-        {{{:"$1", :"$2", :"$3", :"$4"}, :"$5", :_}, [],
+        {{{:"$1", :"$2", :"$3", :"$4", :"$5"}, :"$6", :_}, [],
          [
-           {{:"$1", :"$2", :"$3", :"$4", :"$5"}}
+           {{:"$1", :"$2", :"$3", :"$4", :"$6"}}
          ]}
       ])
 
@@ -252,7 +256,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   def stop_tenant(tenant_id) do
     pids =
       Registry.select(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, [
-        {{{:"$1", :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+        {{{:"$1", :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
       ])
 
     Enum.each(pids, fn pid ->
@@ -274,7 +278,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   @spec do_acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, pid()} | {:error, term()}
   def do_acquire(tenant_id, host, port, scheme, opts) do
-    key = {tenant_id, host, port, scheme}
+    key = {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false)}
 
     case pick_holder(key) do
       {:ok, pid} ->
@@ -465,7 +469,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
         # via the :registry_key opt. This way the registered pid is the
         # holder's, not the caller's.
         holder_opts =
-          Keyword.put(holder_opts, :registry_key, {tenant_id, host, port, scheme})
+          Keyword.put(
+            holder_opts,
+            :registry_key,
+            {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false)}
+          )
 
         case H2HolderSupervisor.start_holder(holder_opts) do
           {:ok, holder} ->

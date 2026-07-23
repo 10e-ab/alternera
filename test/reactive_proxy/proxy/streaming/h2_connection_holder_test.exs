@@ -149,15 +149,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       # Pre-fix the rescue/catch wrapped the WHOLE reduce: one bad candidate
       # aborted the scan → :spawn_new even though a healthy registered holder
       # existed → surplus upstream connections (against FR-037).
+      # 5-tuple key: the trailing `false` is the feature-026 `reverse_trusted?`
+      # element that acquire/5 adds for the normal/forward path.
       key =
-        {"w84-tenant-#{System.unique_integer([:positive])}", "upstream.example", 443, :https}
+        {"w84-tenant-#{System.unique_integer([:positive])}", "upstream.example", 443, :https,
+         false}
 
       {healthy, _peer} = loopback_pair_with_holder(registry_key: key)
 
       {:ok, stub} = BadCapacityStub.start(key)
       on_exit(fn -> if Process.alive?(stub), do: Process.exit(stub, :kill) end)
 
-      {tenant, host, port, scheme} = key
+      {tenant, host, port, scheme, _reverse_trusted?} = key
 
       assert {:ok, ^healthy} =
                H2ConnectionHolder.acquire(tenant, host, port, scheme, connect_timeout_ms: 200)

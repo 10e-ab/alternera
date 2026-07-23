@@ -39,7 +39,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolSweeperTest do
         H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)
 
       ref = Process.monitor(pool_pid)
-      key = {nil, "127.0.0.1", port, :http}
+      key = {nil, "127.0.0.1", port, :http, false}
       assert [{^pool_pid, _}] = Registry.lookup(H1PoolRegistry, key)
 
       # After ~150ms (5 idle ticks → past the 3-tick threshold) the pool

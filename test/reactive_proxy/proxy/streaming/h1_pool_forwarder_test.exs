@@ -1386,4 +1386,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
                H1PoolForwarder.classify_upstream_tls_error({:tls_alert, {:unknown_ca, ~c"..."}})
     end
   end
+
+  describe "reverse-proxy fail-closed on malformed fixed_upstream (feature 026)" do
+    test "refuses with 502 instead of falling back to the client Host (open proxy)" do
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-badrev-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http,
+          # Malformed reverse context (host is nil). Defense in depth: this must
+          # fail CLOSED, never dial the client's Host.
+          reverse: %{
+            site_id: "site-x",
+            fixed_upstream: %{scheme: :http, host: nil, port: 8080}
+          }
+        )
+
+      # A request whose Host names an internal target — if the guard were
+      # missing, the forwarder would fall back to dialing it (open proxy).
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET / HTTP/1.1\r\nHost: 169.254.169.254\r\nConnection: close\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock, 3_000)
+      assert String.starts_with?(response, "HTTP/1.1 502 ")
+
+      Task.await(task, 3_000)
+    end
+  end
 end

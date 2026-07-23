@@ -32,7 +32,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
 
   @type key ::
           {tenant_id :: binary() | nil, host :: binary(), port :: pos_integer(),
-           scheme :: :http | :https}
+           scheme :: :http | :https, reverse_trusted? :: boolean()}
 
   @type fun_result :: {:ok, term(), H1Connection.t()} | {:close, term()} | {:error, term()}
 
@@ -42,7 +42,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
           {:ok, pid()} | {:error, term()}
   def acquire(tenant_id, host, port, scheme, opts \\ [])
       when scheme in [:http, :https] and is_integer(port) do
-    key = {tenant_id, host, port, scheme}
+    # `reverse_trusted?` is part of the key so reverse-proxy connections (which
+    # skip the client-SSRF guard on their operator-configured fixed upstream)
+    # get their OWN pools — a forward request can never reuse a reverse-trusted
+    # pooled connection and inherit the SSRF bypass.
+    reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
+    key = {tenant_id, host, port, scheme, reverse_trusted?}
 
     case Registry.lookup(H1PoolRegistry, key) do
       [{pid, _}] -> {:ok, pid}
@@ -66,14 +71,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
         ]
   def list_pools do
     Registry.select(H1PoolRegistry, [
-      {{{:"$1", :"$2", :"$3", :"$4"}, :"$5", :_}, [],
+      {{{:"$1", :"$2", :"$3", :"$4", :"$5"}, :"$6", :_}, [],
        [
          %{
            tenant_id: :"$1",
            host: :"$2",
            port: :"$3",
            scheme: :"$4",
-           pid: :"$5"
+           pid: :"$6"
          }
        ]}
     ])
@@ -90,7 +95,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   def stop_tenant(tenant_id) do
     pids =
       Registry.select(H1PoolRegistry, [
-        {{{:"$1", :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+        {{{:"$1", :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
       ])
 
     Enum.each(pids, fn pid ->
@@ -194,7 +199,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
   ## ── internals ─────────────────────────────────────────────────────────
 
   defp spawn_pool(key, host, port, scheme, opts) do
-    {tenant_id, _, _, _} = key
+    {tenant_id, _, _, _, _} = key
 
     worker_args =
       [
@@ -205,6 +210,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
       ]
       |> maybe_put(:connect_timeout_ms, Keyword.get(opts, :connect_timeout_ms))
       |> maybe_put(:tls_opts, Keyword.get(opts, :tls_opts))
+      # Carried into H1Connection.connect_opts so connect_upstream skips the
+      # client-SSRF guard for this reverse-trusted pool (key-isolated above).
+      |> maybe_put(:reverse_trusted?, Keyword.get(opts, :reverse_trusted?))
 
     pool_opts = [
       worker: {H1NimbleWorker, worker_args},

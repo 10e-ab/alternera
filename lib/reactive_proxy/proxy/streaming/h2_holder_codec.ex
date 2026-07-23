@@ -3295,7 +3295,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     upstream_headers = HeaderTranslator.scrub_h2_request_headers(decoded_headers)
 
     with {:ok, holder} <-
-           H2ConnectionHolder.acquire(state.tenant_id, host, port, scheme, []),
+           H2ConnectionHolder.acquire(
+             state.tenant_id,
+             host,
+             port,
+             scheme,
+             reverse_trusted_opts(state)
+           ),
          {:ok, handle} <- H2ConnectionHolder.open_stream(holder, upstream_headers, end_stream?) do
       state = monitor_holder(state, holder)
 
@@ -3614,19 +3620,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
            self(),
            decoded_headers,
            {host, port, scheme},
-           tenant_id: state.tenant_id,
-           request_end_stream?: end_stream?,
-           # Honour the tenant's upstream connect timeout (was silently falling
-           # back to the pool's 10s default).
-           connect_timeout_ms:
-             ReactiveProxy.Settings.get_pool_setting(
-               state.tenant_id,
-               :upstream_connect_timeout_ms
-             ),
-           # Honour the tenant's read timeout for the translator's per-event idle
-           # guard (was silently using the translator's 30s default).
-           recv_timeout_ms:
-             ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms)
+           [tenant_id: state.tenant_id, request_end_stream?: end_stream?] ++
+             reverse_trusted_opts(state) ++
+             [
+               # Honour the tenant's upstream connect timeout (was silently falling
+               # back to the pool's 10s default).
+               connect_timeout_ms:
+                 ReactiveProxy.Settings.get_pool_setting(
+                   state.tenant_id,
+                   :upstream_connect_timeout_ms
+                 ),
+               # Honour the tenant's read timeout for the translator's per-event idle
+               # guard (was silently using the translator's 30s default).
+               recv_timeout_ms:
+                 ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms)
+             ]
          ) do
       {:ok, translator_handle} ->
         %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
@@ -3971,8 +3979,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `:upstream_authority_override` h2c behavior) is untouched.
   defp extract_upstream_target(_headers, %{
          reverse: %{fixed_upstream: %{scheme: scheme, host: host, port: port}}
-       }) do
+       })
+       when is_binary(host) and is_integer(port) and scheme in [:http, :https, "http", "https"] do
     {:ok, host, port, normalize_scheme(scheme)}
+  end
+
+  # Feature 026 fail-closed (defense in depth): reverse mode present but the
+  # site's fixed_upstream is malformed. Refuse the stream rather than fall
+  # through to the forward clause below (which would dial the client's
+  # `:authority` — an open proxy). Mirrors the WS `reverse_dial_override/1` and
+  # the H1 `handle_connection/2` guard.
+  defp extract_upstream_target(_headers, %{reverse: reverse} = state) when not is_nil(reverse) do
+    Logger.error(
+      "[H2HolderCodec] reverse fixed_upstream malformed " <>
+        "(tenant=#{inspect(state.tenant_id)} reverse=#{inspect(reverse)}) " <>
+        "— refusing stream (fail closed), NOT falling back to client :authority"
+    )
+
+    {:error, :invalid_reverse_upstream}
   end
 
   defp extract_upstream_target(headers, state) do
@@ -3999,6 +4023,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       _ -> {:error, :missing_authority}
     end
   end
+
+  # Feature 026: reverse holders/bridges dial the site's operator-configured
+  # fixed upstream, so they skip the client-SSRF guard. Emitted as acquire opts
+  # so the H2 holder / H1 bridge-pool key isolates them (see H2ConnectionHolder /
+  # H1ConnectionPool) — a forward request can never reuse the trusted connection.
+  # Empty on the forward path and for a malformed reverse upstream (which never
+  # reaches dispatch — the stream is refused in extract_upstream_target/2).
+  defp reverse_trusted_opts(state) do
+    if reverse_trusted?(state), do: [reverse_trusted?: true], else: []
+  end
+
+  defp reverse_trusted?(%{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}})
+       when is_binary(h) and is_integer(p) and s in [:http, :https, "http", "https"],
+       do: true
+
+  defp reverse_trusted?(_), do: false
 
   ## ── Feature 026: reverse-ingress upstream header policies ──────────────
 
