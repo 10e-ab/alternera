@@ -166,6 +166,33 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
       refute body =~ other_tenant.name
     end
 
+    test "returns 409 hostname_taken when a literal collides with another tenant's wildcard",
+         %{conn: conn, tenant_id: tenant_id, other_tenant: other_tenant} do
+      base = unique_hostname()
+      _wildcard_site = create_site!(conn, other_tenant.id, %{"hostnames" => ["*.#{base}"]})
+
+      # A literal covered by the existing wildcard must not be claimable — else
+      # SiteCache's exact-before-wildcard resolution would let it hijack the
+      # wildcard owner's traffic.
+      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => ["sub.#{base}"]}))
+
+      assert json = json_response(conn, 409)
+      assert_error_code(json, "hostname_taken")
+      refute Jason.encode!(json) =~ other_tenant.id
+    end
+
+    test "returns 409 hostname_taken when a wildcard collides with another tenant's literal",
+         %{conn: conn, tenant_id: tenant_id, other_tenant: other_tenant} do
+      base = unique_hostname()
+      _literal_site = create_site!(conn, other_tenant.id, %{"hostnames" => ["sub.#{base}"]})
+
+      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => ["*.#{base}"]}))
+
+      assert json = json_response(conn, 409)
+      assert_error_code(json, "hostname_taken")
+      refute Jason.encode!(json) =~ other_tenant.id
+    end
+
     test "returns 422 for invalid hostname syntax", %{conn: conn, tenant_id: tenant_id} do
       conn =
         post(conn, sites_path(tenant_id), site_params(%{"hostnames" => ["bad host!.example"]}))

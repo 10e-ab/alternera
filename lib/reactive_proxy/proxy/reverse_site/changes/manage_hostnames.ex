@@ -62,21 +62,48 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
   end
 
   # Excludes the site's own existing rows so re-saving the same hostname(s)
-  # on update never self-conflicts.
+  # on update never self-conflicts. Beyond exact-string duplicates this also
+  # rejects wildcard/literal overlaps across sites (e.g. claiming the literal
+  # `sub.example.com` while another site owns `*.example.com`, or vice versa).
+  # `SiteCache.match/1` resolves an exact row before falling back to wildcard
+  # suffixes, so without this a later literal would silently shadow an earlier
+  # wildcard's traffic — a cross-tenant hostname hijack the plain unique index
+  # (exact strings only) can't catch.
   defp check_available(normalized, site_id) do
-    hostnames = Enum.map(normalized, &elem(&1, 0))
-
-    conflict =
+    others =
       ReverseSiteHostname
-      |> Ash.Query.filter(hostname in ^hostnames and reverse_site_id != ^site_id)
-      |> Ash.Query.limit(1)
+      |> Ash.Query.filter(reverse_site_id != ^site_id)
       |> Ash.read!(authorize?: false)
 
-    case conflict do
-      [] -> :ok
-      [%{hostname: hostname} | _] -> {:error, HostnameTaken.exception(hostname: hostname)}
-    end
+    Enum.reduce_while(normalized, :ok, fn candidate, :ok ->
+      if Enum.any?(others, &collides?(candidate, {&1.hostname, &1.wildcard})) do
+        {:halt, {:error, HostnameTaken.exception(hostname: elem(candidate, 0))}}
+      else
+        {:cont, :ok}
+      end
+    end)
   end
+
+  # Two hostname claims collide when they resolve overlapping traffic under
+  # `SiteCache.match/1`'s exact-then-wildcard rules:
+  #   * identical strings (exact vs exact, or the same wildcard pattern),
+  #   * a wildcard and a literal it covers, in either direction,
+  #   * nested wildcards where one base is a suffix of the other.
+  defp collides?({host, _w1}, {host, _w2}), do: true
+  defp collides?({h1, true}, {h2, false}), do: covers?(h1, h2)
+  defp collides?({h1, false}, {h2, true}), do: covers?(h2, h1)
+  defp collides?({h1, true}, {h2, true}), do: nested_bases?(h1, h2)
+  defp collides?({_h1, false}, {_h2, false}), do: false
+
+  # `*.base` covers `label.base` (and deeper sub-labels), never the apex itself.
+  defp covers?("*." <> base, literal), do: String.ends_with?(literal, "." <> base)
+  defp covers?(_not_wildcard, _literal), do: false
+
+  defp nested_bases?("*." <> base1, "*." <> base2) do
+    String.ends_with?(base1, "." <> base2) or String.ends_with?(base2, "." <> base1)
+  end
+
+  defp nested_bases?(_, _), do: false
 
   defp replace_children(record, normalized) do
     ReverseSiteHostname

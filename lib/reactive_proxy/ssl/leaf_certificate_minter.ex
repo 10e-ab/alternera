@@ -189,18 +189,25 @@ defmodule ReactiveProxy.SSL.LeafCertificateMinter do
     # EC P-256 matches the MITM leaf profile: markedly cheaper handshakes
     # than RSA at equivalent strength, and universally supported by
     # TLS 1.2+ clients.
-    openssl(
-      [
-        "genpkey",
-        "-algorithm",
-        "EC",
-        "-pkeyopt",
-        "ec_paramgen_curve:prime256v1",
-        "-out",
-        key_file
-      ],
-      :generate_private_key
-    )
+    with :ok <-
+           openssl(
+             [
+               "genpkey",
+               "-algorithm",
+               "EC",
+               "-pkeyopt",
+               "ec_paramgen_curve:prime256v1",
+               "-out",
+               key_file
+             ],
+             :generate_private_key
+           ) do
+      # Lock the leaf key down immediately. openssl writes it with the process
+      # umask (commonly 0644 — world/group-readable), unlike the CA key which
+      # goes through write_secret/2. This is the live TLS server key for the
+      # tenant's site, so it gets the same 0600 treatment.
+      File.chmod(key_file, 0o600)
+    end
   end
 
   defp generate_csr(key_file, csr_file, common_name) do

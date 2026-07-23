@@ -198,16 +198,25 @@
           help="PEM-encoded intermediate certificates, if any."
         />
 
-        <.reactive_input
-          label="Private Key (PEM)"
-          type="textarea"
-          rows={6}
-          name="certificate_form[key_pem]"
-          value={@certificate_form["key_pem"]}
-          class="font-mono text-xs"
-          help="Write-only: encrypted at rest on upload and never shown again."
-          required
-        />
+        <%!-- Uncontrolled on purpose: no value binding + phx-update="ignore" so
+              the private key is never echoed back into the DOM and phx-change
+              does not retain it server-side. The key is read only from the
+              submit params in "save_certificate". --%>
+        <div>
+          <label class="block text-sm font-medium mb-1">Private Key (PEM)</label>
+          <textarea
+            id="server-certificate-key-pem"
+            name="certificate_form[key_pem]"
+            phx-update="ignore"
+            rows="6"
+            placeholder="-----BEGIN PRIVATE KEY-----"
+            required
+            class="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white border-gray-300 font-mono text-xs"
+          ></textarea>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Write-only: encrypted at rest on upload and never shown again.
+          </p>
+        </div>
       </form>
     </:body>
     <:actions>

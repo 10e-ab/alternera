@@ -17,6 +17,7 @@ defmodule ReactiveProxy.SSL.Validations.CertificateNotInUse do
   use Ash.Resource.Validation
 
   require Ash.Query
+  require Logger
 
   alias Ash.Resource.Info
   alias ReactiveProxy.SSL.Errors.CertificateInUse
@@ -44,6 +45,16 @@ defmodule ReactiveProxy.SSL.Validations.CertificateNotInUse do
       false
     end
   rescue
-    _ -> false
+    error ->
+      # The not-yet-compiled case is handled above via Info.resource?; anything
+      # reaching here (DB timeout, connection error, unexpected query failure)
+      # is a genuine failure. Fail CLOSED — treating it as "not in use" would
+      # let the destroy delete a certificate that may still be serving live TLS.
+      Logger.error(
+        "[CertificateNotInUse] in-use check failed for certificate " <>
+          "#{inspect(changeset.data.id)}; refusing destroy (fail-closed): #{inspect(error)}"
+      )
+
+      true
   end
 end

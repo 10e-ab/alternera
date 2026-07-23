@@ -753,9 +753,14 @@
       "all_tenants?": false,
       "concurrently": false,
       "error_fields": [
+        "tenant_id",
         "direction"
       ],
       "fields": [
+        {
+          "type": "atom",
+          "value": "tenant_id"
+        },
         {
           "type": "atom",
           "value": "direction"

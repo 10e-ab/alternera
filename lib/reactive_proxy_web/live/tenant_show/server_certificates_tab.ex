@@ -91,7 +91,11 @@ defmodule ReactiveProxyWeb.TenantShow.ServerCertificatesTab do
   end
 
   def handle_event("update_certificate_form", %{"certificate_form" => params}, socket) do
-    {:noreply, assign(socket, :certificate_form, params)}
+    # Never retain the private key in the LiveView process state: the key field
+    # is an uncontrolled textarea (phx-update="ignore") and is read only from
+    # the submit params in "save_certificate". Dropping it here keeps plaintext
+    # key material out of socket assigns for the life of the modal.
+    {:noreply, assign(socket, :certificate_form, Map.delete(params, "key_pem"))}
   end
 
   def handle_event("save_certificate", %{"certificate_form" => params}, socket) do

@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       # a partial index confines the "direction filter" query (FR-025 monitor UI)
       # to that subset instead of scanning full partitions (inbound_connections
       # pattern, see :open_by_instance_idx below in that resource).
-      index [:direction],
+      index [:tenant_id, :direction],
         where: "direction = 'reverse'",
         name: "http_exchanges_reverse_direction_idx"
     end
