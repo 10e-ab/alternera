@@ -15,14 +15,18 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
   @buffered_event [:reactive_proxy, :streaming, :body_inspection, :buffered]
   @skipped_event [:reactive_proxy, :streaming, :body_inspection, :skipped]
 
-  defp attach_telemetry(handler_id, events) do
+  # `tenant_id` scopes the (global) handler to this test's own buffer — see
+  # `attach_scoped/4`.
+  defp attach_telemetry(handler_id, events, tenant_id) do
     test_pid = self()
 
     :telemetry.attach_many(
       handler_id,
       events,
       fn event, measurements, metadata, _config ->
-        send(test_pid, {:telemetry, event, measurements, metadata})
+        if metadata[:tenant_id] == tenant_id do
+          send(test_pid, {:telemetry, event, measurements, metadata})
+        end
       end,
       nil
     )
@@ -30,6 +34,28 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
     ExUnit.Callbacks.on_exit(fn -> :telemetry.detach(handler_id) end)
     :ok
   end
+
+  # Attach a handler that only forwards events for THIS test's buffer. The
+  # handler is global, so a concurrently-running test emitting the same event
+  # would otherwise satisfy an `assert_receive` — or trip a `refute_receive` —
+  # in a test that never fired it.
+  defp attach_scoped(handler_id, event, tenant_id, msg) do
+    caller = self()
+
+    :telemetry.attach(
+      handler_id,
+      event,
+      fn _event, _measurements, metadata, _config ->
+        if metadata[:tenant_id] == tenant_id, do: send(caller, msg)
+      end,
+      nil
+    )
+
+    ExUnit.Callbacks.on_exit(fn -> :telemetry.detach(handler_id) end)
+    :ok
+  end
+
+  defp unique_tenant(prefix), do: "#{prefix}-#{System.unique_integer([:positive])}"
 
   defp gzip(bin) do
     z = :zlib.open()
@@ -216,12 +242,15 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
 
   describe "telemetry: [:body_inspection, :buffered]" do
     test "fires once on :complete with measurements + tenant_id, encoding metadata" do
+      tenant_id = unique_tenant("tenant-A")
+
       attach_telemetry(
         "inspection-buffer-buffered-#{System.unique_integer([:positive])}",
-        [@buffered_event]
+        [@buffered_event],
+        tenant_id
       )
 
-      buf = InspectionBuffer.allocate(1024, :identity, tenant_id: "tenant-A")
+      buf = InspectionBuffer.allocate(1024, :identity, tenant_id: tenant_id)
       {:ok, buf} = InspectionBuffer.feed(buf, "hello")
       assert {:ok, "hello"} = InspectionBuffer.complete(buf)
 
@@ -230,7 +259,7 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
       assert is_integer(measurements.wire_size)
       assert is_integer(measurements.decompression_ns)
       assert is_integer(measurements.total_buffer_ns)
-      assert metadata.tenant_id == "tenant-A"
+      assert metadata.tenant_id == tenant_id
       assert metadata.encoding == :identity
 
       refute_receive {:telemetry, @buffered_event, _, _}, 50
@@ -239,12 +268,15 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
 
   describe "telemetry: [:body_inspection, :skipped]" do
     test "fires once on terminal skip with reason, cap_bytes, encoding metadata" do
+      tenant_id = unique_tenant("tenant-B")
+
       attach_telemetry(
         "inspection-buffer-skipped-#{System.unique_integer([:positive])}",
-        [@skipped_event]
+        [@skipped_event],
+        tenant_id
       )
 
-      buf = InspectionBuffer.allocate(8, :identity, tenant_id: "tenant-B")
+      buf = InspectionBuffer.allocate(8, :identity, tenant_id: tenant_id)
       _ = InspectionBuffer.feed(buf, "this-is-far-longer-than-cap")
 
       # Some implementations emit the skipped event at the over-cap transition;
@@ -262,7 +294,7 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
       assert_receive {:telemetry, @skipped_event, measurements, metadata}, 200
       assert is_integer(measurements.decoded_size_at_skip)
       assert is_integer(measurements.wire_size_at_skip)
-      assert metadata.tenant_id == "tenant-B"
+      assert metadata.tenant_id == tenant_id
       assert metadata.reason == :over_cap
       assert metadata.cap_bytes == 8
       assert metadata.encoding == :identity
@@ -272,18 +304,11 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
   describe "peek_decoded/1" do
     test "returns the current decoded view without firing telemetry" do
       handler_id = "ib-peek-no-fire-#{System.unique_integer([:positive])}"
-      caller = self()
+      tenant_id = unique_tenant("ib-peek")
 
-      :telemetry.attach(
-        handler_id,
-        [:reactive_proxy, :streaming, :body_inspection, :buffered],
-        fn _, _, _, _ -> send(caller, :buffered_fired) end,
-        nil
-      )
+      :ok = attach_scoped(handler_id, @buffered_event, tenant_id, :buffered_fired)
 
-      on_exit(fn -> :telemetry.detach(handler_id) end)
-
-      buf = InspectionBuffer.allocate(1024, :identity, tenant_id: "t1")
+      buf = InspectionBuffer.allocate(1024, :identity, tenant_id: tenant_id)
       {:ok, buf} = InspectionBuffer.feed(buf, "hello world")
 
       assert {:ok, "hello world"} = InspectionBuffer.peek_decoded(buf)
@@ -304,18 +329,11 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
   describe "complete/1 telemetry idempotency" do
     test "second complete/1 call does NOT re-fire :buffered telemetry" do
       handler_id = "ib-idempotent-#{System.unique_integer([:positive])}"
-      caller = self()
+      tenant_id = unique_tenant("ib-idempotent")
 
-      :telemetry.attach(
-        handler_id,
-        [:reactive_proxy, :streaming, :body_inspection, :buffered],
-        fn _, _, _, _ -> send(caller, :buffered) end,
-        nil
-      )
+      :ok = attach_scoped(handler_id, @buffered_event, tenant_id, :buffered)
 
-      on_exit(fn -> :telemetry.detach(handler_id) end)
-
-      buf = InspectionBuffer.allocate(1024, :identity, tenant_id: "t1")
+      buf = InspectionBuffer.allocate(1024, :identity, tenant_id: tenant_id)
       {:ok, buf} = InspectionBuffer.feed(buf, "abc")
 
       assert {:ok, "abc"} = InspectionBuffer.complete(buf)
@@ -328,18 +346,11 @@ defmodule ReactiveProxy.Proxy.Streaming.InspectionBufferTest do
 
     test "second complete/1 call on over_cap buffer does NOT re-fire :skipped" do
       handler_id = "ib-idempotent-skip-#{System.unique_integer([:positive])}"
-      caller = self()
+      tenant_id = unique_tenant("ib-idempotent-skip")
 
-      :telemetry.attach(
-        handler_id,
-        [:reactive_proxy, :streaming, :body_inspection, :skipped],
-        fn _, _, _, _ -> send(caller, :skipped) end,
-        nil
-      )
+      :ok = attach_scoped(handler_id, @skipped_event, tenant_id, :skipped)
 
-      on_exit(fn -> :telemetry.detach(handler_id) end)
-
-      buf = InspectionBuffer.allocate(4, :identity, tenant_id: "t1")
+      buf = InspectionBuffer.allocate(4, :identity, tenant_id: tenant_id)
       {:over_cap, buf} = InspectionBuffer.feed(buf, "abcdefgh")
 
       assert {:skip, :over_cap} = InspectionBuffer.complete(buf)
