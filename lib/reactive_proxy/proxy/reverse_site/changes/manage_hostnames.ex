@@ -28,6 +28,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
   use Ash.Resource.Change
 
   alias ReactiveProxy.Proxy.ReverseSite.Errors.HostnameTaken
+  alias ReactiveProxy.Proxy.ReverseSite.MutationLock
   alias ReactiveProxy.Proxy.ReverseSiteHostname
 
   require Ash.Query
@@ -71,6 +72,12 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
   # wildcard's traffic — a cross-tenant hostname hijack the plain unique index
   # (exact strings only) can't catch.
   defp check_available(normalized, site_id) do
+    # Serialize with concurrent reverse-site mutations so the wildcard/literal
+    # collision check below (not backed by a DB constraint, unlike the exact
+    # unique index) is atomic. Global lock — hostname uniqueness is cross-tenant.
+    # Held for the rest of this create/update transaction. See MutationLock.
+    MutationLock.acquire_xact!()
+
     others =
       ReverseSiteHostname
       |> Ash.Query.filter(reverse_site_id != ^site_id)

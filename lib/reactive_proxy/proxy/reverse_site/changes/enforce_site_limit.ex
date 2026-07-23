@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.EnforceSiteLimit do
   use Ash.Resource.Change
 
   alias ReactiveProxy.Proxy.ReverseSite.Errors.SiteLimitReached
+  alias ReactiveProxy.Proxy.ReverseSite.MutationLock
 
   require Ash.Query
   require Logger
@@ -33,6 +34,11 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.EnforceSiteLimit do
     if is_nil(tenant_id) do
       changeset
     else
+      # Serialize concurrent reverse-site mutations so this count-then-insert is
+      # atomic (there is no DB constraint backing the cap). Global lock, held
+      # for the rest of this create transaction. See MutationLock.
+      MutationLock.acquire_xact!()
+
       limit = max_reverse_sites(tenant_id)
 
       count =
