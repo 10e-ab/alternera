@@ -128,18 +128,6 @@
       "type": "boolean"
     },
     {
-      "allow_nil?": true,
-      "default": "nil",
-      "generated?": false,
-      "precision": null,
-      "primary_key?": false,
-      "references": null,
-      "scale": null,
-      "size": null,
-      "source": "server_certificate_id",
-      "type": "uuid"
-    },
-    {
       "allow_nil?": false,
       "default": "fragment(\"(now() AT TIME ZONE 'utc')\")",
       "generated?": false,
@@ -162,6 +150,37 @@
       "size": null,
       "source": "updated_at",
       "type": "utc_datetime_usec"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": {
+        "deferrable": false,
+        "destination_attribute": "id",
+        "destination_attribute_default": null,
+        "destination_attribute_generated": null,
+        "index?": false,
+        "match_type": null,
+        "match_with": null,
+        "multitenancy": {
+          "attribute": "tenant_id",
+          "global": false,
+          "strategy": "attribute"
+        },
+        "name": "reverse_sites_server_certificate_id_fkey",
+        "on_delete": "restrict",
+        "on_update": null,
+        "primary_key?": true,
+        "schema": "public",
+        "table": "server_certificates"
+      },
+      "scale": null,
+      "size": null,
+      "source": "server_certificate_id",
+      "type": "uuid"
     }
   ],
   "base_filter": null,
@@ -170,7 +189,7 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "EA099EA924F86651F403AF10983344E309370CDE9380E1A5A3E5CFF23A3D1094",
+  "hash": "638B7B05C6CEA6CB7343BC695DBC6B9BEB96198C3D8BA1980EFE050481089AB1",
   "identities": [],
   "multitenancy": {
     "attribute": "tenant_id",

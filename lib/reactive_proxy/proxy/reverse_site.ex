@@ -13,11 +13,13 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
   (cross-tenant) uniqueness constraint — see that resource's moduledoc.
 
   `server_certificate_id` references `ReactiveProxy.SSL.ServerCertificate`
-  (developed concurrently as part of this same feature) by UUID only — no
-  `belongs_to` relationship to it is declared here, so this module has no
-  compile-time dependency on that resource. The reference is validated at
-  write time by `ReverseSite.Changes.EnforceCertificateReference`, which
-  looks it up by module atom at runtime.
+  via a `belongs_to :server_certificate` relationship, backed by a
+  database-level foreign key (`on_delete: :restrict` — see the `postgres
+  do references do ... end end` block below). It is also validated at
+  write time by `ReverseSite.Changes.EnforceCertificateReference`
+  (tenant-scoped existence check, referencing `ServerCertificate` only by
+  module atom at runtime so this module keeps no compile-time dependency
+  on that resource's internals).
   """
 
   use Ash.Resource,
@@ -39,6 +41,15 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
   postgres do
     table "reverse_sites"
     repo ReactiveProxy.Repo
+
+    references do
+      # FR-016 / PR review finding: enforce at the database layer, not just
+      # in `EnforceCertificateReference`/`CertificateNotInUse`. `:restrict`
+      # (not `:nilify`) matches `CertificateNotInUse`, which already
+      # refuses to destroy a certificate while any site references it —
+      # nilifying here would silently contradict that app-layer guard.
+      reference :server_certificate, on_delete: :restrict
+    end
   end
 
   json_api do
@@ -270,13 +281,6 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       description "FR-011: whether X-Forwarded-For/Proto/Host are injected"
     end
 
-    attribute :server_certificate_id, :uuid do
-      allow_nil? true
-      public? true
-
-      description "References ReactiveProxy.SSL.ServerCertificate; nil means plain-HTTP-only (FR-016)"
-    end
-
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end
@@ -291,6 +295,15 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     # any ambiguity when resolving `:hostnames` in queries/loads.
     has_many :hostname_records, ReactiveProxy.Proxy.ReverseSiteHostname do
       destination_attribute :reverse_site_id
+    end
+
+    # nil means plain-HTTP-only (FR-016). The generated `server_certificate_id`
+    # attribute stays nilable/public/writable, matching prior behavior — see
+    # `references do ... end` above for the `on_delete: :restrict` FK.
+    belongs_to :server_certificate, ReactiveProxy.SSL.ServerCertificate do
+      allow_nil? true
+      public? true
+      attribute_writable? true
     end
   end
 

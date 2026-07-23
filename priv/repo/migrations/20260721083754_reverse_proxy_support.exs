@@ -109,7 +109,15 @@ defmodule ReactiveProxy.Repo.Migrations.ReverseProxySupport do
       add :upstream_port, :bigint, null: false
       add :host_header_policy, :text, null: false, default: "preserve"
       add :forward_headers, :boolean, null: false, default: true
-      add :server_certificate_id, :uuid
+
+      add :server_certificate_id,
+          references(:server_certificates,
+            column: :id,
+            name: "reverse_sites_server_certificate_id_fkey",
+            type: :uuid,
+            prefix: "public",
+            on_delete: :restrict
+          )
 
       add :inserted_at, :utc_datetime_usec,
         null: false,
@@ -119,9 +127,13 @@ defmodule ReactiveProxy.Repo.Migrations.ReverseProxySupport do
         null: false,
         default: fragment("(now() AT TIME ZONE 'utc')")
     end
+
+    create index(:reverse_sites, [:tenant_id, :server_certificate_id])
   end
 
   def down do
+    drop_if_exists index(:reverse_sites, [:tenant_id, :server_certificate_id])
+    drop constraint(:reverse_sites, "reverse_sites_server_certificate_id_fkey")
     drop constraint(:reverse_sites, "reverse_sites_tenant_id_fkey")
 
     alter table(:reverse_sites) do
