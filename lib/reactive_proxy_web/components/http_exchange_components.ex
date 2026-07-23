@@ -1747,7 +1747,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           <%= if result["expected"] || result["actual"] do %>
                             <div class="ml-4 mt-1">
                               <div class="max-h-64 overflow-auto bg-gray-900 rounded">
-                                <pre class="p-3 text-xs font-mono overflow-x-auto whitespace-pre"><code><%= for {type, line} <- build_assertion_diff(result["expected"], result["actual"]) do %><span class={assertion_diff_class(type)}>{line}</span><% end %></code></pre>
+                                <pre class="p-3 text-xs font-mono whitespace-pre-wrap break-words"><code><%= for {type, line} <- build_assertion_diff(result["expected"], result["actual"]) do %><span class={assertion_diff_class(type)}>{line}</span><% end %></code></pre>
                               </div>
                             </div>
                           <% end %>
@@ -1896,7 +1896,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp build_edit_link(base_path, _), do: base_path
 
-  defp format_assertion_value(value) when is_map(value) do
+  defp format_assertion_value(value) when is_map(value) or is_list(value) do
     case Jason.encode(value, pretty: true) do
       {:ok, json} -> json
       _ -> inspect(value, pretty: true)
@@ -1935,9 +1935,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end)
   end
 
-  defp assertion_diff_class(:added), do: "text-blue-400 bg-blue-900/20"
-  defp assertion_diff_class(:removed), do: "text-red-400 bg-red-900/20"
-  defp assertion_diff_class(_), do: "text-gray-400"
+  defp assertion_diff_class(:added), do: "block text-blue-400 bg-blue-900/20"
+  defp assertion_diff_class(:removed), do: "block text-red-400 bg-red-900/20"
+  defp assertion_diff_class(_), do: "block text-gray-400"
 
   defp load_test(_test_executed = true, test_id, tenant_id)
        when is_binary(test_id) and is_binary(tenant_id) do
