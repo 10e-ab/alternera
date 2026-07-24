@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Proxy.WebSocketFrameRecorder
@@ -753,14 +754,30 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # ── upstream socket ───────────────────────────────────────────────────
 
   defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id} = state, parsed) do
-    with :ok <- ssrf_check(state, parsed.host, parsed.port) do
+    with :ok <- self_loop_check(parsed.host, parsed.port),
+         :ok <- ssrf_check(state, parsed.host, parsed.port) do
       connect_tls(parsed.host, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
     end
   end
 
   defp open_upstream(%{tenant_id: tenant_id} = state, parsed) do
-    with :ok <- ssrf_check(state, parsed.host, parsed.port) do
+    with :ok <- self_loop_check(parsed.host, parsed.port),
+         :ok <- ssrf_check(state, parsed.host, parsed.port) do
       connect_tcp(parsed.host, parsed.port, ws_connect_timeout(tenant_id))
+    end
+  end
+
+  # SECURITY (self-loop): refuse a target pointing back at one of the proxy's
+  # own listeners — runs on BOTH the forward and reverse-trusted paths (unlike
+  # ssrf_check, which the reverse path skips), so a reverse `fixed_upstream` of
+  # loopback:8443 can't recurse into the ingress via a WS upgrade. Parity with
+  # H1Connection / H2Connector.
+  defp self_loop_check(host, port) do
+    if SelfLoopGuard.points_to_self?(host, port) do
+      Logger.warning("[WebSocketUpgrade] refusing self-loop upstream #{host}:#{port}")
+      {:error, {:self_loop, host, port}}
+    else
+      :ok
     end
   end
 

@@ -292,19 +292,31 @@ defmodule ReactiveProxy.SSL.LeafCertificateMinter do
         Ash.UUID.generate()
       ])
 
+    # Restrict the work dir to the owner (0700) BEFORE writing any key material
+    # into it. Files written by openssl / File.write briefly carry the process
+    # umask (commonly 0644) between write and their own chmod; a 0700 dir means
+    # no other local user can traverse into it during that window regardless of
+    # per-file mode. Fail CLOSED if the lockdown can't be applied — proceeding
+    # would defeat the protection the chmod exists for.
     case File.mkdir_p(dir) do
       :ok ->
-        # Restrict the work dir to the owner (0700) BEFORE writing any key
-        # material into it. Files written by openssl / File.write briefly carry
-        # the process umask (commonly 0644) between write and their own chmod;
-        # a 0700 dir means no other local user can traverse into it during that
-        # window regardless of per-file mode.
-        _ = File.chmod(dir, 0o700)
+        case File.chmod(dir, 0o700) do
+          :ok ->
+            try do
+              fun.(dir)
+            after
+              File.rm_rf(dir)
+            end
 
-        try do
-          fun.(dir)
-        after
-          File.rm_rf(dir)
+          {:error, reason} ->
+            File.rm_rf(dir)
+
+            Logger.error(
+              "[LeafCertificateMinter] could not lock work directory #{dir} (0700): " <>
+                "#{inspect(reason)} — refusing to mint"
+            )
+
+            {:error, {:tmp_dir_failed, reason}}
         end
 
       {:error, reason} ->

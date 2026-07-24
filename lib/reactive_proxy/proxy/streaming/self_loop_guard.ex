@@ -23,6 +23,12 @@ defmodule ReactiveProxy.Proxy.Streaming.SelfLoopGuard do
       dials, which skip the client-SSRF guard (see `H1Connection`/`H2Connector`).
   """
 
+  # Literal loopback hosts. Matched case-insensitively (see loopback?/1).
+  # NOTE: this is a string check, not a resolver — a DNS name that merely
+  # *resolves* to loopback (e.g. an *.nip.io-style host) is not caught here.
+  # `fixed_upstream` is operator-configured (not client-controlled) so the
+  # realistic case this defends against is a literal loopback/typo; full
+  # resolution per-dial is intentionally avoided on the hot path.
   @loopback ~w(127.0.0.1 ::1 localhost 0.0.0.0)
 
   @doc """
@@ -51,7 +57,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SelfLoopGuard do
   def points_to_self?(_host, _port), do: false
 
   defp loopback?(host) do
-    h = to_string(host)
+    h = host |> to_string() |> String.downcase()
     h in @loopback or String.starts_with?(h, "127.")
   end
 end

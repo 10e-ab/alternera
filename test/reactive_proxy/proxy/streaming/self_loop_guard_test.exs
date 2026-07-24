@@ -31,6 +31,11 @@ defmodule ReactiveProxy.Proxy.Streaming.SelfLoopGuardTest do
       assert SelfLoopGuard.points_to_self?("127.0.0.5", ctx.http_port)
     end
 
+    test "loopback matching is case-insensitive (no LOCALHOST bypass)", ctx do
+      assert SelfLoopGuard.points_to_self?("LOCALHOST", ctx.tls_port)
+      assert SelfLoopGuard.points_to_self?("Localhost", ctx.http_port)
+    end
+
     test "a legitimate external upstream on 8080/8443 is NOT blocked", ctx do
       refute SelfLoopGuard.points_to_self?("internal-api.corp", ctx.http_port)
       refute SelfLoopGuard.points_to_self?("10.0.0.5", ctx.tls_port)

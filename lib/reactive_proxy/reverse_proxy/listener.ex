@@ -48,6 +48,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   require Logger
 
   alias ReactiveProxy.Proxy.ConnectionAdmission
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.ReverseProxy.Ingress
   alias ReactiveProxy.ReverseProxy.SiteCache
@@ -172,6 +173,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
     # Resolve the peer IP up front (this accept process still owns the socket)
     # so admission rejections and their logs carry the client identity.
     client_ip = ProxyHelpers.get_client_ip(socket)
+    conn_id = :erlang.unique_integer([:positive])
 
     handler =
       spawn(fn ->
@@ -181,7 +183,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
           @handshake_timeout_ms -> exit(:normal)
         end
 
-        Logger.metadata(con_id: :erlang.unique_integer([:positive]))
+        Logger.metadata(con_id: conn_id)
 
         # Admission control BEFORE any handshake/head-read work, mirroring the
         # forward proxy (accept_worker.ex): a global overload cap then a per-IP
@@ -197,10 +199,30 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
         # correct and matches how the tenant slot is already released.
         case admit(socket, mode, worker_id, client_ip) do
           {:ok, token} ->
+            # Register for the CONNECTION lifetime so max_total_connections
+            # (checked via ConnectionTracker.count) is the binding cap for
+            # steady-state reverse connections. The handshake token is only the
+            # small transient-phase cap (max_pending_handshakes, default 500) and
+            # is released as soon as the handshake/routing phase completes (see
+            # below), NOT held for the whole connection — otherwise the ingress
+            # would collapse to ~500 concurrent connections. Mirrors the forward
+            # proxy (accept_worker registers + http_proxy_server releases the
+            # token right after protocol detection).
+            ConnectionTracker.register(conn_id, self())
+
             try do
               case mode do
-                :plain -> Ingress.handle_plain(socket)
-                :tls -> handle_tls_connection(socket)
+                :plain ->
+                  # No TLS handshake; the transient phase ends as we hand to the
+                  # ingress head-reader (bounded by its own deadline + the per-IP
+                  # and total caps).
+                  ConnectionAdmission.release_handshake(token)
+                  Ingress.handle_plain(socket)
+
+                :tls ->
+                  # Releases the token right after the TLS handshake completes,
+                  # before the long-lived codec dispatch.
+                  handle_tls_connection(socket, token)
               end
             rescue
               e ->
@@ -211,8 +233,12 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
 
                 safe_close(socket)
             after
+              # Idempotent safety net: release the token if a pre-dispatch path
+              # (refused SNI, handshake error) didn't reach the release above.
+              # The per-IP slot and tracker registration release on handler exit.
               ConnectionAdmission.release_handshake(token)
               ConnectionAdmission.release_ip_slot(client_ip, self())
+              ConnectionTracker.unregister(conn_id)
             end
 
           :rejected ->
@@ -283,7 +309,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   # / absent SNI are indistinguishable, FR-004). This also pins the
   # SNI-matched site naturally: the entry resolved here is passed straight
   # to the ingress for FR-003 Host-vs-SNI comparison.
-  defp handle_tls_connection(tcp_socket) do
+  defp handle_tls_connection(tcp_socket, token) do
     hello_opts = [handshake: :hello, mode: :binary, active: false]
 
     case :ssl.handshake(tcp_socket, hello_opts, @handshake_timeout_ms) do
@@ -292,7 +318,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
 
         case SiteCache.match(sni) do
           {:ok, entry} ->
-            continue_handshake(hello_socket, entry, sni)
+            continue_handshake(hello_socket, entry, sni, token)
 
           :no_match ->
             Logger.warning(
@@ -311,13 +337,18 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
     end
   end
 
-  defp continue_handshake(hello_socket, entry, sni) do
+  defp continue_handshake(hello_socket, entry, sni, token) do
     case site_cert_options(entry) do
       {:ok, cert_opts} ->
         continue_opts = cert_opts ++ [alpn_preferred_protocols: ["h2", "http/1.1"]]
 
         case :ssl.handshake_continue(hello_socket, continue_opts, @handshake_timeout_ms) do
           {:ok, ssl_socket} ->
+            # TLS handshake complete — release the transient handshake token
+            # before dispatching into the long-lived codec (the connection is
+            # capped from here by ConnectionTracker/max_total_connections).
+            ConnectionAdmission.release_handshake(token)
+
             alpn =
               case :ssl.negotiated_protocol(ssl_socket) do
                 {:ok, protocol} -> protocol
