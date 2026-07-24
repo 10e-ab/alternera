@@ -105,6 +105,7 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidationTest do
       )
 
     %{
+      key: key,
       key_pem: ec_key_pem(key),
       other_ec_key_pem: ec_key_pem(other_ec_key),
       rsa_key_pem: rsa_key_pem(rsa_key),
@@ -126,6 +127,26 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidationTest do
 
       assert DateTime.compare(meta.not_before, @valid_not_before) == :eq
       assert DateTime.compare(meta.not_after, @valid_not_after) == :eq
+    end
+
+    test "EC key WITHOUT an embedded public key still matches (derived from scalar)", ctx do
+      # RFC 5915 makes the ECPrivateKey publicKey field OPTIONAL and some
+      # exporters omit it. The matching key for the cert must not be rejected as
+      # :key_mismatch just because the point isn't embedded — it's derived from
+      # the private scalar + curve.
+      key_no_pub = ec_private_key(ctx.key, publicKey: :asn1_NOVALUE)
+
+      key_no_pub_pem =
+        :public_key.pem_encode([:public_key.pem_entry_encode(:ECPrivateKey, key_no_pub)])
+
+      # sanity: the PEM really has no embedded public key
+      assert ec_private_key(
+               :public_key.pem_entry_decode(hd(:public_key.pem_decode(key_no_pub_pem))),
+               :publicKey
+             ) in [:asn1_NOVALUE, :undefined]
+
+      assert {:ok, _meta} =
+               ServerCertificateValidation.validate(ctx.valid_cert_pem, nil, key_no_pub_pem)
     end
 
     test "fingerprint_sha256 is the SHA-256 of the leaf DER", ctx do

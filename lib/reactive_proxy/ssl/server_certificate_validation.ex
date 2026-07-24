@@ -229,10 +229,38 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidation do
   defp normalize_public_key(ec_point(point: point)), do: {:ec, point}
   defp normalize_public_key(_other), do: :unsupported
 
+  # Named-curve OID → :crypto curve, for deriving an EC public key from the
+  # private scalar when the key PEM omits the (RFC 5915-optional) publicKey
+  # field. Covers the curves usable for TLS server certs (P-256 is what the
+  # tenant-CA minter produces).
+  @ec_named_curves %{
+    {1, 2, 840, 10_045, 3, 1, 7} => :secp256r1,
+    {1, 3, 132, 0, 34} => :secp384r1,
+    {1, 3, 132, 0, 35} => :secp521r1,
+    {1, 3, 132, 0, 10} => :secp256k1
+  }
+
   defp derived_public_key(rsa_private_key(modulus: m, publicExponent: e)), do: {:rsa, m, e}
 
   defp derived_public_key(ec_private_key(publicKey: pub)) when is_binary(pub),
     do: {:ec, pub}
+
+  # publicKey is OPTIONAL in an EC private key (RFC 5915) and some exporters
+  # omit it. Derive the point from the private scalar + curve so a valid,
+  # matching key isn't spuriously rejected as :key_mismatch.
+  defp derived_public_key(ec_private_key(privateKey: priv, parameters: {:namedCurve, oid}))
+       when is_binary(priv) do
+    case Map.fetch(@ec_named_curves, oid) do
+      {:ok, curve} ->
+        {pub, _priv} = :crypto.generate_key(:ecdh, curve, priv)
+        {:ec, pub}
+
+      :error ->
+        :unsupported
+    end
+  rescue
+    _ -> :unsupported
+  end
 
   defp derived_public_key(_other), do: :unsupported
 
