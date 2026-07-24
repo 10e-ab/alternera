@@ -705,11 +705,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsLive] apply_update blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
-      )
-
+    if staleness_blocked?("apply_update (candidate_id=#{candidate_id})") do
       {:noreply, notify_error(socket, "Test staleness updates are not available")}
     else
       current_user = socket.assigns.current_user
@@ -778,11 +774,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsLive] dismiss_update blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
-      )
-
+    if staleness_blocked?("dismiss_update (candidate_id=#{candidate_id})") do
       {:noreply, notify_error(socket, "Test staleness updates are not available")}
     else
       current_user = socket.assigns.current_user
@@ -833,11 +825,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsLive] apply_body_only blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
-      )
-
+    if staleness_blocked?("apply_body_only (candidate_id=#{candidate_id})") do
       {:noreply, notify_error(socket, "Test staleness updates are not available")}
     else
       current_user = socket.assigns.current_user
@@ -902,11 +890,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsLive] apply_headers_only blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
-      )
-
+    if staleness_blocked?("apply_headers_only (candidate_id=#{candidate_id})") do
       {:noreply, notify_error(socket, "Test staleness updates are not available")}
     else
       current_user = socket.assigns.current_user
@@ -988,11 +972,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         %{"test-id" => test_id, "status-code" => status_code_str},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsLive] apply_status_code blocked: :test_staleness feature not licensed (test_id=#{test_id})"
-      )
-
+    if staleness_blocked?("apply_status_code (test_id=#{test_id})") do
       {:noreply, notify_error(socket, "Test staleness updates are not available")}
     else
       current_user = socket.assigns.current_user
@@ -1491,6 +1471,18 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   defp version_set_message(test_type, version),
     do: "Active #{test_type} version set to v#{version}"
+
+  # True (after logging) when the licensed :test_staleness feature is off.
+  # Predicate form so the staleness handlers keep their deny branch first
+  # without a negated if-else condition.
+  defp staleness_blocked?(context) do
+    if ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
+      false
+    else
+      Logger.warning("[TestsLive] #{context} blocked: :test_staleness feature not licensed")
+      true
+    end
+  end
 
   defp do_apply_headers_only(
          socket,

@@ -18,10 +18,10 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
   """
   use ReactiveProxy.DataCase, async: false
 
-  alias ReactiveProxy.TestHelpers
-  alias ReactiveProxy.Mcp.{AdminTools, RulesTools, SettingsTools}
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Mcp.{AdminTools, RulesTools, SettingsTools}
   alias ReactiveProxy.RoutingRules.CompilationSupervisor
+  alias ReactiveProxy.TestHelpers
   alias ReactiveProxy.Testing.TestUpdateCandidate
   alias ReactiveProxy.Workers.TestStalenessChecker
 

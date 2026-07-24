@@ -1066,11 +1066,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   def handle_event("check_staleness", %{"test-id" => test_id}, socket) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsListTab] check_staleness blocked: :test_staleness feature not licensed (test_id=#{test_id})"
-      )
-
+    if staleness_blocked?("check_staleness (test_id=#{test_id})") do
       send(self(), {:tests_list_tab_notify, :error, "Test staleness checks are not available"})
       {:noreply, socket}
     else
@@ -1210,11 +1206,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsListTab] apply_update blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
-      )
-
+    if staleness_blocked?("apply_update (candidate_id=#{candidate_id})") do
       send(self(), {:tests_list_tab_notify, :error, "Test staleness updates are not available"})
       {:noreply, socket}
     else
@@ -1289,11 +1281,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsListTab] dismiss_update blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
-      )
-
+    if staleness_blocked?("dismiss_update (candidate_id=#{candidate_id})") do
       send(self(), {:tests_list_tab_notify, :error, "Test staleness updates are not available"})
       {:noreply, socket}
     else
@@ -1350,11 +1338,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsListTab] apply_body_only blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
-      )
-
+    if staleness_blocked?("apply_body_only (candidate_id=#{candidate_id})") do
       send(self(), {:tests_list_tab_notify, :error, "Test staleness updates are not available"})
       {:noreply, socket}
     else
@@ -1423,11 +1407,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         %{"candidate-id" => candidate_id, "test-id" => test_id},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsListTab] apply_headers_only blocked: :test_staleness feature not licensed (candidate_id=#{candidate_id})"
-      )
-
+    if staleness_blocked?("apply_headers_only (candidate_id=#{candidate_id})") do
       send(self(), {:tests_list_tab_notify, :error, "Test staleness updates are not available"})
       {:noreply, socket}
     else
@@ -1741,11 +1721,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         %{"test-id" => test_id, "status-code" => status_code_str},
         socket
       ) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
-      Logger.warning(
-        "[TestsListTab] apply_status_code blocked: :test_staleness feature not licensed (test_id=#{test_id})"
-      )
-
+    if staleness_blocked?("apply_status_code (test_id=#{test_id})") do
       send(self(), {:tests_list_tab_notify, :error, "Test staleness updates are not available"})
       {:noreply, socket}
     else
@@ -2212,6 +2188,18 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   # Private functions
+
+  # True (after logging) when the licensed :test_staleness feature is off.
+  # Predicate form so the staleness handlers keep their deny branch first
+  # without a negated if-else condition.
+  defp staleness_blocked?(context) do
+    if ReactiveProxy.Licensing.feature_enabled?(:test_staleness) do
+      false
+    else
+      Logger.warning("[TestsListTab] #{context} blocked: :test_staleness feature not licensed")
+      true
+    end
+  end
 
   defp do_apply_headers_only(
          socket,

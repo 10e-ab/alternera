@@ -6,6 +6,8 @@ defmodule ReactiveProxy.Licensing do
   Phase 2: Will validate JWT license keys (Ed25519).
   """
 
+  alias Ash.Resource.Info
+
   @valid_features ~w(
     super_admin_bypass
     multi_user
@@ -83,7 +85,7 @@ defmodule ReactiveProxy.Licensing do
   """
   @spec sets_non_default?(module(), atom(), term()) :: boolean()
   def sets_non_default?(resource, field, value) do
-    case Ash.Resource.Info.attribute(resource, field) do
+    case Info.attribute(resource, field) do
       %{default: default} when not is_function(default) -> value != default
       _ -> true
     end
