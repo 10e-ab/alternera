@@ -298,7 +298,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="flex-1 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="flex-1 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           >
             <option
               :for={{label, value} <- @types}
@@ -317,7 +317,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             name={"assertion_operator_#{@path}_#{@index}"}
             phx-change="update_assertion_operator"
             phx-target={@target}
-            class="flex-1 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="flex-1 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           >
             <option
               :for={op <- @available_operators}
@@ -487,7 +487,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-full h-8 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-full h-8 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
       </div>
     </div>
@@ -514,7 +514,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
         phx-value-path={@path}
         phx-value-index={@index}
         phx-target={@target}
-        class="w-32 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+        class="w-32 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
       />
       <span class="text-sm text-gray-600 dark:text-gray-400">milliseconds</span>
     </div>
@@ -542,7 +542,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-32 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-32 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
       <% @operator == "in_range" -> %>
         <div class="flex items-center gap-2">
@@ -557,7 +557,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-24 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-24 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
           <span class="text-sm text-gray-600 dark:text-gray-400">to</span>
           <input
@@ -571,7 +571,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-24 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-24 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
         </div>
       <% @operator == "one_of" -> %>
@@ -585,7 +585,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-48 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
           <span class="text-sm text-gray-600 dark:text-gray-400">(comma-separated)</span>
         </div>
@@ -599,7 +599,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-32 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-32 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
     <% end %>
     """
@@ -632,7 +632,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-full sm:max-w-[200px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-full sm:max-w-[200px] h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
       <% else %>
         <%!-- Key = Value pattern for other operators --%>
@@ -648,7 +648,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
           <span class="hidden sm:block text-gray-500 dark:text-gray-400 flex-shrink-0">=</span>
           <input
@@ -660,7 +660,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px] h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
         </div>
       <% end %>
@@ -697,7 +697,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-target={@target}
             placeholder='{"user": "john", "id": 123}'
             rows="4"
-            class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+            class="w-full px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
           >{if is_binary(@value), do: @value, else: (try do Jason.encode!(@value, pretty: true) rescue _ -> inspect(@value) end)}</textarea>
           <div class="flex flex-col gap-1">
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -712,7 +712,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               phx-value-path={@path}
               phx-value-index={@index}
               phx-target={@target}
-              class="w-full h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+              class="w-full h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
             />
             <p class="text-xs text-gray-500 dark:text-gray-400">
               Comma-separated JSONPath expressions for fields to exclude (e.g., $.timestamp, $.items[*].id)
@@ -727,7 +727,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               phx-value-path={@path}
               phx-value-index={@index}
               phx-target={@target}
-              class="rounded border-gray-300 dark:border-gray-600"
+              class="rounded border border-gray-300 dark:border-gray-600"
             />
             <span class="text-sm text-gray-600 dark:text-gray-400">
               Normalize JSON before comparison
@@ -743,7 +743,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-target={@target}
           placeholder="text to search for"
           rows="3"
-          class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+          class="w-full px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
         >{if is_binary(@value), do: @value, else: (try do Jason.encode!(@value, pretty: true) rescue _ -> inspect(@value) end)}</textarea>
       <% @operator == "json_path_equals" -> %>
         <div class="flex items-center gap-2">
@@ -757,7 +757,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+            class="w-48 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
           />
           <span class="text-gray-500 dark:text-gray-400">=</span>
           <input
@@ -769,7 +769,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+            class="w-48 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
           />
         </div>
       <% @operator == "json_schema" -> %>
@@ -785,7 +785,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
             phx-target={@target}
             placeholder='{"type": "object", "properties": {"user": {"type": "string"}, "id": {"type": "integer"}}, "required": ["user", "id"]}'
             rows="6"
-            class="w-full px-2 py-1 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+            class="w-full px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
           >{if is_map(@schema), do: Jason.encode!(@schema, pretty: true), else: @schema || ""}</textarea>
           <p class="text-xs text-gray-500 dark:text-gray-400">
             Enter a JSON Schema definition (draft-04, draft-06, or draft-07). The $schema field is optional and will be ignored if unsupported.
@@ -814,7 +814,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           name={"assertion_value_#{@path}_#{@index}"}
           phx-change="update_assertion_value"
           phx-target={@target}
-          class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-48 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         >
           <option value="" selected={@value == ""}>Select method...</option>
           <option value="GET" selected={@value == "GET"}>GET</option>
@@ -835,7 +835,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+          class="w-64 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
         />
       <% true -> %>
         <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>
@@ -869,7 +869,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="w-48 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
+          class="w-48 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm font-mono"
         />
         <%= cond do %>
           <% @operator in ["exists", "not_exists"] -> %>
@@ -884,7 +884,7 @@ defmodule ReactiveProxyWeb.Components.AssertionBuilder do
               phx-value-path={@path}
               phx-value-index={@index}
               phx-target={@target}
-              class="w-64 h-9 px-2 rounded-md border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
+              class="w-64 h-9 px-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 focus:border-blue-500 focus:ring-blue-500 text-sm"
             />
           <% true -> %>
             <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>
