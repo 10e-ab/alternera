@@ -153,14 +153,16 @@ defmodule ReactiveProxy.Mcp.SessionTools do
         tenant_id = input.arguments[:tenant_id]
 
         cond do
+          # Authentication first so unauthenticated callers get the generic
+          # denial, not a hint about the install's license state.
+          is_nil(actor) ->
+            {:error, "Authentication required"}
+
           # Tenant switching is a licensed feature; match the HTTP
           # tenant_switch_controller, which also gates on :multi_tenant.
           not ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) ->
             Logger.warning("switch_tenant MCP blocked: :multi_tenant not enabled")
             {:error, "Tenant switching requires a license"}
-
-          is_nil(actor) ->
-            {:error, "Authentication required"}
 
           true ->
             handle_switch_body(session_id, tenant_id, actor)
