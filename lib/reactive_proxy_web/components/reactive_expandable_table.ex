@@ -140,7 +140,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
         phx-hook={@resizable && "ResizableTable"}
         data-table-id={@id}
         data-palette-table
-        class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
+        class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden"
       >
         <div class="overflow-x-auto">
           <div class="w-full min-w-0">
@@ -241,7 +241,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
               id={@id}
               phx-update={is_stream && "stream"}
               phx-hook={!server_side_expansion && "RowExpander"}
-              class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800"
+              class="divide-y divide-white bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
               <%!-- Empty state --%>
               <%= if is_stream do %>
@@ -333,7 +333,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                     </div>
                     <%!-- Expanded details section --%>
                     <div
-                      class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-200 dark:border-gray-700"
+                      class="row-details bg-white dark:bg-gray-800 px-6 py-4 border-t border-gray-200 dark:border-gray-700"
                       style={
                         if(server_side_expansion,
                           do: if(is_expanded, do: "display: block;", else: "display: none;"),

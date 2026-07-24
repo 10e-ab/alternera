@@ -1,7 +1,7 @@
 <div id="advanced-search-tab" phx-hook="AdvancedSearchTab" data-palette-section="Filters">
   <%!-- Advanced Search Component --%>
   <div class={[
-    "mb-6 bg-white dark:bg-gray-800 shadow-sm rounded-lg transition-all",
+    "mb-6 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg transition-all",
     if(@search_filters_collapsed, do: "px-3 py-1.5", else: "")
   ]}>
     <% advanced_condition_count =
@@ -511,7 +511,7 @@
       <% else %>
         <div class="space-y-2 max-h-96 overflow-y-auto">
           <%= for search <- @saved_searches do %>
-            <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors">
+            <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors">
               <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2">
                   <h4 class="text-sm font-medium text-gray-900 dark:text-white truncate">

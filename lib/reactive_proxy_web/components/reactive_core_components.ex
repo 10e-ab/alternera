@@ -356,7 +356,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         data-table-id={@id}
         data-palette-table
         class={[
-          "bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden",
+          "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden",
           @bordered && "border border-gray-200 dark:border-gray-600"
         ]}
       >
@@ -437,7 +437,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
             <div
               id={@id}
               phx-update={is_stream && "stream"}
-              class="divide-y divide-gray-200 bg-white dark:divide-gray-800 dark:bg-gray-800"
+              class="divide-y divide-white bg-white dark:divide-gray-800 dark:bg-gray-800"
             >
               <%!-- Empty state for streams uses CSS :only-child since we can't check stream emptiness --%>
               <%= if is_stream do %>
@@ -997,7 +997,13 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     assigns = assign(assigns, :padding_class, padding_class)
 
     ~H"""
-    <div data-palette-section={@title} class={["bg-white dark:bg-gray-800 shadow rounded-lg", @class]}>
+    <div
+      data-palette-section={@title}
+      class={[
+        "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg",
+        @class
+      ]}
+    >
       <div class={@padding_class}>
         <div class={[@action != [] && "flex items-center justify-between", "mb-4"]}>
           <div>

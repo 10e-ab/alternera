@@ -3084,7 +3084,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       <%= case node do %>
         <% {:group, group} -> %>
           <% is_expanded = MapSet.member?(@expanded, group.path) %>
-          <div class={["rounded-lg", @depth == 0 && "bg-white dark:bg-gray-800 shadow-sm"]}>
+          <div class={[
+            "rounded-lg",
+            @depth == 0 &&
+              "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm"
+          ]}>
             <button
               type="button"
               phx-click="toggle_labels_node"

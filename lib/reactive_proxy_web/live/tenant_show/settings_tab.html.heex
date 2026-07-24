@@ -2,7 +2,7 @@
   <%!-- Basic Information --%>
   <div
     data-palette-section="Basic Information"
-    class="bg-white dark:bg-gray-800 shadow rounded-lg"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -88,7 +88,10 @@
   </div>
 
   <%!-- Data Masking Settings --%>
-  <div data-palette-section="Data Masking" class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div
+    data-palette-section="Data Masking"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -301,7 +304,10 @@
   </div>
 
   <%!-- Data Redaction Settings --%>
-  <div data-palette-section="Data Redaction" class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div
+    data-palette-section="Data Redaction"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -557,7 +563,10 @@
   </div>
 
   <%!-- Proxy Settings --%>
-  <div data-palette-section="Proxy Settings" class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div
+    data-palette-section="Proxy Settings"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -1375,7 +1384,10 @@
   </div>
 
   <%!-- File Storage Settings --%>
-  <div data-palette-section="File Storage" class="bg-white dark:bg-gray-800 shadow rounded-lg">
+  <div
+    data-palette-section="File Storage"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -1481,7 +1493,7 @@
   <div
     :if={ReactiveProxy.Licensing.feature_enabled?(:rate_limiting)}
     data-palette-section="Rate Limiting"
-    class="bg-white dark:bg-gray-800 shadow rounded-lg"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -1794,7 +1806,7 @@
   <%!-- Connection Pool Tuning Settings --%>
   <div
     data-palette-section="Connection Pool"
-    class="bg-white dark:bg-gray-800 shadow rounded-lg"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
     data-section="pool_tuning"
   >
     <div class="px-4 py-5 sm:p-6">
@@ -2316,7 +2328,10 @@
   </div>
 
   <%!-- Storage & Buffer Tuning Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg" data-section="storage_tuning">
+  <div
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+    data-section="storage_tuning"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -2462,7 +2477,10 @@
   </div>
 
   <%!-- Monitor Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg" data-section="monitor">
+  <div
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+    data-section="monitor"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
@@ -2564,7 +2582,7 @@
   </div>
 
   <%!-- Testing & Auto-Mock Settings --%>
-  <div class="bg-white dark:bg-gray-800 shadow rounded-lg overflow-hidden">
+  <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg overflow-hidden">
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>

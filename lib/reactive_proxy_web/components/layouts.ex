@@ -546,7 +546,7 @@ defmodule ReactiveProxyWeb.Layouts do
         x-transition:leave-start="transform opacity-100 scale-100"
         x-transition:leave-end="transform opacity-0 scale-95"
         style="display: none;"
-        class="absolute left-0 sm:left-auto sm:right-0 top-full z-50 mt-1 w-56 min-w-[200px] rounded-md bg-white dark:bg-gray-800 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
+        class="absolute left-0 sm:left-auto sm:right-0 top-full z-50 mt-1 w-56 min-w-[200px] rounded-md bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none"
       >
         <div class="py-1">
           <%= if @user_tenants == [] do %>

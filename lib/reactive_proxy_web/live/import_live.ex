@@ -112,7 +112,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
         <%!-- Step 1: Upload --%>
         <%= if @step == :upload and assigns[:uploads] do %>
-          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
+          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Upload YAML or ZIP file
             </h2>
@@ -139,7 +139,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
               <%!-- Selected file --%>
               <%= for entry <- @uploads.import_file.entries do %>
-                <div class="mt-4 flex items-center justify-between bg-gray-50 dark:bg-gray-700 rounded-lg px-4 py-3">
+                <div class="mt-4 flex items-center justify-between bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-3">
                   <div class="flex items-center gap-2">
                     <span class="hero-document w-5 h-5 text-gray-400" />
                     <span class="text-sm text-gray-700 dark:text-gray-300">{entry.client_name}</span>
@@ -187,7 +187,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
         <%!-- Step 2: Preview --%>
         <%= if @step == :preview && @preview do %>
-          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
+          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Import Preview
             </h2>
@@ -202,19 +202,19 @@ defmodule ReactiveProxyWeb.ImportLive do
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) + Map.get(@preview.summary.rules, :skip, 0) %>
             <div class="grid grid-cols-3 gap-4 mb-6">
-              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 text-center">
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p class="text-2xl font-bold text-green-600 dark:text-green-400">
                   {total_create}
                 </p>
                 <p class="text-xs text-gray-500 dark:text-gray-400">New</p>
               </div>
-              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 text-center">
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p class="text-2xl font-bold text-blue-600 dark:text-blue-400">
                   {total_update}
                 </p>
                 <p class="text-xs text-gray-500 dark:text-gray-400">Changed</p>
               </div>
-              <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 text-center">
+              <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p class="text-2xl font-bold text-gray-400 dark:text-gray-500">
                   {total_unchanged}
                 </p>
@@ -356,7 +356,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
         <%!-- Step 3: Results --%>
         <%= if @step == :results && @results do %>
-          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg p-6">
+          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Import Complete
             </h2>

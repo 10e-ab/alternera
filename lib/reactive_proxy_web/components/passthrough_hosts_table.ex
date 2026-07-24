@@ -410,7 +410,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
     <%!-- Loading state --%>
     <div
       :if={@loading && (@passthrough_hosts_stream == nil || @passthrough_hosts_stream == [])}
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg px-6 py-12 text-center"
+      class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg px-6 py-12 text-center"
     >
       <div class="flex justify-center">
         <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>

@@ -25,7 +25,10 @@
     </div>
   <% end %>
 
-  <div data-palette-section="Proxy Users" class="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
+  <div
+    data-palette-section="Proxy Users"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg p-6"
+  >
     <h2 class="text-lg font-semibold mb-4 text-gray-900 dark:text-white">Proxy Users</h2>
 
     <%!-- Create new proxy user --%>
@@ -129,7 +132,7 @@
           <%= for {dom_id, user} <- @streams.proxy_users do %>
             <div
               id={dom_id}
-              class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg"
+              class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg"
             >
               <div class="flex-1">
                 <div class="flex items-center gap-2">
@@ -489,7 +492,7 @@
           <% else %>
             <div class="space-y-2">
               <%= for ip_addr <- @managing_ip_addresses do %>
-                <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg">
                   <div class="flex-1">
                     <div class="flex items-center gap-2">
                       <code class="font-mono text-sm text-gray-900 dark:text-white">

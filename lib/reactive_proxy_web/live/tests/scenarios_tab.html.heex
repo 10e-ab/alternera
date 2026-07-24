@@ -79,7 +79,7 @@
   <%!-- Scenarios Table --%>
   <div
     data-palette-section="Scenarios"
-    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg overflow-hidden"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden"
   >
     <div class="overflow-x-auto">
       <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
@@ -454,7 +454,7 @@
         <div class="max-h-[60vh] overflow-y-auto">
           <%!-- Summary Stats --%>
           <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-            <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+            <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 text-center">
               <div class="text-2xl font-bold text-gray-900 dark:text-white">
                 {@selected_execution.steps_total}
               </div>
@@ -472,7 +472,7 @@
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-400">Failed</div>
             </div>
-            <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 text-center">
+            <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3 text-center">
               <div class="text-2xl font-bold text-gray-900 dark:text-white">
                 {FormatHelpers.format_duration_us(@selected_execution.duration_us || 0)}
               </div>

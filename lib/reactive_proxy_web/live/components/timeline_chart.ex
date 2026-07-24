@@ -57,7 +57,10 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
 
     ~H"""
     <div
-      class={["mb-4 bg-white dark:bg-gray-800 shadow-sm rounded-lg", @class]}
+      class={[
+        "mb-4 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg",
+        @class
+      ]}
       data-palette-section="Timeline"
     >
       <%!-- Header with collapse toggle, tabs, and clickable area --%>

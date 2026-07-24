@@ -45,7 +45,10 @@ defmodule ReactiveProxyWeb.ReactiveStatCard do
 
   def reactive_stat_card(assigns) do
     ~H"""
-    <div class={["bg-gray-50 dark:bg-gray-700 rounded-lg p-4", @class]}>
+    <div class={[
+      "bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4",
+      @class
+    ]}>
       <div class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
         {@label}
       </div>

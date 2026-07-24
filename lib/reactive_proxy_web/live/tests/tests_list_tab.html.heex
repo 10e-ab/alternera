@@ -242,7 +242,7 @@
   <%!-- Labels Tree View --%>
   <div :if={@view_mode == :labels} class="space-y-1" data-palette-section="Labels View">
     <%= if @labels_tree == [] do %>
-      <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg text-center py-12 px-4">
+      <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
         <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
         <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">No labeled tests</h3>
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -691,7 +691,7 @@
 
   <%!-- Empty state (shown when total_count is 0, table view only) --%>
   <%= if @view_mode == :table and @total_count == 0 do %>
-    <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg text-center py-12 px-4 mt-4">
+    <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4 mt-4">
       <.icon name="hero-document-magnifying-glass" class="mx-auto h-12 w-12 text-gray-400" />
       <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">No tests found</h3>
       <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -1550,7 +1550,7 @@
   >
     <:body>
       <%= if @add_to_scenario_test do %>
-        <div class="mb-4 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+        <div class="mb-4 p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg">
           <p class="text-sm text-gray-600 dark:text-gray-400">Test:</p>
           <p class="font-medium text-gray-900 dark:text-white">
             {@add_to_scenario_test.name || "Unnamed Test"}

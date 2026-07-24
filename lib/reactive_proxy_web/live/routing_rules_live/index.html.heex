@@ -216,7 +216,7 @@
         data-palette-section="Labels View"
       >
         <%= if @labels_tree == [] do %>
-          <div class="bg-white dark:bg-gray-800 shadow-sm rounded-lg text-center py-12 px-4">
+          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
             <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
             <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
               No labeled rules
@@ -263,7 +263,7 @@
             sortable={true}
             class="hidden lg:block"
           >
-            <code class="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded truncate block">
+            <code class="text-xs dark:bg-gray-700 px-2 py-1 rounded truncate block">
               {rule.host_pattern}
             </code>
           </:col>

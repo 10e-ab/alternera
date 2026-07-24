@@ -902,7 +902,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     ~H"""
     <.badge
       color={protocol_color(@protocol)}
-      variant="outline"
+      variant="solid"
       class="text-xs font-mono"
     >
       {format_protocol(@protocol)}

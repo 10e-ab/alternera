@@ -68,7 +68,7 @@
 
     <%!-- Manual Cleanup Trigger (super admin, or tenant admin of this tenant) --%>
     <%= if @can_manage_tenant_data do %>
-      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
         <div class="px-4 py-5 sm:p-6">
           <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
             Manual Cleanup
@@ -104,7 +104,7 @@
 
     <%!-- Retention Policies Section (super admin, or tenant admin of this tenant) --%>
     <%= if @can_manage_tenant_data do %>
-      <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+      <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <h3 class="text-lg font-medium text-gray-900 dark:text-white">
@@ -237,7 +237,7 @@
               </div>
             </.reactive_inline_form>
           <% else %>
-            <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
+            <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
               <div>
                 <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
                   Cleanup Interval
@@ -293,7 +293,7 @@
     <% end %>
 
     <%!-- Storage Section --%>
-    <div class="bg-white dark:bg-gray-800 shadow rounded-lg">
+    <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
       <div class="px-4 py-5 sm:p-6">
         <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
           Storage Cleanup
@@ -304,7 +304,7 @@
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
             Storage Usage
           </h4>
-          <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 rounded-md">
+          <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
             <div>
               <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
                 Total Files
@@ -373,7 +373,7 @@
     <%= if @data_stats && @data_stats != %{} do %>
       <div
         data-palette-section="Database Storage"
-        class="bg-white dark:bg-gray-800 shadow rounded-lg"
+        class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
       >
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
@@ -408,7 +408,7 @@
               acc + (Map.get(stats, :total_bytes, 0) || 0)
             end) %>
 
-          <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 rounded-md mb-4">
+          <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md mb-4">
             <div>
               <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
                 Total Rows (est.)
