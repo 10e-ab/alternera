@@ -33,6 +33,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
+  alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.SSL.CertificateVerifier
 
@@ -624,14 +625,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     scheme = Keyword.get(opts, :scheme, :http)
     timeout = Keyword.get(opts, :connect_timeout_ms, @connect_timeout_default)
 
-    # SECURITY (self-loop): refuse a target whose port is the proxy's own
-    # listen port, regardless of hostname OR SSRF allowlist. SsrfProtection's
-    # allowlist (dev/test: ["localhost","127.0.0.1"]) short-circuits its
-    # loopback check, so without this an allowlisted `host:proxy_port` target
-    # would recurse into the proxy's own listener (accept → parse → reconnect).
-    # Mirrors Http2Handler.authority_points_to_self?/1 and the retired
-    # byte_faithful_forward self_loop?/2.
-    if points_to_self?(port) do
+    # SECURITY (self-loop): refuse a target that points back at one of the
+    # proxy's own listeners (forward port by port alone; reverse ingress ports
+    # only when loopback — see SelfLoopGuard). This applies even to reverse
+    # dials that skip the SSRF guard, so a reverse `fixed_upstream` of
+    # loopback:8443 can't recurse into the reverse ingress's own listener.
+    if SelfLoopGuard.points_to_self?(host, port) do
       Logger.warning("[H1Connection] refusing self-loop upstream #{host}:#{port}")
       {:error, {:self_loop, host, port}}
     else
@@ -671,18 +670,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
     connect_tls(host, port, timeout, tenant_id, explicit_tls_opts)
   end
-
-  # The proxy's own listen port. A resolved upstream port equal to this means
-  # the request target points back at the proxy's listener; there is no
-  # legitimate upstream on the proxy's own port (regardless of hostname), so
-  # refuse it unconditionally. Mirrors the lookup in Http2Handler.
-  defp points_to_self?(port) when is_integer(port) do
-    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-    port == Keyword.get(proxy_config, :port, Keyword.get(proxy_defaults, :port, 8888))
-  end
-
-  defp points_to_self?(_), do: false
 
   defp connect_tcp(host, port, timeout) do
     opts = [:binary, {:active, false}, {:packet, :raw}, {:linger, {true, 0}}]
