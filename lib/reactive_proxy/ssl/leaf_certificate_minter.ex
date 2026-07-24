@@ -294,6 +294,13 @@ defmodule ReactiveProxy.SSL.LeafCertificateMinter do
 
     case File.mkdir_p(dir) do
       :ok ->
+        # Restrict the work dir to the owner (0700) BEFORE writing any key
+        # material into it. Files written by openssl / File.write briefly carry
+        # the process umask (commonly 0644) between write and their own chmod;
+        # a 0700 dir means no other local user can traverse into it during that
+        # window regardless of per-file mode.
+        _ = File.chmod(dir, 0o700)
+
         try do
           fun.(dir)
         after

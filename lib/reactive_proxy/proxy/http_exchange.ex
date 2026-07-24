@@ -892,8 +892,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
                     "http_exchanges is PARTITION BY LIST (tenant_id) and Postgres " <>
                     "does not support FKs to partitioned tables in this codebase " <>
                     "(see test_execution_id/executed_test_id above for the same " <>
-                    "pattern). Nilify-on-site-delete is enforced at the application " <>
-                    "level, not via ON DELETE SET NULL."
+                    "pattern). This is a soft reference: a deleted site's id is " <>
+                    "NOT nilified on these append-only audit rows — historical " <>
+                    "exchanges retain the now-deleted site id (it simply no longer " <>
+                    "resolves), which is acceptable for an audit table."
     end
 
     # Trailing headers (trailers sent after the body)

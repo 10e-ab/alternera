@@ -492,6 +492,12 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
       end
 
     with :ok <- File.mkdir_p(reverse_certs_dir()),
+         # Lock the cert directory to the owner (0700) so the private key is
+         # never traversable by another local user during the brief window
+         # between File.write (umask, commonly 0644) and the 0600 chmod below.
+         # This path is deterministic and re-materialized on every cache load,
+         # so the per-file window would otherwise recur for the process lifetime.
+         :ok <- File.chmod(reverse_certs_dir(), 0o700),
          :ok <- File.write(certfile, cert_material),
          :ok <- File.write(keyfile, key_pem),
          :ok <- File.chmod(keyfile, 0o600) do

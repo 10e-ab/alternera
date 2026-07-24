@@ -12,8 +12,9 @@ defmodule ReactiveProxy.Repo.Migrations.ReverseProxySupport do
       add :direction, :text, null: false, default: "forward"
       # Deliberate soft reference (no FK to reverse_sites): http_exchanges is a
       # high-volume, partitioned audit table where we avoid FK-driven cascades
-      # and cross-table locks. Site deletion nilifies this at the application
-      # layer; historical rows may retain a now-deleted site id by design.
+      # and cross-table locks. A deleted site's id is retained on historical
+      # exchange rows (NOT nilified) — it simply no longer resolves, which is
+      # acceptable for an append-only audit table.
       add :reverse_site_id, :uuid
     end
 
