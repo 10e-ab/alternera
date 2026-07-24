@@ -208,6 +208,21 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   end
 
   defp do_record_message(session, direction, message_type, payload, meta) do
+    if RateLimitChecker.manually_paused?(session.tenant_id, :websocket) do
+      # An admin's manual WS-recording pause must skip messages even when the
+      # tenant has rate_limit_enabled: false — check_websocket_limit/1
+      # short-circuits to {:ok, :record} for such tenants without consulting the
+      # mode table. Mirrors the HTTP path (Streaming.Recording.rate_limit_admits?).
+      # Bytes still count toward session totals, matching the rate-limited branch.
+      total_size = Map.get(meta, :total_size) || byte_size(payload)
+      _ = bump_counters(session.session_id, direction, total_size, false)
+      :ok
+    else
+      do_record_message_admitted(session, direction, message_type, payload, meta)
+    end
+  end
+
+  defp do_record_message_admitted(session, direction, message_type, payload, meta) do
     case RateLimitChecker.check_websocket_limit(session.tenant_id) do
       {:ok, :record} ->
         total_size = Map.get(meta, :total_size) || byte_size(payload)

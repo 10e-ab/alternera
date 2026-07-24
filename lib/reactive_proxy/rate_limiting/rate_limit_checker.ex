@@ -27,6 +27,22 @@ defmodule ReactiveProxy.RateLimiting.RateLimitChecker do
   }
 
   @doc """
+  Returns true if recording for `mode` (`:http` | `:websocket`) is currently
+  under an admin's MANUAL pause for this tenant.
+
+  Distinct from threshold rate limiting: a manual pause must skip recording even
+  when the tenant has rate limiting disabled, but `check_http_limit/1` /
+  `check_websocket_limit/1` short-circuit to `{:ok, :record}` for such tenants
+  without ever consulting the mode table. Call sites that must honor the manual
+  override check this FIRST (see `Streaming.Recording` and `WebSocketRecorder`).
+  """
+  @spec manually_paused?(String.t() | nil, :http | :websocket) :: boolean()
+  def manually_paused?(tenant_id, mode) when mode in [:http, :websocket] do
+    RateLimitManager.get_mode_with_reason(tenant_id, mode) ==
+      {:passthrough, @manual_override_reason}
+  end
+
+  @doc """
   Check if an HTTP exchange should be recorded for a given tenant.
 
   Returns:
