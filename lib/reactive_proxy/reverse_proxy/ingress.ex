@@ -51,6 +51,12 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
   @max_head_bytes 64 * 1024
   @head_timeout_ms 15_000
+  # Overall wall-clock budget for receiving the complete request head / H2
+  # preface, across the whole recursive read loop. The per-recv timeout alone
+  # (@head_timeout_ms) lets a client trickling a byte every <15s hold the
+  # handler + socket open indefinitely (bounded only by @max_head_bytes); this
+  # caps the total time a client can spend before the head is complete.
+  @head_deadline_ms 30_000
 
   # RFC 7540 §7: ENHANCE_YOUR_CALM — connection-level "over capacity".
   @h2_enhance_your_calm 0x0B
@@ -137,6 +143,14 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
       {:error, {:malformed, reason}} ->
         refuse(socket, 400, "malformed request head (client=#{client_ip}): #{inspect(reason)}")
+
+      {:error, :head_deadline_exceeded} ->
+        refuse(
+          socket,
+          408,
+          "request head not completed within #{@head_deadline_ms}ms " <>
+            "(client=#{client_ip}) — closing (slow-loris guard)"
+        )
 
       {:error, reason} ->
         # Client closed / timed out before completing the head — nothing to
@@ -363,11 +377,12 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   # AND every byte read so far (head + any body bytes that arrived with it)
   # so the codec replays them verbatim as `initial_data`.
   defp read_request_head(socket, transport) do
-    do_read_head(socket, transport, Http1RequestParser.new(), <<>>)
+    deadline = System.monotonic_time(:millisecond) + @head_deadline_ms
+    do_read_head(socket, transport, Http1RequestParser.new(), <<>>, deadline)
   end
 
-  defp do_read_head(socket, transport, parser, buffer) do
-    case transport_recv(socket, transport) do
+  defp do_read_head(socket, transport, parser, buffer, deadline) do
+    case transport_recv(socket, transport, deadline) do
       {:ok, data} ->
         buffer = buffer <> data
 
@@ -379,7 +394,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
             if byte_size(buffer) > @max_head_bytes do
               {:error, :head_too_large}
             else
-              do_read_head(socket, transport, parser, buffer)
+              do_read_head(socket, transport, parser, buffer, deadline)
             end
 
           {:error, reason} ->
@@ -391,8 +406,22 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
     end
   end
 
-  defp transport_recv(socket, :tcp), do: :gen_tcp.recv(socket, 0, @head_timeout_ms)
-  defp transport_recv(socket, :tls), do: :ssl.recv(socket, 0, @head_timeout_ms)
+  # Caps each recv at the smaller of the per-recv timeout and the time left in
+  # the overall head deadline, and refuses once the deadline passes.
+  defp transport_recv(socket, transport, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, :head_deadline_exceeded}
+    else
+      timeout = min(@head_timeout_ms, remaining)
+
+      case transport do
+        :tcp -> :gen_tcp.recv(socket, 0, timeout)
+        :tls -> :ssl.recv(socket, 0, timeout)
+      end
+    end
+  end
 
   # ── H2 preface reader ────────────────────────────────────────────────
 
@@ -402,7 +431,12 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   # Reads exactly the 24-byte HTTP/2 client connection preface off an
   # h2-negotiated TLS socket, returning any surplus bytes that arrived with
   # it (they belong to the codec as `:prefix_bytes`).
-  defp read_h2_preface(socket, buffer \\ <<>>) do
+  defp read_h2_preface(socket) do
+    deadline = System.monotonic_time(:millisecond) + @head_deadline_ms
+    do_read_h2_preface(socket, deadline, <<>>)
+  end
+
+  defp do_read_h2_preface(socket, deadline, buffer) do
     case buffer do
       <<@h2_preface, surplus::binary>> ->
         {:ok, surplus}
@@ -411,9 +445,15 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         {:error, :invalid_preface}
 
       _ ->
-        case :ssl.recv(socket, 0, @head_timeout_ms) do
-          {:ok, data} -> read_h2_preface(socket, buffer <> data)
-          {:error, reason} -> {:error, reason}
+        remaining = deadline - System.monotonic_time(:millisecond)
+
+        if remaining <= 0 do
+          {:error, :head_deadline_exceeded}
+        else
+          case :ssl.recv(socket, 0, min(@head_timeout_ms, remaining)) do
+            {:ok, data} -> do_read_h2_preface(socket, deadline, buffer <> data)
+            {:error, reason} -> {:error, reason}
+          end
         end
     end
   end

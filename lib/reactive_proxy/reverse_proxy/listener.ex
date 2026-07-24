@@ -47,6 +47,8 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.ConnectionAdmission
+  alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.ReverseProxy.Ingress
   alias ReactiveProxy.ReverseProxy.SiteCache
 
@@ -167,6 +169,10 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   end
 
   defp start_handler(socket, mode, worker_id) do
+    # Resolve the peer IP up front (this accept process still owns the socket)
+    # so admission rejections and their logs carry the client identity.
+    client_ip = ProxyHelpers.get_client_ip(socket)
+
     handler =
       spawn(fn ->
         receive do
@@ -177,19 +183,40 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
 
         Logger.metadata(con_id: :erlang.unique_integer([:positive]))
 
-        try do
-          case mode do
-            :plain -> Ingress.handle_plain(socket)
-            :tls -> handle_tls_connection(socket)
-          end
-        rescue
-          e ->
-            Logger.error(
-              "[ReverseProxy.Listener #{mode}] handler crashed: " <>
-                Exception.format(:error, e, __STACKTRACE__)
-            )
+        # Admission control BEFORE any handshake/head-read work, mirroring the
+        # forward proxy (accept_worker.ex): a global overload cap then a per-IP
+        # flood cap. Without this, connections that never resolve to a site (bad
+        # SNI, unknown Host, slow-loris) are unmetered on the public :8080/:8443
+        # listeners — only claim_tenant_slot (post-match, in Ingress) gated them.
+        #
+        # Both slots are monitored on THIS handler pid (request_admission
+        # monitors its caller; request_admission_for_ip is passed self()), so a
+        # crash / external kill auto-releases them; the `after` releases promptly
+        # on the normal AND :hijacked paths — a hijacked WS relay is a separate
+        # process, so releasing the handler's admission slots when it exits is
+        # correct and matches how the tenant slot is already released.
+        case admit(socket, mode, worker_id, client_ip) do
+          {:ok, token} ->
+            try do
+              case mode do
+                :plain -> Ingress.handle_plain(socket)
+                :tls -> handle_tls_connection(socket)
+              end
+            rescue
+              e ->
+                Logger.error(
+                  "[ReverseProxy.Listener #{mode}] handler crashed: " <>
+                    Exception.format(:error, e, __STACKTRACE__)
+                )
 
-            safe_close(socket)
+                safe_close(socket)
+            after
+              ConnectionAdmission.release_handshake(token)
+              ConnectionAdmission.release_ip_slot(client_ip, self())
+            end
+
+          :rejected ->
+            :ok
         end
       end)
 
@@ -204,6 +231,41 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
         )
 
         safe_close(socket)
+    end
+  end
+
+  # Two-phase pre-handshake admission (mirrors the forward accept_worker):
+  # global overload cap, then per-IP flood cap. Returns `{:ok, token}` to
+  # proceed (the caller must release the token AND the IP slot when done), or
+  # `:rejected` (already logged + socket closed). Rejections happen on a raw
+  # socket before any handshake, so there is no HTTP response to send — just
+  # close, same as accept_worker.
+  defp admit(socket, mode, worker_id, client_ip) do
+    case ConnectionAdmission.request_admission(client_ip) do
+      {:ok, token} ->
+        case ConnectionAdmission.request_admission_for_ip(client_ip, self()) do
+          :ok ->
+            {:ok, token}
+
+          {:error, :ip_limit_exceeded} ->
+            Logger.warning(
+              "[ReverseProxy.Listener #{mode}/#{worker_id}] per-IP connection limit " <>
+                "exceeded (client=#{client_ip}) — closing"
+            )
+
+            ConnectionAdmission.release_handshake(token)
+            safe_close(socket)
+            :rejected
+        end
+
+      {:error, :overloaded} ->
+        Logger.warning(
+          "[ReverseProxy.Listener #{mode}/#{worker_id}] system overloaded " <>
+            "(client=#{client_ip}) — closing"
+        )
+
+        safe_close(socket)
+        :rejected
     end
   end
 
