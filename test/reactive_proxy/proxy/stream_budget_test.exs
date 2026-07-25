@@ -1081,6 +1081,22 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       )
     end
 
+    test "increments the since-boot total_reclaimed counter" do
+      tenant_id = unique_tenant_id()
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      before_total = StreamBudget.total_reclaimed()
+      pid = claim_from_process(tenant_id, 2)
+      Process.exit(pid, :kill)
+
+      assert_eventually(
+        fn ->
+          assert StreamBudget.total_reclaimed() >= before_total + 2
+        end,
+        timeout: 1_000
+      )
+    end
+
     test "emits reclaim telemetry" do
       tenant_id = unique_tenant_id()
       on_exit(fn -> cleanup_tenant(tenant_id) end)

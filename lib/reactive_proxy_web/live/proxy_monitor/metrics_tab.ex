@@ -695,6 +695,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       stream_budget_exhausted: 0,
       stream_budget_decreases: 0,
       stream_budget_increases: 0,
+      stream_budget_reclaimed: 0,
       http2_rst_stream_flow_timeout: 0,
       http2_goaway: 0,
       # HTTP/2 pool mailbox metrics
@@ -808,6 +809,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         stream_budget_exhausted: Map.get(aggregated, :stream_budget_exhausted, 0),
         stream_budget_decreases: Map.get(aggregated, :stream_budget_decreases, 0),
         stream_budget_increases: Map.get(aggregated, :stream_budget_increases, 0),
+        stream_budget_reclaimed: Map.get(aggregated, :stream_budget_reclaimed, 0),
         http2_rst_stream_flow_timeout: Map.get(aggregated, :http2_rst_stream_flow_timeout, 0),
         http2_goaway: aggregated.http2_goaway,
         # HTTP/2 pool mailbox metrics
@@ -1216,7 +1218,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       active_streams: total_active,
       budget: current_budget,
       initial: initial,
-      tenant_count: length(stats)
+      tenant_count: length(stats),
+      reclaimed: StreamBudget.total_reclaimed()
     }
   end
 end

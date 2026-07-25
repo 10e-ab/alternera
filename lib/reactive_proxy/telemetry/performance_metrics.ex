@@ -139,6 +139,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :stream_budget, :exhausted],
     [:reactive_proxy, :stream_budget, :decrease],
     [:reactive_proxy, :stream_budget, :increase],
+    # Claimant janitor released claims a dead process never returned —
+    # signals something killed handlers holding budget slots mid-request
+    [:reactive_proxy, :stream_budget, :reclaimed],
     # H2StreamWriter RST_STREAM on flow control timeout
     [:reactive_proxy, :inbound, :http2, :rst_stream_flow_timeout],
     # HTTP/1.1 pool connection reuse tracking
@@ -1183,6 +1186,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       stream_budget_exhausted: 0,
       stream_budget_decreases: 0,
       stream_budget_increases: 0,
+      stream_budget_reclaimed: 0,
       # H2StreamWriter RST_STREAM on flow control timeout
       inbound_http2_rst_stream_flow_timeout: 0,
       # max_concurrent_streams updates from StreamBudget broadcasts
@@ -2025,6 +2029,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          _meta
        ) do
     update_in(metrics, [:stream_budget_increases], &(&1 + 1))
+  end
+
+  # StreamBudget claimant janitor reclaimed claims from a dead process
+  defp record_metric(
+         metrics,
+         [:reactive_proxy, :stream_budget, :reclaimed],
+         %{count: count},
+         _meta
+       ) do
+    update_in(metrics, [:stream_budget_reclaimed], &(&1 + count))
   end
 
   # max_concurrent_streams update pushed to handler from StreamBudget broadcast
@@ -3071,12 +3085,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     exhausted = Map.get(metrics, :stream_budget_exhausted, 0)
     decreases = Map.get(metrics, :stream_budget_decreases, 0)
     increases = Map.get(metrics, :stream_budget_increases, 0)
+    reclaimed = Map.get(metrics, :stream_budget_reclaimed, 0)
     rst_flow = Map.get(metrics, :inbound_http2_rst_stream_flow_timeout, 0)
     updates = Map.get(metrics, :inbound_http2_max_streams_updates, [])
 
     has_data =
       queued > 0 or refused > 0 or exhausted > 0 or decreases > 0 or increases > 0 or
-        rst_flow > 0
+        rst_flow > 0 or reclaimed > 0
 
     if has_data do
       IO.puts("\n  INBOUND HTTP/2 STREAM LIMITING")
@@ -3086,8 +3101,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       report_stream_refusals(refused, exhausted)
       report_rst_flow(rst_flow)
       report_aimd(decreases, increases)
+      report_reclaimed(reclaimed)
       report_stream_reductions(updates)
     end
+  end
+
+  defp report_reclaimed(0), do: :ok
+
+  defp report_reclaimed(reclaimed) do
+    IO.puts("  Budget claims reclaimed from dead handlers: #{reclaimed}")
   end
 
   defp report_pending_queue(0, _dequeued, _wait_times), do: :ok
@@ -4509,6 +4531,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       stream_budget_exhausted: Map.get(metrics, :stream_budget_exhausted, 0),
       stream_budget_decreases: Map.get(metrics, :stream_budget_decreases, 0),
       stream_budget_increases: Map.get(metrics, :stream_budget_increases, 0),
+      stream_budget_reclaimed: Map.get(metrics, :stream_budget_reclaimed, 0),
       inbound_http2_rst_stream_flow_timeout:
         Map.get(metrics, :inbound_http2_rst_stream_flow_timeout, 0),
       http2_goaway_count: Map.get(metrics, :http2_goaway_count, 0),
@@ -4735,6 +4758,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       stream_budget_exhausted: Map.get(metrics, :stream_budget_exhausted, 0),
       stream_budget_decreases: Map.get(metrics, :stream_budget_decreases, 0),
       stream_budget_increases: Map.get(metrics, :stream_budget_increases, 0),
+      stream_budget_reclaimed: Map.get(metrics, :stream_budget_reclaimed, 0),
       http2_rst_stream_flow_timeout: Map.get(metrics, :inbound_http2_rst_stream_flow_timeout, 0),
       http2_goaway: Map.get(metrics, :http2_goaway_count, 0),
       # HTTP/2 pool mailbox metrics
@@ -5496,7 +5520,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       active_streams: total_active,
       budget: current_budget,
       initial: initial,
-      tenant_count: length(stats)
+      tenant_count: length(stats),
+      # Since-boot cumulative claims the janitor released from dead claimants
+      # — nonzero means something is killing handlers that hold budget slots
+      # mid-request. Read from StreamBudget (not the metrics map, which
+      # resets on every periodic flush).
+      reclaimed: StreamBudget.total_reclaimed()
     }
   end
 
@@ -5639,6 +5668,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       stream_budget_exhausted: Map.get(metrics, :stream_budget_exhausted, 0),
       stream_budget_decreases: Map.get(metrics, :stream_budget_decreases, 0),
       stream_budget_increases: Map.get(metrics, :stream_budget_increases, 0),
+      # NOTE: stream_budget_reclaimed is deliberately NOT persisted here — the
+      # snapshot resource has no such attribute (adding one is a migration).
+      # The monitor card reads the since-boot cumulative straight from
+      # StreamBudget.total_reclaimed/0 instead.
       http2_rst_stream_flow_timeout: Map.get(metrics, :inbound_http2_rst_stream_flow_timeout, 0),
       http2_goaway: Map.get(metrics, :http2_goaway_count, 0),
       # DB queue time

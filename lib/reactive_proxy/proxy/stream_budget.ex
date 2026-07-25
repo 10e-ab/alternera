@@ -115,6 +115,11 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   # persistent_term keys for stable startup values cached at init time
   @initial_term_key {__MODULE__, :initial}
   @min_per_conn_term_key {__MODULE__, :min_per_connection}
+  # Since-boot cumulative count of janitor-reclaimed claims (a :counters ref;
+  # created once and kept in persistent_term so it survives GenServer
+  # restarts — unlike the per-flush telemetry counter in PerformanceMetrics,
+  # this is the monitor UI's stable "has anything ever leaked" signal).
+  @reclaimed_counter_key {__MODULE__, :reclaimed_counter}
 
   # Client API
 
@@ -131,6 +136,19 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   @doc "Returns the current stream budget configuration by reading application env."
   def get_config, do: load_config()
+
+  @doc """
+  Since-boot cumulative count of claims the janitor reclaimed from dead
+  claimants. Nonzero means something killed connection handlers while they
+  held budget slots — surfaced on the monitor's Stream Budget card.
+  """
+  @spec total_reclaimed() :: non_neg_integer()
+  def total_reclaimed do
+    case :persistent_term.get(@reclaimed_counter_key, nil) do
+      nil -> 0
+      ref -> :counters.get(ref, 1)
+    end
+  end
 
   @doc """
   Claim a stream slot for a tenant. Returns :ok or {:error, :budget_exhausted}.
@@ -403,6 +421,12 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     # them without calling load_config() (two Application.get_env calls) per request.
     :persistent_term.put(@initial_term_key, config.initial)
     :persistent_term.put(@min_per_conn_term_key, config.min_per_connection)
+
+    # Create the since-boot reclaim counter exactly once — a GenServer
+    # restart must not zero it (the ref lives on via persistent_term).
+    if :persistent_term.get(@reclaimed_counter_key, nil) == nil do
+      :persistent_term.put(@reclaimed_counter_key, :counters.new(1, []))
+    end
 
     Logger.info(
       "[StreamBudget] Started with initial=#{config.initial}, min=#{config.min}, " <>
@@ -814,6 +838,13 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
       ])
     end
 
+    # Same skew window for the since-boot reclaim counter: a hot-swapped
+    # module reads/writes it defensively (0 / no-op when absent), and this
+    # brings it live within one tick instead of waiting for a restart.
+    if :persistent_term.get(@reclaimed_counter_key, nil) == nil do
+      :persistent_term.put(@reclaimed_counter_key, :counters.new(1, []))
+    end
+
     :ok
   end
 
@@ -827,6 +858,11 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
       if count > 0 do
         :ets.update_counter(@stream_counts_table, tenant_id, {2, -count, 0, 0}, {tenant_id, 0})
+
+        case :persistent_term.get(@reclaimed_counter_key, nil) do
+          nil -> :ok
+          ref -> :counters.add(ref, 1, count)
+        end
 
         Logger.warning(
           "[StreamBudget] Reclaimed #{count} leaked claim(s) for tenant " <>

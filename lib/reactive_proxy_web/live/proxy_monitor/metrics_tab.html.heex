@@ -375,6 +375,18 @@
                 {format_number(@stream_budget.initial)}
               </p>
             </div>
+            <div title="Budget claims released by the janitor because the process holding them died without releasing — nonzero means something is killing connection handlers mid-request">
+              <span class="text-xs text-amber-600 dark:text-amber-400">Reclaimed</span>
+              <p class={[
+                "text-lg font-semibold font-mono",
+                if(Map.get(@stream_budget, :reclaimed, 0) > 0,
+                  do: "text-red-600 dark:text-red-400",
+                  else: "text-amber-700 dark:text-amber-300"
+                )
+              ]}>
+                {format_number(Map.get(@stream_budget, :reclaimed, 0))}
+              </p>
+            </div>
           </div>
         </div>
       </div>
