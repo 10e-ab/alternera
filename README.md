@@ -175,6 +175,21 @@ End-to-end tests that run against a live, externally running proxy server. These
 
 **Prerequisites:** Proxy server running on port 8888, Phoenix on port 4000, and system test tenants set up (`mix run system_test/setup_tenants.exs`). See [System Test Documentation](system_test/SYSTEM_TEST.md) for details.
 
+> **⚠️ Never run system tests while another suite is already running.** All
+> system tests share the same two test tenants and continuously PATCH their
+> settings (protocol preferences, rate limits, auth state). Two concurrent
+> suites — e.g. a manual run overlapping an Observatory **scheduled run**
+> (every 2 hours at :30) — silently corrupt each other's results with
+> false 407/429/502 failures that look like real proxy bugs. Before starting
+> a manual run, check nothing is active:
+>
+> ```bash
+> pgrep -fa run_system_test.sh   # must print nothing
+> ```
+>
+> The same applies to diagnosing flakes: a failure observed while two suites
+> overlapped proves nothing. Re-run in isolation before filing or fixing.
+
 ### Load Tests
 Performance tests that measure proxy throughput under various traffic conditions.
 
