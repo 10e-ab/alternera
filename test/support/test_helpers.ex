@@ -56,7 +56,7 @@ defmodule ReactiveProxy.TestHelpers do
     message =
       case last_error do
         nil -> "assert_eventually timed out waiting for assertion to pass"
-        %{message: msg} -> "assert_eventually timed out. Last failure: #{msg}"
+        error -> "assert_eventually timed out. Last failure: #{Exception.message(error)}"
       end
 
     raise ExUnit.AssertionError, message: message
@@ -65,7 +65,12 @@ defmodule ReactiveProxy.TestHelpers do
   defp do_assert_eventually(fun, timeout, interval, _last_error) do
     fun.()
   rescue
-    e in ExUnit.AssertionError ->
+    # MatchError is retried too: `assert pattern = value, "message"` compiles
+    # to a bare `=` match (the custom-message form of assert/2 does NOT
+    # rewrite the pattern the way assert/1 does), so a not-yet-true
+    # condition raises MatchError — without this clause the very first
+    # poll would fail the test instantly instead of polling until timeout.
+    e in [ExUnit.AssertionError, MatchError] ->
       Process.sleep(interval)
       do_assert_eventually(fun, timeout - interval, interval, e)
   end

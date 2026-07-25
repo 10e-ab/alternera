@@ -849,10 +849,16 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       on_exit(fn -> cleanup_tenant(tenant_id) end)
 
       config = StreamBudget.get_config()
-      # Level 10_000 → recovery target 7_500. Start at 8_000 (above target):
-      # every tick must add exactly increase_step (50), never the deficit-
-      # proportional fast step (which would be (10_000-8_000)/10 = 200).
-      start = config.initial - div(config.initial, 5)
+      # Recovery memory 10_000 → target 7_500 (75% wall), ceiling 8_500. Start
+      # at 7_800, above the target, so correct recovery is linear (+increase_step
+      # per tick). A buggy deficit-proportional step would be
+      # div(10_000 - 7_800, 10) = 220 — deliberately NOT a multiple of
+      # increase_step (50). So a fast step makes the accumulated delta
+      # non-divisible by increase_step, while any number of linear steps keeps
+      # it an exact multiple. That makes the check below immune to the shared
+      # server's periodic tick racing (or bursting several) against the manual
+      # one — no fragile "at most N ticks" magnitude bound needed.
+      start = config.initial - div(config.initial, 4) + 6 * config.increase_step
       seed_recovery_memory(tenant_id, config.initial)
       :ets.insert(@stream_config_table, {tenant_id, start})
       :ets.insert(@stream_counts_table, {tenant_id, 1})
@@ -869,11 +875,10 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
 
       {_active, budget} = StreamBudget.get_budget(tenant_id)
       delta = budget - start
-      # The server's own periodic tick can race the manual one, so allow a
-      # few linear steps — but any single fast step (≥ 4× increase_step here)
-      # would exceed the bound and expose an ungated recovery.
+      # Recovery happened, and every step was linear: a deficit-proportional
+      # step (220) would leave a non-zero remainder, N linear steps never do.
+      assert delta > 0
       assert rem(delta, config.increase_step) == 0
-      assert delta <= 3 * config.increase_step
     end
 
     test "recovery is deficit-proportional below 75% of the last unsustainable level" do

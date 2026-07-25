@@ -267,7 +267,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest do
     test "the pool's registry entry is auto-removed when the pool exits" do
       {port, _, _} = accept_only_upstream()
 
-      key = {nil, "127.0.0.1", port, :http}
+      # Key includes the feature-026 `reverse_trusted?` element (false = the
+      # normal/forward path).
+      key = {nil, "127.0.0.1", port, :http, false}
 
       {:ok, pid} =
         H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)

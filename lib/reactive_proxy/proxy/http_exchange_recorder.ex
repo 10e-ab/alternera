@@ -342,6 +342,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       http2_multiplexed: Map.get(private, :http2_multiplexed, false),
       outbound_connection_id: Map.get(private, :outbound_connection_id),
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
+      direction: Map.get(prepared_request, :direction, :forward),
+      reverse_site_id: Map.get(prepared_request, :reverse_site_id),
       proxy_user_id: prepared_request.proxy_user_id,
       request_text_body: request_text,
       request_binary_body: request_binary,
@@ -1386,6 +1388,11 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       test_assertion_failed: get_test_assertion_failed(prepared_request),
       # Connection tracking (captured eagerly in broadcast_request)
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
+      # Traffic direction (feature 026): reverse-ingress traffic threads
+      # :reverse + the site id via prepared_request; legacy/forward
+      # builders omit both keys and default to :forward / nil.
+      direction: Map.get(prepared_request, :direction, :forward),
+      reverse_site_id: Map.get(prepared_request, :reverse_site_id),
       # Performance tracking (computed per-request at call site)
       proxy_overhead_us: Map.get(prepared_request, :proxy_overhead_us),
       # Trailing headers (redacted like regular headers)
@@ -1450,6 +1457,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       test_assertion_failed: get_test_assertion_failed(prepared_request),
       # Connection tracking (captured eagerly in broadcast_request)
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
+      # Traffic direction (feature 026) — same threading as
+      # build_exchange_attrs/6 so failure rows attribute reverse traffic.
+      direction: Map.get(prepared_request, :direction, :forward),
+      reverse_site_id: Map.get(prepared_request, :reverse_site_id),
       # Performance tracking (computed per-request at call site)
       proxy_overhead_us: Map.get(prepared_request, :proxy_overhead_us)
     }
@@ -1901,7 +1912,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.update(:rule_evaluation_mode, nil, &atom_to_string/1)
     |> Map.update(:request_storage_type, nil, &atom_to_string/1)
     |> Map.update(:response_storage_type, nil, &atom_to_string/1)
+    # Traffic direction (feature 026). Normalized HERE, on every
+    # http_exchanges db_record, so batched TrafficRepo.insert_all calls
+    # (ExchangeBuffer mixes rows from the streaming, mock, and failure
+    # builders) stay key-homogeneous — insert_all raises on maps with
+    # differing keys. `direction` is a NOT NULL text column (default
+    # 'forward'); builders that predate the field simply omit it.
+    |> Map.update(:direction, "forward", &direction_to_string/1)
+    |> Map.update(:reverse_site_id, nil, &dump_uuid/1)
   end
+
+  # `direction` column is NOT NULL text — map missing/nil to "forward",
+  # atoms (:forward/:reverse from the streaming ctx) to their string form.
+  defp direction_to_string(nil), do: "forward"
+  defp direction_to_string(direction) when is_atom(direction), do: Atom.to_string(direction)
+  defp direction_to_string(direction) when is_binary(direction), do: direction
 
   # Build an exchange map from attrs for downstream use (broadcasts, etc.)
   defp build_exchange_from_attrs(attrs, record_id, now) do
@@ -1933,6 +1958,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.put_new(:test_assertion_failed, false)
     |> Map.put_new(:inbound_connection_id, nil)
     |> Map.put_new(:outbound_connection_id, nil)
+    |> Map.put_new(:direction, :forward)
+    |> Map.put_new(:reverse_site_id, nil)
   end
 
   defp dump_uuid(nil), do: nil

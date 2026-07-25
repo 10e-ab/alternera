@@ -1,0 +1,630 @@
+defmodule ReactiveProxy.Mcp.ReverseProxyTools do
+  @moduledoc """
+  MCP tools for managing reverse-proxy sites and server certificates
+  (feature 026-reverse-proxy-support).
+
+  Server certificate reads return metadata only — private key material
+  (`key_pem` / `key_pem_encrypted`) is NEVER returned by any tool
+  (contracts/server_certificates_api.md).
+  """
+
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  alias ReactiveProxy.Proxy.ReverseSite
+  alias ReactiveProxy.SSL.ServerCertificate
+  require Logger
+
+  actions do
+    # --- Reverse Sites ---
+
+    action :list_reverse_sites, :map do
+      description "List reverse-proxy sites for the current tenant."
+
+      run fn _input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          import Ash.Query
+
+          query =
+            ReverseSite
+            |> load(:hostnames)
+            |> sort(inserted_at: :desc)
+
+          case Ash.read(query, opts) do
+            {:ok, sites} ->
+              {:ok, %{reverse_sites: Enum.map(sites, &format_site/1), count: length(sites)}}
+
+            {:error, error} ->
+              Logger.error("Failed to list reverse sites: #{inspect(error)}")
+              {:error, "Failed to list reverse sites: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_reverse_sites: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_reverse_site, :map do
+      description "Get a specific reverse-proxy site by ID."
+
+      argument :reverse_site_id, :string do
+        description "UUID of the reverse site"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          get_opts = opts |> get_opts() |> Keyword.put(:load, [:hostnames])
+
+          case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts) do
+            {:ok, nil} ->
+              {:error, "Reverse site not found"}
+
+            {:ok, site} ->
+              {:ok, format_site(site)}
+
+            {:error, error} ->
+              Logger.error("Failed to get reverse site: #{inspect(error)}")
+              {:error, "Failed to get reverse site: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_reverse_site: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_reverse_site, :map do
+      description """
+      Create a reverse-proxy site mapping public hostnames to one upstream.
+
+      Hostnames are claimed globally (across all tenants); wildcards like
+      *.example.com are supported. Requires the reverse_proxy licensed feature.
+      """
+
+      argument :name, :string do
+        description "Display name for the site"
+        allow_nil? false
+      end
+
+      argument :hostnames, {:array, :string} do
+        description "Public hostnames to claim (exact or wildcard like *.example.com)"
+        allow_nil? false
+        constraints min_length: 1
+      end
+
+      argument :upstream_scheme, :atom do
+        description "Upstream scheme: http or https"
+        allow_nil? false
+        constraints one_of: [:http, :https]
+      end
+
+      argument :upstream_host, :string do
+        description "Upstream host (IP or hostname)"
+        allow_nil? false
+      end
+
+      argument :upstream_port, :integer do
+        description "Upstream port (1-65535)"
+        allow_nil? false
+        constraints min: 1, max: 65_535
+      end
+
+      argument :enabled, :boolean do
+        description "Per-site serving switch (default true)"
+      end
+
+      argument :host_header_policy, :atom do
+        description "Host header handling: preserve (default) or rewrite"
+        constraints one_of: [:preserve, :rewrite]
+      end
+
+      argument :forward_headers, :boolean do
+        description "Inject X-Forwarded-For/Proto/Host headers (default true)"
+      end
+
+      argument :server_certificate_id, :string do
+        description "UUID of a server certificate for TLS serving (null = plain HTTP only)"
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          attrs =
+            input.arguments
+            |> Map.take([
+              :name,
+              :hostnames,
+              :upstream_scheme,
+              :upstream_host,
+              :upstream_port,
+              :enabled,
+              :host_header_policy,
+              :forward_headers,
+              :server_certificate_id
+            ])
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+          case Ash.create(ReverseSite, attrs, opts) do
+            {:ok, site} ->
+              {:ok, format_site(load_hostnames(site, opts))}
+
+            {:error, error} ->
+              Logger.error("Failed to create reverse site: #{inspect(error)}")
+              {:error, "Failed to create reverse site: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_reverse_site: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :update_reverse_site, :map do
+      description """
+      Update a reverse-proxy site. Only provided fields are changed.
+      Providing hostnames replaces the full hostname set.
+      """
+
+      argument :reverse_site_id, :string do
+        description "UUID of the reverse site to update"
+        allow_nil? false
+      end
+
+      argument :name, :string, description: "Display name"
+
+      argument :hostnames, {:array, :string} do
+        description "Replacement hostname set (exact or wildcard)"
+        constraints min_length: 1
+      end
+
+      argument :upstream_scheme, :atom do
+        description "Upstream scheme: http or https"
+        constraints one_of: [:http, :https]
+      end
+
+      argument :upstream_host, :string, description: "Upstream host (IP or hostname)"
+
+      argument :upstream_port, :integer do
+        description "Upstream port (1-65535)"
+        constraints min: 1, max: 65_535
+      end
+
+      argument :enabled, :boolean, description: "Per-site serving switch"
+
+      argument :host_header_policy, :atom do
+        description "Host header handling: preserve or rewrite"
+        constraints one_of: [:preserve, :rewrite]
+      end
+
+      argument :forward_headers, :boolean,
+        description: "Inject X-Forwarded-For/Proto/Host headers"
+
+      argument :server_certificate_id, :string do
+        description "UUID of a server certificate for TLS serving"
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          attrs =
+            input.arguments
+            |> Map.take([
+              :name,
+              :hostnames,
+              :upstream_scheme,
+              :upstream_host,
+              :upstream_port,
+              :enabled,
+              :host_header_policy,
+              :forward_headers,
+              :server_certificate_id
+            ])
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+          case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Reverse site not found"}
+
+            {:ok, site} ->
+              case Ash.update(site, attrs, Keyword.put(opts, :action, :update)) do
+                {:ok, updated} ->
+                  {:ok, format_site(load_hostnames(updated, opts))}
+
+                {:error, error} ->
+                  Logger.error("Failed to update reverse site: #{inspect(error)}")
+                  {:error, "Failed to update reverse site: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get reverse site: #{inspect(error)}")
+              {:error, "Failed to get reverse site: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in update_reverse_site: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_reverse_site, :map do
+      description "Delete a reverse-proxy site (recordings keep a nilified site reference)."
+
+      argument :reverse_site_id, :string do
+        description "UUID of the reverse site to delete"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Reverse site not found"}
+
+            {:ok, site} ->
+              case Ash.destroy(site, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, reverse_site_id: input.arguments[:reverse_site_id]}}
+
+                {:error, error} ->
+                  Logger.error("Failed to delete reverse site: #{inspect(error)}")
+                  {:error, "Failed to delete reverse site: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              Logger.error("Failed to get reverse site: #{inspect(error)}")
+              {:error, "Failed to get reverse site: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_reverse_site: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    # --- Server Certificates ---
+
+    action :list_server_certificates, :map do
+      description "List reverse-proxy server certificates (metadata only, never key material)."
+
+      run fn _input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          import Ash.Query
+
+          query =
+            ServerCertificate
+            |> sort(inserted_at: :desc)
+
+          case Ash.read(query, opts) do
+            {:ok, certs} ->
+              {:ok,
+               %{
+                 server_certificates: Enum.map(certs, &format_server_certificate/1),
+                 count: length(certs)
+               }}
+
+            {:error, error} ->
+              Logger.error("Failed to list server certificates: #{inspect(error)}")
+              {:error, "Failed to list server certificates: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_server_certificates: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_server_certificate, :map do
+      description "Get a server certificate by ID (metadata only, never key material)."
+
+      argument :certificate_id, :string do
+        description "UUID of the server certificate"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(ServerCertificate, input.arguments[:certificate_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Server certificate not found"}
+
+            {:ok, cert} ->
+              {:ok, format_server_certificate(cert)}
+
+            {:error, error} ->
+              Logger.error("Failed to get server certificate: #{inspect(error)}")
+              {:error, "Failed to get server certificate: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_server_certificate: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :upload_server_certificate, :map do
+      description """
+      Upload a TLS server certificate for reverse-proxy sites.
+
+      The private key (key_pem) is write-only: it is encrypted at rest and
+      never returned by any tool. Certificate material is immutable — upload
+      a new certificate to rotate. Requires the reverse_proxy licensed feature.
+      """
+
+      argument :name, :string do
+        description "Display name for the certificate"
+        allow_nil? false
+      end
+
+      argument :cert_pem, :string do
+        description "PEM-encoded leaf certificate"
+        allow_nil? false
+      end
+
+      argument :chain_pem, :string do
+        description "PEM-encoded intermediate chain (optional, may contain multiple blocks)"
+      end
+
+      argument :key_pem, :string do
+        description "PEM-encoded private key for the leaf certificate (write-only, never returned)"
+        allow_nil? false
+        sensitive? true
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          with :ok <- require_reverse_proxy_license() do
+            attrs =
+              input.arguments
+              |> Map.take([:name, :cert_pem, :chain_pem, :key_pem])
+              |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+            case Ash.create(ServerCertificate, attrs, opts) do
+              {:ok, cert} ->
+                {:ok, format_server_certificate(cert)}
+
+              {:error, error} ->
+                Logger.error("Failed to upload server certificate: #{inspect(error)}")
+                {:error, "Failed to upload server certificate: #{inspect(error)}"}
+            end
+          end
+        rescue
+          error ->
+            Logger.error("Error in upload_server_certificate: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :generate_server_certificate, :map do
+      description """
+      Generate a TLS server certificate for reverse-proxy sites by minting it
+      from the tenant's own certificate authority (no upload required).
+
+      Requires the tenant to have an active CA. The resulting certificate is
+      only trusted by clients that already trust that CA (typically internal
+      callers that trust it for interception) — public hostnames still need an
+      uploaded, publicly-trusted certificate. The generated private key is
+      encrypted at rest and never returned. Requires the reverse_proxy
+      licensed feature.
+      """
+
+      argument :name, :string do
+        description "Display name for the certificate"
+        allow_nil? false
+      end
+
+      argument :subjects, {:array, :string} do
+        description "DNS names to cover (exact or a single leading *. wildcard label); the first also becomes the Common Name"
+        allow_nil? false
+        constraints min_length: 1
+      end
+
+      argument :validity_days, :integer do
+        description "Requested lifetime in days (default 365, capped at 398 and at the CA's remaining lifetime)"
+        constraints min: 1
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          with :ok <- require_reverse_proxy_license() do
+            attrs =
+              input.arguments
+              |> Map.take([:name, :subjects, :validity_days])
+              |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+            case Ash.create(
+                   ServerCertificate,
+                   attrs,
+                   Keyword.put(opts, :action, :generate_from_tenant_ca)
+                 ) do
+              {:ok, cert} ->
+                {:ok, format_server_certificate(cert)}
+
+              {:error, error} ->
+                Logger.error("Failed to generate server certificate: #{inspect(error)}")
+                {:error, "Failed to generate server certificate: #{inspect(error)}"}
+            end
+          end
+        rescue
+          error ->
+            Logger.error("Error in generate_server_certificate: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_server_certificate, :map do
+      description "Delete a server certificate (refused while referenced by a reverse site)."
+
+      argument :certificate_id, :string do
+        description "UUID of the server certificate to delete"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          with :ok <- require_reverse_proxy_license() do
+            case Ash.get(ServerCertificate, input.arguments[:certificate_id], get_opts(opts)) do
+              {:ok, nil} ->
+                {:error, "Server certificate not found"}
+
+              {:ok, cert} ->
+                case Ash.destroy(cert, opts) do
+                  :ok ->
+                    {:ok, %{deleted: true, certificate_id: input.arguments[:certificate_id]}}
+
+                  {:error, error} ->
+                    Logger.error("Failed to delete server certificate: #{inspect(error)}")
+                    {:error, "Failed to delete server certificate: #{inspect(error)}"}
+                end
+
+              {:error, error} ->
+                Logger.error("Failed to get server certificate: #{inspect(error)}")
+                {:error, "Failed to get server certificate: #{inspect(error)}"}
+            end
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_server_certificate: #{Exception.message(error)}")
+            {:error, "Error: #{Exception.message(error)}"}
+        end
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Reads: any authenticated role
+    policy action([
+             :list_reverse_sites,
+             :get_reverse_site,
+             :list_server_certificates,
+             :get_server_certificate
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # Writes: tenant_admin
+    policy action([
+             :create_reverse_site,
+             :update_reverse_site,
+             :delete_reverse_site,
+             :upload_server_certificate,
+             :generate_server_certificate,
+             :delete_server_certificate
+           ]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+  end
+
+  # Shared helpers
+
+  defp extract_context(context) do
+    actor = Map.get(context, :actor)
+    tenant_id = context.tenant
+
+    unless tenant_id do
+      raise "Tenant context required"
+    end
+
+    {actor, tenant_id, [actor: actor, tenant: tenant_id, authorize?: false]}
+  end
+
+  defp get_opts(opts), do: Keyword.put(opts, :error?, false)
+
+  # ReverseSite writes are licensing-gated inside the resource action itself
+  # (FeatureLicensed validation), which runs even with authorize?: false.
+  # ServerCertificate's gate is policy-only, so the MCP tool enforces it
+  # explicitly here (contracts/server_certificates_api.md: 403 feature_not_licensed).
+  defp require_reverse_proxy_license do
+    if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do
+      :ok
+    else
+      Logger.warning(
+        "Refused server certificate write via MCP: :reverse_proxy feature not licensed"
+      )
+
+      {:error,
+       "feature_not_licensed: the reverse_proxy feature is not licensed for this installation"}
+    end
+  end
+
+  # The :hostnames aggregate is not loaded on freshly written records.
+  defp load_hostnames(site, opts) do
+    case Ash.load(site, :hostnames, opts) do
+      {:ok, loaded} ->
+        loaded
+
+      {:error, error} ->
+        Logger.error("Failed to load hostnames for reverse site #{site.id}: #{inspect(error)}")
+        site
+    end
+  end
+
+  # Formatters
+
+  defp format_site(site) do
+    %{
+      id: site.id,
+      name: site.name,
+      enabled: site.enabled,
+      hostnames: format_hostnames(site.hostnames),
+      upstream_scheme: site.upstream_scheme,
+      upstream_host: site.upstream_host,
+      upstream_port: site.upstream_port,
+      host_header_policy: site.host_header_policy,
+      forward_headers: site.forward_headers,
+      server_certificate_id: site.server_certificate_id,
+      inserted_at: site.inserted_at,
+      updated_at: site.updated_at
+    }
+  end
+
+  defp format_hostnames(%Ash.NotLoaded{}), do: nil
+  defp format_hostnames(hostnames) when is_list(hostnames), do: hostnames
+
+  # Metadata only — NEVER cert key material (key_pem / key_pem_encrypted).
+  defp format_server_certificate(cert) do
+    %{
+      id: cert.id,
+      name: cert.name,
+      source: cert.source,
+      subjects: cert.subjects,
+      not_before: cert.not_before,
+      not_after: cert.not_after,
+      fingerprint_sha256: cert.fingerprint_sha256,
+      inserted_at: cert.inserted_at,
+      updated_at: cert.updated_at
+    }
+  end
+end

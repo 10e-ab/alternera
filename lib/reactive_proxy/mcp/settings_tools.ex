@@ -91,6 +91,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
   ]
   @storage_fields [:body_max_size_bytes, :websocket_max_body_size_bytes]
   @connection_quota_fields [:max_concurrent_connections]
+  @reverse_proxy_fields [:reverse_proxy_enabled, :max_reverse_sites]
 
   actions do
     action :get_tenant_settings, :map do
@@ -98,7 +99,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Read all settings for the current tenant, grouped by category.
 
       Returns settings organized into: basic, masking, recording, protocol,
-      retention, rate_limits, pool, storage, connection_quota.
+      retention, rate_limits, pool, storage, connection_quota, reverse_proxy.
       """
 
       run fn _input, context ->
@@ -117,6 +118,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
              pool: format_fields(tenant, @pool_tuning_fields),
              storage: format_fields(tenant, @storage_fields),
              connection_quota: format_fields(tenant, @connection_quota_fields),
+             reverse_proxy: format_fields(tenant, @reverse_proxy_fields),
              updated_at: tenant.updated_at
            }}
         rescue
@@ -462,6 +464,30 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
         do_update(context, input.arguments, :update_connection_quota)
       end
     end
+
+    action :update_tenant_reverse_proxy, :map do
+      description """
+      Update reverse-proxy enablement and per-tenant site limit.
+
+      Fields: reverse_proxy_enabled (boolean; turning it on requires the
+      reverse_proxy licensed feature), max_reverse_sites (integer; enforced
+      when new sites are created — lowering it below the current site count
+      succeeds and existing sites keep serving, but no new sites can be
+      added until the count is back under the limit).
+      """
+
+      argument :reverse_proxy_enabled, :boolean do
+        description "Enable/disable reverse-proxy serving for this tenant"
+      end
+
+      argument :max_reverse_sites, :integer do
+        description "Max reverse sites for this tenant (enforced at site creation time)"
+      end
+
+      run fn input, context ->
+        do_update(context, input.arguments, :update_reverse_proxy)
+      end
+    end
   end
 
   policies do
@@ -483,7 +509,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
              :update_tenant_rate_limits,
              :update_tenant_pool,
              :update_tenant_storage,
-             :update_tenant_connection_quota
+             :update_tenant_connection_quota,
+             :update_tenant_reverse_proxy
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end

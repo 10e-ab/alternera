@@ -1,0 +1,139 @@
+defmodule ReactiveProxy.Integration.ReverseProxyTlsTest do
+  @moduledoc """
+  T009 — TLS/SNI/ALPN reverse ingress, per
+  `specs/026-reverse-proxy-support/contracts/ingress_behavior.md`.
+
+  TDD: written BEFORE the TLS listener / ServerCertificate resource exist;
+  setup fails on the missing Ash resources until T014+/T024 land — the
+  expected failing state.
+
+  Handshake-abort tests first prove the TLS port is live with a KNOWN SNI so
+  that `{:error, ...}` for the unknown/absent-SNI case can never be satisfied
+  by a dead listener (`:econnrefused`).
+  """
+
+  use ReactiveProxy.DataCase, async: false
+
+  import ReactiveProxy.ReverseProxyTestHelpers
+
+  @moduletag :integration
+  @moduletag :reverse_proxy
+
+  setup do
+    upstream = start_upstream!()
+    listeners = start_reverse_listeners!()
+    tenant = create_reverse_tenant!()
+    host = unique_hostname("tls-a")
+    cert_fixture = generate_self_signed_cert(host)
+    {certificate, ^cert_fixture} = create_server_certificate!(tenant, cert: cert_fixture)
+
+    site =
+      create_reverse_site!(tenant,
+        hostname: host,
+        upstream_port: upstream.port,
+        server_certificate_id: certificate.id
+      )
+
+    %{
+      upstream: upstream,
+      tls_port: listeners.tls_port,
+      tenant: tenant,
+      host: host,
+      site: site,
+      certificate: certificate,
+      cert_fixture: cert_fixture
+    }
+  end
+
+  describe "SNI certificate selection" do
+    test "handshake with a known SNI serves that site's uploaded certificate", ctx do
+      assert {:ok, client} = open_tls_client(ctx.tls_port, sni: ctx.host)
+      assert peer_cert_sha256(client) == ctx.cert_fixture.fingerprint_sha256
+      close_client(client)
+    end
+
+    test "unknown SNI aborts the handshake and no certificate is served", ctx do
+      # Baseline: the port is live and serving for the known SNI, so the
+      # failure below cannot be a dead listener.
+      assert {:ok, baseline} = open_tls_client(ctx.tls_port, sni: ctx.host)
+      close_client(baseline)
+
+      # :ssl.connect/4 only returns {:ok, _} after the certificate exchange
+      # completes — an aborted handshake means the client never received a
+      # certificate.
+      assert {:error, reason} =
+               open_tls_client(ctx.tls_port, sni: unique_hostname("unknown-sni"))
+
+      refute reason == :econnrefused
+    end
+
+    test "absent SNI aborts the handshake (no default certificate in v1)", ctx do
+      assert {:ok, baseline} = open_tls_client(ctx.tls_port, sni: ctx.host)
+      close_client(baseline)
+
+      assert {:error, reason} = open_tls_client(ctx.tls_port, sni: :none)
+      refute reason == :econnrefused
+    end
+  end
+
+  describe "ALPN negotiation" do
+    test "negotiates h2 when the client prefers it", ctx do
+      assert {:ok, client} =
+               open_tls_client(ctx.tls_port, sni: ctx.host, alpn: ["h2", "http/1.1"])
+
+      assert negotiated_alpn(client) == {:ok, "h2"}
+      close_client(client)
+    end
+
+    test "negotiates http/1.1 when the client only offers http/1.1", ctx do
+      assert {:ok, client} =
+               open_tls_client(ctx.tls_port, sni: ctx.host, alpn: ["http/1.1"])
+
+      assert negotiated_alpn(client) == {:ok, "http/1.1"}
+      close_client(client)
+    end
+  end
+
+  describe "SNI/Host cross-site mismatch (FR-003)" do
+    test "SNI=site-A with Host=site-B (different tenants) gets 421 and NO upstream is contacted",
+         ctx do
+      upstream_b = start_upstream!()
+      tenant_b = create_reverse_tenant!()
+      host_b = unique_hostname("tls-b")
+      {certificate_b, _fixture_b} = create_server_certificate!(tenant_b, hostname: host_b)
+
+      create_reverse_site!(tenant_b,
+        hostname: host_b,
+        upstream_port: upstream_b.port,
+        server_certificate_id: certificate_b.id
+      )
+
+      assert {:ok, response} =
+               tls_h1_request(ctx.tls_port, sni: ctx.host, host: host_b)
+
+      assert response.status == 421
+
+      # Refused before any upstream contact — the Host-named site's upstream
+      # (the spy) must see zero connections, and so must the SNI site's.
+      assert upstream_connection_count(upstream_b) == 0
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+  end
+
+  describe "TLS forwarding" do
+    test "matching SNI+Host request is forwarded with X-Forwarded-Proto: https", ctx do
+      assert {:ok, response} =
+               tls_h1_request(ctx.tls_port, sni: ctx.host, host: ctx.host, path: "/tls-hello")
+
+      assert response.status == 200
+      assert response.body =~ "upstream-ok"
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {request_line, headers} = parse_h1_head(raw)
+
+      assert request_line == "GET /tls-hello HTTP/1.1"
+      assert header_value(headers, "x-forwarded-proto") == "https"
+      assert header_value(headers, "x-forwarded-host") == ctx.host
+    end
+  end
+end

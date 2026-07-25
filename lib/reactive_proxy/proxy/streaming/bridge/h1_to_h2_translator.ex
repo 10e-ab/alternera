@@ -108,6 +108,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     spy_info = Keyword.get(opts, :spy_info)
     request_seq = Keyword.get(opts, :request_seq)
     applied_rules = Keyword.get(opts, :applied_rules, [])
+    # Feature 026: skip the client-SSRF guard on a reverse site's fixed upstream
+    # (key-isolated in H2ConnectionHolder). false on the forward path.
+    reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
     # Idle timeout for the response loop. Mirrors `H2ToH1Translator`'s
     # per-tenant `recv_timeout_ms` so a tenant can tune the bridged H1→H2
     # path the same way; defaults to 60s to preserve prior behavior.
@@ -167,7 +170,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               scheme,
               connect_timeout,
               decoded_h2_headers,
-              end_stream_on_headers?
+              end_stream_on_headers?,
+              reverse_trusted?
             )
           rescue
             e ->
@@ -212,6 +216,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               port: port,
               scheme: scheme,
               connect_timeout: connect_timeout,
+              reverse_trusted?: reverse_trusted?,
               decoded_h2_headers: decoded_h2_headers,
               end_stream_on_headers?: end_stream_on_headers?,
               # True once ANY request-DATA left for the upstream (async cast
@@ -327,9 +332,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   # Acquire the pooled H2 holder, logging + tagging its failure so the caller's
   # `with` can stay `else`-free.
-  defp acquire_holder(tenant_id, host, port, scheme, connect_timeout) do
+  defp acquire_holder(tenant_id, host, port, scheme, connect_timeout, reverse_trusted?) do
     case H2ConnectionHolder.acquire(tenant_id, host, port, scheme,
-           connect_timeout_ms: connect_timeout
+           connect_timeout_ms: connect_timeout,
+           reverse_trusted?: reverse_trusted?
          ) do
       {:ok, holder} ->
         {:ok, holder}
@@ -369,9 +375,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
          scheme,
          connect_timeout,
          decoded_h2_headers,
-         end_stream_on_headers?
+         end_stream_on_headers?,
+         reverse_trusted?
        ) do
-    with {:ok, holder} <- acquire_holder(tenant_id, host, port, scheme, connect_timeout) do
+    with {:ok, holder} <-
+           acquire_holder(tenant_id, host, port, scheme, connect_timeout, reverse_trusted?) do
       open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port)
     end
   end
@@ -443,7 +451,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
            state.scheme,
            state.connect_timeout,
            state.decoded_h2_headers,
-           state.end_stream_on_headers?
+           state.end_stream_on_headers?,
+           state.reverse_trusted?
          ) do
       {:ok, handle} ->
         do_refused_stream_retry_send(state, handle, pending_final_body)

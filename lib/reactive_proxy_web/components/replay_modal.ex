@@ -1134,8 +1134,14 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           >
             <%!-- Request column --%>
             <div class="pr-6 h-full overflow-y-auto">
-              <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
-                Request
+              <h4 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
+                Request <%!-- Recorded traffic direction of the source exchange (feature 026) --%>
+                <.direction_badge
+                  :if={
+                    @exchange_record && ReactiveProxy.ReverseProxy.SiteCache.installation_enabled?()
+                  }
+                  direction={Map.get(@exchange_record, :direction, :forward)}
+                />
               </h4>
 
               <form

@@ -1,0 +1,323 @@
+defmodule ReactiveProxy.Proxy.ReverseSite do
+  @moduledoc """
+  Tenant-owned mapping from one or more public hostnames to a single
+  upstream target, for the reverse-proxy listener
+  (026-reverse-proxy-support).
+
+  See `specs/026-reverse-proxy-support/data-model.md` §1 and
+  `specs/026-reverse-proxy-support/contracts/reverse_sites_api.md`.
+
+  Hostnames are managed as a `hostnames` argument (list of strings) on
+  `:create`/`:update`, backed by the child `ReverseSiteHostname` resource
+  (`ReactiveProxy.Proxy.ReverseSiteHostname`), which carries the GLOBAL
+  (cross-tenant) uniqueness constraint — see that resource's moduledoc.
+
+  `server_certificate_id` references `ReactiveProxy.SSL.ServerCertificate`
+  via a `belongs_to :server_certificate` relationship, backed by a
+  database-level foreign key (`on_delete: :restrict` — see the `postgres
+  do references do ... end end` block below). It is also validated at
+  write time by `ReverseSite.Changes.EnforceCertificateReference`
+  (tenant-scoped existence check, referencing `ServerCertificate` only by
+  module atom at runtime so this module keeps no compile-time dependency
+  on that resource's internals).
+  """
+
+  use Ash.Resource,
+    otp_app: :reactive_proxy,
+    domain: ReactiveProxy.Proxy,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
+
+  alias ReactiveProxy.Proxy.ReverseSite.Changes.{
+    EnforceCertificateReference,
+    EnforceSiteLimit,
+    ManageHostnames
+  }
+
+  alias ReactiveProxy.Proxy.ReverseSite.Validations.{FeatureLicensed, HostnameSyntax}
+  alias ReactiveProxy.ReverseProxy.SiteCache.RefreshChange
+
+  postgres do
+    table "reverse_sites"
+    repo ReactiveProxy.Repo
+
+    references do
+      # FR-016 / PR review finding: enforce at the database layer, not just
+      # in `EnforceCertificateReference`/`CertificateNotInUse`. `:restrict`
+      # (not `:nilify`) matches `CertificateNotInUse`, which already
+      # refuses to destroy a certificate while any site references it —
+      # nilifying here would silently contradict that app-layer guard.
+      reference :server_certificate, on_delete: :restrict
+    end
+
+    custom_indexes do
+      # Already created (hand-written) in 20260721083754_reverse_proxy_support.exs
+      # under the same default name; declared here so future codegen runs know
+      # it exists instead of dropping or re-creating it.
+      index [:tenant_id, :server_certificate_id]
+    end
+  end
+
+  json_api do
+    type "reverse_site"
+
+    routes do
+      base "/tenants/:tenant_id/reverse-sites"
+      index :api_read
+      get :read
+      post :create
+      patch :update
+      patch :enable, route: "/:id/enable"
+      patch :disable, route: "/:id/disable"
+      delete :destroy
+    end
+
+    default_fields [
+      :id,
+      :name,
+      :enabled,
+      :upstream_scheme,
+      :upstream_host,
+      :upstream_port,
+      :host_header_policy,
+      :forward_headers,
+      :server_certificate_id,
+      :hostnames,
+      :inserted_at,
+      :updated_at
+    ]
+  end
+
+  code_interface do
+    domain ReactiveProxy.Proxy
+    define :create
+    define :read
+    define :update
+    define :destroy
+    define :enable
+    define :disable
+  end
+
+  actions do
+    defaults [:read]
+
+    read :api_read do
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
+    end
+
+    create :create do
+      primary? true
+
+      accept [
+        :name,
+        :enabled,
+        :upstream_scheme,
+        :upstream_host,
+        :upstream_port,
+        :host_header_policy,
+        :forward_headers,
+        :server_certificate_id
+      ]
+
+      argument :hostnames, {:array, :string} do
+        allow_nil? false
+        constraints min_length: 1
+      end
+
+      change ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute
+
+      validate {FeatureLicensed, []}
+      validate {HostnameSyntax, []}
+
+      change {EnforceSiteLimit, []}
+      change {EnforceCertificateReference, []}
+      change {ManageHostnames, []}
+      change {RefreshChange, []}
+    end
+
+    update :update do
+      primary? true
+      require_atomic? false
+
+      accept [
+        :name,
+        :enabled,
+        :upstream_scheme,
+        :upstream_host,
+        :upstream_port,
+        :host_header_policy,
+        :forward_headers,
+        :server_certificate_id
+      ]
+
+      argument :hostnames, {:array, :string} do
+        allow_nil? true
+        constraints min_length: 1
+      end
+
+      validate {FeatureLicensed, []}
+      validate {HostnameSyntax, []}
+
+      change {EnforceCertificateReference, []}
+      change {ManageHostnames, []}
+      change {RefreshChange, []}
+    end
+
+    update :enable do
+      accept []
+      require_atomic? false
+
+      validate {FeatureLicensed, []}
+
+      change set_attribute(:enabled, true)
+      change {RefreshChange, []}
+    end
+
+    update :disable do
+      accept []
+      require_atomic? false
+
+      validate {FeatureLicensed, []}
+
+      change set_attribute(:enabled, false)
+      change {RefreshChange, []}
+    end
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+
+      validate {FeatureLicensed, []}
+
+      change {RefreshChange, []}
+    end
+  end
+
+  policies do
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
+      authorize_if always()
+    end
+
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    policy action_type([:create, :update, :destroy]) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :reverse_proxy}
+
+      authorize_if expr(
+                     tenant.id == ^actor(:current_tenant_id) and
+                       exists(
+                         tenant.memberships,
+                         user_id == ^actor(:id) and role == :tenant_admin
+                       )
+                   )
+    end
+
+    policy action_type(:read) do
+      authorize_if expr(
+                     tenant.id == ^actor(:current_tenant_id) and
+                       exists(tenant.memberships, user_id == ^actor(:id))
+                   )
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    # Public so the nested JSON:API route `/tenants/:tenant_id/reverse-sites/:id`
+    # can scope the get-by-id on `:tenant_id` (mirrors
+    # `ReactiveProxy.SSL.TenantCertificate`'s `tenant_id` attribute). Not
+    # listed in `default_fields`, so it isn't exposed in responses by default.
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :name, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 255
+      description "Display name for this reverse site"
+    end
+
+    attribute :enabled, :boolean do
+      allow_nil? false
+      default true
+      public? true
+      description "Per-site serving switch (independent of tenant/license gating)"
+    end
+
+    attribute :upstream_scheme, :atom do
+      allow_nil? false
+      public? true
+      constraints one_of: [:http, :https]
+    end
+
+    attribute :upstream_host, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 255
+    end
+
+    attribute :upstream_port, :integer do
+      allow_nil? false
+      public? true
+      constraints min: 1, max: 65_535
+    end
+
+    attribute :host_header_policy, :atom do
+      allow_nil? false
+      default :preserve
+      public? true
+      constraints one_of: [:preserve, :rewrite]
+
+      description "FR-010: whether the inbound Host header is preserved or rewritten to the upstream host"
+    end
+
+    attribute :forward_headers, :boolean do
+      allow_nil? false
+      default true
+      public? true
+      description "FR-011: whether X-Forwarded-For/Proto/Host are injected"
+    end
+
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      attribute_writable? true
+    end
+
+    # Named distinctly from the `hostnames` aggregate/argument below to avoid
+    # any ambiguity when resolving `:hostnames` in queries/loads.
+    has_many :hostname_records, ReactiveProxy.Proxy.ReverseSiteHostname do
+      destination_attribute :reverse_site_id
+    end
+
+    # nil means plain-HTTP-only (FR-016). The generated `server_certificate_id`
+    # attribute stays nilable/public/writable, matching prior behavior — see
+    # `references do ... end` above for the `on_delete: :restrict` FK.
+    belongs_to :server_certificate, ReactiveProxy.SSL.ServerCertificate do
+      allow_nil? true
+      public? true
+      attribute_writable? true
+    end
+  end
+
+  aggregates do
+    list :hostnames, :hostname_records, :hostname do
+      public? true
+      description "Flat list of claimed hostnames (exact and wildcard patterns)"
+    end
+  end
+end

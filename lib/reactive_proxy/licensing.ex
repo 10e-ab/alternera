@@ -21,6 +21,7 @@ defmodule ReactiveProxy.Licensing do
     test_staleness
     metrics
     variables
+    reverse_proxy
   )a
 
   @doc """

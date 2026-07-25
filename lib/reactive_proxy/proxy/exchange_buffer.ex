@@ -386,7 +386,12 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       applied_rule_ids: Map.get(exchange, :applied_rule_ids, []),
       test_executed: Map.get(exchange, :test_executed, false),
       executed_test_id: Map.get(exchange, :executed_test_id),
-      test_assertion_failed: Map.get(exchange, :test_assertion_failed, false)
+      test_assertion_failed: Map.get(exchange, :test_assertion_failed, false),
+      # Traffic direction (feature 026): lets the monitor's live-stream
+      # handler apply the direction filter and render the in/out badge
+      # without a DB round-trip. Builders that predate the field omit it —
+      # default matches the NOT NULL DB column default ('forward').
+      direction: Map.get(exchange, :direction, :forward)
     }
 
     tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)

@@ -638,9 +638,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   defp rate_limit_admits?(%{failure?: true}), do: true
 
   defp rate_limit_admits?(%{tenant_id: tenant_id}) do
-    case RateLimitChecker.check_http_limit(tenant_id) do
-      {:ok, :record} -> true
-      {:error, :rate_limited, _reason} -> false
+    if RateLimitChecker.manually_paused?(tenant_id, :http) do
+      # Debug level: pauses can span thousands of requests, but without any
+      # trail "recording silently stopped" is undiagnosable from logs alone.
+      Logger.debug(
+        "[Streaming.Recording] skipping exchange: manual recording pause active for tenant #{tenant_id}"
+      )
+
+      false
+    else
+      case RateLimitChecker.check_http_limit(tenant_id) do
+        {:ok, :record} -> true
+        {:error, :rate_limited, _reason} -> false
+      end
     end
   end
 
@@ -760,6 +770,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         record_execution: Map.get(rule_meta, :record_execution, false),
         original_body_size: request_original_size,
         inbound_connection_id: Map.get(ctx, :inbound_connection_id),
+        # Traffic direction (feature 026). Reverse-ingress codecs put
+        # `direction: :reverse` + `reverse_site_id` into ctx; forward
+        # (explicit-proxy) ctx maps carry neither key, so the defaults
+        # keep every forward row at :forward / nil.
+        direction: Map.get(ctx, :direction, :forward),
+        reverse_site_id: Map.get(ctx, :reverse_site_id),
         request_trailing_headers: []
       }
       |> maybe_put(:body_storage, request_body_storage)

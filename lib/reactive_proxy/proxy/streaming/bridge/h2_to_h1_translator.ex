@@ -248,9 +248,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         _ -> []
       end
 
-    case Keyword.get(opts, :connect_timeout_ms) do
-      nil -> size_opts
-      ms -> [{:connect_timeout_ms, ms} | size_opts]
+    base =
+      case Keyword.get(opts, :connect_timeout_ms) do
+        nil -> size_opts
+        ms -> [{:connect_timeout_ms, ms} | size_opts]
+      end
+
+    # Feature 026: propagate the reverse-trusted flag so the bridge's H1 pool is
+    # key-isolated and skips SSRF for the site's fixed upstream, same as direct
+    # H1 (H1PoolForwarder.pool_acquire_opts/1).
+    case Keyword.get(opts, :reverse_trusted?) do
+      nil -> base
+      rt -> [{:reverse_trusted?, rt} | base]
     end
   end
 

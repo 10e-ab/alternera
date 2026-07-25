@@ -14,6 +14,16 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
   postgres do
     table "http_exchanges"
     repo ReactiveProxy.Repo
+
+    custom_indexes do
+      # Reverse-proxy exchanges are a minority slice of a large partitioned table;
+      # a partial index confines the "direction filter" query (FR-025 monitor UI)
+      # to that subset instead of scanning full partitions (inbound_connections
+      # pattern, see :open_by_instance_idx below in that resource).
+      index [:tenant_id, :direction],
+        where: "direction = 'reverse'",
+        name: "http_exchanges_reverse_direction_idx"
+    end
   end
 
   json_api do
@@ -62,6 +72,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :executed_test_id,
       :test_execution_id,
       :test_assertion_failed,
+      :direction,
+      :reverse_site_id,
       :created_at
     ]
   end
@@ -137,6 +149,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         # Connection tracking
         :inbound_connection_id,
         :outbound_connection_id,
+        # Traffic direction (feature 026: reverse-proxy support)
+        :direction,
+        :reverse_site_id,
         # Performance tracking
         :proxy_overhead_us,
         # Trailing headers
@@ -857,6 +872,30 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :outbound_connection_id, :uuid do
       allow_nil? true
       description "The outbound upstream connection this exchange was sent over"
+    end
+
+    # Traffic direction (feature 026: reverse-proxy support)
+    attribute :direction, :atom do
+      allow_nil? false
+      default :forward
+      constraints one_of: [:forward, :reverse]
+
+      description "Traffic direction: :forward (outbound/explicit proxy) or :reverse " <>
+                    "(inbound reverse-proxy site ingress)"
+    end
+
+    attribute :reverse_site_id, :uuid do
+      allow_nil? true
+
+      description "The ReactiveProxy.Proxy.ReverseSite this exchange was recorded " <>
+                    "through (nil for :forward exchanges). No DB foreign key: " <>
+                    "http_exchanges is PARTITION BY LIST (tenant_id) and Postgres " <>
+                    "does not support FKs to partitioned tables in this codebase " <>
+                    "(see test_execution_id/executed_test_id above for the same " <>
+                    "pattern). This is a soft reference: a deleted site's id is " <>
+                    "NOT nilified on these append-only audit rows — historical " <>
+                    "exchanges retain the now-deleted site id (it simply no longer " <>
+                    "resolves), which is acceptable for an audit table."
     end
 
     # Trailing headers (trailers sent after the body)

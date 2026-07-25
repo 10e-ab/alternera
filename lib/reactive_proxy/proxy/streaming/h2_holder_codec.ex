@@ -42,11 +42,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.UpstreamFailure
+  alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.AutoMockDispatch
   alias ReactiveProxy.Testing.TestExecutor
@@ -118,6 +120,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       before this codec was invoked (e.g. the dispatcher already read
       the H2 preface and possibly some frames after it). Replayed
       through the parser before activating the socket.
+    * `:reverse` — reverse-proxy ingress context (feature 026), nil on
+      the forward path: `%{site_id: uuid, fixed_upstream: %{scheme:
+      :http | :https, host: binary, port: 1..65535}, host_header_policy:
+      :preserve | :rewrite, forward_headers: boolean, client_ip: binary}`.
+      When present, every stream's upstream target is `fixed_upstream`
+      (the request's `:authority`/`:scheme` pseudo-headers route and are
+      validated against the pinned site, but never pick the upstream),
+      forwarded headers / Host policy are applied toward the upstream,
+      a stream whose `:authority` resolves to a DIFFERENT site than the
+      connection's pinned `site_id` is refused per-stream (421), and
+      recorded exchanges carry `direction: :reverse` + `reverse_site_id`.
   """
   @spec handle_connection(
           inbound_socket :: :gen_tcp.socket() | :ssl.sslsocket(),
@@ -272,6 +285,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # (Mint h2c forward-proxy pattern); the override is the host
       # request header value. Forwarded `:authority` bytes are unchanged.
       upstream_authority_override: Keyword.get(opts, :upstream_authority_override),
+      # Reverse-proxy ingress context (feature 026); nil on the forward
+      # path (behavior unchanged). See the `:reverse` opt doc on
+      # `handle_connection/2`. Drives fixed-upstream target resolution,
+      # per-stream `:authority`-vs-pinned-site refusal, forwarded-header
+      # injection / Host policy, and `direction: :reverse` recording.
+      reverse: Keyword.get(opts, :reverse),
       # Streaming decision threaded from PathSelector — controls per-stream
       # InspectionBuffer allocation for Phase B body-matcher dispatch (T011).
       # `nil` ⇒ no body inspection (plain forwarding for every stream).
@@ -764,6 +783,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   #             end_stream when the buffer fills).
 
   defp dispatch_new_stream(state, sid, decoded, end_stream?) do
+    # Feature 026 (reverse ingress): before ANY work for this stream —
+    # rules, mocks, budget claims, upstream dials — verify the stream's
+    # `:authority` resolves to the connection's pinned site. A stream
+    # naming a different site (or no known site) is refused per-stream;
+    # the connection survives for subsequent valid streams (FR-003).
+    # No-op on the forward path (`state.reverse` nil).
+    case reverse_authority_admission(state, decoded) do
+      :ok ->
+        do_dispatch_new_stream(state, sid, decoded, end_stream?)
+
+      {:refuse, authority, reason} ->
+        refuse_reverse_authority_mismatch(state, sid, authority, reason, end_stream?)
+    end
+  end
+
+  defp do_dispatch_new_stream(state, sid, decoded, end_stream?) do
     # T010: routing-rule engine first. The engine may mutate headers,
     # synthesize a mock, or pass through. On mutation we continue with
     # the rewritten headers (used both for TestExecutor matching and
@@ -814,6 +849,75 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           open_upstream_stream(state, sid, decoded, end_stream?)
         end
     end
+  end
+
+  ## ── Feature 026: reverse-ingress per-stream authority gate ─────────────
+
+  # Reverse mode: a stream's `:authority` must resolve (via the live
+  # SiteCache vhost table — same matcher the TLS/SNI ingress used to pin
+  # the site) to the SAME site the connection was pinned to. `:authority`
+  # matching the pinned site — or absent (valid in H2; the connection is
+  # already routed by the pinned site) — is admitted. Anything else
+  # (different site, or no known site) is refused per-stream.
+  defp reverse_authority_admission(%{reverse: %{site_id: pinned_site_id}}, decoded) do
+    case find_pseudo(decoded, ":authority") do
+      authority when is_binary(authority) and authority != "" ->
+        case SiteCache.match(authority_host_only(authority)) do
+          {:ok, %{site_id: ^pinned_site_id}} -> :ok
+          {:ok, %{site_id: other_site_id}} -> {:refuse, authority, {:other_site, other_site_id}}
+          :no_match -> {:refuse, authority, :no_site_match}
+        end
+
+      _ ->
+        # Absent `:authority` — routed by the connection's pinned site.
+        :ok
+    end
+  end
+
+  defp reverse_authority_admission(_state, _decoded), do: :ok
+
+  # Strip the port from an `:authority` value before vhost matching
+  # (`SiteCache.match/1` normalizes case/trailing dot itself). Bracketed
+  # IPv6 literals keep their brackets — they can never match a hostname
+  # site, so they fall out as `:no_match` and are refused.
+  defp authority_host_only("[" <> _ = authority) do
+    case String.split(authority, "]", parts: 2) do
+      [host, _port_part] -> host <> "]"
+      _ -> authority
+    end
+  end
+
+  defp authority_host_only(authority) do
+    case String.split(authority, ":", parts: 2) do
+      [host, _port] -> host
+      [host] -> host
+    end
+  end
+
+  # Per-stream refusal (contract `ingress_behavior.md`, FR-003): a 421
+  # Misdirected Request HEADERS+DATA response on the refused stream — the
+  # connection survives for subsequent valid streams. The stream was never
+  # promoted into `state.streams` (no StreamBudget claim, no pending meta,
+  # no recording accumulator), so no release/cleanup is owed. Counted in
+  # `streams_refused_reasons` for operator visibility (refused streams
+  # never become http_exchanges rows — parity with the RST-refusal paths).
+  defp refuse_reverse_authority_mismatch(state, sid, authority, reason, end_stream?) do
+    %{site_id: pinned_site_id} = state.reverse
+
+    Logger.warning(
+      "[H2HolderCodec] refusing reverse-proxy stream #{sid}: :authority " <>
+        "#{inspect(authority)} does not resolve to the connection's pinned site " <>
+        "#{pinned_site_id} (tenant=#{inspect(state.tenant_id)}, " <>
+        "reason=#{inspect(reason)}) — responding 421"
+    )
+
+    state = count_refusal(state, "reverse_authority_mismatch")
+    state = send_bridge_refused(state, sid, 421, "misdirected request\r\n")
+
+    # RFC 7540 §8.1: an early response to a request the client is still
+    # uploading must be followed by RST_STREAM(NO_ERROR), or the client
+    # keeps sending DATA into a stream nothing will ever drain.
+    if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
   end
 
   # `original_decoded` is the client's decoded header list captured BEFORE the
@@ -2688,10 +2792,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # let `extract_upstream_target/2` resolve the upstream from the
     # rewritten `:authority`. Byte-faithfulness of the request target is
     # lost; body and other headers are preserved.
-    decoded_headers = rewrite_absolute_uri_path(decoded_headers)
+    #
+    # Skipped in reverse mode (feature 026): reverse-ingress clients speak
+    # origin-form to a site, never the forward-proxy absolute-URI pattern,
+    # and the upstream target is the site's `fixed_upstream` regardless of
+    # what the pseudo-headers say — rewriting them here would corrupt the
+    # recorded request and the `:authority` sent upstream.
+    decoded_headers =
+      if state.reverse,
+        do: decoded_headers,
+        else: rewrite_absolute_uri_path(decoded_headers)
 
     case extract_upstream_target(decoded_headers, state) do
       {:ok, host, port, scheme} ->
+        # Reverse mode: apply forwarded-header injection + Host/:authority
+        # policy toward the upstream ONCE here, so both downstream dispatch
+        # paths see the same header list — the H2→H2 holder re-encodes the
+        # (possibly rewritten) `:authority`, and the H2→H1 bridge
+        # synthesizes its H1 `Host` from that same `:authority`
+        # (`HeaderTranslator.h2_to_h1/2`), which is exactly how the
+        # `host_header_policy` must reach the bridge. No-op when
+        # `state.reverse` is nil.
+        decoded_headers = apply_reverse_request_headers(decoded_headers, state)
+
         # Two outbound atoms in play:
         #
         #   * `h1_atom` (`:http1`/`:https1`) — what the wire would speak
@@ -2782,7 +2905,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     bridge_will_fire? =
       bridge_setting == :force_on or
         (bridge_setting != :disabled and
-           (explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, h1_atom) or
+           (reverse_plaintext_upstream?(state, scheme) or
+              explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, h1_atom) or
               h2_outbound_disallowed?(state.tenant_id)))
 
     policy_atom =
@@ -2886,8 +3010,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # like `:auto` does when no bridge condition holds. (A bare
       # `bridge_setting == :disabled` here refused ALL inbound H2 streams.)
       bridge_setting == :disabled and
-          (explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) or
-             h2_outbound_disallowed?(state.tenant_id)) ->
+          bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) ->
         :telemetry.execute(
           [:reactive_proxy, :streaming, :bridge, :refused],
           %{system_time: System.system_time()},
@@ -2938,29 +3061,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           scheme
         )
 
-      # When `:explicit` bridge policy names an H2→H1 wire pair, the
-      # operator IS asking for the bridge — auto-engage the translator
-      # rather than letting the holder try (and fail) to speak H2 to an
-      # HTTP/1.1 upstream. Same-protocol pairs (h2_h2c/h2c_h2c) still
-      # take the holder path.
-      explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) ->
-        open_bridged_h2_to_h1_stream(
-          state,
-          inbound_sid,
-          decoded_headers,
-          end_stream?,
-          claimed?,
-          host,
-          port,
-          scheme
-        )
-
-      # When the tenant's allowed_outbound_protocols has NO H2 variant,
-      # the holder would fail trying to speak H2 to an H1 upstream.
-      # PathSelector accepts the H2 inbound connection (so requests with
-      # mocks/rules can be served and so we can return clean 403s on
-      # policy refusal); the bridge is the only viable serving path here.
-      h2_outbound_disallowed?(state.tenant_id) ->
+      # Any auto-engage condition (see bridge_auto_engages?/4) → bridge.
+      bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) ->
         open_bridged_h2_to_h1_stream(
           state,
           inbound_sid,
@@ -2984,6 +3086,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           scheme
         )
     end
+  end
+
+  # The H2→H1 bridge auto-engages (under `:auto`, and defines when
+  # `:disabled` refuses rather than falling through to the holder) when any
+  # of these hold:
+  #
+  #   * Feature 026 (FR-022): reverse-proxy site with a plaintext (http)
+  #     upstream. A cleartext dial has no ALPN, and origins behind a
+  #     reverse proxy overwhelmingly speak HTTP/1.1 — the holder's h2c
+  #     prior-knowledge preface against an H1-only origin would hang the
+  #     SETTINGS exchange and surface a 502. The bridge still runs
+  #     `BridgePolicy.check_outbound_policy` inside. An https site upstream
+  #     keeps the holder path: its ALPN fallback already bridges H1-only
+  #     TLS origins.
+  #   * When `:explicit` bridge policy names an H2→H1 wire pair, the
+  #     operator IS asking for the bridge — auto-engage the translator
+  #     rather than letting the holder try (and fail) to speak H2 to an
+  #     HTTP/1.1 upstream. Same-protocol pairs (h2_h2c/h2c_h2c) still take
+  #     the holder path.
+  #   * When the tenant's allowed_outbound_protocols has NO H2 variant,
+  #     the holder would fail trying to speak H2 to an H1 upstream.
+  #     PathSelector accepts the H2 inbound connection (so requests with
+  #     mocks/rules can be served and so we can return clean 403s on policy
+  #     refusal); the bridge is the only viable serving path here.
+  defp bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) do
+    reverse_plaintext_upstream?(state, scheme) or
+      explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) or
+      h2_outbound_disallowed?(state.tenant_id)
   end
 
   # Skip enforcement when we have no tenant context.
@@ -3021,6 +3151,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     BridgePolicy.check_outbound_policy(outbound_atom, opts, state.tenant_id)
   end
+
+  # Feature 026: true when this connection is a reverse-proxy ingress and
+  # the pinned site's fixed upstream is plaintext (`:http`). Drives the
+  # bridge auto-engage (see the dispatch clause) and, symmetrically, the
+  # `:disabled` refusal + `resolve_h2_policy_atom`'s `bridge_will_fire?`
+  # so policy checks gate on the atom the wire will actually speak.
+  defp reverse_plaintext_upstream?(%{reverse: reverse}, scheme),
+    do: is_map(reverse) and scheme == :http
 
   # True when the tenant's allowed_outbound_protocols contains neither
   # `:h2` nor `:h2c` — i.e., the operator has constrained outbound to
@@ -3143,7 +3281,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     upstream_headers = HeaderTranslator.scrub_h2_request_headers(decoded_headers)
 
     with {:ok, holder} <-
-           H2ConnectionHolder.acquire(state.tenant_id, host, port, scheme, []),
+           H2ConnectionHolder.acquire(
+             state.tenant_id,
+             host,
+             port,
+             scheme,
+             reverse_trusted_opts(state)
+           ),
          {:ok, handle} <- H2ConnectionHolder.open_stream(holder, upstream_headers, end_stream?) do
       state = monitor_holder(state, holder)
 
@@ -3462,19 +3606,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
            self(),
            decoded_headers,
            {host, port, scheme},
-           tenant_id: state.tenant_id,
-           request_end_stream?: end_stream?,
-           # Honour the tenant's upstream connect timeout (was silently falling
-           # back to the pool's 10s default).
-           connect_timeout_ms:
-             ReactiveProxy.Settings.get_pool_setting(
-               state.tenant_id,
-               :upstream_connect_timeout_ms
-             ),
-           # Honour the tenant's read timeout for the translator's per-event idle
-           # guard (was silently using the translator's 30s default).
-           recv_timeout_ms:
-             ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms)
+           [tenant_id: state.tenant_id, request_end_stream?: end_stream?] ++
+             reverse_trusted_opts(state) ++
+             [
+               # Honour the tenant's upstream connect timeout (was silently falling
+               # back to the pool's 10s default).
+               connect_timeout_ms:
+                 ReactiveProxy.Settings.get_pool_setting(
+                   state.tenant_id,
+                   :upstream_connect_timeout_ms
+                 ),
+               # Honour the tenant's read timeout for the translator's per-event idle
+               # guard (was silently using the translator's 30s default).
+               recv_timeout_ms:
+                 ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms)
+             ]
          ) do
       {:ok, translator_handle} ->
         %{rule_meta: rule_meta, spy_info: spy_info, original_decoded: original_decoded} =
@@ -3650,19 +3796,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       |> Recording.capture_response_headers(synthesized)
       |> Recording.capture_response_data(body)
 
-    Recording.emit(acc, %{
-      tenant_id: state.tenant_id,
-      client_ip: state.client_ip,
-      inbound_connection_id: state.inbound_connection_id,
-      outbound_connection_id: nil,
-      alpn_protocol: alpn_for_entry(state.entry_point),
-      stream_id: inbound_sid,
-      client_protocol: "HTTP/2",
-      upstream_protocol: refusal.upstream_protocol,
-      record_exchange: record_exchange?(state),
-      failure?: true
-    })
+    ctx =
+      put_reverse_recording_ctx(
+        %{
+          tenant_id: state.tenant_id,
+          client_ip: state.client_ip,
+          inbound_connection_id: state.inbound_connection_id,
+          outbound_connection_id: nil,
+          alpn_protocol: alpn_for_entry(state.entry_point),
+          stream_id: inbound_sid,
+          client_protocol: "HTTP/2",
+          upstream_protocol: refusal.upstream_protocol,
+          record_exchange: record_exchange?(state),
+          failure?: true
+        },
+        state
+      )
+
+    Recording.emit(acc, ctx)
   end
+
+  # Feature 026 (FR-024): stamp `direction: :reverse` + `reverse_site_id`
+  # into a recording ctx when this connection is a reverse ingress —
+  # `Streaming.Recording.emit/2` reads exactly these keys into the
+  # persisted exchange. Forward-path ctxs are returned untouched
+  # (Recording defaults `direction` to `:forward`).
+  defp put_reverse_recording_ctx(ctx, %{reverse: %{site_id: site_id}}) do
+    ctx
+    |> Map.put(:direction, :reverse)
+    |> Map.put(:reverse_site_id, site_id)
+  end
+
+  defp put_reverse_recording_ctx(ctx, _state), do: ctx
 
   defp refusal_recording_body(403), do: "Forbidden"
   defp refusal_recording_body(502), do: "Bad Gateway"
@@ -3792,6 +3957,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp default_port_for_scheme("https"), do: 443
   defp default_port_for_scheme(_), do: 80
 
+  # Reverse mode (feature 026): the upstream is ALWAYS the pinned site's
+  # `fixed_upstream` — the request's `:authority`/`:scheme` pseudo-headers
+  # were already validated against the pinned site in
+  # `reverse_authority_admission/2` (they route, but never pick the
+  # upstream). The forward-path clause below (incl. its
+  # `:upstream_authority_override` h2c behavior) is untouched.
+  defp extract_upstream_target(_headers, %{
+         reverse: %{fixed_upstream: %{scheme: scheme, host: host, port: port}}
+       })
+       when is_binary(host) and is_integer(port) and scheme in [:http, :https, "http", "https"] do
+    {:ok, host, port, normalize_scheme(scheme)}
+  end
+
+  # Feature 026 fail-closed (defense in depth): reverse mode present but the
+  # site's fixed_upstream is malformed. Refuse the stream rather than fall
+  # through to the forward clause below (which would dial the client's
+  # `:authority` — an open proxy). Mirrors the WS `reverse_dial_override/1` and
+  # the H1 `handle_connection/2` guard.
+  defp extract_upstream_target(_headers, %{reverse: reverse} = state) when not is_nil(reverse) do
+    Logger.error(
+      "[H2HolderCodec] reverse fixed_upstream malformed " <>
+        "(tenant=#{inspect(state.tenant_id)} reverse=#{inspect(reverse)}) " <>
+        "— refusing stream (fail closed), NOT falling back to client :authority"
+    )
+
+    {:error, :invalid_reverse_upstream}
+  end
+
   defp extract_upstream_target(headers, state) do
     # Override (set by Http2Handler when :authority points at the proxy)
     # takes precedence — see :upstream_authority_override doc in init_state.
@@ -3815,6 +4008,118 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {host, port} -> {:ok, host, port, scheme}
       _ -> {:error, :missing_authority}
     end
+  end
+
+  # Feature 026: reverse holders/bridges dial the site's operator-configured
+  # fixed upstream, so they skip the client-SSRF guard. Emitted as acquire opts
+  # so the H2 holder / H1 bridge-pool key isolates them (see H2ConnectionHolder /
+  # H1ConnectionPool) — a forward request can never reuse the trusted connection.
+  # Empty on the forward path and for a malformed reverse upstream (which never
+  # reaches dispatch — the stream is refused in extract_upstream_target/2).
+  defp reverse_trusted_opts(state) do
+    if reverse_trusted?(state), do: [reverse_trusted?: true], else: []
+  end
+
+  defp reverse_trusted?(%{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}})
+       when is_binary(h) and is_integer(p) and s in [:http, :https, "http", "https"],
+       do: true
+
+  defp reverse_trusted?(_), do: false
+
+  ## ── Feature 026: reverse-ingress upstream header policies ──────────────
+
+  # Applied once per stream in `do_open_upstream_stream/5`, after target
+  # extraction and before the bridge/holder dispatch, so both paths see
+  # the same list. Order matters: the original `:authority` is captured
+  # FIRST (it feeds `x-forwarded-host`), then forwarded headers are
+  # injected, then the `:rewrite` Host policy replaces `:authority`/`host`.
+  # No-op on the forward path.
+  defp apply_reverse_request_headers(decoded_headers, %{reverse: reverse} = state)
+       when is_map(reverse) do
+    original_authority = find_pseudo(decoded_headers, ":authority")
+
+    decoded_headers
+    |> inject_reverse_forwarded_headers(reverse, state, original_authority)
+    |> apply_reverse_host_policy(reverse)
+  end
+
+  defp apply_reverse_request_headers(decoded_headers, _state), do: decoded_headers
+
+  # `forward_headers: true` — inject the standard reverse-proxy trio:
+  #
+  #   * `x-forwarded-for` — the client's IP, APPENDED to any client-sent
+  #     value(s) ("existing, ip" — standard XFF chaining; client-sent
+  #     values are carried, never trusted as attribution).
+  #   * `x-forwarded-proto` — what the CLIENT spoke to us: "https" on the
+  #     TLS reverse listener, "http" for a plaintext (h2c) inbound.
+  #     Client-sent values are replaced (they are unauthenticated).
+  #   * `x-forwarded-host` — the original `:authority` (pre-rewrite);
+  #     client-sent values are replaced.
+  #
+  # H2 field names are lowercase per RFC 9113 §8.2.1, so name matching
+  # and synthesis are lowercase — no casing concerns on this path.
+  defp inject_reverse_forwarded_headers(
+         headers,
+         %{forward_headers: true} = reverse,
+         state,
+         original_authority
+       ) do
+    client_ip = Map.get(reverse, :client_ip) || state.client_ip
+    proto = if state.inbound_transport == :tls, do: "https", else: "http"
+
+    {existing_xff, headers} =
+      Enum.split_with(headers, fn {k, _v} -> String.downcase(k) == "x-forwarded-for" end)
+
+    headers =
+      Enum.reject(headers, fn {k, _v} ->
+        String.downcase(k) in ["x-forwarded-proto", "x-forwarded-host"]
+      end)
+
+    xff_value =
+      (Enum.map(existing_xff, fn {_k, v} -> v end) ++ [client_ip])
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(", ")
+
+    forwarded =
+      [{"x-forwarded-proto", proto}] ++
+        if(xff_value == "", do: [], else: [{"x-forwarded-for", xff_value}]) ++
+        case original_authority do
+          a when is_binary(a) and a != "" -> [{"x-forwarded-host", a}]
+          _ -> []
+        end
+
+    # Appended at the end: pseudo-headers stay first (RFC 9113 §8.3).
+    headers ++ forwarded
+  end
+
+  defp inject_reverse_forwarded_headers(headers, _reverse, _state, _original_authority),
+    do: headers
+
+  # `host_header_policy: :rewrite` — the upstream sees its own name:
+  # `:authority` (and any regular `host` header) is replaced with the
+  # fixed upstream's host[:port when non-default]. On the H2→H1 bridge the
+  # H1 `Host` is synthesized from `:authority`
+  # (`HeaderTranslator.h2_to_h1/2` drops inbound host and prepends
+  # `{"host", authority}`), so rewriting `:authority` here carries the
+  # policy across the bridge too. `:preserve` keeps the client's original
+  # `:authority` — and thus the bridge-derived `Host` — untouched.
+  defp apply_reverse_host_policy(headers, %{host_header_policy: :rewrite, fixed_upstream: fixed}) do
+    target = reverse_upstream_authority(fixed)
+
+    Enum.map(headers, fn
+      {":authority", _v} ->
+        {":authority", target}
+
+      {k, v} ->
+        if String.downcase(k) == "host", do: {k, target}, else: {k, v}
+    end)
+  end
+
+  defp apply_reverse_host_policy(headers, _reverse), do: headers
+
+  defp reverse_upstream_authority(%{scheme: scheme, host: host, port: port}) do
+    default_port = if normalize_scheme(scheme) == :https, do: 443, else: 80
+    if port == default_port, do: host, else: "#{host}:#{port}"
   end
 
   # Normalize scheme to one of `:http | :https`. Accepts atoms or
@@ -4781,6 +5086,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       record_exchange: record_exchange?(state)
     }
 
+    # Feature 026: reverse-ingress exchanges carry the traffic-direction
+    # marker + routing-site attribution (FR-024). No-op on the forward path.
+    base = put_reverse_recording_ctx(base, state)
+
     # Failure releases must bypass Recording's rate-limit gate (project
     # invariant: failure-emit call sites set the flag — parity with
     # `emit_bridge_refusal_recording/3`). Non-failure releases keep the
@@ -4954,7 +5263,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp touch_tracker_activity do
     case Logger.metadata()[:con_id] do
       nil -> :ok
-      conn_id -> ReactiveProxy.Proxy.ConnectionTracker.touch(conn_id)
+      conn_id -> ConnectionTracker.touch(conn_id)
     end
   end
 

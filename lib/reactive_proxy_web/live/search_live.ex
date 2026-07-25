@@ -99,7 +99,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     :http2_stream_id,
     :http2_multiplexed,
     :client_ip,
-    :proxy_user_id
+    :proxy_user_id,
+    :direction
   ]
 
   @impl true

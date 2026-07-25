@@ -324,7 +324,7 @@ defmodule ReactiveProxy.Mcp do
       Read all settings for the current tenant, grouped by category.
 
       Returns settings organized into: basic, masking, recording, protocol,
-      retention, rate_limits, pool, storage, connection_quota.
+      retention, rate_limits, pool, storage, connection_quota, reverse_proxy.
       """
     end
 
@@ -401,6 +401,16 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    tool :update_tenant_reverse_proxy,
+         ReactiveProxy.Mcp.SettingsTools,
+         :update_tenant_reverse_proxy do
+      description """
+      Update reverse-proxy enablement and per-tenant site limit.
+      Fields: reverse_proxy_enabled (turning it on requires the reverse_proxy
+      licensed feature), max_reverse_sites (must be >= current site count).
+      """
+    end
+
     # Rule compilation tools
     tool :compile_rules, ReactiveProxy.Mcp.RulesTools, :compile_rules do
       description """
@@ -474,6 +484,72 @@ defmodule ReactiveProxy.Mcp do
          ReactiveProxy.Mcp.CertificateTools,
          :delete_upstream_ca_cert do
       description "Delete an upstream CA certificate."
+    end
+
+    # Reverse-proxy tools (feature 026)
+    tool :list_reverse_sites, ReactiveProxy.Mcp.ReverseProxyTools, :list_reverse_sites do
+      description "List reverse-proxy sites for the current tenant, including claimed hostnames."
+    end
+
+    tool :get_reverse_site, ReactiveProxy.Mcp.ReverseProxyTools, :get_reverse_site do
+      description "Get a specific reverse-proxy site by ID."
+    end
+
+    tool :create_reverse_site, ReactiveProxy.Mcp.ReverseProxyTools, :create_reverse_site do
+      description """
+      Create a reverse-proxy site mapping public hostnames to one upstream.
+      Hostnames are claimed globally; wildcards like *.example.com are supported.
+      """
+    end
+
+    tool :update_reverse_site, ReactiveProxy.Mcp.ReverseProxyTools, :update_reverse_site do
+      description """
+      Update a reverse-proxy site. Only provided fields are changed.
+      Providing hostnames replaces the full hostname set.
+      """
+    end
+
+    tool :delete_reverse_site, ReactiveProxy.Mcp.ReverseProxyTools, :delete_reverse_site do
+      description "Delete a reverse-proxy site."
+    end
+
+    tool :list_server_certificates,
+         ReactiveProxy.Mcp.ReverseProxyTools,
+         :list_server_certificates do
+      description "List reverse-proxy server certificates (metadata only, never key material)."
+    end
+
+    tool :get_server_certificate,
+         ReactiveProxy.Mcp.ReverseProxyTools,
+         :get_server_certificate do
+      description "Get a server certificate by ID (metadata only, never key material)."
+    end
+
+    tool :upload_server_certificate,
+         ReactiveProxy.Mcp.ReverseProxyTools,
+         :upload_server_certificate do
+      description """
+      Upload a TLS server certificate for reverse-proxy sites.
+      The private key is write-only and never returned. Certificate material
+      is immutable — upload a new certificate to rotate.
+      """
+    end
+
+    tool :generate_server_certificate,
+         ReactiveProxy.Mcp.ReverseProxyTools,
+         :generate_server_certificate do
+      description """
+      Generate a TLS server certificate by minting it from the tenant's own CA
+      (no upload). Requires an active tenant CA. Only clients that already trust
+      that CA will accept the result — public hostnames still need an uploaded
+      certificate. The private key is never returned.
+      """
+    end
+
+    tool :delete_server_certificate,
+         ReactiveProxy.Mcp.ReverseProxyTools,
+         :delete_server_certificate do
+      description "Delete a server certificate (refused while referenced by a reverse site)."
     end
 
     # Super admin tools
@@ -687,6 +763,7 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.AdminTools
     resource ReactiveProxy.Mcp.ObservabilityTools
     resource ReactiveProxy.Mcp.CertificateTools
+    resource ReactiveProxy.Mcp.ReverseProxyTools
     resource ReactiveProxy.Mcp.ObservatoryTools
     resource ReactiveProxy.Mcp.MetricsTools
     resource ReactiveProxy.Mcp.VersionTools

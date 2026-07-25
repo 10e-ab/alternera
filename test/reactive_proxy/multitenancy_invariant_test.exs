@@ -51,7 +51,19 @@ defmodule ReactiveProxy.MultitenancyInvariantTest do
     # which defeats the purpose. Authorization policies in the
     # resource itself enforce that users can only see THEIR
     # memberships.
-    ReactiveProxy.Accounts.UserTenantMembership
+    ReactiveProxy.Accounts.UserTenantMembership,
+
+    # Hostname claim table for reverse-proxy sites (feature 026). Carries
+    # the GLOBAL unique index on `hostname` — its entire purpose is that
+    # the availability check in `ReverseSite.Changes.ManageHostnames` can
+    # see hostnames claimed by EVERY tenant, so two tenants can't claim
+    # the same public hostname (FR-008). Attribute multitenancy would
+    # scope that check to the caller's own rows and silently break it.
+    # `tenant_id` is a denormalized column for vhost-cache loads, not a
+    # scoping key. Reads are still safe: the resource's policies forbid
+    # all direct access except loads reached THROUGH a visible parent
+    # `ReverseSite`, which IS attribute-multitenant.
+    ReactiveProxy.Proxy.ReverseSiteHostname
   ]
 
   # Note: rate-limiting resources (e.g. RateLimitEvent) live under the

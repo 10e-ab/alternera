@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
     "status" => "",
     "protocol" => "",
     "client_protocol" => "",
+    "direction" => "",
     "response_time_min" => "",
     "response_time_max" => "",
     "body" => "",
@@ -130,6 +131,47 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFiltersTest do
       refute passes?(make_exchange(%{client_protocol: "HTTP/2"}), %{
                "client_protocol" => "http/1.1"
              })
+    end
+  end
+
+  describe "direction filter (feature 026: reverse-proxy support)" do
+    test "empty filter passes forward exchanges" do
+      assert passes?(make_exchange(%{direction: :forward}), %{"direction" => ""})
+    end
+
+    test "empty filter passes reverse exchanges" do
+      assert passes?(make_exchange(%{direction: :reverse}), %{"direction" => ""})
+    end
+
+    test "forward filter matches forward exchanges" do
+      assert passes?(make_exchange(%{direction: :forward}), %{"direction" => "forward"})
+    end
+
+    test "forward filter rejects reverse exchanges" do
+      refute passes?(make_exchange(%{direction: :reverse}), %{"direction" => "forward"})
+    end
+
+    test "reverse filter matches reverse exchanges" do
+      assert passes?(make_exchange(%{direction: :reverse}), %{"direction" => "reverse"})
+    end
+
+    test "reverse filter rejects forward exchanges" do
+      refute passes?(make_exchange(%{direction: :forward}), %{"direction" => "reverse"})
+    end
+
+    test "exchanges without a direction key count as forward (streamed pending rows)" do
+      assert passes?(make_exchange(), %{"direction" => "forward"})
+      refute passes?(make_exchange(), %{"direction" => "reverse"})
+    end
+
+    test "nil direction counts as forward" do
+      assert passes?(make_exchange(%{direction: nil}), %{"direction" => "forward"})
+      refute passes?(make_exchange(%{direction: nil}), %{"direction" => "reverse"})
+    end
+
+    test "string direction from broadcasts is tolerated" do
+      assert passes?(make_exchange(%{direction: "reverse"}), %{"direction" => "reverse"})
+      refute passes?(make_exchange(%{direction: "reverse"}), %{"direction" => "forward"})
     end
   end
 

@@ -1,0 +1,449 @@
+defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
+  @moduledoc """
+  Tests for the Server Certificates tab in tenant show
+  (026-reverse-proxy-support, T031): metadata rendering with expiry badges,
+  license gating (visible but locked, FR-030), upload happy path with the
+  guarantee that PEM/key material is never rendered back, invalid-PEM error
+  surfacing, and the delete-while-in-use refusal.
+
+  Certificate material is generated with `:public_key.pkix_test_data/1`
+  (same approach as server_certificates_api_test.exs), no external fixtures.
+  """
+
+  # async: false — the license-gating test mutates the global :features
+  # application env (same pattern as server_certificates_api_test.exs).
+  use ReactiveProxyWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Proxy.ReverseSite
+  alias ReactiveProxy.SSL.ServerCertificate
+  alias ReactiveProxy.SSL.TenantCaProvisioner
+
+  setup_all do
+    valid = generate_cert_suite(hostnames: ["api.acme.example"], days: 365)
+    soon = generate_cert_suite(hostnames: ["soon.acme.example"], days: 10)
+
+    {:ok, valid_suite: valid, soon_suite: soon}
+  end
+
+  setup do
+    unique_id = System.unique_integer([:positive])
+    tenant = create_tenant()
+
+    admin =
+      create_user(%{
+        email: "server-certs-admin-#{unique_id}@test.com",
+        name: "Server Certs Admin #{unique_id}",
+        current_tenant_id: tenant.id
+      })
+
+    {:ok, tenant: tenant, admin: admin}
+  end
+
+  defp tab_path(tenant), do: "/tenants/#{tenant.id}?tenants_tab=server_certificates"
+
+  defp create_cert(tenant, suite, attrs) do
+    defaults = %{
+      name: "cert-#{System.unique_integer([:positive])}",
+      cert_pem: suite.cert_pem,
+      chain_pem: suite.chain_pem,
+      key_pem: suite.key_pem
+    }
+
+    ServerCertificate
+    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs), tenant: tenant.id)
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp put_reverse_proxy_feature(enabled) do
+    original = Application.get_env(:reactive_proxy, :features)
+
+    Application.put_env(
+      :reactive_proxy,
+      :features,
+      Map.put(original || %{}, :reverse_proxy, enabled)
+    )
+
+    on_exit(fn ->
+      case original do
+        nil -> Application.delete_env(:reactive_proxy, :features)
+        value -> Application.put_env(:reactive_proxy, :features, value)
+      end
+    end)
+  end
+
+  describe "rendering" do
+    test "lists certificate metadata: name, subjects, expiry badge, fingerprint", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      cert = create_cert(tenant, suite, %{name: "Api Cert 2026"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      html = render(view)
+
+      assert html =~ "Api Cert 2026"
+      assert html =~ "api.acme.example"
+
+      # Fresh 365-day cert: green "Valid" badge.
+      assert has_element?(view, "#expiry-badge-#{cert.id}", "Valid")
+
+      # Truncated fingerprint shown, full value copyable.
+      assert html =~ String.slice(cert.fingerprint_sha256, 0, 16)
+      assert has_element?(view, "#copy-fingerprint-#{cert.id}")
+
+      # No PEM material of any kind is rendered.
+      refute html =~ "BEGIN CERTIFICATE"
+      refute html =~ "PRIVATE KEY"
+    end
+
+    test "shows an expiry warning badge when the certificate expires within 30 days", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      soon_suite: suite
+    } do
+      cert = create_cert(tenant, suite, %{name: "Expiring Cert"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert has_element?(view, "#expiry-badge-#{cert.id}", "Expires in")
+    end
+  end
+
+  describe "license gating (FR-030)" do
+    test "tab is visible but locked when :reverse_proxy is not licensed", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      put_reverse_proxy_feature(false)
+      cert = create_cert(tenant, suite, %{name: "Existing Cert"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      # The tab still renders its content...
+      assert has_element?(view, "button[data-tab-item]", "Server Certificates")
+      assert render(view) =~ "Existing Cert"
+
+      # ...but shows the license notice and disables write controls.
+      assert has_element?(view, "#server-certificates-license-notice")
+      assert render(view) =~ "requires a license"
+      assert has_element?(view, "#new-server-certificate[disabled]")
+      assert has_element?(view, "#delete-certificate-#{cert.id}[disabled]")
+    end
+  end
+
+  describe "upload" do
+    test "admin uploads a certificate; key material is never rendered back", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#new-server-certificate")
+      |> render_click()
+
+      html =
+        view
+        |> form("form#server-certificate-form", %{
+          "certificate_form" => %{
+            "name" => "Uploaded Cert",
+            "cert_pem" => suite.cert_pem,
+            "chain_pem" => suite.chain_pem,
+            "key_pem" => suite.key_pem
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "Uploaded Cert"
+      assert html =~ "api.acme.example"
+
+      # Modal closed and the form reset — no PEM or key material is echoed.
+      refute has_element?(view, "form#server-certificate-form")
+      refute html =~ "PRIVATE KEY"
+      refute html =~ "BEGIN CERTIFICATE"
+    end
+
+    test "invalid PEM surfaces the parse error and keeps the form open", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#new-server-certificate")
+      |> render_click()
+
+      html =
+        view
+        |> form("form#server-certificate-form", %{
+          "certificate_form" => %{
+            "name" => "Broken Cert",
+            "cert_pem" => "this is definitely not a certificate PEM",
+            "chain_pem" => "",
+            "key_pem" => suite.key_pem
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "could not be parsed as PEM"
+      assert has_element?(view, "form#server-certificate-form")
+    end
+  end
+
+  describe "generate from tenant CA" do
+    setup %{tenant: tenant} do
+      # Tenant creation only auto-provisions a CA outside the SQL sandbox
+      # (see Accounts.Changes.GenerateTenantCa), so tests provision one
+      # explicitly. provision_default_ca/2 persists it *active*.
+      assert {:ok, _ca} = TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
+      :ok
+    end
+
+    test "the generate form renders with the trust caveat", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert has_element?(view, "#generate-server-certificate")
+
+      html =
+        view
+        |> element("#generate-server-certificate")
+        |> render_click()
+
+      assert has_element?(view, "form#generate-certificate-form")
+      assert has_element?(view, "#generate-certificate-trust-note")
+      # An active CA exists, so the "no CA" warning must not be shown.
+      refute has_element?(view, "#generate-certificate-no-ca-note")
+      assert html =~ "only trusted by clients that already trust that CA"
+    end
+
+    test "generating from the tenant CA lists the certificate with a Tenant CA badge", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#generate-server-certificate")
+      |> render_click()
+
+      html =
+        view
+        |> form("form#generate-certificate-form", %{
+          "generate_form" => %{
+            "name" => "Generated Cert",
+            "subjects" => "internal.acme.example\n*.internal.acme.example",
+            "validity_days" => "30"
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "Generated Cert"
+      assert html =~ "internal.acme.example"
+      refute has_element?(view, "form#generate-certificate-form")
+
+      cert =
+        ServerCertificate
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.find(&(&1.name == "Generated Cert"))
+
+      assert cert.source == :tenant_ca
+      assert "internal.acme.example" in cert.subjects
+      assert has_element?(view, "#source-badge-#{cert.id}", "Tenant CA")
+
+      # No PEM or key material is ever rendered back.
+      refute html =~ "PRIVATE KEY"
+      refute html =~ "BEGIN CERTIFICATE"
+    end
+
+    test "uploaded certificates render an Uploaded source badge", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      cert = create_cert(tenant, suite, %{name: "Uploaded Source Cert"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert has_element?(view, "#source-badge-#{cert.id}", "Uploaded")
+    end
+
+    test "an invalid subject surfaces the backend error and keeps the form open", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#generate-server-certificate")
+      |> render_click()
+
+      html =
+        view
+        |> form("form#generate-certificate-form", %{
+          "generate_form" => %{
+            "name" => "Bad Subject Cert",
+            "subjects" => "not a hostname!",
+            "validity_days" => ""
+          }
+        })
+        |> render_submit()
+
+      assert html =~ "is not a valid certificate subject"
+      assert has_element?(view, "form#generate-certificate-form")
+    end
+  end
+
+  describe "generate gating" do
+    test "the generate control is disabled when :reverse_proxy is not licensed", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      put_reverse_proxy_feature(false)
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      assert has_element?(view, "#generate-server-certificate[disabled]")
+      refute has_element?(view, "form#generate-certificate-form")
+    end
+
+    test "the modal warns when the tenant has no active CA", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#generate-server-certificate")
+      |> render_click()
+
+      assert has_element?(view, "#generate-certificate-no-ca-note")
+    end
+  end
+
+  describe "delete" do
+    test "delete is refused with an in-use error while a site references the certificate", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      cert = create_cert(tenant, suite, %{name: "In Use Cert"})
+
+      ReverseSite
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          name: "Referencing Site",
+          hostnames: ["in-use-#{System.unique_integer([:positive])}.rp-test.example"],
+          upstream_scheme: :http,
+          upstream_host: "10.0.0.12",
+          upstream_port: 8080,
+          server_certificate_id: cert.id
+        },
+        tenant: tenant.id
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#delete-certificate-#{cert.id}")
+      |> render_click()
+
+      assert has_element?(view, "#server-certificates-error")
+      assert render(view) =~ "still referenced by a reverse site"
+
+      # Certificate is still listed.
+      assert render(view) =~ "In Use Cert"
+      assert Ash.get!(ServerCertificate, cert.id, tenant: tenant.id, authorize?: false)
+    end
+
+    test "delete succeeds for an unreferenced certificate", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant,
+      valid_suite: suite
+    } do
+      cert = create_cert(tenant, suite, %{name: "Deletable Cert"})
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+
+      view
+      |> element("#delete-certificate-#{cert.id}")
+      |> render_click()
+
+      refute render(view) =~ "Deletable Cert"
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Ash.get(ServerCertificate, cert.id, tenant: tenant.id, authorize?: false)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Certificate generation (mirrors server_certificates_api_test.exs)
+  # ---------------------------------------------------------------------------
+
+  defp generate_cert_suite(opts) do
+    today = Date.utc_today()
+    days = Keyword.fetch!(opts, :days)
+    validity = {Date.to_erl(today), Date.to_erl(Date.add(today, days))}
+    hostnames = Keyword.fetch!(opts, :hostnames)
+
+    san = Enum.map(hostnames, fn hostname -> {:dNSName, String.to_charlist(hostname)} end)
+
+    suite =
+      :public_key.pkix_test_data(%{
+        root: [{:key, {:rsa, 2048, 65_537}}],
+        peer: [
+          {:key, {:rsa, 2048, 65_537}},
+          {:validity, validity},
+          {:extensions, [{:Extension, {2, 5, 29, 17}, false, san}]}
+        ]
+      })
+
+    {key_type, key_der} = suite[:key]
+
+    %{
+      cert_pem: :public_key.pem_encode([{:Certificate, suite[:cert], :not_encrypted}]),
+      chain_pem:
+        suite[:cacerts]
+        |> Enum.map(fn der -> {:Certificate, der, :not_encrypted} end)
+        |> :public_key.pem_encode(),
+      key_pem: :public_key.pem_encode([{key_type, key_der, :not_encrypted}])
+    }
+  end
+end

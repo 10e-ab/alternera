@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
+  alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.SSL.CertificateVerifier
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
@@ -123,7 +124,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # client-controlled `:authority`, so it must enforce the same SSRF guard the
     # CONNECT tunnel does — otherwise a request to `169.254.169.254` (cloud
     # metadata) or any private/loopback address would be forwarded unchecked.
+    #
+    # Exception (feature 026): reverse-proxy holders dial the site's
+    # operator-configured `fixed_upstream` (validated at ingress, NOT
+    # client-controlled) and legitimately front internal/private origins, so the
+    # client-SSRF guard does not apply. `reverse_trusted?` is part of the H2
+    # holder key (see H2ConnectionHolder), so a forward request can never reuse a
+    # reverse-trusted holder and inherit the bypass.
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    ssrf_result =
+      if Keyword.get(opts, :reverse_trusted?, false),
+        do: :ok,
+        else: ssrf_check(host, port, ssrf_allowlist)
+
+    # SECURITY (self-loop): refuse a target pointing back at one of the proxy's
+    # own listeners. Runs REGARDLESS of reverse_trusted? — a reverse
+    # `fixed_upstream` of loopback:8443 must not recurse into the reverse
+    # ingress's own H2 listener even though its SSRF check is skipped. (H1 has
+    # the equivalent guard; the streaming H2 path previously had none.)
+    self_loop_result =
+      if SelfLoopGuard.points_to_self?(host, port) do
+        Logger.warning("[H2Connector] refusing self-loop upstream #{host}:#{port}")
+        {:error, {:self_loop, host, port}}
+      else
+        :ok
+      end
 
     # Adaptive receive window, sampled once per connection (fixed for the
     # connection's lifetime). `H2ConnectionHolder.spawn_new_holder/5` passes
@@ -132,7 +158,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     stream_recv_window =
       Keyword.get_lazy(opts, :stream_recv_window, &initial_stream_recv_window/0)
 
-    with :ok <- ssrf_check(host, port, ssrf_allowlist),
+    with :ok <- self_loop_result,
+         :ok <- ssrf_result,
          {:ok, socket, tcp_connect_us} <- connect(host, port, scheme, opts, connect_timeout) do
       case finish_h2_handshake(socket, scheme, stream_recv_window, handshake_timeout) do
         {:ok, peer_settings, extra_conn_send, trailing_frames, leftover_bytes} ->

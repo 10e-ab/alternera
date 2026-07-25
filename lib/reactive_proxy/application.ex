@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.WebSocketSessionCleanup
+  alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.TenantFlags
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Telemetry.PassthroughMetrics
@@ -85,6 +86,10 @@ defmodule ReactiveProxy.Application do
     # restarts (stale-but-usable during a DB outage instead of empty)
     ReactiveProxy.SettingsCache.init_cache()
 
+    # Reverse-proxy vhost + cert-path ETS tables owned here so cached sites
+    # survive ReverseProxy.SiteCache restarts (feature 026, same pattern)
+    SiteCache.init_tables()
+
     # Record this application start's boot time. ConnectionCleanupWorker uses
     # it as the sweep cutoff: only connection rows inserted BEFORE this boot
     # are orphans of a previous run; rows inserted after belong to live
@@ -136,6 +141,11 @@ defmodule ReactiveProxy.Application do
       AshGraphql.Subscription.Batcher,
       {AshAuthentication.Supervisor, [otp_app: :reactive_proxy]}
     ]
+
+    # Reverse-proxy ingress (feature 026): included only when the installation
+    # flag AND the boot-snapshot licensing check both allow it. Isolated from
+    # Proxy.Supervisor's :rest_for_one chain on purpose.
+    children = children ++ ReactiveProxy.ReverseProxy.Supervisor.child_spec_if_enabled()
 
     # See https://hexdocs.pm/elixir/Supervisor.html
     # for other strategies and supported options

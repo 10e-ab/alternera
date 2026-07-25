@@ -40,6 +40,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
     * `:client_ip` — source IP for recording.
     * `:auth_info` — authenticated proxy-credential / api-key context.
     * `:inbound_connection_id` — connection-row id for recording linkage.
+    * `:reverse` — present ONLY on the reverse-proxy ingress (feature 026):
+      `%{site_id: uuid, fixed_upstream: %{scheme: :http | :https,
+      host: binary, port: 1..65535}, host_header_policy: :preserve | :rewrite,
+      forward_headers: boolean, client_ip: binary}`. Codecs use
+      `fixed_upstream` as the upstream target instead of the request's
+      absolute-form authority, apply the header policies toward the
+      upstream, and record exchanges with `direction: :reverse` +
+      `reverse_site_id`. Absent on the forward path — codecs must treat
+      a missing key as forward-proxy behavior, unchanged.
 
   Returns `{:ok, summary}` on normal completion, `{:error, reason}`
   otherwise.
@@ -56,7 +65,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           optional(:client_ip) => String.t(),
           optional(:auth_info) => term(),
           optional(:inbound_connection_id) => term(),
-          optional(:upstream_socket) => term()
+          optional(:upstream_socket) => term(),
+          optional(:reverse) => map()
         }
 
   @doc """
@@ -134,7 +144,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
           # Threaded so the recording path (rule_executions etc.) can
           # attribute exchanges to the authenticated proxy user.
-          auth_info: Map.get(ctx, :auth_info)
+          auth_info: Map.get(ctx, :auth_info),
+          # Reverse-proxy ingress context (feature 026); nil on the
+          # forward path. Carries the site's fixed upstream + header
+          # policies + recording attribution.
+          reverse: Map.get(ctx, :reverse)
         ],
         opts
       )
@@ -167,7 +181,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           # rows persist with a nil inbound_connection_id and can't be
           # joined to the inbound connection's TLS metadata/lifetime.
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
-          auth_info: Map.get(ctx, :auth_info)
+          auth_info: Map.get(ctx, :auth_info),
+          # Reverse-proxy ingress context (feature 026); nil on the
+          # forward path. See dispatch_h1_via_pool.
+          reverse: Map.get(ctx, :reverse)
         ],
         opts
       )

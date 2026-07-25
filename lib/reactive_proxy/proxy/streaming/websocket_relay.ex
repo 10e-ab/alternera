@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.WebSocketFrameRecorder
 
   @drain_timeout_ms 2_000
@@ -246,7 +247,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   defp touch_tracker_activity do
     case Logger.metadata()[:con_id] do
       nil -> :ok
-      conn_id -> ReactiveProxy.Proxy.ConnectionTracker.touch(conn_id)
+      conn_id -> ConnectionTracker.touch(conn_id)
     end
   end
 

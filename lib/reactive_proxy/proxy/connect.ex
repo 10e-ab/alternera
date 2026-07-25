@@ -2613,11 +2613,15 @@ defmodule ReactiveProxy.Proxy.Connect do
   def should_record_based_on_rate_limit(nil), do: true
 
   def should_record_based_on_rate_limit(tenant_id) do
-    # Check rate limit - returns true if recording is allowed, false if rate limited
-    case RateLimitChecker.check_http_limit(tenant_id) do
-      {:ok, :record} -> true
-      {:error, :rate_limited, _reason} -> false
-    end
+    # An admin's manual recording pause must be honored FIRST — check_http_limit/1
+    # short-circuits to {:ok, :record} for tenants with rate limiting disabled
+    # without consulting the manual-pause mode. Same guard the streaming HTTP
+    # (Streaming.Recording) and WebSocket (WebSocketRecorder) paths use.
+    not RateLimitChecker.manually_paused?(tenant_id, :http) and
+      case RateLimitChecker.check_http_limit(tenant_id) do
+        {:ok, :record} -> true
+        {:error, :rate_limited, _reason} -> false
+      end
   end
 
   defp get_compiler_options_for_version(tenant_id, version) do

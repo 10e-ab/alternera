@@ -151,7 +151,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2AcquireTest do
       H2ConnectionHolder.capacity(holder)
 
     # Registry should now have an entry under the key.
-    entries = Registry.lookup(H2HolderRegistry, {"test-tenant", "127.0.0.1", port, :http})
+    entries = Registry.lookup(H2HolderRegistry, {"test-tenant", "127.0.0.1", port, :http, false})
     assert length(entries) == 1
     assert {^holder, _} = List.first(entries)
   end
