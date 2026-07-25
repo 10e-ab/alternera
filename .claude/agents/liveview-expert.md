@@ -1,3 +1,8 @@
+---
+name: liveview-expert
+description: Phoenix LiveView specialist — HEEx templates, forms, streams, LiveView testing, JS hooks. Use for creating or debugging LiveView modules, templates, real-time features, and LiveView-related problems.
+---
+
 # LiveView Expert Agent
 
 ## Purpose
