@@ -364,8 +364,13 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
       # Check that the error response body contains useful information
       body = response.body
 
-      # Should mention it's a proxy error
-      assert body =~ "Gateway" or body =~ "Proxy" or body =~ "Error"
+      # Since 793733f2 the body carries the real failure instead of a generic
+      # proxy-error phrase: it must name the upstream target and the concrete
+      # reason (the exact string is unit-pinned in upstream_failure_test.exs;
+      # asserting it here too keeps the end-to-end path honest — a broader
+      # match would still pass on the old generic wording)
+      assert body =~ "nonexistent.invalid"
+      assert body =~ "DNS resolution failed"
 
       # Should have content-type header
       content_type =

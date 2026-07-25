@@ -107,6 +107,9 @@ defmodule ReactiveProxy.Proxy.UpstreamFailure do
   def describe(:closed), do: "connection closed by upstream"
   def describe(:tls_closed), do: "connection closed by upstream"
   def describe(:settings_timeout), do: "HTTP/2 SETTINGS exchange timed out"
+  # SsrfProtection blocks hosts it cannot resolve (fail-closed), but the
+  # client-facing reason must be the DNS failure, not the block that follows
+  def describe({:ssrf_blocked, :dns_resolution_failed}), do: "DNS resolution failed"
   def describe({:ssrf_blocked, _}), do: "request blocked by SSRF protection"
 
   def describe({:tls_verification_failed, _}),

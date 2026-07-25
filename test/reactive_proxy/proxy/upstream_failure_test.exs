@@ -45,6 +45,12 @@ defmodule ReactiveProxy.Proxy.UpstreamFailureTest do
 
     test "names policy/config failures instead of calling them unreachable" do
       assert UpstreamFailure.describe({:ssrf_blocked, :private_ip}) =~ "SSRF"
+
+      # A host SSRF protection could not resolve is a DNS failure to the
+      # client, not a policy block
+      assert UpstreamFailure.describe({:ssrf_blocked, :dns_resolution_failed}) ==
+               "DNS resolution failed"
+
       assert UpstreamFailure.describe({:tls_verification_failed, :db_down}) =~ "TLS verification"
       assert UpstreamFailure.describe({:tls_opts_unavailable, :db_down}) =~ "TLS verification"
     end
