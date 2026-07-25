@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
@@ -5262,7 +5263,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp touch_tracker_activity do
     case Logger.metadata()[:con_id] do
       nil -> :ok
-      conn_id -> ReactiveProxy.Proxy.ConnectionTracker.touch(conn_id)
+      conn_id -> ConnectionTracker.touch(conn_id)
     end
   end
 
