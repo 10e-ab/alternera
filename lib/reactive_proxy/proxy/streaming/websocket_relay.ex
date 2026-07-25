@@ -89,11 +89,24 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   defp spawn_directions(inbound, upstream, c2u_recorder, u2c_recorder) do
     parent = self()
 
+    # Direction processes inherit the connection's con_id so their logs stay
+    # attributable and `touch_tracker_activity/0` can refresh the
+    # ConnectionTracker stamp per relayed frame — without it, an ACTIVE
+    # WebSocket session looked idle to the stale sweep and was hard-killed
+    # 300s after the connection registered.
+    con_id = Logger.metadata()[:con_id]
+
     c2u_pid =
-      spawn_link(fn -> run_direction(inbound, upstream, :c2u, parent, c2u_recorder) end)
+      spawn_link(fn ->
+        Logger.metadata(con_id: con_id)
+        run_direction(inbound, upstream, :c2u, parent, c2u_recorder)
+      end)
 
     u2c_pid =
-      spawn_link(fn -> run_direction(upstream, inbound, :u2c, parent, u2c_recorder) end)
+      spawn_link(fn ->
+        Logger.metadata(con_id: con_id)
+        run_direction(upstream, inbound, :u2c, parent, u2c_recorder)
+      end)
 
     with :ok <- give_socket(inbound, c2u_pid),
          :ok <- give_socket(upstream, u2c_pid),
@@ -170,6 +183,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
   defp direction_loop(from, to, label, parent, bytes, recorder) do
     receive do
       {tag, ^from, data} when tag in [:tcp, :ssl] ->
+        touch_tracker_activity()
+
         case do_send(to, data) do
           :ok ->
             new_bytes = bytes + byte_size(data)
@@ -222,6 +237,16 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelay do
         # parent's final drain/close sequencing.
         give_socket_back(from, parent)
         send(parent, {:direction_done, label, :shutdown, bytes})
+    end
+  end
+
+  # Refresh the connection's ConnectionTracker stamp (per-second deduplicated
+  # in `touch/1`); con_id comes from the Logger metadata copied into each
+  # direction process at spawn. No-op without one (unit tests).
+  defp touch_tracker_activity do
+    case Logger.metadata()[:con_id] do
+      nil -> :ok
+      conn_id -> ReactiveProxy.Proxy.ConnectionTracker.touch(conn_id)
     end
   end
 

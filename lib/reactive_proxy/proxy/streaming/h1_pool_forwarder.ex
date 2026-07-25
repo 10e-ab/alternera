@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
+  alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.ProxyHelpers
@@ -179,6 +180,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp note_request_activity(_state), do: :ok
 
+  # Refresh this connection's ConnectionTracker last_activity so the stale
+  # sweep (`cleanup_stale/0`) only kills genuinely idle connections. Before
+  # this, nothing on the H1 path ever touched the tracker, so an ACTIVE
+  # connection was hard-killed 300s after registration — mid-request kills
+  # that leaked StreamBudget claims (this process doesn't trap exits, so the
+  # claim's `after` never ran) and dropped live requests. `touch/1` is
+  # per-second deduplicated, so per-request/per-chunk call sites are cheap.
+  # The con_id lives in Logger metadata, set by the AcceptWorker handler
+  # spawn — absent in unit tests, where this is a no-op.
+  defp touch_tracker_activity do
+    case Logger.metadata()[:con_id] do
+      nil -> :ok
+      conn_id -> ConnectionTracker.touch(conn_id)
+    end
+  end
+
   defp flush_inbound_close(%{inbound_connection_id: nil}, _reason), do: :ok
 
   defp flush_inbound_close(state, reason) do
@@ -271,6 +288,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # for the time-to-first-request / idle-at-close diagnostics, covering
         # every branch below (forward, mock, ws/h2c handoff).
         note_request_activity(state)
+        touch_tracker_activity()
         handle_parsed_request(state, parsed)
 
       {:error, :closed} ->
@@ -5322,11 +5340,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp send_inbound(%{inbound_socket: s, inbound_transport: :tcp} = state, data) do
     incr_counter(state, @ctr_bytes_out, iodata_byte_size(data))
+    # Every byte toward the client is liveness — keeps a long streaming
+    # response (download/SSE) from being reaped as "idle" mid-transfer.
+    touch_tracker_activity()
     :gen_tcp.send(s, data)
   end
 
   defp send_inbound(%{inbound_socket: s, inbound_transport: :tls} = state, data) do
     incr_counter(state, @ctr_bytes_out, iodata_byte_size(data))
+    touch_tracker_activity()
     :ssl.send(s, data)
   end
 
@@ -5338,6 +5360,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case :gen_tcp.recv(s, n, t) do
       {:ok, data} = ok ->
         incr_counter(state, @ctr_bytes_in, byte_size(data))
+        # Inbound bytes are liveness too — a long slow client UPLOAD produces
+        # no send_inbound writes until the response starts, and must not be
+        # reaped as "idle" mid-transfer.
+        touch_tracker_activity()
         ok
 
       other ->
@@ -5349,6 +5375,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case :ssl.recv(s, n, t) do
       {:ok, data} = ok ->
         incr_counter(state, @ctr_bytes_in, byte_size(data))
+        touch_tracker_activity()
         ok
 
       other ->

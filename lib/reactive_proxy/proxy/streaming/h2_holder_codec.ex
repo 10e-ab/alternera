@@ -732,6 +732,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   ## ── inbound frame handling ─────────────────────────────────────────────
 
   defp feed_inbound(state, data) do
+    # Inbound bytes are liveness — refresh the ConnectionTracker stamp so the
+    # stale sweep doesn't reap an actively-used connection at the 300s mark
+    # (the codec survives the sweep's exit signal via trap_exit, but the reap
+    # still tore down live browser connections). Per-second deduplicated.
+    touch_tracker_activity()
     state = %{state | bytes_in: state.bytes_in + byte_size(data)}
 
     case H2FrameRouter.feed(state.router, data) do
@@ -4929,6 +4934,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   ## ── inbound send helpers ───────────────────────────────────────────────
 
   defp send_inbound(state, frame) do
+    # Outbound frames are liveness too (a long streaming response with a
+    # quiet client must not be reaped mid-transfer). Per-second deduplicated.
+    touch_tracker_activity()
+
     case do_send(state.inbound_socket, state.inbound_transport, frame) do
       :ok ->
         %{state | bytes_out: state.bytes_out + IO.iodata_length(frame)}
@@ -4936,6 +4945,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       err ->
         Logger.warning("[H2HolderCodec] inbound send failed: #{inspect(err)}")
         state
+    end
+  end
+
+  # Refresh this connection's ConnectionTracker last_activity (per-second
+  # deduplicated in `touch/1`). The con_id lives in Logger metadata, set by
+  # the AcceptWorker handler spawn — absent in unit tests, where this no-ops.
+  defp touch_tracker_activity do
+    case Logger.metadata()[:con_id] do
+      nil -> :ok
+      conn_id -> ReactiveProxy.Proxy.ConnectionTracker.touch(conn_id)
     end
   end
 

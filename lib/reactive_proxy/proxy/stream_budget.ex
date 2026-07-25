@@ -30,12 +30,26 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   Uses ETS for fast lock-free claim/release from any process.
 
+  **Claimant janitor**: every claim is also counted per claiming PID
+  (`@claimant_table`), and this GenServer monitors each claimant. When a
+  claimant dies with claims outstanding — e.g. `ConnectionTracker.cleanup_stale/0`
+  hard-kills a non-trapping H1 handler mid-request, so `claim_and_forward`'s
+  `after` never runs — the `:DOWN` handler releases the dead PID's outstanding
+  claims back to the tenant count. Without this, each such kill leaked one
+  slot permanently (the idle-tenant reset only fires at active == 0; measured
+  128 orphaned slots over 2 days on 2026-07-25). Invariant this relies on:
+  `release_stream/1` is called from the same process that claimed (true for
+  `H2HolderCodec` and `H1PoolForwarder`, which claim and release in the
+  connection-handler process) — a release from a different PID would skew the
+  per-PID ledger and make the janitor over-release on death.
+
   **Crash recovery**: If this GenServer restarts, ETS tables are recreated
-  empty. In-flight streams that claimed a budget slot will release into
-  the new (empty) tables — `decrement_count` floors at 0, so this is
-  harmless. New `claim_stream` calls restart from budget = `initial`,
-  allowing a brief over-admission window (one tick period) until the
-  tick handler rebuilds tenant state from active connections.
+  empty (including the claimant ledger — monitors are lost together with it,
+  so the ledger and counts stay consistent). In-flight streams that claimed a
+  budget slot will release into the new (empty) tables — `decrement_count`
+  floors at 0, so this is harmless. New `claim_stream` calls restart from
+  budget = `initial`, allowing a brief over-admission window (one tick period)
+  until the tick handler rebuilds tenant state from active connections.
   """
 
   use GenServer
@@ -57,6 +71,22 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   # condition, and drain time is workload-dependent), and deletes the entry as
   # soon as demand fits the budget.
   @stream_grace_table :stream_budget_grace
+  # Per-claimant outstanding-claim ledger: {{pid, tenant_id}, count}. Fed by
+  # claim_stream/release_stream on the hot path (one update_counter each);
+  # consumed by the :DOWN janitor to release claims a dead process never
+  # returned. Entries are deleted when their pid dies; a live pid's entry may
+  # idle at 0 between requests, which is fine (bounded by live-claimant count).
+  # ordered_set, NOT set: tuple keys sort pid-first, so the janitor's
+  # per-pid `match_object` walks only that pid's contiguous key range
+  # instead of full-scanning the table on every claimant death.
+  @claimant_table :stream_budget_claimants
+  # Pids the GenServer already monitors: {pid}. Written only by the
+  # GenServer (monitor setup / :DOWN); read by `track_claim/1` so the
+  # monitor-me cast fires once per claimant lifetime, not on every
+  # 0→1 outstanding-claims transition (H1 keep-alive traffic crosses
+  # that edge once per request — per-request casts would serialize
+  # through this GenServer under load for no benefit).
+  @monitored_table :stream_budget_monitored
   # Recent per-tenant connection-count peaks: {tenant_id, peak, seen_mono_ms}.
   # Divisor guard for the fair-share advertisement during connection churn —
   # see churn_peak_connections/2.
@@ -116,6 +146,13 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   def claim_stream(tenant_id) when is_binary(tenant_id) do
     budget = get_budget_limit(tenant_id)
 
+    # Ledger BEFORE the tenant count: once the claimant entry exists, a death
+    # at any later point is reclaimed by the :DOWN janitor. The reverse order
+    # would leave a death between the two increments as a permanent leak; this
+    # order's worst case (death between ledger and count) is a one-slot
+    # UNDER-count, which the 0-floor on release clears once the tenant drains.
+    track_claim(tenant_id)
+
     # Atomically increment first, then check — avoids TOCTOU race where multiple
     # concurrent processes all read the same count, all pass the budget check, and
     # all increment, overshooting the limit. If we exceed the budget after incrementing
@@ -143,6 +180,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     if new_count > budget and not within_grace?(tenant_id, new_count) and
          new_count > max(budget, advertised_stream_sum(tenant_id)) do
       decrement_count(tenant_id)
+      untrack_claim(tenant_id)
 
       # Global rate-limit: one warning per second per tenant across all handler processes.
       # Uses a second-bucket key so only the first process to hit this in any given second
@@ -179,6 +217,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   def release_stream(tenant_id) when is_binary(tenant_id) do
     decrement_count(tenant_id)
+    untrack_claim(tenant_id)
     :ok
   end
 
@@ -333,8 +372,32 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
       :public
     ])
 
+    # Per-claimant outstanding-claim ledger for the :DOWN janitor.
+    :ets.new(@claimant_table, [
+      :named_table,
+      :ordered_set,
+      :public,
+      {:write_concurrency, true}
+    ])
+
+    # Already-monitored claimants (cast dampening; see @monitored_table).
+    :ets.new(@monitored_table, [
+      :named_table,
+      :set,
+      :public,
+      {:read_concurrency, true}
+    ])
+
     config = load_config()
-    timer_ref = schedule_tick(config.tick_ms)
+
+    # Standing interval, NOT a self-rescheduling send_after chain: with a
+    # chain, one lost :tick (observed live 2026-07-25 after dev-reloader
+    # module churn — timer dead, ~zero reductions since boot) silently stops
+    # AIMD recovery, idle resets, grace maintenance, and table self-heal
+    # until the next process restart. send_interval only stops if this
+    # process dies, and then init re-arms it. Pileup is a non-issue: the
+    # handler runs in µs–ms against a 2s period.
+    {:ok, timer_ref} = :timer.send_interval(config.tick_ms, :tick)
 
     # Cache stable startup values in persistent_term so hot-path functions can read
     # them without calling load_config() (two Application.get_env calls) per request.
@@ -358,8 +421,36 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
        # Per-tenant budget level at which the last AIMD decrease fired
        # (the analog of TCP's slow-start threshold) — gates how fast
        # recovery may probe back up.
-       last_unsustainable_budget: %{}
+       last_unsustainable_budget: %{},
+       # pid => monitor ref for every live claimant, so the :DOWN janitor can
+       # release claims a killed process never returned.
+       claimant_monitors: %{}
      }}
+  end
+
+  @impl true
+  def handle_cast({:monitor_claimant, pid}, state) do
+    monitors = Map.get(state, :claimant_monitors, %{})
+
+    cond do
+      Map.has_key?(monitors, pid) ->
+        {:noreply, state}
+
+      Process.alive?(pid) ->
+        ref = Process.monitor(pid)
+        # Best-effort: the monitor (map + ref) is what correctness needs; the
+        # monitored table only dampens repeat casts. A missing table (hot-
+        # reload window) must not crash the GenServer — that would reset all
+        # budget counters.
+        safe_mark_monitored(pid)
+        {:noreply, Map.put(state, :claimant_monitors, Map.put(monitors, pid, ref))}
+
+      true ->
+        # Claimant died between casting and this handler running — its :DOWN
+        # will never arrive, so reclaim inline.
+        reclaim_dead_claimant(pid, :already_dead)
+        {:noreply, state}
+    end
   end
 
   @impl true
@@ -491,6 +582,14 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   def handle_info(:tick, state) do
     config = state.config
 
+    # Self-heal the janitor tables. They normally exist from init, but a
+    # hot-reloaded module (dev code reloader, release hot upgrade) can run
+    # this version's code against a predecessor's init that never created
+    # them — found live 2026-07-25: claims went unmonitored for a whole
+    # session because the monitored-table lookup failed. Runs in this
+    # GenServer, so the recreated tables get the right owner.
+    ensure_janitor_tables()
+
     # Prune stale warn-rate entries (older than 2 seconds) to bound ETS growth.
     # Done before the reduce so it runs unconditionally even if the reduce raises.
     prune_warn_rate_table()
@@ -600,13 +699,10 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
          Map.get(state, :last_unsustainable_budget, %{})}
       end
 
-    timer_ref = schedule_tick(config.tick_ms)
-
     {:noreply,
      %{
        state
-       | timer_ref: timer_ref,
-         last_decrease: last_decrease,
+       | last_decrease: last_decrease,
          last_pressure: last_pressure,
          last_connection_counts: last_conn_counts
      }
@@ -617,11 +713,137 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
         "[StreamBudget] Tick error: #{inspect(e)}\n#{Exception.format_stacktrace(__STACKTRACE__)}"
       )
 
-      timer_ref = schedule_tick(state.config.tick_ms)
-      {:noreply, %{state | timer_ref: timer_ref}}
+      {:noreply, state}
+  end
+
+  @impl true
+  def handle_info({:DOWN, _ref, :process, pid, reason}, state) do
+    reclaim_dead_claimant(pid, reason)
+    safe_unmark_monitored(pid)
+    monitors = Map.get(state, :claimant_monitors, %{})
+    {:noreply, Map.put(state, :claimant_monitors, Map.delete(monitors, pid))}
+  end
+
+  defp safe_mark_monitored(pid) do
+    :ets.insert(@monitored_table, {pid})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp safe_unmark_monitored(pid) do
+    :ets.delete(@monitored_table, pid)
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   # Private
+
+  # Bump the calling process's outstanding-claim ledger entry; on the first
+  # outstanding claim of an unmonitored pid, ask the GenServer to monitor us
+  # so claims die with us at worst, never leak. Duplicate casts from the
+  # member-check race (two 0→1 edges before the GenServer processes the
+  # first cast) are deduplicated by the handler. The cast is best-effort —
+  # if the GenServer is down, its tables are gone too and everything
+  # restarts consistent.
+  defp track_claim(tenant_id) do
+    new =
+      :ets.update_counter(@claimant_table, {self(), tenant_id}, {2, 1}, {{self(), tenant_id}, 0})
+
+    # The member check is pure cast dampening — when the monitored table is
+    # missing (hot-reload window before the tick's ensure_janitor_tables/0
+    # recreates it), it must fail toward "not monitored" and still cast.
+    # Folding it into this function's rescue silently skipped the cast and
+    # left claims unmonitored (found live 2026-07-25: v2 module hot-swapped
+    # onto a v1-init GenServer — ledger written, no monitor, no reclaim).
+    if new == 1 and not monitored?(self()) do
+      GenServer.cast(__MODULE__, {:monitor_claimant, self()})
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp monitored?(pid) do
+    :ets.member(@monitored_table, pid)
+  rescue
+    ArgumentError -> false
+  end
+
+  defp untrack_claim(tenant_id) do
+    :ets.update_counter(
+      @claimant_table,
+      {self(), tenant_id},
+      {2, -1, 0, 0},
+      {{self(), tenant_id}, 0}
+    )
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # Recreate any janitor table lost to a module/init version skew (see the
+  # tick call site). Only ever runs in this GenServer, so creation is
+  # race-free; logs when it actually heals something so the skew window is
+  # visible in retrospect.
+  defp ensure_janitor_tables do
+    if :ets.whereis(@claimant_table) == :undefined do
+      Logger.warning(
+        "[StreamBudget] claimant ledger table missing — recreating (module/init skew)"
+      )
+
+      :ets.new(@claimant_table, [
+        :named_table,
+        :ordered_set,
+        :public,
+        {:write_concurrency, true}
+      ])
+    end
+
+    if :ets.whereis(@monitored_table) == :undefined do
+      Logger.warning("[StreamBudget] monitored table missing — recreating (module/init skew)")
+
+      :ets.new(@monitored_table, [
+        :named_table,
+        :set,
+        :public,
+        {:read_concurrency, true}
+      ])
+    end
+
+    :ok
+  end
+
+  # Release every claim a dead process never returned. Runs in the GenServer
+  # on :DOWN (or inline when the monitor cast raced the death).
+  defp reclaim_dead_claimant(pid, reason) do
+    entries = :ets.match_object(@claimant_table, {{pid, :_}, :_})
+
+    Enum.each(entries, fn {{^pid, tenant_id}, count} ->
+      :ets.delete(@claimant_table, {pid, tenant_id})
+
+      if count > 0 do
+        :ets.update_counter(@stream_counts_table, tenant_id, {2, -count, 0, 0}, {tenant_id, 0})
+
+        Logger.warning(
+          "[StreamBudget] Reclaimed #{count} leaked claim(s) for tenant " <>
+            "#{String.slice(tenant_id, 0, 8)}... from dead claimant #{inspect(pid)} " <>
+            "(exit: #{inspect(reason)})"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :stream_budget, :reclaimed],
+          %{count: count},
+          %{tenant_id: tenant_id, exit_reason: reason}
+        )
+      end
+    end)
+  rescue
+    ArgumentError -> :ok
+  end
 
   # Idle tenant (no active streams): reset budget to `initial` for burst
   # protection so an AIMD-grown ceiling isn't carried into the next burst, and
@@ -1050,10 +1272,6 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     e ->
       Logger.error("[StreamBudget] Broadcast error: #{inspect(e)}")
       :ok
-  end
-
-  defp schedule_tick(ms) do
-    Process.send_after(self(), :tick, ms)
   end
 
   # Load config following the ConnectionAdmission pattern:

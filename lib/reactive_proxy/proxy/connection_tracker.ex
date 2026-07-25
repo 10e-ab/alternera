@@ -118,7 +118,10 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
 
   @doc """
   Updates the last activity timestamp for a connection.
-  Call this after completing a request/response cycle or WebSocket message.
+  Call this on any request/response/frame activity — cheap enough for
+  per-frame call sites: timestamps have second granularity, so the write is
+  skipped when the entry is already stamped with the current second (at most
+  one ETS insert per connection per second).
   """
   @spec touch(term()) :: true
   def touch(conn_id) do
@@ -126,6 +129,9 @@ defmodule ReactiveProxy.Proxy.ConnectionTracker do
       now = :os.system_time(:second)
 
       case :ets.lookup(@table, conn_id) do
+        [{^conn_id, _pid, last_activity, _conn_type, _target}] when last_activity >= now ->
+          true
+
         [{^conn_id, pid, _last_activity, conn_type, target}] ->
           :ets.insert(@table, {conn_id, pid, now, conn_type, target})
 

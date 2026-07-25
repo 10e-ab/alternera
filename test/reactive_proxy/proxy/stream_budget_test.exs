@@ -96,6 +96,38 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       :telemetry.detach({[:reactive_proxy, :stream_budget, :exhausted], ref})
     end
 
+    # Claim once each from `count` concurrent processes that stay PARKED
+    # (still alive) afterwards — the claimant janitor releases a dead
+    # process's claims, so claimants must outlive the assertions. Returns
+    # {results, park_pids}; send each pid :done to let it exit (the janitor
+    # then reclaims its claim, which is fine post-assertion).
+    defp concurrent_parked_claims(tenant_id, count) do
+      parent = self()
+
+      pids =
+        for _ <- 1..count do
+          spawn(fn ->
+            result = StreamBudget.claim_stream(tenant_id)
+            send(parent, {:claim_result, self(), result})
+
+            receive do
+              :done -> :ok
+            end
+          end)
+        end
+
+      results =
+        for _ <- 1..count do
+          receive do
+            {:claim_result, _pid, result} -> result
+          after
+            1_000 -> :timeout
+          end
+        end
+
+      {results, pids}
+    end
+
     test "concurrent claims are atomic" do
       tenant_id = unique_tenant_id()
 
@@ -105,19 +137,15 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       n = 50
       :ets.insert(@stream_config_table, {tenant_id, n})
 
-      # Launch concurrent claims
-      tasks =
-        for _ <- 1..n do
-          Task.async(fn -> StreamBudget.claim_stream(tenant_id) end)
-        end
-
-      results = Task.await_many(tasks)
+      {results, pids} = concurrent_parked_claims(tenant_id, n)
 
       # All should succeed
       assert Enum.all?(results, &(&1 == :ok))
 
       {active, _budget} = StreamBudget.get_budget(tenant_id)
       assert active == n
+
+      Enum.each(pids, &send(&1, :done))
     end
 
     test "concurrent claims respect budget limit" do
@@ -129,12 +157,7 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       attempts = 30
       :ets.insert(@stream_config_table, {tenant_id, budget})
 
-      tasks =
-        for _ <- 1..attempts do
-          Task.async(fn -> StreamBudget.claim_stream(tenant_id) end)
-        end
-
-      results = Task.await_many(tasks)
+      {results, pids} = concurrent_parked_claims(tenant_id, attempts)
 
       ok_count = Enum.count(results, &(&1 == :ok))
       error_count = Enum.count(results, &(&1 == {:error, :budget_exhausted}))
@@ -144,6 +167,8 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
 
       {active, _} = StreamBudget.get_budget(tenant_id)
       assert active == budget
+
+      Enum.each(pids, &send(&1, :done))
     end
   end
 
@@ -951,6 +976,133 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
       assert tenant_stats != nil
       assert tenant_stats.active == 1
       assert tenant_stats.budget == StreamBudget.initial_budget()
+    end
+  end
+
+  describe "claimant janitor" do
+    # Claim `n` slots from a separate process and leave it parked without
+    # releasing — the leak scenario (ConnectionTracker's stale sweep kills a
+    # non-trapping handler mid-request, so its `after` release never runs).
+    defp claim_from_process(tenant_id, n) do
+      parent = self()
+
+      pid =
+        spawn(fn ->
+          for _ <- 1..n, do: :ok = StreamBudget.claim_stream(tenant_id)
+          send(parent, {:claimed, self()})
+
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      assert_receive {:claimed, ^pid}, 1_000
+      pid
+    end
+
+    test "reclaims claims when the claiming process is killed without releasing" do
+      tenant_id = unique_tenant_id()
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      pid = claim_from_process(tenant_id, 3)
+      {active, _} = StreamBudget.get_budget(tenant_id)
+      assert active == 3
+
+      # Brutal kill — exit signal, no `after`/cleanup runs in the claimant.
+      Process.exit(pid, :kill)
+
+      assert_eventually(
+        fn ->
+          {active, _} = StreamBudget.get_budget(tenant_id)
+          assert active == 0
+        end,
+        timeout: 1_000
+      )
+    end
+
+    test "does not reclaim claims the process already released" do
+      tenant_id = unique_tenant_id()
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      parent = self()
+
+      pid =
+        spawn(fn ->
+          :ok = StreamBudget.claim_stream(tenant_id)
+          :ok = StreamBudget.claim_stream(tenant_id)
+          :ok = StreamBudget.release_stream(tenant_id)
+          send(parent, {:done, self()})
+
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      assert_receive {:done, ^pid}, 1_000
+      Process.exit(pid, :kill)
+
+      # Only the single unreleased claim is reclaimed; the count must settle
+      # at 0, not go "negative" (the floor) from double-releasing.
+      assert_eventually(
+        fn ->
+          {active, _} = StreamBudget.get_budget(tenant_id)
+          assert active == 0
+        end,
+        timeout: 1_000
+      )
+    end
+
+    test "reclaim only releases the dead process's claims" do
+      tenant_id = unique_tenant_id()
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      victim = claim_from_process(tenant_id, 2)
+      survivor = claim_from_process(tenant_id, 1)
+
+      Process.exit(victim, :kill)
+
+      assert_eventually(
+        fn ->
+          {active, _} = StreamBudget.get_budget(tenant_id)
+          assert active == 1
+        end,
+        timeout: 1_000
+      )
+
+      # Cleanup: the survivor's claim goes back via its own death.
+      Process.exit(survivor, :kill)
+
+      assert_eventually(
+        fn ->
+          {active, _} = StreamBudget.get_budget(tenant_id)
+          assert active == 0
+        end,
+        timeout: 1_000
+      )
+    end
+
+    test "emits reclaim telemetry" do
+      tenant_id = unique_tenant_id()
+      on_exit(fn -> cleanup_tenant(tenant_id) end)
+
+      handler_id = "stream-budget-reclaim-#{tenant_id}"
+      parent = self()
+
+      :telemetry.attach(
+        handler_id,
+        [:reactive_proxy, :stream_budget, :reclaimed],
+        fn _event, measurements, metadata, _ ->
+          send(parent, {:reclaimed, measurements, metadata})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      pid = claim_from_process(tenant_id, 2)
+      Process.exit(pid, :kill)
+
+      assert_receive {:reclaimed, %{count: 2}, %{tenant_id: ^tenant_id}}, 1_000
     end
   end
 
