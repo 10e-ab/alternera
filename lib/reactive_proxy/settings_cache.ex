@@ -209,6 +209,29 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @doc """
+  Merge specific settings keys into a tenant's cached entry.
+
+  Unlike `update_tenant_settings/2` this does NOT replace the whole cached map
+  with a snapshot of the caller's tenant struct. A caller that read the tenant
+  BEFORE a concurrent settings write (e.g. `TenantFlags.refresh_for_tenant/1`,
+  whose Ash read → derived-flag update → cache cast can span seconds under DB
+  contention) would clobber the cache back to its stale snapshot — in practice
+  this reverted `outbound_protocol_preference` mid-request-stream and flipped
+  proxied requests off the H1→H2 bridge onto plain H1 (502s against H2-only
+  upstreams). Merging only the keys the caller actually derived cannot revert
+  anyone else's settings.
+
+  `fallback_tenant` is used only when the tenant has no cache entry yet
+  (nothing to merge into) — then the full snapshot is inserted, matching
+  `update_tenant_settings/2` behavior.
+  """
+  @spec merge_tenant_settings(String.t(), map(), struct()) :: :ok
+  def merge_tenant_settings(tenant_id, keys_map, fallback_tenant)
+      when is_map(keys_map) and is_struct(fallback_tenant) do
+    GenServer.cast(server_name(), {:merge_tenant, tenant_id, keys_map, fallback_tenant})
+  end
+
+  @doc """
   Invalidate cached settings for a specific tenant.
   The next request for this tenant will reload settings from database.
   Uses async cast for performance.
@@ -329,7 +352,7 @@ defmodule ReactiveProxy.SettingsCache do
     # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
     normalized_id = normalize_tenant_id(tenant_id)
     updated_settings = tenant_to_settings_map(tenant)
-    :ets.insert(table, {{:settings, normalized_id}, updated_settings})
+    put_settings(table, normalized_id, updated_settings, :update_tenant)
 
     Logger.debug(
       "Updated ETS cache for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
@@ -347,12 +370,27 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @impl true
+  def handle_cast({:merge_tenant, tenant_id, keys_map, fallback_tenant}, %{table: table} = state) do
+    normalized_id = normalize_tenant_id(tenant_id)
+
+    {base, op} =
+      case :ets.lookup(table, {:settings, normalized_id}) do
+        [{_, settings}] -> {settings, :merge_tenant}
+        [] -> {tenant_to_settings_map(fallback_tenant), :merge_tenant_fallback}
+      end
+
+    put_settings(table, normalized_id, Map.merge(base, keys_map), op)
+
+    {:noreply, state}
+  end
+
+  @impl true
   def handle_call({:update_tenant_sync, tenant_id, tenant}, _from, %{table: table} = state) do
     # Synchronous update - same as cast but returns :ok when done
     # Normalize tenant_id to ensure consistent format with get_settings/1 lookups
     normalized_id = normalize_tenant_id(tenant_id)
     updated_settings = tenant_to_settings_map(tenant)
-    :ets.insert(table, {{:settings, normalized_id}, updated_settings})
+    put_settings(table, normalized_id, updated_settings, :update_tenant_sync)
 
     Logger.debug(
       "Updated ETS cache (sync) for tenant #{normalized_id} with settings: #{inspect(updated_settings)}"
@@ -385,6 +423,35 @@ defmodule ReactiveProxy.SettingsCache do
     end
   end
 
+  # Routing-critical settings the proxy reads per request. A cache write that
+  # flips one of these is either a legitimate operator change or a stale
+  # writer reverting a fresh write (the bug class behind the h1-vs-bridge
+  # system-test 502 flake) — log the transition with its source operation so
+  # the writer is attributable from the logs either way.
+  @transition_logged_keys [:outbound_protocol_preference, :inbound_protocol_preference]
+
+  defp put_settings(table, normalized_id, new_settings, op) do
+    case :ets.lookup(table, {:settings, normalized_id}) do
+      [{_, old_settings}] ->
+        Enum.each(@transition_logged_keys, fn key ->
+          old = Map.get(old_settings, key)
+          new = Map.get(new_settings, key)
+
+          if old != new do
+            Logger.info(
+              "SettingsCache #{op}: tenant #{normalized_id} #{key} " <>
+                "#{inspect(old)} -> #{inspect(new)}"
+            )
+          end
+        end)
+
+      [] ->
+        :ok
+    end
+
+    :ets.insert(table, {{:settings, normalized_id}, new_settings})
+  end
+
   # Populate ETS table with tenant settings
   # Uses atomic insert-or-update to avoid race conditions
   # (delete_all_objects would create a window where ETS is empty)
@@ -398,7 +465,7 @@ defmodule ReactiveProxy.SettingsCache do
     # Insert/update all tenants from database
     new_keys =
       Enum.reduce(tenant_settings, MapSet.new(), fn {tenant_id, settings}, acc ->
-        :ets.insert(table, {{:settings, tenant_id}, settings})
+        put_settings(table, tenant_id, settings, :full_refresh)
         MapSet.put(acc, tenant_id)
       end)
 

@@ -181,7 +181,19 @@ defmodule ReactiveProxy.Settings.TenantFlags do
       # newly-persisted derived flags on the next request. Without this
       # the ETS-backed SettingsCache holds the prior tenant snapshot
       # until its periodic full refresh (default 60s).
-      _ = ReactiveProxy.SettingsCache.update_tenant_settings(tenant_id, updated)
+      #
+      # MERGE only the derived keys — never write the whole `updated`
+      # snapshot. `updated` reflects the tenant as read at the top of this
+      # function; a settings write that committed in between (sync cache
+      # update included) would be silently reverted by a full-snapshot
+      # write, flipping live routing decisions back to stale values.
+      _ =
+        ReactiveProxy.SettingsCache.merge_tenant_settings(
+          tenant_id,
+          derived_attrs,
+          updated
+        )
+
       :ok
     else
       {:error, reason} -> {:error, reason}
