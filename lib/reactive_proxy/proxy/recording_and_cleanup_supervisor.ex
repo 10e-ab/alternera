@@ -28,10 +28,10 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
     `WebSocketRecorder`/buffer registration complete before the first accept
     (recording policy: never drop).
   - After `RecordingBufferTables`: it owns the buffer/counter ETS tables the
-    children here write to. Several children have a fallback `:ets.new` in
-    init for standalone test starts; started above `RecordingBufferTables`
-    they would silently take table ownership, and their next crash would
-    delete the table out from under data-plane writers.
+    children here write to. Enforced structurally: buffer children assert
+    their tables exist (`RecordingBufferTables.ensure_tables!/1`) instead of
+    creating them, so a broken ordering fails the boot loudly instead of
+    silently handing table ownership to a crash-prone child.
 
   ## Escalation path (intentional)
 

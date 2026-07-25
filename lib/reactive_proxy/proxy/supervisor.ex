@@ -17,11 +17,12 @@ defmodule ReactiveProxy.Proxy.Supervisor do
 
   ⚠️ Ordering constraint: RecordingBufferTables must start BEFORE the island.
   It owns the recording-buffer/counter ETS tables the island's children write
-  to; several of those children have a fallback `:ets.new` in init for
-  standalone test starts, and if one of them ever starts first it silently
-  BECOMES the table owner — after which that child's next crash deletes the
-  table out from under data-plane writers. Do not hoist the island (or its
-  children) above RecordingBufferTables or out of this tree.
+  to. This is enforced structurally: RecordingBufferTables raises at init if
+  a table already exists with a foreign owner, and each island child asserts
+  its tables exist (`RecordingBufferTables.ensure_tables!/1`) instead of
+  creating them. A broken ordering therefore fails the boot loudly rather
+  than silently handing table ownership to a crash-prone child. Do not hoist
+  the island (or its children) above RecordingBufferTables or out of this tree.
   """
   use Supervisor
 

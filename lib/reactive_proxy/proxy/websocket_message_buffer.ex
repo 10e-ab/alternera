@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.RecordingBufferTables
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
@@ -98,7 +99,7 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
 
   @impl true
   def init(opts) do
-    create_ets_tables()
+    RecordingBufferTables.ensure_tables!(__MODULE__)
 
     config = %{
       flush_interval: Keyword.get(opts, :flush_interval, default_flush_interval()),
@@ -374,16 +375,6 @@ defmodule ReactiveProxy.Proxy.WebSocketMessageBuffer do
       {:websocket_message_created, message},
       %{tenant_id: tenant_id_str}
     )
-  end
-
-  defp create_ets_tables do
-    # Fallback for standalone starts (tests). In the app tree the tables already
-    # exist, created by RecordingBufferTables.
-    for {name, opts} <- ets_table_specs() do
-      if :ets.whereis(name) == :undefined do
-        :ets.new(name, opts)
-      end
-    end
   end
 
   defp schedule_flush(interval) do

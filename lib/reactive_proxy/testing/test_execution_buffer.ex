@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.RecordingBufferTables
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Testing.TestExecutionRecorder
 
@@ -83,13 +84,7 @@ defmodule ReactiveProxy.Testing.TestExecutionBuffer do
 
   @impl true
   def init(opts) do
-    # Fallback for standalone starts (tests) — in the application tree the
-    # table already exists, created by RecordingBufferTables.
-    for {name, opts} <- ets_table_specs() do
-      if :ets.whereis(name) == :undefined do
-        :ets.new(name, opts)
-      end
-    end
+    RecordingBufferTables.ensure_tables!(__MODULE__)
 
     config = %{
       flush_interval: Keyword.get(opts, :flush_interval, @default_flush_interval),

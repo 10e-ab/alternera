@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.RecordingBufferTables
   alias ReactiveProxy.Proxy.WebSocketMessageBuffer
   alias ReactiveProxy.Proxy.WebSocketSession
   alias ReactiveProxy.Proxy.WebSocketSessionBuffer
@@ -72,9 +73,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @pending_close_max_age_ms :timer.hours(1)
 
   @doc false
-  # Consumed by RecordingBufferTables (see L1.4) — created before this
-  # GenServer starts in the application tree; created as a fallback in
-  # init/1 for standalone starts (tests).
+  # Consumed by RecordingBufferTables (see L1.4), which creates (and owns)
+  # these tables before this GenServer starts; init/1 asserts they exist.
   def ets_table_specs do
     [
       {@counters_table, [:named_table, :public, :set, {:write_concurrency, true}]},
@@ -371,13 +371,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       Defaults.websocket_max_in_memory_sessions()
     )
 
-    # Fallback for standalone starts (tests) — in the application tree the
-    # counters table already exists, created by RecordingBufferTables.
-    for {name, opts} <- ets_table_specs() do
-      if :ets.whereis(name) == :undefined do
-        :ets.new(name, opts)
-      end
-    end
+    RecordingBufferTables.ensure_tables!(__MODULE__)
 
     # Re-apply closes that a previous incarnation parked (the table is owned
     # by RecordingBufferTables, so they survive recorder restarts).

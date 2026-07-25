@@ -67,26 +67,6 @@ defmodule ReactiveProxy.Proxy.AcceptWorkerSupervisor do
   end
 
   @doc """
-  Stops all accept workers gracefully.
-  """
-  def stop_workers do
-    children = DynamicSupervisor.which_children(__MODULE__)
-
-    Enum.each(children, fn {_, pid, _, _} ->
-      DynamicSupervisor.terminate_child(__MODULE__, pid)
-    end)
-
-    :ok
-  end
-
-  @doc """
-  Returns the count of running accept workers.
-  """
-  def worker_count do
-    DynamicSupervisor.count_children(__MODULE__).workers
-  end
-
-  @doc """
   Returns information about all running workers.
   """
   def worker_info do

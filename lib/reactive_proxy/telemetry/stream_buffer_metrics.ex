@@ -20,8 +20,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
   # this process: telemetry handlers run in the EMITTING process (StreamBuffer,
   # a hot path) and write to this table, so an owner-dies-table-dies lifecycle
   # means every event in a crash-restart window raises badarg in the emitter
-  # and permanently detaches the handler. Created as a fallback in init/1 for
-  # standalone starts (tests).
+  # and permanently detaches the handler. init/1 asserts the table exists.
   def ets_table_specs do
     [{@ets_table, [:named_table, :public, :set]}]
   end
@@ -32,11 +31,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
 
   @impl true
   def init(_state) do
-    # Table is owned by RecordingBufferTables in the proxy tree; create it
-    # only when running standalone (tests).
-    if :ets.whereis(@ets_table) == :undefined do
-      :ets.new(@ets_table, [:named_table, :public, :set])
-    end
+    ReactiveProxy.Proxy.RecordingBufferTables.ensure_tables!(__MODULE__)
 
     # Attach telemetry handlers
     attach_handlers()

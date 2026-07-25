@@ -256,11 +256,20 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
     if Map.has_key?(state.active_compilations, tenant_id) and not force do
       {:error, :already_compiling}
     else
-      # Start compilation in background
+      # Run the compile job under the app's Task.Supervisor (temporary, so a
+      # crash is not restarted — the :DOWN handler records the failure) instead
+      # of a bare spawn_monitor: jobs are visible in the supervision tree and
+      # terminated on shutdown rather than orphaned if this GenServer dies.
+      # async_nolink (not start_child + Process.monitor) so the monitor is in
+      # place before the task runs — a monitor attached after the fact could
+      # deliver :DOWN with :noproc for an already-finished task, which the
+      # :DOWN handler would misrecord as a failed compilation. The task never
+      # sends the {ref, result} reply (it exits instead of returning), so the
+      # only message this GenServer gets is the :DOWN.
       parent = self()
 
-      {pid, ref} =
-        spawn_monitor(fn ->
+      task =
+        Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, fn ->
           # In test environment, allow the spawned process to access the database sandbox
           if Application.get_env(:reactive_proxy, :sql_sandbox) do
             Sandbox.allow(Repo, parent, self())
@@ -281,8 +290,8 @@ defmodule ReactiveProxy.RoutingRules.CompilationSupervisor do
         end)
 
       compilation_info = %{
-        pid: pid,
-        ref: ref,
+        pid: task.pid,
+        ref: task.ref,
         started_at: DateTime.utc_now()
       }
 

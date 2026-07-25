@@ -1,9 +1,3 @@
-# Implement Jason.Encoder for Ash.NotLoaded to handle serialization gracefully
-# This is needed for AshJsonApi responses where some fields may be NotLoaded
-defimpl Jason.Encoder, for: Ash.NotLoaded do
-  def encode(_value, _opts), do: "null"
-end
-
 defmodule ReactiveProxy.Application do
   # See https://hexdocs.pm/elixir/Application.html
   # for more information on OTP Applications
@@ -121,7 +115,8 @@ defmodule ReactiveProxy.Application do
       {Phoenix.PubSub, name: ReactiveProxy.PubSub},
       # Registry to track LiveView pause states
       {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
-      # Task supervisor for LiveView background queries (search, timeline)
+      # Task supervisor for background jobs (LiveView search/timeline queries,
+      # async rule-compilation jobs from RoutingRules.CompilationSupervisor)
       {Task.Supervisor, name: ReactiveProxy.TaskSupervisor},
       # ProxyMonitor telemetry metrics
       ReactiveProxy.Telemetry.ProxyMonitorMetrics,

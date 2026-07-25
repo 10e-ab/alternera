@@ -12,8 +12,13 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
   The tables are `:public`, so the buffers read/write them without owning
   them, and each buffer drains any leftover rows it finds at init.
 
-  The buffers keep a fallback `create_ets_tables/0` for standalone starts in
-  tests; rows then die with the buffer process, which is acceptable there.
+  Ownership is enforced structurally, not by comment: `init/1` raises if a
+  table already exists (some other process created it first and would own
+  it — its next crash would delete the table under data-plane writers), and
+  the buffers call `ensure_tables!/1` from their own `init/1`, which raises
+  if a table is missing instead of silently creating (and owning) it.
+  Standalone (test) starts must start this process first, e.g.
+  `start_supervised(ReactiveProxy.Proxy.RecordingBufferTables)`.
   """
 
   use GenServer
@@ -39,11 +44,49 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
   @impl true
   def init(_opts) do
     for module <- @buffer_modules, {name, opts} <- module.ets_table_specs() do
-      if :ets.whereis(name) == :undefined do
-        :ets.new(name, opts)
+      case :ets.whereis(name) do
+        :undefined ->
+          :ets.new(name, opts)
+
+        tid ->
+          case :ets.info(tid, :owner) do
+            owner when owner == self() ->
+              raise "duplicate recording-buffer ETS table spec #{inspect(name)}: " <>
+                      "#{inspect(module)} declares a table name another module in " <>
+                      "@buffer_modules already declared — table names must be unique."
+
+            owner ->
+              raise "recording-buffer ETS table #{inspect(name)} (for #{inspect(module)}) " <>
+                      "already exists, owned by #{inspect(owner)} — " <>
+                      "#{inspect(__MODULE__)} must be the owner. A buffer child started " <>
+                      "before this process; fix the child ordering in ReactiveProxy.Proxy.Supervisor."
+          end
       end
     end
 
     {:ok, %{}}
+  end
+
+  @doc """
+  Asserts that `module`'s recording-buffer ETS tables exist (created and
+  owned by this process). Buffer children call this from `init/1` instead
+  of creating tables themselves: a missing table means the child started
+  before #{inspect(__MODULE__)}, and silently creating it would make the
+  child the table owner — its next crash would then delete the table out
+  from under data-plane writers. Raises with the fix instead.
+  """
+  @spec ensure_tables!(module()) :: :ok
+  def ensure_tables!(module) do
+    for {name, _opts} <- module.ets_table_specs() do
+      if :ets.whereis(name) == :undefined do
+        raise "recording-buffer ETS table #{inspect(name)} for #{inspect(module)} does not " <>
+                "exist. #{inspect(__MODULE__)} owns these tables and must start first — " <>
+                "in the app tree it precedes the recording island in " <>
+                "ReactiveProxy.Proxy.Supervisor; for standalone (test) starts, run " <>
+                "start_supervised(#{inspect(__MODULE__)}) before starting #{inspect(module)}."
+      end
+    end
+
+    :ok
   end
 end

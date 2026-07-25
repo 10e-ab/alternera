@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   require Logger
 
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.RecordingBufferTables
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings.Defaults
@@ -97,7 +98,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
 
   @impl true
   def init(opts) do
-    create_ets_tables()
+    RecordingBufferTables.ensure_tables!(__MODULE__)
 
     config = %{
       flush_interval: Keyword.get(opts, :flush_interval, default_flush_interval()),
@@ -417,16 +418,6 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
 
     if matching_rules != [] do
       RoutingRuleEngine.save_rule_executions(matching_rules, exchange.id, tenant_id)
-    end
-  end
-
-  defp create_ets_tables do
-    # Fallback for standalone starts (tests). In the app tree the tables already
-    # exist, created by RecordingBufferTables.
-    for {name, opts} <- ets_table_specs() do
-      if :ets.whereis(name) == :undefined do
-        :ets.new(name, opts)
-      end
     end
   end
 
