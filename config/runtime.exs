@@ -90,6 +90,13 @@ config :reactive_proxy, ReactiveProxy.Vault,
     }
   ]
 
+# Bearer token for the /health monitoring endpoint. When unset, /health
+# rejects every request (fail closed) — dev/test set a fixed token in
+# dev.exs/test.exs.
+if health_token = System.get_env("HEALTH_CHECK_TOKEN") do
+  config :reactive_proxy, :health_check_token, health_token
+end
+
 # Storage path configuration from environment variables
 # These override the defaults set in config.exs
 storage_paths = [

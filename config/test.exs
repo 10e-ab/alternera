@@ -2,6 +2,8 @@ import Config
 
 config :reactive_proxy,
   token_signing_secret: "5mMEiUTkroU3kTSCk01pTfQ7YLRdXIoR",
+  # Fixed token for /health controller tests (fail closed when unset)
+  health_check_token: "test-health-token",
   # Tests proxy to local TestServer instances on the loopback range; allowlist
   # them so the SSRF guard on the streaming/CONNECT connect paths doesn't block
   # them (mirrors config/dev.exs).

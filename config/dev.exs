@@ -17,6 +17,9 @@ config :reactive_proxy,
   test_mode_enabled: System.get_env("TEST_MODE_ENABLED") == "true",
   # Allow CONNECT tunnels to localhost in dev (for system tests with TestServer)
   ssrf_connect_allowlist: ["localhost", "127.0.0.1"],
+  # Fixed dev-only token for the /health monitoring endpoint (prod reads
+  # HEALTH_CHECK_TOKEN in runtime.exs; unset means fail closed)
+  health_check_token: "dev-health-token",
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,

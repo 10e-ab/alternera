@@ -48,6 +48,13 @@ defmodule ReactiveProxyWeb.Router do
     plug :put_secure_browser_headers
   end
 
+  # Bearer-token gate for the external-monitoring health endpoint
+  # (fails closed when :health_check_token is unset)
+  pipeline :health_api do
+    plug :accepts, ["json"]
+    plug ReactiveProxyWeb.Plugs.HealthToken
+  end
+
   pipeline :api do
     plug :accepts, ["json"]
     plug :load_from_bearer
@@ -312,6 +319,15 @@ defmodule ReactiveProxyWeb.Router do
     pipe_through [:api]
 
     forward "/", ReactiveProxyWeb.AshJsonApiRouter
+  end
+
+  # Deep health check for an external monitoring system (bearer-token gated).
+  # NOT a load-balancer probe — see HealthController's moduledoc. The trivial
+  # liveness ping used by system tests lives at /api/system/health.
+  scope "/", ReactiveProxyWeb do
+    pipe_through :health_api
+
+    get "/health", HealthController, :show
   end
 
   # Webhook routes (no authentication required, uses token-based auth)
