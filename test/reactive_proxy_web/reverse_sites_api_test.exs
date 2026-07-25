@@ -193,6 +193,32 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
       refute Jason.encode!(json) =~ other_tenant.id
     end
 
+    test "returns 409 hostname_taken when nested wildcards overlap across tenants",
+         %{conn: conn, tenant_id: tenant_id, other_tenant: other_tenant} do
+      base = unique_hostname()
+      _wide_site = create_site!(conn, other_tenant.id, %{"hostnames" => ["*.#{base}"]})
+
+      # `*.deep.base` claims a subset of the traffic `*.base` already owns —
+      # SiteCache resolution would let whichever matches first shadow the other.
+      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => ["*.deep.#{base}"]}))
+
+      assert json = json_response(conn, 409)
+      assert_error_code(json, "hostname_taken")
+      refute Jason.encode!(json) =~ other_tenant.id
+    end
+
+    test "returns 422 for a hostname over the RFC 1035 253-octet bound",
+         %{conn: conn, tenant_id: tenant_id} do
+      # Every label is individually valid; only the total length is not.
+      too_long = List.duplicate("a234567890", 26) |> Enum.join(".")
+      assert byte_size(too_long) > 253
+
+      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => [too_long]}))
+
+      assert json = json_response(conn, 422)
+      assert json["errors"] != []
+    end
+
     test "returns 422 for invalid hostname syntax", %{conn: conn, tenant_id: tenant_id} do
       conn =
         post(conn, sites_path(tenant_id), site_params(%{"hostnames" => ["bad host!.example"]}))

@@ -26,6 +26,10 @@ defmodule ReactiveProxy.SSL.Errors.TenantCaUnavailable do
     "the tenant certificate authority's private key could not be decrypted"
   end
 
+  def message(%{reason: :invalid_ca_pem}) do
+    "the tenant certificate authority's stored certificate could not be parsed — re-provision the CA"
+  end
+
   def message(%{reason: reason}) do
     "the tenant certificate authority is unavailable: #{inspect(reason)}"
   end

@@ -50,6 +50,13 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       # nilifying here would silently contradict that app-layer guard.
       reference :server_certificate, on_delete: :restrict
     end
+
+    custom_indexes do
+      # Already created (hand-written) in 20260721083754_reverse_proxy_support.exs
+      # under the same default name; declared here so future codegen runs know
+      # it exists instead of dropping or re-creating it.
+      index [:tenant_id, :server_certificate_id]
+    end
   end
 
   json_api do

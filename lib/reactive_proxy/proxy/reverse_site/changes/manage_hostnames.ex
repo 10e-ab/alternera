@@ -78,10 +78,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
     # Held for the rest of this create/update transaction. See MutationLock.
     MutationLock.acquire_xact!()
 
-    others =
-      ReverseSiteHostname
-      |> Ash.Query.filter(reverse_site_id != ^site_id)
-      |> Ash.read!(authorize?: false)
+    others = load_collision_candidates(normalized, site_id)
 
     Enum.reduce_while(normalized, :ok, fn candidate, :ok ->
       if Enum.any?(others, &collides?(candidate, {&1.hostname, &1.wildcard})) do
@@ -90,6 +87,60 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
         {:cont, :ok}
       end
     end)
+  end
+
+  # `collides?/2` remains the authority — these queries only narrow what gets
+  # fetched under the global lock from "every hostname on the platform" to a
+  # bounded superset of the rows that can possibly collide with the candidates,
+  # so lock-hold time no longer scales with total platform hostname count.
+  # The superset is complete because every collision case maps to a lookup:
+  #
+  #   * exact-string duplicate → candidate itself in the IN list
+  #   * existing wildcard covering a candidate literal, or an existing wildcard
+  #     whose base is a suffix of a candidate wildcard's base → `*.`-prefixed
+  #     proper suffixes of the candidate, all enumerable, folded into the IN list
+  #   * candidate wildcard covering an existing literal, or an existing deeper
+  #     nested wildcard (`*.x.base`) → `hostname LIKE '%.base'` per candidate
+  #     wildcard
+  #
+  # LIKE needs no escaping: candidates have passed HostnameSyntax, whose
+  # charset ([a-z0-9-.*]) contains neither `%` nor `_`.
+  defp load_collision_candidates(normalized, site_id) do
+    lookups =
+      normalized
+      |> Enum.flat_map(fn {hostname, wildcard?} ->
+        base = if wildcard?, do: String.replace_prefix(hostname, "*.", ""), else: hostname
+        [hostname | wildcard_suffix_lookups(base)]
+      end)
+      |> Enum.uniq()
+
+    exact_rows =
+      ReverseSiteHostname
+      |> Ash.Query.filter(reverse_site_id != ^site_id and hostname in ^lookups)
+      |> Ash.read!(authorize?: false)
+
+    like_rows =
+      for {hostname, true} <- normalized,
+          base = String.replace_prefix(hostname, "*.", ""),
+          row <-
+            ReverseSiteHostname
+            |> Ash.Query.filter(reverse_site_id != ^site_id)
+            |> Ash.Query.filter(like(hostname, ^("%." <> base)))
+            |> Ash.read!(authorize?: false),
+          do: row
+
+    Enum.uniq_by(exact_rows ++ like_rows, & &1.id)
+  end
+
+  # All wildcard patterns that could cover `name`: `*.` prepended to each
+  # proper label-suffix ("a.b.c" → ["*.b.c", "*.c"]). Single-label names have
+  # no proper suffix, hence no covering wildcard.
+  defp wildcard_suffix_lookups(name) do
+    labels = String.split(name, ".")
+
+    for i <- 1..(length(labels) - 1)//1 do
+      "*." <> Enum.join(Enum.drop(labels, i), ".")
+    end
   end
 
   # Two hostname claims collide when they resolve overlapping traffic under

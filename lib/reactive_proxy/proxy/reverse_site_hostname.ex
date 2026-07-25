@@ -31,6 +31,12 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostname do
     references do
       reference :reverse_site, on_delete: :delete
     end
+
+    custom_indexes do
+      # Backs the ON DELETE CASCADE from reverse_sites and ManageHostnames'
+      # per-site child queries.
+      index [:reverse_site_id]
+    end
   end
 
   code_interface do

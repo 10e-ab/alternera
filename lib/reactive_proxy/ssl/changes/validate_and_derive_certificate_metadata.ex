@@ -15,6 +15,8 @@ defmodule ReactiveProxy.SSL.Changes.ValidateAndDeriveCertificateMetadata do
   """
   use Ash.Resource.Change
 
+  require Logger
+
   alias ReactiveProxy.SSL.Errors.{CertificateExpired, InvalidPem, KeyMismatch}
   alias ReactiveProxy.SSL.ServerCertificateValidation
 
@@ -40,6 +42,13 @@ defmodule ReactiveProxy.SSL.Changes.ValidateAndDeriveCertificateMetadata do
         )
 
       {:error, reason} ->
+        # Reason is an atom — never PEM/key material. Logged so repeated
+        # failed uploads leave a server-side trail for support/security work.
+        Logger.warning(
+          "[ServerCertificate] certificate validation failed for tenant " <>
+            "#{inspect(changeset.tenant)}: #{inspect(reason)}"
+        )
+
         Ash.Changeset.add_error(changeset, error_for(reason))
     end
   end

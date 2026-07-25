@@ -124,6 +124,8 @@ defmodule ReactiveProxy.SSL.Changes.GenerateFromTenantCa do
   defp error_for(reason) when reason in [:no_active_ca, :ca_expired, :decrypt_failed],
     do: TenantCaUnavailable.exception(reason: reason)
 
-  defp error_for(:invalid_ca_pem), do: TenantCaUnavailable.exception(reason: :no_active_ca)
+  # Distinct from :no_active_ca — an active CA row exists but its stored
+  # certificate can't be parsed; reactivating a CA won't fix that.
+  defp error_for(:invalid_ca_pem), do: TenantCaUnavailable.exception(reason: :invalid_ca_pem)
   defp error_for(reason), do: CertificateGenerationFailed.exception(reason: reason)
 end

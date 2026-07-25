@@ -325,7 +325,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       socket
     else
       # Use initial values from URL params (passed from parent)
-      initial_filters = assigns[:initial_filters] || default_filters()
+      initial_filters = sanitize_filters(assigns[:initial_filters] || default_filters(), socket)
       initial_time_range = assigns[:initial_time_range] || 60
       initial_date_from = assigns[:initial_date_from] || ""
       initial_date_to = assigns[:initial_date_to] || ""
@@ -1504,6 +1504,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     String.downcase(exchange_protocol) == protocol_filter_lc
   end
 
+  # With the reverse-proxy installation flag off, the direction filter UI is
+  # hidden — drop any direction value arriving via URL params or restored
+  # filter state too, so a crafted/stale query string can't drive the hidden
+  # feature through the backend query anyway.
+  defp sanitize_filters(filters, socket) do
+    if socket.assigns[:reverse_proxy_enabled] do
+      filters
+    else
+      Map.put(filters, "direction", "")
+    end
+  end
+
   # Traffic direction filter (feature 026): "" / nil = all, "forward" =
   # outbound (explicit proxy), "reverse" = inbound (reverse-proxy ingress).
   # Rows predating the field (or pending rows from the legacy broadcast,
@@ -1641,6 +1653,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp apply_filters_immediately(socket, filters) do
+    filters = sanitize_filters(filters, socket)
     # Calculate active filter count
     active_count = count_active_filters(filters)
     # Precompute lowercase filter values for efficient real-time matching

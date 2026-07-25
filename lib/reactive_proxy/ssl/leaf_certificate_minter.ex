@@ -88,8 +88,16 @@ defmodule ReactiveProxy.SSL.LeafCertificateMinter do
       {:error, _} = error, _acc -> {:halt, error}
     end)
     |> case do
-      {:ok, reversed} -> {:ok, reversed |> Enum.reverse() |> Enum.uniq()}
-      {:error, _} = error -> error
+      {:ok, reversed} ->
+        {:ok, reversed |> Enum.reverse() |> Enum.uniq()}
+
+      {:error, {:invalid_subject, subject}} = error ->
+        # Subject is caller-supplied hostname text, never key material.
+        Logger.warning(
+          "[LeafCertificateMinter] refusing to mint: invalid subject #{inspect(subject)}"
+        )
+
+        error
     end
   end
 

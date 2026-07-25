@@ -470,8 +470,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Update reverse-proxy enablement and per-tenant site limit.
 
       Fields: reverse_proxy_enabled (boolean; turning it on requires the
-      reverse_proxy licensed feature), max_reverse_sites (integer; must be
-      >= the tenant's current site count).
+      reverse_proxy licensed feature), max_reverse_sites (integer; enforced
+      when new sites are created — lowering it below the current site count
+      succeeds and existing sites keep serving, but no new sites can be
+      added until the count is back under the limit).
       """
 
       argument :reverse_proxy_enabled, :boolean do
@@ -479,7 +481,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :max_reverse_sites, :integer do
-        description "Max reverse sites for this tenant (must be >= current site count)"
+        description "Max reverse sites for this tenant (enforced at site creation time)"
       end
 
       run fn input, context ->

@@ -441,8 +441,26 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
     original_enabled =
       Application.get_env(:reactive_proxy, :__reverse_proxy_test_original_enabled__, false)
 
+    # Cleanup is registered piecewise, immediately after each resource comes
+    # into existence, so a failing assert below can't leak already-created
+    # resources against the live server. on_exit callbacks run LIFO, which
+    # yields the required order: site delete → cert delete (409
+    # certificate_in_use otherwise) → upstream stop → flag restore.
+    on_exit(fn ->
+      restore = set_tenant_reverse_proxy_enabled(tenant.id, api_key, original_enabled)
+
+      if restore.status != 200 do
+        Logger.error(
+          "Failed to restore tenant reverse_proxy_enabled=#{original_enabled}: " <>
+            "#{restore.status} #{inspect(restore.body)}"
+        )
+      end
+    end)
+
     {:ok, upstream_pid, upstream_port} = ReverseEchoUpstream.start()
     Logger.info("[ReverseProxyBasicTest] echo upstream listening on 127.0.0.1:#{upstream_port}")
+
+    on_exit(fn -> ReverseEchoUpstream.stop(upstream_pid) end)
 
     # Upload the server certificate (quickstart §3).
     cert_material = generate_self_signed_cert(@hostname)
@@ -468,6 +486,17 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
 
     cert_id = cert_resp.body["data"]["id"]
     cert_attrs = cert_resp.body["data"]["attributes"]
+
+    on_exit(fn ->
+      cert_del =
+        json_api_delete("/tenants/#{tenant.id}/server-certificates/#{cert_id}", api_key)
+
+      if cert_del.status not in [200, 204, 404] do
+        Logger.error(
+          "Failed to delete server certificate #{cert_id}: #{cert_del.status} #{inspect(cert_del.body)}"
+        )
+      end
+    end)
 
     assert @hostname in (cert_attrs["subjects"] || []),
            "uploaded cert subjects #{inspect(cert_attrs["subjects"])} missing #{@hostname}"
@@ -501,13 +530,7 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
 
     site_id = site_resp.body["data"]["id"]
 
-    # SiteCache refresh is synchronous with the write on the serving node;
-    # small settle margin for good measure.
-    Process.sleep(300)
-
     on_exit(fn ->
-      # Cleanup order matters: the certificate delete is refused with 409
-      # certificate_in_use while the site still references it.
       site_del = json_api_delete("/tenants/#{tenant.id}/reverse-sites/#{site_id}", api_key)
 
       if site_del.status not in [200, 204, 404] do
@@ -515,27 +538,11 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
           "Failed to delete reverse site #{site_id}: #{site_del.status} #{inspect(site_del.body)}"
         )
       end
-
-      cert_del =
-        json_api_delete("/tenants/#{tenant.id}/server-certificates/#{cert_id}", api_key)
-
-      if cert_del.status not in [200, 204, 404] do
-        Logger.error(
-          "Failed to delete server certificate #{cert_id}: #{cert_del.status} #{inspect(cert_del.body)}"
-        )
-      end
-
-      restore = set_tenant_reverse_proxy_enabled(tenant.id, api_key, original_enabled)
-
-      if restore.status != 200 do
-        Logger.error(
-          "Failed to restore tenant reverse_proxy_enabled=#{original_enabled}: " <>
-            "#{restore.status} #{inspect(restore.body)}"
-        )
-      end
-
-      ReverseEchoUpstream.stop(upstream_pid)
     end)
+
+    # SiteCache refresh is synchronous with the write on the serving node;
+    # small settle margin for good measure.
+    Process.sleep(300)
 
     %{
       tenant: tenant,

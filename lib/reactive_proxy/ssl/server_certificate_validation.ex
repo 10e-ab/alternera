@@ -174,7 +174,10 @@ defmodule ReactiveProxy.SSL.ServerCertificateValidation do
   # -- private key ---------------------------------------------------------
 
   defp decode_private_key(key_pem) when is_binary(key_pem) do
-    case find_pem_entry(key_pem, [:RSAPrivateKey, :ECPrivateKey, :PrivateKeyInfo, :DSAPrivateKey]) do
+    # No :DSAPrivateKey here: derived_public_key/1 has no DSA clause, so
+    # accepting the entry type would only convert every DSA key into a
+    # misleading :key_mismatch instead of an honest :invalid_pem.
+    case find_pem_entry(key_pem, [:RSAPrivateKey, :ECPrivateKey, :PrivateKeyInfo]) do
       {:ok, der, type} -> decode_key_entry(type, der)
       :error -> {:error, :invalid_pem}
     end

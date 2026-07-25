@@ -214,6 +214,11 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
       # short-circuits to {:ok, :record} for such tenants without consulting the
       # mode table. Mirrors the HTTP path (Streaming.Recording.rate_limit_admits?).
       # Bytes still count toward session totals, matching the rate-limited branch.
+      Logger.debug(
+        "[WebSocketRecorder] skipping message on session #{session.session_id}: " <>
+          "manual recording pause active for tenant #{session.tenant_id}"
+      )
+
       total_size = Map.get(meta, :total_size) || byte_size(payload)
       _ = bump_counters(session.session_id, direction, total_size, false)
       :ok

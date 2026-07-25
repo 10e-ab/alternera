@@ -638,11 +638,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   defp rate_limit_admits?(%{failure?: true}), do: true
 
   defp rate_limit_admits?(%{tenant_id: tenant_id}) do
-    not RateLimitChecker.manually_paused?(tenant_id, :http) and
+    if RateLimitChecker.manually_paused?(tenant_id, :http) do
+      # Debug level: pauses can span thousands of requests, but without any
+      # trail "recording silently stopped" is undiagnosable from logs alone.
+      Logger.debug(
+        "[Streaming.Recording] skipping exchange: manual recording pause active for tenant #{tenant_id}"
+      )
+
+      false
+    else
       case RateLimitChecker.check_http_limit(tenant_id) do
         {:ok, :record} -> true
         {:error, :rate_limited, _reason} -> false
       end
+    end
   end
 
   ## ── internals ──────────────────────────────────────────────────────────
