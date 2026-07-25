@@ -12,6 +12,8 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Proxy.RecordingBufferTables
+
   # Metric storage
   @ets_table :stream_buffer_metrics
 
@@ -31,7 +33,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
 
   @impl true
   def init(_state) do
-    ReactiveProxy.Proxy.RecordingBufferTables.ensure_tables!(__MODULE__)
+    RecordingBufferTables.ensure_tables!(__MODULE__)
 
     # Attach telemetry handlers
     attach_handlers()

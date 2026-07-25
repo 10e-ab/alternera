@@ -576,11 +576,17 @@ defmodule ReactiveProxy.SettingsCache do
       # T109: Bridge operator controls (FR-013). Nil from DB → :auto/:error default.
       streaming_bridge_h2_to_h1: tenant.streaming_bridge_h2_to_h1 || :auto,
       streaming_bridge_h1_to_h2: tenant.streaming_bridge_h1_to_h2 || :auto,
-      bridge_refusal_action: tenant.bridge_refusal_action || :error,
-      # Feature 026: reverse-proxy gating layer 3 (tenant enable switch) +
-      # per-tenant site cap. Read by ReverseProxy.SiteCache off
-      # ctx.tenant_settings (or a direct SettingsCache.get_settings/1 lookup) —
-      # NOT a TenantFlags-derived value, operator-set only.
+      bridge_refusal_action: tenant.bridge_refusal_action || :error
+    }
+    |> Map.merge(reverse_proxy_settings(tenant))
+  end
+
+  # Feature 026: reverse-proxy gating layer 3 (tenant enable switch) +
+  # per-tenant site cap. Read by ReverseProxy.SiteCache off
+  # ctx.tenant_settings (or a direct SettingsCache.get_settings/1 lookup) —
+  # NOT a TenantFlags-derived value, operator-set only.
+  defp reverse_proxy_settings(tenant) do
+    %{
       reverse_proxy_enabled: tenant.reverse_proxy_enabled || false,
       max_reverse_sites: tenant.max_reverse_sites || 10
     }

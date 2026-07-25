@@ -3009,9 +3009,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # like `:auto` does when no bridge condition holds. (A bare
       # `bridge_setting == :disabled` here refused ALL inbound H2 streams.)
       bridge_setting == :disabled and
-          (reverse_plaintext_upstream?(state, scheme) or
-             explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) or
-             h2_outbound_disallowed?(state.tenant_id)) ->
+          bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) ->
         :telemetry.execute(
           [:reactive_proxy, :streaming, :bridge, :refused],
           %{system_time: System.system_time()},
@@ -3062,49 +3060,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           scheme
         )
 
-      # When `:explicit` bridge policy names an H2→H1 wire pair, the
-      # operator IS asking for the bridge — auto-engage the translator
-      # rather than letting the holder try (and fail) to speak H2 to an
-      # HTTP/1.1 upstream. Same-protocol pairs (h2_h2c/h2c_h2c) still
-      # take the holder path.
-      explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) ->
-        open_bridged_h2_to_h1_stream(
-          state,
-          inbound_sid,
-          decoded_headers,
-          end_stream?,
-          claimed?,
-          host,
-          port,
-          scheme
-        )
-
-      # When the tenant's allowed_outbound_protocols has NO H2 variant,
-      # the holder would fail trying to speak H2 to an H1 upstream.
-      # PathSelector accepts the H2 inbound connection (so requests with
-      # mocks/rules can be served and so we can return clean 403s on
-      # policy refusal); the bridge is the only viable serving path here.
-      h2_outbound_disallowed?(state.tenant_id) ->
-        open_bridged_h2_to_h1_stream(
-          state,
-          inbound_sid,
-          decoded_headers,
-          end_stream?,
-          claimed?,
-          host,
-          port,
-          scheme
-        )
-
-      # Feature 026 (FR-022): reverse-proxy site with a plaintext (http)
-      # upstream. A cleartext dial has no ALPN, and origins behind a
-      # reverse proxy overwhelmingly speak HTTP/1.1 — the holder's h2c
-      # prior-knowledge preface against an H1-only origin would hang the
-      # SETTINGS exchange and surface a 502. Engage the H2→H1 bridge
-      # (which still runs `BridgePolicy.check_outbound_policy` inside).
-      # An https site upstream keeps the holder path: its ALPN fallback
-      # already bridges H1-only TLS origins.
-      reverse_plaintext_upstream?(state, scheme) ->
+      # Any auto-engage condition (see bridge_auto_engages?/4) → bridge.
+      bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) ->
         open_bridged_h2_to_h1_stream(
           state,
           inbound_sid,
@@ -3128,6 +3085,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           scheme
         )
     end
+  end
+
+  # The H2→H1 bridge auto-engages (under `:auto`, and defines when
+  # `:disabled` refuses rather than falling through to the holder) when any
+  # of these hold:
+  #
+  #   * Feature 026 (FR-022): reverse-proxy site with a plaintext (http)
+  #     upstream. A cleartext dial has no ALPN, and origins behind a
+  #     reverse proxy overwhelmingly speak HTTP/1.1 — the holder's h2c
+  #     prior-knowledge preface against an H1-only origin would hang the
+  #     SETTINGS exchange and surface a 502. The bridge still runs
+  #     `BridgePolicy.check_outbound_policy` inside. An https site upstream
+  #     keeps the holder path: its ALPN fallback already bridges H1-only
+  #     TLS origins.
+  #   * When `:explicit` bridge policy names an H2→H1 wire pair, the
+  #     operator IS asking for the bridge — auto-engage the translator
+  #     rather than letting the holder try (and fail) to speak H2 to an
+  #     HTTP/1.1 upstream. Same-protocol pairs (h2_h2c/h2c_h2c) still take
+  #     the holder path.
+  #   * When the tenant's allowed_outbound_protocols has NO H2 variant,
+  #     the holder would fail trying to speak H2 to an H1 upstream.
+  #     PathSelector accepts the H2 inbound connection (so requests with
+  #     mocks/rules can be served and so we can return clean 403s on policy
+  #     refusal); the bridge is the only viable serving path here.
+  defp bridge_auto_engages?(state, scheme, inbound_atom, outbound_atom) do
+    reverse_plaintext_upstream?(state, scheme) or
+      explicit_cross_protocol_allowed?(state.tenant_id, inbound_atom, outbound_atom) or
+      h2_outbound_disallowed?(state.tenant_id)
   end
 
   # Skip enforcement when we have no tenant context.
