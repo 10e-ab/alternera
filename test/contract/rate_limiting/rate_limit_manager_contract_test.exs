@@ -2,6 +2,7 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Proxy.Connect
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.RateLimiting.RateLimitManager
 
@@ -155,6 +156,17 @@ defmodule ReactiveProxy.RateLimiting.RateLimitManagerContractTest do
          %{tenant: tenant} do
       RateLimitManager.set_mode(tenant.id, :http, :passthrough, "rate limited")
       refute RateLimitChecker.manually_paused?(tenant.id, :http)
+    end
+
+    # The legacy CONNECT/H1 fallback path's recording gate must honor the manual
+    # pause too (third instance of the bug this PR fixes on the streaming paths).
+    test "Connect.should_record_based_on_rate_limit/1 honors a manual pause",
+         %{tenant: tenant} do
+      assert Connect.should_record_based_on_rate_limit(tenant.id)
+
+      :ok = RateLimitManager.manual_override(tenant.id, :http, :passthrough)
+
+      refute Connect.should_record_based_on_rate_limit(tenant.id)
     end
   end
 
