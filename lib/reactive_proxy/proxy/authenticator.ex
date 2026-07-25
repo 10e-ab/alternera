@@ -572,25 +572,69 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   # Called from do_refresh_ip_cache_once with lock protection
-  defp do_refresh_ip_cache do
+  defp active_ip_query do
     import Ecto.Query
-    ip_table = ip_table_name()
+
+    from ip in "proxy_ip_addresses",
+      join: pu in "proxy_users",
+      on: ip.proxy_user_id == pu.id,
+      where: ip.active == true and pu.active == true,
+      select: %{
+        ip_address: ip.ip_address,
+        proxy_user_id: type(ip.proxy_user_id, Ecto.UUID),
+        proxy_user_display_name: pu.display_name,
+        proxy_user_auth_mode: pu.auth_mode,
+        tenant_id: type(ip.tenant_id, Ecto.UUID),
+        mock_version: pu.mock_version,
+        spy_version: pu.spy_version,
+        rule_version: pu.rule_version
+      }
+  end
+
+  defp insert_ip_entry(ip_table, ip_data, expiry) do
+    auth_mode = parse_auth_mode(ip_data.proxy_user_auth_mode)
+
+    :ets.insert(
+      ip_table,
+      {ip_data.ip_address, ip_data.proxy_user_id, auth_mode, ip_data.tenant_id,
+       ip_data.proxy_user_display_name, ip_data.mock_version, ip_data.spy_version,
+       ip_data.rule_version, expiry}
+    )
+  end
+
+  # Post-invalidation targeted reload: re-resolves one proxy user's active
+  # IPs against the committed DB state. Disabled/deleted users simply get no
+  # rows, so their entries stay gone. Leaves `:last_refresh` untouched — no
+  # false cold start, no full-table reload.
+  defp reload_ips_for_proxy_user(ip_table, proxy_user_id) do
+    import Ecto.Query
 
     query =
-      from ip in "proxy_ip_addresses",
-        join: pu in "proxy_users",
-        on: ip.proxy_user_id == pu.id,
-        where: ip.active == true and pu.active == true,
-        select: %{
-          ip_address: ip.ip_address,
-          proxy_user_id: type(ip.proxy_user_id, Ecto.UUID),
-          proxy_user_display_name: pu.display_name,
-          proxy_user_auth_mode: pu.auth_mode,
-          tenant_id: type(ip.tenant_id, Ecto.UUID),
-          mock_version: pu.mock_version,
-          spy_version: pu.spy_version,
-          rule_version: pu.rule_version
-        }
+      from [ip, _pu] in active_ip_query(),
+        where: ip.proxy_user_id == type(^proxy_user_id, Ecto.UUID)
+
+    expiry = System.monotonic_time(:millisecond) + cache_ttl_ms()
+
+    query
+    |> ReactiveProxy.Repo.all()
+    |> Enum.each(&insert_ip_entry(ip_table, &1, expiry))
+
+    :ok
+  rescue
+    e ->
+      # Fail closed for this user only: their entries stay deleted (misses
+      # return :ip_not_authorized) until the next successful full refresh.
+      Logger.error(
+        "Failed to reload IP cache for proxy user #{proxy_user_id}: #{Exception.message(e)}"
+      )
+
+      :ok
+  end
+
+  defp do_refresh_ip_cache do
+    ip_table = ip_table_name()
+
+    query = active_ip_query()
 
     # Only true when :last_refresh has never been written (first successful load).
     # Sampled here (inside the lock) rather than passed from the caller so it
@@ -616,16 +660,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
           :ets.match_delete(ip_table, {:_, :_, :_, :_, :_, :_, :_, :_, :_})
 
           # Add new entries
-          Enum.each(ip_addresses, fn ip_data ->
-            auth_mode = parse_auth_mode(ip_data.proxy_user_auth_mode)
-
-            :ets.insert(
-              ip_table,
-              {ip_data.ip_address, ip_data.proxy_user_id, auth_mode, ip_data.tenant_id,
-               ip_data.proxy_user_display_name, ip_data.mock_version, ip_data.spy_version,
-               ip_data.rule_version, expiry}
-            )
-          end)
+          Enum.each(ip_addresses, &insert_ip_entry(ip_table, &1, expiry))
 
           # Update last refresh time (signals to waiting processes that refresh is done)
           :ets.insert(ip_table, {:last_refresh, current_time})
@@ -722,6 +757,17 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
     if :ets.whereis(ip_table) != :undefined do
       :ets.match_delete(ip_table, {:_, proxy_user_id, :_, :_, :_, :_, :_, :_, :_})
+
+      # Re-resolve THIS user's entries from the just-committed DB state.
+      # Deleting alone locks the user's IPs out until the TTL expires — the
+      # miss path (`do_refresh_ip_cache_once/0`) refuses to reload while
+      # `:last_refresh` is fresh, so every request from those IPs fails
+      # `:ip_not_authorized` and the AuthRateLimiter blocks them after 10
+      # misses (2026-07-24 system-test lockout cascade). Deleting the
+      # `:last_refresh` marker instead is worse: the next refresh becomes a
+      # false cold start (full-table reload + `AuthRateLimiter.clear/1` for
+      # every cached IP). A targeted reload touches neither.
+      reload_ips_for_proxy_user(ip_table, proxy_user_id)
     end
 
     # Clear basic auth cache entries for this user

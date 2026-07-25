@@ -66,6 +66,12 @@ defmodule ReactiveProxy.Accounts.ProxyUserAuthCacheInvalidationTest do
     |> Enum.any?(&(is_tuple(&1) and tuple_size(&1) == 9 and elem(&1, 1) == proxy_user_id))
   end
 
+  # The fake entry planted by seed_ip_cache/1 — distinguishable from entries
+  # the targeted post-invalidation reload re-resolves from the DB.
+  defp stale_seed_cached? do
+    :ets.lookup(Authenticator.ip_table_name(), "1.2.3.4") != []
+  end
+
   describe "ProxyUser mutations" do
     test "disabling a proxy user drops its cached auth", ctx do
       seed_auth_cache(ctx.proxy_user.id)
@@ -152,9 +158,11 @@ defmodule ReactiveProxy.Accounts.ProxyUserAuthCacheInvalidationTest do
       %{ip: ip}
     end
 
-    test "adding an allowlist entry drops the cached IP decision", ctx do
+    test "adding an allowlist entry replaces the stale IP decision with the fresh one", ctx do
       # :create matters as much as the others — the cache can hold a
       # "not authorized" decision for the address being added right now.
+      # Invalidation re-resolves the user's entries from the DB, so the
+      # stale seeded entry must be gone and the just-added IP present.
       seed_ip_cache(ctx.proxy_user.id)
 
       {:ok, _} =
@@ -167,7 +175,10 @@ defmodule ReactiveProxy.Accounts.ProxyUserAuthCacheInvalidationTest do
         })
         |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
 
-      refute ip_cached?(ctx.proxy_user.id)
+      refute stale_seed_cached?()
+
+      assert [{_, _, _, _, _, _, _, _, _}] =
+               :ets.lookup(Authenticator.ip_table_name(), "203.0.113.11")
     end
 
     test "deactivating an allowlist entry drops the cached IP decision", ctx do
@@ -185,6 +196,62 @@ defmodule ReactiveProxy.Accounts.ProxyUserAuthCacheInvalidationTest do
       seed_ip_cache(ctx.proxy_user.id)
 
       :ok = Ash.destroy(ctx.ip, authorize?: false, tenant: ctx.tenant.id)
+
+      refute ip_cached?(ctx.proxy_user.id)
+    end
+  end
+
+  describe "targeted reload on invalidation" do
+    # See the comment in Authenticator.invalidate_proxy_user_cache/1: delete
+    # alone locks the user's IPs out until the TTL expires; deleting the
+    # :last_refresh marker instead causes a false cold start (full-table
+    # reload + AuthRateLimiter.clear for every IP). The contract is therefore:
+    # re-resolve this user's entries, touch nothing global.
+
+    test "invalidation re-resolves the user's active allowlisted IPs", ctx do
+      {:ok, _} =
+        ProxyIpAddress
+        |> Ash.Changeset.for_create(:create, %{
+          proxy_user_id: ctx.proxy_user.id,
+          tenant_id: ctx.tenant.id,
+          ip_address: "203.0.113.42",
+          active: true
+        })
+        |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
+
+      # Wipe the cache to simulate the entries having been consumed/stale,
+      # then invalidate directly: the entry must come back without any full
+      # refresh (no :last_refresh manipulation involved).
+      :ets.match_delete(
+        Authenticator.ip_table_name(),
+        {:_, ctx.proxy_user.id, :_, :_, :_, :_, :_, :_, :_}
+      )
+
+      refute ip_cached?(ctx.proxy_user.id)
+
+      Authenticator.invalidate_proxy_user_cache(ctx.proxy_user.id)
+
+      assert [{_, _, _, _, _, _, _, _, _}] =
+               :ets.lookup(Authenticator.ip_table_name(), "203.0.113.42")
+    end
+
+    test "invalidation leaves the :last_refresh marker untouched", ctx do
+      marker = System.monotonic_time(:millisecond)
+      :ets.insert(Authenticator.ip_table_name(), {:last_refresh, marker})
+
+      Authenticator.invalidate_proxy_user_cache(ctx.proxy_user.id)
+
+      assert :ets.lookup(Authenticator.ip_table_name(), :last_refresh) ==
+               [{:last_refresh, marker}]
+    end
+
+    test "a disabled user's entries are not re-resolved", ctx do
+      seed_ip_cache(ctx.proxy_user.id)
+
+      {:ok, _} =
+        ctx.proxy_user
+        |> Ash.Changeset.for_update(:update, %{active: false})
+        |> Ash.update(authorize?: false, tenant: ctx.tenant.id)
 
       refute ip_cached?(ctx.proxy_user.id)
     end
