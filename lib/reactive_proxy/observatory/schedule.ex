@@ -18,6 +18,8 @@ defmodule ReactiveProxy.Observatory.Schedule do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias Crontab.CronExpression.Parser
+
   postgres do
     table "observatory_schedules"
     repo ReactiveProxy.Repo
@@ -139,7 +141,7 @@ defmodule ReactiveProxy.Observatory.Schedule do
         :ok
 
       cron_schedule ->
-        case Crontab.CronExpression.Parser.parse(cron_schedule) do
+        case Parser.parse(cron_schedule) do
           {:ok, _cron_expression} ->
             :ok
 

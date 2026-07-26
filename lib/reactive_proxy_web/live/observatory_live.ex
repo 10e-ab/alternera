@@ -1386,12 +1386,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp ash_form_errors(_error), do: []
 
   defp ash_error_message(%{errors: errors}) when is_list(errors) do
-    errors
-    |> Enum.map(fn
+    Enum.map_join(errors, "; ", fn
       %{message: message} when is_binary(message) -> message
       other -> inspect(other)
     end)
-    |> Enum.join("; ")
   end
 
   defp ash_error_message(error), do: inspect(error)

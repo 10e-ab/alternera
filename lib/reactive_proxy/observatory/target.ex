@@ -137,7 +137,7 @@ defmodule ReactiveProxy.Observatory.Target do
 
     attribute :name, :string do
       allow_nil? false
-      description "Display name, e.g. \"local\", \"staging-eu\""
+      description ~s(Display name, e.g. "local", "staging-eu")
     end
 
     attribute :is_local, :boolean do

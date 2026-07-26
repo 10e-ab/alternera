@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Application do
 
   alias ReactiveProxy.Mcp.SessionStore
   alias ReactiveProxy.Observatory.LiveOutput
+  alias ReactiveProxy.Observatory.LocalTargetSeeder
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
@@ -182,7 +183,7 @@ defmodule ReactiveProxy.Application do
         if ReactiveProxy.Features.observatory_enabled?() and
              Application.get_env(:reactive_proxy, :observatory_seed_local_target, true) do
           Task.start(fn ->
-            ReactiveProxy.Observatory.LocalTargetSeeder.seed()
+            LocalTargetSeeder.seed()
           end)
         end
 

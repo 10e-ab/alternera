@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.LiveOutput
+  alias ReactiveProxy.Observatory.LocalTargetSeeder
   alias ReactiveProxy.Observatory.MetricsParser
   alias ReactiveProxy.Observatory.OutputParser
   alias ReactiveProxy.Observatory.PerformanceMetric
@@ -100,7 +101,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         end
 
       {:ok, %TestRun{}} ->
-        case ReactiveProxy.Observatory.LocalTargetSeeder.seed() do
+        case LocalTargetSeeder.seed() do
           {:ok, target} -> {:ok, target}
           {:error, reason} -> {:error, reason}
         end
@@ -131,9 +132,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp wait_for_health(%Target{} = target) do
     with {:ok, api_key} <- health_api_key(target),
          base_url = api_base_url(target),
-         :ok <- poll_health(base_url, api_key, health_deadline(target)),
-         :ok <- probe_test_mode(base_url, api_key, nil) do
-      :ok
+         :ok <- poll_health(base_url, api_key, health_deadline(target)) do
+      probe_test_mode(base_url, api_key, nil)
     end
   end
 
