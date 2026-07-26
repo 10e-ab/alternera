@@ -487,6 +487,9 @@ if [ "$SKIP_METRICS" = true ]; then
 fi
 
 # Always start with distribution enabled so we can connect to Phoenix for tenant configuration
+# Cookie matches the dev server default; override with PROXY_COOKIE when the
+# target node uses a different one (see PROXY_NODE in support/common.exs).
+PROXY_COOKIE="${PROXY_COOKIE:-reactive_proxy_secret}"
 #
 # Platform-specific output handling:
 # - Linux: `tee` works correctly — pipe closes when elixir exits.
@@ -495,7 +498,7 @@ fi
 #   indefinitely. Work around by writing to file + `tail -f` for live display.
 if [[ "$(uname)" == "Darwin" ]]; then
     touch "$REPORT_FILE"
-    elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
+    elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" \
         load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS >> "$REPORT_FILE" 2>&1 &
     ELIXIR_PID=$!
     tail -f "$REPORT_FILE" &
@@ -507,7 +510,7 @@ if [[ "$(uname)" == "Darwin" ]]; then
     kill "$TAIL_PID" 2>/dev/null
     wait "$TAIL_PID" 2>/dev/null || true
 else
-    elixir --name "loadtest_${$}@127.0.0.1" --cookie reactive_proxy_secret \
+    elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" \
         load_test/load_test.exs --protocol "$PROTOCOL" $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
     LOAD_TEST_EXIT=${PIPESTATUS[0]}
 fi

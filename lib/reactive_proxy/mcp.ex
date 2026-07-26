@@ -638,6 +638,15 @@ defmodule ReactiveProxy.Mcp do
       description "Run load tests with protocols, payloads, warmup, and multiplier options."
     end
 
+    # Observatory tools - Targets & Schedules (027)
+    tool :list_observatory_targets, ReactiveProxy.Mcp.ObservatoryTools, :list_targets do
+      description "List Observatory test targets (names usable as the run tools' target argument; no key material)."
+    end
+
+    tool :list_observatory_schedules, ReactiveProxy.Mcp.ObservatoryTools, :list_schedules do
+      description "List Observatory DB-driven test schedules (cron, type, target, last run)."
+    end
+
     # Observatory tools - Run History & Results
     tool :list_test_runs, ReactiveProxy.Mcp.ObservatoryTools, :list_test_runs do
       description "List test runs with optional filtering by type (system/load) and status."

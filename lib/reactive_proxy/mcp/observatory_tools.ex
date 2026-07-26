@@ -5,12 +5,14 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
-  alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias ReactiveProxy.Observatory
+  alias ReactiveProxy.Observatory.{PerformanceMetric, Schedule, Target, TestResult, TestRun}
   alias ReactiveProxy.Observatory.{PullWorker, TestWorker}
   require Ash.Query
   require Logger
 
-  @load_test_protocols ~w(http https http2 http1_http2 http2_http1 https1_https2 https2_https1 websocket http_passthrough https_passthrough)
+  # Protocol list is single-sourced from Observatory.protocols/0 (027) — this
+  # copy had drifted from the LiveView's (missing http2c, websocket_tls).
   @load_test_scenarios %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
   @valid_payloads ~w(small medium large)
   @warmup_options ~w(0 1 2 3)
@@ -51,11 +53,18 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         description "Specific test files to run (only used when mode is 'files')"
       end
 
+      argument :target, :string do
+        description "Target name to run against (see list_targets). Default: the local target"
+      end
+
       run fn input, _context ->
         try do
           if TestRun.has_active_run?(:system) do
             {:error, "A system test is already running"}
           else
+            ensure_runner_available!()
+            target_args = resolve_target_args!(input.arguments[:target])
+
             config =
               case input.arguments[:mode] || :all do
                 :all ->
@@ -75,7 +84,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
                   end
               end
 
-            args = Map.merge(config, %{"test_type" => "system", "trigger" => "manual"})
+            args =
+              config
+              |> Map.merge(%{"test_type" => "system", "trigger" => "manual"})
+              |> Map.merge(target_args)
 
             case args |> PullWorker.new() |> Oban.insert() do
               {:ok, _job} ->
@@ -111,7 +123,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       run fn _input, _context ->
         {:ok,
          %{
-           protocols: @load_test_protocols,
+           protocols: Observatory.protocols(),
            scenarios:
              Enum.map(@load_test_scenarios, fn {num, name} -> %{number: num, name: name} end)
              |> Enum.sort_by(& &1.number),
@@ -152,6 +164,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         default "1"
       end
 
+      argument :target, :string do
+        description "Target name to run against (see list_targets). Default: the local target"
+      end
+
       run fn input, _context ->
         try do
           protocols = input.arguments[:protocols] || []
@@ -159,7 +175,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
           if protocols == [], do: throw({:error, "Select at least one protocol"})
 
-          invalid = Enum.reject(protocols, &(&1 in @load_test_protocols))
+          invalid = Enum.reject(protocols, &(&1 in Observatory.protocols()))
           if invalid != [], do: throw({:error, "Invalid protocols: #{Enum.join(invalid, ", ")}"})
 
           invalid_payloads = Enum.reject(payloads, &(&1 in @valid_payloads))
@@ -175,6 +191,9 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
           if TestRun.has_active_run?(:load) do
             {:error, "A load test is already running"}
           else
+            ensure_runner_available!()
+            target_args = resolve_target_args!(input.arguments[:target])
+
             load_config = %{
               "protocols" => protocols,
               "payloads" => payloads,
@@ -182,7 +201,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
               "multiplier" => input.arguments[:multiplier] || "1"
             }
 
-            args = Map.merge(load_config, %{"test_type" => "load", "trigger" => "manual"})
+            args =
+              load_config
+              |> Map.merge(%{"test_type" => "load", "trigger" => "manual"})
+              |> Map.merge(target_args)
 
             case args |> PullWorker.new() |> Oban.insert() do
               {:ok, _job} ->
@@ -200,6 +222,85 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
           end
         catch
           {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    # ── Targets & Schedules (027) ─────────────────────────────────────
+
+    action :list_targets, :map do
+      description """
+      List Observatory test targets (hosts test runs execute against).
+
+      Never returns API-key material — only booleans indicating whether keys
+      are configured. Use a target's name as the `target` argument of
+      run_system_tests / run_load_test.
+      """
+
+      run fn _input, _context ->
+        case Ash.read(Target, actor: ReactiveProxy.SystemActor.new()) do
+          {:ok, targets} ->
+            {:ok,
+             %{
+               targets:
+                 targets
+                 |> Enum.sort_by(&{!&1.is_local, &1.name})
+                 |> Enum.map(fn t ->
+                   %{
+                     name: t.name,
+                     is_local: t.is_local,
+                     enabled: t.enabled,
+                     proxy: "#{t.proxy_host}:#{t.proxy_port}",
+                     phoenix: "#{t.phoenix_scheme}://#{t.phoenix_host}:#{t.phoenix_port}",
+                     has_system_key: t.encrypted_system_api_key != nil,
+                     has_load_key: t.encrypted_load_api_key != nil,
+                     telemetry_node: t.telemetry_node
+                   }
+                 end),
+               count: length(targets),
+               runner_available: Observatory.runner_available?()
+             }}
+
+          {:error, error} ->
+            Logger.error("Observatory MCP: failed to list targets: #{inspect(error)}")
+            {:error, "Failed to list targets: #{inspect(error)}"}
+        end
+      end
+    end
+
+    action :list_schedules, :map do
+      description """
+      List Observatory test schedules (DB-driven cron schedules; edited in
+      the Observatory UI's Config tab).
+      """
+
+      run fn _input, _context ->
+        actor = ReactiveProxy.SystemActor.new()
+
+        case Ash.read(Schedule, actor: actor, load: [:target]) do
+          {:ok, schedules} ->
+            {:ok,
+             %{
+               schedules:
+                 Enum.map(schedules, fn s ->
+                   %{
+                     id: s.id,
+                     name: s.name,
+                     enabled: s.enabled,
+                     cron_schedule: s.cron_schedule,
+                     test_type: to_string(s.test_type),
+                     target: s.target && s.target.name,
+                     options: s.options,
+                     last_run_at: s.last_run_at,
+                     last_run_id: s.last_run_id
+                   }
+                 end),
+               count: length(schedules)
+             }}
+
+          {:error, error} ->
+            Logger.error("Observatory MCP: failed to list schedules: #{inspect(error)}")
+            {:error, "Failed to list schedules: #{inspect(error)}"}
         end
       end
     end
@@ -441,6 +542,8 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     policy action([
              :list_system_test_files,
              :list_load_test_options,
+             :list_targets,
+             :list_schedules,
              :list_test_runs,
              :get_test_run,
              :get_test_run_failures,
@@ -459,6 +562,8 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
   # ── Private Helpers ───────────────────────────────────────────────
 
   defp format_run_summary(run) do
+    target_snapshot = run.config && run.config["target_snapshot"]
+
     %{
       id: run.id,
       type: to_string(run.type),
@@ -467,6 +572,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       protocol: run.protocol,
       payload: run.payload,
       config: run.config,
+      target: target_snapshot && target_snapshot["name"],
+      target_snapshot: target_snapshot,
+      schedule_id: run.schedule_id,
+      self_update_ran: run.self_update_ran,
       git_branch: run.git_branch,
       git_sha: run.git_sha,
       started_at: run.started_at,
@@ -534,6 +643,42 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
           |> Enum.sort_by(& &1.scenario_number)
 
         Map.put(base, :performance_metrics, grouped)
+    end
+  end
+
+  # Throws {:error, msg} (caught by the enclosing try) when the runner bundle
+  # is absent — runs must be refused up front, not fail opaquely later.
+  defp ensure_runner_available! do
+    unless Observatory.runner_available?() do
+      Logger.error("Observatory MCP: run refused — runner bundle not available")
+      throw({:error, "Observatory runner not available on this deployment"})
+    end
+
+    :ok
+  end
+
+  # Resolves the optional target-name argument to PullWorker args. nil means
+  # "local" — omitted entirely, PullWorker defaults to the local target.
+  # Throws {:error, msg} for unknown/disabled names.
+  defp resolve_target_args!(nil), do: %{}
+
+  defp resolve_target_args!(name) do
+    case Target
+         |> Ash.Query.filter(name == ^name)
+         |> Ash.Query.limit(1)
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [%Target{enabled: false} | _]} ->
+        throw({:error, "target disabled: #{name}"})
+
+      {:ok, [target | _]} ->
+        %{"target_id" => target.id}
+
+      {:ok, []} ->
+        throw({:error, "unknown target: #{name}"})
+
+      {:error, error} ->
+        Logger.error("Observatory MCP: failed to resolve target #{name}: #{inspect(error)}")
+        throw({:error, "Failed to resolve target: #{name}"})
     end
   end
 

@@ -1,0 +1,128 @@
+defmodule ReactiveProxy.Observatory.TestWorkerEnvTest do
+  @moduledoc """
+  Tests for `TestWorker.build_runner_env/3` (027) — the pure builder for the
+  environment handed to the runner scripts. Asserts the contract table in
+  specs/027-observatory-compiled-mode/contracts/runner_bundle.md §B.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.Observatory.Target
+  alias ReactiveProxy.Observatory.TestWorker
+
+  @actor ReactiveProxy.SystemActor.new()
+
+  defp create_target(attrs) do
+    base = %{
+      name: "env-target-#{System.unique_integer([:positive])}",
+      proxy_host: "203.0.113.7",
+      proxy_port: 9999,
+      phoenix_scheme: :https,
+      phoenix_host: "staging.example.com",
+      phoenix_port: 8443,
+      system_tenant_id: Ash.UUID.generate(),
+      load_tenant_id: Ash.UUID.generate(),
+      system_api_key: "sys-key",
+      load_api_key: "load-key"
+    }
+
+    Target
+    |> Ash.Changeset.for_create(:create, Map.merge(base, attrs), actor: @actor)
+    |> Ash.create!()
+  end
+
+  defp env_map(target, test_type, opts) do
+    {:ok, env} = TestWorker.build_runner_env(target, test_type, opts)
+    Map.new(env)
+  end
+
+  @opts [runner_root: "/fake/runner", mix_env: "dev", release_runner?: false]
+
+  describe "host variables" do
+    test "hosts/ports/API_BASE_URL come from the target" do
+      env = env_map(create_target(%{}), :system, @opts)
+
+      assert env["PROXY_HOST"] == "203.0.113.7"
+      assert env["PROXY_PORT"] == "9999"
+      assert env["PHOENIX_HOST"] == "staging.example.com"
+      assert env["PHOENIX_PORT"] == "8443"
+      assert env["API_BASE_URL"] == "https://staging.example.com:8443"
+    end
+
+    test "http scheme produces http API_BASE_URL" do
+      target = create_target(%{phoenix_scheme: :http, phoenix_port: 4000})
+      env = env_map(target, :system, @opts)
+      assert env["API_BASE_URL"] == "http://staging.example.com:4000"
+    end
+  end
+
+  describe "credentials and tenants" do
+    test "system runs get the decrypted system key and system tenant" do
+      target = create_target(%{})
+      env = env_map(target, :system, @opts)
+
+      assert env["TEST_API_KEY"] == "sys-key"
+      assert env["TEST_TENANT_ID"] == target.system_tenant_id
+      refute Map.has_key?(env, "LOAD_TEST_TENANT_ID")
+    end
+
+    test "load runs get the decrypted load key and load tenant" do
+      target = create_target(%{})
+      env = env_map(target, :load, @opts)
+
+      assert env["TEST_API_KEY"] == "load-key"
+      assert env["LOAD_TEST_TENANT_ID"] == target.load_tenant_id
+    end
+
+    test "missing key for the run type is an error, not a silent blank" do
+      target = create_target(%{system_api_key: nil})
+
+      assert {:error, {:missing_api_key, :system}} =
+               TestWorker.build_runner_env(target, :system, @opts)
+    end
+  end
+
+  describe "PROXY_NODE" do
+    test "present when the target declares a telemetry node" do
+      target = create_target(%{telemetry_node: "reactive_proxy@10.0.0.5"})
+      env = env_map(target, :system, @opts)
+      assert env["PROXY_NODE"] == "reactive_proxy@10.0.0.5"
+    end
+
+    test "omitted when the target has no telemetry node" do
+      env = env_map(create_target(%{}), :system, @opts)
+      refute Map.has_key?(env, "PROXY_NODE")
+    end
+  end
+
+  describe "runner environment" do
+    test "MIX_ENV comes from opts (manifest), not hardcoded" do
+      env = env_map(create_target(%{}), :system, Keyword.put(@opts, :mix_env, "prod"))
+      assert env["MIX_ENV"] == "prod"
+    end
+
+    test "MIX_INSTALL_DIR set only for a release runner bundle" do
+      env = env_map(create_target(%{}), :load, @opts)
+      refute Map.has_key?(env, "MIX_INSTALL_DIR")
+
+      release_opts = Keyword.put(@opts, :release_runner?, true)
+      env = env_map(create_target(%{}), :load, release_opts)
+      assert env["MIX_INSTALL_DIR"] == "/fake/runner/.mix_install"
+    end
+  end
+
+  describe "target snapshot" do
+    test "target_snapshot/1 captures the hosts actually used" do
+      target = create_target(%{})
+      snapshot = TestWorker.target_snapshot(target)
+
+      assert snapshot == %{
+               "name" => target.name,
+               "proxy_host" => "203.0.113.7",
+               "proxy_port" => 9999,
+               "phoenix_scheme" => "https",
+               "phoenix_host" => "staging.example.com",
+               "phoenix_port" => 8443
+             }
+    end
+  end
+end

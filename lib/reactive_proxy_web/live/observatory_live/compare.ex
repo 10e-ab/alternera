@@ -270,6 +270,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
             <.run_header run={@run2} label="Run B" />
           </div>
 
+          <%!-- Cross-target warning --%>
+          <div
+            :if={cross_target?(@run1, @run2)}
+            id="cross-target-warning"
+            class="mb-6 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-4 py-2"
+          >
+            <.icon name="hero-exclamation-triangle" class="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              These runs executed against different targets ({target_name(@run1)} vs {target_name(
+                @run2
+              )}) — differences include network distance, not just proxy performance.
+            </span>
+          </div>
+
           <%!-- System Test Comparison --%>
           <%= if @comparison && @comparison.type == :system do %>
             <.system_comparison changes={@comparison.changes} />
@@ -303,6 +317,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
           do: @run.protocol,
           else: to_string(@run.type)}
       </div>
+      <%= if target_name(@run) do %>
+        <div class="text-xs text-gray-500 mt-1">
+          Target:
+          <span class="font-medium text-gray-700 dark:text-gray-300">
+            {target_name(@run)}
+          </span>
+        </div>
+      <% end %>
       <%= if @run.started_at do %>
         <div class="text-xs text-gray-400 mt-1">
           {Calendar.strftime(@run.started_at, "%Y-%m-%d %H:%M")}
@@ -310,6 +332,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
       <% end %>
     </div>
     """
+  end
+
+  defp target_name(%{config: %{"target_snapshot" => %{"name" => name}}}) when is_binary(name),
+    do: name
+
+  defp target_name(_run), do: nil
+
+  defp cross_target?(run1, run2) do
+    name1 = target_name(run1)
+    name2 = target_name(run2)
+    is_binary(name1) and is_binary(name2) and name1 != name2
   end
 
   defp system_comparison(assigns) do

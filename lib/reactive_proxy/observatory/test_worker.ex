@@ -1,13 +1,13 @@
 defmodule ReactiveProxy.Observatory.TestWorker do
   @moduledoc """
-  Oban worker that waits for health, then runs system or load tests and stores results.
+  Oban worker that waits for target health, then runs system or load tests
+  from the runner bundle and stores results.
+
+  The run's Target (027) supplies hosts, credentials, and tenants; the
+  runner bundle (`Observatory.runner_root/0`) supplies the suites. Scheduling
+  lives in `Observatory.Schedule` rows evaluated by `ScheduleWorker`.
 
   ## Environment Variables
-
-  Scheduling (compile-time, configured in `config.exs`):
-
-    * `OBSERVATORY_SYSTEM_CRON` - cron schedule for system tests (default: `"0 * * * *"`)
-    * `OBSERVATORY_LOAD_CRON` - cron schedule for load tests (default: `"0 2 * * *"`)
 
   Load test options (runtime):
 
@@ -22,22 +22,25 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     queue: :observatory,
     max_attempts: 1
 
-  require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.MetricsParser
   alias ReactiveProxy.Observatory.OutputParser
   alias ReactiveProxy.Observatory.PerformanceMetric
+  alias ReactiveProxy.Observatory.Target
   alias ReactiveProxy.Observatory.TestResult
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Telemetry.PerformanceMetrics
 
   @health_poll_interval_ms 2_000
-  @health_timeout_ms 60_000
+  # Local target: generous window — the dev restart chain reboots the app
+  # right before this worker runs. Remote targets fail fast instead (FR-014).
+  @health_timeout_local_ms 60_000
+  @health_timeout_remote_ms 10_000
   @pubsub_topic "observatory:runs"
 
-  @default_protocols ~w(http https http2 http2c http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
   @default_payloads ["small"]
   @valid_payloads ~w(small medium large)
   @default_scenarios "1,2,3,4"
@@ -49,105 +52,170 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     run_id = Map.fetch!(args, "run_id")
     test_type = Map.get(args, "test_type", "system")
 
-    case wait_for_health() do
-      :ok ->
-        case test_type do
-          "system" ->
-            run_system_tests(run_id, args)
+    with {:ok, target} <- resolve_run_target(run_id),
+         :ok <- ensure_runner_available(),
+         :ok <- wait_for_health(target) do
+      case test_type do
+        "system" ->
+          run_system_tests(run_id, args, target)
 
-          "load" ->
-            run_load_tests(run_id, args)
+        "load" ->
+          run_load_tests(run_id, args, target)
 
-          other ->
+        other ->
+          Logger.error(
+            "Observatory TestWorker: unknown test type #{inspect(other)} for run #{run_id}"
+          )
+
+          handle_precheck_failure(run_id, {:unknown_test_type, other})
+      end
+    else
+      {:error, reason} ->
+        handle_precheck_failure(run_id, reason)
+    end
+  end
+
+  # The target a run executes against travels ON the run (stamped by
+  # PullWorker at creation). Legacy runs enqueued before 027 fall back to the
+  # local target.
+  defp resolve_run_target(run_id) do
+    actor = ReactiveProxy.SystemActor.new()
+
+    case Ash.get(TestRun, run_id, actor: actor, error?: false) do
+      {:ok, %TestRun{target_id: target_id}} when is_binary(target_id) ->
+        case Ash.get(Target, target_id, actor: actor, error?: false) do
+          {:ok, %Target{} = target} ->
+            {:ok, target}
+
+          {:ok, nil} ->
+            Logger.error("Observatory: run #{run_id} references missing target #{target_id}")
+            {:error, {:target_not_found, target_id}}
+
+          {:error, error} ->
             Logger.error(
-              "Observatory TestWorker: unknown test type #{inspect(other)} for run #{run_id}"
+              "Observatory: failed to load target for run #{run_id}: #{inspect(error)}"
             )
 
-            handle_health_failure(run_id, {:unknown_test_type, other})
+            {:error, error}
         end
 
-      {:error, reason} ->
-        handle_health_failure(run_id, reason)
+      {:ok, %TestRun{}} ->
+        case ReactiveProxy.Observatory.LocalTargetSeeder.seed() do
+          {:ok, target} -> {:ok, target}
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:ok, nil} ->
+        Logger.error("Observatory: run #{run_id} not found")
+        {:error, {:run_not_found, run_id}}
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load run #{run_id}: #{inspect(error)}")
+        {:error, error}
     end
   end
 
-  # Health check polling
-  defp wait_for_health do
-    case read_api_key() do
-      {:ok, api_key} ->
-        health_url = health_url()
-        deadline = System.monotonic_time(:millisecond) + @health_timeout_ms
-        do_health_poll(health_url, api_key, deadline)
-
-      {:error, reason} ->
-        Logger.error(
-          "Observatory: cannot perform health check, API key unavailable: #{inspect(reason)}"
-        )
-
-        {:error, {:missing_api_key, reason}}
-    end
-  end
-
-  defp do_health_poll(url, api_key, deadline) do
-    if System.monotonic_time(:millisecond) > deadline do
-      {:error, :health_timeout}
+  defp ensure_runner_available do
+    if Observatory.runner_available?() do
+      :ok
     else
-      case Req.get(url,
-             headers: [{"authorization", "Bearer #{api_key}"}],
-             receive_timeout: 5_000,
-             connect_options: [timeout: 5_000]
-           ) do
-        {:ok, %{status: 200}} ->
-          :ok
+      {:error, :runner_not_available}
+    end
+  end
 
-        _ ->
+  # Pre-run health triage (FR-014). Polls the target's health endpoint —
+  # generously for the local target (the dev restart chain may still be
+  # booting), briefly for remote targets — then verifies the test-mode API is
+  # mounted. Auth failures short-circuit immediately: retrying a 401 is
+  # pointless.
+  defp wait_for_health(%Target{} = target) do
+    with {:ok, api_key} <- health_api_key(target),
+         base_url = api_base_url(target),
+         :ok <- poll_health(base_url, api_key, health_deadline(target)),
+         :ok <- probe_test_mode(base_url, api_key, nil) do
+      :ok
+    end
+  end
+
+  defp health_deadline(%Target{is_local: true}),
+    do: System.monotonic_time(:millisecond) + @health_timeout_local_ms
+
+  defp health_deadline(%Target{}),
+    do: System.monotonic_time(:millisecond) + @health_timeout_remote_ms
+
+  defp poll_health(base_url, api_key, deadline) do
+    case probe_health(base_url, api_key) do
+      :ok ->
+        :ok
+
+      {:error, :auth_failed} = error ->
+        error
+
+      {:error, _retryable} = error ->
+        if System.monotonic_time(:millisecond) > deadline do
+          error
+        else
           Process.sleep(@health_poll_interval_ms)
-          do_health_poll(url, api_key, deadline)
-      end
+          poll_health(base_url, api_key, deadline)
+        end
     end
   end
 
-  defp health_url do
-    "#{phoenix_base_url()}/api/system/health"
-  end
+  @doc """
+  Single-shot health probe against `{base_url}/api/system/health`.
 
-  defp phoenix_base_url do
-    phoenix_host = Application.get_env(:reactive_proxy, :observatory_phoenix_host, "localhost")
-    phoenix_port = Application.get_env(:reactive_proxy, :observatory_phoenix_port, 4000)
-    "http://#{phoenix_host}:#{phoenix_port}"
-  end
-
-  # Environment variables propagated to the system_test / load_test
-  # runner scripts so they target the SAME proxy/Phoenix the
-  # Observatory UI is hosted under (matters when multiple worktrees
-  # run side-by-side — e.g. main on 8888/4000 and 024 worktree on
-  # 8900/4012). Sourced from the same application env keys used by
-  # phoenix_base_url/0; defaults match the runner scripts' own
-  # defaults so existing single-worktree setups are unchanged.
-  defp runner_env do
-    proxy_host = Application.get_env(:reactive_proxy, :observatory_proxy_host, "127.0.0.1")
-    proxy_port = Application.get_env(:reactive_proxy, :observatory_proxy_port, 8888)
-    phoenix_host = Application.get_env(:reactive_proxy, :observatory_phoenix_host, "127.0.0.1")
-    phoenix_port = Application.get_env(:reactive_proxy, :observatory_phoenix_port, 4000)
-
-    env = [
-      {"PROXY_HOST", to_string(proxy_host)},
-      {"PROXY_PORT", to_string(proxy_port)},
-      {"PHOENIX_HOST", to_string(phoenix_host)},
-      {"PHOENIX_PORT", to_string(phoenix_port)}
-    ]
-
-    # PROXY_NODE lets runner-script test helpers attach to this BEAM
-    # via RPC (for tenant setting reads / writes during tests). Skip
-    # when the BEAM isn't running as a distributed node (Node.self()
-    # returns :nonode@nohost) — runners cope without RPC.
-    case Node.self() do
-      :nonode@nohost -> env
-      node -> [{"PROXY_NODE", to_string(node)} | env]
+  Returns `:ok`, or `{:error, :auth_failed | {:unhealthy, status} | :unreachable}`.
+  """
+  def probe_health(base_url, api_key) do
+    case Req.get("#{base_url}/api/system/health",
+           headers: [{"authorization", "Bearer #{api_key}"}],
+           receive_timeout: 5_000,
+           connect_options: [timeout: 5_000],
+           retry: false
+         ) do
+      {:ok, %{status: 200}} -> :ok
+      {:ok, %{status: status}} when status in [401, 403] -> {:error, :auth_failed}
+      {:ok, %{status: status}} -> {:error, {:unhealthy, status}}
+      {:error, _} -> {:error, :unreachable}
     end
   end
 
-  defp handle_health_failure(run_id, reason) do
+  @doc """
+  Verifies the target's test-mode API (`/api/test/*`) is mounted and
+  accessible — the suites configure tenants through it. The real
+  TestController returns 403 for everything when `test_mode_enabled` is off.
+
+  Returns `:ok`, or `{:error, :not_test_enabled | :auth_failed | :unreachable}`.
+  """
+  def probe_test_mode(base_url, api_key, _tenant_id) do
+    case Req.get("#{base_url}/api/test/metrics/report",
+           headers: [{"authorization", "Bearer #{api_key}"}],
+           receive_timeout: 5_000,
+           connect_options: [timeout: 5_000],
+           retry: false
+         ) do
+      {:ok, %{status: status}} when status in 200..299 -> :ok
+      {:ok, %{status: 401}} -> {:error, :auth_failed}
+      {:ok, %{status: status}} when status in [403, 404] -> {:error, :not_test_enabled}
+      {:ok, %{status: status}} -> {:error, {:unhealthy, status}}
+      {:error, _} -> {:error, :unreachable}
+    end
+  end
+
+  # Health probes authenticate with whichever key the target has (system
+  # preferred — it matches the health check's historical key).
+  defp health_api_key(%Target{} = target) do
+    with {:ok, nil} <- Target.get_decrypted_system_api_key(target),
+         {:ok, nil} <- Target.get_decrypted_load_api_key(target) do
+      Logger.error("Observatory: target #{target.name} has no API key configured")
+      {:error, {:missing_api_key, :any}}
+    else
+      {:ok, key} when is_binary(key) -> {:ok, key}
+      {:error, :decrypt_failed} -> {:error, {:decrypt_failed, target.name}}
+    end
+  end
+
+  defp handle_precheck_failure(run_id, reason) do
     message = health_failure_message(reason)
     Logger.error("Observatory TestWorker: #{message} for run #{run_id}")
 
@@ -158,29 +226,161 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           status: :error,
           finished_at: DateTime.utc_now(),
           raw_output: message,
-          failure_summary: "Health check failed"
+          failure_summary: failure_summary(reason)
         },
         actor: ReactiveProxy.SystemActor.new()
       ),
-      "complete run #{run_id} (health failure)"
+      "complete run #{run_id} (pre-run check failure)"
     )
+
+    broadcast_run_completed(run_id)
 
     {:error, reason}
   end
 
-  defp health_failure_message(:health_timeout),
-    do: "Health check timed out after #{@health_timeout_ms}ms"
+  @doc """
+  Human message for each pre-run triage outcome — deliberately distinct per
+  outcome (FR-014) so run history says WHY a target was unusable.
+  """
+  def health_failure_message(:unreachable),
+    do: "Target unreachable: could not connect to the target's dashboard API"
 
-  defp health_failure_message({:missing_api_key, detail}),
+  def health_failure_message(:auth_failed),
+    do: "Target authentication failed: the configured API key was rejected"
+
+  def health_failure_message(:not_test_enabled),
+    do:
+      "Target is not test-enabled: /api/test/* refused (set TEST_MODE_ENABLED=true on the target instance)"
+
+  def health_failure_message(:runner_not_available),
+    do:
+      "Observatory runner not available on this deployment (image built with OBSERVATORY_RUNNER=0?)"
+
+  def health_failure_message({:unhealthy, status}),
+    do: "Target health check returned HTTP #{status}"
+
+  def health_failure_message({:missing_api_key, detail}),
     do: "API key unavailable: #{inspect(detail)}"
 
-  defp health_failure_message(reason),
-    do: "Health check failed: #{inspect(reason)}"
+  def health_failure_message({:decrypt_failed, target}),
+    do: "Could not decrypt the API key for target #{target} (CLOAK_KEY rotated?)"
+
+  def health_failure_message(reason),
+    do: "Pre-run check failed: #{inspect(reason)}"
+
+  defp failure_summary(:unreachable), do: "Target unreachable"
+  defp failure_summary(:auth_failed), do: "Target auth failed"
+  defp failure_summary(:not_test_enabled), do: "Target not test-enabled"
+  defp failure_summary(:runner_not_available), do: "Runner not available"
+  defp failure_summary(_), do: "Pre-run check failed"
+
+  @doc """
+  Builds the environment for the runner scripts from a target (027) — the
+  contract table in specs/027-observatory-compiled-mode/contracts/
+  runner_bundle.md §B. Pure given explicit opts (`:runner_root`, `:mix_env`,
+  `:release_runner?`); defaults come from the runner manifest.
+  """
+  def build_runner_env(%Target{} = target, test_type, opts \\ []) do
+    runner_root = Keyword.get(opts, :runner_root) || Observatory.runner_root()
+    mix_env = Keyword.get(opts, :mix_env) || Observatory.runner_mix_env()
+
+    release_runner? =
+      Keyword.get_lazy(opts, :release_runner?, fn -> Observatory.runner_manifest() != nil end)
+
+    with {:ok, api_key} <- required_api_key(target, test_type) do
+      env =
+        [
+          {"PROXY_HOST", target.proxy_host},
+          {"PROXY_PORT", to_string(target.proxy_port)},
+          {"PHOENIX_HOST", target.phoenix_host},
+          {"PHOENIX_PORT", to_string(target.phoenix_port)},
+          {"API_BASE_URL", api_base_url(target)},
+          {"TEST_API_KEY", api_key},
+          {"MIX_ENV", mix_env}
+        ] ++
+          tenant_env(target, test_type) ++
+          proxy_node_env(target) ++
+          mix_install_env(release_runner?, runner_root)
+
+      {:ok, env}
+    end
+  end
+
+  @doc """
+  Snapshot of the host settings a run actually used — persisted into
+  `TestRun.config["target_snapshot"]` so history survives target edits and
+  deletion (FR-013).
+  """
+  def target_snapshot(%Target{} = target) do
+    %{
+      "name" => target.name,
+      "proxy_host" => target.proxy_host,
+      "proxy_port" => target.proxy_port,
+      "phoenix_scheme" => to_string(target.phoenix_scheme),
+      "phoenix_host" => target.phoenix_host,
+      "phoenix_port" => target.phoenix_port
+    }
+  end
+
+  defp api_base_url(%Target{} = target) do
+    "#{target.phoenix_scheme}://#{target.phoenix_host}:#{target.phoenix_port}"
+  end
+
+  defp required_api_key(%Target{} = target, test_type) do
+    {result, which} =
+      case test_type do
+        :system -> {Target.get_decrypted_system_api_key(target), :system}
+        :load -> {Target.get_decrypted_load_api_key(target), :load}
+      end
+
+    case result do
+      {:ok, key} when is_binary(key) ->
+        {:ok, key}
+
+      {:ok, nil} ->
+        Logger.error("Observatory: target #{target.name} has no #{which} API key configured")
+
+        {:error, {:missing_api_key, which}}
+
+      {:error, :decrypt_failed} ->
+        {:error, {:decrypt_failed, which}}
+    end
+  end
+
+  defp tenant_env(%Target{system_tenant_id: id}, :system) when is_binary(id),
+    do: [{"TEST_TENANT_ID", id}]
+
+  defp tenant_env(%Target{load_tenant_id: id}, :load) when is_binary(id),
+    do: [{"LOAD_TEST_TENANT_ID", id}]
+
+  defp tenant_env(_target, _test_type), do: []
+
+  # PROXY_NODE lets the suites RPC into the TARGET's BEAM for server
+  # telemetry. Explicit telemetry_node wins; a local target without one falls
+  # back to this node (preserves pre-027 dev behavior); remote targets
+  # without one omit the var — the suites then skip RPC rather than reporting
+  # the WRONG server's telemetry.
+  defp proxy_node_env(%Target{telemetry_node: node}) when is_binary(node) and node != "",
+    do: [{"PROXY_NODE", node}]
+
+  defp proxy_node_env(%Target{is_local: true}) do
+    case Node.self() do
+      :nonode@nohost -> []
+      node -> [{"PROXY_NODE", to_string(node)}]
+    end
+  end
+
+  defp proxy_node_env(_target), do: []
+
+  defp mix_install_env(true, runner_root),
+    do: [{"MIX_INSTALL_DIR", Path.join(runner_root, ".mix_install")}]
+
+  defp mix_install_env(false, _runner_root), do: []
 
   # System test execution
-  defp run_system_tests(run_id, args) do
+  defp run_system_tests(run_id, args, target) do
     actor = ReactiveProxy.SystemActor.new()
-    project_root = File.cwd!()
+    project_root = Observatory.runner_root()
 
     test_files = Map.get(args, "test_files", [])
 
@@ -205,7 +405,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     broadcast_run_started(run_id)
 
     try do
-      do_run_system_tests(run_id, cmd_args, project_root, actor)
+      do_run_system_tests(run_id, cmd_args, project_root, actor, target)
     rescue
       e ->
         stacktrace = __STACKTRACE__
@@ -233,10 +433,21 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp do_run_system_tests(run_id, cmd_args, project_root, actor) do
+  defp do_run_system_tests(run_id, cmd_args, project_root, actor, target) do
     # Execute system tests with streaming output
     # Subtract 2 seconds to account for potential filesystem/VM clock drift
     run_started_at = System.os_time(:second) - 2
+
+    env =
+      case build_runner_env(target, :system) do
+        {:ok, env} ->
+          env
+
+        {:error, reason} ->
+          # Rescued by run_system_tests/3's try, which fails the run with the
+          # message — a target misconfigured for THIS test type.
+          raise "Cannot build runner environment: #{health_failure_message(reason)}"
+      end
 
     {output, exit_code} =
       run_command_streaming(
@@ -244,12 +455,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         Path.join(project_root, "system_test/run_system_test.sh"),
         args: cmd_args,
         cd: project_root,
-        env:
-          runner_env() ++
-            [
-              {"MIX_ENV", "dev"},
-              {"SYSTEM_TEST_RUN_ID", to_string(run_id)}
-            ]
+        env: env ++ [{"SYSTEM_TEST_RUN_ID", to_string(run_id)}]
       )
 
     # Try JSON results first, fall back to text parsing
@@ -474,16 +680,16 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   end
 
   # Load test execution (US-012)
-  defp run_load_tests(run_id, args) do
+  defp run_load_tests(run_id, args, target) do
     actor = ReactiveProxy.SystemActor.new()
-    project_root = File.cwd!()
+    project_root = Observatory.runner_root()
 
     Logger.info("Observatory TestWorker: starting load tests for run #{run_id}")
 
     # Validate prerequisites before starting any load tests
-    with {:ok, tenant_id} <- load_test_tenant_id(),
-         {:ok, api_key} <- read_load_test_api_key() do
-      do_run_load_tests(run_id, tenant_id, api_key, project_root, actor, args)
+    with {:ok, tenant_id} <- load_tenant_id(target),
+         {:ok, _api_key} <- required_api_key(target, :load) do
+      do_run_load_tests(run_id, tenant_id, target, project_root, actor, args)
     else
       {:error, reason} ->
         Logger.error("Observatory: load test prerequisites not met: #{inspect(reason)}")
@@ -507,15 +713,16 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp do_run_load_tests(run_id, tenant_id, api_key, project_root, actor, args) do
+  defp do_run_load_tests(run_id, tenant_id, target, project_root, actor, args) do
     protocols = protocols_from_args(args)
     payloads = payloads_from_args(args)
 
-    # Inherit trigger from parent run so sub-runs reflect the actual trigger source
-    parent_trigger =
-      case Ash.get(TestRun, run_id, actor: actor) do
-        {:ok, run} -> run.trigger
-        _ -> :manual
+    # Inherit trigger + 027 attribution from the parent run so sub-runs
+    # reflect the actual trigger source, target, and schedule
+    parent =
+      case Ash.get(TestRun, run_id, actor: actor, error?: false) do
+        {:ok, %TestRun{} = run} -> run
+        _ -> %{trigger: :manual, schedule_id: nil, self_update_ran: nil}
       end
 
     scenarios = Map.get(args, "scenarios") || configured_scenarios()
@@ -526,9 +733,11 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       scenarios: scenarios,
       warmup: warmup,
       multiplier: multiplier,
-      trigger: parent_trigger,
+      trigger: parent.trigger,
+      schedule_id: parent.schedule_id,
+      self_update_ran: parent.self_update_ran,
       tenant_id: tenant_id,
-      api_key: api_key
+      target: target
     }
 
     results =
@@ -567,13 +776,16 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     # Create a separate TestRun for this protocol/payload combination
     config = %{
       "warmup" => load_test_opts.warmup,
-      "scenarios" => load_test_opts.scenarios
+      "scenarios" => load_test_opts.scenarios,
+      "target_snapshot" => target_snapshot(load_test_opts.target)
     }
 
     config =
       if load_test_opts.multiplier,
         do: Map.put(config, "multiplier", load_test_opts.multiplier),
         else: config
+
+    git_info = run_git_info(project_root)
 
     case TestRun.create(
            %{
@@ -582,8 +794,11 @@ defmodule ReactiveProxy.Observatory.TestWorker do
              protocol: protocol,
              payload: payload,
              config: config,
-             git_sha: get_current_sha(project_root),
-             git_branch: get_current_branch(project_root)
+             git_sha: git_info.sha,
+             git_branch: git_info.branch,
+             target_id: load_test_opts.target.id,
+             schedule_id: load_test_opts.schedule_id,
+             self_update_ran: load_test_opts.self_update_ran
            },
            actor: actor
          ) do
@@ -645,6 +860,18 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     # Record time before running so we can reject stale JSON files from earlier runs
     test_started_at = System.os_time(:second)
 
+    # TEST_API_KEY + LOAD_TEST_TENANT_ID come from the target via
+    # build_runner_env (contract §B); a missing load key was already caught
+    # by run_load_tests/3's prerequisite check.
+    env =
+      case build_runner_env(load_test_opts.target, :load) do
+        {:ok, env} ->
+          env
+
+        {:error, reason} ->
+          raise "Cannot build runner environment: #{health_failure_message(reason)}"
+      end
+
     # Execute load test with streaming output
     {output, exit_code} =
       run_command_streaming(
@@ -652,13 +879,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         Path.join(project_root, "load_test/run_load_test.sh"),
         args: args,
         cd: project_root,
-        env:
-          runner_env() ++
-            [
-              {"TEST_API_KEY", load_test_opts.api_key},
-              {"LOAD_TEST_TENANT_ID", load_test_opts.tenant_id},
-              {"LOAD_TEST_RUN_ID", to_string(run.id)}
-            ]
+        env: env ++ [{"LOAD_TEST_RUN_ID", to_string(run.id)}]
       )
 
     # Parse metrics from JSON file (preferred) or fall back to raw output parsing
@@ -912,52 +1133,22 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     {:error, error}
   end
 
-  defp load_test_tenant_id do
-    case ReactiveProxy.Accounts.Tenant
-         |> Ash.Query.filter(name == "Load Test")
-         |> Ash.Query.select([:id])
-         |> Ash.Query.limit(1)
-         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
-      {:ok, [tenant | _]} ->
-        {:ok, tenant.id}
+  # The tenant used by load tests on the target instance (027) — a plain
+  # attribute on the target, NOT a lookup in the local DB (the tenant may
+  # live on a remote instance).
+  defp load_tenant_id(%Target{load_tenant_id: id}) when is_binary(id), do: {:ok, id}
 
-      {:ok, []} ->
-        Logger.error("Observatory: 'Load Test' tenant not found")
-        {:error, :load_test_tenant_not_found}
-
-      {:error, error} ->
-        Logger.error("Observatory: failed to query 'Load Test' tenant: #{inspect(error)}")
-        {:error, :load_test_tenant_not_found}
-    end
-  end
-
-  defp read_api_key do
-    read_api_key_file(".system_test_api_key")
-  end
-
-  defp read_load_test_api_key do
-    read_api_key_file(".load_test_api_key")
-  end
-
-  defp read_api_key_file(filename) do
-    project_root = File.cwd!()
-
-    case File.read(Path.join(project_root, filename)) do
-      {:ok, key} ->
-        {:ok, String.trim(key)}
-
-      {:error, reason} ->
-        Logger.error("Observatory: could not read #{filename}: #{inspect(reason)}")
-        {:error, {:missing_api_key, filename}}
-    end
+  defp load_tenant_id(%Target{} = target) do
+    Logger.error("Observatory: target #{target.name} has no load-test tenant configured")
+    {:error, :load_test_tenant_not_configured}
   end
 
   @doc """
-  Lists available system test files (system_test/*_test.exs).
-  Used for both UI display and path traversal validation.
+  Lists available system test files (system_test/*_test.exs) from the runner
+  bundle. Used for both UI display and path traversal validation.
   """
   def list_system_test_files do
-    dir = Path.join(File.cwd!(), "system_test")
+    dir = Path.join(Observatory.runner_root(), "system_test")
 
     case File.ls(dir) do
       {:ok, files} ->
@@ -970,21 +1161,34 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp get_current_sha(project_root) do
-    case System.cmd("git", ["rev-parse", "HEAD"], cd: project_root, stderr_to_stdout: true) do
-      {sha, 0} -> String.trim(sha)
-      _ -> "unknown"
+  # Git identity for sub-run rows. A release has no git binary — the runner
+  # manifest carries the SHA/branch baked at image build.
+  defp run_git_info(project_root) do
+    case Observatory.runner_manifest() do
+      %{} = manifest ->
+        %{
+          sha: Map.get(manifest, "git_sha", "unknown"),
+          branch: Map.get(manifest, "git_branch", "unknown")
+        }
+
+      nil ->
+        %{
+          sha: git_cmd(["rev-parse", "HEAD"], project_root),
+          branch: git_cmd(["rev-parse", "--abbrev-ref", "HEAD"], project_root)
+        }
     end
   end
 
-  defp get_current_branch(project_root) do
-    case System.cmd("git", ["rev-parse", "--abbrev-ref", "HEAD"],
-           cd: project_root,
-           stderr_to_stdout: true
-         ) do
-      {branch, 0} -> String.trim(branch)
+  defp git_cmd(args, project_root) do
+    case System.cmd("git", args, cd: project_root, stderr_to_stdout: true) do
+      {out, 0} -> String.trim(out)
       _ -> "unknown"
     end
+  rescue
+    # No git binary at all (slim container without a manifest)
+    e in ErlangError ->
+      Logger.warning("Observatory: git unavailable: #{inspect(e)}")
+      "unknown"
   end
 
   # Configuration via system environment variables:
@@ -1001,7 +1205,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp protocols_from_args(args) do
     case Map.get(args, "protocols") do
       protocols when is_list(protocols) and protocols != [] ->
-        Enum.filter(protocols, &(&1 in @default_protocols))
+        Enum.filter(protocols, &(&1 in Observatory.protocols()))
 
       _ ->
         configured_protocols()
@@ -1021,16 +1225,16 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp configured_protocols do
     case System.get_env("OBSERVATORY_PROTOCOLS") do
       nil ->
-        @default_protocols
+        Observatory.protocols()
 
       "" ->
-        @default_protocols
+        Observatory.protocols()
 
       protocols ->
         protocols
         |> String.split(",", trim: true)
         |> Enum.map(&String.trim/1)
-        |> Enum.filter(&(&1 in @default_protocols))
+        |> Enum.filter(&(&1 in Observatory.protocols()))
     end
   end
 

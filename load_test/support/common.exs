@@ -19,6 +19,47 @@ defmodule LoadTest.Common do
   def proxy_port, do: @proxy_port
 
   @doc """
+  Distributed-Erlang node of the proxy under test, for server-telemetry RPC.
+
+  Resolution (027, target-aware Observatory):
+    * `PROXY_NODE` set to a node name → that node
+    * `PROXY_NODE` set to `"none"` (or empty) → nil, RPC skipped
+    * `PROXY_NODE` unset + Observatory-driven run (`LOAD_TEST_RUN_ID` set) →
+      nil — the orchestrator omits the var deliberately for targets without a
+      telemetry node, and defaulting to the local node would report the WRONG
+      server's telemetry for a remote target
+    * `PROXY_NODE` unset, standalone invocation → the historical default
+      `:"reactive_proxy@127.0.0.1"` so manual dev usage is unchanged
+  """
+  def proxy_node do
+    case System.get_env("PROXY_NODE") do
+      value when value in [nil, ""] ->
+        if System.get_env("LOAD_TEST_RUN_ID") do
+          nil
+        else
+          :"reactive_proxy@127.0.0.1"
+        end
+
+      "none" ->
+        nil
+
+      value ->
+        String.to_atom(value)
+    end
+  end
+
+  @doc """
+  Connects to the proxy node, or returns false (with a notice) when no node
+  is configured. Callers keep their existing `case ... true -> / _ ->` shape.
+  """
+  def connect_proxy(nil) do
+    IO.puts("⚠️  No PROXY_NODE configured - skipping server RPC (telemetry unavailable)")
+    false
+  end
+
+  def connect_proxy(node), do: Node.connect(node)
+
+  @doc """
   Returns the unique run ID for this load-test invocation. Honors
   `LOAD_TEST_RUN_ID` from the environment (set by Observatory so the
   `x-load-test-run-id` header on every exchange matches the Observatory

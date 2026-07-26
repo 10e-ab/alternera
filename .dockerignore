@@ -31,6 +31,14 @@
 /tmp/
 .elixir_ls
 
+# Local test-run artifacts — the runner stage recreates empty reports dirs;
+# local API-key files must never enter the image (027 targets carry keys in
+# the DB, encrypted)
+/system_test/reports/
+/load_test/reports/
+.system_test_api_key
+.load_test_api_key
+
 # Mix artifacts
 /_build/
 /deps/

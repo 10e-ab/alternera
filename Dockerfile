@@ -18,6 +18,12 @@ ARG DEBIAN_VERSION=bookworm-20260623-slim
 ARG BUILDER_IMAGE="docker.io/hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="docker.io/debian:${DEBIAN_VERSION}"
 
+# Observatory runner bundle (027): 1 (default) bakes the pre-built system/load
+# test suites + Elixir toolchain into /app/runner so Observatory can execute
+# tests from the compiled release; 0 produces the previous slim image.
+#   docker build --build-arg OBSERVATORY_RUNNER=0 .
+ARG OBSERVATORY_RUNNER=1
+
 FROM ${BUILDER_IMAGE} AS builder
 
 # install build dependencies
@@ -71,12 +77,81 @@ COPY config/runtime.exs config/
 COPY rel rel
 RUN mix release
 
-# start a new build stage so that the final image will only contain
-# the compiled release and other runtime necessities
-FROM ${RUNNER_IMAGE} AS final
+# Observatory runner bundle (027): the system_test/ + load_test/ suites,
+# pre-built for MIX_ENV=dev (the suites hard-require dev/test-only deps such
+# as :test_server), with a pre-warmed Mix.install cache so NOTHING compiles
+# or fetches at run time. Contract: specs/027-observatory-compiled-mode/
+# contracts/runner_bundle.md.
+FROM ${BUILDER_IMAGE} AS runner
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses5 locales ca-certificates \
+  && apt-get install -y --no-install-recommends build-essential git \
+  && rm -rf /var/lib/apt/lists/*
+
+# Build at the SAME absolute path the bundle occupies in the final image —
+# Mix's _build/deps manifests embed absolute paths, so relocating the tree
+# would mark everything stale and trigger a runtime recompile.
+WORKDIR /app/runner
+
+# Keep every mix/hex artifact inside the bundle so it ships as one tree and
+# stays writable by the app user.
+ENV MIX_ENV="dev"
+ENV MIX_HOME=/app/runner/.mix
+ENV HEX_HOME=/app/runner/.hex
+ENV MIX_INSTALL_DIR=/app/runner/.mix_install
+
+RUN mix local.hex --force \
+  && mix local.rebar --force
+
+COPY mix.exs mix.lock ./
+RUN mix deps.get
+
+COPY config/config.exs config/dev.exs config/
+RUN mix deps.compile
+
+COPY priv priv
+COPY lib lib
+RUN mix compile
+
+COPY config/runtime.exs config/
+COPY system_test system_test
+COPY load_test load_test
+
+# Pre-warm the Mix.install cache with the EXACT dep list load_test.exs uses
+# (single-sourced from mix_install_deps.exs — the cache key is the list).
+RUN elixir -e '{deps, _} = Code.eval_file("load_test/mix_install_deps.exs"); Mix.install(deps)'
+
+# Manifest marks the bundle usable and carries build metadata. Git SHA is
+# derived from .git/HEAD + .git/refs (the only .git paths admitted by
+# .dockerignore) — the final image has no git binary.
+COPY .git /tmp/gitmeta
+RUN set -e; \
+  ref=$(sed -n 's/^ref: //p' /tmp/gitmeta/HEAD); \
+  if [ -n "$ref" ] && [ -f "/tmp/gitmeta/$ref" ]; then \
+    sha=$(cat "/tmp/gitmeta/$ref"); branch=$(echo "$ref" | sed 's|refs/heads/||'); \
+  elif [ -s /tmp/gitmeta/HEAD ] && [ -z "$ref" ]; then \
+    sha=$(cat /tmp/gitmeta/HEAD); branch=detached; \
+  else \
+    sha=unknown; branch=unknown; \
+  fi; \
+  mkdir -p system_test/reports load_test/reports; \
+  { \
+    echo "runner_version=1"; \
+    echo "git_sha=$sha"; \
+    echo "git_branch=$branch"; \
+    echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+    echo "mix_env=dev"; \
+  } > RUNNER_MANIFEST; \
+  rm -rf /tmp/gitmeta
+
+# start a new build stage so that the final image will only contain
+# the compiled release and other runtime necessities
+FROM ${RUNNER_IMAGE} AS final-base
+
+# curl + netcat are used by the runner scripts (health probes, ntfy); they are
+# tiny and harmless in the slim variant, so they stay in the shared base.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses5 locales ca-certificates curl netcat-openbsd \
   && rm -rf /var/lib/apt/lists/*
 
 # Set the locale
@@ -104,3 +179,22 @@ USER nobody
 # ENTRYPOINT ["/tini", "--"]
 
 CMD ["/app/bin/server"]
+
+# Slim variant — identical to the pre-027 image.
+FROM final-base AS final-0
+
+# Runner variant — adds the pre-built test-suite bundle and the Elixir/OTP
+# toolchain (mix run / elixir for the runner scripts). config/runtime.exs
+# defaults OBSERVATORY_RUNNER_ROOT to /app/runner in releases.
+FROM final-base AS final-1
+
+COPY --from=runner /usr/local/lib /usr/local/lib
+COPY --from=runner /usr/local/bin /usr/local/bin
+COPY --from=runner --chown=nobody:root /app/runner /app/runner
+
+# mix/hex state lives inside the bundle (writable by the app user); the
+# runner scripts run with MIX_ENV=dev, passed per-spawn by the TestWorker.
+ENV MIX_HOME=/app/runner/.mix
+ENV HEX_HOME=/app/runner/.hex
+
+FROM final-${OBSERVATORY_RUNNER} AS final

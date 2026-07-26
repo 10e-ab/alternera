@@ -1,0 +1,205 @@
+defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
+  @moduledoc """
+  Tests for `Observatory.ScheduleWorker` (027): due-matching with an injected
+  clock, invalid-cron resilience, disabled-schedule/feature-flag skips, and
+  the dedup contract of the enqueued execute job.
+
+  Oban runs `:inline` in test config, so every assertion about enqueued jobs
+  is wrapped in `Oban.Testing.with_testing_mode(:manual, ...)` — otherwise the
+  execute job (and then PullWorker, with its git calls) would run inline.
+  """
+  use ReactiveProxy.DataCase, async: false
+  use Oban.Testing, repo: ReactiveProxy.ObanRepo
+
+  alias ReactiveProxy.Observatory.Schedule
+  alias ReactiveProxy.Observatory.ScheduleWorker
+  alias ReactiveProxy.Observatory.Target
+
+  @actor ReactiveProxy.SystemActor.new()
+
+  # A minute where "*/2" matches (even minute)
+  @even_minute ~U[2026-07-25 12:04:00Z]
+  # A minute where "*/2" does not match
+  @odd_minute ~U[2026-07-25 12:05:00Z]
+
+  setup do
+    features = Application.get_env(:reactive_proxy, :features, %{})
+    Application.put_env(:reactive_proxy, :features, Map.put(features, :observatory_enabled, true))
+
+    on_exit(fn ->
+      Application.put_env(:reactive_proxy, :features, features)
+    end)
+
+    target =
+      Target
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          name: "sw-target-#{System.unique_integer([:positive])}",
+          proxy_host: "127.0.0.1",
+          phoenix_host: "127.0.0.1"
+        },
+        actor: @actor
+      )
+      |> Ash.create!()
+
+    {:ok, target: target}
+  end
+
+  defp create_schedule(target, attrs) do
+    base = %{
+      name: "sw-#{System.unique_integer([:positive])}",
+      cron_schedule: "*/2 * * * *",
+      test_type: :system,
+      target_id: target.id
+    }
+
+    Schedule
+    |> Ash.Changeset.for_create(:create, Map.merge(base, attrs), actor: @actor)
+    |> Ash.create!()
+  end
+
+  describe "due?/2" do
+    test "matches when the cron fires at the given minute" do
+      assert ScheduleWorker.due?("*/2 * * * *", @even_minute)
+      refute ScheduleWorker.due?("*/2 * * * *", @odd_minute)
+    end
+
+    test "invalid cron logs and returns false (never raises)" do
+      refute ScheduleWorker.due?("garbage", @even_minute)
+    end
+  end
+
+  describe "schedule_due_schedules/1" do
+    test "enqueues an execute job for a due schedule", %{target: target} do
+      schedule = create_schedule(target, %{})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok = ScheduleWorker.schedule_due_schedules(@even_minute)
+
+        assert_enqueued(
+          worker: ScheduleWorker,
+          args: %{"action" => "execute", "schedule_id" => schedule.id}
+        )
+      end)
+    end
+
+    test "does not enqueue when the cron does not match", %{target: target} do
+      create_schedule(target, %{})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok = ScheduleWorker.schedule_due_schedules(@odd_minute)
+        refute_enqueued(worker: ScheduleWorker)
+      end)
+    end
+
+    test "skips disabled schedules", %{target: target} do
+      create_schedule(target, %{enabled: false})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok = ScheduleWorker.schedule_due_schedules(@even_minute)
+        refute_enqueued(worker: ScheduleWorker)
+      end)
+    end
+
+    test "a schedule with an invalid stored cron is skipped without crashing", %{target: target} do
+      # Bypass save-time validation by writing the row directly (simulates
+      # legacy/corrupted data)
+      schedule = create_schedule(target, %{})
+
+      import Ecto.Query
+
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(s in "observatory_schedules", where: s.id == type(^schedule.id, :binary_id)),
+          set: [cron_schedule: "not a cron"]
+        )
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok = ScheduleWorker.schedule_due_schedules(@even_minute)
+        refute_enqueued(worker: ScheduleWorker)
+      end)
+    end
+  end
+
+  describe "execute action" do
+    test "enqueues PullWorker with schedule/target/type args", %{target: target} do
+      schedule = create_schedule(target, %{test_type: :load, options: %{"payloads" => ["small"]}})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(ScheduleWorker, %{
+                   "action" => "execute",
+                   "schedule_id" => schedule.id
+                 })
+
+        assert_enqueued(
+          worker: ReactiveProxy.Observatory.PullWorker,
+          args: %{
+            "test_type" => "load",
+            "schedule_id" => schedule.id,
+            "target_id" => target.id
+          }
+        )
+      end)
+    end
+
+    test "records last_run_at on the schedule", %{target: target} do
+      schedule = create_schedule(target, %{})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(ScheduleWorker, %{
+                   "action" => "execute",
+                   "schedule_id" => schedule.id
+                 })
+      end)
+
+      {:ok, reloaded} = Ash.get(Schedule, schedule.id, actor: @actor)
+      assert %DateTime{} = reloaded.last_run_at
+    end
+
+    test "a deleted schedule is a benign skip" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(ScheduleWorker, %{
+                   "action" => "execute",
+                   "schedule_id" => Ash.UUID.generate()
+                 })
+      end)
+    end
+
+    test "a disabled schedule is not executed", %{target: target} do
+      schedule = create_schedule(target, %{enabled: false})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(ScheduleWorker, %{
+                   "action" => "execute",
+                   "schedule_id" => schedule.id
+                 })
+
+        refute_enqueued(worker: ReactiveProxy.Observatory.PullWorker)
+      end)
+    end
+  end
+
+  describe "feature gating" do
+    test "tick is a no-op when observatory is disabled", %{target: target} do
+      features = Application.get_env(:reactive_proxy, :features, %{})
+
+      Application.put_env(
+        :reactive_proxy,
+        :features,
+        Map.put(features, :observatory_enabled, false)
+      )
+
+      create_schedule(target, %{})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok = perform_job(ScheduleWorker, %{})
+        refute_enqueued(worker: ScheduleWorker)
+      end)
+    end
+  end
+end

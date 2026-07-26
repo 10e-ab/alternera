@@ -15,13 +15,31 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     max_attempts: 3,
     unique: [period: 300, states: :incomplete]
 
+  require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Observatory.LocalTargetSeeder
   alias ReactiveProxy.Observatory.RestartWorker
+  alias ReactiveProxy.Observatory.Schedule
+  alias ReactiveProxy.Observatory.Target
   alias ReactiveProxy.Observatory.TestRun
   alias ReactiveProxy.Observatory.TestWorker
 
   @valid_test_types ~w(system load)
+
+  @doc """
+  True when this deployment can self-update: the source root is a git
+  checkout AND `mix` is on PATH. A compiled release satisfies neither, so
+  the pull → deps → compile → restart chain is skipped there (027, D4).
+  """
+  def self_update_capable?(root, find_executable \\ &System.find_executable/1) do
+    File.dir?(Path.join(root, ".git")) and find_executable.("mix") != nil
+  end
+
+  # Overridable in tests; a release could also point this at a checkout.
+  defp source_root do
+    Application.get_env(:reactive_proxy, :observatory_source_root) || File.cwd!()
+  end
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args, attempt: attempt}) do
@@ -60,22 +78,86 @@ defmodule ReactiveProxy.Observatory.PullWorker do
         Logger.info("Observatory PullWorker: skipping #{test_type} - already has an active run")
         :ok
 
-      trigger == :manual ->
-        do_manual_run(test_type, load_config, attempt)
-
       true ->
-        do_scheduled_run(test_type, load_config, attempt)
+        case resolve_target(args) do
+          {:ok, target} ->
+            ctx = %{
+              test_type: test_type,
+              trigger: trigger,
+              load_config: load_config,
+              target: target,
+              schedule_id: Map.get(args, "schedule_id")
+            }
+
+            dispatch_run(ctx, attempt)
+
+          {:error, reason} ->
+            Logger.error("Observatory PullWorker: cannot resolve target: #{inspect(reason)}")
+            {:error, reason}
+        end
     end
   end
 
+  defp dispatch_run(ctx, attempt) do
+    root = source_root()
+
+    cond do
+      not self_update_capable?(root) ->
+        Logger.info(
+          "Observatory PullWorker: compiled deployment detected (no git checkout/mix at #{root}), skipping self-update"
+        )
+
+        handle_no_changes(ctx, release_git_info(), false)
+
+      ctx.trigger == :manual ->
+        do_manual_run(ctx, root, attempt)
+
+      true ->
+        do_scheduled_run(ctx, root, attempt)
+    end
+  end
+
+  # Resolves the target for this run: explicit target_id arg, else the local
+  # target (seeding it on the fly if this deployment never booted with
+  # Observatory enabled before).
+  defp resolve_target(%{"target_id" => target_id}) when is_binary(target_id) do
+    case Ash.get(Target, target_id, actor: ReactiveProxy.SystemActor.new(), error?: false) do
+      {:ok, %Target{} = target} -> {:ok, target}
+      {:ok, nil} -> {:error, {:target_not_found, target_id}}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp resolve_target(_args) do
+    case Target
+         |> Ash.Query.filter(is_local == true)
+         |> Ash.Query.limit(1)
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [target | _]} -> {:ok, target}
+      {:ok, []} -> LocalTargetSeeder.seed()
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  # Git identity for runs on a deployment without a git checkout: the runner
+  # manifest carries the SHA/branch baked at image build.
+  defp release_git_info do
+    manifest = ReactiveProxy.Observatory.runner_manifest() || %{}
+
+    %{
+      sha: Map.get(manifest, "git_sha", "unknown"),
+      branch: Map.get(manifest, "git_branch", "release"),
+      message: ""
+    }
+  end
+
   # Manual triggers skip git fetch/pull and run tests directly against current code.
-  defp do_manual_run(test_type, load_config, attempt) do
-    project_root = File.cwd!()
+  defp do_manual_run(ctx, project_root, attempt) do
     dirty? = git_has_uncommitted_changes?(project_root)
 
     case get_git_info(project_root, dirty?) do
       {:ok, git_info} ->
-        handle_no_changes(test_type, :manual, git_info, load_config)
+        handle_no_changes(ctx, git_info, true)
 
       {:error, reason} ->
         Logger.error("Observatory PullWorker (manual) failed: #{inspect(reason)}")
@@ -89,8 +171,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   end
 
   # Scheduled triggers check for new code, pull if needed, then run tests.
-  defp do_scheduled_run(test_type, load_config, attempt) do
-    project_root = File.cwd!()
+  defp do_scheduled_run(ctx, project_root, attempt) do
     ssh_env = git_ssh_env()
     dirty? = git_has_uncommitted_changes?(project_root)
 
@@ -99,17 +180,9 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     with {:ok, has_changes} <- check_for_changes_safe(project_root, fetch_ok),
          {:ok, git_info} <- get_git_info(project_root, dirty?) do
       if has_changes do
-        handle_new_code(
-          project_root,
-          test_type,
-          :scheduled,
-          git_info,
-          ssh_env,
-          load_config,
-          dirty?
-        )
+        handle_new_code(ctx, project_root, git_info, ssh_env, dirty?)
       else
-        handle_no_changes(test_type, :scheduled, git_info, load_config)
+        handle_no_changes(ctx, git_info, true)
       end
     else
       {:error, reason} ->
@@ -123,14 +196,14 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp handle_new_code(project_root, test_type, trigger, git_info, ssh_env, load_config, dirty?) do
+  defp handle_new_code(ctx, project_root, git_info, ssh_env, dirty?) do
     Logger.info("Observatory: new commits detected, pulling changes")
 
     case git_pull(project_root, ssh_env) do
       {:ok, _} ->
         # Pull succeeded — finish the update (deps + compile) and restart the
         # app onto the new code before running the tests.
-        finish_update_and_run(project_root, test_type, trigger, load_config, dirty?)
+        finish_update_and_run(ctx, project_root, dirty?)
 
       {:error, reason} ->
         # We detected new commits but could NOT pull them (dirty working tree,
@@ -140,26 +213,26 @@ defmodule ReactiveProxy.Observatory.PullWorker do
         # CURRENT checked-out code, and flag the run STALE so the branch shown
         # in the UI makes the stuck/old-code state obvious to the user.
         Logger.warning(
-          "Observatory: git pull failed (#{inspect(reason)}); running #{test_type} tests " <>
+          "Observatory: git pull failed (#{inspect(reason)}); running #{ctx.test_type} tests " <>
             "against current code and marking the run STALE"
         )
 
-        handle_no_changes(test_type, trigger, mark_git_info_stale(git_info), load_config)
+        handle_no_changes(ctx, mark_git_info_stale(git_info), true)
     end
   end
 
   # Post-pull path: bring deps + build current, then restart onto the new code.
-  defp finish_update_and_run(project_root, test_type, trigger, load_config, dirty?) do
+  defp finish_update_and_run(ctx, project_root, dirty?) do
     with {:ok, _} <- run_deps_get(project_root),
          {:ok, _} <- run_compile(project_root),
          {:ok, updated_git_info} <- get_git_info(project_root, dirty?),
-         {:ok, run} <- create_test_run(test_type, trigger, updated_git_info) do
+         {:ok, run} <- create_test_run(ctx, updated_git_info, true) do
       broadcast_run_created(run.id)
 
       Logger.info("Observatory: enqueuing RestartWorker for run #{run.id}")
 
       restart_args =
-        Map.merge(load_config, %{"run_id" => run.id, "test_type" => test_type})
+        Map.merge(ctx.load_config, %{"run_id" => run.id, "test_type" => ctx.test_type})
 
       case restart_args
            |> RestartWorker.new(schedule_in: 10)
@@ -193,17 +266,17 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp handle_no_changes(test_type, trigger, git_info, load_config) do
-    Logger.info("Observatory: no new commits, running tests directly")
+  defp handle_no_changes(ctx, git_info, self_update_ran) do
+    Logger.info("Observatory: running #{ctx.test_type} tests directly")
 
-    case create_test_run(test_type, trigger, git_info) do
+    case create_test_run(ctx, git_info, self_update_ran) do
       {:ok, run} ->
         broadcast_run_created(run.id)
 
         Logger.info("Observatory: enqueuing TestWorker for run #{run.id}")
 
         worker_args =
-          Map.merge(load_config, %{"run_id" => run.id, "test_type" => test_type})
+          Map.merge(ctx.load_config, %{"run_id" => run.id, "test_type" => ctx.test_type})
 
         case worker_args
              |> TestWorker.new()
@@ -226,23 +299,64 @@ defmodule ReactiveProxy.Observatory.PullWorker do
     end
   end
 
-  defp create_test_run(test_type, trigger, git_info) when test_type in @valid_test_types do
+  defp create_test_run(%{test_type: test_type} = ctx, git_info, self_update_ran)
+       when test_type in @valid_test_types do
     type =
       case test_type do
         "system" -> :system
         "load" -> :load
       end
 
-    TestRun.create(
-      %{
-        type: type,
-        trigger: trigger,
-        git_sha: git_info.sha,
-        git_branch: git_info.branch,
-        git_commit_message: git_info.message
-      },
-      actor: ReactiveProxy.SystemActor.new()
-    )
+    result =
+      TestRun.create(
+        %{
+          type: type,
+          trigger: ctx.trigger,
+          git_sha: git_info.sha,
+          git_branch: git_info.branch,
+          git_commit_message: git_info.message,
+          target_id: ctx.target.id,
+          schedule_id: ctx.schedule_id,
+          self_update_ran: self_update_ran,
+          config: %{"target_snapshot" => TestWorker.target_snapshot(ctx.target)}
+        },
+        actor: ReactiveProxy.SystemActor.new()
+      )
+
+    with {:ok, run} <- result do
+      record_schedule_run(ctx.schedule_id, run.id)
+      {:ok, run}
+    end
+  end
+
+  # Points the triggering schedule at its most recent run (display metadata).
+  defp record_schedule_run(nil, _run_id), do: :ok
+
+  defp record_schedule_run(schedule_id, run_id) do
+    actor = ReactiveProxy.SystemActor.new()
+
+    with {:ok, %Schedule{} = schedule} <-
+           Ash.get(Schedule, schedule_id, actor: actor, error?: false),
+         {:ok, _} <-
+           schedule
+           |> Ash.Changeset.for_update(
+             :record_run,
+             %{last_run_at: DateTime.utc_now(), last_run_id: run_id},
+             actor: actor
+           )
+           |> Ash.update() do
+      :ok
+    else
+      {:ok, nil} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory PullWorker: failed to record run #{run_id} on schedule #{schedule_id}: #{inspect(error)}"
+        )
+
+        :ok
+    end
   end
 
   # Attempts git fetch but treats failure as non-fatal.

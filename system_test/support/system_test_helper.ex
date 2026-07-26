@@ -269,16 +269,24 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Get the API key for the system test tenant.
   Returns the raw API key string that can be used in Bearer authentication.
 
-  The API key must be created through the UI and saved to the file
-  .system_test_api_key in the project root. The file is not tracked by git.
+  Sources, in order:
+  1. `TEST_API_KEY` env var — how Observatory (027) passes the target's key;
+     the release runner bundle deliberately ships no key file.
+  2. The `.system_test_api_key` file in the project root (dev convenience,
+     not tracked by git).
 
-  If no API key file exists, raises an error with instructions.
+  Raises with instructions when neither is available.
   """
   def get_system_test_api_key do
     # Check if we have a cached API key in the process dictionary
     case Process.get(:system_test_api_key) do
       nil ->
-        api_key = load_api_key_from_file()
+        api_key =
+          case System.get_env("TEST_API_KEY") do
+            key when is_binary(key) and key != "" -> key
+            _ -> load_api_key_from_file()
+          end
+
         Process.put(:system_test_api_key, api_key)
         api_key
 

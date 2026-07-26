@@ -700,21 +700,18 @@ config :phoenix, :put_secure_browser_headers, %{
 # Configure timezone database
 config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
 
-# Observatory workers are omitted entirely when env vars are unset, rather than
-# using a "never fires" cron sentinel. This avoids relying on Oban's handling of
-# impossible dates (e.g. "0 0 31 2 *") which is an undocumented behaviour.
-# NOTE: If you enable OBSERVATORY_SYSTEM_CRON or OBSERVATORY_LOAD_CRON, also
-# set OBSERVATORY_CLEANUP_CRON (e.g. "*/5 * * * *") to clean up stuck runs.
+# Observatory scheduling (027): test schedules live in the DB
+# (Observatory.Schedule, edited in the UI) and are evaluated by the minutely
+# ScheduleWorker tick — the old OBSERVATORY_SYSTEM_CRON/OBSERVATORY_LOAD_CRON
+# env vars are retired (they were compile-time and never worked in releases;
+# see docs/OBSERVATORY_COMPILED_MODE.md for the migration note). Both entries
+# below are constant, so compile-time config is fine; the workers no-op when
+# the :observatory_enabled feature flag is off.
 observatory_crontab =
   [
-    {System.get_env("OBSERVATORY_SYSTEM_CRON"), ReactiveProxy.Observatory.PullWorker,
-     args: %{"test_type" => "system"}},
-    {System.get_env("OBSERVATORY_LOAD_CRON"), ReactiveProxy.Observatory.PullWorker,
-     args: %{"test_type" => "load"}},
-    {System.get_env("OBSERVATORY_CLEANUP_CRON", "*/5 * * * *"),
-     ReactiveProxy.Observatory.StuckRunCleanupWorker}
+    {"* * * * *", ReactiveProxy.Observatory.ScheduleWorker},
+    {"*/5 * * * *", ReactiveProxy.Observatory.StuckRunCleanupWorker}
   ]
-  |> Enum.reject(&is_nil(elem(&1, 0)))
 
 # Disable Oban.Met auto-start so we can supervise it ourselves with tuned
 # options (reporter check_interval raised from the 1s default to 5s to cut
