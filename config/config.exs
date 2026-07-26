@@ -754,7 +754,11 @@ config :reactive_proxy, Oban,
     maintenance: 1,
     probes: 5,
     scenarios: 3,
-    observatory: 1
+    observatory: 1,
+    # Schedule tick/dispatch must never queue behind a multi-minute test run
+    # on :observatory (concurrency 1) — a delayed tick misses its minute and
+    # silently skips exact-minute schedules
+    observatory_scheduler: 1
   ]
 
 # Import environment specific config. This must remain at the bottom

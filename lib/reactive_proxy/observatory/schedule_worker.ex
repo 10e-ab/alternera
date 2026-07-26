@@ -10,10 +10,17 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
   Double-firing is prevented by minute-granularity cron matching plus Oban
   uniqueness on the execute job (`keys: [:schedule_id]`, 60s). Respects the
   :observatory_enabled feature flag.
+
+  Runs on its own `:observatory_scheduler` queue, NOT `:observatory` — that
+  queue has concurrency 1 and is occupied for minutes by an executing
+  TestWorker, which would delay the tick past its minute and silently skip
+  exact-minute schedules (`due?/2` evaluates against the tick's actual
+  execution time). Tick and execute-dispatch are both lightweight; only
+  PullWorker/TestWorker belong on the serialized run queue.
   """
 
   use Oban.Worker,
-    queue: :observatory,
+    queue: :observatory_scheduler,
     max_attempts: 1,
     unique: [period: 50, states: :incomplete]
 

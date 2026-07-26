@@ -51,29 +51,27 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
     run_id = Map.fetch!(args, "run_id")
-    test_type = Map.get(args, "test_type", "system")
 
-    with {:ok, target} <- resolve_run_target(run_id),
+    with {:ok, test_type} <- parse_test_type(run_id, Map.get(args, "test_type", "system")),
+         {:ok, target} <- resolve_run_target(run_id),
          :ok <- ensure_runner_available(),
-         :ok <- wait_for_health(target) do
+         :ok <- wait_for_health(target, test_type) do
       case test_type do
-        "system" ->
-          run_system_tests(run_id, args, target)
-
-        "load" ->
-          run_load_tests(run_id, args, target)
-
-        other ->
-          Logger.error(
-            "Observatory TestWorker: unknown test type #{inspect(other)} for run #{run_id}"
-          )
-
-          handle_precheck_failure(run_id, {:unknown_test_type, other})
+        :system -> run_system_tests(run_id, args, target)
+        :load -> run_load_tests(run_id, args, target)
       end
     else
       {:error, reason} ->
         handle_precheck_failure(run_id, reason)
     end
+  end
+
+  defp parse_test_type(_run_id, "system"), do: {:ok, :system}
+  defp parse_test_type(_run_id, "load"), do: {:ok, :load}
+
+  defp parse_test_type(run_id, other) do
+    Logger.error("Observatory TestWorker: unknown test type #{inspect(other)} for run #{run_id}")
+    {:error, {:unknown_test_type, other}}
   end
 
   # The target a run executes against travels ON the run (stamped by
@@ -124,13 +122,16 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  # Pre-run health triage (FR-014). Polls the target's health endpoint —
+  # Pre-run health triage (FR-014). Requires the key MATCHING the test type
+  # up front — a system run on a load-only target must fail immediately with
+  # the missing-key triage message, not burn the health-poll window and then
+  # crash in build_runner_env. Polls the target's health endpoint —
   # generously for the local target (the dev restart chain may still be
   # booting), briefly for remote targets — then verifies the test-mode API is
   # mounted. Auth failures short-circuit immediately: retrying a 401 is
   # pointless.
-  defp wait_for_health(%Target{} = target) do
-    with {:ok, api_key} <- health_api_key(target),
+  defp wait_for_health(%Target{} = target, test_type) do
+    with {:ok, api_key} <- required_api_key(target, test_type),
          base_url = api_base_url(target),
          :ok <- poll_health(base_url, api_key, health_deadline(target)) do
       probe_test_mode(base_url, api_key, nil)
@@ -199,19 +200,6 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       {:ok, %{status: status}} when status in [403, 404] -> {:error, :not_test_enabled}
       {:ok, %{status: status}} -> {:error, {:unhealthy, status}}
       {:error, _} -> {:error, :unreachable}
-    end
-  end
-
-  # Health probes authenticate with whichever key the target has (system
-  # preferred — it matches the health check's historical key).
-  defp health_api_key(%Target{} = target) do
-    with {:ok, nil} <- Target.get_decrypted_system_api_key(target),
-         {:ok, nil} <- Target.get_decrypted_load_api_key(target) do
-      Logger.error("Observatory: target #{target.name} has no API key configured")
-      {:error, {:missing_api_key, :any}}
-    else
-      {:ok, key} when is_binary(key) -> {:ok, key}
-      {:error, :decrypt_failed} -> {:error, {:decrypt_failed, target.name}}
     end
   end
 

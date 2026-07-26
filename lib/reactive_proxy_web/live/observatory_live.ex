@@ -919,7 +919,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       {:error, error} ->
         Logger.error("Observatory: failed to save target: #{inspect(error)}")
         errors = ash_form_errors(error)
-        socket = assign(socket, target_form: to_form(params, as: :target, errors: errors))
+
+        # Never round-trip the write-only API keys back into the rendered
+        # password inputs — a failed save must not leak the typed plaintext
+        # into the HTML/socket diff (operator retypes the key instead).
+        safe_params = Map.drop(params, ["system_api_key", "load_api_key"])
+        socket = assign(socket, target_form: to_form(safe_params, as: :target, errors: errors))
 
         socket =
           if errors == [] do
