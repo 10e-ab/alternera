@@ -893,6 +893,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # above the specific handlers below so it intercepts for non-admins.
   def handle_event(event, _params, %{assigns: %{admin?: false}} = socket)
       when event in @admin_only_events do
+    # Audit trail: the UI hides these controls, so a non-admin firing the
+    # event means a hand-crafted LiveView message — security-relevant.
+    user = socket.assigns[:current_user]
+
+    Logger.warning(
+      "Observatory: non-admin user #{inspect(user && user.id)} " <>
+        "(#{inspect(user && to_string(user.email))}) attempted admin-only event #{inspect(event)}"
+    )
+
     # notify_error = put_flash(:error, ...) + toast push_event, so the
     # refusal is actually visible (flash_group renders no flash HTML).
     {:noreply, notify_error(socket, "Administrator access required")}
@@ -1442,6 +1451,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   # Ash error translation for map-backed forms
+
+  # Translates a form field's first error into a plain string for the
+  # reactive_input/select components (core <.input> did this internally).
+  defp field_error(%Phoenix.HTML.FormField{errors: [{msg, vars} | _]}) when is_binary(msg) do
+    Enum.reduce(vars, msg, fn {key, value}, acc ->
+      String.replace(acc, "%{#{key}}", error_var_to_string(value))
+    end)
+  end
+
+  defp field_error(%Phoenix.HTML.FormField{}), do: nil
+
+  defp error_var_to_string(value) when is_binary(value), do: value
+  defp error_var_to_string(value) when is_atom(value) or is_number(value), do: to_string(value)
+  defp error_var_to_string(value), do: inspect(value)
 
   defp ash_form_errors(%{errors: errors}) when is_list(errors) do
     Enum.flat_map(errors, fn
@@ -3720,80 +3743,137 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       size="lg"
     >
       <:body>
-        <.form for={@form} id="target-form" phx-submit="save_target">
-          <.input field={@form[:name]} type="text" label="Name" required />
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
-            <.input field={@form[:proxy_host]} type="text" label="Proxy Host" required />
-            <.input
-              field={@form[:proxy_port]}
-              type="number"
-              label="Proxy Port"
-              min="1"
-              max="65535"
-              required
-            />
-            <.input
-              field={@form[:phoenix_scheme]}
-              type="select"
-              label="Phoenix Scheme"
-              options={[{"http", "http"}, {"https", "https"}]}
-            />
-            <.input field={@form[:phoenix_host]} type="text" label="Phoenix Host" required />
-            <.input
-              field={@form[:phoenix_port]}
-              type="number"
-              label="Phoenix Port"
-              min="1"
-              max="65535"
-              required
-            />
-            <.input
-              field={@form[:telemetry_node]}
+        <.form for={@form} id="target-form" phx-submit="save_target" class="space-y-4">
+          <.reactive_input
+            label="Name"
+            type="text"
+            id={@form[:name].id}
+            name={@form[:name].name}
+            value={@form[:name].value}
+            error={field_error(@form[:name])}
+            required
+          />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <.reactive_input
+              label="Proxy Host"
               type="text"
+              id={@form[:proxy_host].id}
+              name={@form[:proxy_host].name}
+              value={@form[:proxy_host].value}
+              error={field_error(@form[:proxy_host])}
+              required
+            />
+            <.reactive_input
+              label="Proxy Port"
+              type="number"
+              id={@form[:proxy_port].id}
+              name={@form[:proxy_port].name}
+              value={@form[:proxy_port].value}
+              error={field_error(@form[:proxy_port])}
+              min="1"
+              max="65535"
+              required
+            />
+            <.reactive_select
+              label="Phoenix Scheme"
+              id={@form[:phoenix_scheme].id}
+              name={@form[:phoenix_scheme].name}
+              value={@form[:phoenix_scheme].value}
+              options={[{"http", "http"}, {"https", "https"}]}
+              error={field_error(@form[:phoenix_scheme])}
+            />
+            <.reactive_input
+              label="Phoenix Host"
+              type="text"
+              id={@form[:phoenix_host].id}
+              name={@form[:phoenix_host].name}
+              value={@form[:phoenix_host].value}
+              error={field_error(@form[:phoenix_host])}
+              required
+            />
+            <.reactive_input
+              label="Phoenix Port"
+              type="number"
+              id={@form[:phoenix_port].id}
+              name={@form[:phoenix_port].name}
+              value={@form[:phoenix_port].value}
+              error={field_error(@form[:phoenix_port])}
+              min="1"
+              max="65535"
+              required
+            />
+            <.reactive_input
               label="Telemetry Node"
+              type="text"
+              id={@form[:telemetry_node].id}
+              name={@form[:telemetry_node].name}
+              value={@form[:telemetry_node].value}
+              error={field_error(@form[:telemetry_node])}
               placeholder="reactive_proxy@127.0.0.1"
             />
-            <.input
-              field={@form[:test_auth_mode]}
-              type="select"
+            <.reactive_select
               label="Test Auth Mode"
+              id={@form[:test_auth_mode].id}
+              name={@form[:test_auth_mode].name}
+              value={@form[:test_auth_mode].value}
               options={[
-                {"Auto (basic for remote, IP for local)", "auto"},
-                {"Source-IP binding", "ip"},
-                {"Basic auth (minted per run)", "basic"}
+                {"auto", "Auto (basic for remote, IP for local)"},
+                {"ip", "Source-IP binding"},
+                {"basic", "Basic auth (minted per run)"}
               ]}
+              error={field_error(@form[:test_auth_mode])}
             />
-            <.input
-              field={@form[:system_tenant_id]}
-              type="text"
+            <.reactive_input
               label="System Tenant ID"
-              placeholder="Tenant UUID on the target instance"
-            />
-            <.input
-              field={@form[:load_tenant_id]}
               type="text"
-              label="Load Tenant ID"
+              id={@form[:system_tenant_id].id}
+              name={@form[:system_tenant_id].name}
+              value={@form[:system_tenant_id].value}
+              error={field_error(@form[:system_tenant_id])}
               placeholder="Tenant UUID on the target instance"
             />
-            <.input
-              field={@form[:system_api_key]}
-              type="password"
+            <.reactive_input
+              label="Load Tenant ID"
+              type="text"
+              id={@form[:load_tenant_id].id}
+              name={@form[:load_tenant_id].name}
+              value={@form[:load_tenant_id].value}
+              error={field_error(@form[:load_tenant_id])}
+              placeholder="Tenant UUID on the target instance"
+            />
+            <.reactive_input
               label="System API Key"
+              type="password"
+              id={@form[:system_api_key].id}
+              name={@form[:system_api_key].name}
+              value={@form[:system_api_key].value}
+              error={field_error(@form[:system_api_key])}
               autocomplete="new-password"
               placeholder={if(@editing, do: "unchanged", else: nil)}
             />
-            <.input
-              field={@form[:load_api_key]}
-              type="password"
+            <.reactive_input
               label="Load API Key"
+              type="password"
+              id={@form[:load_api_key].id}
+              name={@form[:load_api_key].name}
+              value={@form[:load_api_key].value}
+              error={field_error(@form[:load_api_key])}
               autocomplete="new-password"
               placeholder={if(@editing, do: "unchanged", else: nil)}
             />
           </div>
-          <p :if={@editing} class="text-xs text-gray-500 -mt-1 mb-2">
+          <p :if={@editing} class="text-xs text-gray-500 dark:text-gray-400 -mt-2">
             Leave an API key blank to keep the stored key.
           </p>
-          <.input field={@form[:enabled]} type="checkbox" label="Enabled" />
+          <div>
+            <input type="hidden" name={@form[:enabled].name} value="false" />
+            <.reactive_checkbox
+              label="Enabled"
+              id={@form[:enabled].id}
+              name={@form[:enabled].name}
+              checked={Phoenix.HTML.Form.normalize_value("checkbox", @form[:enabled].value)}
+            />
+          </div>
           <div class="mt-4 flex justify-end gap-3">
             <button
               type="button"
@@ -3837,40 +3917,54 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           id="schedule-form"
           phx-change="validate_schedule"
           phx-submit="save_schedule"
+          class="space-y-4"
         >
-          <.input field={@form[:name]} type="text" label="Name" required />
-          <.input
-            field={@form[:cron_schedule]}
+          <.reactive_input
+            label="Name"
             type="text"
-            label="Cron Expression"
-            placeholder="0 2 * * *"
+            id={@form[:name].id}
+            name={@form[:name].name}
+            value={@form[:name].value}
+            error={field_error(@form[:name])}
             required
           />
-          <p class="text-xs text-gray-500 -mt-1 mb-2">
-            Standard cron (minute hour day month weekday) — e.g.
-            <code class="font-mono">0 2 * * *</code>
-            runs daily at 02:00.
-          </p>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
-            <.input
-              field={@form[:test_type]}
-              type="select"
+          <.reactive_input
+            label="Cron Expression"
+            type="text"
+            id={@form[:cron_schedule].id}
+            name={@form[:cron_schedule].name}
+            value={@form[:cron_schedule].value}
+            error={field_error(@form[:cron_schedule])}
+            placeholder="0 2 * * *"
+            help="Standard cron (minute hour day month weekday) — e.g. 0 2 * * * runs daily at 02:00."
+            required
+          />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <.reactive_select
               label="Test Type"
-              options={[{"Load", "load"}, {"System", "system"}]}
+              id={@form[:test_type].id}
+              name={@form[:test_type].name}
+              value={@form[:test_type].value}
+              options={[{"load", "Load"}, {"system", "System"}]}
+              error={field_error(@form[:test_type])}
             />
-            <.input
-              field={@form[:target_id]}
-              type="select"
+            <.reactive_select
               label="Target"
+              id={@form[:target_id].id}
+              name={@form[:target_id].name}
+              value={@form[:target_id].value}
               prompt="Select target"
-              options={Enum.map(@active_targets, &{&1.name, &1.id})}
+              options={Enum.map(@active_targets, &{&1.id, &1.name})}
+              error={field_error(@form[:target_id])}
               required
             />
           </div>
           <%= if @form[:test_type].value == "load" do %>
-            <div class="mb-2">
-              <span class="label mb-1 text-sm">Protocols</span>
-              <div class="mt-1 space-y-1 max-h-[140px] overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-md p-2">
+            <div>
+              <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Protocols
+              </span>
+              <div class="space-y-1 max-h-[140px] overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-md p-2">
                 <label
                   :for={protocol <- @load_test_protocols}
                   class="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
@@ -3880,15 +3974,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     name="schedule[protocols][]"
                     value={protocol}
                     checked={protocol in List.wrap(@form[:protocols].value || [])}
-                    class="rounded border-gray-300 dark:border-gray-600"
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
                 </label>
               </div>
             </div>
-            <div class="mb-2">
-              <span class="label mb-1 text-sm">Payload Sizes</span>
-              <div class="mt-1 flex gap-4">
+            <div>
+              <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Payload Sizes
+              </span>
+              <div class="flex gap-4">
                 <label
                   :for={payload <- @valid_payloads}
                   class="flex items-center gap-1.5 cursor-pointer text-sm"
@@ -3898,29 +3994,42 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     name="schedule[payloads][]"
                     value={payload}
                     checked={payload in List.wrap(@form[:payloads].value || [])}
-                    class="rounded border-gray-300 dark:border-gray-600"
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{String.capitalize(payload)}</span>
                 </label>
               </div>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
-              <.input
-                field={@form[:warmup]}
-                type="select"
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <.reactive_select
                 label="Warmup Rounds"
+                id={@form[:warmup].id}
+                name={@form[:warmup].name}
+                value={@form[:warmup].value}
                 options={@warmup_options}
+                error={field_error(@form[:warmup])}
               />
-              <.input
-                field={@form[:multiplier]}
-                type="number"
+              <.reactive_input
                 label="Multiplier"
+                type="number"
+                id={@form[:multiplier].id}
+                name={@form[:multiplier].name}
+                value={@form[:multiplier].value}
+                error={field_error(@form[:multiplier])}
                 min="1"
                 max="100"
               />
             </div>
           <% end %>
-          <.input field={@form[:enabled]} type="checkbox" label="Enabled" />
+          <div>
+            <input type="hidden" name={@form[:enabled].name} value="false" />
+            <.reactive_checkbox
+              label="Enabled"
+              id={@form[:enabled].id}
+              name={@form[:enabled].name}
+              checked={Phoenix.HTML.Form.normalize_value("checkbox", @form[:enabled].value)}
+            />
+          </div>
           <div class="mt-4 flex justify-end gap-3">
             <button
               type="button"

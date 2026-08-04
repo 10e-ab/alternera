@@ -138,6 +138,34 @@ defmodule ReactiveProxy.Observatory.TargetTest do
     end
   end
 
+  describe "read policy (defense-in-depth, PR #70 review)" do
+    test "non-admin actors see no targets (read policy filters everything)" do
+      {:ok, _} = create_target(%{name: "policy-#{System.unique_integer([:positive])}"})
+
+      regular_user = %ReactiveProxy.Accounts.User{is_super_admin: false}
+      assert {:ok, []} = Ash.read(Target, actor: regular_user)
+
+      # Anonymous actor: filtered empty or outright forbidden — either way,
+      # nothing is exposed
+      assert match?({:ok, []}, Ash.read(Target, actor: nil)) or
+               match?({:error, %Ash.Error.Forbidden{}}, Ash.read(Target, actor: nil))
+    end
+  end
+
+  describe "is_local immutability" do
+    test "update refuses is_local (would defeat destroy protection)" do
+      {:ok, local} = create_target(%{name: "immutable-local", is_local: true})
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               local
+               |> Ash.Changeset.for_update(:update, %{is_local: false}, actor: @actor)
+               |> Ash.update()
+
+      {:ok, reloaded} = Ash.get(Target, local.id, actor: @actor)
+      assert reloaded.is_local == true
+    end
+  end
+
   describe "active read" do
     test "excludes disabled targets" do
       {:ok, enabled} = create_target(%{name: "on-#{System.unique_integer([:positive])}"})

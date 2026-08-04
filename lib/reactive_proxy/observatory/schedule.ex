@@ -85,8 +85,10 @@ defmodule ReactiveProxy.Observatory.Schedule do
       authorize_if always()
     end
 
+    # Same defense-in-depth as Target (schedules embed target references and
+    # run options): system actor or super-admin only
     policy action_type(:read) do
-      authorize_if always()
+      authorize_if actor_attribute_equals(:is_super_admin, true)
     end
   end
 

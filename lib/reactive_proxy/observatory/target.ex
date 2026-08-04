@@ -83,9 +83,11 @@ defmodule ReactiveProxy.Observatory.Target do
       primary? true
       require_atomic? false
 
+      # :is_local deliberately NOT accepted — it is set once by
+      # LocalTargetSeeder at create; letting update flip it would defeat the
+      # local-target destroy protection (review finding on PR #70)
       accept [
         :name,
-        :is_local,
         :proxy_host,
         :proxy_port,
         :phoenix_scheme,
@@ -129,8 +131,13 @@ defmodule ReactiveProxy.Observatory.Target do
       authorize_if always()
     end
 
+    # Defense-in-depth (review finding on PR #70): targets are operator-level
+    # data (remote hosts, tenant refs, stored credentials). All current call
+    # sites read via the system actor; a super-admin dashboard user is the
+    # only real-person actor ever allowed directly. Everything else is denied
+    # even if a future call site forgets to gate.
     policy action_type(:read) do
-      authorize_if always()
+      authorize_if actor_attribute_equals(:is_super_admin, true)
     end
   end
 

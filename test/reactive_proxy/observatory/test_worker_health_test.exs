@@ -37,6 +37,20 @@ defmodule ReactiveProxy.Observatory.TestWorkerHealthTest do
     def call(conn, _opts), do: send_resp(conn, 403, "test mode disabled")
   end
 
+  defmodule RedirectPlug do
+    @moduledoc "Simulates a prod release's force_ssl redirect for non-localhost hosts."
+    @behaviour Plug
+    import Plug.Conn
+
+    def init(opts), do: opts
+
+    def call(conn, _opts) do
+      conn
+      |> put_resp_header("location", "https://example.invalid/")
+      |> send_resp(301, "")
+    end
+  end
+
   defp start_stub(plug) do
     {:ok, pid} =
       Bandit.start_link(
@@ -80,6 +94,12 @@ defmodule ReactiveProxy.Observatory.TestWorkerHealthTest do
     test "connection refused → :unreachable" do
       assert {:error, :unreachable} = TestWorker.probe_health(closed_port_url(), "key")
     end
+
+    test "force_ssl redirect → :https_redirect (NOT a misleading :unreachable)" do
+      base_url = start_stub(RedirectPlug)
+      assert {:error, :https_redirect} = TestWorker.probe_health(base_url, "key")
+      assert {:error, :https_redirect} = TestWorker.probe_test_mode(base_url, "key", nil)
+    end
   end
 
   describe "probe_test_mode/3" do
@@ -111,11 +131,11 @@ defmodule ReactiveProxy.Observatory.TestWorkerHealthTest do
   describe "failure messages" do
     test "each triage outcome produces a distinct human message" do
       messages =
-        for reason <- [:unreachable, :auth_failed, :not_test_enabled] do
+        for reason <- [:unreachable, :auth_failed, :not_test_enabled, :https_redirect] do
           TestWorker.health_failure_message(reason)
         end
 
-      assert length(Enum.uniq(messages)) == 3
+      assert length(Enum.uniq(messages)) == 4
       assert Enum.all?(messages, &is_binary/1)
     end
   end

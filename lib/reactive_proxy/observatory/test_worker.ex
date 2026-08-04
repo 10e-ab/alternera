@@ -168,14 +168,19 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   Returns `:ok`, or `{:error, :auth_failed | {:unhealthy, status} | :unreachable}`.
   """
   def probe_health(base_url, api_key) do
+    # redirect: false — a prod release force_ssl-redirects any non-localhost
+    # host to https; following it (Req's default) turns a clear
+    # misconfiguration into a misleading :unreachable on port 443.
     case Req.get("#{base_url}/api/system/health",
            headers: [{"authorization", "Bearer #{api_key}"}],
            receive_timeout: 5_000,
            connect_options: [timeout: 5_000],
-           retry: false
+           retry: false,
+           redirect: false
          ) do
       {:ok, %{status: 200}} -> :ok
       {:ok, %{status: status}} when status in [401, 403] -> {:error, :auth_failed}
+      {:ok, %{status: status}} when status in [301, 302, 307, 308] -> {:error, :https_redirect}
       {:ok, %{status: status}} -> {:error, {:unhealthy, status}}
       {:error, _} -> {:error, :unreachable}
     end
@@ -193,11 +198,13 @@ defmodule ReactiveProxy.Observatory.TestWorker do
            headers: [{"authorization", "Bearer #{api_key}"}],
            receive_timeout: 5_000,
            connect_options: [timeout: 5_000],
-           retry: false
+           retry: false,
+           redirect: false
          ) do
       {:ok, %{status: status}} when status in 200..299 -> :ok
       {:ok, %{status: 401}} -> {:error, :auth_failed}
       {:ok, %{status: status}} when status in [403, 404] -> {:error, :not_test_enabled}
+      {:ok, %{status: status}} when status in [301, 302, 307, 308] -> {:error, :https_redirect}
       {:ok, %{status: status}} -> {:error, {:unhealthy, status}}
       {:error, _} -> {:error, :unreachable}
     end
@@ -239,6 +246,11 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   def health_failure_message(:not_test_enabled),
     do:
       "Target is not test-enabled: /api/test/* refused (set TEST_MODE_ENABLED=true on the target instance)"
+
+  def health_failure_message(:https_redirect),
+    do:
+      "Target redirected the health check to HTTPS (force_ssl): use scheme https, " <>
+        "or a phoenix host the target's force_ssl exempts (releases exempt only \"localhost\")"
 
   def health_failure_message(:runner_not_available),
     do:
