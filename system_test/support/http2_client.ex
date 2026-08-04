@@ -18,10 +18,24 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
 
   require Logger
 
+  alias ReactiveProxy.SystemTest.TestIdentity
+
   # Environment variable support for remote testing
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @default_timeout 10_000
+
+  # Identity-aware CONNECT proxy tuple + auth headers (feature 027):
+  # in ip mode this binds the client_ip source address and sends no
+  # proxy-authorization; in basic mode there is no source bind and the
+  # minted Basic credentials ride the CONNECT via Mint's :proxy_headers.
+  defp proxy_tuple(client_ip) do
+    transport_opts = if client_ip, do: [ip: client_ip], else: []
+    {:http, @proxy_host, @proxy_port, [transport_opts: transport_opts]}
+  end
+
+  defp default_client_ip, do: TestIdentity.client_ip(:primary)
+  defp proxy_auth_headers, do: TestIdentity.proxy_auth_headers(:primary)
 
   @doc """
   Make an HTTP/2 request through the proxy.
@@ -34,7 +48,8 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     - `:headers` - Additional headers (default: [])
     - `:body` - Request body (default: nil)
     - `:timeout` - Request timeout in ms (default: 10000)
-    - `:client_ip` - Source IP for proxy auth (default: {127, 0, 0, 3})
+    - `:client_ip` - Source IP for proxy auth (default: TestIdentity.client_ip/1 —
+      {127, 0, 0, 3} in ip mode, no bind in basic mode)
 
   ## Returns
     - `{:ok, %{status: integer, headers: list, body: binary, protocol: atom}}`
@@ -54,13 +69,14 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     headers = Keyword.get(opts, :headers, [])
     body = Keyword.get(opts, :body, nil)
     timeout = Keyword.get(opts, :timeout, @default_timeout)
-    client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
+    client_ip = Keyword.get(opts, :client_ip, default_client_ip())
 
     # Connect through proxy using CONNECT tunnel
-    proxy = {:http, @proxy_host, @proxy_port, [transport_opts: [ip: client_ip]]}
+    proxy = proxy_tuple(client_ip)
 
     connect_opts = [
       proxy: proxy,
+      proxy_headers: proxy_auth_headers(),
       # Allow both HTTP/2 and HTTP/1.1, preferring HTTP/2
       protocols: [:http2, :http1],
       # Use a large initial window to reduce flow control cycles for large files
@@ -103,7 +119,8 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     - `:port` - Target port (required)
     - `:requests` - List of request specs: `[%{path: "/a", method: "GET"}, ...]`
     - `:timeout` - Overall timeout in ms (default: 30000)
-    - `:client_ip` - Source IP for proxy auth (default: {127, 0, 0, 3})
+    - `:client_ip` - Source IP for proxy auth (default: TestIdentity.client_ip/1 —
+      {127, 0, 0, 3} in ip mode, no bind in basic mode)
 
   ## Returns
     - `{:ok, [%{status: integer, headers: list, body: binary, stream_id: integer}, ...]}`
@@ -114,12 +131,13 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     port = Keyword.fetch!(opts, :port)
     requests = Keyword.fetch!(opts, :requests)
     timeout = Keyword.get(opts, :timeout, 30_000)
-    client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
+    client_ip = Keyword.get(opts, :client_ip, default_client_ip())
 
-    proxy = {:http, @proxy_host, @proxy_port, [transport_opts: [ip: client_ip]]}
+    proxy = proxy_tuple(client_ip)
 
     connect_opts = [
       proxy: proxy,
+      proxy_headers: proxy_auth_headers(),
       # Force HTTP/2 only for multiplexing tests
       protocols: [:http2],
       transport_opts: [
@@ -492,7 +510,8 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     - `:port` - Target port (required)
     - `:requests` - List of request specs: `[%{path: "/a", method: "GET"}, ...]`
     - `:timeout` - Per-request timeout in ms (default: 10000)
-    - `:client_ip` - Source IP for proxy auth (default: {127, 0, 0, 3})
+    - `:client_ip` - Source IP for proxy auth (default: TestIdentity.client_ip/1 —
+      {127, 0, 0, 3} in ip mode, no bind in basic mode)
 
   ## Returns
     - `{:ok, [%{status: integer, headers: list, body: binary, protocol: atom}], conn_info}`
@@ -503,12 +522,13 @@ defmodule ReactiveProxy.SystemTest.Http2Client do
     port = Keyword.fetch!(opts, :port)
     requests = Keyword.fetch!(opts, :requests)
     timeout = Keyword.get(opts, :timeout, @default_timeout)
-    client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
+    client_ip = Keyword.get(opts, :client_ip, default_client_ip())
 
-    proxy = {:http, @proxy_host, @proxy_port, [transport_opts: [ip: client_ip]]}
+    proxy = proxy_tuple(client_ip)
 
     connect_opts = [
       proxy: proxy,
+      proxy_headers: proxy_auth_headers(),
       protocols: [:http2, :http1],
       transport_opts: [
         verify: :verify_none,

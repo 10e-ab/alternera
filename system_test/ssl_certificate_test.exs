@@ -316,6 +316,8 @@ defmodule ReactiveProxy.SystemTest.SSLCertificateTest do
       :ok
     end
 
+    # Attributes tenants by source IP — ip-auth-only (FR-053)
+    @tag :requires_ip_auth
     test "certificate errors are isolated between tenants", %{
       tenant: tenant1,
       initial_error_count: initial_count_t1

@@ -5,12 +5,14 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
-  alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias ReactiveProxy.Observatory
+  alias ReactiveProxy.Observatory.{PerformanceMetric, Schedule, Target, TestResult, TestRun}
   alias ReactiveProxy.Observatory.{PullWorker, TestWorker}
   require Ash.Query
   require Logger
 
-  @load_test_protocols ~w(http https http2 http1_http2 http2_http1 https1_https2 https2_https1 websocket http_passthrough https_passthrough)
+  # Protocol list is single-sourced from Observatory.protocols/0 (027) — this
+  # copy had drifted from the LiveView's (missing http2c, websocket_tls).
   @load_test_scenarios %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
   @valid_payloads ~w(small medium large)
   @warmup_options ~w(0 1 2 3)
@@ -51,11 +53,19 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         description "Specific test files to run (only used when mode is 'files')"
       end
 
-      run fn input, _context ->
+      argument :target, :string do
+        description "Target name to run against (non-local targets require a super_admin key). Default: the local target"
+      end
+
+      run fn input, context ->
         try do
           if TestRun.has_active_run?(:system) do
             {:error, "A system test is already running"}
           else
+            actor = Map.get(context, :actor)
+            ensure_runner_available!()
+            target_args = resolve_target_args!(input.arguments[:target], actor)
+
             config =
               case input.arguments[:mode] || :all do
                 :all ->
@@ -75,7 +85,11 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
                   end
               end
 
-            args = Map.merge(config, %{"test_type" => "system", "trigger" => "manual"})
+            args =
+              config
+              |> Map.merge(%{"test_type" => "system", "trigger" => "manual"})
+              |> Map.merge(target_args)
+              |> Map.merge(triggered_by_args(actor, context))
 
             case args |> PullWorker.new() |> Oban.insert() do
               {:ok, _job} ->
@@ -111,7 +125,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       run fn _input, _context ->
         {:ok,
          %{
-           protocols: @load_test_protocols,
+           protocols: Observatory.protocols(),
            scenarios:
              Enum.map(@load_test_scenarios, fn {num, name} -> %{number: num, name: name} end)
              |> Enum.sort_by(& &1.number),
@@ -152,14 +166,18 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         default "1"
       end
 
-      run fn input, _context ->
+      argument :target, :string do
+        description "Target name to run against (non-local targets require a super_admin key). Default: the local target"
+      end
+
+      run fn input, context ->
         try do
           protocols = input.arguments[:protocols] || []
           payloads = input.arguments[:payloads] || ["small"]
 
           if protocols == [], do: throw({:error, "Select at least one protocol"})
 
-          invalid = Enum.reject(protocols, &(&1 in @load_test_protocols))
+          invalid = Enum.reject(protocols, &(&1 in Observatory.protocols()))
           if invalid != [], do: throw({:error, "Invalid protocols: #{Enum.join(invalid, ", ")}"})
 
           invalid_payloads = Enum.reject(payloads, &(&1 in @valid_payloads))
@@ -175,6 +193,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
           if TestRun.has_active_run?(:load) do
             {:error, "A load test is already running"}
           else
+            actor = Map.get(context, :actor)
+            ensure_runner_available!()
+            target_args = resolve_target_args!(input.arguments[:target], actor)
+
             load_config = %{
               "protocols" => protocols,
               "payloads" => payloads,
@@ -182,7 +204,11 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
               "multiplier" => input.arguments[:multiplier] || "1"
             }
 
-            args = Map.merge(load_config, %{"test_type" => "load", "trigger" => "manual"})
+            args =
+              load_config
+              |> Map.merge(%{"test_type" => "load", "trigger" => "manual"})
+              |> Map.merge(target_args)
+              |> Map.merge(triggered_by_args(actor, context))
 
             case args |> PullWorker.new() |> Oban.insert() do
               {:ok, _job} ->
@@ -200,6 +226,85 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
           end
         catch
           {:error, msg} -> {:error, msg}
+        end
+      end
+    end
+
+    # ── Targets & Schedules (027) ─────────────────────────────────────
+
+    action :list_targets, :map do
+      description """
+      List Observatory test targets (hosts test runs execute against).
+
+      Never returns API-key material — only booleans indicating whether keys
+      are configured. Use a target's name as the `target` argument of
+      run_system_tests / run_load_test.
+      """
+
+      run fn _input, _context ->
+        case Ash.read(Target, actor: ReactiveProxy.SystemActor.new()) do
+          {:ok, targets} ->
+            {:ok,
+             %{
+               targets:
+                 targets
+                 |> Enum.sort_by(&{!&1.is_local, &1.name})
+                 |> Enum.map(fn t ->
+                   %{
+                     name: t.name,
+                     is_local: t.is_local,
+                     enabled: t.enabled,
+                     proxy: "#{t.proxy_host}:#{t.proxy_port}",
+                     phoenix: "#{t.phoenix_scheme}://#{t.phoenix_host}:#{t.phoenix_port}",
+                     has_system_key: t.encrypted_system_api_key != nil,
+                     has_load_key: t.encrypted_load_api_key != nil,
+                     telemetry_node: t.telemetry_node
+                   }
+                 end),
+               count: length(targets),
+               runner_available: Observatory.runner_available?()
+             }}
+
+          {:error, error} ->
+            Logger.error("Observatory MCP: failed to list targets: #{inspect(error)}")
+            {:error, "Failed to list targets: #{inspect(error)}"}
+        end
+      end
+    end
+
+    action :list_schedules, :map do
+      description """
+      List Observatory test schedules (DB-driven cron schedules; edited in
+      the Observatory UI's Config tab).
+      """
+
+      run fn _input, _context ->
+        actor = ReactiveProxy.SystemActor.new()
+
+        case Ash.read(Schedule, actor: actor, load: [:target]) do
+          {:ok, schedules} ->
+            {:ok,
+             %{
+               schedules:
+                 Enum.map(schedules, fn s ->
+                   %{
+                     id: s.id,
+                     name: s.name,
+                     enabled: s.enabled,
+                     cron_schedule: s.cron_schedule,
+                     test_type: to_string(s.test_type),
+                     target: s.target && s.target.name,
+                     options: s.options,
+                     last_run_at: s.last_run_at,
+                     last_run_id: s.last_run_id
+                   }
+                 end),
+               count: length(schedules)
+             }}
+
+          {:error, error} ->
+            Logger.error("Observatory MCP: failed to list schedules: #{inspect(error)}")
+            {:error, "Failed to list schedules: #{inspect(error)}"}
         end
       end
     end
@@ -229,9 +334,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         constraints max: 100, min: 1
       end
 
-      run fn input, _context ->
+      run fn input, context ->
         try do
           import Ash.Query
+          caller = Map.get(context, :actor)
           actor = ReactiveProxy.SystemActor.new()
 
           query =
@@ -255,7 +361,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
             {:ok, runs} ->
               {:ok,
                %{
-                 runs: Enum.map(runs, &format_run_summary/1),
+                 runs: Enum.map(runs, &format_run_summary(&1, caller)),
                  count: length(runs)
                }}
 
@@ -285,13 +391,14 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         allow_nil? false
       end
 
-      run fn input, _context ->
+      run fn input, context ->
         try do
+          caller = Map.get(context, :actor)
           actor = ReactiveProxy.SystemActor.new()
 
           case Ash.get(TestRun, input.arguments[:run_id], actor: actor) do
             {:ok, run} ->
-              details = load_run_details(run, actor)
+              details = load_run_details(run, actor, caller)
               {:ok, details}
 
             {:error, _} ->
@@ -374,8 +481,9 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         allow_nil? false
       end
 
-      run fn input, _context ->
+      run fn input, context ->
         try do
+          caller = Map.get(context, :actor)
           actor = ReactiveProxy.SystemActor.new()
 
           case Ash.get(TestRun, input.arguments[:run_id], actor: actor) do
@@ -415,7 +523,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
                    protocol: run.protocol,
                    payload: run.payload,
                    status: to_string(run.status),
-                   config: run.config,
+                   config: redacted_config(run.config, caller),
                    scenarios: grouped
                  }}
               end
@@ -450,6 +558,13 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
+    # Target/schedule configuration is instance-level operator data (targets
+    # carry other environments' hosts and stored credentials): super_admin
+    # only. Lesser roles run against the implicit local target.
+    policy action([:list_targets, :list_schedules]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:super_admin]}
+    end
+
     # Execution tools: test_admin or tenant_admin
     policy action([:run_system_tests, :run_load_test]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
@@ -458,7 +573,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
   # ── Private Helpers ───────────────────────────────────────────────
 
-  defp format_run_summary(run) do
+  defp format_run_summary(run, caller) do
+    config = redacted_config(run.config, caller)
+    target_snapshot = config && config["target_snapshot"]
+
     %{
       id: run.id,
       type: to_string(run.type),
@@ -466,7 +584,11 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       trigger: to_string(run.trigger),
       protocol: run.protocol,
       payload: run.payload,
-      config: run.config,
+      config: config,
+      target: target_snapshot && target_snapshot["name"],
+      target_snapshot: target_snapshot,
+      schedule_id: run.schedule_id,
+      self_update_ran: run.self_update_ran,
       git_branch: run.git_branch,
       git_sha: run.git_sha,
       started_at: run.started_at,
@@ -480,8 +602,24 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     }
   end
 
-  defp load_run_details(run, actor) do
-    base = format_run_summary(run)
+  # Targets' host/port details are super_admin-only (same intent as the
+  # list_targets gate — review finding on PR #70): run payloads keep the
+  # target NAME for lesser roles but strip the snapshot's host topology.
+  defp redacted_config(nil, _caller), do: nil
+
+  defp redacted_config(config, caller) do
+    if super_admin?(caller) do
+      config
+    else
+      case config["target_snapshot"] do
+        %{"name" => name} -> Map.put(config, "target_snapshot", %{"name" => name})
+        _ -> config
+      end
+    end
+  end
+
+  defp load_run_details(run, actor, caller) do
+    base = format_run_summary(run, caller)
 
     base =
       Map.merge(base, %{
@@ -535,6 +673,80 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
         Map.put(base, :performance_metrics, grouped)
     end
+  end
+
+  # Throws {:error, msg} (caught by the enclosing try) when the runner bundle
+  # is absent — runs must be refused up front, not fail opaquely later.
+  defp ensure_runner_available! do
+    unless Observatory.runner_available?() do
+      Logger.error("Observatory MCP: run refused — runner bundle not available")
+      throw({:error, "Observatory runner not available on this deployment"})
+    end
+
+    :ok
+  end
+
+  # Resolves the optional target-name argument to PullWorker args. nil means
+  # "local" — omitted entirely, PullWorker defaults to the local target.
+  # Selecting a NON-local target requires a super_admin key (option B of the
+  # 027 authorization decision): targets carry other environments' hosts and
+  # stored credentials, and per-tenant keys must not aim runs at them.
+  # Throws {:error, msg} for unknown/disabled/forbidden names.
+  defp resolve_target_args!(nil, _actor), do: %{}
+
+  defp resolve_target_args!(name, actor) do
+    case Target
+         |> Ash.Query.filter(name == ^name)
+         |> Ash.Query.limit(1)
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, [%Target{enabled: false} | _]} ->
+        throw({:error, "target disabled: #{name}"})
+
+      {:ok, [%Target{is_local: false} = target | _]} ->
+        if super_admin?(actor) do
+          %{"target_id" => target.id}
+        else
+          Logger.warning(
+            "Observatory MCP: non-super_admin key attempted a run against non-local target #{name}"
+          )
+
+          throw({:error, "running against a non-local target requires a super_admin API key"})
+        end
+
+      {:ok, [target | _]} ->
+        %{"target_id" => target.id}
+
+      {:ok, []} ->
+        throw({:error, "unknown target: #{name}"})
+
+      {:error, error} ->
+        Logger.error("Observatory MCP: failed to resolve target #{name}: #{inspect(error)}")
+        throw({:error, "Failed to resolve target: #{name}"})
+    end
+  end
+
+  defp super_admin?(actor) do
+    match?(
+      %{role: :super_admin},
+      get_in(actor, [Access.key(:__metadata__, %{}), :api_key])
+    )
+  end
+
+  # Attribution recorded onto the run's config (visible in run history) so
+  # manual MCP-triggered runs are traceable to a key/tenant.
+  defp triggered_by_args(actor, context) do
+    api_key = get_in(actor, [Access.key(:__metadata__, %{}), :api_key]) || %{}
+
+    info =
+      %{
+        "via" => "mcp",
+        "api_key_role" => api_key |> Map.get(:role) |> to_string(),
+        "tenant_id" => Map.get(api_key, :tenant_id) || Map.get(context, :tenant)
+      }
+      |> Enum.reject(fn {_k, v} -> v in [nil, ""] end)
+      |> Map.new()
+
+    %{"triggered_by" => info}
   end
 
   defp last_failed_system_test_files do

@@ -368,6 +368,8 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
   end
 
   describe "WebSocket tenant isolation" do
+    # Attributes tenants by source IP — ip-auth-only (FR-053)
+    @tag :requires_ip_auth
     @tag :requires_loopback_aliases
     test "sessions are isolated between tenants", %{tenant: tenant1} do
       # Uses WebSocketEchoServer instead of TestServer to support concurrent connections
@@ -445,6 +447,8 @@ defmodule ReactiveProxy.SystemTest.WebSocketProxyTest do
     end
 
     @tag :needs_test_server
+    # Attributes tenants by source IP — ip-auth-only (FR-053)
+    @tag :requires_ip_auth
     @tag :requires_loopback_aliases
     test "messages are isolated between tenants", %{ws_port: ws_port, tenant: tenant1} do
       tenant2 = SystemTestHelper.get_system_test_tenant_2()

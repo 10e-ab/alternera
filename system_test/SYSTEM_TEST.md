@@ -212,7 +212,11 @@ Reports include:
 | 127.0.0.5 | System Test 2 tenant (local only) |
 | 127.0.0.99 | Unauthorized IP (auth rejection tests) |
 
-**Remote Testing** - Uses header-based tenant identification via `X-Test-Tenant-ID` header instead of IP-based authentication.
+**Remote Testing** - Set `TEST_AUTH_MODE=basic`: the suite mints per-run basic-auth
+proxy users via the target's test-mode API and authenticates every proxy connection
+with `Proxy-Authorization` — no loopback aliases needed; `requires_ip_auth` and h2c
+tests are excluded automatically. (The previously documented `X-Test-Tenant-ID`
+header mechanism was never implemented server-side.)
 
 ## Critical Rules
 

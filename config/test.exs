@@ -23,6 +23,10 @@ config :reactive_proxy,
     observatory_enabled: true
   }
 
+# Boot-time local-target seeding (027) would commit OUTSIDE the ExUnit
+# sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
+config :reactive_proxy, observatory_seed_local_target: false
+
 config :bcrypt_elixir, log_rounds: 1
 config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
 

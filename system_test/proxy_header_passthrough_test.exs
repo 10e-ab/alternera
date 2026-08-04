@@ -738,6 +738,9 @@ defmodule ReactiveProxy.SystemTest.ProxyHeaderPassthroughTest do
   # ── HTTP/2 (h2c) Header Passthrough Tests ────────────────────────────
 
   describe "REACTIVE-PROXY-* headers are passed through via HTTP/2 (h2c)" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @describetag :requires_ip_auth
+
     setup do
       tenant = SystemTestHelper.get_system_test_tenant()
       {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)

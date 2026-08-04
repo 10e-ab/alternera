@@ -247,6 +247,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
 
   describe "proxy authentication tenant isolation" do
     @describetag :requires_loopback_aliases
+    # Attributes tenants by source IP — ip-auth-only (FR-053)
+    @describetag :requires_ip_auth
 
     test "requests from tenant 1 IP are recorded to tenant 1", %{tenant1: tenant1} do
       TestServer.start()

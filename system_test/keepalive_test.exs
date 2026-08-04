@@ -27,10 +27,14 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
-  @proxy_host ~c"127.0.0.1"
+  @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
-  @client_ip {127, 0, 0, 3}
+  # Identity-aware (027): binds 127.0.0.3 in ip mode; in basic mode there is
+  # no source bind (:any lets the OS pick — requests authenticate via the
+  # proxy-authorization line added in send_http_request/6 instead).
+  @client_ip ReactiveProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
   @default_timeout 10_000
 
   setup_all do
@@ -879,11 +883,14 @@ defmodule ReactiveProxy.SystemTest.KeepaliveTest do
 
     content_length_header = if body, do: "Content-Length: #{byte_size(body)}\r\n", else: ""
 
+    # Identity-aware (027): proxy-authorization line in basic mode, "" in ip mode.
+    auth_line = TestIdentity.proxy_auth_line(:primary)
+
     request = """
     #{method} http://#{host}:#{port}#{path} HTTP/1.1\r
     Host: #{host}:#{port}\r
     X-Test-Request-Id: #{test_id}\r
-    #{content_length_header}#{extra_headers}\r
+    #{content_length_header}#{extra_headers}#{auth_line}\r
     """
 
     request = if body, do: request <> body, else: request

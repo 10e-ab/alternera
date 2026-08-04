@@ -527,6 +527,8 @@ defmodule ReactiveProxy.SystemTest.WebSocketAdvancedTest do
       end
     end
 
+    # Attributes tenants by source IP — ip-auth-only (FR-053)
+    @tag :requires_ip_auth
     @tag :requires_loopback_aliases
     test "concurrent connections from different tenants", %{tenant: tenant1} do
       # Uses WebSocketEchoServer instead of TestServer to support concurrent connections

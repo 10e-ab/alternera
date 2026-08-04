@@ -6,15 +6,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   use ReactiveProxyWeb, :live_view
   use ReactiveProxyWeb.PaletteAction
+  import ReactiveProxyWeb.NotificationHelpers, only: [notify_error: 2]
   require Ash.Query
   require Logger
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  alias ReactiveProxy.Observatory
+
   alias ReactiveProxy.Observatory.{
     LiveOutput,
     PerformanceMetric,
     PullWorker,
+    Schedule,
+    Target,
     TestResult,
     TestRun,
     TestWorker
@@ -27,7 +32,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @pubsub_topic "observatory:runs"
   @page_size 25
 
-  @load_test_protocols ~w(http https http2 http2c http1_http2 http2_http1 https1_https2 https2_https1 websocket websocket_tls http_passthrough https_passthrough)
+  # Single source of truth for the protocol list lives in the Observatory
+  # domain (027) — evaluated at compile time; the lists are identical.
+  @load_test_protocols ReactiveProxy.Observatory.protocols()
 
   @scenario_labels %{1 => "Light", 2 => "Medium", 3 => "Heavy", 4 => "Peak", 5 => "Overload"}
   @valid_scenarios ~w(1 2 3 4 5)
@@ -66,11 +73,22 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "filter_status" => "",
     "filter_payload" => "",
     "filter_protocol" => "",
+    "filter_target" => "",
     "show_direct" => "true"
   }
 
-  @valid_tabs ~w(system load)
+  # Sentinel for the target filter matching runs without a target snapshot
+  # (pre-027 rows). Not a plausible target name.
+  @no_target_sentinel "__none__"
+
+  @valid_tabs ~w(system load config)
   @valid_filter_statuses ~w(passed failed error running pending)
+
+  # Target/schedule configuration events are admin-only (027 option B).
+  # Hiding the UI is not enough — these are refused server-side too.
+  @admin_only_events ~w(new_target edit_target save_target delete_target
+                        new_schedule edit_schedule save_schedule toggle_schedule
+                        delete_schedule validate_schedule)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -83,7 +101,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         send(self(), :load_deferred_state)
       end
 
-      filters = %{"status" => "", "payload" => "", "protocol" => ""}
+      filters = %{"status" => "", "payload" => "", "protocol" => "", "target" => ""}
 
       {:ok,
        socket
@@ -92,6 +110,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
        |> assign(
          page_title: "Observatory",
          current_scope: current_user,
+         # 027 option B: target/schedule configuration and non-local target
+         # selection are admin-only.
+         admin?: admin_user?(current_user),
          timezone: current_user.timezone || "UTC",
          total_count: 0,
          displayed_count: 0,
@@ -153,7 +174,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          # the run details panels. Resolved lazily in :load_deferred_state so
          # they don't block initial render with a synchronous Ash query.
          load_test_tenant_id: nil,
-         system_test_tenant_id: nil
+         system_test_tenant_id: nil,
+         # Distinct target-snapshot names for the target filter — loaded in
+         # :load_deferred_state
+         target_filter_options: [],
+         # Config tab (targets & schedules) — data loaded in :load_deferred_state
+         targets: [],
+         schedules: [],
+         active_targets: [],
+         runner_available?: Observatory.runner_available?(),
+         runner_manifest: Observatory.runner_manifest(),
+         show_target_modal: false,
+         editing_target: nil,
+         target_form: nil,
+         show_schedule_modal: false,
+         editing_schedule: nil,
+         schedule_form: nil,
+         # Trigger target selection (defaults to the local target once loaded)
+         selected_system_target_id: nil,
+         selected_load_target_id: nil
        )}
     else
       {:ok, push_navigate(socket, to: "/")}
@@ -162,7 +201,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    parsed = parse_url_params(params)
+    parsed = params |> parse_url_params() |> maybe_demote_config_tab(socket)
     new_filters = parsed.filters
     old_filters = socket.assigns.filters
 
@@ -258,6 +297,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         filter_status: filters["status"],
         filter_payload: filters["payload"],
         filter_protocol: filters["protocol"],
+        filter_target: filters["target"],
         show_direct: toggles.show_direct
       })
 
@@ -277,6 +317,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       current_uri: build_observatory_uri(url_params)
     }
   end
+
+  # The config tab is admin-only (027 option B). Non-admins requesting
+  # ?tab=config silently land on the default tab — no crash, no flash.
+  defp maybe_demote_config_tab(%{active_tab: "config"} = parsed, socket) do
+    if socket.assigns.admin? do
+      parsed
+    else
+      url_params = Map.delete(parsed.url_params, "tab")
+
+      %{
+        parsed
+        | active_tab: @defaults["tab"],
+          url_params: url_params,
+          current_uri: build_observatory_uri(url_params)
+      }
+    end
+  end
+
+  defp maybe_demote_config_tab(parsed, _socket), do: parsed
 
   defp parse_date_range(params, "custom"),
     do: {params["date_from"] || "", params["date_to"] || ""}
@@ -309,9 +368,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     %{
       "status" => validated_param(params["filter_status"], @valid_filter_statuses, ""),
       "payload" => validated_param(params["filter_payload"], @valid_payloads, ""),
-      "protocol" => validated_param(params["filter_protocol"], @load_test_protocols, "")
+      "protocol" => validated_param(params["filter_protocol"], @load_test_protocols, ""),
+      "target" => target_filter_param(params["filter_target"])
     }
   end
+
+  # Target names are dynamic (they filter on the run's stored snapshot name,
+  # so runs from deleted/renamed targets stay filterable) — no fixed valid
+  # list to validate against. The value is only ever used as a pinned
+  # parameter in the query, never interpolated.
+  defp target_filter_param(value) when is_binary(value), do: value
+  defp target_filter_param(_value), do: ""
 
   defp detect_param_changes(parsed, assigns) do
     initial_load = not assigns.trends_initialized?
@@ -339,8 +406,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   defp maybe_reload_runs(socket, changes, new_filters, old_filters) do
-    if changes.initial_load or changes.tab_changed or new_filters != old_filters or
-         changes.time_range_changed do
+    if socket.assigns.active_tab != "config" and
+         (changes.initial_load or changes.tab_changed or new_filters != old_filters or
+            changes.time_range_changed) do
       actor = ReactiveProxy.SystemActor.new()
       bounds = time_range_bounds(socket)
       tab_type = socket.assigns.active_tab
@@ -371,7 +439,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   defp maybe_reload_trends(socket, changes) do
-    if changes.trends_need_reload and not socket.assigns.trends_collapsed do
+    if socket.assigns.active_tab != "config" and changes.trends_need_reload and
+         not socket.assigns.trends_collapsed do
       send(self(), :refresh_trend_charts)
       assign(socket, trends_loading?: true, trends_initialized?: true)
     else
@@ -399,6 +468,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("filter_status", new_filters["status"] || "")
       |> Map.put("filter_payload", new_filters["payload"] || "")
       |> Map.put("filter_protocol", new_filters["protocol"] || "")
+      |> Map.put("filter_target", new_filters["target"] || "")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -409,6 +479,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.delete("filter_status")
       |> Map.delete("filter_payload")
       |> Map.delete("filter_protocol")
+      |> Map.delete("filter_target")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -422,25 +493,30 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Trigger events
 
   def handle_event("trigger_system", _, socket) do
-    if TestRun.has_active_run?(:system) do
-      {:noreply, put_flash(socket, :error, "A system test is already running")}
-    else
-      files = resolve_system_test_files(socket.assigns)
+    cond do
+      not socket.assigns.runner_available? ->
+        {:noreply, put_flash(socket, :error, "Test runner is not available on this deployment")}
 
-      config =
-        case files do
-          :all -> %{}
-          list -> %{"test_files" => list}
+      TestRun.has_active_run?(:system) ->
+        {:noreply, put_flash(socket, :error, "A system test is already running")}
+
+      true ->
+        files = resolve_system_test_files(socket.assigns)
+
+        config =
+          case files do
+            :all -> %{}
+            list -> %{"test_files" => list}
+          end
+
+        case enqueue_pull_worker(socket, "system", config) do
+          {:ok, _job} ->
+            {:noreply, assign(socket, system_running?: true, show_system_selector: false)}
+
+          {:error, reason} ->
+            Logger.error("Observatory: failed to enqueue system test: #{inspect(reason)}")
+            {:noreply, put_flash(socket, :error, "Failed to start system tests")}
         end
-
-      case enqueue_pull_worker("system", config) do
-        {:ok, _job} ->
-          {:noreply, assign(socket, system_running?: true, show_system_selector: false)}
-
-        {:error, reason} ->
-          Logger.error("Observatory: failed to enqueue system test: #{inspect(reason)}")
-          {:noreply, put_flash(socket, :error, "Failed to start system tests")}
-      end
     end
   end
 
@@ -478,6 +554,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     payloads = MapSet.to_list(socket.assigns.selected_payloads)
 
     cond do
+      not socket.assigns.runner_available? ->
+        {:noreply, put_flash(socket, :error, "Test runner is not available on this deployment")}
+
       protocols == [] ->
         {:noreply, put_flash(socket, :error, "Select at least one protocol")}
 
@@ -495,7 +574,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           "multiplier" => socket.assigns.selected_multiplier
         }
 
-        case enqueue_pull_worker("load", load_config) do
+        case enqueue_pull_worker(socket, "load", load_config) do
           {:ok, _job} ->
             {:noreply, assign(socket, load_running?: true, show_load_selector: false)}
 
@@ -811,6 +890,232 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
+  # Trigger target selection
+
+  def handle_event("select_system_target", %{"target_id" => id}, socket) do
+    {:noreply,
+     assign(socket,
+       selected_system_target_id:
+         validated_target_id(socket, id, socket.assigns.selected_system_target_id)
+     )}
+  end
+
+  def handle_event("select_load_target", %{"target_id" => id}, socket) do
+    {:noreply,
+     assign(socket,
+       selected_load_target_id:
+         validated_target_id(socket, id, socket.assigns.selected_load_target_id)
+     )}
+  end
+
+  # Targets & schedules (config tab) — admin-only. This clause must stay
+  # above the specific handlers below so it intercepts for non-admins.
+  def handle_event(event, _params, %{assigns: %{admin?: false}} = socket)
+      when event in @admin_only_events do
+    # Audit trail: the UI hides these controls, so a non-admin firing the
+    # event means a hand-crafted LiveView message — security-relevant.
+    user = socket.assigns[:current_user]
+
+    Logger.warning(
+      "Observatory: non-admin user #{inspect(user && user.id)} " <>
+        "(#{inspect(user && to_string(user.email))}) attempted admin-only event #{inspect(event)}"
+    )
+
+    # notify_error = put_flash(:error, ...) + toast push_event, so the
+    # refusal is actually visible (flash_group renders no flash HTML).
+    {:noreply, notify_error(socket, "Administrator access required")}
+  end
+
+  # Targets (config tab)
+
+  def handle_event("new_target", _, socket) do
+    {:noreply,
+     assign(socket,
+       show_target_modal: true,
+       editing_target: nil,
+       target_form: to_form(new_target_params(), as: :target)
+     )}
+  end
+
+  def handle_event("edit_target", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.targets, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      %Target{} = target ->
+        {:noreply,
+         assign(socket,
+           show_target_modal: true,
+           editing_target: target,
+           target_form: to_form(target_form_params(target), as: :target)
+         )}
+    end
+  end
+
+  def handle_event("close_target_modal", _, socket) do
+    {:noreply, assign(socket, show_target_modal: false, editing_target: nil, target_form: nil)}
+  end
+
+  def handle_event("save_target", %{"target" => params}, socket) do
+    attrs = target_attrs_from_params(params)
+    actor = ReactiveProxy.SystemActor.new()
+    editing = socket.assigns.editing_target
+
+    result =
+      case editing do
+        nil ->
+          Target
+          |> Ash.Changeset.for_create(:create, attrs, actor: actor)
+          |> Ash.create()
+
+        %Target{} = target ->
+          target
+          |> Ash.Changeset.for_update(:update, attrs, actor: actor)
+          |> Ash.update()
+      end
+
+    case result do
+      {:ok, _target} ->
+        {:noreply,
+         socket
+         |> assign(show_target_modal: false, editing_target: nil, target_form: nil)
+         |> assign_config_data()
+         |> put_flash(:info, if(editing, do: "Target updated", else: "Target created"))}
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to save target: #{inspect(error)}")
+        errors = ash_form_errors(error)
+
+        # Never round-trip the write-only API keys back into the rendered
+        # password inputs — a failed save must not leak the typed plaintext
+        # into the HTML/socket diff (operator retypes the key instead).
+        safe_params = Map.drop(params, ["system_api_key", "load_api_key"])
+        socket = assign(socket, target_form: to_form(safe_params, as: :target, errors: errors))
+
+        socket =
+          if errors == [] do
+            put_flash(socket, :error, "Failed to save target: #{ash_error_message(error)}")
+          else
+            socket
+          end
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_target", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.targets, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      %Target{} = target ->
+        case Ash.destroy(target, actor: ReactiveProxy.SystemActor.new()) do
+          :ok ->
+            {:noreply,
+             socket
+             |> assign_config_data()
+             |> put_flash(:info, "Target \"#{target.name}\" deleted")}
+
+          {:error, error} ->
+            Logger.error("Observatory: failed to delete target #{id}: #{inspect(error)}")
+
+            {:noreply,
+             put_flash(socket, :error, "Cannot delete target: #{ash_error_message(error)}")}
+        end
+    end
+  end
+
+  # Schedules (config tab)
+
+  def handle_event("new_schedule", _, socket) do
+    {:noreply,
+     assign(socket,
+       show_schedule_modal: true,
+       editing_schedule: nil,
+       schedule_form: to_form(new_schedule_params(socket), as: :schedule)
+     )}
+  end
+
+  def handle_event("edit_schedule", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.schedules, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      %Schedule{} = schedule ->
+        {:noreply,
+         assign(socket,
+           show_schedule_modal: true,
+           editing_schedule: schedule,
+           schedule_form: to_form(schedule_form_params(schedule), as: :schedule)
+         )}
+    end
+  end
+
+  def handle_event("close_schedule_modal", _, socket) do
+    {:noreply,
+     assign(socket, show_schedule_modal: false, editing_schedule: nil, schedule_form: nil)}
+  end
+
+  def handle_event("validate_schedule", %{"schedule" => params}, socket) do
+    {:noreply, assign(socket, schedule_form: to_form(params, as: :schedule))}
+  end
+
+  def handle_event("save_schedule", %{"schedule" => params}, socket) do
+    case schedule_attrs_from_params(params) do
+      {:error, message} ->
+        {:noreply,
+         socket
+         |> assign(schedule_form: to_form(params, as: :schedule))
+         |> put_flash(:error, message)}
+
+      {:ok, attrs} ->
+        save_schedule(socket, params, attrs)
+    end
+  end
+
+  def handle_event("toggle_schedule", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.schedules, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      %Schedule{} = schedule ->
+        case schedule
+             |> Ash.Changeset.for_update(:update, %{enabled: not schedule.enabled},
+               actor: ReactiveProxy.SystemActor.new()
+             )
+             |> Ash.update() do
+          {:ok, _} ->
+            {:noreply, assign_config_data(socket)}
+
+          {:error, error} ->
+            Logger.error("Observatory: failed to toggle schedule #{id}: #{inspect(error)}")
+            {:noreply, put_flash(socket, :error, "Failed to update schedule")}
+        end
+    end
+  end
+
+  def handle_event("delete_schedule", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.schedules, &(&1.id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      %Schedule{} = schedule ->
+        case Ash.destroy(schedule, actor: ReactiveProxy.SystemActor.new()) do
+          :ok ->
+            {:noreply,
+             socket
+             |> assign_config_data()
+             |> put_flash(:info, "Schedule \"#{schedule.name}\" deleted")}
+
+          {:error, error} ->
+            Logger.error("Observatory: failed to delete schedule #{id}: #{inspect(error)}")
+
+            {:noreply,
+             put_flash(socket, :error, "Cannot delete schedule: #{ash_error_message(error)}")}
+        end
+    end
+  end
+
   # Private helpers for trigger events
 
   defp resolve_system_test_files(assigns) do
@@ -867,13 +1172,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> Enum.sort()
   end
 
-  defp enqueue_pull_worker(test_type, load_config) do
+  defp enqueue_pull_worker(socket, test_type, load_config) do
     if ReactiveProxy.Features.observatory_enabled?() do
-      args =
-        load_config
-        |> Map.merge(%{"test_type" => test_type, "trigger" => "manual"})
-
-      args
+      load_config
+      |> Map.merge(%{
+        "test_type" => test_type,
+        "trigger" => "manual",
+        "triggered_by" => triggered_by(socket.assigns[:current_user])
+      })
+      |> maybe_put_target_id(trigger_target_id(socket, test_type))
       |> PullWorker.new()
       |> Oban.insert()
     else
@@ -881,19 +1188,346 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
+  # Non-local target selection is admin-only (027 option B): for non-admins
+  # any selected/submitted target id is ignored so PullWorker falls back to
+  # the local target (pre-027 behavior).
+  defp trigger_target_id(%{assigns: %{admin?: true}} = socket, "system"),
+    do: socket.assigns.selected_system_target_id
+
+  defp trigger_target_id(%{assigns: %{admin?: true}} = socket, "load"),
+    do: socket.assigns.selected_load_target_id
+
+  defp trigger_target_id(_socket, _test_type), do: nil
+
+  # Run attribution — persisted into the run's config by PullWorker.
+  defp triggered_by(user) do
+    %{
+      "via" => "dashboard",
+      "user_id" => user && user.id,
+      "user_email" => user && user.email && to_string(user.email)
+    }
+    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    |> Map.new()
+  end
+
+  # nil = let PullWorker fall back to the local target
+  defp maybe_put_target_id(args, nil), do: args
+  defp maybe_put_target_id(args, target_id), do: Map.put(args, "target_id", target_id)
+
+  # Config tab data (targets & schedules)
+
+  defp assign_config_data(socket) do
+    targets = list_targets()
+    schedules = list_schedules()
+    active_targets = Enum.filter(targets, & &1.enabled)
+
+    default_target_id =
+      case Enum.find(active_targets, & &1.is_local) do
+        %Target{id: id} -> id
+        nil -> active_targets |> List.first() |> then(&(&1 && &1.id))
+      end
+
+    socket
+    |> assign(targets: targets, schedules: schedules, active_targets: active_targets)
+    |> keep_or_default_selection(:selected_system_target_id, active_targets, default_target_id)
+    |> keep_or_default_selection(:selected_load_target_id, active_targets, default_target_id)
+  end
+
+  defp keep_or_default_selection(socket, key, active_targets, default_id) do
+    current = socket.assigns[key]
+
+    if current && Enum.any?(active_targets, &(&1.id == current)) do
+      socket
+    else
+      assign(socket, key, default_id)
+    end
+  end
+
+  defp list_targets do
+    case Ash.read(Target, actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, targets} ->
+        Enum.sort_by(targets, &{not &1.is_local, String.downcase(&1.name)})
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load targets: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp list_schedules do
+    case Schedule
+         |> Ash.Query.load(:target)
+         |> Ash.Query.sort(:name)
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, schedules} ->
+        schedules
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load schedules: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp validated_target_id(socket, id, fallback) do
+    if Enum.any?(socket.assigns.active_targets, &(&1.id == id)), do: id, else: fallback
+  end
+
+  # nil user (or missing flag) is treated as non-admin.
+  defp admin_user?(%{is_super_admin: true}), do: true
+  defp admin_user?(_user), do: false
+
+  # Target form helpers
+
+  defp new_target_params do
+    %{
+      "name" => "",
+      "proxy_host" => "",
+      "proxy_port" => "8888",
+      "phoenix_scheme" => "http",
+      "phoenix_host" => "",
+      "phoenix_port" => "4000",
+      "system_tenant_id" => "",
+      "load_tenant_id" => "",
+      "telemetry_node" => "",
+      "test_auth_mode" => "auto",
+      "enabled" => "true"
+    }
+  end
+
+  defp target_form_params(%Target{} = target) do
+    %{
+      "name" => target.name,
+      "proxy_host" => target.proxy_host,
+      "proxy_port" => to_string(target.proxy_port),
+      "phoenix_scheme" => to_string(target.phoenix_scheme),
+      "phoenix_host" => target.phoenix_host,
+      "phoenix_port" => to_string(target.phoenix_port),
+      "system_tenant_id" => target.system_tenant_id || "",
+      "load_tenant_id" => target.load_tenant_id || "",
+      "telemetry_node" => target.telemetry_node || "",
+      "test_auth_mode" => to_string(target.test_auth_mode),
+      "enabled" => to_string(target.enabled)
+    }
+  end
+
+  defp target_attrs_from_params(params) do
+    %{
+      name: String.trim(params["name"] || ""),
+      proxy_host: String.trim(params["proxy_host"] || ""),
+      proxy_port: params["proxy_port"],
+      phoenix_scheme: params["phoenix_scheme"],
+      phoenix_host: String.trim(params["phoenix_host"] || ""),
+      phoenix_port: params["phoenix_port"],
+      system_tenant_id: blank_to_nil(params["system_tenant_id"]),
+      load_tenant_id: blank_to_nil(params["load_tenant_id"]),
+      telemetry_node: blank_to_nil(params["telemetry_node"]),
+      test_auth_mode: params["test_auth_mode"] || "auto",
+      enabled: params["enabled"] == "true"
+    }
+    |> maybe_put_secret(:system_api_key, params["system_api_key"])
+    |> maybe_put_secret(:load_api_key, params["load_api_key"])
+  end
+
+  # Blank API-key inputs are stripped before submit so they never overwrite
+  # the stored ciphertext (blank = keep existing key).
+  defp maybe_put_secret(attrs, _key, value) when value in [nil, ""], do: attrs
+
+  defp maybe_put_secret(attrs, key, value) do
+    case String.trim(value) do
+      "" -> attrs
+      trimmed -> Map.put(attrs, key, trimmed)
+    end
+  end
+
+  defp blank_to_nil(nil), do: nil
+
+  defp blank_to_nil(value) do
+    case String.trim(value) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  # Schedule form helpers
+
+  defp new_schedule_params(socket) do
+    %{
+      "name" => "",
+      "cron_schedule" => "",
+      "test_type" => "load",
+      "target_id" => socket.assigns.selected_load_target_id || "",
+      "protocols" => @load_test_protocols,
+      "payloads" => ["small"],
+      "warmup" => "1",
+      "multiplier" => "1",
+      "enabled" => "true"
+    }
+  end
+
+  defp schedule_form_params(%Schedule{} = schedule) do
+    options = schedule.options || %{}
+
+    %{
+      "name" => schedule.name,
+      "cron_schedule" => schedule.cron_schedule,
+      "test_type" => to_string(schedule.test_type),
+      "target_id" => schedule.target_id || "",
+      "protocols" => Map.get(options, "protocols") || [],
+      "payloads" => Map.get(options, "payloads") || ["small"],
+      "warmup" => to_string(Map.get(options, "warmup") || "1"),
+      "multiplier" => to_string(Map.get(options, "multiplier") || "1"),
+      "enabled" => to_string(schedule.enabled)
+    }
+  end
+
+  defp schedule_attrs_from_params(params) do
+    test_type = validated_param(params["test_type"], ~w(system load), "system")
+
+    with {:ok, options} <- schedule_options_from_params(test_type, params) do
+      {:ok,
+       %{
+         name: String.trim(params["name"] || ""),
+         cron_schedule: String.trim(params["cron_schedule"] || ""),
+         test_type: test_type,
+         target_id: blank_to_nil(params["target_id"]),
+         options: options,
+         enabled: params["enabled"] == "true"
+       }}
+    end
+  end
+
+  # System schedules run the full suite in v1 — no per-run options yet.
+  defp schedule_options_from_params("system", _params), do: {:ok, %{}}
+
+  defp schedule_options_from_params("load", params) do
+    protocols = params["protocols"] |> List.wrap() |> Enum.filter(&(&1 in @load_test_protocols))
+    payloads = params["payloads"] |> List.wrap() |> Enum.filter(&(&1 in @valid_payloads))
+
+    cond do
+      protocols == [] ->
+        {:error, "Select at least one protocol"}
+
+      payloads == [] ->
+        {:error, "Select at least one payload size"}
+
+      true ->
+        {:ok,
+         %{
+           "protocols" => protocols,
+           "payloads" => payloads,
+           "warmup" => validated_param(params["warmup"], @warmup_options, "1"),
+           "multiplier" => normalize_multiplier(params["multiplier"])
+         }}
+    end
+  end
+
+  defp normalize_multiplier(value) do
+    case Integer.parse(to_string(value || "1")) do
+      {n, ""} when n >= 1 and n <= 100 -> to_string(n)
+      _ -> "1"
+    end
+  end
+
+  defp save_schedule(socket, params, attrs) do
+    actor = ReactiveProxy.SystemActor.new()
+    editing = socket.assigns.editing_schedule
+
+    result =
+      case editing do
+        nil ->
+          Schedule
+          |> Ash.Changeset.for_create(:create, attrs, actor: actor)
+          |> Ash.create()
+
+        %Schedule{} = schedule ->
+          schedule
+          |> Ash.Changeset.for_update(:update, attrs, actor: actor)
+          |> Ash.update()
+      end
+
+    case result do
+      {:ok, _schedule} ->
+        {:noreply,
+         socket
+         |> assign(show_schedule_modal: false, editing_schedule: nil, schedule_form: nil)
+         |> assign_config_data()
+         |> put_flash(:info, if(editing, do: "Schedule updated", else: "Schedule created"))}
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to save schedule: #{inspect(error)}")
+        errors = ash_form_errors(error)
+        socket = assign(socket, schedule_form: to_form(params, as: :schedule, errors: errors))
+
+        socket =
+          if errors == [] do
+            put_flash(socket, :error, "Failed to save schedule: #{ash_error_message(error)}")
+          else
+            socket
+          end
+
+        {:noreply, socket}
+    end
+  end
+
+  # Ash error translation for map-backed forms
+
+  # Translates a form field's first error into a plain string for the
+  # reactive_input/select components (core <.input> did this internally).
+  defp field_error(%Phoenix.HTML.FormField{errors: [{msg, vars} | _]}) when is_binary(msg) do
+    Enum.reduce(vars, msg, fn {key, value}, acc ->
+      String.replace(acc, "%{#{key}}", error_var_to_string(value))
+    end)
+  end
+
+  defp field_error(%Phoenix.HTML.FormField{}), do: nil
+
+  defp error_var_to_string(value) when is_binary(value), do: value
+  defp error_var_to_string(value) when is_atom(value) or is_number(value), do: to_string(value)
+  defp error_var_to_string(value), do: inspect(value)
+
+  defp ash_form_errors(%{errors: errors}) when is_list(errors) do
+    Enum.flat_map(errors, fn
+      %{field: field, message: message} = err
+      when is_atom(field) and not is_nil(field) and is_binary(message) ->
+        vars = Map.get(err, :vars) || []
+        vars = if Keyword.keyword?(vars), do: vars, else: []
+        [{field, {message, vars}}]
+
+      %{fields: [field | _], message: message} when is_atom(field) and is_binary(message) ->
+        [{field, {message, []}}]
+
+      _ ->
+        []
+    end)
+  end
+
+  defp ash_form_errors(_error), do: []
+
+  defp ash_error_message(%{errors: errors}) when is_list(errors) do
+    Enum.map_join(errors, "; ", fn
+      %{message: message} when is_binary(message) -> message
+      other -> inspect(other)
+    end)
+  end
+
+  defp ash_error_message(error), do: inspect(error)
+
   @impl true
   def handle_info(:load_deferred_state, socket) do
     actor = ReactiveProxy.SystemActor.new()
     tenant_ids = lookup_tenant_ids_by_name(["Load Test", "System Test"])
 
     {:noreply,
-     assign(socket,
+     socket
+     |> assign(
        system_running?: TestRun.has_active_run?(:system, actor),
        load_running?: TestRun.has_active_run?(:load, actor),
        system_test_files: list_system_test_files(),
        load_test_tenant_id: Map.get(tenant_ids, "Load Test"),
-       system_test_tenant_id: Map.get(tenant_ids, "System Test")
-     )}
+       system_test_tenant_id: Map.get(tenant_ids, "System Test"),
+       target_filter_options: list_target_filter_options()
+     )
+     |> assign_config_data()}
   end
 
   def handle_info(:refresh_trend_charts, socket) do
@@ -1068,11 +1702,32 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           >
             <:tab id="load" label="Load Tests" />
             <:tab id="system" label="System Tests" />
+            <:tab :if={@admin?} id="config" label="Configuration" />
           </.reactive_tabs>
         </div>
 
+        <%!-- Configuration tab (targets, schedules, runner status) --%>
+        <.config_tab
+          :if={@active_tab == "config"}
+          runner_available?={@runner_available?}
+          runner_manifest={@runner_manifest}
+          targets={@targets}
+          schedules={@schedules}
+        />
+        <.target_modal :if={@show_target_modal} form={@target_form} editing={@editing_target != nil} />
+        <.schedule_modal
+          :if={@show_schedule_modal}
+          form={@schedule_form}
+          editing={@editing_schedule != nil}
+          active_targets={@active_targets}
+          load_test_protocols={@load_test_protocols}
+          valid_payloads={@valid_payloads}
+          warmup_options={@warmup_options}
+        />
+
         <%!-- Performance Trends (collapsible) --%>
         <.collapsible_section
+          :if={@active_tab != "config"}
           title="Performance Trends"
           collapsed={@trends_collapsed}
           toggle_event="toggle_trends"
@@ -1282,6 +1937,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
         <%!-- Filter Panel --%>
         <.reactive_filter_panel
+          :if={@active_tab != "config"}
           id="observatory-filters"
           collapsed={@filters_collapsed}
           active_filter_count={@active_filter_count}
@@ -1353,6 +2009,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               {"Running", "running"},
               {"Pending", "pending"}
             ]}
+          />
+          <.reactive_filter_select
+            label="Target"
+            name="filters[target]"
+            value={@filters["target"]}
+            options={target_filter_select_options(@target_filter_options)}
           />
           <.reactive_filter_select
             :if={@active_tab == "load"}
@@ -1436,6 +2098,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   phx-click-away="close_system_selector"
                 >
                   <div class="min-w-[260px] p-3">
+                    <.runner_unavailable_banner :if={not @runner_available?} />
+                    <.target_picker
+                      :if={@admin?}
+                      id="system-target-picker"
+                      label="System test target"
+                      event="select_system_target"
+                      active_targets={@active_targets}
+                      selected_id={@selected_system_target_id}
+                    />
                     <div class="flex items-center gap-1 mb-2">
                       <button
                         :for={
@@ -1505,7 +2176,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       <button
                         type="button"
                         phx-click="trigger_system"
-                        class="w-full h-[32px] px-3 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center"
+                        disabled={not @runner_available?}
+                        class={[
+                          "w-full h-[32px] px-3 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-center",
+                          if(@runner_available?,
+                            do: "bg-blue-600 text-white hover:bg-blue-700",
+                            else:
+                              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed"
+                          )
+                        ]}
                       >
                         <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run
                       </button>
@@ -1538,6 +2217,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   phx-click-away="close_load_selector"
                 >
                   <div class="min-w-[220px] p-3">
+                    <.runner_unavailable_banner :if={not @runner_available?} />
+                    <.target_picker
+                      :if={@admin?}
+                      id="load-target-picker"
+                      label="Load test target"
+                      event="select_load_target"
+                      active_targets={@active_targets}
+                      selected_id={@selected_load_target_id}
+                    />
                     <div class="flex items-center justify-between mb-2 text-xs">
                       <span class="font-medium text-gray-700 dark:text-gray-300">Protocols</span>
                       <div class="flex gap-2">
@@ -1634,13 +2322,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       type="button"
                       phx-click="trigger_load"
                       disabled={
-                        @load_running? or MapSet.size(@selected_load_protocols) == 0 or
+                        not @runner_available? or @load_running? or
+                          MapSet.size(@selected_load_protocols) == 0 or
                           MapSet.size(@selected_payloads) == 0
                       }
                       class={[
                         "mt-2 w-full h-[32px] text-sm rounded-md flex items-center justify-center",
                         if(
-                          @load_running? or MapSet.size(@selected_load_protocols) == 0 or
+                          not @runner_available? or @load_running? or
+                            MapSet.size(@selected_load_protocols) == 0 or
                             MapSet.size(@selected_payloads) == 0,
                           do:
                             "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
@@ -1659,7 +2349,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </.reactive_filter_panel>
 
         <%!-- History Table --%>
-        <div data-palette-section="Test Runs">
+        <div :if={@active_tab != "config"} data-palette-section="Test Runs">
           <.reactive_expandable_table
             id="observatory-runs"
             rows={@streams.runs}
@@ -1697,7 +2387,22 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <% else %>
                   <span class="font-medium">System</span>
                 <% end %>
+                <% schedule_name = run_schedule_name(run) %>
+                <span
+                  :if={schedule_name}
+                  class="text-xs text-gray-400 italic truncate"
+                  title={"Triggered by schedule #{schedule_name}"}
+                >
+                  {schedule_name}
+                </span>
               </div>
+            </:col>
+            <:col :let={run} label="Target" class="w-32">
+              <%= if name = run_target_name(run) do %>
+                <span class="truncate" title={name}>{name}</span>
+              <% else %>
+                <span class="text-gray-400 dark:text-gray-500">—</span>
+              <% end %>
             </:col>
             <:col :let={run} label="Status" class="w-20">
               <div>
@@ -1858,7 +2563,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
         <%!-- Pagination --%>
         <.reactive_pagination
-          :if={@total_count > @per_page}
+          :if={@active_tab != "config" and @total_count > @per_page}
           current_page={@current_page}
           total_pages={@total_pages}
           total_count={@total_count}
@@ -2642,6 +3347,768 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     do: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400"
 
   defp status_class(_), do: "bg-gray-100 text-gray-600"
+
+  # Config tab components
+
+  attr :runner_available?, :boolean, required: true
+  attr :runner_manifest, :any, required: true
+  attr :targets, :list, required: true
+  attr :schedules, :list, required: true
+
+  defp config_tab(assigns) do
+    ~H"""
+    <div class="space-y-6" data-palette-section="Configuration">
+      <.runner_status_card runner_available?={@runner_available?} runner_manifest={@runner_manifest} />
+      <.targets_section targets={@targets} />
+      <.schedules_section schedules={@schedules} />
+    </div>
+    """
+  end
+
+  attr :runner_available?, :boolean, required: true
+  attr :runner_manifest, :any, required: true
+
+  defp runner_status_card(assigns) do
+    ~H"""
+    <div
+      id="runner-status-card"
+      class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-4"
+    >
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-white mb-2">Test Runner</h2>
+      <%= if @runner_available? do %>
+        <div class="flex items-center gap-2 text-sm">
+          <span class="inline-block h-2 w-2 rounded-full bg-sky-500" />
+          <span class="text-gray-700 dark:text-gray-300">Runner available</span>
+        </div>
+        <%= if @runner_manifest do %>
+          <dl class="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+            <div>
+              <dt class="text-xs text-gray-500">Git SHA</dt>
+              <dd class="font-mono text-gray-700 dark:text-gray-300">
+                {String.slice(@runner_manifest["git_sha"] || "—", 0, 7)}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-xs text-gray-500">Branch</dt>
+              <dd class="text-gray-700 dark:text-gray-300">
+                {@runner_manifest["git_branch"] || "—"}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-xs text-gray-500">Built At</dt>
+              <dd class="text-gray-700 dark:text-gray-300">{@runner_manifest["built_at"] || "—"}</dd>
+            </div>
+            <div>
+              <dt class="text-xs text-gray-500">Mix Env</dt>
+              <dd class="font-mono text-gray-700 dark:text-gray-300">
+                {@runner_manifest["mix_env"] || "—"}
+              </dd>
+            </div>
+          </dl>
+        <% else %>
+          <p class="mt-1 text-xs text-gray-500">
+            Dev checkout — running tests from the source tree (no bundled runner manifest).
+          </p>
+        <% end %>
+      <% else %>
+        <div class="flex items-center gap-2 text-sm">
+          <span class="inline-block h-2 w-2 rounded-full bg-amber-500" />
+          <span class="text-amber-700 dark:text-amber-400">
+            Runner not available — tests cannot execute on this deployment.
+          </span>
+        </div>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp runner_unavailable_banner(assigns) do
+    ~H"""
+    <div class="mb-2 flex items-start gap-2 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+      <.icon name="hero-exclamation-triangle" class="w-4 h-4 shrink-0 mt-0.5" />
+      <span>Runner not available — tests cannot execute on this deployment.</span>
+    </div>
+    """
+  end
+
+  attr :targets, :list, required: true
+
+  defp targets_section(assigns) do
+    ~H"""
+    <div
+      id="observatory-targets"
+      class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
+    >
+      <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+        <h2 class="font-medium text-gray-900 dark:text-white">Targets</h2>
+        <button
+          type="button"
+          id="new-target-button"
+          phx-click="new_target"
+          class="h-[30px] px-3 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center"
+        >
+          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Target
+        </button>
+      </div>
+      <%= if @targets == [] do %>
+        <p class="px-4 py-6 text-sm text-gray-500">No targets configured.</p>
+      <% else %>
+        <table id="targets-table" class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          <thead class="bg-gray-50 dark:bg-gray-900">
+            <tr>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Proxy</th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Phoenix
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Keys</th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Telemetry Node
+              </th>
+              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            <tr
+              :for={target <- @targets}
+              id={"target-row-#{target.id}"}
+              class={[not target.enabled && "opacity-50"]}
+            >
+              <td class="px-4 py-2 text-sm">
+                <div class="flex items-center gap-2">
+                  <span class="font-medium text-gray-900 dark:text-gray-100">{target.name}</span>
+                  <span
+                    :if={target.is_local}
+                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
+                  >
+                    local
+                  </span>
+                  <span
+                    :if={not target.enabled}
+                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400"
+                  >
+                    disabled
+                  </span>
+                </div>
+              </td>
+              <td class="px-4 py-2 text-sm font-mono text-gray-600 dark:text-gray-300">
+                {target.proxy_host}:{target.proxy_port}
+              </td>
+              <td class="px-4 py-2 text-sm font-mono text-gray-600 dark:text-gray-300">
+                {target.phoenix_scheme}://{target.phoenix_host}:{target.phoenix_port}
+              </td>
+              <td class="px-4 py-2 text-sm">
+                <div class="flex items-center gap-1">
+                  <.key_indicator label="sys" set?={is_binary(target.encrypted_system_api_key)} />
+                  <.key_indicator label="load" set?={is_binary(target.encrypted_load_api_key)} />
+                </div>
+              </td>
+              <td class="px-4 py-2 text-sm font-mono text-gray-600 dark:text-gray-300">
+                {target.telemetry_node || "—"}
+              </td>
+              <td class="px-4 py-2 text-right">
+                <div class="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    id={"edit-target-#{target.id}"}
+                    phx-click="edit_target"
+                    phx-value-id={target.id}
+                    title="Edit target"
+                    class="text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
+                  >
+                    <.icon name="hero-pencil-square" class="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    id={"delete-target-#{target.id}"}
+                    phx-click="delete_target"
+                    phx-value-id={target.id}
+                    disabled={target.is_local}
+                    data-confirm={if(!target.is_local, do: "Delete target \"#{target.name}\"?")}
+                    title={
+                      if(target.is_local,
+                        do: "The local target cannot be deleted",
+                        else: "Delete target"
+                      )
+                    }
+                    class={[
+                      if(target.is_local,
+                        do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
+                        else: "text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+                      )
+                    ]}
+                  >
+                    <.icon name="hero-trash" class="w-4 h-4" />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      <% end %>
+    </div>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :set?, :boolean, required: true
+
+  defp key_indicator(assigns) do
+    ~H"""
+    <span
+      title={if(@set?, do: "#{@label} API key set", else: "#{@label} API key not set")}
+      class={[
+        "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium",
+        if(@set?,
+          do: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300",
+          else: "bg-gray-100 text-gray-400 dark:bg-gray-700 dark:text-gray-500"
+        )
+      ]}
+    >
+      {@label} {if @set?, do: "✓", else: "—"}
+    </span>
+    """
+  end
+
+  attr :schedules, :list, required: true
+
+  defp schedules_section(assigns) do
+    ~H"""
+    <div
+      id="observatory-schedules"
+      class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden"
+    >
+      <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+        <h2 class="font-medium text-gray-900 dark:text-white">Schedules</h2>
+        <button
+          type="button"
+          id="new-schedule-button"
+          phx-click="new_schedule"
+          class="h-[30px] px-3 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center"
+        >
+          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Schedule
+        </button>
+      </div>
+      <%= if @schedules == [] do %>
+        <p class="px-4 py-6 text-sm text-gray-500">
+          No schedules configured. Schedules run system or load tests on a cron cadence.
+        </p>
+      <% else %>
+        <table id="schedules-table" class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+          <thead class="bg-gray-50 dark:bg-gray-900">
+            <tr>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Cron</th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Type</th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Target
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Enabled
+              </th>
+              <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
+                Last Run
+              </th>
+              <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            <tr
+              :for={schedule <- @schedules}
+              id={"schedule-row-#{schedule.id}"}
+              class={[not schedule.enabled && "opacity-50"]}
+            >
+              <td class="px-4 py-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+                {schedule.name}
+              </td>
+              <td class="px-4 py-2 text-sm">
+                <code class="text-xs font-mono bg-gray-100 dark:bg-gray-900 px-1.5 py-0.5 rounded text-gray-700 dark:text-gray-300">
+                  {schedule.cron_schedule}
+                </code>
+              </td>
+              <td class="px-4 py-2 text-sm">
+                <.schedule_type_badge type={schedule.test_type} />
+              </td>
+              <td class="px-4 py-2 text-sm text-gray-600 dark:text-gray-300">
+                {schedule_target_name(schedule)}
+              </td>
+              <td class="px-4 py-2">
+                <button
+                  type="button"
+                  id={"toggle-schedule-#{schedule.id}"}
+                  phx-click="toggle_schedule"
+                  phx-value-id={schedule.id}
+                  title={if(schedule.enabled, do: "Disable schedule", else: "Enable schedule")}
+                  class={[
+                    "relative inline-flex h-5 w-9 items-center rounded-full transition-colors",
+                    if(schedule.enabled, do: "bg-blue-500", else: "bg-gray-300 dark:bg-gray-600")
+                  ]}
+                >
+                  <span class={[
+                    "inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform",
+                    if(schedule.enabled, do: "translate-x-4.5", else: "translate-x-0.5")
+                  ]} />
+                </button>
+              </td>
+              <td class="px-4 py-2 text-sm text-gray-500">
+                <span title={schedule.last_run_at && DateTime.to_iso8601(schedule.last_run_at)}>
+                  {format_relative_time(schedule.last_run_at)}
+                </span>
+                <.link
+                  :if={schedule.last_run_id}
+                  navigate={~p"/observatory/runs/#{schedule.last_run_id}"}
+                  class="ml-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  view
+                </.link>
+              </td>
+              <td class="px-4 py-2 text-right">
+                <div class="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    id={"edit-schedule-#{schedule.id}"}
+                    phx-click="edit_schedule"
+                    phx-value-id={schedule.id}
+                    title="Edit schedule"
+                    class="text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
+                  >
+                    <.icon name="hero-pencil-square" class="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    id={"delete-schedule-#{schedule.id}"}
+                    phx-click="delete_schedule"
+                    phx-value-id={schedule.id}
+                    data-confirm={"Delete schedule \"#{schedule.name}\"?"}
+                    title="Delete schedule"
+                    class="text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+                  >
+                    <.icon name="hero-trash" class="w-4 h-4" />
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      <% end %>
+    </div>
+    """
+  end
+
+  attr :type, :atom, required: true
+
+  defp schedule_type_badge(assigns) do
+    ~H"""
+    <span class={[
+      "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
+      if(@type == :load,
+        do: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+        else: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
+      )
+    ]}>
+      {@type}
+    </span>
+    """
+  end
+
+  # Target picker used inside the trigger selector dropdowns. Rendered as a
+  # phx-click list (not a <select> with phx-change): the trigger selectors
+  # live in the filter panel's <:action> slot, which renders inside the
+  # panel's <.form> when expanded — a nested <form> there is dropped by
+  # HTML5 parsing — and outside any form when the panel is collapsed, where
+  # LiveView refuses phx-change on form-less inputs. phx-click buttons work
+  # reliably in both placements.
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :event, :string, required: true
+  attr :active_targets, :list, required: true
+  attr :selected_id, :string, default: nil
+
+  defp target_picker(assigns) do
+    ~H"""
+    <div class="mb-2">
+      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+        Target
+      </span>
+      <div
+        id={@id}
+        role="listbox"
+        aria-label={@label}
+        class="mt-1 space-y-0.5 max-h-[160px] overflow-y-auto"
+      >
+        <button
+          :for={target <- @active_targets}
+          type="button"
+          role="option"
+          aria-selected={to_string(target.id == @selected_id)}
+          phx-click={@event}
+          phx-value-target_id={target.id}
+          class={[
+            "w-full text-left px-2 py-1 text-sm rounded flex items-center justify-between gap-2",
+            if(target.id == @selected_id,
+              do: "bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300",
+              else: "text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+            )
+          ]}
+        >
+          <span class="truncate">{target.name}</span>
+          <.icon
+            :if={target.id == @selected_id}
+            name="hero-check"
+            class="w-4 h-4 shrink-0"
+          />
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :editing, :boolean, required: true
+
+  defp target_modal(assigns) do
+    ~H"""
+    <.reactive_modal
+      id="target-modal"
+      title={if(@editing, do: "Edit Target", else: "New Target")}
+      on_cancel="close_target_modal"
+      size="lg"
+    >
+      <:body>
+        <.form for={@form} id="target-form" phx-submit="save_target" class="space-y-4">
+          <.reactive_input
+            label="Name"
+            type="text"
+            id={@form[:name].id}
+            name={@form[:name].name}
+            value={@form[:name].value}
+            error={field_error(@form[:name])}
+            required
+          />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <.reactive_input
+              label="Proxy Host"
+              type="text"
+              id={@form[:proxy_host].id}
+              name={@form[:proxy_host].name}
+              value={@form[:proxy_host].value}
+              error={field_error(@form[:proxy_host])}
+              required
+            />
+            <.reactive_input
+              label="Proxy Port"
+              type="number"
+              id={@form[:proxy_port].id}
+              name={@form[:proxy_port].name}
+              value={@form[:proxy_port].value}
+              error={field_error(@form[:proxy_port])}
+              min="1"
+              max="65535"
+              required
+            />
+            <.reactive_select
+              label="Phoenix Scheme"
+              id={@form[:phoenix_scheme].id}
+              name={@form[:phoenix_scheme].name}
+              value={@form[:phoenix_scheme].value}
+              options={[{"http", "http"}, {"https", "https"}]}
+              error={field_error(@form[:phoenix_scheme])}
+            />
+            <.reactive_input
+              label="Phoenix Host"
+              type="text"
+              id={@form[:phoenix_host].id}
+              name={@form[:phoenix_host].name}
+              value={@form[:phoenix_host].value}
+              error={field_error(@form[:phoenix_host])}
+              required
+            />
+            <.reactive_input
+              label="Phoenix Port"
+              type="number"
+              id={@form[:phoenix_port].id}
+              name={@form[:phoenix_port].name}
+              value={@form[:phoenix_port].value}
+              error={field_error(@form[:phoenix_port])}
+              min="1"
+              max="65535"
+              required
+            />
+            <.reactive_input
+              label="Telemetry Node"
+              type="text"
+              id={@form[:telemetry_node].id}
+              name={@form[:telemetry_node].name}
+              value={@form[:telemetry_node].value}
+              error={field_error(@form[:telemetry_node])}
+              placeholder="reactive_proxy@127.0.0.1"
+            />
+            <.reactive_select
+              label="Test Auth Mode"
+              id={@form[:test_auth_mode].id}
+              name={@form[:test_auth_mode].name}
+              value={@form[:test_auth_mode].value}
+              options={[
+                {"auto", "Auto (basic for remote, IP for local)"},
+                {"ip", "Source-IP binding"},
+                {"basic", "Basic auth (minted per run)"}
+              ]}
+              error={field_error(@form[:test_auth_mode])}
+            />
+            <.reactive_input
+              label="System Tenant ID"
+              type="text"
+              id={@form[:system_tenant_id].id}
+              name={@form[:system_tenant_id].name}
+              value={@form[:system_tenant_id].value}
+              error={field_error(@form[:system_tenant_id])}
+              placeholder="Tenant UUID on the target instance"
+            />
+            <.reactive_input
+              label="Load Tenant ID"
+              type="text"
+              id={@form[:load_tenant_id].id}
+              name={@form[:load_tenant_id].name}
+              value={@form[:load_tenant_id].value}
+              error={field_error(@form[:load_tenant_id])}
+              placeholder="Tenant UUID on the target instance"
+            />
+            <.reactive_input
+              label="System API Key"
+              type="password"
+              id={@form[:system_api_key].id}
+              name={@form[:system_api_key].name}
+              value={@form[:system_api_key].value}
+              error={field_error(@form[:system_api_key])}
+              autocomplete="new-password"
+              placeholder={if(@editing, do: "unchanged", else: nil)}
+            />
+            <.reactive_input
+              label="Load API Key"
+              type="password"
+              id={@form[:load_api_key].id}
+              name={@form[:load_api_key].name}
+              value={@form[:load_api_key].value}
+              error={field_error(@form[:load_api_key])}
+              autocomplete="new-password"
+              placeholder={if(@editing, do: "unchanged", else: nil)}
+            />
+          </div>
+          <p :if={@editing} class="text-xs text-gray-500 dark:text-gray-400 -mt-2">
+            Leave an API key blank to keep the stored key.
+          </p>
+          <div>
+            <input type="hidden" name={@form[:enabled].name} value="false" />
+            <.reactive_checkbox
+              label="Enabled"
+              id={@form[:enabled].id}
+              name={@form[:enabled].name}
+              checked={Phoenix.HTML.Form.normalize_value("checkbox", @form[:enabled].value)}
+            />
+          </div>
+          <div class="mt-4 flex justify-end gap-3">
+            <button
+              type="button"
+              phx-click="close_target_modal"
+              class="h-[34px] px-4 text-sm rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              id="target-form-submit"
+              class="h-[34px] px-4 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {if @editing, do: "Save Target", else: "Create Target"}
+            </button>
+          </div>
+        </.form>
+      </:body>
+    </.reactive_modal>
+    """
+  end
+
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :editing, :boolean, required: true
+  attr :active_targets, :list, required: true
+  attr :load_test_protocols, :list, required: true
+  attr :valid_payloads, :list, required: true
+  attr :warmup_options, :list, required: true
+
+  defp schedule_modal(assigns) do
+    ~H"""
+    <.reactive_modal
+      id="schedule-modal"
+      title={if(@editing, do: "Edit Schedule", else: "New Schedule")}
+      on_cancel="close_schedule_modal"
+      size="lg"
+    >
+      <:body>
+        <.form
+          for={@form}
+          id="schedule-form"
+          phx-change="validate_schedule"
+          phx-submit="save_schedule"
+          class="space-y-4"
+        >
+          <.reactive_input
+            label="Name"
+            type="text"
+            id={@form[:name].id}
+            name={@form[:name].name}
+            value={@form[:name].value}
+            error={field_error(@form[:name])}
+            required
+          />
+          <.reactive_input
+            label="Cron Expression"
+            type="text"
+            id={@form[:cron_schedule].id}
+            name={@form[:cron_schedule].name}
+            value={@form[:cron_schedule].value}
+            error={field_error(@form[:cron_schedule])}
+            placeholder="0 2 * * *"
+            help="Standard cron (minute hour day month weekday) — e.g. 0 2 * * * runs daily at 02:00."
+            required
+          />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <.reactive_select
+              label="Test Type"
+              id={@form[:test_type].id}
+              name={@form[:test_type].name}
+              value={@form[:test_type].value}
+              options={[{"load", "Load"}, {"system", "System"}]}
+              error={field_error(@form[:test_type])}
+            />
+            <.reactive_select
+              label="Target"
+              id={@form[:target_id].id}
+              name={@form[:target_id].name}
+              value={@form[:target_id].value}
+              prompt="Select target"
+              options={Enum.map(@active_targets, &{&1.id, &1.name})}
+              error={field_error(@form[:target_id])}
+              required
+            />
+          </div>
+          <%= if @form[:test_type].value == "load" do %>
+            <div>
+              <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Protocols
+              </span>
+              <div class="space-y-1 max-h-[140px] overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-md p-2">
+                <label
+                  :for={protocol <- @load_test_protocols}
+                  class="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    name="schedule[protocols][]"
+                    value={protocol}
+                    checked={protocol in List.wrap(@form[:protocols].value || [])}
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
+                </label>
+              </div>
+            </div>
+            <div>
+              <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Payload Sizes
+              </span>
+              <div class="flex gap-4">
+                <label
+                  :for={payload <- @valid_payloads}
+                  class="flex items-center gap-1.5 cursor-pointer text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    name="schedule[payloads][]"
+                    value={payload}
+                    checked={payload in List.wrap(@form[:payloads].value || [])}
+                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                  />
+                  <span class="text-gray-800 dark:text-gray-200">{String.capitalize(payload)}</span>
+                </label>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <.reactive_select
+                label="Warmup Rounds"
+                id={@form[:warmup].id}
+                name={@form[:warmup].name}
+                value={@form[:warmup].value}
+                options={@warmup_options}
+                error={field_error(@form[:warmup])}
+              />
+              <.reactive_input
+                label="Multiplier"
+                type="number"
+                id={@form[:multiplier].id}
+                name={@form[:multiplier].name}
+                value={@form[:multiplier].value}
+                error={field_error(@form[:multiplier])}
+                min="1"
+                max="100"
+              />
+            </div>
+          <% end %>
+          <div>
+            <input type="hidden" name={@form[:enabled].name} value="false" />
+            <.reactive_checkbox
+              label="Enabled"
+              id={@form[:enabled].id}
+              name={@form[:enabled].name}
+              checked={Phoenix.HTML.Form.normalize_value("checkbox", @form[:enabled].value)}
+            />
+          </div>
+          <div class="mt-4 flex justify-end gap-3">
+            <button
+              type="button"
+              phx-click="close_schedule_modal"
+              class="h-[34px] px-4 text-sm rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              id="schedule-form-submit"
+              class="h-[34px] px-4 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {if @editing, do: "Save Schedule", else: "Create Schedule"}
+            </button>
+          </div>
+        </.form>
+      </:body>
+    </.reactive_modal>
+    """
+  end
+
+  defp run_target_name(run) do
+    case run.config do
+      %{"target_snapshot" => %{"name" => name}} when is_binary(name) -> name
+      _ -> nil
+    end
+  end
+
+  defp run_schedule_name(%{schedule: %Schedule{name: name}}), do: name
+  defp run_schedule_name(_run), do: nil
+
+  defp schedule_target_name(%Schedule{target: %Target{name: name}}), do: name
+  defp schedule_target_name(_schedule), do: "—"
+
+  defp format_relative_time(nil), do: "—"
+
+  defp format_relative_time(%DateTime{} = datetime) do
+    diff = DateTime.diff(DateTime.utc_now(), datetime, :second)
+
+    cond do
+      diff < 60 -> "just now"
+      diff < 3600 -> "#{div(diff, 60)}m ago"
+      diff < 86_400 -> "#{div(diff, 3600)}h ago"
+      true -> "#{div(diff, 86_400)}d ago"
+    end
+  end
 
   defp format_absolute_datetime(nil, _timezone), do: ""
 
@@ -3623,6 +5090,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
            |> Ash.Query.sort(inserted_at: :desc)
            |> Ash.Query.limit(@page_size)
            |> Ash.Query.offset((page - 1) * @page_size)
+           |> Ash.Query.load(:schedule)
            |> Ash.read(actor: actor) do
         {:ok, results} ->
           attach_load_stats(results)
@@ -3722,6 +5190,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     # surfaced in the UI. Keep in sync with wrapper_run?/1 for PubSub live updates.
     |> Ash.Query.filter(not (type == :load and (is_nil(protocol) or protocol == "")))
     |> maybe_filter_status(filters["status"])
+    |> maybe_filter_target(filters["target"])
     |> then(fn q ->
       # Payload and protocol filters are load-test-only concepts.
       # System tests have nil payload/protocol, so applying these filters
@@ -3767,6 +5236,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp maybe_filter_payload(query, _payload), do: query
 
+  # Target filter matches on the run's stored snapshot name (not target_id),
+  # so history from deleted or since-renamed targets remains filterable.
+  # The sentinel matches runs without a snapshot (pre-027 rows).
+  defp maybe_filter_target(query, nil), do: query
+  defp maybe_filter_target(query, ""), do: query
+
+  defp maybe_filter_target(query, @no_target_sentinel) do
+    Ash.Query.filter(query, fragment("(config->'target_snapshot'->>'name') IS NULL"))
+  end
+
+  defp maybe_filter_target(query, name) when is_binary(name) do
+    Ash.Query.filter(query, fragment("(config->'target_snapshot'->>'name') = ?", ^name))
+  end
+
   defp maybe_filter_protocol(query, nil), do: query
   defp maybe_filter_protocol(query, ""), do: query
 
@@ -3780,8 +5263,33 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     Enum.count(filters, fn {_k, v} -> v != "" and not is_nil(v) end)
   end
 
+  # Distinct target-snapshot names present in run history — self-maintaining
+  # filter options that keep deleted/renamed targets' history filterable.
+  # Raw SQL for the jsonb DISTINCT; display-level read only (same precedent
+  # as compute_load_run_stats).
+  defp target_filter_select_options(names) do
+    [{"All Targets", ""}] ++
+      Enum.map(names, fn name -> {name, name} end) ++
+      [{"(no target)", @no_target_sentinel}]
+  end
+
+  defp list_target_filter_options do
+    query =
+      "SELECT DISTINCT config->'target_snapshot'->>'name' FROM observatory_test_runs " <>
+        "WHERE config->'target_snapshot'->>'name' IS NOT NULL ORDER BY 1"
+
+    case ReactiveProxy.Repo.query(query, []) do
+      {:ok, %{rows: rows}} ->
+        for [name] <- rows, is_binary(name), do: name
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load target filter options: #{inspect(error)}")
+        []
+    end
+  end
+
   defp get_run_by_id(id, actor) do
-    case Ash.get(TestRun, id, actor: actor) do
+    case Ash.get(TestRun, id, actor: actor, load: [:schedule]) do
       {:ok, run} ->
         [run] |> attach_load_stats() |> List.first()
 
@@ -3795,9 +5303,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     not wrapper_run?(run) and
       run.type == String.to_atom(active_tab) and
       filter_matches?(filters["status"], run.status) and
+      target_filter_matches?(filters["target"], run_target_name(run)) and
       (active_tab == "system" or filter_matches?(filters["payload"], run.payload)) and
       (active_tab == "system" or filter_matches?(filters["protocol"], run.protocol))
   end
+
+  defp target_filter_matches?(nil, _name), do: true
+  defp target_filter_matches?("", _name), do: true
+  defp target_filter_matches?(@no_target_sentinel, name), do: is_nil(name)
+  defp target_filter_matches?(filter, name), do: name == filter
 
   defp wrapper_run?(%{type: :load, protocol: nil}), do: true
   defp wrapper_run?(%{type: :load, protocol: ""}), do: true
@@ -3864,7 +5378,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload trends_collapsed filters_collapsed filter_status filter_payload filter_protocol show_direct)
+  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_target show_direct)
 
   defp build_url_params(params, values) do
     observatory = %{
@@ -3880,6 +5394,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "filter_status" => values.filter_status,
       "filter_payload" => values.filter_payload,
       "filter_protocol" => values.filter_protocol,
+      "filter_target" => values.filter_target,
       "show_direct" => to_string(values.show_direct)
     }
 

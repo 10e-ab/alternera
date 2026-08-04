@@ -248,6 +248,8 @@ defmodule ReactiveProxy.SystemTest.ProxyFlowTest do
   end
 
   describe "Exchange recording" do
+    # Asserts recorded client_ip == 127.0.0.3 (ip-mode source binding)
+    @tag :requires_ip_auth
     test "records all request details in database", %{tenant: tenant} do
       request_body = Jason.encode!(%{"test" => "data"})
 

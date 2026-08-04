@@ -58,6 +58,8 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -357,10 +359,13 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
       {:ok, _} = SystemTestHelper.update_tenant_websocket_enabled(tenant, false)
       Process.sleep(100)
 
-      # Use a dummy URL — proxy rejects before connecting upstream
-      tcp_opts = [:binary, active: false, ip: {127, 0, 0, 3}]
+      # Use a dummy URL — proxy rejects before connecting upstream.
+      # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
+      alias ReactiveProxy.SystemTest.TestIdentity
 
-      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", @proxy_port, tcp_opts, 10_000)
+      tcp_opts = [:binary, active: false] ++ TestIdentity.bind_opts(:primary)
+
+      {:ok, socket} = :gen_tcp.connect(String.to_charlist(@proxy_host), @proxy_port, tcp_opts, 10_000)
 
       ws_key = Base.encode64(:crypto.strong_rand_bytes(16))
 
@@ -371,6 +376,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
           "Connection: Upgrade\r\n" <>
           "Sec-WebSocket-Version: 13\r\n" <>
           "Sec-WebSocket-Key: #{ws_key}\r\n" <>
+          TestIdentity.proxy_auth_line(:primary) <>
           "\r\n"
 
       :ok = :gen_tcp.send(socket, request)

@@ -133,7 +133,7 @@ if check_port "$PHOENIX_HOST" "$PHOENIX_PORT"; then
 
   # Check if test mode is enabled (required for compiled rules, rate limiting, and other test endpoints)
   # Without auth, test endpoints return 403 (test mode off) or 401 (test mode on, auth needed)
-  TEST_MODE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "http://${PHOENIX_HOST}:${PHOENIX_PORT}/api/test/exchanges" 2>/dev/null || echo "000")
+  TEST_MODE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${API_BASE_URL:-http://${PHOENIX_HOST}:${PHOENIX_PORT}}/api/test/exchanges" 2>/dev/null || echo "000")
   if [ "$TEST_MODE_STATUS" = "403" ]; then
     echo "⚠ TEST_MODE_ENABLED is not set — tests requiring test API endpoints will fail (compiled rules, rate limiting, etc.)"
     echo "  Restart the server with: TEST_MODE_ENABLED=true iex -S mix phx.server"
@@ -239,13 +239,23 @@ for test_file in "${TEST_FILES[@]}"; do
   # Build exclude tags
   EXCLUDE_TAGS=""
   if [ "$SKIP_LOOPBACK" = true ]; then
-    EXCLUDE_TAGS="--exclude requires_loopback_aliases"
+    EXCLUDE_TAGS="--exclude requires_loopback_aliases --exclude requires_loopback_alias_127_0_0_99"
+  fi
+
+  # Basic-auth identity mode (027, FR-051/053): no loopback aliases exist or
+  # are needed; tests whose SUBJECT is source-IP auth are excluded, as are
+  # h2c tests (h2c prior-knowledge has no credential path on the wire).
+  if [ "$TEST_AUTH_MODE" = "basic" ]; then
+    EXCLUDE_TAGS="$EXCLUDE_TAGS --exclude requires_ip_auth --exclude requires_loopback_aliases --exclude requires_loopback_alias_127_0_0_99"
   fi
 
   # Run the test file and capture output to parse test counts
   # We use MIX_ENV=dev since system tests run against the dev database
-  # Use `mix run --no-start` to load code without starting the app (proxy already running)
-  TEST_OUTPUT=$(MIX_ENV=dev mix run --no-start "$test_file" $EXCLUDE_TAGS 2>&1)
+  # Use `mix run --no-start` to load code without starting the app (proxy already running).
+  # --no-deps-check: the release runner bundle (027) is pre-built and has no
+  # git binary — the lock check would shell out to git for git-sourced deps
+  # (test_server, heroicons) and crash; in dev it just skips a redundant check.
+  TEST_OUTPUT=$(MIX_ENV=dev mix run --no-deps-check --no-start "$test_file" $EXCLUDE_TAGS 2>&1)
   TEST_EXIT_CODE=$?
 
   # Print the output

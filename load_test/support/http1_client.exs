@@ -147,7 +147,7 @@ defmodule LoadTest.Http1Client do
     {method, path, body} = pick_request(i, ctx.http_methods, ctx.payload_mode)
     start_time = System.monotonic_time(:millisecond)
 
-    case make_request(conn, path, method, body) do
+    case make_request(conn, path, method, body, ctx) do
       {:ok, conn, status_code, bytes_received} ->
         result = build_response_result(i, method, path, status_code, bytes_received, start_time, ctx)
         Tracker.increment_reused()
@@ -231,47 +231,48 @@ defmodule LoadTest.Http1Client do
   end
 
   defp connect(:http, port, :direct) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     Tracker.increment_new()
 
     Mint.HTTP.connect(:http, "localhost", port,
       mode: :passive,
-      transport_opts: [ip: local_ip]
+      transport_opts: LoadTest.Setup.bind_opts()
     )
   end
 
   defp connect(:http, port, :proxy) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     Tracker.increment_new()
 
-    Mint.HTTP.connect(:http, "localhost", port,
+    # Absolute-form requests through the proxy: in basic-auth identity mode
+    # the proxy-authorization header is added per request (see make_request/5).
+    Mint.HTTP.connect(:http, Common.target_host(), port,
       mode: :passive,
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]}
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]}
     )
   end
 
   defp connect(:https, port, :direct) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     Tracker.increment_new()
 
     # Force HTTP/1.1 to avoid HTTP/2 negotiation (we have a separate HTTP/2 client)
     Mint.HTTP.connect(:https, "localhost", port,
       mode: :passive,
       protocols: [:http1],
-      transport_opts: [ip: local_ip, verify: :verify_none]
+      transport_opts: LoadTest.Setup.bind_opts() ++ [verify: :verify_none]
     )
   end
 
   defp connect(:https, port, :proxy) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     Tracker.increment_new()
 
     # Force HTTP/1.1 to avoid HTTP/2 negotiation (we have a separate HTTP/2 client)
     # Need explicit verify_fun to accept proxy's generated certificates
-    Mint.HTTP.connect(:https, "localhost", port,
+    # In basic-auth identity mode the proxy-authorization header rides the
+    # CONNECT via Mint's proxy_headers (one auth covers the whole tunnel).
+    Mint.HTTP.connect(:https, Common.target_host(), port,
       mode: :passive,
       protocols: [:http1],
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]},
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]},
+      proxy_headers: LoadTest.Setup.proxy_auth_headers(),
       transport_opts: [
         verify: :verify_none,
         verify_fun: {fn _, _, state -> {:valid, state} end, []}
@@ -279,11 +280,12 @@ defmodule LoadTest.Http1Client do
     )
   end
 
-  defp make_request(nil, _path, _method, _body), do: {:error, nil, :no_connection}
+  defp make_request(nil, _path, _method, _body, _ctx), do: {:error, nil, :no_connection}
 
-  defp make_request(conn, path, method, body) do
+  defp make_request(conn, path, method, body, ctx) do
     # Phase 2: Include test headers for remote testing
-    headers = Common.get_test_headers() ++ [{"connection", "keep-alive"}]
+    headers =
+      proxy_auth_headers(ctx) ++ Common.get_test_headers() ++ [{"connection", "keep-alive"}]
 
     headers =
       if body do
@@ -300,6 +302,13 @@ defmodule LoadTest.Http1Client do
         {:error, conn, reason}
     end
   end
+
+  # Plain-HTTP-through-proxy sends absolute-form requests, so proxy auth
+  # (basic-auth identity mode) must ride each request. HTTPS-through-proxy
+  # authenticates once on the CONNECT (see connect/3); direct connections
+  # never carry proxy auth.
+  defp proxy_auth_headers(%{mode: :proxy, protocol: :http}), do: LoadTest.Setup.proxy_auth_headers()
+  defp proxy_auth_headers(_ctx), do: []
 
   defp receive_response(conn, ref, status, retries \\ 0, bytes_acc \\ 0)
 

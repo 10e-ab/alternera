@@ -186,8 +186,7 @@ defmodule LoadTest.WebSocketClient do
 
   # Connect directly to WebSocket server
   defp connect(port, :direct) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
-    tcp_opts = [:binary, active: false, ip: local_ip]
+    tcp_opts = [:binary, active: false] ++ LoadTest.Setup.bind_opts()
 
     with {:ok, socket} <- :gen_tcp.connect(~c"localhost", port, tcp_opts, @default_timeout),
          {:ok, conn} <- upgrade_to_websocket(wrap_tcp(socket), "localhost", port, "/") do
@@ -199,8 +198,7 @@ defmodule LoadTest.WebSocketClient do
 
   # Direct TLS WebSocket connection (no proxy in the path).
   defp connect(port, :direct_tls) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
-    tcp_opts = [:binary, active: false, ip: local_ip]
+    tcp_opts = [:binary, active: false] ++ LoadTest.Setup.bind_opts()
 
     with {:ok, raw_socket} <- :gen_tcp.connect(~c"localhost", port, tcp_opts, @default_timeout),
          {:ok, ssl_socket} <- :ssl.connect(raw_socket, tls_client_opts(), @default_timeout),
@@ -213,14 +211,14 @@ defmodule LoadTest.WebSocketClient do
 
   # Connect through proxy using CONNECT tunnel (plaintext WebSocket inside)
   defp connect(port, :proxy) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
-    tcp_opts = [:binary, active: false, ip: local_ip]
+    tcp_opts = [:binary, active: false] ++ LoadTest.Setup.bind_opts()
+    target_host = Common.target_host()
 
     with {:ok, socket} <-
            :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, @default_timeout),
-         :ok <- send_connect_request(socket, "localhost", port),
+         :ok <- send_connect_request(socket, target_host, port),
          {:ok, _response} <- receive_connect_response(socket),
-         {:ok, conn} <- upgrade_to_websocket(wrap_tcp(socket), "localhost", port, "/") do
+         {:ok, conn} <- upgrade_to_websocket(wrap_tcp(socket), target_host, port, "/") do
       {:ok, conn}
     else
       {:error, reason} -> {:error, reason}
@@ -232,15 +230,15 @@ defmodule LoadTest.WebSocketClient do
   # WSS-through-proxy load-test path that exercises the byte-faithful
   # WebSocket relay over an HTTPS-via-CONNECT-MITM tunnel (FR-019a + FR-019g).
   defp connect(port, :proxy_tls) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
-    tcp_opts = [:binary, active: false, ip: local_ip]
+    tcp_opts = [:binary, active: false] ++ LoadTest.Setup.bind_opts()
+    target_host = Common.target_host()
 
     with {:ok, socket} <-
            :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, @default_timeout),
-         :ok <- send_connect_request(socket, "localhost", port),
+         :ok <- send_connect_request(socket, target_host, port),
          {:ok, _response} <- receive_connect_response(socket),
          {:ok, ssl_socket} <- :ssl.connect(socket, tls_client_opts(), @default_timeout),
-         {:ok, conn} <- upgrade_to_websocket(wrap_ssl(ssl_socket), "localhost", port, "/") do
+         {:ok, conn} <- upgrade_to_websocket(wrap_ssl(ssl_socket), target_host, port, "/") do
       {:ok, conn}
     else
       {:error, reason} -> {:error, reason}
@@ -263,9 +261,13 @@ defmodule LoadTest.WebSocketClient do
     ]
   end
 
-  # Send HTTP CONNECT request to proxy
+  # Send HTTP CONNECT request to proxy. In basic-auth identity mode the
+  # proxy-authorization line authenticates the whole tunnel (empty in ip mode).
   defp send_connect_request(socket, host, port) do
-    request = "CONNECT #{host}:#{port} HTTP/1.1\r\nHost: #{host}:#{port}\r\n\r\n"
+    request =
+      "CONNECT #{host}:#{port} HTTP/1.1\r\nHost: #{host}:#{port}\r\n" <>
+        LoadTest.Setup.proxy_auth_line() <> "\r\n"
+
     :gen_tcp.send(socket, request)
   end
 

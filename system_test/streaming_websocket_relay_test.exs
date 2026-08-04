@@ -43,7 +43,9 @@ defmodule ReactiveProxy.SystemTest.StreamingWebsocketRelayTest do
 
   require Ash.Query
 
-  @client_ip {127, 0, 0, 3}
+  # Identity-aware (027): {127,0,0,3} in ip mode; nil in basic mode (no
+  # source bind — WebSocketClient injects proxy-authorization instead).
+  @client_ip ReactiveProxy.SystemTest.TestIdentity.client_ip(:primary)
   @tenant_id BF.system_test_tenant_id()
 
   setup_all do

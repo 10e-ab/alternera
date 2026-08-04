@@ -15,8 +15,59 @@ defmodule LoadTest.Common do
   @run_id_key {__MODULE__, :run_id}
   @scenario_context_key {__MODULE__, :scenario_context}
 
+  # Destination host the PROXY is asked to reach for the mock upstreams
+  # (absolute-form URIs, CONNECT authority, h2c host header). Defaults to
+  # "localhost"; override with LOAD_TEST_TARGET_HOST when the proxy under test
+  # runs in a container or on a remote host where *its* "localhost" is not the
+  # operator machine running the mocks (e.g. host.docker.internal for a local
+  # Docker release container). Direct (no-proxy) baseline connections always
+  # dial localhost regardless.
+  @target_host System.get_env("LOAD_TEST_TARGET_HOST", "localhost")
+
   def proxy_host, do: @proxy_host
   def proxy_port, do: @proxy_port
+  def target_host, do: @target_host
+
+  @doc """
+  Distributed-Erlang node of the proxy under test, for server-telemetry RPC.
+
+  Resolution (027, target-aware Observatory):
+    * `PROXY_NODE` set to a node name → that node
+    * `PROXY_NODE` set to `"none"` (or empty) → nil, RPC skipped
+    * `PROXY_NODE` unset + Observatory-driven run (`LOAD_TEST_RUN_ID` set) →
+      nil — the orchestrator omits the var deliberately for targets without a
+      telemetry node, and defaulting to the local node would report the WRONG
+      server's telemetry for a remote target
+    * `PROXY_NODE` unset, standalone invocation → the historical default
+      `:"reactive_proxy@127.0.0.1"` so manual dev usage is unchanged
+  """
+  def proxy_node do
+    case System.get_env("PROXY_NODE") do
+      value when value in [nil, ""] ->
+        if System.get_env("LOAD_TEST_RUN_ID") do
+          nil
+        else
+          :"reactive_proxy@127.0.0.1"
+        end
+
+      "none" ->
+        nil
+
+      value ->
+        String.to_atom(value)
+    end
+  end
+
+  @doc """
+  Connects to the proxy node, or returns false (with a notice) when no node
+  is configured. Callers keep their existing `case ... true -> / _ ->` shape.
+  """
+  def connect_proxy(nil) do
+    IO.puts("⚠️  No PROXY_NODE configured - skipping server RPC (telemetry unavailable)")
+    false
+  end
+
+  def connect_proxy(node), do: Node.connect(node)
 
   @doc """
   Returns the unique run ID for this load-test invocation. Honors

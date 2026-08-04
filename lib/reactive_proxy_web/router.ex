@@ -390,6 +390,10 @@ defmodule ReactiveProxyWeb.Router do
     post "/tenants/:id/passthrough", TestController, :configure_passthrough
     post "/tenants/:id/passthrough/clear", TestController, :clear_passthrough
 
+    # Portable test identities (027, FR-050): mint/rotate basic-auth proxy
+    # users for the tenant; credentials returned once, never persisted
+    post "/tenants/:id/test-identities", TestController, :mint_test_identities
+
     # Performance metrics
     post "/metrics/enable", TestController, :enable_metrics
     post "/metrics/disable", TestController, :disable_metrics

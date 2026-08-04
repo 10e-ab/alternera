@@ -200,6 +200,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionPoolTest do
   end
 
   describe "per-tenant pool isolation" do
+    # Attributes tenants by source IP (127.0.0.3 vs 127.0.0.5)
+    @describetag :requires_ip_auth
+
     test "tenants have isolated connection pools", %{tenant: tenant, tenant_2: tenant_2} do
       # Add routes for both tenants
       TestServer.add("/tenant-isolation",

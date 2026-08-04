@@ -25,11 +25,14 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
   require Logger
 
   @moduletag :system_test
+  # h2c prior-knowledge inbound has no credential path (see identity-inventory.md);
+  # this module's tests speak h2c to the proxy, so they are ip-auth-only.
+  @moduletag :requires_ip_auth
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @proxy_host "127.0.0.1"
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Tuple for transport_opts
   @client_ip {127, 0, 0, 3}

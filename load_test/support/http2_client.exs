@@ -248,7 +248,7 @@ defmodule LoadTest.Http2Client do
 
     base_headers =
       if target_port,
-        do: [{"host", "localhost:#{target_port}"} | base_headers],
+        do: [{"host", "#{Common.target_host()}:#{target_port}"} | base_headers],
         else: base_headers
 
     if body, do: [{"content-type", "application/json"} | base_headers], else: base_headers
@@ -703,13 +703,13 @@ defmodule LoadTest.Http2Client do
   defp connect(mode, port, scheme)
 
   defp connect(:direct, port, scheme) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    bind_opts = LoadTest.Setup.bind_opts()
 
     transport_opts =
       if scheme == :https do
-        [ip: local_ip, verify: :verify_none]
+        bind_opts ++ [verify: :verify_none]
       else
-        [ip: local_ip]
+        bind_opts
       end
 
     if scheme == :http do
@@ -742,8 +742,9 @@ defmodule LoadTest.Http2Client do
   end
 
   defp connect(:proxy, port, scheme) do
-    # Bind to load test IP so proxy sees requests from this source
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
+    # ip mode: bind to the load test IP so the proxy sees requests from this
+    # source. basic mode: no bind; auth rides the CONNECT (proxy_headers).
+    bind_opts = LoadTest.Setup.bind_opts()
 
     if scheme == :https do
       # For HTTPS targets: use HTTP CONNECT to proxy, then TLS/HTTP/2 inside tunnel
@@ -751,12 +752,13 @@ defmodule LoadTest.Http2Client do
       proxy =
         {:http, @proxy_host, @proxy_port,
          [
-           transport_opts: [ip: local_ip]
+           transport_opts: bind_opts
          ]}
 
-      case Mint.HTTP.connect(:https, "localhost", port,
+      case Mint.HTTP.connect(:https, Common.target_host(), port,
              mode: :active,
              proxy: proxy,
+             proxy_headers: LoadTest.Setup.proxy_auth_headers(),
              transport_opts: [
                verify: :verify_none,
                verify_fun: {fn _, _, state -> {:valid, state} end, []}
@@ -775,11 +777,14 @@ defmodule LoadTest.Http2Client do
           error
       end
     else
-      # For HTTP targets: use h2c (HTTP/2 cleartext) to proxy
+      # For HTTP targets: use h2c (HTTP/2 cleartext) to proxy.
+      # NOTE: h2c prior-knowledge has NO credential path — source-IP auth only.
+      # Basic-auth identity mode never reaches this branch (the harness skips
+      # h2c-to-proxy protocols at startup in load_test.exs).
       # Store target info for later use in requests
       case Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
              mode: :active,
-             transport_opts: [ip: local_ip],
+             transport_opts: LoadTest.Setup.bind_opts(),
              timeout: 5_000
            ) do
         {:ok, conn} ->

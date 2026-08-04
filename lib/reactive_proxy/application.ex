@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Application do
 
   alias ReactiveProxy.Mcp.SessionStore
   alias ReactiveProxy.Observatory.LiveOutput
+  alias ReactiveProxy.Observatory.LocalTargetSeeder
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
@@ -172,6 +173,19 @@ defmodule ReactiveProxy.Application do
         Task.start(fn ->
           ObservatoryTestRun.fail_own_orphaned_runs(boot_time)
         end)
+
+        # Ensure the "local" Observatory target exists (027). Idempotent —
+        # never overwrites an existing local target. Only when Observatory is
+        # enabled, so plain deployments don't touch the table at every boot.
+        # test.exs disables the boot seed (:observatory_seed_local_target) —
+        # a boot-time Task would commit OUTSIDE the ExUnit sandbox and leak a
+        # row into the test DB; tests call the seeder explicitly instead.
+        if ReactiveProxy.Features.observatory_enabled?() and
+             Application.get_env(:reactive_proxy, :observatory_seed_local_target, true) do
+          Task.start(fn ->
+            LocalTargetSeeder.seed()
+          end)
+        end
 
         # Attach telemetry handlers after supervisor starts
         PassthroughMetrics.attach_handlers()

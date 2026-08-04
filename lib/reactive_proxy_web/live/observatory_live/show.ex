@@ -18,7 +18,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
     current_user = socket.assigns[:current_user]
     actor = ReactiveProxy.SystemActor.new()
 
-    case Ash.get(TestRun, id, actor: actor) do
+    case Ash.get(TestRun, id, actor: actor, load: [:schedule]) do
       {:ok, run} ->
         {test_results, metrics} = load_run_details(run, actor)
 
@@ -26,9 +26,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
          assign(socket,
            page_title: "Run #{String.slice(run.id, 0, 8)}",
            current_scope: current_user,
+           admin?: match?(%{is_super_admin: true}, current_user),
            run: run,
            test_results: test_results,
            metrics: metrics,
+           target_snapshot: target_snapshot(run),
+           schedule_name: schedule_name(run),
            show_raw_output: false,
            back_path: "/observatory",
            current_uri: "/observatory/runs/#{id}"
@@ -127,7 +130,41 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               <div class="text-gray-500">Duration</div>
               <div>{format_duration(@run.started_at, @run.finished_at)}</div>
             </div>
+            <div>
+              <div class="text-gray-500">Target</div>
+              <div>{(@target_snapshot && @target_snapshot["name"]) || "—"}</div>
+            </div>
+            <div>
+              <div class="text-gray-500">Self-update</div>
+              <div>{self_update_label(@run.self_update_ran)}</div>
+            </div>
+            <%= if @schedule_name do %>
+              <div>
+                <div class="text-gray-500">Schedule</div>
+                <div>{@schedule_name}</div>
+              </div>
+            <% end %>
           </div>
+          <%= if @target_snapshot do %>
+            <div id="run-target-snapshot" class="mt-3 text-sm text-gray-500">
+              Ran against
+              <span class="font-medium text-gray-700 dark:text-gray-300">
+                {@target_snapshot["name"]}
+              </span>
+              <%!-- Host topology is operator-level info: super-admins only,
+                    same policy as the MCP run payloads and the config tab --%>
+              <%= if @admin? do %>
+                — proxy <span class="font-mono">
+                  {@target_snapshot["proxy_host"]}:{@target_snapshot["proxy_port"]}
+                </span>, phoenix
+                <span class="font-mono">
+                  {@target_snapshot["phoenix_scheme"]}://{@target_snapshot["phoenix_host"]}:{@target_snapshot[
+                    "phoenix_port"
+                  ]}
+                </span>
+              <% end %>
+            </div>
+          <% end %>
           <%= if @run.git_commit_message do %>
             <div class="mt-3 text-sm text-gray-500">
               {@run.git_commit_message}
@@ -346,6 +383,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
       true -> "#{div(diff, 3600)}h #{div(rem(diff, 3600), 60)}m"
     end
   end
+
+  defp target_snapshot(%{config: %{"target_snapshot" => %{} = snapshot}}), do: snapshot
+  defp target_snapshot(_run), do: nil
+
+  defp schedule_name(%{schedule: %ReactiveProxy.Observatory.Schedule{name: name}}), do: name
+  defp schedule_name(_run), do: nil
+
+  defp self_update_label(true), do: "ran"
+  defp self_update_label(false), do: "skipped (compiled deployment)"
+  defp self_update_label(nil), do: "—"
 
   defp group_metrics(metrics) do
     metrics

@@ -22,8 +22,9 @@ defmodule ReactiveProxy.SystemTest.TLSVerification502Test do
   @moduletag :system_test
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
-  @proxy_host ~c"127.0.0.1"
+  @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do
@@ -75,7 +76,8 @@ defmodule ReactiveProxy.SystemTest.TLSVerification502Test do
   # This goes through the handle_normal_http_request path (not CONNECT tunnel),
   # which is where certificate error recording happens.
   defp send_direct_proxy_request(target_url) do
-    tcp_opts = [:binary, active: false, ip: {127, 0, 0, 3}]
+    # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
+    tcp_opts = [:binary, active: false] ++ TestIdentity.bind_opts(:primary)
 
     with {:ok, socket} <- :gen_tcp.connect(@proxy_host, @proxy_port, tcp_opts, 10_000) do
       request =
@@ -83,6 +85,7 @@ defmodule ReactiveProxy.SystemTest.TLSVerification502Test do
           "Host: #{URI.parse(target_url).authority}\r\n" <>
           "Accept: text/plain\r\n" <>
           "Connection: close\r\n" <>
+          TestIdentity.proxy_auth_line(:primary) <>
           "\r\n"
 
       :ok = :gen_tcp.send(socket, request)

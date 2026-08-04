@@ -30,10 +30,9 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
   @moduletag :requires_loopback_aliases
 
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
-  @proxy_host ~c"127.0.0.1"
+  alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper, TestIdentity}
+  @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
-  @client_ip {127, 0, 0, 3}
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -478,11 +477,12 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
         "Content-Type: application/octet-stream\r\n" <>
         "x-test-request-id: #{test_id}\r\n" <>
         "Connection: close\r\n" <>
+        TestIdentity.proxy_auth_line(:primary) <>
         "\r\n" <>
         chunked_body
 
-    # Connect to proxy via raw TCP
-    tcp_opts = [:binary, active: false, ip: @client_ip]
+    # Connect to proxy via raw TCP (identity-aware: source bind in ip mode only)
+    tcp_opts = [:binary, active: false] ++ TestIdentity.bind_opts(:primary)
     {:ok, socket} = :gen_tcp.connect(@proxy_host, @proxy_port, tcp_opts, 10_000)
 
     :ok = :gen_tcp.send(socket, request)

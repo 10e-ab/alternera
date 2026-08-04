@@ -279,16 +279,12 @@ protocol =
 
 # Install all dependencies (union of all protocols)
 # Using Mint directly for all HTTP clients (no Req/Finch to avoid pool leaks)
-Mix.install([
-  {:mint, "~> 1.6"},
-  {:jason, "~> 1.4"},
-  {:castore, "~> 1.0"},
-  {:telemetry, "~> 1.0"},
-  {:bandit, "~> 1.0"},
-  {:plug, "~> 1.15"},
-  {:x509, "~> 0.8"},
-  {:websock_adapter, "~> 0.5"}
-])
+# Dep list lives in mix_install_deps.exs so the Dockerfile runner stage can
+# pre-warm the Mix.install cache with the IDENTICAL list (cache key = list).
+{mix_install_deps, _} =
+  Code.eval_file(Path.join(Path.dirname(__ENV__.file), "mix_install_deps.exs"))
+
+Mix.install(mix_install_deps)
 
 # Suppress Bandit transport errors during load testing
 # These are expected when connections close under high load
@@ -327,34 +323,60 @@ Code.require_file("support/large_file_client.exs", script_dir)
 # guarantee independent of when `set_scenario_context/1` is called.
 _ = LoadTest.Common.run_id()
 
-# Check if load test IP interface is configured (can we bind to 127.0.0.4?)
-load_test_ip = LoadTest.Setup.load_test_ip()
-load_test_ip_tuple = LoadTest.Setup.load_test_ip_tuple()
+# Identity-mode startup (FR-051/FR-054):
+#   :ip    — verify the 127.0.0.4 loopback alias exists (source-IP identity)
+#   :basic — no source binding at all; mint basic-auth credentials via the
+#            test-mode API instead (h2c has no credential path, so http2c is
+#            skipped in this mode)
+case LoadTest.Setup.auth_mode() do
+  :ip ->
+    # Check if load test IP interface is configured (can we bind to 127.0.0.4?)
+    load_test_ip = LoadTest.Setup.load_test_ip()
 
-case :gen_tcp.listen(0, ip: load_test_ip_tuple) do
-  {:ok, socket} ->
-    :gen_tcp.close(socket)
+    case :gen_tcp.listen(0, ip: {127, 0, 0, 4}) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
 
-  {:error, :eaddrnotavail} ->
-    IO.puts("""
+      {:error, :eaddrnotavail} ->
+        IO.puts("""
 
-    #{IO.ANSI.red()}Error: Load test IP #{load_test_ip} is not configured#{IO.ANSI.reset()}
+        #{IO.ANSI.red()}Error: Load test IP #{load_test_ip} is not configured#{IO.ANSI.reset()}
 
-    Please run the setup script first:
-      ./scripts/setup_load_test.sh
+        Please run the setup script first:
+          ./scripts/setup_load_test.sh
 
-    This creates the loopback alias and load test tenant.
-    """)
+        This creates the loopback alias and load test tenant.
+        """)
 
-    System.halt(1)
+        System.halt(1)
 
-  {:error, reason} ->
-    IO.puts("""
+      {:error, reason} ->
+        IO.puts("""
 
-    #{IO.ANSI.yellow()}Warning: Could not verify load test IP #{load_test_ip}: #{inspect(reason)}#{IO.ANSI.reset()}
-    """)
+        #{IO.ANSI.yellow()}Warning: Could not verify load test IP #{load_test_ip}: #{inspect(reason)}#{IO.ANSI.reset()}
+        """)
 
-    :ok
+        :ok
+    end
+
+  :basic ->
+    # h2c prior-knowledge to the proxy has no credential path (no CONNECT, no
+    # per-request proxy-authorization is read) — protocols that reach the
+    # h2c-to-proxy client leg cannot authenticate with minted credentials.
+    h2c_to_proxy? = protocol == :http2c or (protocol == :http2_http1 and payload_mode != :large)
+
+    if h2c_to_proxy? do
+      IO.puts(
+        "#{IO.ANSI.yellow()}#{protocol} requires source-IP auth (h2c prior-knowledge to the " <>
+          "proxy has no credential path); skipped in basic-auth identity mode " <>
+          "(TEST_AUTH_MODE=basic).#{IO.ANSI.reset()}"
+      )
+
+      System.halt(0)
+    end
+
+    # Mint the basic-auth proxy identity (raises with a clear message on failure).
+    LoadTest.Setup.provision!()
 end
 
 # =============================================================================
@@ -1222,9 +1244,9 @@ defmodule LoadTest.Runner do
 
   defp configure_tenant_for_protocol(protocol) do
     if Node.alive?() do
-      server_node = :"reactive_proxy@127.0.0.1"
+      server_node = LoadTest.Common.proxy_node()
 
-      case Node.connect(server_node) do
+      case LoadTest.Common.connect_proxy(server_node) do
         true ->
           result =
             :rpc.call(
@@ -1258,9 +1280,9 @@ defmodule LoadTest.Runner do
 
   defp get_tenant_http1_pool_size do
     if Node.alive?() do
-      server_node = :"reactive_proxy@127.0.0.1"
+      server_node = LoadTest.Common.proxy_node()
 
-      case Node.connect(server_node) do
+      case LoadTest.Common.connect_proxy(server_node) do
         true ->
           case :rpc.call(
                  server_node,
@@ -1301,9 +1323,9 @@ defmodule LoadTest.Runner do
 
   defp configure_http2_initial_max_streams(max_streams) do
     if Node.alive?() do
-      server_node = :"reactive_proxy@127.0.0.1"
+      server_node = LoadTest.Common.proxy_node()
 
-      case Node.connect(server_node) do
+      case LoadTest.Common.connect_proxy(server_node) do
         true ->
           result =
             :rpc.call(
@@ -1332,9 +1354,9 @@ defmodule LoadTest.Runner do
 
   defp reset_tenant_settings do
     if Node.alive?() do
-      server_node = :"reactive_proxy@127.0.0.1"
+      server_node = LoadTest.Common.proxy_node()
 
-      case Node.connect(server_node) do
+      case LoadTest.Common.connect_proxy(server_node) do
         true ->
           result =
             :rpc.call(
@@ -1480,9 +1502,9 @@ defmodule LoadTest.Runner do
     # Reset PerformanceMetrics on the Phoenix server via RPC
     # Distribution should already be started by the shell script
     if Node.alive?() do
-      server_node = :"reactive_proxy@127.0.0.1"
+      server_node = LoadTest.Common.proxy_node()
 
-      case Node.connect(server_node) do
+      case LoadTest.Common.connect_proxy(server_node) do
         true ->
           # Configure protocol settings (including HTTP/2 max_concurrent_streams)
           :rpc.call(
@@ -2571,9 +2593,9 @@ defmodule LoadTest.ServerReport do
     IO.puts(String.duplicate("=", 42))
 
     if Node.alive?() do
-      server_node = :"reactive_proxy@127.0.0.1"
+      server_node = LoadTest.Common.proxy_node()
 
-      case Node.connect(server_node) do
+      case LoadTest.Common.connect_proxy(server_node) do
         true ->
           # Release held metrics and call report on the server
           :rpc.call(server_node, ReactiveProxy.Telemetry.PerformanceMetrics, :release_metrics, [])

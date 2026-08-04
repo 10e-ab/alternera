@@ -36,9 +36,12 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
   alias ReactiveProxy.SystemTest.H2CaptureUpstream
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   @tenant_id BF.system_test_tenant_id()
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
@@ -373,16 +376,21 @@ defmodule ReactiveProxy.SystemTest.StreamingConnectionRecordingTest do
   # ─────────────────────────────────────────────────────────────────
 
   defp open_h2_through_connect_mitm(host, port) do
+    # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
     {:ok, sock} =
       :gen_tcp.connect(
-        ~c"127.0.0.1",
+        String.to_charlist(@proxy_host),
         @proxy_port,
-        [:binary, active: false, ip: {127, 0, 0, 3}],
+        [:binary, active: false] ++ TestIdentity.bind_opts(:primary),
         5_000
       )
 
     :ok =
-      :gen_tcp.send(sock, "CONNECT #{host}:#{port} HTTP/1.1\r\nHost: #{host}:#{port}\r\n\r\n")
+      :gen_tcp.send(
+        sock,
+        "CONNECT #{host}:#{port} HTTP/1.1\r\nHost: #{host}:#{port}\r\n" <>
+          TestIdentity.proxy_auth_line(:primary) <> "\r\n"
+      )
 
     {:ok, _connect_resp} = :gen_tcp.recv(sock, 0, 5_000)
 

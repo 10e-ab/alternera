@@ -171,6 +171,16 @@ if env = System.get_env("TEST_MODE_ENABLED") do
   config :reactive_proxy, test_mode_enabled: env == "true"
 end
 
+# Observatory runner bundle root (027). In a release the Dockerfile bakes the
+# pre-built test-suite runner at /app/runner; a dev checkout leaves this unset
+# and Observatory.runner_root/0 falls back to the working directory (the source
+# tree IS the runner there). RELEASE_NAME is set by the release start scripts.
+if runner_root =
+     System.get_env("OBSERVATORY_RUNNER_ROOT") ||
+       (System.get_env("RELEASE_NAME") && "/app/runner") do
+  config :reactive_proxy, observatory_runner_root: runner_root
+end
+
 # Proxy server configuration (client -> proxy)
 # Only set when environment variables are explicitly provided.
 # Defaults are in config.exs under :proxy_defaults.

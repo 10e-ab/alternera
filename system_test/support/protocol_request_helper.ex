@@ -31,6 +31,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
 
   require Logger
   alias ReactiveProxy.SystemTest.RequestHeaders
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   # Bodies larger than this are sent via streaming to handle HTTP/2 flow control
   @large_body_streaming_threshold 50_000
@@ -38,8 +39,12 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   # Environment variable support for remote testing
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
-  @system_test_ip {127, 0, 0, 3}
   @test_request_id_header "x-test-request-id"
+
+  # Identity-aware source bind (feature 027): [ip: tuple] in ip mode, [] in
+  # basic mode (proxy-authorization is injected instead).
+  defp client_bind_opts(nil), do: []
+  defp client_bind_opts(client_ip), do: [ip: client_ip]
 
   # Delegates to the shared module so both protocol_request_helper and
   # system_test_helper produce the same header set.
@@ -57,7 +62,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     - `:headers` - Additional headers as keyword list (default: [])
     - `:body` - Request body (default: nil)
     - `:timeout` - Request timeout in ms (default: 10_000)
-    - `:client_ip` - Source IP for proxy auth (default: {127, 0, 0, 3})
+    - `:client_ip` - Source IP for proxy auth (default: TestIdentity.client_ip/1 —
+      {127, 0, 0, 3} in ip mode, no bind in basic mode)
 
   ## Returns
 
@@ -71,7 +77,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     headers = Keyword.get(opts, :headers, [])
     body = Keyword.get(opts, :body)
     timeout = Keyword.get(opts, :timeout, 10_000)
-    client_ip = Keyword.get(opts, :client_ip, @system_test_ip)
+    client_ip = Keyword.get(opts, :client_ip, TestIdentity.client_ip(:primary))
 
     # Generate test ID for tracking
     test_id = Keyword.get(opts, :test_id, generate_test_id())
@@ -137,12 +143,30 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   Get protocol configurations that work with HTTP (non-TLS) upstream.
 
   HTTP/2 over cleartext (h2c) requires prior knowledge mode.
+
+  In basic identity mode (TEST_AUTH_MODE=basic) the h2c entry is dropped:
+  h2c prior-knowledge has no credential path (see identity-inventory.md),
+  and parameterized modules can't tag a single parameter `requires_ip_auth`.
   """
   def http_protocol_configs do
-    [
+    reject_h2c_inbound_in_basic_mode([
       %{protocol: :http1, protocol_name: "HTTP/1.1", requires_https: false},
       %{protocol: :h2c, protocol_name: "HTTP/2 (h2c)", requires_https: false}
-    ]
+    ])
+  end
+
+  # h2c prior-knowledge inbound has no credential path — in basic identity
+  # mode drop those parameterize entries (the per-test equivalent of tagging
+  # them requires_ip_auth, which `parameterize:` cannot express per entry).
+  defp reject_h2c_inbound_in_basic_mode(configs) do
+    if TestIdentity.mode() == :basic do
+      Enum.reject(configs, fn config ->
+        config[:protocol] in [:h2c, :http2_http1] or
+          (config[:inbound_protocol] == :http2 and config[:upstream_scheme] == :http)
+      end)
+    else
+      configs
+    end
   end
 
   @doc """
@@ -185,7 +209,9 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   recorded is the protocol used for the initial proxy connection (HTTP/1.1 for CONNECT).
   """
   def full_protocol_matrix do
-    [
+    # In basic identity mode the h2c-inbound combination (:http2_http1) is
+    # dropped — h2c prior-knowledge has no credential path (identity-inventory.md).
+    reject_h2c_inbound_in_basic_mode([
       # HTTP/1.1 inbound, HTTP/1.1 upstream (standard cleartext proxy)
       %{
         protocol: :http1_http1,
@@ -242,7 +268,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
         expected_client_protocol: "HTTP/1.1",
         expected_protocol_version: "HTTP/1.1"
       }
-    ]
+    ])
   end
 
   @doc """
@@ -251,7 +277,9 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   Use this when you don't need to test HTTPS upstream.
   """
   def cleartext_protocol_matrix do
-    [
+    # In basic identity mode the h2c-inbound combination (:http2_http1) is
+    # dropped — h2c prior-knowledge has no credential path (identity-inventory.md).
+    reject_h2c_inbound_in_basic_mode([
       %{
         protocol: :http1_http1,
         protocol_name: "HTTP/1.1 → HTTP/1.1",
@@ -270,7 +298,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
         expected_client_protocol: "HTTP/2",
         expected_protocol_version: "HTTP/1.1"
       }
-    ]
+    ])
   end
 
   # HTTP/1.1 request implementation
@@ -282,6 +310,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
     scheme = if uri.scheme == "https", do: :https, else: :http
 
     headers = build_http1_headers(host, port, headers, body)
+
+    # Cleartext forward-proxy requests carry proxy-authorization inline;
+    # for HTTPS it rides the CONNECT via :proxy_headers (see connect opts).
+    headers = if scheme == :http, do: add_default_proxy_auth(headers), else: headers
+
     connect_opts = build_http1_connect_opts(scheme, client_ip)
 
     case Mint.HTTP.connect(scheme, host, port, connect_opts) do
@@ -310,23 +343,36 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   end
 
   defp build_http1_connect_opts(:https, client_ip) do
-    proxy_opts = [transport_opts: [ip: client_ip]]
+    proxy_opts = [transport_opts: client_bind_opts(client_ip)]
 
     [
       mode: :passive,
       proxy: {:http, @proxy_host, @proxy_port, proxy_opts},
+      proxy_headers: TestIdentity.proxy_auth_headers(:primary),
       transport_opts: [verify: :verify_none],
       protocols: [:http1]
     ]
   end
 
   defp build_http1_connect_opts(:http, client_ip) do
-    proxy_opts = [transport_opts: [ip: client_ip]]
+    proxy_opts = [transport_opts: client_bind_opts(client_ip)]
 
     [
       mode: :passive,
       proxy: {:http, @proxy_host, @proxy_port, proxy_opts}
     ]
+  end
+
+  # Inject the identity-mode default proxy-authorization header unless the
+  # caller supplied one (nil auth means ip mode — nothing to add).
+  defp add_default_proxy_auth(headers) do
+    has_proxy_auth? =
+      Enum.any?(headers, fn {k, _v} -> String.downcase(to_string(k)) == "proxy-authorization" end)
+
+    case {has_proxy_auth?, TestIdentity.auth_header(:primary)} do
+      {false, auth} when is_binary(auth) -> [{"proxy-authorization", auth} | headers]
+      _ -> headers
+    end
   end
 
   # HTTP/2 request implementation
@@ -360,10 +406,11 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
       end
 
     # Connect through CONNECT tunnel with HTTP/2 ALPN
-    proxy = {:http, @proxy_host, @proxy_port, [transport_opts: [ip: client_ip]]}
+    proxy = {:http, @proxy_host, @proxy_port, [transport_opts: client_bind_opts(client_ip)]}
 
     connect_opts = [
       proxy: proxy,
+      proxy_headers: TestIdentity.proxy_auth_headers(:primary),
       protocols: [:http2, :http1],
       transport_opts: [
         verify: :verify_none,
@@ -403,6 +450,14 @@ defmodule ReactiveProxy.SystemTest.ProtocolRequestHelper do
   # detects `:authority` pointing at the proxy itself and substitutes
   # the host header as the upstream target.
   defp make_h2c_request(host, port, path, method, headers, body, timeout, client_ip) do
+    # h2c prior-knowledge inbound has NO credential path: the proxy
+    # authenticates it by source IP only (identity-inventory.md, server-side
+    # facts). Fail loudly instead of sending an unauthenticatable request.
+    if TestIdentity.mode() == :basic do
+      raise "h2c prior-knowledge has no credential path — tag callers requires_ip_auth " <>
+              "(see specs/027-observatory-compiled-mode/identity-inventory.md)"
+    end
+
     # Add host header (the upstream — the holder uses this as override
     # because `:authority` resolves to the proxy's own listening port).
     headers = [{"host", "#{host}:#{port}"} | headers]

@@ -104,6 +104,11 @@ defmodule ReactiveProxy.Observatory.TestRun do
   postgres do
     table "observatory_test_runs"
     repo ReactiveProxy.Repo
+
+    references do
+      reference :target, on_delete: :nilify, index?: true
+      reference :schedule, on_delete: :nilify, index?: true
+    end
   end
 
   json_api do
@@ -140,7 +145,10 @@ defmodule ReactiveProxy.Observatory.TestRun do
         :config,
         :git_sha,
         :git_branch,
-        :git_commit_message
+        :git_commit_message,
+        :target_id,
+        :schedule_id,
+        :self_update_ran
       ]
     end
 
@@ -202,14 +210,17 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
         summary =
           cond do
+            # Restart check FIRST: the boot-sweep message contains BOTH
+            # "server restart" and "(was stuck in running)", and the
+            # interruption is the accurate story
+            String.contains?(raw_output, "server restart") ->
+              "Interrupted by server restart"
+
             String.contains?(raw_output, "stuck in running") ->
               "Timed out (stuck in running)"
 
             String.contains?(raw_output, "stuck in pending") ->
               "Timed out (never started)"
-
-            String.contains?(raw_output, "server restart") ->
-              "Interrupted by server restart"
 
             true ->
               "Run failed: #{String.slice(raw_output, 0, 80)}"
@@ -292,7 +303,23 @@ defmodule ReactiveProxy.Observatory.TestRun do
       default &ReactiveProxy.InstanceIdentity.id/0
     end
 
+    attribute :self_update_ran, :boolean do
+      description "027: true on the dev pull path, false when compiled-mode skip fired (FR-032). Nil = pre-027/unknown."
+    end
+
     create_timestamp :inserted_at
     update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :target, ReactiveProxy.Observatory.Target do
+      allow_nil? true
+      attribute_writable? true
+    end
+
+    belongs_to :schedule, ReactiveProxy.Observatory.Schedule do
+      allow_nil? true
+      attribute_writable? true
+    end
   end
 end

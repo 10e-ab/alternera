@@ -34,6 +34,9 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AuthoritySelfLoopTest do
   import Bitwise
 
   @moduletag :system_test
+  # h2c prior-knowledge inbound has no credential path (see identity-inventory.md);
+  # this module's tests speak h2c to the proxy, so they are ip-auth-only.
+  @moduletag :requires_ip_auth
   @moduletag :streaming
 
   alias ReactiveProxy.SystemTest.StreamingRawUpstreamHelper, as: BF

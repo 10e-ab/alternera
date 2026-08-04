@@ -27,7 +27,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
   # bridging stays on parse-reserialize.
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @proxy_host ~c"127.0.0.1"
+  @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do
@@ -72,7 +72,10 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
   # This triggers the proxy's WebSocket handler path (when :ws/:wss in allowed_inbound_protocols),
   # which uses CertificateVerifier for the upstream TLS connection.
   defp send_wss_upgrade_through_proxy(target_host, target_port, path) do
-    tcp_opts = [:binary, active: false, ip: {127, 0, 0, 3}]
+    # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
+    alias ReactiveProxy.SystemTest.TestIdentity
+
+    tcp_opts = [:binary, active: false] ++ TestIdentity.bind_opts(:primary)
 
     with {:ok, socket} <- :gen_tcp.connect(@proxy_host, @proxy_port, tcp_opts, 10_000) do
       ws_key = :crypto.strong_rand_bytes(16) |> Base.encode64()
@@ -84,6 +87,7 @@ defmodule ReactiveProxy.SystemTest.WebSocketTLSVerificationTest do
           "Connection: Upgrade\r\n" <>
           "Sec-WebSocket-Key: #{ws_key}\r\n" <>
           "Sec-WebSocket-Version: 13\r\n" <>
+          TestIdentity.proxy_auth_line(:primary) <>
           "\r\n"
 
       :ok = :gen_tcp.send(socket, request)

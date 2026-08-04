@@ -268,6 +268,31 @@ This project uses spec-kit for structured feature development. Spec-kit provides
 Active feature branch and specifications are tracked in `specs/[feature-number]-[feature-name]/`
 Use `.specify/scripts/bash/setup-plan.sh --json` to check current feature context.
 
+**027-observatory-compiled-mode** — Observatory in compiled releases + multi-host
+targets + DB schedules. Runner bundle: Dockerfile `runner` stage bakes system_test/ +
+load_test/ + a MIX_ENV=dev build + Elixir toolchain + pre-warmed Mix.install cache at
+`/app/runner` (built AT that path — Mix manifests embed absolute paths; slim image via
+`--build-arg OBSERVATORY_RUNNER=0`; smoke: `scripts/verify_observatory_runner.sh`;
+manifest = `RUNNER_MANIFEST`, read by `Observatory.runner_manifest/0`). New Ash
+resources `Observatory.Target` (Vault-encrypted `encrypted_{system,load}_api_key` via
+write-only sensitive args; tenant ids are PLAIN uuids — they may point at a REMOTE
+instance's tenants; `is_local` target seeded at boot by `LocalTargetSeeder`, never
+overwritten, not deletable) and `Observatory.Schedule` (cron validated AT SAVE with
+Crontab; restrict-on-target-delete). `ScheduleWorker` minutely tick (ProbeScheduler
+pattern) replaced the `OBSERVATORY_*_CRON` env vars (REMOVED — DB schedules only, see
+docs/OBSERVATORY_COMPILED_MODE.md). `TestRun` gained `target_id`/`schedule_id`
+(nilify) + `self_update_ran` + `config["target_snapshot"]`. TestWorker builds runner
+env from the run's target (`build_runner_env/3`, contract in specs/027-*/contracts/);
+health triage distinguishes `:unreachable`/`:auth_failed`/`:not_test_enabled`.
+PullWorker skips git/deps/compile/restart when `self_update_capable?/1` is false
+(no .git or no mix). `Observatory.protocols/0` is THE load-test protocol list (LiveView
++ MCP + TestWorker all consume it — they had drifted). Gotchas: test env DISABLES boot
+seeding (`observatory_seed_local_target: false` — a boot Task commits OUTSIDE the
+ExUnit sandbox and pollutes the test DB); `MIX_ENV=test mix run` boots the app and can
+still seed; load_test.exs `PROXY_NODE` resolution lives in
+`LoadTest.Common.proxy_node/0` (unset + LOAD_TEST_RUN_ID ⇒ RPC skipped; standalone
+keeps the historical local default; `PROXY_COOKIE` overrides the cookie).
+
 **026-reverse-proxy-support** — Reverse Proxy (inbound traffic recording). Two shared
 vhost-routed listeners (TLS :8443 / plain :8080) under
 `ReactiveProxy.ReverseProxy.{Supervisor, Listener, Ingress, SiteCache}`
@@ -342,17 +367,11 @@ flip (T093) gated on a 7-day canary (T092). See `docs/LEGACY_CODE_REMOVAL_PLAN.m
 - `/tasks [context]`: Create task list from plan
 
 ## Integration Testing
-**IMPORTANT:** Always run integration tests after making changes and before committing your code.
+**IMPORTANT:** Always run live end-to-end verification after making changes and before committing your code. (`scripts/run_integration_tests.exs` no longer exists — the system_test/ suite replaced it.)
 
-To run integration tests for the proxy:
+To verify against a live proxy:
 1. Ensure the proxy server is running on port 8888: `mix phx.server`
-2. Run the integration test suite: `elixir scripts/run_integration_tests.exs`
-
-The integration tests verify:
-- Basic HTTP methods (GET, POST, PUT, PATCH, DELETE)
-- Error handling (404s, non-existent domains, connection refused)
-- Query parameters and custom headers
-- Invalid URIs and edge cases
+2. Run the affected system-test file(s), e.g.: `./system_test/run_system_test.sh system_test/proxy_flow_test.exs` (never a full sweep without asking)
 
 All test requests are recorded in the database and visible in the monitor at http://localhost:4000/monitor
 
