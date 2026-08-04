@@ -175,6 +175,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "IP-based authentication from 127.0.0.3" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    @describetag :requires_ip_auth
     test "allows requests from authorized IP addresses", %{tenant: tenant} do
       TestServer.add("/test",
         via: :get,
@@ -216,6 +218,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "IP-based authentication from different loopback addresses" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    @describetag :requires_ip_auth
     @describetag :requires_loopback_aliases
 
     test "allows request from secondary system test IP (127.0.0.5)" do
@@ -379,6 +383,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "Multiple concurrent authentications" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    @describetag :requires_ip_auth
     test "handles concurrent requests from different IPs", %{tenant: tenant1} do
       # Add 6 routes for 6 requests (2 IPs * 3 requests each)
       # TestServer consumes routes after use
@@ -433,6 +439,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "Authentication caching" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    @describetag :requires_ip_auth
     test "caches valid IP authentication for performance", %{tenant: _tenant} do
       # Add 5 routes for 5 requests (TestServer consumes routes after use)
       for _ <- 1..5 do
@@ -457,6 +465,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "Proxy user state" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    @describetag :requires_ip_auth
     test "active proxy user can authenticate", %{tenant: tenant} do
       # The pre-configured proxy user should be active
       proxy_user = SystemTestHelper.get_system_test_proxy_user()
@@ -486,6 +496,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "Tenant state" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    @describetag :requires_ip_auth
     test "enabled tenant can process requests", %{tenant: tenant} do
       # Verify tenant is not disabled
       assert tenant.disabled == false
@@ -513,6 +525,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   end
 
   describe "Proxy user associated with exchange" do
+    # Subject is the seeded ip-mode identity (source-IP auth / seeded proxy user)
+    @describetag :requires_ip_auth
     test "exchanges record the authenticated proxy user", %{tenant: tenant} do
       proxy_user = SystemTestHelper.get_system_test_proxy_user()
 

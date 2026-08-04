@@ -178,6 +178,8 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       assert exchange.request_storage_type == :inline_text
     end
 
+    # Asserts recorded client_ip == 127.0.0.3 (ip-mode source binding)
+    @tag :requires_ip_auth
     test "records client IP", %{tenant: tenant} do
       TestServer.add("/ip-test",
         via: :get,
@@ -192,6 +194,8 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       assert exchange.client_ip == "127.0.0.3"
     end
 
+    # Asserts auth_method == "ip" and the seeded ip-mode proxy user
+    @tag :requires_ip_auth
     test "records auth method and proxy user", %{tenant: tenant, proxy_user: proxy_user} do
       TestServer.add("/auth-test",
         via: :get,
@@ -401,6 +405,8 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
       assert exchange.tenant_id == tenant.id
     end
 
+    # Attributes tenants by source IP (127.0.0.3 vs 127.0.0.5)
+    @tag :requires_ip_auth
     test "different tenants have isolated exchanges", %{tenant: tenant} do
       # Get the second system test tenant
       tenant2 = SystemTestHelper.get_system_test_tenant_2()

@@ -32,6 +32,9 @@ defmodule ReactiveProxy.SystemTest.HTTP2FlowControlTest do
   require Logger
 
   @moduletag :system_test
+  # h2c prior-knowledge inbound has no credential path (see identity-inventory.md);
+  # this module's tests speak h2c to the proxy, so they are ip-auth-only.
+  @moduletag :requires_ip_auth
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.IntegrityHelpers

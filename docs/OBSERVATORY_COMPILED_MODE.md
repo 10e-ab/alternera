@@ -61,6 +61,33 @@ instance, and an optional `telemetry_node` for server-metrics RPC.
   and the target; compare runs across targets with care (the run detail
   page shows the target).
 
+## Portable test identities (basic-auth mode)
+
+The suites' historical proxy identity is source-IP binding to loopback
+aliases (127.0.0.3/5 system, 127.0.0.4 load) — meaningless from a remote
+Observatory host, where all traffic shares one egress IP. Runs against
+**non-local targets therefore default to basic-auth identity mode**
+(`Target.test_auth_mode`: `auto` | `ip` | `basic`):
+
+- At suite bootstrap, the runner mints per-run credentials on the target via
+  `POST /api/test/tenants/:id/test-identities` (test-mode API, target API
+  key): dedicated basic-auth proxy users, rotated on every mint, plaintext
+  returned once and held only in the run's memory — never persisted by
+  Observatory (no Target fields, no run history).
+- Every proxy connection then authenticates with `Proxy-Authorization`
+  (including on CONNECT for HTTPS flows). No loopback aliases are needed.
+- Tests whose *subject* is IP-based auth are tagged `requires_ip_auth` and
+  excluded automatically in basic mode, as are **h2c** tests — cleartext
+  prior-knowledge HTTP/2 carries no pre-stream header, so h2c remains
+  IP-attributable only (documented limitation; the `http2c` load protocol is
+  skipped with a clear message).
+- The local target keeps IP mode by default, so local dev behavior is
+  unchanged.
+
+Note: the `x-test-tenant-id` request header some suite docs mentioned was
+never implemented server-side; basic-auth mode is the real portable
+mechanism.
+
 ## Schedules
 
 Schedules are DB records (Observatory → Config tab): cron expression

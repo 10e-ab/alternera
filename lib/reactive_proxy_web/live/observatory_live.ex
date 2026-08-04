@@ -1261,6 +1261,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "system_tenant_id" => "",
       "load_tenant_id" => "",
       "telemetry_node" => "",
+      "test_auth_mode" => "auto",
       "enabled" => "true"
     }
   end
@@ -1276,6 +1277,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "system_tenant_id" => target.system_tenant_id || "",
       "load_tenant_id" => target.load_tenant_id || "",
       "telemetry_node" => target.telemetry_node || "",
+      "test_auth_mode" => to_string(target.test_auth_mode),
       "enabled" => to_string(target.enabled)
     }
   end
@@ -1291,6 +1293,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       system_tenant_id: blank_to_nil(params["system_tenant_id"]),
       load_tenant_id: blank_to_nil(params["load_tenant_id"]),
       telemetry_node: blank_to_nil(params["telemetry_node"]),
+      test_auth_mode: params["test_auth_mode"] || "auto",
       enabled: params["enabled"] == "true"
     }
     |> maybe_put_secret(:system_api_key, params["system_api_key"])
@@ -3749,6 +3752,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               type="text"
               label="Telemetry Node"
               placeholder="reactive_proxy@127.0.0.1"
+            />
+            <.input
+              field={@form[:test_auth_mode]}
+              type="select"
+              label="Test Auth Mode"
+              options={[
+                {"Auto (basic for remote, IP for local)", "auto"},
+                {"Source-IP binding", "ip"},
+                {"Basic auth (minted per run)", "basic"}
+              ]}
             />
             <.input
               field={@form[:system_tenant_id]}

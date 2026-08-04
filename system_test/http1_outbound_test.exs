@@ -27,6 +27,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   setup_all do
     # Start the resource tracker
@@ -412,18 +413,20 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
       uri = URI.parse(TestServer.url())
 
-      # Establish CONNECT tunnel to proxy
+      # Establish CONNECT tunnel to proxy (identity-aware: source bind in
+      # ip mode, proxy-authorization on the CONNECT in basic mode)
       {:ok, tcp_socket} =
         :gen_tcp.connect(
           ~c"127.0.0.1",
           @proxy_port,
-          [:binary, active: false, ip: {127, 0, 0, 3}],
+          [:binary, active: false] ++ TestIdentity.bind_opts(:primary),
           10_000
         )
 
       # Send CONNECT request
       connect_req =
-        "CONNECT #{uri.host}:#{uri.port} HTTP/1.1\r\nHost: #{uri.host}:#{uri.port}\r\n\r\n"
+        "CONNECT #{uri.host}:#{uri.port} HTTP/1.1\r\nHost: #{uri.host}:#{uri.port}\r\n" <>
+          TestIdentity.proxy_auth_line(:primary) <> "\r\n"
 
       :ok = :gen_tcp.send(tcp_socket, connect_req)
 
@@ -514,17 +517,19 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
 
       uri = URI.parse(TestServer.url())
 
-      # Establish CONNECT tunnel
+      # Establish CONNECT tunnel (identity-aware: source bind in ip mode,
+      # proxy-authorization on the CONNECT in basic mode)
       {:ok, tcp_socket} =
         :gen_tcp.connect(
           ~c"127.0.0.1",
           @proxy_port,
-          [:binary, active: false, ip: {127, 0, 0, 3}],
+          [:binary, active: false] ++ TestIdentity.bind_opts(:primary),
           10_000
         )
 
       connect_req =
-        "CONNECT #{uri.host}:#{uri.port} HTTP/1.1\r\nHost: #{uri.host}:#{uri.port}\r\n\r\n"
+        "CONNECT #{uri.host}:#{uri.port} HTTP/1.1\r\nHost: #{uri.host}:#{uri.port}\r\n" <>
+          TestIdentity.proxy_auth_line(:primary) <> "\r\n"
 
       :ok = :gen_tcp.send(tcp_socket, connect_req)
       {:ok, connect_response} = :gen_tcp.recv(tcp_socket, 0, 10_000)

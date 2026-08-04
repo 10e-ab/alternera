@@ -77,7 +77,8 @@ defmodule ReactiveProxyWeb.TestController do
               :configure_tenant,
               :reset_tenant,
               :configure_passthrough,
-              :clear_passthrough
+              :clear_passthrough,
+              :mint_test_identities
             ]
 
   plug :audit_log_request
@@ -364,6 +365,132 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   # ============================================================================
+  # Test Identity Minting (027, FR-050)
+  # ============================================================================
+
+  @minted_identity_prefix "Minted Test Identity"
+  @max_minted_identities 8
+
+  @doc """
+  POST /api/test/tenants/:id/test-identities
+
+  Creates (or rotates) basic-auth proxy users for the tenant and returns
+  their plaintext credentials ONCE. Re-minting removes the tenant's previous
+  minted set, so credentials are per-run and never accumulate. Used by the
+  test suites' basic-auth identity mode (portable across hosts, unlike
+  source-IP binding).
+  """
+  def mint_test_identities(conn, %{"id" => tenant_id} = params) do
+    count = params["count"] || 1
+
+    with :ok <- validate_identity_count(count),
+         {:ok, identities} <- rotate_minted_identities(tenant_id, count) do
+      json(conn, %{identities: identities, count: length(identities)})
+    else
+      {:error, :invalid_count} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "count must be an integer between 1 and #{@max_minted_identities}"})
+
+      {:error, reason} ->
+        Logger.error("Failed to mint test identities for tenant #{tenant_id}: #{inspect(reason)}")
+
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Failed to mint test identities"})
+    end
+  end
+
+  defp validate_identity_count(count)
+       when is_integer(count) and count >= 1 and count <= @max_minted_identities,
+       do: :ok
+
+  defp validate_identity_count(_count), do: {:error, :invalid_count}
+
+  defp rotate_minted_identities(tenant_id, count) do
+    actor = ReactiveProxy.SystemActor.new()
+
+    with :ok <- destroy_previous_minted(tenant_id, actor) do
+      results =
+        for n <- 1..count do
+          ReactiveProxy.Accounts.ProxyUser
+          |> Ash.Changeset.for_create(
+            :create,
+            %{
+              tenant_id: tenant_id,
+              display_name: "#{@minted_identity_prefix} #{n}",
+              auth_mode: :basic,
+              active: true
+            },
+            actor: actor
+          )
+          |> Ash.create(tenant: tenant_id)
+        end
+
+      case Enum.find(results, &match?({:error, _}, &1)) do
+        nil ->
+          identities =
+            Enum.map(results, fn {:ok, proxy_user} ->
+              %{
+                username: proxy_user.username,
+                password: proxy_user.__metadata__[:plaintext_password]
+              }
+            end)
+
+          {:ok, identities}
+
+        {:error, error} ->
+          {:error, error}
+      end
+    end
+  end
+
+  defp destroy_previous_minted(tenant_id, actor) do
+    require Ash.Query
+
+    case ReactiveProxy.Accounts.ProxyUser
+         |> Ash.Query.filter(contains(display_name, @minted_identity_prefix))
+         |> Ash.read(actor: actor, tenant: tenant_id) do
+      {:ok, previous} ->
+        previous
+        # Multitenancy is attribute-based with global? true — double-check
+        # ownership so a global read can never delete another tenant's users
+        |> Enum.filter(&(&1.tenant_id == tenant_id))
+        |> Enum.each(&remove_or_deactivate_minted(&1, actor, tenant_id))
+
+        :ok
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  # Destroy is refused for proxy users with recorded traffic ("Cannot delete
+  # proxy user that has been used... disable it instead") — so a minted
+  # identity that carried a run gets DEACTIVATED, which is full revocation:
+  # basic auth requires active == true and the update invalidates the auth
+  # cache. Unused ones (mint-but-never-ran) are destroyed outright.
+  defp remove_or_deactivate_minted(proxy_user, actor, tenant_id) do
+    case Ash.destroy(proxy_user, actor: actor, tenant: tenant_id) do
+      :ok ->
+        :ok
+
+      {:error, _destroy_error} ->
+        case proxy_user
+             |> Ash.Changeset.for_update(:update, %{active: false}, actor: actor)
+             |> Ash.update(tenant: tenant_id) do
+          {:ok, _} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to deactivate previous minted identity #{proxy_user.username}: #{inspect(error)}"
+            )
+        end
+    end
+  end
+
+  # ============================================================================
   # Performance Metrics Endpoints
   # ============================================================================
 
@@ -378,6 +505,13 @@ defmodule ReactiveProxyWeb.TestController do
         conn
         |> put_status(:ok)
         |> json(%{success: true, enabled: true})
+
+      :disabled ->
+        Logger.warning("Metrics enable requested but the :metrics feature is not licensed")
+
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Performance metrics feature is not enabled (requires PRO licensing)"})
 
       {:error, reason} ->
         Logger.error("Failed to enable metrics: #{inspect(reason)}")
@@ -400,6 +534,12 @@ defmodule ReactiveProxyWeb.TestController do
         |> put_status(:ok)
         |> json(%{success: true, enabled: false})
 
+      :disabled ->
+        # Feature off ⇒ nothing collecting; treat as already disabled
+        conn
+        |> put_status(:ok)
+        |> json(%{success: true, enabled: false})
+
       {:error, reason} ->
         Logger.error("Failed to disable metrics: #{inspect(reason)}")
 
@@ -415,7 +555,11 @@ defmodule ReactiveProxyWeb.TestController do
   Get current performance metrics report.
   """
   def get_metrics(conn, _params) do
-    metrics = PerformanceMetrics.get_metrics()
+    # The raw GenServer state is NOT JSON-safe (it accumulates lists of
+    # {tenant_id, duration} tuples and tuple-keyed maps) — encoding it 500ed
+    # as soon as any traffic had been recorded. The summary is the meaningful,
+    # JSON-safe report (same shape TestWorker persists as server_metrics).
+    metrics = PerformanceMetrics.get_metrics_summary() || %{}
     json(conn, %{success: true, metrics: metrics})
   end
 
@@ -444,8 +588,22 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def list_exchanges(conn, params) do
-    # Always scope to the authenticated tenant
-    tenant_id = conn.assigns.current_tenant.id
+    # Always scope to the authenticated tenant. NOTE: conn.assigns.current_tenant
+    # was never assigned by the :tenant_api pipeline (the moduledoc's claim was
+    # aspirational) — the API key's tenant is the real identity, same source
+    # verify_tenant_access uses. This endpoint 500ed for its entire life.
+    case actor_tenant_and_role(conn) do
+      {tenant_id, _role} when is_binary(tenant_id) ->
+        do_list_exchanges(conn, params, tenant_id)
+
+      _ ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "Tenant-scoped API key required"})
+    end
+  end
+
+  defp do_list_exchanges(conn, params, tenant_id) do
     test_id = params["test_id"]
     status = params["status"]
     limit = min(parse_int(params["limit"], 100), 1000)
@@ -546,7 +704,8 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def get_exchange(conn, %{"id" => id}) do
-    tenant_id = conn.assigns.current_tenant.id
+    # See list_exchanges — current_tenant was never assigned by the pipeline
+    {tenant_id, _role} = actor_tenant_and_role(conn)
 
     case ReactiveProxy.TrafficRepo.get(HttpExchange, id) do
       nil ->

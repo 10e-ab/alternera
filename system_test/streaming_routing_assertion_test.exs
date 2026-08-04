@@ -33,7 +33,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   @moduletag :streaming
 
   require Ash.Query
-  alias ReactiveProxy.SystemTest.{StreamingRawUpstreamHelper, SystemTestHelper}
+  alias ReactiveProxy.SystemTest.{StreamingRawUpstreamHelper, SystemTestHelper, TestIdentity}
   alias X509.Certificate.Extension
 
   @proxy_host "127.0.0.1"
@@ -41,7 +41,9 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   # Bind from a loopback alias that maps to the system_test tenant via
   # `proxy_ip_addresses`. We use the standard system_test tenant binding
   # for predictable PathSelector decisions.
-  @client_ip {127, 0, 0, 3}
+  # Identity-aware (027): {127,0,0,3} in ip mode; nil in basic mode (no
+  # source bind — proxy-authorization authenticates instead).
+  @client_ip TestIdentity.client_ip(:primary)
   @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
   # Buffer-flush latency under realistic load is ~10s — see
   # `HttpExchangeRecorder` + `ExchangeBuffer`. Wait generously.
@@ -80,9 +82,11 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
     test "uses H1PoolForwarder (records forwarding_mode = :h1_pool)", %{h1_port: port} do
       test_id = "routing-h1-#{System.unique_integer([:positive])}"
 
+      bind_opts = if @client_ip, do: [ip: @client_ip], else: []
+
       {:ok, sock} =
         :gen_tcp.connect(@proxy_host |> String.to_charlist(), @proxy_port,
-          [:binary, active: false, ip: @client_ip],
+          [:binary, active: false] ++ bind_opts,
           5_000
         )
 
@@ -91,6 +95,7 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
           "Host: localhost:#{port}\r\n" <>
           "User-Agent: StreamingRoutingTest/h1\r\n" <>
           "X-Test-Request-Id: #{test_id}\r\n" <>
+          TestIdentity.proxy_auth_line(:primary) <>
           "Connection: close\r\n\r\n"
 
       :ok = :gen_tcp.send(sock, req)
@@ -111,6 +116,9 @@ defmodule ReactiveProxy.SystemTest.StreamingRoutingAssertionTest do
   end
 
   describe "h2c forward proxy via Mint (regression for May 2026 incident)" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @describetag :requires_ip_auth
+
     test "uses H2HolderCodec (records forwarding_mode = :byte_faithful)", %{h2c_port: port} do
       test_id = "routing-h2c-#{System.unique_integer([:positive])}"
 

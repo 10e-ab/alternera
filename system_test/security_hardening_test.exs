@@ -27,6 +27,9 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
   require Logger
 
   @moduletag :system_test
+  # Subject is source-IP based hardening (127.0.0.99 probes, per-IP limits,
+  # failed-auth rate limiting by IP) — ip-auth-only (FR-053)
+  @moduletag :requires_ip_auth
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
 

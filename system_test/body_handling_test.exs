@@ -28,6 +28,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   setup_all do
     # Start the resource tracker
@@ -475,6 +476,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       assert exchange.method == "POST"
     end
 
+    # Raw-TCP path authenticates via loopback source bind — ip-auth-only (FR-053)
+    @tag :requires_ip_auth
     @tag :requires_loopback_aliases
     test "handles Transfer-Encoding: chunked request via raw TCP", %{tenant: tenant} do
       # Exercises create_tee_chunked_stream_with_buffer: raw TCP sends actual
@@ -839,16 +842,12 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       test_id = "body-continue-#{System.unique_integer([:positive])}"
       uri = URI.parse(TestServer.url("/continue-test"))
 
+      # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
       {:ok, socket} =
         :gen_tcp.connect(
           ~c"127.0.0.1",
           String.to_integer(System.get_env("PROXY_PORT", "8888")),
-          [
-            :binary,
-            active: false,
-            ip: {127, 0, 0, 3},
-            packet: :raw
-          ],
+          [:binary, active: false, packet: :raw] ++ TestIdentity.bind_opts(:primary),
           10_000
         )
 
@@ -856,6 +855,8 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
         body = "test body for 100-continue"
 
         # Send headers with Expect: 100-continue
+        auth_line = TestIdentity.proxy_auth_line(:primary)
+
         headers = """
         POST http://#{uri.host}:#{uri.port}/continue-test HTTP/1.1\r
         Host: #{uri.host}:#{uri.port}\r
@@ -863,7 +864,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
         Content-Type: text/plain\r
         Content-Length: #{byte_size(body)}\r
         Expect: 100-continue\r
-        \r
+        #{auth_line}\r
         """
 
         :ok = :gen_tcp.send(socket, headers)

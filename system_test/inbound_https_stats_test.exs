@@ -28,6 +28,7 @@ defmodule ReactiveProxy.SystemTest.InboundHttpsStatsTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Repo
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -154,13 +155,16 @@ defmodule ReactiveProxy.SystemTest.InboundHttpsStatsTest do
       base_url = TestServer.url(https_instance, "")
       uri = URI.parse(base_url)
 
-      # Make 3 requests on the same keep-alive connection using raw Mint
-      proxy_transport_opts = [ip: {127, 0, 0, 3}]
+      # Make 3 requests on the same keep-alive connection using raw Mint.
+      # Identity-aware (027): source bind in ip mode, proxy-authorization
+      # on the CONNECT (proxy_headers) in basic mode.
+      proxy_transport_opts = TestIdentity.bind_opts(:primary)
 
       {:ok, conn} =
         Mint.HTTP.connect(:https, uri.host, uri.port,
           mode: :passive,
           proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: proxy_transport_opts]},
+          proxy_headers: TestIdentity.proxy_auth_headers(:primary),
           transport_opts: [verify: :verify_none]
         )
 

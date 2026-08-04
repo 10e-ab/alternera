@@ -614,6 +614,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
   # ===========================================================================
 
   describe "client IP handling" do
+    # Asserts recorded client_ip == 127.0.0.3 (ip-mode source binding)
+    @tag :requires_ip_auth
     test "uses socket IP when PROXY protocol is disabled", %{tenant: tenant} do
       # PROXY protocol is disabled by default
       # The proxy should use the socket's peer address
@@ -643,6 +645,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
       assert exchange.client_ip == "127.0.0.3"
     end
 
+    # Attributes tenants by source IP — ip-auth-only (FR-053)
+    @tag :requires_ip_auth
     @tag :requires_loopback_aliases
     test "different client IPs are recorded correctly", %{tenant: tenant1} do
       tenant2 = SystemTestHelper.get_system_test_tenant_2()

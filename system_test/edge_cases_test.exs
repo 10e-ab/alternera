@@ -31,9 +31,13 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
-  @system_test_ip {127, 0, 0, 3}
+  # Identity-aware (027): binds 127.0.0.3 in ip mode; in basic mode there is
+  # no source bind (:any lets the OS pick) and success-path raw requests add
+  # a proxy-authorization line instead.
+  @system_test_ip ReactiveProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
 
   setup_all do
     # Start the resource tracker
@@ -761,7 +765,12 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
         # Small delay to force TCP segmentation
         Process.sleep(50)
         # Send the rest of the request
-        :ok = :gen_tcp.send(socket, " HTTP/1.1\r\nHost: #{URI.parse(url).host}:#{URI.parse(url).port}\r\n\r\n")
+        :ok =
+          :gen_tcp.send(
+            socket,
+            " HTTP/1.1\r\nHost: #{URI.parse(url).host}:#{URI.parse(url).port}\r\n" <>
+              TestIdentity.proxy_auth_line(:primary) <> "\r\n"
+          )
 
         {:ok, response} = receive_response(socket)
 

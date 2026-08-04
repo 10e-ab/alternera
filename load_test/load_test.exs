@@ -323,34 +323,60 @@ Code.require_file("support/large_file_client.exs", script_dir)
 # guarantee independent of when `set_scenario_context/1` is called.
 _ = LoadTest.Common.run_id()
 
-# Check if load test IP interface is configured (can we bind to 127.0.0.4?)
-load_test_ip = LoadTest.Setup.load_test_ip()
-load_test_ip_tuple = LoadTest.Setup.load_test_ip_tuple()
+# Identity-mode startup (FR-051/FR-054):
+#   :ip    — verify the 127.0.0.4 loopback alias exists (source-IP identity)
+#   :basic — no source binding at all; mint basic-auth credentials via the
+#            test-mode API instead (h2c has no credential path, so http2c is
+#            skipped in this mode)
+case LoadTest.Setup.auth_mode() do
+  :ip ->
+    # Check if load test IP interface is configured (can we bind to 127.0.0.4?)
+    load_test_ip = LoadTest.Setup.load_test_ip()
 
-case :gen_tcp.listen(0, ip: load_test_ip_tuple) do
-  {:ok, socket} ->
-    :gen_tcp.close(socket)
+    case :gen_tcp.listen(0, ip: {127, 0, 0, 4}) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
 
-  {:error, :eaddrnotavail} ->
-    IO.puts("""
+      {:error, :eaddrnotavail} ->
+        IO.puts("""
 
-    #{IO.ANSI.red()}Error: Load test IP #{load_test_ip} is not configured#{IO.ANSI.reset()}
+        #{IO.ANSI.red()}Error: Load test IP #{load_test_ip} is not configured#{IO.ANSI.reset()}
 
-    Please run the setup script first:
-      ./scripts/setup_load_test.sh
+        Please run the setup script first:
+          ./scripts/setup_load_test.sh
 
-    This creates the loopback alias and load test tenant.
-    """)
+        This creates the loopback alias and load test tenant.
+        """)
 
-    System.halt(1)
+        System.halt(1)
 
-  {:error, reason} ->
-    IO.puts("""
+      {:error, reason} ->
+        IO.puts("""
 
-    #{IO.ANSI.yellow()}Warning: Could not verify load test IP #{load_test_ip}: #{inspect(reason)}#{IO.ANSI.reset()}
-    """)
+        #{IO.ANSI.yellow()}Warning: Could not verify load test IP #{load_test_ip}: #{inspect(reason)}#{IO.ANSI.reset()}
+        """)
 
-    :ok
+        :ok
+    end
+
+  :basic ->
+    # h2c prior-knowledge to the proxy has no credential path (no CONNECT, no
+    # per-request proxy-authorization is read) — protocols that reach the
+    # h2c-to-proxy client leg cannot authenticate with minted credentials.
+    h2c_to_proxy? = protocol == :http2c or (protocol == :http2_http1 and payload_mode != :large)
+
+    if h2c_to_proxy? do
+      IO.puts(
+        "#{IO.ANSI.yellow()}#{protocol} requires source-IP auth (h2c prior-knowledge to the " <>
+          "proxy has no credential path); skipped in basic-auth identity mode " <>
+          "(TEST_AUTH_MODE=basic).#{IO.ANSI.reset()}"
+      )
+
+      System.halt(0)
+    end
+
+    # Mint the basic-auth proxy identity (raises with a clear message on failure).
+    LoadTest.Setup.provision!()
 end
 
 # =============================================================================

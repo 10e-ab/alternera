@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Observatory.TargetTest do
       assert target.enabled == true
       assert target.is_local == false
       assert target.telemetry_node == nil
+      assert target.test_auth_mode == :auto
     end
 
     test "name is required" do
@@ -58,6 +59,21 @@ defmodule ReactiveProxy.Observatory.TargetTest do
       assert {:ok, t} = create_target(%{phoenix_scheme: :https})
       assert t.phoenix_scheme == :https
       assert {:error, %Ash.Error.Invalid{}} = create_target(%{phoenix_scheme: :ftp})
+    end
+
+    test "test_auth_mode defaults to :auto and accepts :ip/:basic" do
+      assert {:ok, auto} = create_target(%{})
+      assert auto.test_auth_mode == :auto
+
+      assert {:ok, basic} = create_target(%{test_auth_mode: :basic})
+      assert basic.test_auth_mode == :basic
+
+      assert {:ok, ip} = create_target(%{test_auth_mode: :ip})
+      assert ip.test_auth_mode == :ip
+    end
+
+    test "test_auth_mode rejects invalid values" do
+      assert {:error, %Ash.Error.Invalid{}} = create_target(%{test_auth_mode: :ntlm})
     end
   end
 

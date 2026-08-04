@@ -184,6 +184,10 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
   # =====================================================================
 
   describe "h2c prior-knowledge inbound connection recording" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md);
+    # these tests also assert recorded client_ip == 127.0.0.3.
+    @describetag :requires_ip_auth
+
     setup do
       tenant = SystemTestHelper.get_system_test_tenant()
       # Enable inbound HTTP/2 for h2c support

@@ -24,11 +24,20 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
 
   use ExUnit.Case,
     async: false,
-    # Run all tests twice: once for HTTP/1.1, once for HTTP/2 (h2c)
-    parameterize: [
-      %{protocol: :http1, protocol_name: "HTTP/1.1"},
-      %{protocol: :h2c, protocol_name: "HTTP/2 (h2c)"}
-    ]
+    # Run all tests twice: once for HTTP/1.1, once for HTTP/2 (h2c).
+    # In basic identity mode (TEST_AUTH_MODE=basic) the h2c parameter is
+    # dropped: h2c prior-knowledge has no credential path (per-parameter
+    # requires_ip_auth tagging is impossible — see identity-inventory.md).
+    parameterize:
+      Enum.reject(
+        [
+          %{protocol: :http1, protocol_name: "HTTP/1.1"},
+          %{protocol: :h2c, protocol_name: "HTTP/2 (h2c)"}
+        ],
+        fn config ->
+          config.protocol == :h2c and TestIdentity.mode() == :basic
+        end
+      )
 
   require Logger
 
@@ -36,6 +45,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   @moduletag :system_test
   @moduletag :parameterized

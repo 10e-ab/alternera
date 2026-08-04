@@ -130,6 +130,8 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
   end
 
   describe "streaming_bridge_h2_to_h1: :force_on" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @describetag :requires_ip_auth
     test "H2 inbound + H2 outbound preference still routes via H2→H1 translator",
          %{tenant: tenant} do
       # Tenant prefers H2 upstream — auto-engage would pick the holder.
@@ -199,6 +201,8 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
   end
 
   describe "streaming_bridge_h2_to_h1: :disabled" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @describetag :requires_ip_auth
     test "H2 inbound + H1-only outbound is refused with 502 + bridge_refused telemetry",
          %{tenant: tenant} do
       # H1 is the only allowed outbound — auto would engage the bridge.
@@ -370,6 +374,8 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
   end
 
   describe "bridge_refusal_action: :retry_on_h1 (H2 inbound)" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @describetag :requires_ip_auth
     test "RST_STREAM(HTTP_1_1_REQUIRED, 0xD) is emitted on the inbound H2 stream",
          %{tenant: tenant} do
       # Drive a bridge refusal via streaming_bridge_h2_to_h1: :disabled

@@ -29,6 +29,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
 
   @moduletag :system_test
   @moduletag :requires_loopback_aliases
+  # Subject is IP-based tenant attribution (multi-loopback binds) — ip-auth-only (FR-053)
+  @moduletag :requires_ip_auth
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper

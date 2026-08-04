@@ -9,7 +9,17 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
   normalize header case and inject defaults).
   """
 
-  @system_test_ip {127, 0, 0, 3}
+  alias ReactiveProxy.SystemTest.TestIdentity
+
+  @doc """
+  The identity-mode proxy-authorization line for hand-written request heads:
+  `"proxy-authorization: …\\r\\n"` in basic mode, `""` in ip mode.
+  """
+  def proxy_auth_line(slot \\ :primary), do: TestIdentity.proxy_auth_line(slot)
+
+  # Identity-aware source bind: [ip: tuple] in ip mode, [] in basic mode.
+  defp bind_opts(nil), do: []
+  defp bind_opts(ip), do: [ip: ip]
 
   @doc """
   Start a raw TCP upstream listener that captures the exact bytes received
@@ -219,16 +229,20 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
   end
 
   @doc """
-  Open a raw TCP connection to the proxy listening on 127.0.0.1:8888,
-  bound to the system test tenant IP `127.0.0.3`.
+  Open a raw TCP connection to the proxy listening on 127.0.0.1:8888.
+  In ip identity mode the socket binds the system-test tenant IP `127.0.0.3`;
+  in basic mode there is no source bind (callers add `proxy_auth_line/1`
+  to their hand-written request heads instead).
   """
   def connect_proxy(opts \\ []) do
-    ip = Keyword.get(opts, :from_ip, @system_test_ip)
+    ip = Keyword.get(opts, :from_ip, TestIdentity.client_ip(:primary))
     port = Keyword.get(opts, :proxy_port, String.to_integer(System.get_env("PROXY_PORT", "8888")))
     timeout = Keyword.get(opts, :timeout, 5_000)
 
-    :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false, ip: ip], timeout)
+    :gen_tcp.connect(proxy_host_charlist(), port, [:binary, active: false] ++ bind_opts(ip), timeout)
   end
+
+  defp proxy_host_charlist, do: String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
 
   @doc """
   Receive bytes from a socket until either close, timeout, or N bytes received.
@@ -489,17 +503,23 @@ defmodule ReactiveProxy.SystemTest.StreamingRawUpstreamHelper do
   forward them byte-faithful into the upstream TLS tunnel.
   """
   def connect_https_proxy(target_host, target_port, opts \\ []) do
-    ip = Keyword.get(opts, :from_ip, @system_test_ip)
+    ip = Keyword.get(opts, :from_ip, TestIdentity.client_ip(:primary))
     proxy_port = Keyword.get(opts, :proxy_port, String.to_integer(System.get_env("PROXY_PORT", "8888")))
     timeout = Keyword.get(opts, :timeout, 5_000)
     alpn = Keyword.get(opts, :alpn, ["http/1.1"])
 
     with {:ok, sock} <-
-           :gen_tcp.connect(~c"127.0.0.1", proxy_port, [:binary, active: false, ip: ip], timeout),
+           :gen_tcp.connect(
+             proxy_host_charlist(),
+             proxy_port,
+             [:binary, active: false] ++ bind_opts(ip),
+             timeout
+           ),
          :ok <-
            :gen_tcp.send(
              sock,
-             "CONNECT #{target_host}:#{target_port} HTTP/1.1\r\nHost: #{target_host}:#{target_port}\r\n\r\n"
+             "CONNECT #{target_host}:#{target_port} HTTP/1.1\r\nHost: #{target_host}:#{target_port}\r\n" <>
+               TestIdentity.proxy_auth_line(:primary) <> "\r\n"
            ),
          {:ok, _connect_response} <- recv_connect_response(sock, timeout) do
       :ssl.connect(sock, [

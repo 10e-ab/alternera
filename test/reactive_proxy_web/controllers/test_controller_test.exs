@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
     {"/api/test/tenants/:id/reset", %{}},
     {"/api/test/tenants/:id/passthrough", %{"hosts" => ["example.com"]}},
     {"/api/test/tenants/:id/passthrough/clear", %{}},
+    {"/api/test/tenants/:id/test-identities", %{}},
     {"/api/test/metrics/enable", %{}},
     {"/api/test/metrics/disable", %{}},
     {"/api/test/routing-rules/compile-and-activate", %{"tenant_id" => "fake"}},

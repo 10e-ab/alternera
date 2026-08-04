@@ -1,5 +1,6 @@
 defmodule ReactiveProxy.SystemTest.Bootstrap do
   @compile {:no_warn_undefined, ReactiveProxy.SystemTest.SystemTestHelper}
+  @compile {:no_warn_undefined, ReactiveProxy.SystemTest.TestIdentity}
   @moduledoc """
   Bootstrap module for system tests.
 
@@ -13,6 +14,8 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
   """
 
   require Logger
+
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
   @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
@@ -66,14 +69,30 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     end
 
     # Load test support files (request_headers must be loaded first because
-    # both system_test_helper and protocol_request_helper delegate to it).
+    # both system_test_helper and protocol_request_helper delegate to it;
+    # test_identity must be loaded before the helpers that call it for
+    # identity-aware defaults).
     Code.require_file("system_test/support/test_request_headers.ex")
+    Code.require_file("system_test/support/test_identity.ex")
     Code.require_file("system_test/support/system_test_helper.ex")
+
+    # Wire the runner's CLI tag filters (`mix run file.exs --exclude tag`)
+    # into ExUnit. Only `mix test` parses --exclude/--include from argv;
+    # `ExUnit.start/1` does NOT, so without this the tag gating in
+    # run_system_test.sh (requires_ip_auth, requires_loopback_aliases, …)
+    # would be silently inert.
+    configure_exunit_tag_filters()
 
     # Reset the system test tenant to known defaults before each test file.
     # This prevents state from a previous test file (rate limits, protocol settings,
     # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
     reset_tenant_defaults()
+
+    # In basic-auth identity mode (TEST_AUTH_MODE=basic, feature 027) mint
+    # per-tenant credentials via the target's test-mode API before any test
+    # runs. No-op in ip mode. Runs after reset_tenant_defaults/0 so a
+    # tenant reset can't invalidate the freshly minted identities.
+    TestIdentity.provision!()
 
     Logger.info("[SystemTest] Bootstrap complete - connected to database")
     :ok
@@ -94,6 +113,24 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
         {:error, {:already_started, ^app}} -> :ok
         {:error, reason} -> Logger.warning("Could not start #{app}: #{inspect(reason)}")
       end
+    end
+  end
+
+  # Parse --exclude/--include from System.argv() (forwarded by
+  # `mix run file.exs <flags>`) and apply them to ExUnit's configuration.
+  # Safe to call before ExUnit.start/1 in the test file: ensure_all_started
+  # loads the app first, so the later start/configure calls keep these keys.
+  defp configure_exunit_tag_filters do
+    {opts, _args, _invalid} =
+      OptionParser.parse(System.argv(), strict: [exclude: :keep, include: :keep])
+
+    excludes = for {:exclude, tag} <- opts, do: String.to_atom(tag)
+    includes = for {:include, tag} <- opts, do: String.to_atom(tag)
+
+    if excludes != [] or includes != [] do
+      {:ok, _} = Application.ensure_all_started(:ex_unit)
+      ExUnit.configure(exclude: excludes, include: includes)
+      Logger.info("[SystemTest] ExUnit tag filters: exclude=#{inspect(excludes)} include=#{inspect(includes)}")
     end
   end
 

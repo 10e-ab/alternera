@@ -234,7 +234,7 @@ defmodule LoadTest.LargeFileClient do
     path = "/payload/#{ctx.file_size_mb}"
     start_time = System.monotonic_time(:millisecond)
 
-    case download_file(conn, path, start_time, ctx.verify_integrity) do
+    case download_file(conn, path, start_time, ctx) do
       {:ok, conn, status_code, bytes_received, ttfb, actual_hash} ->
         increment_reused(ctx.protocol)
         result = build_download_result(i, status_code, bytes_received, ttfb, start_time, actual_hash, path, ctx)
@@ -324,44 +324,44 @@ defmodule LoadTest.LargeFileClient do
   end
 
   defp connect(:http, port, :direct) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     increment_new(:http)
 
     Mint.HTTP.connect(:http, "localhost", port,
       mode: :passive,
-      transport_opts: [ip: local_ip]
+      transport_opts: LoadTest.Setup.bind_opts()
     )
   end
 
   defp connect(:http, port, :proxy) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     increment_new(:http)
 
-    Mint.HTTP.connect(:http, "localhost", port,
+    # Absolute-form requests through the proxy: in basic-auth identity mode
+    # the proxy-authorization header is added per request (see download_file/4).
+    Mint.HTTP.connect(:http, Common.target_host(), port,
       mode: :passive,
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]}
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]}
     )
   end
 
   defp connect(:https, port, :direct) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     increment_new(:https)
 
     Mint.HTTP.connect(:https, "localhost", port,
       mode: :passive,
       protocols: [:http1],
-      transport_opts: [ip: local_ip, verify: :verify_none]
+      transport_opts: LoadTest.Setup.bind_opts() ++ [verify: :verify_none]
     )
   end
 
   defp connect(:https, port, :proxy) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     increment_new(:https)
 
-    Mint.HTTP.connect(:https, "localhost", port,
+    # Basic-auth identity mode: proxy auth rides the CONNECT (proxy_headers).
+    Mint.HTTP.connect(:https, Common.target_host(), port,
       mode: :passive,
       protocols: [:http1],
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]},
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]},
+      proxy_headers: LoadTest.Setup.proxy_auth_headers(),
       transport_opts: [
         verify: :verify_none,
         verify_fun: {fn _, _, state -> {:valid, state} end, []}
@@ -371,24 +371,24 @@ defmodule LoadTest.LargeFileClient do
 
   # HTTP/2 connections
   defp connect(:http2, port, :direct) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     increment_new(:http2)
 
     Mint.HTTP.connect(:https, "localhost", port,
       mode: :passive,
       protocols: [:http2],
-      transport_opts: [ip: local_ip, verify: :verify_none]
+      transport_opts: LoadTest.Setup.bind_opts() ++ [verify: :verify_none]
     )
   end
 
   defp connect(:http2, port, :proxy) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     increment_new(:http2)
 
-    Mint.HTTP.connect(:https, "localhost", port,
+    # Basic-auth identity mode: proxy auth rides the CONNECT (proxy_headers).
+    Mint.HTTP.connect(:https, Common.target_host(), port,
       mode: :passive,
       protocols: [:http2],
-      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: [ip: local_ip]]},
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: LoadTest.Setup.bind_opts()]},
+      proxy_headers: LoadTest.Setup.proxy_auth_headers(),
       transport_opts: [
         verify: :verify_none,
         verify_fun: {fn _, _, state -> {:valid, state} end, []}
@@ -398,13 +398,12 @@ defmodule LoadTest.LargeFileClient do
 
   # HTTP/2 cleartext (h2c) — prior-knowledge: plain TCP with HTTP/2 framing.
   defp connect(:http2c, port, :direct) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     increment_new(:http2c)
 
     Mint.HTTP.connect(:http, "localhost", port,
       mode: :passive,
       protocols: [:http2],
-      transport_opts: [ip: local_ip]
+      transport_opts: LoadTest.Setup.bind_opts()
     )
   end
 
@@ -414,13 +413,15 @@ defmodule LoadTest.LargeFileClient do
   # with absolute URIs, which an h2c-only tenant rejects as
   # "Protocol not allowed: protocol=http1". Matches the small-payload
   # h2c client in `http2_client.exs:768-776`.
+  # NOTE: h2c prior-knowledge has NO credential path — source-IP auth only.
+  # Basic-auth identity mode never reaches this branch (the harness skips
+  # h2c-to-proxy protocols at startup in load_test.exs).
   defp connect(:http2c, port, :proxy) do
-    local_ip = LoadTest.Setup.load_test_ip_tuple()
     increment_new(:http2c)
 
     case Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
            mode: :passive,
-           transport_opts: [ip: local_ip]
+           transport_opts: LoadTest.Setup.bind_opts()
          ) do
       {:ok, conn} ->
         Process.put(:h2c_target_port, port)
@@ -431,12 +432,20 @@ defmodule LoadTest.LargeFileClient do
     end
   end
 
-  defp download_file(nil, _path, _start_time, _verify), do: {:error, nil, :no_connection, nil}
+  defp proxy_auth_headers(%{mode: :proxy, protocol: :http}),
+    do: LoadTest.Setup.proxy_auth_headers()
 
-  defp download_file(conn, path, start_time, verify_integrity) do
+  defp proxy_auth_headers(_ctx), do: []
+
+  defp download_file(nil, _path, _start_time, _ctx), do: {:error, nil, :no_connection, nil}
+
+  defp download_file(conn, path, start_time, ctx) do
+    verify_integrity = ctx.verify_integrity
     # Only include connection header for HTTP/1.x - it's forbidden in HTTP/2
-    # Phase 2: Start with test headers
-    base_headers = Common.get_test_headers()
+    # Phase 2: Start with test headers, plus per-request proxy auth for the
+    # absolute-form plain-HTTP-through-proxy path (basic-auth identity mode).
+    # CONNECT-tunneled variants authenticate at connect time instead.
+    base_headers = proxy_auth_headers(ctx) ++ Common.get_test_headers()
 
     headers =
       case Mint.HTTP.protocol(conn) do
@@ -450,7 +459,7 @@ defmodule LoadTest.LargeFileClient do
     headers =
       case Process.get(:h2c_target_port) do
         nil -> headers
-        target_port -> [{"host", "localhost:#{target_port}"} | headers]
+        target_port -> [{"host", "#{Common.target_host()}:#{target_port}"} | headers]
       end
 
     case Mint.HTTP.request(conn, "GET", path, headers, nil) do

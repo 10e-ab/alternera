@@ -110,6 +110,44 @@ defmodule ReactiveProxy.Observatory.TestWorkerEnvTest do
     end
   end
 
+  describe "TEST_AUTH_MODE (FR-052)" do
+    test "non-local target defaults to basic auth" do
+      env = env_map(create_target(%{}), :system, @opts)
+      assert env["TEST_AUTH_MODE"] == "basic"
+    end
+
+    test "local target defaults to ip auth (pre-027 behavior)" do
+      target = create_target(%{is_local: true})
+      env = env_map(target, :system, @opts)
+      assert env["TEST_AUTH_MODE"] == "ip"
+    end
+
+    test "explicit override wins in both directions" do
+      local_forced_basic = create_target(%{is_local: true, test_auth_mode: :basic})
+      assert env_map(local_forced_basic, :system, @opts)["TEST_AUTH_MODE"] == "basic"
+
+      remote_forced_ip = create_target(%{test_auth_mode: :ip})
+      assert env_map(remote_forced_ip, :system, @opts)["TEST_AUTH_MODE"] == "ip"
+    end
+  end
+
+  describe "sanitized_port_env/1" do
+    test "unsets the release-runtime vars and keeps the provided pairs" do
+      env = TestWorker.sanitized_port_env([{"PROXY_HOST", "10.0.0.1"}])
+
+      # erlexec exports these into the release BEAM's env; inherited by the
+      # spawned runner script they make the bundle's elixir boot the
+      # RELEASE's root ({'cannot get bootfile','/app/bin/start.boot'})
+      for var <- [~c"ROOTDIR", ~c"BINDIR", ~c"EMU", ~c"RELEASE_ROOT", ~c"RELEASE_COOKIE"] do
+        assert {var, false} in env
+      end
+
+      assert {~c"PROXY_HOST", ~c"10.0.0.1"} in env
+      # unsets come first so a provided pair can never be clobbered
+      assert List.last(env) == {~c"PROXY_HOST", ~c"10.0.0.1"}
+    end
+  end
+
   describe "target snapshot" do
     test "target_snapshot/1 captures the hosts actually used" do
       target = create_target(%{})

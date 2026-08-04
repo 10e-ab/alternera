@@ -13,6 +13,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Settings, as: ProxySettings
   alias ReactiveProxy.SystemTest.RequestHeaders
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   @test_prefix "test_"
   # @proxy_base_url "http://127.0.0.1:8888" # Unused - kept for reference
@@ -21,6 +22,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # Environment variable support for remote testing
   @phoenix_host System.get_env("PHOENIX_HOST", "127.0.0.1")
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   # Phase 4: Test API key for exchange queries
   @test_api_key System.get_env("TEST_API_KEY")
@@ -1392,10 +1394,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
-  # Default IP for system tests - uses 127.0.0.3 to avoid conflict with
-  # existing IP auth on 127.0.0.1 (ACME), 127.0.0.2 (integration_test), 127.0.0.4 (Load Test)
-  # Requires loopback alias setup: sudo ifconfig lo0 alias 127.0.0.3 up
-  @system_test_ip {127, 0, 0, 3}
+  # Identity defaults (feature 027): in ip mode requests bind the historical
+  # source IP 127.0.0.3 (loopback alias: sudo ifconfig lo0 alias 127.0.0.3 up);
+  # in basic mode (TEST_AUTH_MODE=basic) no source bind happens and a default
+  # proxy-authorization header is injected instead. Explicit :from_ip/:auth
+  # options always win. See TestIdentity.
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # HTTP/2 default initial flow control window size (RFC 7540)
   @http2_initial_window_size 65_535
@@ -1416,18 +1419,20 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   - `:method` - HTTP method (default: :get)
   - `:headers` - Additional headers
   - `:body` - Request body
-  - `:auth` - Proxy-Authorization header value
-  - `:from_ip` - Source IP to bind to (default: 127.0.0.3)
+  - `:auth` - Proxy-Authorization header value (default: TestIdentity.auth_header/1 —
+    nil in ip mode, minted Basic credentials in basic mode)
+  - `:from_ip` - Source IP to bind to (default: TestIdentity.client_ip/1 —
+    127.0.0.3 in ip mode, no bind in basic mode)
   - `:test_id` - Custom test ID (auto-generated if not provided)
   """
   def make_proxy_request(opts) do
     url = Keyword.get(opts, :to, "#{@echo_base_url}/echo")
     method = Keyword.get(opts, :method, :get) |> to_string() |> String.upcase()
-    auth = Keyword.get(opts, :auth)
+    auth = Keyword.get(opts, :auth, TestIdentity.auth_header(:primary))
     headers = Keyword.get(opts, :headers, [])
     test_id = Keyword.get(opts, :test_id, generate_test_request_id())
     body = normalize_request_body(Keyword.get(opts, :body))
-    from_ip = Keyword.get(opts, :from_ip, @system_test_ip)
+    from_ip = Keyword.get(opts, :from_ip, TestIdentity.client_ip(:primary))
 
     uri = URI.parse(url)
     host = uri.host
@@ -1435,7 +1440,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     path = (uri.path || "/") <> if(uri.query, do: "?#{uri.query}", else: "")
 
     all_headers = build_proxy_request_headers(host, port, test_id, headers, auth, body)
-    local_ip = if is_tuple(from_ip), do: from_ip, else: parse_ip(from_ip)
+    local_ip = resolve_bind_ip(from_ip)
     scheme = if uri.scheme == "https", do: :https, else: :http
     {connect_opts, upstream_headers} = build_proxy_connect(scheme, all_headers, local_ip)
 
@@ -1525,7 +1530,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
     opts = [
       mode: :passive,
-      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]},
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: local_bind_opts(local_ip)]},
       proxy_headers: proxy_auth_headers,
       transport_opts: [verify: :verify_none]
     ]
@@ -1536,11 +1541,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp build_proxy_connect(:http, all_headers, local_ip) do
     opts = [
       mode: :passive,
-      proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: local_ip]]}
+      proxy: {:http, @proxy_host, @proxy_port, [transport_opts: local_bind_opts(local_ip)]}
     ]
 
     {opts, all_headers}
   end
+
+  # No source bind in basic identity mode (local_ip is nil there by default).
+  defp local_bind_opts(nil), do: []
+  defp local_bind_opts(ip), do: [ip: ip]
 
   defp generate_test_request_id do
     "test_#{:crypto.strong_rand_bytes(8) |> Base.hex_encode32(case: :lower, padding: false)}"
@@ -1745,7 +1754,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     ip
   end
 
-  defp parse_ip(ip_tuple) when is_tuple(ip_tuple), do: ip_tuple
+  # nil = no source bind (basic-auth identity mode); tuples pass through;
+  # strings are parsed.
+  defp resolve_bind_ip(nil), do: nil
+  defp resolve_bind_ip(ip) when is_tuple(ip), do: ip
+  defp resolve_bind_ip(ip), do: parse_ip(ip)
 
   @doc """
   Get the latest HTTP exchange for a tenant.
@@ -2325,7 +2338,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     phoenix_port = String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
 
     proxy_running =
-      case :gen_tcp.connect(~c"127.0.0.1", proxy_port, [:binary, active: false], 1000) do
+      case :gen_tcp.connect(String.to_charlist(@proxy_host), proxy_port, [:binary, active: false], 1000) do
         {:ok, socket} ->
           :gen_tcp.close(socket)
           true

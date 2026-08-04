@@ -194,6 +194,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
       )
     end
 
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @tag :requires_ip_auth
     test "blocks cross-version bridge (h2c inbound → http1 outbound)", %{tenant: tenant} do
       # Set :same_only policy — h2c (version 2) → http1 (version 1) should be blocked
       {:ok, _} = SystemTestHelper.update_tenant_protocol_bridging(tenant, :same_only)
@@ -263,6 +265,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
       )
     end
 
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @tag :requires_ip_auth
     test "blocks downgrade bridge (h2c inbound → http1 outbound)", %{tenant: tenant} do
       # :upgrade_only should block h2c (v2) → http1 (v1) — that's a downgrade
       {:ok, _} = SystemTestHelper.update_tenant_protocol_bridging(tenant, :upgrade_only)
@@ -451,6 +455,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
   end
 
   describe "Explicit bridge - h2c_http1 combination" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @tag :requires_ip_auth
     test "allows h2c_http1 when in bridges list", %{tenant: tenant} do
       # h2c inbound → http1 outbound (ProtocolCache default for cleartext) → bridge_key :h2c_http1
       {:ok, _} =
@@ -492,6 +498,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
       end
     end
 
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @tag :requires_ip_auth
     test "rejects h2c when only h2c_h2c bridge allowed", %{tenant: tenant} do
       # h2c inbound → http1 outbound → bridge_key :h2c_http1 → not in [:h2c_h2c] → 403
       {:ok, _} =
@@ -608,6 +616,8 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
       Logger.info("Explicit bridge correctly rejects HTTP/1.1→http1 when only :h2_h2 allowed")
     end
 
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @tag :requires_ip_auth
     test "rejects h2c when only https1_https1 bridge allowed", %{tenant: tenant} do
       # h2c → http1 → bridge_key :h2c_http1 → not in [:https1_https1] → 403
       {:ok, _} =

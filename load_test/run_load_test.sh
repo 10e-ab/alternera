@@ -339,8 +339,12 @@ fi
 
 # Verify 127.0.0.4 is reachable — Load Test tenant traffic must arrive on this IP
 # Use curl with a 3-second timeout (works on macOS, Linux, and Docker without nc).
+# Basic-auth identity mode (027) authenticates with minted credentials instead
+# of a source IP, so the loopback alias is neither available nor required.
 LOAD_TEST_IP="127.0.0.4"
-if check_port "$LOAD_TEST_IP" "$PROXY_PORT"; then
+if [ "$TEST_AUTH_MODE" = "basic" ]; then
+    echo "✓ Basic-auth identity mode - skipping $LOAD_TEST_IP loopback check"
+elif check_port "$LOAD_TEST_IP" "$PROXY_PORT"; then
     : # reachable — proxy is listening on this IP
 else
     echo ""

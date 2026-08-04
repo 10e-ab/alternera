@@ -15,8 +15,18 @@ defmodule LoadTest.Common do
   @run_id_key {__MODULE__, :run_id}
   @scenario_context_key {__MODULE__, :scenario_context}
 
+  # Destination host the PROXY is asked to reach for the mock upstreams
+  # (absolute-form URIs, CONNECT authority, h2c host header). Defaults to
+  # "localhost"; override with LOAD_TEST_TARGET_HOST when the proxy under test
+  # runs in a container or on a remote host where *its* "localhost" is not the
+  # operator machine running the mocks (e.g. host.docker.internal for a local
+  # Docker release container). Direct (no-proxy) baseline connections always
+  # dial localhost regardless.
+  @target_host System.get_env("LOAD_TEST_TARGET_HOST", "localhost")
+
   def proxy_host, do: @proxy_host
   def proxy_port, do: @proxy_port
+  def target_host, do: @target_host
 
   @doc """
   Distributed-Erlang node of the proxy under test, for server-telemetry RPC.

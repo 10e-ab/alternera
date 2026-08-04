@@ -28,11 +28,15 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   @all_inbound [:http1, :https1, :h2c, :h2, :ws, :wss]
   @proxy_host "127.0.0.1"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
-  @system_test_ip {127, 0, 0, 3}
+  # Identity-aware (027): binds 127.0.0.3 in ip mode; in basic mode there is
+  # no source bind (:any lets the OS pick) and requests carry
+  # proxy-authorization (CONNECT heads / upgrade heads / Mint proxy_headers).
+  @system_test_ip ReactiveProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -96,6 +100,8 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
   end
 
   describe "HTTP/2 cleartext (h2c) inbound restriction" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @tag :requires_ip_auth
     test "rejects h2c when :h2c not in allowed list", %{tenant: tenant} do
       # Allow HTTP/1.1 but not h2c
       {:ok, _} =
@@ -174,6 +180,7 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
       result =
         Mint.HTTP.connect(:https, uri.host, uri.port,
           proxy: proxy,
+          proxy_headers: TestIdentity.proxy_auth_headers(:primary),
           protocols: [:http2, :http1],
           transport_opts: [
             verify: :verify_none,
@@ -269,6 +276,7 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
       result =
         Mint.HTTP.connect(:https, uri.host, uri.port,
           proxy: proxy,
+          proxy_headers: TestIdentity.proxy_auth_headers(:primary),
           protocols: [:http2, :http1],
           transport_opts: [
             verify: :verify_none,
@@ -358,6 +366,7 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
       result =
         Mint.HTTP.connect(:https, uri.host, uri.port,
           proxy: proxy,
+          proxy_headers: TestIdentity.proxy_auth_headers(:primary),
           protocols: [:http1],
           transport_opts: [
             verify: :verify_none,
@@ -464,6 +473,8 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
       Logger.info("HTTP/1.1 works correctly with default settings (protocol metadata verified)")
     end
 
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @tag :requires_ip_auth
     test "all protocols allowed by default — h2c works", %{tenant: tenant} do
       {:ok, _} = SystemTestHelper.update_tenant_allowed_inbound_protocols(tenant, @all_inbound)
       Process.sleep(300)
@@ -760,7 +771,8 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
   defp send_connect_and_read_status(socket, target_host, target_port) do
     connect_req =
       "CONNECT #{target_host}:#{target_port} HTTP/1.1\r\n" <>
-        "Host: #{target_host}:#{target_port}\r\n\r\n"
+        "Host: #{target_host}:#{target_port}\r\n" <>
+        TestIdentity.proxy_auth_line(:primary) <> "\r\n"
 
     :ok = :gen_tcp.send(socket, connect_req)
 
@@ -900,6 +912,7 @@ defmodule ReactiveProxy.SystemTest.InboundProtocolRestrictionTest do
           "Connection: Upgrade\r\n" <>
           "Sec-WebSocket-Key: #{key}\r\n" <>
           "Sec-WebSocket-Version: 13\r\n" <>
+          TestIdentity.proxy_auth_line(:primary) <>
           "\r\n"
 
       case :gen_tcp.send(socket, request) do

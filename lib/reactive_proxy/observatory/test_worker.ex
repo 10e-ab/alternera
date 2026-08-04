@@ -284,7 +284,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
           {"PHOENIX_PORT", to_string(target.phoenix_port)},
           {"API_BASE_URL", api_base_url(target)},
           {"TEST_API_KEY", api_key},
-          {"MIX_ENV", mix_env}
+          {"MIX_ENV", mix_env},
+          {"TEST_AUTH_MODE", resolved_auth_mode(target)}
         ] ++
           tenant_env(target, test_type) ++
           proxy_node_env(target) ++
@@ -313,6 +314,15 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp api_base_url(%Target{} = target) do
     "#{target.phoenix_scheme}://#{target.phoenix_host}:#{target.phoenix_port}"
   end
+
+  # FR-052: how the suites authenticate to the target's proxy. :auto = the
+  # local target keeps source-IP binding (pre-027 behavior, loopback aliases
+  # work there); any other host gets basic auth (portable — a remote target
+  # can't see the suites' loopback source IPs). Explicit :ip/:basic override.
+  defp resolved_auth_mode(%Target{test_auth_mode: :ip}), do: "ip"
+  defp resolved_auth_mode(%Target{test_auth_mode: :basic}), do: "basic"
+  defp resolved_auth_mode(%Target{is_local: true}), do: "ip"
+  defp resolved_auth_mode(%Target{}), do: "basic"
 
   defp required_api_key(%Target{} = target, test_type) do
     {result, which} =
@@ -1269,15 +1279,74 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   # Streaming command execution via Port.open
   # Output arrives incrementally and is broadcast via LiveOutput for real-time UI updates.
 
+  # Erlang-runtime env vars exported by erlexec into THIS BEAM's environment
+  # and inherited by spawned ports. The runner scripts start their OWN
+  # elixir/erl (the bundle toolchain); with these inherited from a release,
+  # erlexec resolves the RELEASE's root and dies with
+  # {'cannot get bootfile','/app/bin/start.boot'}. Also scrub RELEASE_* so
+  # the runner's mix/elixir never mistake themselves for a release. Same
+  # scrubbing is harmless in dev (scripts find erl via PATH).
+  @scrubbed_env_vars ~w(ROOTDIR BINDIR EMU PROGNAME ELIXIR_ERL_OPTIONS
+                        RELEASE_ROOT RELEASE_NAME RELEASE_VSN RELEASE_COOKIE
+                        RELEASE_NODE RELEASE_COMMAND RELEASE_MODE
+                        RELEASE_DISTRIBUTION RELEASE_BOOT_SCRIPT
+                        RELEASE_BOOT_SCRIPT_CLEAN RELEASE_SYS_CONFIG
+                        RELEASE_VM_ARGS RELEASE_REMOTE_VM_ARGS)
+
+  @doc false
+  # Public for tests: converts the env pairs to Port charlist form and
+  # prepends unset entries ({var, false}) for the scrubbed variables, plus a
+  # cleaned PATH when the inherited one is release-polluted.
+  def sanitized_port_env(env) do
+    unsets = Enum.map(@scrubbed_env_vars, fn var -> {String.to_charlist(var), false} end)
+
+    sets =
+      Enum.map(env, fn {k, v} ->
+        {String.to_charlist(k), String.to_charlist(v)}
+      end)
+
+    unsets ++ path_override() ++ sets
+  end
+
+  # erlexec PREPENDS the release's erts bin dir (and mix release adds
+  # RELEASE_ROOT/bin) to PATH; the bundle's `elixir` wrapper execs plain
+  # `erl` from PATH, which then resolves the RELEASE's ROOTDIR and dies with
+  # {'cannot get bootfile','/app/bin/start.boot'}. Strip every PATH segment
+  # belonging to the release (or the parent BEAM's BINDIR) so spawned
+  # scripts find the toolchain's erl/elixir instead. No-op when nothing
+  # matches (dev checkout under a normal PATH).
+  defp path_override do
+    case System.get_env("PATH") do
+      nil ->
+        []
+
+      path ->
+        bindir = System.get_env("BINDIR")
+        release_root = System.get_env("RELEASE_ROOT")
+
+        segments = String.split(path, ":")
+
+        cleaned =
+          Enum.reject(segments, fn segment ->
+            segment == bindir or
+              (is_binary(release_root) and release_root != "" and
+                 String.starts_with?(segment, release_root <> "/"))
+          end)
+
+        if cleaned == segments do
+          []
+        else
+          [{~c"PATH", String.to_charlist(Enum.join(cleaned, ":"))}]
+        end
+    end
+  end
+
   defp run_command_streaming(run_id, executable, opts) do
     cd = Keyword.get(opts, :cd, File.cwd!())
     args = Keyword.get(opts, :args, [])
     env = Keyword.get(opts, :env, [])
 
-    port_env =
-      Enum.map(env, fn {k, v} ->
-        {String.to_charlist(k), String.to_charlist(v)}
-      end)
+    port_env = sanitized_port_env(env)
 
     # Use setsid (Linux) to start the process in its own session/process group.
     # This ensures kill_port_process can reliably kill the entire process tree

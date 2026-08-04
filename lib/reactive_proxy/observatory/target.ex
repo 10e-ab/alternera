@@ -62,7 +62,8 @@ defmodule ReactiveProxy.Observatory.Target do
         :system_tenant_id,
         :load_tenant_id,
         :telemetry_node,
-        :enabled
+        :enabled,
+        :test_auth_mode
       ]
 
       argument :system_api_key, :string do
@@ -93,7 +94,8 @@ defmodule ReactiveProxy.Observatory.Target do
         :system_tenant_id,
         :load_tenant_id,
         :telemetry_node,
-        :enabled
+        :enabled,
+        :test_auth_mode
       ]
 
       argument :system_api_key, :string do
@@ -198,6 +200,15 @@ defmodule ReactiveProxy.Observatory.Target do
       allow_nil? false
       default true
       description "Disabled targets are hidden from run/schedule pickers"
+    end
+
+    attribute :test_auth_mode, :atom do
+      allow_nil? false
+      default :auto
+      public? true
+      constraints one_of: [:auto, :ip, :basic]
+
+      description "How spawned test suites authenticate to this target's proxy (FR-052): :auto = basic for non-local targets, ip for the local target; :ip / :basic force the mode"
     end
 
     create_timestamp :inserted_at

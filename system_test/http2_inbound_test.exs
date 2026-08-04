@@ -24,6 +24,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.SystemTest.TestIdentity
 
   setup_all do
     # Start the resource tracker
@@ -96,12 +97,15 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
       uri = URI.parse(TestServer.url("/test"))
       test_id = "h2-test-#{System.unique_integer([:positive])}"
 
-      # Connect through proxy using HTTPS with HTTP/2 ALPN (like load tests)
-      proxy = {:http, "127.0.0.1", @proxy_port, [transport_opts: [ip: {127, 0, 0, 3}]]}
+      # Connect through proxy using HTTPS with HTTP/2 ALPN (like load tests).
+      # Identity-aware (027): source bind in ip mode, proxy-authorization
+      # on the CONNECT (proxy_headers) in basic mode.
+      proxy = {:http, "127.0.0.1", @proxy_port, [transport_opts: TestIdentity.bind_opts(:primary)]}
 
       {:ok, conn} =
         Mint.HTTP.connect(:https, uri.host, uri.port,
           proxy: proxy,
+          proxy_headers: TestIdentity.proxy_auth_headers(:primary),
           protocols: [:http2, :http1],
           transport_opts: [
             verify: :verify_none,
@@ -194,6 +198,8 @@ defmodule ReactiveProxy.SystemTest.HTTP2InboundTest do
   end
 
   describe "HTTP/2 request methods" do
+    # h2c prior-knowledge has no credential path (see identity-inventory.md)
+    @tag :requires_ip_auth
     test "handles POST requests over HTTP/2", %{tenant: tenant} do
       test_body = "hello from http2"
 

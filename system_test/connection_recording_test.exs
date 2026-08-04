@@ -227,6 +227,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
   # --- Tests ---
 
   describe "inbound connection recording (plain HTTP)" do
+    # Asserts recorded client_ip == 127.0.0.3 (ip-mode source binding)
+    @tag :requires_ip_auth
     test "records inbound connection for HTTP request", %{tenant: tenant} do
       before = DateTime.utc_now()
 
@@ -374,6 +376,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
   end
 
   describe "exchange FK linkage" do
+    # Asserts recorded client_ip == 127.0.0.3 (ip-mode source binding)
+    @tag :requires_ip_auth
     test "exchange has inbound_connection_id set", %{tenant: tenant} do
       TestServer.add("/fk-inbound",
         via: :get,
@@ -673,6 +677,9 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
   end
 
   describe "inbound auth method recording" do
+    # Uses the seeded ip-mode proxy user's credentials (IP auth carries the
+    # request in ip mode); no equivalent in basic mode
+    @tag :requires_ip_auth
     test "records auth_method for authenticated HTTPS requests", %{
       tenant: tenant,
       proxy_user: proxy_user
@@ -721,6 +728,8 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
   end
 
   describe "tenant isolation" do
+    # Attributes tenants by source IP (127.0.0.3 vs 127.0.0.5)
+    @tag :requires_ip_auth
     test "connections are isolated by tenant", %{tenant: tenant} do
       before = DateTime.utc_now()
 

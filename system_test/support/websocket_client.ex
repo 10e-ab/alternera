@@ -6,10 +6,17 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
 
   require Logger
 
+  alias ReactiveProxy.SystemTest.TestIdentity
+
   # Environment variable support for remote testing
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @default_timeout 10_000
+
+  # Identity-aware socket opts (feature 027): source bind in ip mode,
+  # no bind in basic mode (proxy-authorization is injected instead).
+  defp proxy_tcp_opts(nil), do: [:binary, active: false]
+  defp proxy_tcp_opts(client_ip), do: [:binary, active: false, ip: client_ip]
 
   @doc """
   Connect to a WebSocket server through the proxy.
@@ -18,7 +25,8 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     - `:host` - Target WebSocket host (required)
     - `:port` - Target WebSocket port (required)
     - `:path` - WebSocket path (default: "/")
-    - `:client_ip` - Source IP for proxy auth (default: {127, 0, 0, 3})
+    - `:client_ip` - Source IP for proxy auth (default: TestIdentity.client_ip/1 —
+      {127, 0, 0, 3} in ip mode, no bind in basic mode)
     - `:timeout` - Connection timeout in ms (default: 10000)
 
   ## Returns
@@ -29,12 +37,12 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     host = Keyword.fetch!(opts, :host)
     port = Keyword.fetch!(opts, :port)
     path = Keyword.get(opts, :path, "/")
-    client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
+    client_ip = Keyword.get(opts, :client_ip, TestIdentity.client_ip(:primary))
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     extra_headers = Keyword.get(opts, :headers, [])
 
     # First establish TCP connection to proxy
-    tcp_opts = [:binary, active: false, ip: client_ip]
+    tcp_opts = proxy_tcp_opts(client_ip)
 
     with {:ok, socket} <- :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, timeout),
          :ok <- send_connect_request(socket, host, port),
@@ -181,12 +189,19 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     host = Keyword.fetch!(opts, :host)
     port = Keyword.fetch!(opts, :port)
     path = Keyword.get(opts, :path, "/")
-    client_ip = Keyword.get(opts, :client_ip, {127, 0, 0, 3})
+    client_ip = Keyword.get(opts, :client_ip, TestIdentity.client_ip(:primary))
     timeout = Keyword.get(opts, :timeout, @default_timeout)
-    extra_headers = Keyword.get(opts, :headers, [])
+
+    # Forward-mode upgrades hit the proxy directly, so the default
+    # proxy-authorization (basic mode) rides the upgrade request headers.
+    # Callers that set their own proxy-authorization keep theirs.
+    extra_headers =
+      opts
+      |> Keyword.get(:headers, [])
+      |> maybe_add_default_proxy_auth()
 
     # Connect to proxy directly (no CONNECT tunnel)
-    tcp_opts = [:binary, active: false, ip: client_ip]
+    tcp_opts = proxy_tcp_opts(client_ip)
 
     with {:ok, socket} <- :gen_tcp.connect(~c"#{@proxy_host}", @proxy_port, tcp_opts, timeout),
          {:ok, conn} <-
@@ -256,10 +271,26 @@ defmodule ReactiveProxy.SystemTest.WebSocketClient do
     end
   end
 
-  # Send HTTP CONNECT request to proxy
+  # Send HTTP CONNECT request to proxy (with the default proxy-authorization
+  # line in basic identity mode; empty string in ip mode)
   defp send_connect_request(socket, host, port) do
-    request = "CONNECT #{host}:#{port} HTTP/1.1\r\nHost: #{host}:#{port}\r\n\r\n"
+    request =
+      "CONNECT #{host}:#{port} HTTP/1.1\r\nHost: #{host}:#{port}\r\n" <>
+        TestIdentity.proxy_auth_line(:primary) <> "\r\n"
+
     :gen_tcp.send(socket, request)
+  end
+
+  # Inject the identity-mode default proxy-authorization header unless the
+  # caller supplied one (case-insensitive lookup; nil auth means ip mode).
+  defp maybe_add_default_proxy_auth(headers) do
+    has_proxy_auth? =
+      Enum.any?(headers, fn {k, _v} -> String.downcase(to_string(k)) == "proxy-authorization" end)
+
+    case {has_proxy_auth?, TestIdentity.auth_header(:primary)} do
+      {false, auth} when is_binary(auth) -> [{"proxy-authorization", auth} | headers]
+      _ -> headers
+    end
   end
 
   # Receive and parse CONNECT response

@@ -46,7 +46,10 @@ defmodule ReactiveProxy.SystemTest.HTTP2LargeFileCorruptionTest do
 
   @proxy_host "127.0.0.1"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
-  @client_ip {127, 0, 0, 3}
+  # Identity-aware (027): binds 127.0.0.3 in ip mode; :any (no source bind)
+  # in basic mode. Only used by the h2c helper below — the tests themselves
+  # ride Http2Client's identity-aware CONNECT defaults.
+  @client_ip ReactiveProxy.SystemTest.TestIdentity.client_ip(:primary) || :any
 
   # Test payload sizes
   @size_1mb 1024 * 1024
