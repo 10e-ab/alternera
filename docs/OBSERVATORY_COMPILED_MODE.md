@@ -30,6 +30,16 @@ it as well — point them at the same database the release uses.
 
 ## Targets
 
+**Authorization (option B):** targets and schedules are instance-level
+operator data — target records carry other environments' hosts and stored
+credentials. The Config tab and non-local target selection require a
+super-admin dashboard user; the MCP `list_observatory_targets` /
+`list_observatory_schedules` tools and the run tools' non-local `target`
+argument require a `super_admin` API key. Per-tenant `test_admin` /
+`tenant_admin` keys keep the pre-027 capability: runs against the implicit
+**local** target only. Manual runs record `triggered_by` attribution
+(key role/tenant or dashboard user) in the run's config.
+
 Test destinations are **Target** records (Observatory → Config tab):
 proxy host/port, dashboard scheme/host/port, per-suite API keys (stored
 Vault-encrypted; never displayed back), per-suite tenant IDs on the target

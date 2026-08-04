@@ -86,7 +86,8 @@ defmodule ReactiveProxy.Observatory.PullWorker do
               trigger: trigger,
               load_config: load_config,
               target: target,
-              schedule_id: Map.get(args, "schedule_id")
+              schedule_id: Map.get(args, "schedule_id"),
+              triggered_by: Map.get(args, "triggered_by")
             }
 
             dispatch_run(ctx, attempt)
@@ -307,6 +308,16 @@ defmodule ReactiveProxy.Observatory.PullWorker do
         "load" -> :load
       end
 
+    config = %{"target_snapshot" => TestWorker.target_snapshot(ctx.target)}
+
+    # Manual-run attribution (027 option B hardening): which key/user asked
+    # for this run, surfaced in run history via the config map.
+    config =
+      case ctx.triggered_by do
+        %{} = triggered_by -> Map.put(config, "triggered_by", triggered_by)
+        _ -> config
+      end
+
     result =
       TestRun.create(
         %{
@@ -318,7 +329,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
           target_id: ctx.target.id,
           schedule_id: ctx.schedule_id,
           self_update_ran: self_update_ran,
-          config: %{"target_snapshot" => TestWorker.target_snapshot(ctx.target)}
+          config: config
         },
         actor: ReactiveProxy.SystemActor.new()
       )

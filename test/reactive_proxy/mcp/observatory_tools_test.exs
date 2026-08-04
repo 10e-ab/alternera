@@ -50,10 +50,17 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
   end
 
   describe "list_targets" do
+    test "requires super_admin (option B: operator-level data)" do
+      for role <- [:log_viewer, :test_admin, :tenant_admin] do
+        assert {:error, %Ash.Error.Forbidden{}} = run_tool(:list_targets, %{}, role)
+        assert {:error, %Ash.Error.Forbidden{}} = run_tool(:list_schedules, %{}, role)
+      end
+    end
+
     test "returns target rows without key material" do
       target = create_target(%{system_api_key: "secret-sys", load_api_key: "secret-load"})
 
-      assert {:ok, %{targets: targets}} = run_tool(:list_targets, %{}, :log_viewer)
+      assert {:ok, %{targets: targets}} = run_tool(:list_targets, %{}, :super_admin)
       row = Enum.find(targets, &(&1.name == target.name))
 
       assert row.proxy == "127.0.0.1:8888"
@@ -86,7 +93,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
         )
         |> Ash.create!()
 
-      assert {:ok, %{schedules: schedules}} = run_tool(:list_schedules, %{}, :log_viewer)
+      assert {:ok, %{schedules: schedules}} = run_tool(:list_schedules, %{}, :super_admin)
       row = Enum.find(schedules, &(&1.id == schedule.id))
 
       assert row.cron_schedule == "0 2 * * *"
@@ -111,12 +118,21 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
       assert to_string_error(message) =~ "target disabled"
     end
 
-    test "a named target lands in the PullWorker args" do
+    test "a non-local target requires super_admin (option B)" do
+      target = create_target(%{})
+
+      assert {:error, message} =
+               run_tool(:run_system_tests, %{mode: :all, target: target.name}, :test_admin)
+
+      assert to_string_error(message) =~ "super_admin"
+    end
+
+    test "a named non-local target lands in the PullWorker args for super_admin" do
       target = create_target(%{})
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:ok, %{status: "queued"}} =
-                 run_tool(:run_system_tests, %{mode: :all, target: target.name})
+                 run_tool(:run_system_tests, %{mode: :all, target: target.name}, :super_admin)
 
         assert_enqueued(
           worker: PullWorker,
@@ -129,12 +145,33 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
       end)
     end
 
+    test "a named LOCAL target is allowed for test_admin (equivalent to the default)" do
+      local =
+        create_target(%{name: "local-#{System.unique_integer([:positive])}", is_local: true})
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, %{status: "queued"}} =
+                 run_tool(:run_system_tests, %{mode: :all, target: local.name}, :test_admin)
+
+        assert_enqueued(worker: PullWorker, args: %{"target_id" => local.id})
+      end)
+    end
+
     test "no target argument omits target_id (PullWorker defaults to local)" do
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert {:ok, %{status: "queued"}} = run_tool(:run_system_tests, %{mode: :all})
 
         assert [job] = all_enqueued(worker: PullWorker)
         refute Map.has_key?(job.args, "target_id")
+      end)
+    end
+
+    test "manual MCP runs carry triggered_by attribution in the args" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, %{status: "queued"}} = run_tool(:run_system_tests, %{mode: :all})
+
+        assert [job] = all_enqueued(worker: PullWorker)
+        assert %{"via" => "mcp", "api_key_role" => "test_admin"} = job.args["triggered_by"]
       end)
     end
   end

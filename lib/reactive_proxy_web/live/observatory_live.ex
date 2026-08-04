@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   use ReactiveProxyWeb, :live_view
   use ReactiveProxyWeb.PaletteAction
+  import ReactiveProxyWeb.NotificationHelpers, only: [notify_error: 2]
   require Ash.Query
   require Logger
 
@@ -78,6 +79,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   @valid_tabs ~w(system load config)
   @valid_filter_statuses ~w(passed failed error running pending)
 
+  # Target/schedule configuration events are admin-only (027 option B).
+  # Hiding the UI is not enough — these are refused server-side too.
+  @admin_only_events ~w(new_target edit_target save_target delete_target
+                        new_schedule edit_schedule save_schedule toggle_schedule
+                        delete_schedule)
+
   @impl true
   def mount(_params, _session, socket) do
     current_user = socket.assigns[:current_user]
@@ -98,6 +105,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
        |> assign(
          page_title: "Observatory",
          current_scope: current_user,
+         # 027 option B: target/schedule configuration and non-local target
+         # selection are admin-only.
+         admin?: admin_user?(current_user),
          timezone: current_user.timezone || "UTC",
          total_count: 0,
          displayed_count: 0,
@@ -183,7 +193,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    parsed = parse_url_params(params)
+    parsed = params |> parse_url_params() |> maybe_demote_config_tab(socket)
     new_filters = parsed.filters
     old_filters = socket.assigns.filters
 
@@ -298,6 +308,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       current_uri: build_observatory_uri(url_params)
     }
   end
+
+  # The config tab is admin-only (027 option B). Non-admins requesting
+  # ?tab=config silently land on the default tab — no crash, no flash.
+  defp maybe_demote_config_tab(%{active_tab: "config"} = parsed, socket) do
+    if socket.assigns.admin? do
+      parsed
+    else
+      url_params = Map.delete(parsed.url_params, "tab")
+
+      %{
+        parsed
+        | active_tab: @defaults["tab"],
+          url_params: url_params,
+          current_uri: build_observatory_uri(url_params)
+      }
+    end
+  end
+
+  defp maybe_demote_config_tab(parsed, _socket), do: parsed
 
   defp parse_date_range(params, "custom"),
     do: {params["date_from"] || "", params["date_to"] || ""}
@@ -461,7 +490,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             list -> %{"test_files" => list}
           end
 
-        case enqueue_pull_worker("system", config, socket.assigns.selected_system_target_id) do
+        case enqueue_pull_worker(socket, "system", config) do
           {:ok, _job} ->
             {:noreply, assign(socket, system_running?: true, show_system_selector: false)}
 
@@ -526,7 +555,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           "multiplier" => socket.assigns.selected_multiplier
         }
 
-        case enqueue_pull_worker("load", load_config, socket.assigns.selected_load_target_id) do
+        case enqueue_pull_worker(socket, "load", load_config) do
           {:ok, _job} ->
             {:noreply, assign(socket, load_running?: true, show_load_selector: false)}
 
@@ -860,6 +889,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
      )}
   end
 
+  # Targets & schedules (config tab) — admin-only. This clause must stay
+  # above the specific handlers below so it intercepts for non-admins.
+  def handle_event(event, _params, %{assigns: %{admin?: false}} = socket)
+      when event in @admin_only_events do
+    # notify_error = put_flash(:error, ...) + toast push_event, so the
+    # refusal is actually visible (flash_group renders no flash HTML).
+    {:noreply, notify_error(socket, "Administrator access required")}
+  end
+
   # Targets (config tab)
 
   def handle_event("new_target", _, socket) do
@@ -1106,16 +1144,42 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> Enum.sort()
   end
 
-  defp enqueue_pull_worker(test_type, load_config, target_id) do
+  defp enqueue_pull_worker(socket, test_type, load_config) do
     if ReactiveProxy.Features.observatory_enabled?() do
       load_config
-      |> Map.merge(%{"test_type" => test_type, "trigger" => "manual"})
-      |> maybe_put_target_id(target_id)
+      |> Map.merge(%{
+        "test_type" => test_type,
+        "trigger" => "manual",
+        "triggered_by" => triggered_by(socket.assigns[:current_user])
+      })
+      |> maybe_put_target_id(trigger_target_id(socket, test_type))
       |> PullWorker.new()
       |> Oban.insert()
     else
       {:error, :observatory_disabled}
     end
+  end
+
+  # Non-local target selection is admin-only (027 option B): for non-admins
+  # any selected/submitted target id is ignored so PullWorker falls back to
+  # the local target (pre-027 behavior).
+  defp trigger_target_id(%{assigns: %{admin?: true}} = socket, "system"),
+    do: socket.assigns.selected_system_target_id
+
+  defp trigger_target_id(%{assigns: %{admin?: true}} = socket, "load"),
+    do: socket.assigns.selected_load_target_id
+
+  defp trigger_target_id(_socket, _test_type), do: nil
+
+  # Run attribution — persisted into the run's config by PullWorker.
+  defp triggered_by(user) do
+    %{
+      "via" => "dashboard",
+      "user_id" => user && user.id,
+      "user_email" => user && user.email && to_string(user.email)
+    }
+    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    |> Map.new()
   end
 
   # nil = let PullWorker fall back to the local target
@@ -1179,6 +1243,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp validated_target_id(socket, id, fallback) do
     if Enum.any?(socket.assigns.active_targets, &(&1.id == id)), do: id, else: fallback
   end
+
+  # nil user (or missing flag) is treated as non-admin.
+  defp admin_user?(%{is_super_admin: true}), do: true
+  defp admin_user?(_user), do: false
 
   # Target form helpers
 
@@ -1588,7 +1656,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           >
             <:tab id="load" label="Load Tests" />
             <:tab id="system" label="System Tests" />
-            <:tab id="config" label="Configuration" />
+            <:tab :if={@admin?} id="config" label="Configuration" />
           </.reactive_tabs>
         </div>
 
@@ -1979,26 +2047,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 >
                   <div class="min-w-[260px] p-3">
                     <.runner_unavailable_banner :if={not @runner_available?} />
-                    <div class="mb-2">
-                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                        Target
-                      </span>
-                      <form id="system-target-form" phx-change="select_system_target">
-                        <select
-                          name="target_id"
-                          aria-label="System test target"
-                          class="mt-1 w-full text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2"
-                        >
-                          <option
-                            :for={target <- @active_targets}
-                            value={target.id}
-                            selected={target.id == @selected_system_target_id}
-                          >
-                            {target.name}
-                          </option>
-                        </select>
-                      </form>
-                    </div>
+                    <.target_picker
+                      :if={@admin?}
+                      id="system-target-picker"
+                      label="System test target"
+                      event="select_system_target"
+                      active_targets={@active_targets}
+                      selected_id={@selected_system_target_id}
+                    />
                     <div class="flex items-center gap-1 mb-2">
                       <button
                         :for={
@@ -2110,26 +2166,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 >
                   <div class="min-w-[220px] p-3">
                     <.runner_unavailable_banner :if={not @runner_available?} />
-                    <div class="mb-2">
-                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                        Target
-                      </span>
-                      <form id="load-target-form" phx-change="select_load_target">
-                        <select
-                          name="target_id"
-                          aria-label="Load test target"
-                          class="mt-1 w-full text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2"
-                        >
-                          <option
-                            :for={target <- @active_targets}
-                            value={target.id}
-                            selected={target.id == @selected_load_target_id}
-                          >
-                            {target.name}
-                          </option>
-                        </select>
-                      </form>
-                    </div>
+                    <.target_picker
+                      :if={@admin?}
+                      id="load-target-picker"
+                      label="Load test target"
+                      event="select_load_target"
+                      active_targets={@active_targets}
+                      selected_id={@selected_load_target_id}
+                    />
                     <div class="flex items-center justify-between mb-2 text-xs">
                       <span class="font-medium text-gray-700 dark:text-gray-300">Protocols</span>
                       <div class="flex gap-2">
@@ -3606,6 +3650,58 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     ]}>
       {@type}
     </span>
+    """
+  end
+
+  # Target picker used inside the trigger selector dropdowns. Rendered as a
+  # phx-click list (not a <select> with phx-change): the trigger selectors
+  # live in the filter panel's <:action> slot, which renders inside the
+  # panel's <.form> when expanded — a nested <form> there is dropped by
+  # HTML5 parsing — and outside any form when the panel is collapsed, where
+  # LiveView refuses phx-change on form-less inputs. phx-click buttons work
+  # reliably in both placements.
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :event, :string, required: true
+  attr :active_targets, :list, required: true
+  attr :selected_id, :string, default: nil
+
+  defp target_picker(assigns) do
+    ~H"""
+    <div class="mb-2">
+      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+        Target
+      </span>
+      <div
+        id={@id}
+        role="listbox"
+        aria-label={@label}
+        class="mt-1 space-y-0.5 max-h-[160px] overflow-y-auto"
+      >
+        <button
+          :for={target <- @active_targets}
+          type="button"
+          role="option"
+          aria-selected={to_string(target.id == @selected_id)}
+          phx-click={@event}
+          phx-value-target_id={target.id}
+          class={[
+            "w-full text-left px-2 py-1 text-sm rounded flex items-center justify-between gap-2",
+            if(target.id == @selected_id,
+              do: "bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300",
+              else: "text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+            )
+          ]}
+        >
+          <span class="truncate">{target.name}</span>
+          <.icon
+            :if={target.id == @selected_id}
+            name="hero-check"
+            class="w-4 h-4 shrink-0"
+          />
+        </button>
+      </div>
+    </div>
     """
   end
 
