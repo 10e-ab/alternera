@@ -528,7 +528,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
 
       {:ok, sock} =
         :gen_tcp.connect(
-          ~c"127.0.0.1",
+          String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1")),
           proxy_port,
           [:binary, active: false, ip: {127, 0, 0, 3}],
           10_000
@@ -845,7 +845,7 @@ defmodule ReactiveProxy.SystemTest.BodyHandlingTest do
       # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
       {:ok, socket} =
         :gen_tcp.connect(
-          ~c"127.0.0.1",
+          String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1")),
           String.to_integer(System.get_env("PROXY_PORT", "8888")),
           [:binary, active: false, packet: :raw] ++ TestIdentity.bind_opts(:primary),
           10_000

@@ -286,6 +286,8 @@ defmodule ReactiveProxy.SystemTest.ReverseProxyBasicTest do
   end
 
   defp tls_connect(sni_hostname) do
+    # Intentionally local: this dials the reverse-proxy listener (a separate
+    # feature/port), not the forward proxy — PROXY_HOST does not apply here.
     :ssl.connect(
       ~c"127.0.0.1",
       @reverse_tls_port,

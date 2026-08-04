@@ -24,6 +24,8 @@ defmodule ReactiveProxy.SystemTest.InboundHttpsStatsTest do
   @moduletag :system_test
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Repo
@@ -163,7 +165,7 @@ defmodule ReactiveProxy.SystemTest.InboundHttpsStatsTest do
       {:ok, conn} =
         Mint.HTTP.connect(:https, uri.host, uri.port,
           mode: :passive,
-          proxy: {:http, "127.0.0.1", @proxy_port, [transport_opts: proxy_transport_opts]},
+          proxy: {:http, @proxy_host, @proxy_port, [transport_opts: proxy_transport_opts]},
           proxy_headers: TestIdentity.proxy_auth_headers(:primary),
           transport_opts: [verify: :verify_none]
         )

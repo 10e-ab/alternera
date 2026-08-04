@@ -31,7 +31,7 @@ defmodule ReactiveProxy.SystemTest.BodyConversionChunkedToHttp2Test do
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper, TestIdentity}
-  @proxy_host ~c"127.0.0.1"
+  @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
 
   setup_all do

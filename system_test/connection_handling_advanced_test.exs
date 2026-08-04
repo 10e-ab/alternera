@@ -27,7 +27,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionHandlingAdvancedTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @proxy_host ~c"127.0.0.1"
+  @proxy_host String.to_charlist(System.get_env("PROXY_HOST", "127.0.0.1"))
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @client_ip {127, 0, 0, 3}
   @default_timeout 10_000

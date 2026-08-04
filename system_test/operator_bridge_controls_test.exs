@@ -71,6 +71,8 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
   }
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @client_ip {127, 0, 0, 3}
 
   # HTTP/2 RST_STREAM error code 0x0D — RFC 7540 §7 "HTTP_1_1_REQUIRED".
@@ -415,7 +417,7 @@ defmodule ReactiveProxy.SystemTest.OperatorBridgeControlsTest do
       # `{:error, {:rst_stream, error_code}}` via the `@rst_stream` clause
       # in http2_test_client.ex:294-295.
       {:ok, client} =
-        Http2TestClient.connect_h2c_direct("127.0.0.1", @proxy_port, client_ip: @client_ip)
+        Http2TestClient.connect_h2c_direct(@proxy_host, @proxy_port, client_ip: @client_ip)
 
       result = Http2TestClient.request(client, :get, url)
 

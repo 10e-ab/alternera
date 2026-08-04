@@ -37,6 +37,8 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   setup_all do
     # Start the resource tracker (handle already started)
@@ -113,7 +115,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthenticationTest do
 
     local_ip = if is_tuple(from_ip), do: from_ip, else: parse_ip(from_ip)
 
-    case :gen_tcp.connect(~c"127.0.0.1", @proxy_port, [
+    case :gen_tcp.connect(String.to_charlist(@proxy_host), @proxy_port, [
            :binary,
            active: false,
            ip: local_ip

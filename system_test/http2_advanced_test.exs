@@ -32,7 +32,7 @@ defmodule ReactiveProxy.SystemTest.HTTP2AdvancedTest do
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
-  @proxy_host "127.0.0.1"
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   # Tuple for transport_opts
   @client_ip {127, 0, 0, 3}

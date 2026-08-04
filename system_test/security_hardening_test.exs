@@ -34,6 +34,8 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   # Use a dedicated IP for security tests to avoid interfering with other tests
   @test_ip {127, 0, 0, 99}
 
@@ -102,7 +104,7 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
 
     local_ip = if is_tuple(from_ip), do: from_ip, else: parse_ip(from_ip)
 
-    case :gen_tcp.connect(~c"127.0.0.1", @proxy_port, [
+    case :gen_tcp.connect(String.to_charlist(@proxy_host), @proxy_port, [
            :binary,
            active: false,
            ip: local_ip
@@ -124,7 +126,7 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
     local_ip = if is_tuple(from_ip), do: from_ip, else: parse_ip(from_ip)
 
     Enum.map(1..count, fn _ ->
-      :gen_tcp.connect(~c"127.0.0.1", @proxy_port, [
+      :gen_tcp.connect(String.to_charlist(@proxy_host), @proxy_port, [
         :binary,
         active: false,
         ip: local_ip
@@ -395,7 +397,7 @@ defmodule ReactiveProxy.SystemTest.SecurityHardeningTest do
 
       # Note: We don't send the body yet
 
-      case :gen_tcp.connect(~c"127.0.0.1", @proxy_port, [:binary, active: false, ip: @test_ip]) do
+      case :gen_tcp.connect(String.to_charlist(@proxy_host), @proxy_port, [:binary, active: false, ip: @test_ip]) do
         {:ok, socket} ->
           # Send just the headers
           :ok = :gen_tcp.send(socket, request)

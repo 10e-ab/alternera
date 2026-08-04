@@ -96,6 +96,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       response_text_body: Map.get(ex, "response_body"),
       request_is_truncated: ex["request_body_truncated"] || false,
       response_is_truncated: ex["response_body_truncated"] || false,
+      # The API JSON does not carry query_params; derive them from the URL so
+      # tests asserting on them work on the API path like on the DB fallback.
+      query_params: derive_query_params(ex["url"]),
       rule_evaluation_mode: parse_atom(ex["rule_evaluation_mode"]),
       inserted_at: parse_datetime(ex["inserted_at"]),
       client_protocol: ex["client_protocol"],
@@ -106,6 +109,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       http2_multiplexed: ex["http2_multiplexed"]
     )
   end
+
+  defp derive_query_params(url) when is_binary(url) do
+    case URI.parse(url).query do
+      nil -> %{}
+      query -> URI.decode_query(query)
+    end
+  end
+
+  defp derive_query_params(_url), do: %{}
 
   defp parse_datetime(nil), do: nil
   defp parse_datetime(dt) when is_binary(dt), do: DateTime.from_iso8601(dt) |> elem(1)

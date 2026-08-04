@@ -41,6 +41,8 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
 
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   # IP-authenticated source for the system-test tenant (matches SystemTestHelper).
   @system_test_ip {127, 0, 0, 3}
 
@@ -352,7 +354,7 @@ defmodule ReactiveProxy.SystemTest.AutoMockCreationHttpsTest do
   defp open_mock_connect(test_uuid) do
     {:ok, sock} =
       :gen_tcp.connect(
-        ~c"127.0.0.1",
+        String.to_charlist(@proxy_host),
         @proxy_port,
         [:binary, active: false, ip: @system_test_ip],
         5_000

@@ -30,7 +30,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolBridgeTest do
 
   @all_inbound [:http1, :https1, :h2c, :h2, :ws, :wss]
   @all_outbound [:http1, :https1, :h2c, :h2]
-  @proxy_host "127.0.0.1"
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
   @system_test_ip {127, 0, 0, 3}
 

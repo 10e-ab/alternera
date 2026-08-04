@@ -34,6 +34,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
   @client_ip {127, 0, 0, 3}
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
@@ -59,7 +61,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
     {upstream_port, server_task} = start_h2c_capture_upstream(1)
 
     {:ok, conn} =
-      Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port,
+      Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
         transport_opts: [ip: @client_ip],
         mode: :passive
       )
@@ -102,7 +104,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
     {upstream_port, server_task} = start_h2c_capture_upstream(3)
 
     {:ok, conn} =
-      Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port,
+      Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
         transport_opts: [ip: @client_ip],
         mode: :passive
       )
@@ -151,7 +153,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2cPriorKnowledgeTest do
     {upstream_port, server_task} = start_h2c_capture_upstream(1)
 
     {:ok, conn} =
-      Mint.HTTP2.connect(:http, "127.0.0.1", @proxy_port,
+      Mint.HTTP2.connect(:http, @proxy_host, @proxy_port,
         transport_opts: [ip: @client_ip],
         mode: :passive
       )

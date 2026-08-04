@@ -24,6 +24,8 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
   @moduletag :system_test
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
@@ -417,7 +419,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       # ip mode, proxy-authorization on the CONNECT in basic mode)
       {:ok, tcp_socket} =
         :gen_tcp.connect(
-          ~c"127.0.0.1",
+          String.to_charlist(@proxy_host),
           @proxy_port,
           [:binary, active: false] ++ TestIdentity.bind_opts(:primary),
           10_000
@@ -521,7 +523,7 @@ defmodule ReactiveProxy.SystemTest.HTTP1OutboundTest do
       # proxy-authorization on the CONNECT in basic mode)
       {:ok, tcp_socket} =
         :gen_tcp.connect(
-          ~c"127.0.0.1",
+          String.to_charlist(@proxy_host),
           @proxy_port,
           [:binary, active: false] ++ TestIdentity.bind_opts(:primary),
           10_000

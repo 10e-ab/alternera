@@ -50,6 +50,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
   alias ReactiveProxy.SystemTest.TestIdentity
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   setup_all do
     {proxy_running, _phoenix_running} = SystemTestHelper.verify_services_running()
@@ -269,7 +271,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     # Identity-aware (027): source bind in ip mode, proxy-authorization in basic mode.
     {:ok, sock} =
       :gen_tcp.connect(
-        ~c"127.0.0.1",
+        String.to_charlist(@proxy_host),
         @proxy_port,
         [:binary, active: false] ++ TestIdentity.bind_opts(:primary),
         5_000

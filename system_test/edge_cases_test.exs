@@ -34,6 +34,8 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
   alias ReactiveProxy.SystemTest.TestIdentity
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   # Identity-aware (027): binds 127.0.0.3 in ip mode; in basic mode there is
   # no source bind (:any lets the OS pick) and success-path raw requests add
   # a proxy-authorization line instead.
@@ -1032,7 +1034,7 @@ defmodule ReactiveProxy.SystemTest.EdgeCasesTest do
 
   defp connect_to_proxy do
     :gen_tcp.connect(
-      ~c"127.0.0.1",
+      String.to_charlist(@proxy_host),
       @proxy_port,
       [
         :binary,

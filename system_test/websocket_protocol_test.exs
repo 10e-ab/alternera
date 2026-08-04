@@ -58,6 +58,8 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
   alias ReactiveProxy.SystemTest.{ProtocolAssertion, SystemTestHelper}
 
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
+  # Forward-proxy destination — honors PROXY_HOST for non-loopback targets (027)
+  @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
 
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -363,7 +365,7 @@ defmodule ReactiveProxy.SystemTest.WebsocketProtocolTest do
 
       tcp_opts = [:binary, active: false] ++ TestIdentity.bind_opts(:primary)
 
-      {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", @proxy_port, tcp_opts, 10_000)
+      {:ok, socket} = :gen_tcp.connect(String.to_charlist(@proxy_host), @proxy_port, tcp_opts, 10_000)
 
       ws_key = Base.encode64(:crypto.strong_rand_bytes(16))
 
