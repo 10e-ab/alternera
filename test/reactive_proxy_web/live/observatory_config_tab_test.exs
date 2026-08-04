@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Observatory.Target
+  alias ReactiveProxy.Observatory.TestRun
 
   setup %{conn: conn} do
     features = Application.get_env(:reactive_proxy, :features, %{})
@@ -163,6 +164,53 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
     assert flash_error(view) == "Administrator access required"
     assert Target |> Ash.read!(authorize?: false) |> length() == targets_before
     refute Target |> Ash.read!(authorize?: false) |> Enum.any?(&(&1.name == "Forged Target"))
+  end
+
+  test "target column shows snapshot names and the target filter narrows the run list", %{
+    conn: conn
+  } do
+    alpha = create_run!("Target Alpha")
+    beta = create_run!("Target Beta")
+
+    {:ok, view, _html} = live(conn, "/observatory")
+
+    # Both runs visible; the Target column renders the snapshot name
+    assert has_element?(view, "#run-#{alpha.id}")
+    assert has_element?(view, "#run-#{beta.id}")
+    assert has_element?(view, "#run-#{alpha.id}", "Target Alpha")
+    assert has_element?(view, "#run-#{beta.id}", "Target Beta")
+
+    # Setting the target filter narrows the list to matching snapshot names
+    view
+    |> element("#observatory-filters")
+    |> render_change(%{"filters" => %{"target" => "Target Alpha"}})
+
+    assert has_element?(view, "#run-#{alpha.id}")
+    refute has_element?(view, "#run-#{beta.id}")
+
+    # "(no target)" matches only runs without a snapshot (none here)
+    view
+    |> element("#observatory-filters")
+    |> render_change(%{"filters" => %{"target" => "__none__"}})
+
+    refute has_element?(view, "#run-#{alpha.id}")
+    refute has_element?(view, "#run-#{beta.id}")
+  end
+
+  defp create_run!(target_name) do
+    TestRun
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        type: :load,
+        trigger: "manual",
+        protocol: "http",
+        payload: "small",
+        config: %{"target_snapshot" => %{"name" => target_name}}
+      },
+      actor: ReactiveProxy.SystemActor.new()
+    )
+    |> Ash.create!()
   end
 
   defp flash_error(view) do

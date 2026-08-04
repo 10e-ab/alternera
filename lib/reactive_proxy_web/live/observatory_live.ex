@@ -73,8 +73,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "filter_status" => "",
     "filter_payload" => "",
     "filter_protocol" => "",
+    "filter_target" => "",
     "show_direct" => "true"
   }
+
+  # Sentinel for the target filter matching runs without a target snapshot
+  # (pre-027 rows). Not a plausible target name.
+  @no_target_sentinel "__none__"
 
   @valid_tabs ~w(system load config)
   @valid_filter_statuses ~w(passed failed error running pending)
@@ -96,7 +101,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         send(self(), :load_deferred_state)
       end
 
-      filters = %{"status" => "", "payload" => "", "protocol" => ""}
+      filters = %{"status" => "", "payload" => "", "protocol" => "", "target" => ""}
 
       {:ok,
        socket
@@ -170,6 +175,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          # they don't block initial render with a synchronous Ash query.
          load_test_tenant_id: nil,
          system_test_tenant_id: nil,
+         # Distinct target-snapshot names for the target filter — loaded in
+         # :load_deferred_state
+         target_filter_options: [],
          # Config tab (targets & schedules) — data loaded in :load_deferred_state
          targets: [],
          schedules: [],
@@ -289,6 +297,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         filter_status: filters["status"],
         filter_payload: filters["payload"],
         filter_protocol: filters["protocol"],
+        filter_target: filters["target"],
         show_direct: toggles.show_direct
       })
 
@@ -359,9 +368,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     %{
       "status" => validated_param(params["filter_status"], @valid_filter_statuses, ""),
       "payload" => validated_param(params["filter_payload"], @valid_payloads, ""),
-      "protocol" => validated_param(params["filter_protocol"], @load_test_protocols, "")
+      "protocol" => validated_param(params["filter_protocol"], @load_test_protocols, ""),
+      "target" => target_filter_param(params["filter_target"])
     }
   end
+
+  # Target names are dynamic (they filter on the run's stored snapshot name,
+  # so runs from deleted/renamed targets stay filterable) — no fixed valid
+  # list to validate against. The value is only ever used as a pinned
+  # parameter in the query, never interpolated.
+  defp target_filter_param(value) when is_binary(value), do: value
+  defp target_filter_param(_value), do: ""
 
   defp detect_param_changes(parsed, assigns) do
     initial_load = not assigns.trends_initialized?
@@ -451,6 +468,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("filter_status", new_filters["status"] || "")
       |> Map.put("filter_payload", new_filters["payload"] || "")
       |> Map.put("filter_protocol", new_filters["protocol"] || "")
+      |> Map.put("filter_target", new_filters["target"] || "")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -461,6 +479,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.delete("filter_status")
       |> Map.delete("filter_payload")
       |> Map.delete("filter_protocol")
+      |> Map.delete("filter_target")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
@@ -1505,7 +1524,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
        load_running?: TestRun.has_active_run?(:load, actor),
        system_test_files: list_system_test_files(),
        load_test_tenant_id: Map.get(tenant_ids, "Load Test"),
-       system_test_tenant_id: Map.get(tenant_ids, "System Test")
+       system_test_tenant_id: Map.get(tenant_ids, "System Test"),
+       target_filter_options: list_target_filter_options()
      )
      |> assign_config_data()}
   end
@@ -1991,6 +2011,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             ]}
           />
           <.reactive_filter_select
+            label="Target"
+            name="filters[target]"
+            value={@filters["target"]}
+            options={target_filter_select_options(@target_filter_options)}
+          />
+          <.reactive_filter_select
             :if={@active_tab == "load"}
             label="Size"
             name="filters[payload]"
@@ -2361,7 +2387,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <% else %>
                   <span class="font-medium">System</span>
                 <% end %>
-                <.target_badge name={run_target_name(run)} />
                 <% schedule_name = run_schedule_name(run) %>
                 <span
                   :if={schedule_name}
@@ -2371,6 +2396,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   {schedule_name}
                 </span>
               </div>
+            </:col>
+            <:col :let={run} label="Target" class="w-32">
+              <%= if name = run_target_name(run) do %>
+                <span class="truncate" title={name}>{name}</span>
+              <% else %>
+                <span class="text-gray-400 dark:text-gray-500">—</span>
+              <% end %>
             </:col>
             <:col :let={run} label="Status" class="w-20">
               <div>
@@ -4052,24 +4084,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     """
   end
 
-  attr :name, :any, required: true
-
-  defp target_badge(%{name: nil} = assigns) do
-    ~H"""
-    """
-  end
-
-  defp target_badge(assigns) do
-    ~H"""
-    <span
-      class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400"
-      title="Target"
-    >
-      {@name}
-    </span>
-    """
-  end
-
   defp run_target_name(run) do
     case run.config do
       %{"target_snapshot" => %{"name" => name}} when is_binary(name) -> name
@@ -5176,6 +5190,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     # surfaced in the UI. Keep in sync with wrapper_run?/1 for PubSub live updates.
     |> Ash.Query.filter(not (type == :load and (is_nil(protocol) or protocol == "")))
     |> maybe_filter_status(filters["status"])
+    |> maybe_filter_target(filters["target"])
     |> then(fn q ->
       # Payload and protocol filters are load-test-only concepts.
       # System tests have nil payload/protocol, so applying these filters
@@ -5221,6 +5236,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp maybe_filter_payload(query, _payload), do: query
 
+  # Target filter matches on the run's stored snapshot name (not target_id),
+  # so history from deleted or since-renamed targets remains filterable.
+  # The sentinel matches runs without a snapshot (pre-027 rows).
+  defp maybe_filter_target(query, nil), do: query
+  defp maybe_filter_target(query, ""), do: query
+
+  defp maybe_filter_target(query, @no_target_sentinel) do
+    Ash.Query.filter(query, fragment("(config->'target_snapshot'->>'name') IS NULL"))
+  end
+
+  defp maybe_filter_target(query, name) when is_binary(name) do
+    Ash.Query.filter(query, fragment("(config->'target_snapshot'->>'name') = ?", ^name))
+  end
+
   defp maybe_filter_protocol(query, nil), do: query
   defp maybe_filter_protocol(query, ""), do: query
 
@@ -5232,6 +5261,31 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp count_active_filters(filters) do
     Enum.count(filters, fn {_k, v} -> v != "" and not is_nil(v) end)
+  end
+
+  # Distinct target-snapshot names present in run history — self-maintaining
+  # filter options that keep deleted/renamed targets' history filterable.
+  # Raw SQL for the jsonb DISTINCT; display-level read only (same precedent
+  # as compute_load_run_stats).
+  defp target_filter_select_options(names) do
+    [{"All Targets", ""}] ++
+      Enum.map(names, fn name -> {name, name} end) ++
+      [{"(no target)", @no_target_sentinel}]
+  end
+
+  defp list_target_filter_options do
+    query =
+      "SELECT DISTINCT config->'target_snapshot'->>'name' FROM observatory_test_runs " <>
+        "WHERE config->'target_snapshot'->>'name' IS NOT NULL ORDER BY 1"
+
+    case ReactiveProxy.Repo.query(query, []) do
+      {:ok, %{rows: rows}} ->
+        for [name] <- rows, is_binary(name), do: name
+
+      {:error, error} ->
+        Logger.error("Observatory: failed to load target filter options: #{inspect(error)}")
+        []
+    end
   end
 
   defp get_run_by_id(id, actor) do
@@ -5249,9 +5303,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     not wrapper_run?(run) and
       run.type == String.to_atom(active_tab) and
       filter_matches?(filters["status"], run.status) and
+      target_filter_matches?(filters["target"], run_target_name(run)) and
       (active_tab == "system" or filter_matches?(filters["payload"], run.payload)) and
       (active_tab == "system" or filter_matches?(filters["protocol"], run.protocol))
   end
+
+  defp target_filter_matches?(nil, _name), do: true
+  defp target_filter_matches?("", _name), do: true
+  defp target_filter_matches?(@no_target_sentinel, name), do: is_nil(name)
+  defp target_filter_matches?(filter, name), do: name == filter
 
   defp wrapper_run?(%{type: :load, protocol: nil}), do: true
   defp wrapper_run?(%{type: :load, protocol: ""}), do: true
@@ -5318,7 +5378,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload trends_collapsed filters_collapsed filter_status filter_payload filter_protocol show_direct)
+  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_target show_direct)
 
   defp build_url_params(params, values) do
     observatory = %{
@@ -5334,6 +5394,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "filter_status" => values.filter_status,
       "filter_payload" => values.filter_payload,
       "filter_protocol" => values.filter_protocol,
+      "filter_target" => values.filter_target,
       "show_direct" => to_string(values.show_direct)
     }
 
