@@ -210,14 +210,17 @@ defmodule ReactiveProxy.Observatory.TestRun do
 
         summary =
           cond do
+            # Restart check FIRST: the boot-sweep message contains BOTH
+            # "server restart" and "(was stuck in running)", and the
+            # interruption is the accurate story
+            String.contains?(raw_output, "server restart") ->
+              "Interrupted by server restart"
+
             String.contains?(raw_output, "stuck in running") ->
               "Timed out (stuck in running)"
 
             String.contains?(raw_output, "stuck in pending") ->
               "Timed out (never started)"
-
-            String.contains?(raw_output, "server restart") ->
-              "Interrupted by server restart"
 
             true ->
               "Run failed: #{String.slice(raw_output, 0, 80)}"
