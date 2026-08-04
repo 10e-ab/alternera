@@ -134,7 +134,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     with {:ok, api_key} <- required_api_key(target, test_type),
          base_url = api_base_url(target),
          :ok <- poll_health(base_url, api_key, health_deadline(target)) do
-      probe_test_mode(base_url, api_key, nil)
+      probe_test_mode(base_url, api_key)
     end
   end
 
@@ -193,7 +193,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   Returns `:ok`, or `{:error, :not_test_enabled | :auth_failed | :unreachable}`.
   """
-  def probe_test_mode(base_url, api_key, _tenant_id) do
+  def probe_test_mode(base_url, api_key) do
     case Req.get("#{base_url}/api/test/metrics/report",
            headers: [{"authorization", "Bearer #{api_key}"}],
            receive_timeout: 5_000,

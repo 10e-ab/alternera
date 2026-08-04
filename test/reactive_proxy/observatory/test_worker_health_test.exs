@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Observatory.TestWorkerHealthTest do
   @moduledoc """
   Tests for the 027 pre-run health triage: `TestWorker.probe_health/2` and
-  `TestWorker.probe_test_mode/3` must distinguish unreachable / auth-failed /
+  `TestWorker.probe_test_mode/2` must distinguish unreachable / auth-failed /
   not-test-enabled targets (FR-014) instead of a generic timeout.
   """
   use ExUnit.Case, async: true
@@ -98,33 +98,33 @@ defmodule ReactiveProxy.Observatory.TestWorkerHealthTest do
     test "force_ssl redirect → :https_redirect (NOT a misleading :unreachable)" do
       base_url = start_stub(RedirectPlug)
       assert {:error, :https_redirect} = TestWorker.probe_health(base_url, "key")
-      assert {:error, :https_redirect} = TestWorker.probe_test_mode(base_url, "key", nil)
+      assert {:error, :https_redirect} = TestWorker.probe_test_mode(base_url, "key")
     end
   end
 
-  describe "probe_test_mode/3" do
+  describe "probe_test_mode/2" do
     test "test-mode routes present" do
       base_url = start_stub(OkPlug)
-      assert :ok = TestWorker.probe_test_mode(base_url, "key", Ash.UUID.generate())
+      assert :ok = TestWorker.probe_test_mode(base_url, "key")
     end
 
     test "healthy but test mode disabled → :not_test_enabled" do
       base_url = start_stub(TestModeDisabledPlug)
 
       assert {:error, :not_test_enabled} =
-               TestWorker.probe_test_mode(base_url, "key", Ash.UUID.generate())
+               TestWorker.probe_test_mode(base_url, "key")
     end
 
     test "bad credentials → :auth_failed" do
       base_url = start_stub(Auth401Plug)
 
       assert {:error, :auth_failed} =
-               TestWorker.probe_test_mode(base_url, "key", Ash.UUID.generate())
+               TestWorker.probe_test_mode(base_url, "key")
     end
 
     test "connection refused → :unreachable" do
       assert {:error, :unreachable} =
-               TestWorker.probe_test_mode(closed_port_url(), "key", Ash.UUID.generate())
+               TestWorker.probe_test_mode(closed_port_url(), "key")
     end
   end
 

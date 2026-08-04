@@ -33,7 +33,11 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   the pull → deps → compile → restart chain is skipped there (027, D4).
   """
   def self_update_capable?(root, find_executable \\ &System.find_executable/1) do
-    File.dir?(Path.join(root, ".git")) and find_executable.("mix") != nil
+    # git binary too: a mix-without-git environment would pass a .git+mix
+    # check and then raise inside System.cmd("git", ...) instead of taking
+    # the compiled-mode skip path (review finding on PR #70)
+    File.dir?(Path.join(root, ".git")) and find_executable.("mix") != nil and
+      find_executable.("git") != nil
   end
 
   # Overridable in tests; a release could also point this at a checkout.
@@ -436,8 +440,15 @@ defmodule ReactiveProxy.Observatory.PullWorker do
       {{local_sha, 0}, {remote_sha, 0}} ->
         {:ok, String.trim(local_sha) != String.trim(remote_sha)}
 
-      _ ->
-        # If we can't compare (e.g., no remote tracking), assume no changes
+      other ->
+        # If we can't compare (e.g., no remote tracking), assume no changes —
+        # but say so (error-logging rule): silent "no changes" hid real
+        # comparison failures
+        Logger.warning(
+          "Observatory: cannot compare local/remote for #{branch} " <>
+            "(#{inspect(other)}), assuming no changes"
+        )
+
         {:ok, false}
     end
   end
@@ -476,8 +487,16 @@ defmodule ReactiveProxy.Observatory.PullWorker do
            cd: project_root,
            stderr_to_stdout: true
          ) do
-      {output, 0} -> String.trim(output) != ""
-      _ -> false
+      {output, 0} ->
+        String.trim(output) != ""
+
+      {output, code} ->
+        Logger.warning(
+          "Observatory: git status failed (exit #{code}): #{String.slice(output, 0, 200)} — " <>
+            "assuming clean working tree"
+        )
+
+        false
     end
   end
 

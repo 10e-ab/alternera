@@ -144,8 +144,23 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
       end)
     end
 
-    test "records last_run_at on the schedule", %{target: target} do
+    test "last run is recorded ONCE, by PullWorker when the run exists", %{target: target} do
+      # Review finding on PR #70: an early last_run_at write in ScheduleWorker
+      # left a window where last_run_at was ahead of last_run_id. PullWorker's
+      # record_schedule_run/2 is now the single writer of both.
       schedule = create_schedule(target, %{})
+
+      # Compiled-mode skip path keeps PullWorker deterministic (no git)
+      source_root = Application.get_env(:reactive_proxy, :observatory_source_root)
+      tmp = Path.join(System.tmp_dir!(), "sw-noop-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(tmp)
+
+      on_exit(fn ->
+        Application.put_env(:reactive_proxy, :observatory_source_root, source_root)
+        File.rm_rf!(tmp)
+      end)
+
+      Application.put_env(:reactive_proxy, :observatory_source_root, tmp)
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         assert :ok =
@@ -153,10 +168,24 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
                    "action" => "execute",
                    "schedule_id" => schedule.id
                  })
+
+        # ScheduleWorker itself records nothing
+        {:ok, after_enqueue} = Ash.get(Schedule, schedule.id, actor: @actor)
+        assert after_enqueue.last_run_at == nil
+        assert after_enqueue.last_run_id == nil
+
+        assert [pull_job] = all_enqueued(worker: ReactiveProxy.Observatory.PullWorker)
+        assert :ok = perform_job(ReactiveProxy.Observatory.PullWorker, pull_job.args)
       end)
 
       {:ok, reloaded} = Ash.get(Schedule, schedule.id, actor: @actor)
       assert %DateTime{} = reloaded.last_run_at
+      assert is_binary(reloaded.last_run_id)
+
+      {:ok, run} =
+        Ash.get(ReactiveProxy.Observatory.TestRun, reloaded.last_run_id, actor: @actor)
+
+      assert run.schedule_id == schedule.id
     end
 
     test "a deleted schedule is a benign skip" do

@@ -128,7 +128,7 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
         :ok
 
       {:ok, schedule} ->
-        enqueue_pull_worker(schedule, actor)
+        enqueue_pull_worker(schedule)
 
       {:error, error} ->
         Logger.error(
@@ -139,7 +139,7 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
     end
   end
 
-  defp enqueue_pull_worker(schedule, actor) do
+  defp enqueue_pull_worker(schedule) do
     options =
       (schedule.options || %{})
       |> Map.take(@load_config_keys)
@@ -152,9 +152,11 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
         "target_id" => schedule.target_id
       })
 
+    # last_run_at/last_run_id are written ONCE, by PullWorker.record_schedule_run/2
+    # when the run row exists — a second early write here would leave a window
+    # where last_run_at is ahead of last_run_id (review finding on PR #70)
     case args |> PullWorker.new() |> Oban.insert() do
       {:ok, _job} ->
-        record_last_run(schedule, actor)
         :ok
 
       {:error, error} ->
@@ -163,22 +165,6 @@ defmodule ReactiveProxy.Observatory.ScheduleWorker do
         )
 
         {:error, error}
-    end
-  end
-
-  defp record_last_run(schedule, actor) do
-    case schedule
-         |> Ash.Changeset.for_update(:record_run, %{last_run_at: DateTime.utc_now()},
-           actor: actor
-         )
-         |> Ash.update() do
-      {:ok, _} ->
-        :ok
-
-      {:error, error} ->
-        Logger.error(
-          "[Observatory.ScheduleWorker] failed to record last_run_at for schedule #{schedule.id}: #{inspect(error)}"
-        )
     end
   end
 end
