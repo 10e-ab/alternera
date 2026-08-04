@@ -88,7 +88,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Hiding the UI is not enough — these are refused server-side too.
   @admin_only_events ~w(new_target edit_target save_target delete_target
                         new_schedule edit_schedule save_schedule toggle_schedule
-                        delete_schedule)
+                        delete_schedule validate_schedule)
 
   @impl true
   def mount(_params, _session, socket) do

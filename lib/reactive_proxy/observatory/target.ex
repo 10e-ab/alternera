@@ -35,6 +35,16 @@ defmodule ReactiveProxy.Observatory.Target do
   postgres do
     table "observatory_targets"
     repo ReactiveProxy.Repo
+
+    custom_indexes do
+      # Structural "exactly one local target" invariant (review finding on
+      # PR #70) — previously held only because LocalTargetSeeder was the sole
+      # caller passing is_local
+      index [:is_local],
+        unique: true,
+        where: "is_local = true",
+        name: "observatory_targets_single_local_index"
+    end
   end
 
   code_interface do

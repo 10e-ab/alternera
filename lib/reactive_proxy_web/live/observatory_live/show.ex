@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
          assign(socket,
            page_title: "Run #{String.slice(run.id, 0, 8)}",
            current_scope: current_user,
+           admin?: match?(%{is_super_admin: true}, current_user),
            run: run,
            test_results: test_results,
            metrics: metrics,
@@ -150,14 +151,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               <span class="font-medium text-gray-700 dark:text-gray-300">
                 {@target_snapshot["name"]}
               </span>
-              — proxy <span class="font-mono">
-                {@target_snapshot["proxy_host"]}:{@target_snapshot["proxy_port"]}
-              </span>, phoenix
-              <span class="font-mono">
-                {@target_snapshot["phoenix_scheme"]}://{@target_snapshot["phoenix_host"]}:{@target_snapshot[
-                  "phoenix_port"
-                ]}
-              </span>
+              <%!-- Host topology is operator-level info: super-admins only,
+                    same policy as the MCP run payloads and the config tab --%>
+              <%= if @admin? do %>
+                — proxy <span class="font-mono">
+                  {@target_snapshot["proxy_host"]}:{@target_snapshot["proxy_port"]}
+                </span>, phoenix
+                <span class="font-mono">
+                  {@target_snapshot["phoenix_scheme"]}://{@target_snapshot["phoenix_host"]}:{@target_snapshot[
+                    "phoenix_port"
+                  ]}
+                </span>
+              <% end %>
             </div>
           <% end %>
           <%= if @run.git_commit_message do %>

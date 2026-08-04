@@ -334,9 +334,10 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         constraints max: 100, min: 1
       end
 
-      run fn input, _context ->
+      run fn input, context ->
         try do
           import Ash.Query
+          caller = Map.get(context, :actor)
           actor = ReactiveProxy.SystemActor.new()
 
           query =
@@ -360,7 +361,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
             {:ok, runs} ->
               {:ok,
                %{
-                 runs: Enum.map(runs, &format_run_summary/1),
+                 runs: Enum.map(runs, &format_run_summary(&1, caller)),
                  count: length(runs)
                }}
 
@@ -390,13 +391,14 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         allow_nil? false
       end
 
-      run fn input, _context ->
+      run fn input, context ->
         try do
+          caller = Map.get(context, :actor)
           actor = ReactiveProxy.SystemActor.new()
 
           case Ash.get(TestRun, input.arguments[:run_id], actor: actor) do
             {:ok, run} ->
-              details = load_run_details(run, actor)
+              details = load_run_details(run, actor, caller)
               {:ok, details}
 
             {:error, _} ->
@@ -479,8 +481,9 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         allow_nil? false
       end
 
-      run fn input, _context ->
+      run fn input, context ->
         try do
+          caller = Map.get(context, :actor)
           actor = ReactiveProxy.SystemActor.new()
 
           case Ash.get(TestRun, input.arguments[:run_id], actor: actor) do
@@ -520,7 +523,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
                    protocol: run.protocol,
                    payload: run.payload,
                    status: to_string(run.status),
-                   config: run.config,
+                   config: redacted_config(run.config, caller),
                    scenarios: grouped
                  }}
               end
@@ -570,8 +573,9 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
 
   # ── Private Helpers ───────────────────────────────────────────────
 
-  defp format_run_summary(run) do
-    target_snapshot = run.config && run.config["target_snapshot"]
+  defp format_run_summary(run, caller) do
+    config = redacted_config(run.config, caller)
+    target_snapshot = config && config["target_snapshot"]
 
     %{
       id: run.id,
@@ -580,7 +584,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       trigger: to_string(run.trigger),
       protocol: run.protocol,
       payload: run.payload,
-      config: run.config,
+      config: config,
       target: target_snapshot && target_snapshot["name"],
       target_snapshot: target_snapshot,
       schedule_id: run.schedule_id,
@@ -598,8 +602,24 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     }
   end
 
-  defp load_run_details(run, actor) do
-    base = format_run_summary(run)
+  # Targets' host/port details are super_admin-only (same intent as the
+  # list_targets gate — review finding on PR #70): run payloads keep the
+  # target NAME for lesser roles but strip the snapshot's host topology.
+  defp redacted_config(nil, _caller), do: nil
+
+  defp redacted_config(config, caller) do
+    if super_admin?(caller) do
+      config
+    else
+      case config["target_snapshot"] do
+        %{"name" => name} -> Map.put(config, "target_snapshot", %{"name" => name})
+        _ -> config
+      end
+    end
+  end
+
+  defp load_run_details(run, actor, caller) do
+    base = format_run_summary(run, caller)
 
     base =
       Map.merge(base, %{

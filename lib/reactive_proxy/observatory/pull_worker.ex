@@ -33,10 +33,16 @@ defmodule ReactiveProxy.Observatory.PullWorker do
   the pull → deps → compile → restart chain is skipped there (027, D4).
   """
   def self_update_capable?(root, find_executable \\ &System.find_executable/1) do
-    # git binary too: a mix-without-git environment would pass a .git+mix
-    # check and then raise inside System.cmd("git", ...) instead of taking
-    # the compiled-mode skip path (review finding on PR #70)
-    File.dir?(Path.join(root, ".git")) and find_executable.("mix") != nil and
+    # Review findings on PR #70:
+    # - a runner-bundle manifest is authoritative "this is a baked release" —
+    #   never self-update one, even if a .git dir and mix leaked into the image
+    # - File.exists?, not File.dir?: in a git WORKTREE checkout .git is a
+    #   file (gitdir: ...), and worktree deployments are fully git-capable
+    # - git binary too: a mix-without-git environment would otherwise raise
+    #   inside System.cmd("git", ...) instead of taking the skip path
+    is_nil(ReactiveProxy.Observatory.runner_manifest()) and
+      File.exists?(Path.join(root, ".git")) and
+      find_executable.("mix") != nil and
       find_executable.("git") != nil
   end
 

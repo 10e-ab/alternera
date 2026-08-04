@@ -69,6 +69,31 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
     test "false when the root has no .git" do
       refute PullWorker.self_update_capable?(tmp_root())
     end
+
+    test "true for a git WORKTREE checkout (.git is a file, not a dir)" do
+      root = tmp_root()
+      File.write!(Path.join(root, ".git"), "gitdir: /somewhere/.git/worktrees/x\n")
+      assert PullWorker.self_update_capable?(root)
+    end
+
+    test "a runner-bundle manifest overrides everything: never self-update a baked release" do
+      # Even with .git + mix + git present (e.g. a debug base image that
+      # leaked them), the manifest is authoritative
+      root = tmp_root()
+      File.mkdir_p!(Path.join(root, ".git"))
+
+      runner_root = Application.get_env(:reactive_proxy, :observatory_runner_root)
+      manifest_dir = tmp_root()
+      File.write!(Path.join(manifest_dir, "RUNNER_MANIFEST"), "runner_version=1\nmix_env=dev\n")
+
+      on_exit(fn ->
+        Application.put_env(:reactive_proxy, :observatory_runner_root, runner_root)
+      end)
+
+      Application.put_env(:reactive_proxy, :observatory_runner_root, manifest_dir)
+
+      refute PullWorker.self_update_capable?(root)
+    end
   end
 
   describe "compiled-mode skip path" do

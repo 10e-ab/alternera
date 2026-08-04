@@ -410,38 +410,53 @@ defmodule ReactiveProxyWeb.TestController do
   defp rotate_minted_identities(tenant_id, count) do
     actor = ReactiveProxy.SystemActor.new()
 
-    with :ok <- destroy_previous_minted(tenant_id, actor) do
-      results =
-        for n <- 1..count do
-          ReactiveProxy.Accounts.ProxyUser
-          |> Ash.Changeset.for_create(
-            :create,
-            %{
-              tenant_id: tenant_id,
-              display_name: "#{@minted_identity_prefix} #{n}",
-              auth_mode: :basic,
-              active: true
-            },
-            actor: actor
-          )
-          |> Ash.create(tenant: tenant_id)
-        end
+    # One transaction for rotate+create: a mid-batch failure must not orphan
+    # already-created identities whose credentials were never returned
+    # (review finding on PR #70)
+    case ReactiveProxy.Repo.transaction(fn ->
+           with :ok <- destroy_previous_minted(tenant_id, actor),
+                {:ok, identities} <- create_minted_identities(tenant_id, count, actor) do
+             identities
+           else
+             {:error, error} -> ReactiveProxy.Repo.rollback(error)
+           end
+         end) do
+      {:ok, identities} -> {:ok, identities}
+      {:error, error} -> {:error, error}
+    end
+  end
 
-      case Enum.find(results, &match?({:error, _}, &1)) do
-        nil ->
-          identities =
-            Enum.map(results, fn {:ok, proxy_user} ->
-              %{
-                username: proxy_user.username,
-                password: proxy_user.__metadata__[:plaintext_password]
-              }
-            end)
-
-          {:ok, identities}
-
-        {:error, error} ->
-          {:error, error}
+  defp create_minted_identities(tenant_id, count, actor) do
+    results =
+      for n <- 1..count do
+        ReactiveProxy.Accounts.ProxyUser
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant_id,
+            display_name: "#{@minted_identity_prefix} #{n}",
+            auth_mode: :basic,
+            active: true
+          },
+          actor: actor
+        )
+        |> Ash.create(tenant: tenant_id)
       end
+
+    case Enum.find(results, &match?({:error, _}, &1)) do
+      nil ->
+        identities =
+          Enum.map(results, fn {:ok, proxy_user} ->
+            %{
+              username: proxy_user.username,
+              password: proxy_user.__metadata__[:plaintext_password]
+            }
+          end)
+
+        {:ok, identities}
+
+      {:error, error} ->
+        {:error, error}
     end
   end
 

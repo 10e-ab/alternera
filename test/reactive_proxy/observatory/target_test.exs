@@ -152,6 +152,15 @@ defmodule ReactiveProxy.Observatory.TargetTest do
     end
   end
 
+  describe "single local target invariant" do
+    test "a second is_local target is refused by the partial unique index" do
+      {:ok, _} = create_target(%{name: "only-local", is_local: true})
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               create_target(%{name: "second-local", is_local: true})
+    end
+  end
+
   describe "is_local immutability" do
     test "update refuses is_local (would defeat destroy protection)" do
       {:ok, local} = create_target(%{name: "immutable-local", is_local: true})

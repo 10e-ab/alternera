@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
   alias ReactiveProxy.Observatory.PullWorker
   alias ReactiveProxy.Observatory.Schedule
   alias ReactiveProxy.Observatory.Target
+  alias ReactiveProxy.Observatory.TestRun
 
   @system_actor ReactiveProxy.SystemActor.new()
 
@@ -100,6 +101,48 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
       assert row.test_type == "load"
       assert row.target == target.name
       assert row.enabled == true
+    end
+  end
+
+  describe "target snapshot redaction in run payloads" do
+    setup do
+      run =
+        TestRun.create(
+          %{
+            type: :system,
+            trigger: :manual,
+            config: %{
+              "target_snapshot" => %{
+                "name" => "staging-eu",
+                "proxy_host" => "10.9.9.9",
+                "proxy_port" => 8888,
+                "phoenix_scheme" => "http",
+                "phoenix_host" => "10.9.9.9",
+                "phoenix_port" => 4000
+              }
+            }
+          },
+          actor: @system_actor
+        )
+        |> elem(1)
+
+      {:ok, run: run}
+    end
+
+    test "lesser roles get the target NAME but not its host topology", %{run: run} do
+      assert {:ok, %{runs: runs}} = run_tool(:list_test_runs, %{limit: 5}, :log_viewer)
+      row = Enum.find(runs, &(&1.id == run.id))
+
+      assert row.target == "staging-eu"
+      assert row.target_snapshot == %{"name" => "staging-eu"}
+      refute inspect(row.config) =~ "10.9.9.9"
+    end
+
+    test "super_admin sees the full snapshot", %{run: run} do
+      assert {:ok, %{runs: runs}} = run_tool(:list_test_runs, %{limit: 5}, :super_admin)
+      row = Enum.find(runs, &(&1.id == run.id))
+
+      assert row.target_snapshot["proxy_host"] == "10.9.9.9"
     end
   end
 
