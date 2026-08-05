@@ -174,72 +174,93 @@
               on_cancel_target={@myself}
               class="space-y-4"
             >
-              <% editing_interval = @editing_partition_interval || @tenant.partition_interval %>
-              <% unit = retention_unit(editing_interval) %>
-              <% {ret_min, ret_max} = retention_bounds(editing_interval) %>
-              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <.reactive_input
-                  label="Cleanup Interval (hours)"
-                  type="number"
-                  name="cleanup_interval_hours"
-                  min="1"
-                  max="168"
-                  placeholder="1"
-                  help="1-168 hours. Leave empty for default (1 hour)."
-                  value={
-                    Map.get(
-                      @form_data,
-                      "cleanup_interval_hours",
-                      @tenant.cleanup_interval_hours
-                    )
-                  }
-                />
-
-                <div>
-                  <label
-                    for="partition_interval"
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                  >
-                    Partition Interval
-                  </label>
-                  <select
-                    id="partition_interval"
-                    name="partition_interval"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                  >
-                    <option value="day" selected={editing_interval == :day}>
-                      Daily (retention in days)
-                    </option>
-                    <option value="week" selected={editing_interval == :week}>
-                      Weekly (retention in weeks)
-                    </option>
-                    <option value="month" selected={editing_interval == :month}>
-                      Monthly (retention in months)
-                    </option>
-                  </select>
-                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    Changing interval affects new partitions going forward. When the interval changes, retention values are automatically converted (approximated). Review them before saving.
-                  </p>
-                </div>
-
-                <%= for {key, label} <- retention_table_configs() do %>
+              <%= if @advanced_retention do %>
+                <% editing_interval = @editing_partition_interval || @tenant.partition_interval %>
+                <% unit = retention_unit(editing_interval) %>
+                <% {ret_min, ret_max} = retention_bounds(editing_interval) %>
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <.reactive_input
-                    label={"#{label} (#{unit})"}
+                    label="Cleanup Interval (hours)"
                     type="number"
-                    name={"#{key}_retention"}
-                    min={ret_min}
-                    max={ret_max}
-                    help={"#{ret_min}-#{ret_max} #{unit}. Partitions older than this are dropped."}
+                    name="cleanup_interval_hours"
+                    min="1"
+                    max="168"
+                    placeholder="1"
+                    help="1-168 hours. Leave empty for default (1 hour)."
                     value={
                       Map.get(
                         @form_data,
-                        "#{key}_retention",
-                        Map.get(@tenant, :"#{key}_retention")
+                        "cleanup_interval_hours",
+                        @tenant.cleanup_interval_hours
                       )
                     }
                   />
-                <% end %>
-              </div>
+
+                  <div>
+                    <label
+                      for="partition_interval"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Partition Interval
+                    </label>
+                    <select
+                      id="partition_interval"
+                      name="partition_interval"
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      <option value="day" selected={editing_interval == :day}>
+                        Daily (retention in days)
+                      </option>
+                      <option value="week" selected={editing_interval == :week}>
+                        Weekly (retention in weeks)
+                      </option>
+                      <option value="month" selected={editing_interval == :month}>
+                        Monthly (retention in months)
+                      </option>
+                    </select>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      Changing interval affects new partitions going forward. When the interval changes, retention values are automatically converted (approximated). Review them before saving.
+                    </p>
+                  </div>
+
+                  <%= for {key, label} <- retention_table_configs() do %>
+                    <.reactive_input
+                      label={"#{label} (#{unit})"}
+                      type="number"
+                      name={"#{key}_retention"}
+                      min={ret_min}
+                      max={ret_max}
+                      help={"#{ret_min}-#{ret_max} #{unit}. Partitions older than this are dropped."}
+                      value={
+                        Map.get(
+                          @form_data,
+                          "#{key}_retention",
+                          Map.get(@tenant, :"#{key}_retention")
+                        )
+                      }
+                    />
+                  <% end %>
+                </div>
+              <% else %>
+                <% {_ret_min, ret_max} = retention_bounds(:week) %>
+                <div class="grid grid-cols-1 gap-4">
+                  <.reactive_input
+                    label="Retention (weeks, 0 = keep forever)"
+                    type="number"
+                    name="http_exchanges_retention"
+                    min="0"
+                    max={ret_max}
+                    help={"0-#{ret_max} weeks, applied to all data. 0 keeps data forever. Per-table retention, other intervals, and cleanup tuning are available on Pro."}
+                    value={
+                      Map.get(
+                        @form_data,
+                        "http_exchanges_retention",
+                        @tenant.http_exchanges_retention
+                      )
+                    }
+                  />
+                </div>
+              <% end %>
 
               <div class="flex items-center gap-3 pt-4">
                 <button
@@ -260,56 +281,73 @@
               </div>
             </.reactive_inline_form>
           <% else %>
-            <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Cleanup Interval
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  <%= if @tenant.cleanup_interval_hours do %>
-                    Every {@tenant.cleanup_interval_hours} hour(s)
-                  <% else %>
-                    Every hour (default)
-                  <% end %>
-                </dd>
-              </div>
-              <div>
-                <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                  Partition Interval
-                </dt>
-                <dd class="text-sm text-gray-900 dark:text-white">
-                  <span class={[
-                    "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-                    (@tenant.partition_interval == :day &&
-                       "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200") ||
-                      (@tenant.partition_interval == :month &&
-                         "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200") ||
-                      "bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200"
-                  ]}>
-                    {format_partition_interval(@tenant.partition_interval)}
-                  </span>
-                  <span class="ml-1 text-xs text-gray-400 dark:text-gray-500">
-                    (affects new partitions only)
-                  </span>
-                </dd>
-              </div>
-              <% unit = retention_unit(@tenant.partition_interval) %>
-              <%= for {key, label} <- retention_table_configs() do %>
+            <%= if @advanced_retention do %>
+              <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
                 <div>
                   <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
-                    {label}
+                    Cleanup Interval
                   </dt>
                   <dd class="text-sm text-gray-900 dark:text-white">
-                    <% value = Map.get(@tenant, :"#{key}_retention") %>
-                    <%= if value do %>
-                      {value} {unit}
+                    <%= if @tenant.cleanup_interval_hours do %>
+                      Every {@tenant.cleanup_interval_hours} hour(s)
                     <% else %>
-                      <span class="text-gray-400">Not set</span>
+                      Every hour (default)
                     <% end %>
                   </dd>
                 </div>
-              <% end %>
-            </dl>
+                <div>
+                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Partition Interval
+                  </dt>
+                  <dd class="text-sm text-gray-900 dark:text-white">
+                    <span class={[
+                      "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+                      (@tenant.partition_interval == :day &&
+                         "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200") ||
+                        (@tenant.partition_interval == :month &&
+                           "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200") ||
+                        "bg-gray-100 text-gray-800 dark:bg-gray-600 dark:text-gray-200"
+                    ]}>
+                      {format_partition_interval(@tenant.partition_interval)}
+                    </span>
+                    <span class="ml-1 text-xs text-gray-400 dark:text-gray-500">
+                      (affects new partitions only)
+                    </span>
+                  </dd>
+                </div>
+                <% unit = retention_unit(@tenant.partition_interval) %>
+                <%= for {key, label} <- retention_table_configs() do %>
+                  <div>
+                    <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                      {label}
+                    </dt>
+                    <dd class="text-sm text-gray-900 dark:text-white">
+                      <% value = Map.get(@tenant, :"#{key}_retention") %>
+                      <%= if value do %>
+                        {value} {unit}
+                      <% else %>
+                        <span class="text-gray-400">Not set</span>
+                      <% end %>
+                    </dd>
+                  </div>
+                <% end %>
+              </dl>
+            <% else %>
+              <dl class="grid grid-cols-1 gap-4 p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md">
+                <div>
+                  <dt class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    Retention
+                  </dt>
+                  <dd class="text-sm text-gray-900 dark:text-white">
+                    <%= if @tenant.http_exchanges_retention in [0, nil] do %>
+                      Keep forever
+                    <% else %>
+                      {@tenant.http_exchanges_retention} week(s), applied to all data
+                    <% end %>
+                  </dd>
+                </div>
+              </dl>
+            <% end %>
           <% end %>
         </div>
       </div>

@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Licensing do
     reverse_proxy
     version_history
     auth_profiles
+    advanced_retention
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —

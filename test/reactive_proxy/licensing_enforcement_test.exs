@@ -459,6 +459,68 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
     end
   end
 
+  describe "advanced_retention" do
+    test "changing a per-table retention field is blocked at the data layer when disabled", %{
+      tenant: tenant
+    } do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      changeset =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention: 8},
+          actor: admin,
+          tenant: tenant.id
+        )
+
+      # Positive control: per-table retention is settable when the feature is on.
+      assert Ash.can?(changeset, admin, tenant: tenant.id)
+
+      with_feature_disabled(:advanced_retention, fn ->
+        refute Ash.can?(changeset, admin, tenant: tenant.id)
+      end)
+    end
+
+    test "the free retention value (http_exchanges_retention) stays settable when disabled, incl. 0",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      with_feature_disabled(:advanced_retention, fn ->
+        # 0 = keep forever is now a valid value (min 1 -> 0), and this field is
+        # not part of the advanced_retention gate.
+        assert {:ok, updated} =
+                 tenant
+                 |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 0},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.update(tenant: tenant.id)
+
+        assert updated.http_exchanges_retention == 0
+      end)
+    end
+
+    test "MCP update_tenant_retention strips per-table fields when disabled", %{tenant: tenant} do
+      with_feature_disabled(:advanced_retention, fn ->
+        # http_exchanges_retention (free) is applied; the gated per-table field
+        # is stripped rather than rejected.
+        assert {:ok, _} =
+                 run_mcp(
+                   SettingsTools,
+                   :update_tenant_retention,
+                   %{http_exchanges_retention: 6, websocket_sessions_retention: 9},
+                   tenant,
+                   :tenant_admin
+                 )
+
+        {:ok, reloaded} = Ash.get(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+        assert reloaded.http_exchanges_retention == 6
+        refute reloaded.websocket_sessions_retention == 9
+      end)
+    end
+  end
+
   defp create_versioned_test(tenant, user) do
     ReactiveProxy.Testing.Test
     |> Ash.Changeset.for_create(

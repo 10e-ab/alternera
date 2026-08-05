@@ -604,6 +604,37 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
     end
   end
 
+  # Advanced retention (per-table values + cleanup cadence) is licensed and
+  # shares its MCP action with the free `http_exchanges_retention` + storage-MB
+  # caps, so strip only the gated fields (mirrors :update_protocol). Non-week
+  # partition intervals aren't accepted by this tool. Mirrors
+  # `Tenant.@advanced_retention_fields` minus `partition_interval`.
+  defp gate_licensed_fields(attrs, :update_retention) do
+    gated_fields = [
+      :websocket_sessions_retention,
+      :rule_executions_retention,
+      :test_executions_retention,
+      :passthrough_stats_retention,
+      :certificate_errors_retention,
+      :performance_metrics_retention,
+      :inbound_connections_retention,
+      :outbound_connections_retention,
+      :cleanup_interval_hours
+    ]
+
+    gated = non_default_fields(attrs, gated_fields)
+
+    if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(:advanced_retention) do
+      Logger.warning(
+        "MCP update_tenant_retention: stripping #{inspect(gated)}, :advanced_retention not enabled"
+      )
+
+      {:ok, Map.drop(attrs, gated)}
+    else
+      {:ok, attrs}
+    end
+  end
+
   defp gate_licensed_fields(attrs, _action_name), do: {:ok, attrs}
 
   # Fields present in attrs whose value differs from the Tenant attribute

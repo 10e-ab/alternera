@@ -86,6 +86,25 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :cleanup_interval_hours
   ]
 
+  # Fields gated behind the `:advanced_retention` feature. On the free tier only
+  # `http_exchanges_retention` (one value that drives every table) plus the
+  # storage-MB caps are settable; per-table retention, non-week partition
+  # intervals, and cleanup-cadence tuning are PRO. Gated the same config-surface
+  # way as rate_limiting (ChangingAnyAttribute + FeatureEnabled; reverting a
+  # field to its default stays allowed even without the license).
+  @advanced_retention_fields [
+    :websocket_sessions_retention,
+    :rule_executions_retention,
+    :test_executions_retention,
+    :passthrough_stats_retention,
+    :certificate_errors_retention,
+    :performance_metrics_retention,
+    :inbound_connections_retention,
+    :outbound_connections_retention,
+    :partition_interval,
+    :cleanup_interval_hours
+  ]
+
   @rate_limit_fields [
     :rate_limit_enabled,
     :rate_limit_http_per_second,
@@ -445,6 +464,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
       authorize_if always()
     end
 
+    # Advanced retention is a licensed feature. Same rationale as the two gates
+    # above: only engage when a per-table retention field, the partition
+    # interval, or the cleanup cadence is changing to a non-default value.
+    # `http_exchanges_retention` (the free single value) and the storage-MB caps
+    # are intentionally NOT in this list, so free tenants can still set them.
+    policy [
+      action_type(:update),
+      {ReactiveProxy.Policies.ChangingAnyAttribute, attributes: @advanced_retention_fields}
+    ] do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :advanced_retention}
+      authorize_if always()
+    end
+
     # Tenant admins can read and update their tenant
     policy action_type(:read) do
       authorize_if relates_to_actor_via([:memberships, :user])
@@ -758,76 +790,80 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
 
     # Partition-based retention (weeks) for table partitioning
+    # Partition-based retention (periods, unit = partition_interval). min: 0 —
+    # 0 means "keep forever" (automatic time-based cleanup disabled for that
+    # table). On the free tier only `http_exchanges_retention` is user-settable
+    # and drives every table (see Auth/worker); the rest are `:advanced_retention`.
     attribute :http_exchanges_retention, :integer do
-      description "Retention periods for HTTP exchanges (for partition-based cleanup)"
+      description "Retention periods for HTTP exchanges (0 = keep forever)"
       allow_nil? false
       default &Defaults.retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :websocket_sessions_retention, :integer do
-      description "Retention periods for WebSocket sessions and messages (for partition-based cleanup)"
+      description "Retention periods for WebSocket sessions and messages (0 = keep forever)"
       allow_nil? false
       default &Defaults.websocket_retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :rule_executions_retention, :integer do
-      description "Retention periods for rule executions (for partition-based cleanup)"
+      description "Retention periods for rule executions (0 = keep forever)"
       allow_nil? false
       default &Defaults.rule_executions_retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :test_executions_retention, :integer do
-      description "Retention periods for test executions (for partition-based cleanup)"
+      description "Retention periods for test executions (0 = keep forever)"
       allow_nil? false
       default &Defaults.test_executions_retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :passthrough_stats_retention, :integer do
-      description "Retention periods for passthrough stats (for partition-based cleanup)"
+      description "Retention periods for passthrough stats (0 = keep forever)"
       allow_nil? false
       default &Defaults.passthrough_stats_retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :certificate_errors_retention, :integer do
-      description "Retention periods for certificate errors (for partition-based cleanup)"
+      description "Retention periods for certificate errors (0 = keep forever)"
       allow_nil? false
       default &Defaults.certificate_errors_retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :performance_metrics_retention, :integer do
-      description "Retention periods for performance metrics (for partition-based cleanup)"
+      description "Retention periods for performance metrics (0 = keep forever)"
       allow_nil? false
       default &Defaults.performance_metrics_retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :inbound_connections_retention, :integer do
-      description "Retention periods for inbound connections (for partition-based cleanup)"
+      description "Retention periods for inbound connections (0 = keep forever)"
       allow_nil? false
       default &Defaults.inbound_connections_retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :outbound_connections_retention, :integer do
-      description "Retention periods for outbound connections (for partition-based cleanup)"
+      description "Retention periods for outbound connections (0 = keep forever)"
       allow_nil? false
       default &Defaults.outbound_connections_retention_default/0
       public? true
-      constraints min: 1
+      constraints min: 0
     end
 
     attribute :max_http_exchanges_storage_mb, :integer do

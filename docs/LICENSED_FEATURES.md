@@ -65,6 +65,7 @@ Every feature falls into one of three categories:
 | `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and rules across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
 | `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
+| `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
 
 ## Per-feature detail
 
@@ -446,6 +447,47 @@ decision; it is not a revert-safe gate in the usual sense.
   slot + content branch gated
 - Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
   (`describe "auth_profiles"`) — data-layer create, MCP create, and runtime matcher
+
+### `advanced_retention` — Config surface
+
+Gates the *advanced* retention configuration; basic retention stays free. A
+config-surface gate like `rate_limiting` — the cleanup engine is never gated,
+only which knobs a tenant may turn.
+
+**Free tier:** one retention value — `http_exchanges_retention`, in **weeks**,
+**0–12** (0 = keep forever) — applied to **every** table. The partition interval
+is fixed at weekly and the cleanup cadence at 1h. The Storage tab shows a single
+"Retention (weeks, 0 = keep forever)" input.
+
+**Pro:** per-table retention overrides, non-week partition intervals
+(day/month), and a tunable `cleanup_interval_hours`.
+
+Uniformity is enforced by the **worker**, not by forcing all columns equal: when
+`:advanced_retention` is off, `PartitionCleanupWorker.get_retention/3` reads
+`http_exchanges_retention` for every table and ignores the per-table columns —
+so a downgraded pro tenant's leftover per-table values simply never take effect
+(nothing is clamped or dropped; non-destructive). `0` short-circuits cleanup for
+that table (keep forever); the size-based `max_*_storage_mb` caps
+(`DataCleanupWorker`) still apply as a separate backstop.
+
+**Enforcement:**
+- Data layer: `lib/reactive_proxy/accounts/tenant.ex` — `ChangingAnyAttribute +
+  FeatureEnabled(:advanced_retention)` policy over `@advanced_retention_fields`
+  (the 8 non-`http_exchanges` per-table fields + `partition_interval` +
+  `cleanup_interval_hours`); reverting a field to default stays allowed. The
+  `min: 1 → 0` change lives on the 9 retention attributes + `Defaults`/runtime
+  config (0 = keep forever; negatives still rejected).
+- MCP: `lib/reactive_proxy/mcp/settings_tools.ex` — `gate_licensed_fields(attrs,
+  :update_retention)` strips the gated per-table + cleanup fields (keeps
+  `http_exchanges_retention` + storage caps).
+- Runtime: `lib/reactive_proxy/workers/partition_cleanup_worker.ex` —
+  `get_retention/3` (canonical value when unlicensed), the `retention_value <= 0`
+  skip, and `check_cleanup_interval/2` (fixed 1h cadence when unlicensed).
+- UI: `lib/reactive_proxy_web/live/tenant_show/storage_tab.{ex,html.heex}` —
+  free single-input mode + read-only single value; the save handler writes only
+  `http_exchanges_retention` on free.
+- Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
+  (`describe "advanced_retention"`).
 
 ## Enforcement audit — is each feature actually blocked?
 
