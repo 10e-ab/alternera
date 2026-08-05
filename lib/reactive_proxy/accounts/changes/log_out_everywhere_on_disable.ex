@@ -46,7 +46,12 @@ defmodule ReactiveProxy.Accounts.Changes.LogOutEverywhereOnDisable do
   end
 
   @impl true
-  def atomic(changeset, opts, context) do
-    {:ok, change(changeset, opts, context)}
+  def atomic(_changeset, _opts, _context) do
+    # In an atomic update the new `disabled` value lives in atomic
+    # expressions, not attribute changes, so the transition check in
+    # `change/2` would evaluate false and silently skip the revocation.
+    # Refuse atomic execution instead — Ash falls back to the non-atomic
+    # path (update_admin_status already sets require_atomic? false).
+    {:not_atomic, "revoking tokens on disable requires inspecting the attribute transition"}
   end
 end
