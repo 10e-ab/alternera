@@ -448,7 +448,10 @@ defmodule ReactiveProxyWeb.Router do
 
     # Remove these if you'd like to use your own authentication views
     # Note: register_path is intentionally omitted to hide registration link
-    sign_in_route reset_path: "/reset",
+    # The custom live_view renders the stock page for PRO installations and a
+    # single-user "admin" username form in Free mode (see SignInLive).
+    sign_in_route live_view: ReactiveProxyWeb.SignInLive,
+                  reset_path: "/reset",
                   auth_routes_prefix: "/auth",
                   on_mount: [{ReactiveProxyWeb.LiveUserAuth, :live_no_user}],
                   overrides: [

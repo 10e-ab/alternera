@@ -1,0 +1,121 @@
+defmodule ReactiveProxy.Admin do
+  @moduledoc """
+  Operator/console administration helpers.
+
+  Password recovery (generates a new password and prints it to stdout):
+
+      # Dev / source checkout (server may be running or stopped):
+      mix reactive_proxy.reset_admin_password
+
+      # Compiled release, server running:
+      bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password()"
+
+      # Compiled release, server stopped:
+      bin/reactive_proxy eval "ReactiveProxy.Release.reset_admin_password()"
+
+  Anyone with shell access to the server already owns the installation, so
+  this adds no new exposure — it is the standard bootstrap-admin recovery
+  model. See `docs/FREE_MODE.md`.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias ReactiveProxy.Accounts.User
+
+  @doc """
+  Returns the primary super-admin user: the oldest ENABLED super admin.
+  Disabled accounts are never returned — in Free mode this is the user the
+  `admin` login resolves to, and a disabled account must not become
+  signable-in (or resettable) through it.
+  """
+  @spec super_admin() :: {:ok, User.t()} | {:error, term()}
+  def super_admin do
+    User
+    |> Ash.Query.filter(is_super_admin == true and disabled != true)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.Query.limit(1)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, [user]} ->
+        {:ok, user}
+
+      {:ok, []} ->
+        {:error, :no_super_admin}
+
+      {:error, error} ->
+        Logger.error("Failed to look up the super-admin user: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Resets the super admin's password to a freshly generated one and prints it.
+
+  All of the user's existing sessions and tokens are revoked — the
+  `log_out_everywhere` add-on applies on every password change.
+  """
+  @spec reset_admin_password() :: {:ok, User.t()} | {:error, term()}
+  def reset_admin_password do
+    case super_admin() do
+      {:ok, user} ->
+        do_reset(user)
+
+      {:error, :no_super_admin} ->
+        Logger.error("Admin password reset failed: no enabled super-admin user exists")
+
+        IO.puts(
+          "No enabled super-admin user exists. Run the seeds to create one (mix run priv/repo/seeds.exs)."
+        )
+
+        {:error, :no_super_admin}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp do_reset(user) do
+    password = generate_password()
+
+    user
+    |> Ash.Changeset.for_update(:console_reset_password, %{password: password}, authorize?: false)
+    |> Ash.update()
+    |> case do
+      {:ok, user} ->
+        print_success(user, password)
+        {:ok, user}
+
+      {:error, error} ->
+        Logger.error("Admin password reset failed for user #{user.id}: #{inspect(error)}")
+        IO.puts("Password reset failed: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp print_success(user, password) do
+    login =
+      if ReactiveProxy.Licensing.pro?() do
+        "Email:    #{user.email}"
+      else
+        "Username: admin"
+      end
+
+    IO.puts("""
+
+    =====================================
+    Admin password reset!
+
+    Sign in at /sign-in with:
+      #{login}
+      Password: #{password}
+
+    All existing sessions for this user have been signed out.
+    =====================================
+    """)
+  end
+
+  defp generate_password do
+    :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
+  end
+end

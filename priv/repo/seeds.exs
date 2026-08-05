@@ -50,6 +50,9 @@ if Enum.empty?(existing_users) do
   Email: #{email}
   Password: #{password}
 
+  In Free (non-PRO) mode, sign in with username: admin
+  (the email above is only used as the login in PRO installations)
+
   IMPORTANT: Please change this password immediately after logging in!
   =====================================
   """)

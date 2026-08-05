@@ -1,0 +1,73 @@
+defmodule ReactiveProxy.AdminTest do
+  # async: false — reads the global :pro flag when printing.
+  use ReactiveProxy.DataCase, async: false
+
+  import ExUnit.CaptureIO
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Accounts.User
+
+  @password "password123"
+
+  defp sign_in(identity, password) do
+    User
+    |> Ash.Query.for_read(:sign_in_with_password, %{email: identity, password: password},
+      context: %{private: %{ash_authentication?: true}}
+    )
+    |> Ash.read_one(authorize?: false)
+  end
+
+  test "resets the super admin password and prints the new one" do
+    admin = create_user(%{is_super_admin: true})
+
+    output =
+      capture_io(fn ->
+        assert {:ok, %User{}} = ReactiveProxy.Admin.reset_admin_password()
+      end)
+
+    assert output =~ "Admin password reset!"
+    [_, new_password] = Regex.run(~r/Password: (\S+)/, output)
+
+    assert {:ok, %User{} = user} = sign_in(to_string(admin.email), new_password)
+    assert user.id == admin.id
+    assert {:error, _} = sign_in(to_string(admin.email), @password)
+  end
+
+  test "picks the oldest enabled super admin" do
+    first = create_user(%{is_super_admin: true})
+    _second = create_user(%{is_super_admin: true})
+
+    assert {:ok, %User{} = user} = ReactiveProxy.Admin.super_admin()
+    assert user.id == first.id
+  end
+
+  test "skips disabled super admins even when older" do
+    _disabled = create_user(%{is_super_admin: true, disabled: true})
+    enabled = create_user(%{is_super_admin: true})
+
+    assert {:ok, %User{} = user} = ReactiveProxy.Admin.super_admin()
+    assert user.id == enabled.id
+  end
+
+  test "errors when the only super admin is disabled" do
+    _disabled = create_user(%{is_super_admin: true, disabled: true})
+
+    output =
+      capture_io(fn ->
+        assert {:error, :no_super_admin} = ReactiveProxy.Admin.reset_admin_password()
+      end)
+
+    assert output =~ "No enabled super-admin user exists"
+  end
+
+  test "errors when no super admin exists" do
+    _regular_user = create_user(%{})
+
+    output =
+      capture_io(fn ->
+        assert {:error, :no_super_admin} = ReactiveProxy.Admin.reset_admin_password()
+      end)
+
+    assert output =~ "No enabled super-admin user exists"
+  end
+end

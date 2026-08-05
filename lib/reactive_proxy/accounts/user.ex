@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Accounts.User do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAuthentication, AshJsonApi.Resource]
 
+  require Logger
+
   alias ReactiveProxy.Accounts.UserTenantMembership
 
   authentication do
@@ -88,6 +90,10 @@ defmodule ReactiveProxy.Accounts.User do
       description "Get a user by the subject claim in a JWT"
       argument :subject, :string, allow_nil?: false
       get? true
+
+      # This is the per-request session/bearer lookup: filtering disabled
+      # users here ends their existing sessions on the next request.
+      prepare ReactiveProxy.Accounts.Preparations.RejectDisabledUsers
       prepare AshAuthentication.Preparations.FilterBySubject
     end
 
@@ -119,6 +125,30 @@ defmodule ReactiveProxy.Accounts.User do
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
     end
 
+    update :console_reset_password do
+      description """
+      Reset a user's password from the server console (mix task, remote rpc or
+      release eval) — see `ReactiveProxy.Admin.reset_admin_password/0`.
+      Intended to be called with `authorize?: false` from operator-run code.
+      No non-bypass policy authorizes it and it is not exposed via JSON:API,
+      MCP or GraphQL; note however that the super-admin and system-actor
+      BYPASSES do authorize it like any other action, so a super admin can
+      invoke it through AshAdmin (mounted in dev/test only, behind
+      dev_routes). The log_out_everywhere add-on revokes all of the user's
+      tokens on this change, like any other password change.
+      """
+
+      require_atomic? false
+      accept []
+
+      argument :password, :string,
+        sensitive?: true,
+        allow_nil?: false,
+        constraints: [min_length: 8]
+
+      change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
+    end
+
     update :update do
       primary? true
       accept [:name, :email]
@@ -136,6 +166,10 @@ defmodule ReactiveProxy.Accounts.User do
       # Disabling a user, or changing their super-admin status, must take effect
       # on the next request rather than after api_key_cache_ttl_ms.
       change {ReactiveProxy.Accounts.Changes.InvalidateApiKeyCache, field: :id}
+
+      # Disabling also revokes every stored token, so pre-disable sessions
+      # stay dead even if the account is later re-enabled.
+      change ReactiveProxy.Accounts.Changes.LogOutEverywhereOnDisable
       require_atomic? false
     end
 
@@ -185,6 +219,15 @@ defmodule ReactiveProxy.Accounts.User do
         sensitive? true
       end
 
+      # Disabled users cannot sign in; the empty lookup keeps timing/error
+      # parity with a wrong email (SignInPreparation's dummy hash).
+      prepare ReactiveProxy.Accounts.Preparations.RejectDisabledUsers
+
+      # Free-mode installations sign in with the literal username "admin";
+      # this maps it to the super admin (and rejects everything else) before
+      # the stock preparation runs. PRO installations are untouched.
+      prepare ReactiveProxy.Accounts.Preparations.FreeModeAdminSignIn
+
       # validates the provided email and password and generates a token
       prepare AshAuthentication.Strategy.Password.SignInPreparation
 
@@ -211,6 +254,10 @@ defmodule ReactiveProxy.Accounts.User do
         allow_nil? false
         sensitive? true
       end
+
+      # A sign-in token minted just before the account was disabled must not
+      # be exchangeable for a session.
+      prepare ReactiveProxy.Accounts.Preparations.RejectDisabledUsers
 
       # validates the provided sign in token and generates a token
       prepare AshAuthentication.Strategy.Password.SignInWithTokenPreparation
@@ -266,8 +313,9 @@ defmodule ReactiveProxy.Accounts.User do
         allow_nil? false
       end
 
-      # creates a reset token and invokes the relevant senders
-      run {AshAuthentication.Strategy.Password.RequestPasswordReset, action: :get_by_email}
+      # creates a reset token and invokes the relevant senders; Free-mode
+      # installations silently ignore the request (console reset only)
+      run {ReactiveProxy.Accounts.Actions.GatedRequestPasswordReset, action: :get_by_email}
     end
 
     read :get_by_email do
@@ -278,10 +326,19 @@ defmodule ReactiveProxy.Accounts.User do
         allow_nil? false
       end
 
+      # Only used by the password-reset request flow — a disabled user must
+      # not be sent reset tokens. Bear this filter in mind before reusing the
+      # action for anything else.
+      prepare ReactiveProxy.Accounts.Preparations.RejectDisabledUsers
+
       filter expr(email == ^arg(:email))
     end
 
     update :reset_password_with_token do
+      # The function-based validations below (disabled check, free-mode gate)
+      # cannot run atomically.
+      require_atomic? false
+
       argument :reset_token, :string do
         allow_nil? false
         sensitive? true
@@ -300,6 +357,36 @@ defmodule ReactiveProxy.Accounts.User do
         sensitive? true
       end
 
+      # A disabled user must not reset their password: completing a reset
+      # signs the user in (AuthController stores the session on success).
+      # The lookup paths are filtered too, but this action operates on an
+      # already-loaded record, so it needs its own check.
+      validate fn changeset, _context ->
+        if changeset.data.disabled == true do
+          Logger.warning("Refused password reset for disabled user #{changeset.data.id}")
+
+          {:error,
+           field: :reset_token, message: "password reset is not available for this account"}
+        else
+          :ok
+        end
+      end
+
+      # Free mode has no email-based reset; refuse even a valid token (one
+      # could have been minted before a PRO installation was downgraded).
+      validate fn changeset, _context ->
+        if ReactiveProxy.Licensing.pro?() do
+          :ok
+        else
+          Logger.warning(
+            "Free-mode: refused password reset with token (email-based reset is disabled)"
+          )
+
+          {:error,
+           field: :reset_token, message: "password reset is not available on this installation"}
+        end
+      end
+
       # validates the provided reset token
       validate AshAuthentication.Strategy.Password.ResetTokenValidation
 
@@ -315,6 +402,10 @@ defmodule ReactiveProxy.Accounts.User do
 
     read :sign_in_with_api_key do
       argument :api_key, :string, allow_nil?: false
+
+      # The key's own disabled/expiry are checked via valid_api_keys; this
+      # rejects keys whose OWNER is disabled.
+      prepare ReactiveProxy.Accounts.Preparations.RejectDisabledUsers
       prepare AshAuthentication.Strategy.ApiKey.SignInPreparation
     end
 
