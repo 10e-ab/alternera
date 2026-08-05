@@ -106,10 +106,11 @@ After setup, you can:
 
 1. **Access the Web Interface**:
    - Navigate to [http://localhost:4000](http://localhost:4000)
-   - Login with default credentials:
-     - Email: `admin@example.com`
-     - Password: `changeme123`
-   - **⚠️ Important**: Change the password immediately after first login
+   - Login with the credentials printed by the seed step:
+     - Login: `admin@example.com` (PRO) / `admin` (Free mode)
+     - Password: generated and printed once when the seeds run
+   - **⚠️ Important**: If you lose the password, reset it with
+     `mix reactive_proxy.reset_admin_password` on the server
 
 2. **Configure Your HTTP Client**:
    - Set HTTP proxy to: `http://localhost:8888`

@@ -190,7 +190,6 @@ defmodule ReactiveProxyWeb.SignInLive do
                     name={@form[:email].name}
                     id={@form[:email].id}
                     value={@username}
-                    placeholder="admin"
                     autofocus
                     autocomplete="username"
                     class="w-full px-4 py-3 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 rounded-lg text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"

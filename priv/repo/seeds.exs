@@ -19,7 +19,9 @@ if Enum.empty?(existing_users) do
   IO.puts("No users found. Creating initial admin user...")
 
   email = "admin@example.com"
-  password = "changeme123"
+  # Generated, not a well-known default: a fixed password would pair with the
+  # documented Free-mode username "admin" into guessable credentials.
+  password = :crypto.strong_rand_bytes(12) |> Base.url_encode64(padding: false)
 
   # Hash the password using AshAuthentication's BcryptProvider
   {:ok, hashed_password} = AshAuthentication.BcryptProvider.hash(password)
@@ -53,7 +55,9 @@ if Enum.empty?(existing_users) do
   In Free (non-PRO) mode, sign in with username: admin
   (the email above is only used as the login in PRO installations)
 
-  IMPORTANT: Please change this password immediately after logging in!
+  IMPORTANT: The password is shown only here. Store it, or change it after
+  signing in. If you lose it, reset it from the server console:
+  mix reactive_proxy.reset_admin_password
   =====================================
   """)
 else
