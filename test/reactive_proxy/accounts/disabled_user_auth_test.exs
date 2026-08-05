@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Accounts.DisabledUserAuthTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias AshAuthentication.Strategy.Password
   alias ReactiveProxy.Accounts.{ApiKey, Tenant, User}
 
   @password "password123"
@@ -157,8 +158,7 @@ defmodule ReactiveProxy.Accounts.DisabledUserAuthTest do
 
     strategy = AshAuthentication.Info.strategy!(User, :password)
 
-    assert {:ok, reset_token} =
-             AshAuthentication.Strategy.Password.reset_token_for(strategy, user)
+    assert {:ok, reset_token} = Password.reset_token_for(strategy, user)
 
     user = disable_without_revocation!(user)
 

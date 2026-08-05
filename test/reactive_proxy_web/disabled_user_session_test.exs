@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.DisabledUserSessionTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias AshAuthentication.Plug.Helpers, as: AuthPlugHelpers
   alias ReactiveProxy.Accounts.User
 
   @password "password123"
@@ -26,8 +27,8 @@ defmodule ReactiveProxyWeb.DisabledUserSessionTest do
 
     conn =
       conn
-      |> Phoenix.ConnTest.init_test_session(%{})
-      |> AshAuthentication.Plug.Helpers.store_in_session(signed_in)
+      |> init_test_session(%{})
+      |> AuthPlugHelpers.store_in_session(signed_in)
 
     # Session works before the disable: whatever /monitor does for this user,
     # it does not bounce them to the sign-in page.

@@ -17,10 +17,12 @@ defmodule ReactiveProxy.Accounts.Actions.GatedRequestPasswordReset do
 
   require Logger
 
+  alias AshAuthentication.Strategy.Password.RequestPasswordReset
+
   @impl true
   def run(input, opts, context) do
     if ReactiveProxy.Licensing.pro?() do
-      AshAuthentication.Strategy.Password.RequestPasswordReset.run(input, opts, context)
+      RequestPasswordReset.run(input, opts, context)
     else
       Logger.warning(
         "Free-mode: ignored password reset request (email-based reset is disabled; use the console reset command)"
