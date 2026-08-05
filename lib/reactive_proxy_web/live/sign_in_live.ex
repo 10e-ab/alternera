@@ -137,7 +137,7 @@ defmodule ReactiveProxyWeb.SignInLive do
     if Code.ensure_loaded?(Mix) do
       "mix reactive_proxy.reset_admin_password"
     else
-      ~s(bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password()")
+      ~s|bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password()"|
     end
   end
 

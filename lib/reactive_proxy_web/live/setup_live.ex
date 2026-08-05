@@ -123,6 +123,27 @@ defmodule ReactiveProxyWeb.SetupLive do
             <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">First-run setup</h2>
 
             <form id="setup-form" phx-submit="submit" class="space-y-4">
+              <div class="mb-4">
+                <label
+                  for="setup_form_username"
+                  class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-2"
+                >
+                  Username
+                </label>
+                <input
+                  type="text"
+                  name="username"
+                  id="setup_form_username"
+                  value={@login_hint}
+                  readonly
+                  autocomplete="username"
+                  class="w-full px-4 py-3 bg-gray-100 dark:bg-slate-600 border border-gray-300 dark:border-slate-600 rounded-lg text-gray-900 dark:text-white font-mono cursor-not-allowed"
+                />
+                <p class="mt-1 text-xs text-gray-500 dark:text-slate-400">
+                  You will sign in with this username — it is fixed and cannot be changed.
+                </p>
+              </div>
+
               <div
                 :for={
                   {field, label} <- [

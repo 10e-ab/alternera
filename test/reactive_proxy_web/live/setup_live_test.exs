@@ -31,6 +31,10 @@ defmodule ReactiveProxyWeb.SetupLiveTest do
     {:ok, view, html} = live(conn, "/setup")
     assert html =~ "First-run setup"
 
+    # The sign-in username is shown explicitly (the admin email in PRO mode,
+    # the literal "admin" in Free mode).
+    assert has_element?(view, "#setup_form_username[value='#{admin.email}'][readonly]")
+
     view
     |> form("#setup-form",
       setup_form: %{password: "brand-new-password", password_confirmation: "brand-new-password"}
