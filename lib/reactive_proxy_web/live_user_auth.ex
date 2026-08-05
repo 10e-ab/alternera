@@ -37,56 +37,25 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   end
 
   def on_mount(:live_user_required, params, _session, socket) do
+    cond do
+      is_nil(socket.assigns[:current_user]) ->
+        {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
+
+      socket.assigns.current_user.must_change_password ->
+        # Bootstrap/console-reset passwords must be replaced before anything
+        # else is reachable (see the must_change_password attribute).
+        {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/change-password")}
+
+      true ->
+        mount_required_user(params, socket)
+    end
+  end
+
+  # For the forced password-change page itself: requires a signed-in user but
+  # deliberately skips the must_change_password gate (it IS the gate's
+  # destination) and the tenant/notification machinery.
+  def on_mount(:live_password_change, _params, _session, socket) do
     if socket.assigns[:current_user] do
-      user = load_user_with_tenant(socket.assigns.current_user)
-
-      # Check for tenant_id in URL params for per-tab tenant support
-      socket =
-        case resolve_tenant_from_params(params, user) do
-          {:ok, tenant} ->
-            # Use URL-specified tenant for this tab
-            socket
-            |> assign(:current_user, %{
-              user
-              | current_tenant: tenant,
-                current_tenant_id: tenant.id
-            })
-            |> assign(:current_tenant, tenant)
-            |> assign(:current_tenant_id, tenant.id)
-            |> assign(:tenant_from_url, true)
-
-          {:error, :no_access} ->
-            # User doesn't have access to requested tenant - fall back to default
-            Logger.warning(
-              "User #{user.id} attempted to access tenant #{params["tenant_id"]} without permission"
-            )
-
-            socket
-            |> ensure_user_has_tenant(user)
-            |> assign(:tenant_from_url, false)
-
-          {:error, :not_found} ->
-            # No tenant_id in URL or invalid - use user's default
-            socket
-            |> ensure_user_has_tenant(user)
-            |> assign(:tenant_from_url, false)
-        end
-
-      # Load persistent notifications and subscribe to updates
-      socket = load_and_subscribe_notifications(socket)
-
-      # Load user tenant memberships on connected mount only — the tenant_switcher
-      # component already has a nil fallback that re-queries on its own if needed,
-      # so there is no benefit to running this DB query on the initial HTTP render.
-      socket =
-        if Phoenix.LiveView.connected?(socket) do
-          Phoenix.Component.assign_new(socket, :user_tenants, fn ->
-            load_user_tenants(socket.assigns.current_user)
-          end)
-        else
-          socket
-        end
-
       {:cont, socket}
     else
       {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
@@ -99,6 +68,62 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     else
       {:cont, assign(socket, :current_user, nil)}
     end
+  end
+
+  defp mount_required_user(params, socket) do
+    user = load_user_with_tenant(socket.assigns.current_user)
+
+    # Check for tenant_id in URL params for per-tab tenant support
+    socket =
+      case resolve_tenant_from_params(params, user) do
+        {:ok, tenant} ->
+          # Use URL-specified tenant for this tab
+          socket
+          |> assign(:current_user, %{
+            user
+            | current_tenant: tenant,
+              current_tenant_id: tenant.id
+          })
+          |> assign(:current_tenant, tenant)
+          |> assign(:current_tenant_id, tenant.id)
+          |> assign(:tenant_from_url, true)
+
+        {:error, :no_access} ->
+          # User doesn't have access to requested tenant - fall back to default
+          Logger.warning(
+            "User #{user.id} attempted to access tenant #{params["tenant_id"]} without permission"
+          )
+
+          socket
+          |> ensure_user_has_tenant(user)
+          |> assign(:tenant_from_url, false)
+
+        {:error, :not_found} ->
+          # No tenant_id in URL or invalid - use user's default
+          socket
+          |> ensure_user_has_tenant(user)
+          |> assign(:tenant_from_url, false)
+      end
+
+    # Load persistent notifications and subscribe to updates
+    socket = load_and_subscribe_notifications(socket)
+
+    # Kill this LiveView if the user is disabled while it is connected
+    socket = subscribe_to_user_status(socket)
+
+    # Load user tenant memberships on connected mount only — the tenant_switcher
+    # component already has a nil fallback that re-queries on its own if needed,
+    # so there is no benefit to running this DB query on the initial HTTP render.
+    socket =
+      if Phoenix.LiveView.connected?(socket) do
+        Phoenix.Component.assign_new(socket, :user_tenants, fn ->
+          load_user_tenants(socket.assigns.current_user)
+        end)
+      else
+        socket
+      end
+
+    {:cont, socket}
   end
 
   @doc """
@@ -198,6 +223,30 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       socket
     end
   end
+
+  # An already-connected LiveView never re-runs get_by_subject, so without
+  # this a disabled user's mounted LiveViews would keep working until the
+  # socket happens to reconnect. LogOutEverywhereOnDisable broadcasts on this
+  # topic when an account is disabled.
+  defp subscribe_to_user_status(socket) do
+    if connected?(socket) do
+      Phoenix.PubSub.subscribe(
+        ReactiveProxy.PubSub,
+        "user_status:#{socket.assigns.current_user.id}"
+      )
+
+      attach_hook(socket, :user_status, :handle_info, &handle_user_status_info/2)
+    else
+      socket
+    end
+  end
+
+  defp handle_user_status_info(status, socket)
+       when status in [:user_disabled, :sessions_revoked] do
+    {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
+  end
+
+  defp handle_user_status_info(_message, socket), do: {:cont, socket}
 
   defp load_pending_notifications(tenant_id) do
     actor = ReactiveProxy.SystemActor.new()

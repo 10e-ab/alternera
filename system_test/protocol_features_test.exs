@@ -49,6 +49,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
         fn config ->
           # Fully qualified: the `alias` below is not in scope yet inside
           # this `use` expression.
+          # credo:disable-for-next-line Credo.Check.Design.AliasUsage
           config.protocol == :h2c and ReactiveProxy.SystemTest.TestIdentity.mode() == :basic
         end
       )

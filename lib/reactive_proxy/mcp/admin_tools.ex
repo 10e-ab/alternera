@@ -219,6 +219,17 @@ defmodule ReactiveProxy.Mcp.AdminTools do
           actor = Map.get(context, :actor)
 
           case Ash.get(User, input.arguments[:user_id], actor: actor) do
+            {:ok, user} when user.id == actor.id ->
+              # Same business rule as UserShowLive: self-modification would
+              # let a (sole) admin disable their own account — in Free mode a
+              # hard lockout, since sign-in and console reset only consider
+              # enabled admins.
+              Logger.warning(
+                "MCP update_user_admin_status refused: actor #{actor.id} targeted their own account"
+              )
+
+              {:error, "Cannot modify your own account status"}
+
             {:ok, user} ->
               attrs =
                 %{}

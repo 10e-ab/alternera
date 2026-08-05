@@ -978,10 +978,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     assert is_pid(holder), "holder never registered"
     Process.exit(holder, :kill)
 
-    # The stream must be RST'd promptly — well before SlowPlug's 500ms
-    # response or any idle timeout.
+    # The stream must be answered promptly — well before SlowPlug's 500ms
+    # response or any idle timeout. Depending on where the kill lands, the
+    # codec either RSTs an established stream (:DOWN through the scoped
+    # abort) or, when the holder died before the stream was fully
+    # established upstream, answers 502. Both are prompt; the pre-fix bug
+    # was the stream HANGING.
     {frame, _ps} = recv_content_frame(test_sock, ps)
-    assert {:rst_stream, 1, _code} = frame
+
+    case frame do
+      {:rst_stream, 1, _code} ->
+        :ok
+
+      {:headers, 1, _end_stream, _end_headers, _header_block} ->
+        # The 502 error response. Don't assert on the header block bytes —
+        # they are raw HPACK and HPAX may Huffman-encode ":status 502". Any
+        # response on stream 1 proves the stream was answered, not stranded.
+        :ok
+
+      other ->
+        flunk(
+          "expected a prompt RST or 502 for the killed holder's stream, got: #{inspect(other)}"
+        )
+    end
 
     :gen_tcp.close(test_sock)
     assert_receive {:codec_done, {:ok, _summary}}, 5_000

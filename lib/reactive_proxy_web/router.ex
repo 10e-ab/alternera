@@ -41,6 +41,7 @@ defmodule ReactiveProxyWeb.Router do
     plug :put_secure_browser_headers
     plug ReactiveProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
+    plug :require_password_changed
   end
 
   pipeline :api_public do
@@ -79,6 +80,7 @@ defmodule ReactiveProxyWeb.Router do
     plug ReactiveProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
     plug ReactiveProxyWeb.Plugs.RequireAuthenticatedUser
+    plug :require_password_changed
   end
 
   pipeline :browser_super_admin do
@@ -91,6 +93,7 @@ defmodule ReactiveProxyWeb.Router do
     plug ReactiveProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
     plug ReactiveProxyWeb.Plugs.RequireSuperAdmin
+    plug :require_password_changed
   end
 
   # Public browser routes (no authentication required)
@@ -150,6 +153,8 @@ defmodule ReactiveProxyWeb.Router do
       # on_mount {ReactiveProxyWeb.LiveUserAuth, :live_no_user}
 
       live "/", ProxyMonitorLive, :index
+      live "/change-password", ChangePasswordLive, :index
+      live "/setup", SetupLive, :index
       live "/monitor", ProxyMonitorLive, :index
       live "/search", SearchLive, :index
       live "/settings", SettingsLive, :index
@@ -448,7 +453,10 @@ defmodule ReactiveProxyWeb.Router do
 
     # Remove these if you'd like to use your own authentication views
     # Note: register_path is intentionally omitted to hide registration link
-    sign_in_route reset_path: "/reset",
+    # The custom live_view renders the stock page for PRO installations and a
+    # single-user "admin" username form in Free mode (see SignInLive).
+    sign_in_route live_view: ReactiveProxyWeb.SignInLive,
+                  reset_path: "/reset",
                   auth_routes_prefix: "/auth",
                   on_mount: [{ReactiveProxyWeb.LiveUserAuth, :live_no_user}],
                   overrides: [
@@ -494,6 +502,31 @@ defmodule ReactiveProxyWeb.Router do
 
       live_dashboard "/dashboard", metrics: ReactiveProxyWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
+    end
+  end
+
+  # Bootstrap/console-reset passwords must be replaced before anything else
+  # is reachable (see User.must_change_password). Covers the dead render and
+  # controller routes; LiveUserAuth enforces the same gate on live mounts.
+  defp require_password_changed(conn, _opts) do
+    user = conn.assigns[:current_user]
+
+    # Exact path or true sub-path only — a plain prefix match would silently
+    # exempt future routes like /sign-in-history from this security gate.
+    exempt? =
+      Enum.any?(
+        ["/change-password", "/auth", "/sign-in", "/sign-out"],
+        fn prefix ->
+          conn.request_path == prefix or String.starts_with?(conn.request_path, prefix <> "/")
+        end
+      )
+
+    if user && user.must_change_password && not exempt? do
+      conn
+      |> Phoenix.Controller.redirect(to: "/change-password")
+      |> Plug.Conn.halt()
+    else
+      conn
     end
   end
 

@@ -19,10 +19,12 @@ if Enum.empty?(existing_users) do
   IO.puts("No users found. Creating initial admin user...")
 
   email = "admin@example.com"
-  password = "changeme123"
 
-  # Hash the password using AshAuthentication's BcryptProvider
-  {:ok, hashed_password} = AshAuthentication.BcryptProvider.hash(password)
+  # First-run setup: no usable password is created. The first visit to the
+  # web UI claims the installation by setting one (/setup, gated by
+  # setup_pending below). The throwaway is random and never printed.
+  throwaway_password = :crypto.strong_rand_bytes(32) |> Base.encode64()
+  {:ok, hashed_password} = AshAuthentication.BcryptProvider.hash(throwaway_password)
 
   # Seed the admin user using Ash.Seed - this bypasses actions and validations
   # including email sending, while still working within the Ash framework
@@ -32,7 +34,8 @@ if Enum.empty?(existing_users) do
       hashed_password: hashed_password,
       confirmed_at: DateTime.utc_now(),
       is_super_admin: true,
-      current_tenant_id: default_tenant.id
+      current_tenant_id: default_tenant.id,
+      setup_pending: true
     })
 
   # Add admin user as tenant_admin of the default organization
@@ -47,10 +50,13 @@ if Enum.empty?(existing_users) do
   =====================================
   Initial admin user created and confirmed!
 
-  Email: #{email}
-  Password: #{password}
+  Login: #{email} (PRO) / admin (Free mode)
 
-  IMPORTANT: Please change this password immediately after logging in!
+  No password has been set. Open the web UI and complete first-run setup —
+  you will be asked to set the admin password on your first visit.
+
+  IMPORTANT: Complete setup before exposing the instance to a network;
+  until then, the first visitor to the web UI can claim it.
   =====================================
   """)
 else

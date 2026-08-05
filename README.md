@@ -106,10 +106,12 @@ After setup, you can:
 
 1. **Access the Web Interface**:
    - Navigate to [http://localhost:4000](http://localhost:4000)
-   - Login with default credentials:
-     - Email: `admin@example.com`
-     - Password: `changeme123`
-   - **⚠️ Important**: Change the password immediately after first login
+   - On your first visit the app asks you to set the administrator password
+     (first-run setup). Afterwards sign in with:
+     - Login: `admin@example.com` (PRO) / `admin` (Free mode)
+   - **⚠️ Important**: Complete first-run setup before exposing the instance
+     to a network. Lost the password? Reset it with
+     `mix reactive_proxy.reset_admin_password` on the server
 
 2. **Configure Your HTTP Client**:
    - Set HTTP proxy to: `http://localhost:8888`

@@ -79,6 +79,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   # Convert API response map to a struct-like map that supports dot notation
   # This makes API responses compatible with tests that expect Ash structs
+  # (complexity is inherent to the flat field mapping with `||` defaults)
+  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   defp struct_from_map(ex) do
     struct(ReactiveProxy.Proxy.HttpExchange,
       id: ex["id"],

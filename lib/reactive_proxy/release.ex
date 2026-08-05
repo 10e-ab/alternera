@@ -46,6 +46,38 @@ defmodule ReactiveProxy.Release do
     end
   end
 
+  @doc """
+  Resets the super admin's password and prints the new one. For use with a
+  STOPPED release via `bin/reactive_proxy eval
+  "ReactiveProxy.Release.reset_admin_password()"`. When the server is running,
+  use `bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password()"`
+  instead.
+  """
+  def reset_admin_password do
+    load_app()
+
+    {:ok, _} = Application.ensure_all_started(:postgrex)
+    {:ok, _} = Application.ensure_all_started(:ecto_sql)
+    {:ok, _} = Application.ensure_all_started(:bcrypt_elixir)
+
+    for repo <- repos() do
+      case repo.start_link(pool_size: 2) do
+        {:ok, _pid} -> :ok
+        {:error, {:already_started, _pid}} -> :ok
+      end
+    end
+
+    case ReactiveProxy.Admin.reset_admin_password() do
+      {:ok, _user} ->
+        :ok
+
+      {:error, reason} ->
+        # Raise so `bin/reactive_proxy eval` exits non-zero — scripted
+        # recovery must be able to detect failure.
+        raise "Admin password reset failed: #{inspect(reason)}"
+    end
+  end
+
   defp repos do
     Application.fetch_env!(@app, :ecto_repos)
   end
