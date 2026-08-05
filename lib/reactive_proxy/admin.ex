@@ -15,7 +15,9 @@ defmodule ReactiveProxy.Admin do
 
   Anyone with shell access to the server already owns the installation, so
   this adds no new exposure — it is the standard bootstrap-admin recovery
-  model. See `docs/FREE_MODE.md`.
+  model. The printed password may however be captured by log shipping
+  (docker logs, journald); treat it as temporary and change it right after
+  signing in. See `docs/FREE_MODE.md`.
   """
 
   require Ash.Query

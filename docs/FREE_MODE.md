@@ -66,6 +66,12 @@ revokes **all** of the user's existing sessions and tokens (the
 printed password after signing in via the in-app password change (profile →
 security), which requires the current password but no email.
 
+Note that stdout may be captured by log shipping (`docker logs`, journald,
+etc.), so the printed password can persist in log storage and be visible to
+anyone with log access. Treat it as a temporary credential: sign in and
+change it immediately (which revokes it), or simply run the command again —
+each run invalidates the previous password.
+
 The command also works on PRO installations — it resets the primary (oldest
 enabled) super admin and prints their email as the login. It never targets a
 disabled account; if no enabled super admin exists it fails with an error.
