@@ -1215,15 +1215,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
     ~H"""
     <div :if={@req_size == 0 && !@has_response}>-</div>
-    <div :if={@req_size > 0 || @has_response} class="flex flex-col text-xs leading-tight">
+    <div
+      :if={@req_size > 0 || @has_response}
+      class="flex items-center gap-x-2 text-xs whitespace-nowrap"
+    >
       <span :if={@req_size > 0}>
-        ⬆️ {format_file_size(@req_size)}<span :if={@req_decompressed == true}> 🗜️</span>
+        <span class="text-gray-400">↑</span>
+        {format_file_size(@req_size)}<span :if={@req_decompressed == true}> 🗜️</span>
         <span :if={@req_truncated}>
           ✂️
         </span>
       </span>
       <span :if={@has_response}>
-        ⬇️ {format_file_size(@resp_size)}<span :if={@resp_decompressed == true}> 🗜️</span>
+        <span class="text-gray-400">↓</span>
+        {format_file_size(@resp_size)}<span :if={@resp_decompressed == true}> 🗜️</span>
         <span :if={@resp_truncated}>
           ✂️
         </span>
@@ -1237,11 +1242,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       bytes >= 1_073_741_824 -> "#{Float.round(bytes / 1_073_741_824, 2)} GB"
       bytes >= 1_048_576 -> "#{Float.round(bytes / 1_048_576, 2)} MB"
       bytes >= 1024 -> "#{Float.round(bytes / 1024, 2)} KB"
-      true -> "#{bytes} bytes"
+      true -> "#{bytes} B"
     end
   end
 
-  defp format_file_size(_), do: "0 bytes"
+  defp format_file_size(_), do: "0 B"
 
   defp mask_sensitive_data_with_list(data, masking_enabled, mask_list, _type) when is_map(data) do
     # Masking follows the TENANT'S configured mask list only — a key is masked
