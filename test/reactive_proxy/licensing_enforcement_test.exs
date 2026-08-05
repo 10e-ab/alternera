@@ -21,6 +21,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Mcp.{AdminTools, RulesTools, SettingsTools}
   alias ReactiveProxy.RoutingRules.CompilationSupervisor
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TestHelpers
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.TestUpdateCandidate
@@ -478,6 +479,38 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
 
       with_feature_disabled(:advanced_retention, fn ->
         refute Ash.can?(changeset, admin, tenant: tenant.id)
+      end)
+    end
+
+    test "reverting a per-table retention field to its (function) default stays allowed when disabled",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      default = Defaults.websocket_retention_default()
+
+      # Move it off the default while licensed, so writing the default back is a
+      # real change rather than a no-op the gate ignores.
+      {:ok, tenant} =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention: default + 1},
+          actor: admin,
+          tenant: tenant.id
+        )
+        |> Ash.update(tenant: tenant.id)
+
+      revert =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention: default},
+          actor: admin,
+          tenant: tenant.id
+        )
+
+      # Downgrade-safety: writing the current default back must stay allowed even
+      # though the default is produced by a 0-arity function (sets_non_default?/3
+      # evaluates it). Without that, these fields would be permanently frozen.
+      with_feature_disabled(:advanced_retention, fn ->
+        assert Ash.can?(revert, admin, tenant: tenant.id)
       end)
     end
 
