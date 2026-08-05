@@ -94,11 +94,46 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       response_trailing_headers: ex["response_trailing_headers"] || %{},
       request_text_body: Map.get(ex, "request_body"),
       response_text_body: Map.get(ex, "response_body"),
+      request_binary_body: decode_base64(ex["request_binary_body_base64"]),
+      response_binary_body: decode_base64(ex["response_binary_body_base64"]),
+      request_content_type: ex["request_content_type"],
+      response_content_type: ex["response_content_type"],
+      request_body_size: ex["request_body_size"] || 0,
+      response_body_size: ex["response_body_size"] || 0,
+      request_storage_type: parse_atom(ex["request_storage_type"]),
+      response_storage_type: parse_atom(ex["response_storage_type"]),
       request_is_truncated: ex["request_body_truncated"] || false,
       response_is_truncated: ex["response_body_truncated"] || false,
-      # The API JSON does not carry query_params; derive them from the URL so
-      # tests asserting on them work on the API path like on the DB fallback.
-      query_params: derive_query_params(ex["url"]),
+      request_body_decompressed: ex["request_body_decompressed"] || false,
+      response_body_decompressed: ex["response_body_decompressed"] || false,
+      request_body_file_path: ex["request_body_file_path"],
+      response_body_file_path: ex["response_body_file_path"],
+      client_ip: ex["client_ip"],
+      user_agent: ex["user_agent"],
+      auth_method: ex["auth_method"],
+      auth_ip: ex["auth_ip"],
+      requested_at: parse_datetime(ex["requested_at"]),
+      responded_at: parse_datetime(ex["responded_at"]),
+      response_time_us: ex["response_time_us"],
+      outbound_time_us: ex["outbound_time_us"],
+      proxy_overhead_us: ex["proxy_overhead_us"],
+      retry_count: ex["retry_count"] || 0,
+      rules_applied: ex["rules_applied"] || false,
+      applied_rule_ids: ex["applied_rule_ids"] || [],
+      compiled_rules_version: ex["compiled_rules_version"],
+      rule_evaluation_time_us: ex["rule_evaluation_time_us"],
+      test_executed: ex["test_executed"] || false,
+      executed_test_id: ex["executed_test_id"],
+      test_execution_id: ex["test_execution_id"],
+      test_assertion_failed: ex["test_assertion_failed"] || false,
+      inbound_connection_id: ex["inbound_connection_id"],
+      outbound_connection_id: ex["outbound_connection_id"],
+      direction: parse_atom(ex["direction"]),
+      reverse_site_id: ex["reverse_site_id"],
+      # Prefer the recorded (redacted) query_params; deriving from the URL is
+      # only a fallback for servers that predate the field in the API JSON —
+      # the derived params are raw, so redaction assertions need the real ones.
+      query_params: ex["query_params"] || derive_query_params(ex["url"]),
       rule_evaluation_mode: parse_atom(ex["rule_evaluation_mode"]),
       inserted_at: parse_datetime(ex["inserted_at"]),
       client_protocol: ex["client_protocol"],
@@ -109,6 +144,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       http2_multiplexed: ex["http2_multiplexed"]
     )
   end
+
+  defp decode_base64(nil), do: nil
+  defp decode_base64(b64) when is_binary(b64), do: Base.decode64!(b64)
 
   defp derive_query_params(url) when is_binary(url) do
     case URI.parse(url).query do
@@ -130,6 +168,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp parse_atom("compiled"), do: :compiled
   defp parse_atom("interpreted_cached"), do: :interpreted_cached
   defp parse_atom("no_host_rules"), do: :no_host_rules
+  # Storage types + direction need explicit clauses: to_existing_atom fails
+  # when nothing in this VM has loaded the module that defines the atom yet
+  # (struct/2's args are evaluated before struct/2 loads HttpExchange).
+  defp parse_atom("inline_text"), do: :inline_text
+  defp parse_atom("inline_binary"), do: :inline_binary
+  defp parse_atom("file"), do: :file
+  defp parse_atom("capture_failed"), do: :capture_failed
+  defp parse_atom("forward"), do: :forward
+  defp parse_atom("reverse"), do: :reverse
   defp parse_atom(val) when is_binary(val), do: String.to_existing_atom(val)
 
   # Query exchanges via direct database access (fallback).

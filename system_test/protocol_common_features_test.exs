@@ -35,7 +35,9 @@ defmodule ReactiveProxy.SystemTest.ProtocolCommonFeaturesTest do
           %{protocol: :h2c, protocol_name: "HTTP/2 (h2c)"}
         ],
         fn config ->
-          config.protocol == :h2c and TestIdentity.mode() == :basic
+          # Fully qualified: the `alias` below is not in scope yet inside
+          # this `use` expression.
+          config.protocol == :h2c and ReactiveProxy.SystemTest.TestIdentity.mode() == :basic
         end
       )
 
