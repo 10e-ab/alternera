@@ -153,6 +153,27 @@ defmodule ReactiveProxy.Accounts.DisabledUserAuthTest do
     assert {:ok, nil} = lookup.()
   end
 
+  test "a disabled user cannot change their password" do
+    user = create_user(%{})
+    user = disable_without_revocation!(user)
+
+    assert {:error, error} =
+             user
+             |> Ash.Changeset.for_update(
+               :change_password,
+               %{
+                 current_password: @password,
+                 password: "newpassword123",
+                 password_confirmation: "newpassword123"
+               },
+               actor: user,
+               authorize?: false
+             )
+             |> Ash.update()
+
+    assert inspect(error) =~ "account is disabled"
+  end
+
   test "a disabled user cannot reset their password with a valid token" do
     user = create_user(%{})
 

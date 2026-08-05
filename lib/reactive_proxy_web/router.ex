@@ -511,10 +511,14 @@ defmodule ReactiveProxyWeb.Router do
   defp require_password_changed(conn, _opts) do
     user = conn.assigns[:current_user]
 
+    # Exact path or true sub-path only — a plain prefix match would silently
+    # exempt future routes like /sign-in-history from this security gate.
     exempt? =
       Enum.any?(
         ["/change-password", "/auth", "/sign-in", "/sign-out"],
-        &String.starts_with?(conn.request_path, &1)
+        fn prefix ->
+          conn.request_path == prefix or String.starts_with?(conn.request_path, prefix <> "/")
+        end
       )
 
     if user && user.must_change_password && not exempt? do

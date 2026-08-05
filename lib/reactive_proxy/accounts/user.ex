@@ -119,6 +119,18 @@ defmodule ReactiveProxy.Accounts.User do
 
       validate confirm(:password, :password_confirmation)
 
+      # Consistent with the auth-path filters: a disabled account cannot
+      # change its password either (reachable e.g. from a still-mounted
+      # change-password page, whose on_mount skips the kill broadcast).
+      validate fn changeset, _context ->
+        if changeset.data.disabled == true do
+          Logger.warning("Refused password change for disabled user #{changeset.data.id}")
+          {:error, message: "this account is disabled"}
+        else
+          :ok
+        end
+      end
+
       validate {AshAuthentication.Strategy.Password.PasswordValidation,
                 strategy_name: :password, password_argument: :current_password}
 
