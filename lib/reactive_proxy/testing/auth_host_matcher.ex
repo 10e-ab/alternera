@@ -40,6 +40,17 @@ defmodule ReactiveProxy.Testing.AuthHostMatcher do
   def match(_tenant_id, hostname) when hostname in [nil, ""], do: :nomatch
 
   def match(tenant_id, hostname) when is_binary(hostname) do
+    if ReactiveProxy.Licensing.feature_enabled?(:auth_profiles) do
+      match_licensed(tenant_id, hostname)
+    else
+      # Auth profiles are a licensed feature. When disabled, the runtime applies
+      # no profile token (the feature does nothing on the free tier), matching
+      # the gated management surfaces.
+      :nomatch
+    end
+  end
+
+  defp match_licensed(tenant_id, hostname) do
     host = String.downcase(hostname)
 
     tenant_id

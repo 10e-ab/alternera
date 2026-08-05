@@ -59,6 +59,7 @@ Every feature falls into one of three categories:
 | `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
 | `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and rules across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
+| `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
 
 ## Per-feature detail
 
@@ -396,6 +397,41 @@ via the UI and the (gated) MCP tool only.
 - Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
   (`describe "version_history"`) — read blocked when off, readable when on, and
   paper-trail writes still succeed when off
+
+### `auth_profiles` — Fully gated
+
+Gates **host-bound authorization profiles** (`Testing.AuthProfile`) — per-host
+upstream credentials (static token / OAuth2) that the proxy injects on matching
+requests. This is a **full** gate: every management surface is blocked *and* the
+runtime stops applying profiles, so on the free tier the feature does nothing.
+
+Unlike most gates, this one intentionally **does** cut the runtime path — a
+free-tier tenant that already had profiles configured stops getting the injected
+upstream token (their upstream auth will fail). That was an explicit product
+decision; it is not a revert-safe gate in the usual sense.
+
+**Free tier:**
+- **UI:** the tenant-admin **Authorization** tab is hidden (slot + content branch).
+- **MCP:** all seven tools (`list/get/create/update/delete_auth_profile`,
+  `set/fetch_auth_profile_token`) return `feature_not_licensed`.
+- **Data layer:** every authorized `AuthProfile` action is forbidden (top-level
+  `forbid_unless` policy, after the AshAuthentication/super-admin/system bypasses).
+- **Runtime:** `AuthHostMatcher.match/2` returns `:nomatch` before touching the
+  DB/cache, so the forward proxy, probes, and replay inject **no** profile token.
+
+**Enforcement:**
+- `lib/reactive_proxy/testing/auth_profile.ex` — top-level `policy always()`
+  `forbid_unless {FeatureEnabled, feature: :auth_profiles}` (+ load-bearing
+  `authorize_if always()`, per the Variable read-semantics note)
+- `lib/reactive_proxy/testing/auth_host_matcher.ex` — `match/2` short-circuits to
+  `:nomatch` when the feature is off (the runtime path runs `authorize?: false`,
+  so the resource policy above does not cover it — this does)
+- `lib/reactive_proxy/mcp/admin_tools.ex` — the two auth-profile MCP policies
+  `forbid_unless` the feature (tools run `authorize?: false`, so gate explicitly)
+- `lib/reactive_proxy_web/live/tenant_show_live.html.heex` — Authorization `<:tab>`
+  slot + content branch gated
+- Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
+  (`describe "auth_profiles"`) — data-layer create, MCP create, and runtime matcher
 
 ## Enforcement audit — is each feature actually blocked?
 

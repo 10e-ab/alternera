@@ -299,6 +299,20 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       authorize_if always()
     end
 
+    # Feature gate: auth profiles are only accessible when the :auth_profiles
+    # licensing feature is enabled. The three bypasses above short-circuit
+    # first, so workers / super-admin / system actors are exempt (the runtime
+    # token path runs with authorize?: false and is gated separately in
+    # AuthHostMatcher). `authorize_if always()` after the forbid_unless is
+    # load-bearing for read semantics — see the Variable resource for the full
+    # explanation. Every action type (read/create/update/destroy) is covered by
+    # a role policy below, including :set_static_token / :rotate_refresh_token
+    # (both `update`), so this does not over-authorize.
+    policy always() do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :auth_profiles}
+      authorize_if always()
+    end
+
     # Any tenant member may read auth profiles.
     policy action_type(:read) do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))

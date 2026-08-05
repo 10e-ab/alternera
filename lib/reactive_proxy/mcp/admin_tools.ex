@@ -1326,20 +1326,27 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     end
 
     # Auth profile reads (incl. forcing a verification token fetch): any
-    # authenticated role may read/verify.
+    # authenticated role may read/verify. Requires the :auth_profiles feature —
+    # these tools run authorize?: false (see extract_context), so the resource
+    # data-layer gate does not apply; gate explicitly here.
     policy action([:list_auth_profiles, :get_auth_profile, :fetch_auth_profile_token]) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :auth_profiles}
+
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
     # Auth profile writes: tenant_admin only (holds live upstream credentials,
-    # intentionally stricter than Variable).
+    # intentionally stricter than Variable). Also requires the :auth_profiles
+    # feature.
     policy action([
              :create_auth_profile,
              :update_auth_profile,
              :delete_auth_profile,
              :set_auth_profile_token
            ]) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :auth_profiles}
+
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end

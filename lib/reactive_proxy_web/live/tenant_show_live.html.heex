@@ -139,7 +139,11 @@
         id="variables"
         label="Variables"
       />
-      <:tab id="authorization" label="Authorization" />
+      <:tab
+        :if={ReactiveProxy.Licensing.feature_enabled?(:auth_profiles)}
+        id="authorization"
+        label="Authorization"
+      />
       <:tab id="notifications" label="Notifications" />
       <:tab id="storage" label="Storage" />
       <:tab
@@ -233,13 +237,15 @@
         </div>
       <% end %>
     <% "authorization" -> %>
-      <.live_component
-        module={AuthorizationTab}
-        id="authorization-tab"
-        tenant={@tenant}
-        current_user={@current_user}
-        is_admin={tenant_admin_for?(@current_user, @tenant.id)}
-      />
+      <%= if ReactiveProxy.Licensing.feature_enabled?(:auth_profiles) do %>
+        <.live_component
+          module={AuthorizationTab}
+          id="authorization-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+          is_admin={tenant_admin_for?(@current_user, @tenant.id)}
+        />
+      <% end %>
     <% "notifications" -> %>
       <.live_component
         module={NotificationsTab}

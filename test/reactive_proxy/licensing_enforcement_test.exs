@@ -379,6 +379,86 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
     end
   end
 
+  describe "auth_profiles" do
+    test "creating an auth profile is blocked at the data layer when disabled", %{tenant: tenant} do
+      user = TestHelpers.create_user()
+
+      {:ok, _} =
+        run_mcp(
+          AdminTools,
+          :add_tenant_member,
+          %{user_id: user.id, role: :tenant_admin},
+          tenant,
+          :tenant_admin
+        )
+
+      changeset =
+        ReactiveProxy.Testing.AuthProfile
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "P1",
+            host_pattern: "api.example.com",
+            grant_type: :static_token,
+            static_token: "tok"
+          },
+          tenant: tenant.id,
+          actor: user
+        )
+
+      # Positive control: a tenant_admin can create when the feature is on.
+      assert Ash.can?(changeset, user, tenant: tenant.id)
+
+      with_feature_disabled(:auth_profiles, fn ->
+        refute Ash.can?(changeset, user, tenant: tenant.id)
+      end)
+    end
+
+    test "MCP create_auth_profile is blocked when disabled", %{tenant: tenant} do
+      args = %{
+        name: "P-MCP-#{System.unique_integer([:positive])}",
+        host_pattern: "api.example.com",
+        grant_type: :static_token,
+        static_token: "tok"
+      }
+
+      # Positive control.
+      assert {:ok, _} = run_mcp(AdminTools, :create_auth_profile, args, tenant, :tenant_admin)
+
+      with_feature_disabled(:auth_profiles, fn ->
+        assert {:error, _} =
+                 run_mcp(AdminTools, :create_auth_profile, args, tenant, :tenant_admin)
+      end)
+    end
+
+    test "runtime host matcher applies no profile when disabled", %{tenant: tenant} do
+      {:ok, _profile} =
+        ReactiveProxy.Testing.AuthProfile
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "P-rt",
+            host_pattern: "api.example.com",
+            grant_type: :static_token,
+            static_token: "tok"
+          },
+          tenant: tenant.id
+        )
+        |> Ash.create(tenant: tenant.id, authorize?: false)
+
+      on_exit(fn -> ReactiveProxy.Testing.AuthHostMatcher.invalidate(tenant.id) end)
+
+      # Positive control: matches when the feature is on.
+      assert {:ok, _} = ReactiveProxy.Testing.AuthHostMatcher.match(tenant.id, "api.example.com")
+
+      # Fully gated: the runtime applies no profile at all when disabled.
+      with_feature_disabled(:auth_profiles, fn ->
+        assert :nomatch =
+                 ReactiveProxy.Testing.AuthHostMatcher.match(tenant.id, "api.example.com")
+      end)
+    end
+  end
+
   defp create_versioned_test(tenant, user) do
     ReactiveProxy.Testing.Test
     |> Ash.Changeset.for_create(

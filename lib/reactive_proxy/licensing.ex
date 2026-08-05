@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Licensing do
     variables
     reverse_proxy
     version_history
+    auth_profiles
   )a
 
   @doc """
