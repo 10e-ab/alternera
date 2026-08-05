@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
 
   require Logger
 
+  alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Period
 
@@ -24,7 +25,7 @@ defmodule ReactiveProxy.Accounts.Changes.CreateTenantPartitions do
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn _changeset, tenant ->
       tenant_id = tenant.id
-      interval = tenant.partition_interval || :week
+      interval = Tenant.effective_partition_interval(tenant)
 
       # Skip async partition creation in test environment (sandbox mode)
       # Tests use pre-existing tenant fixtures with partitions already created

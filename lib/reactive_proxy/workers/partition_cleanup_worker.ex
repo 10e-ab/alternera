@@ -106,34 +106,32 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   defp cleanup_table_type(table_type, tenant) do
     # Only process if the parent table exists
     if Manager.parent_table_exists?(table_type) do
-      interval = tenant.partition_interval || :week
+      interval = Tenant.effective_partition_interval(tenant)
       {retention_value, retention_interval} = get_retention(table_type, tenant, interval)
 
-      cond do
-        # 0 = keep forever: automatic time-based cleanup is disabled for this
-        # table. Size-based caps (DataCleanupWorker) still apply separately.
-        retention_value <= 0 ->
-          0
+      # 0 = keep forever: automatic time-based cleanup is disabled for this
+      # table. Size-based caps (DataCleanupWorker) still apply separately.
+      if retention_value <= 0 do
+        0
+      else
+        case Manager.get_expired_periods(
+               table_type,
+               tenant.id,
+               retention_value,
+               retention_interval
+             ) do
+          {:ok, expired} ->
+            cleanup_partitions(table_type, tenant.id, expired)
 
-        true ->
-          case Manager.get_expired_periods(
-                 table_type,
-                 tenant.id,
-                 retention_value,
-                 retention_interval
-               ) do
-            {:ok, expired} ->
-              cleanup_partitions(table_type, tenant.id, expired)
+          {:error, reason} ->
+            Logger.warning("Failed to get expired partitions",
+              table_type: table_type,
+              tenant_id: tenant.id,
+              error: inspect(reason)
+            )
 
-            {:error, reason} ->
-              Logger.warning("Failed to get expired partitions",
-                table_type: table_type,
-                tenant_id: tenant.id,
-                error: inspect(reason)
-              )
-
-              0
-          end
+            0
+        end
       end
     else
       0

@@ -22,6 +22,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
   alias ReactiveProxy.Mcp.{AdminTools, RulesTools, SettingsTools}
   alias ReactiveProxy.RoutingRules.CompilationSupervisor
   alias ReactiveProxy.TestHelpers
+  alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.TestUpdateCandidate
   alias ReactiveProxy.Workers.TestStalenessChecker
 
@@ -446,15 +447,14 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         )
         |> Ash.create(tenant: tenant.id, authorize?: false)
 
-      on_exit(fn -> ReactiveProxy.Testing.AuthHostMatcher.invalidate(tenant.id) end)
+      on_exit(fn -> AuthHostMatcher.invalidate(tenant.id) end)
 
       # Positive control: matches when the feature is on.
-      assert {:ok, _} = ReactiveProxy.Testing.AuthHostMatcher.match(tenant.id, "api.example.com")
+      assert {:ok, _} = AuthHostMatcher.match(tenant.id, "api.example.com")
 
       # Fully gated: the runtime applies no profile at all when disabled.
       with_feature_disabled(:auth_profiles, fn ->
-        assert :nomatch =
-                 ReactiveProxy.Testing.AuthHostMatcher.match(tenant.id, "api.example.com")
+        assert :nomatch = AuthHostMatcher.match(tenant.id, "api.example.com")
       end)
     end
   end

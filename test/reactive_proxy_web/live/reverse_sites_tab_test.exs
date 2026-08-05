@@ -1,8 +1,9 @@
 defmodule ReactiveProxyWeb.ReverseSitesTabTest do
   @moduledoc """
   Tests for the Reverse Sites tab in tenant show (026-reverse-proxy-support,
-  T030): rendering, license gating (visible but locked, FR-030), site create
-  happy path, and backend error surfacing (hostname conflict, site limit).
+  T030): rendering, license gating (tab hidden on the free tier, FR-030), site
+  create happy path, and backend error surfacing (hostname conflict, site
+  limit).
 
   Follows the AuthorizationTab test conventions: full-page mounts via
   `/tenants/:id?tenants_tab=reverse_sites` with a tenant-admin actor.
@@ -154,7 +155,7 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
   end
 
   describe "license gating (FR-030)" do
-    test "tab is visible but locked when :reverse_proxy is not licensed", %{
+    test "tab and content are hidden when :reverse_proxy is not licensed", %{
       conn: conn,
       admin: admin,
       tenant: tenant
@@ -167,20 +168,16 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
-      # The tab still renders its content...
-      assert has_element?(view, "button[data-tab-item]", "Reverse Sites")
-      assert render(view) =~ "Existing Site"
+      # The tab button is gone from the tab bar...
+      refute has_element?(view, "button[data-tab-item]", "Reverse Sites")
 
-      # ...but shows the license notice and disables all write controls.
-      assert has_element?(view, "#reverse-proxy-license-notice")
-      assert render(view) =~ "requires a license"
-      assert has_element?(view, "#new-reverse-site[disabled]")
-      assert has_element?(view, "#toggle-site-#{site.id}[disabled]")
-      assert has_element?(view, "#edit-site-#{site.id}[disabled]")
-      assert has_element?(view, "#delete-site-#{site.id}[disabled]")
-
-      # Turning the master switch ON is also locked while unlicensed.
-      assert has_element?(view, "#toggle-reverse-proxy[disabled]")
+      # ...and the content branch renders nothing even at the direct tab URL:
+      # no site rows, no write controls, no master switch.
+      html = render(view)
+      refute html =~ "Existing Site"
+      refute has_element?(view, "#new-reverse-site")
+      refute has_element?(view, "#toggle-site-#{site.id}")
+      refute has_element?(view, "#toggle-reverse-proxy")
     end
   end
 

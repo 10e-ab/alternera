@@ -206,8 +206,8 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   # ---- Daily retention ----
 
-  @doc "Get minimum retention days allowed. Default: 1"
-  @spec retention_min_days() :: pos_integer()
+  @doc "Get minimum retention days allowed. Default: 0"
+  @spec retention_min_days() :: non_neg_integer()
   def retention_min_days, do: get_retention_config(:min_days, 0)
 
   @doc "Get maximum retention days allowed. Default: 365"
@@ -220,8 +220,8 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   # ---- Monthly retention ----
 
-  @doc "Get minimum retention months allowed. Default: 1"
-  @spec retention_min_months() :: pos_integer()
+  @doc "Get minimum retention months allowed. Default: 0"
+  @spec retention_min_months() :: non_neg_integer()
   def retention_min_months, do: get_retention_config(:min_months, 0)
 
   @doc "Get maximum retention months allowed. Default: 24"

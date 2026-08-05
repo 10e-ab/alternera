@@ -1543,6 +1543,26 @@ defmodule ReactiveProxy.Accounts.Tenant do
   def valid_outbound_protocols, do: @valid_outbound_protocols
   def valid_protocol_bridges, do: @valid_protocol_bridges
 
+  @doc """
+  The partition interval actually in force for a tenant.
+
+  `partition_interval` is part of the licensed `:advanced_retention` feature.
+  When that feature is disabled the interval is fixed at `:week` regardless of
+  any value stored while the tenant was licensed — matching the free-tier
+  contract in `docs/LICENSED_FEATURES.md`. Partition creation, maintenance, and
+  cleanup all read the interval through this function so they agree on a single
+  value; without it a downgraded tenant's stale `:day`/`:month` interval would
+  silently reinterpret the free-tier retention number under the wrong unit.
+  """
+  @spec effective_partition_interval(t()) :: :day | :week | :month
+  def effective_partition_interval(%__MODULE__{partition_interval: interval}) do
+    if ReactiveProxy.Licensing.feature_enabled?(:advanced_retention) do
+      interval || :week
+    else
+      :week
+    end
+  end
+
   def validate_allowed_inbound_protocols(changeset, _context) do
     protocols = Ash.Changeset.get_attribute(changeset, :allowed_inbound_protocols)
 

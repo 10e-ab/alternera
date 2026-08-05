@@ -107,29 +107,27 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       end
 
       run fn input, context ->
-        cond do
-          not version_history_licensed?() ->
-            version_history_unlicensed()
-
-          true ->
-            version_module =
-              case input.arguments.resource_type do
-                "test" -> ReactiveProxy.Testing.Test.Version
-                "rule" -> ReactiveProxy.RoutingRules.RoutingRule.Version
-                "settings" -> ReactiveProxy.Accounts.Tenant.Version
-                _ -> nil
-              end
-
-            if version_module do
-              compare_versions(
-                version_module,
-                input.arguments.version_a_id,
-                input.arguments.version_b_id,
-                context.tenant
-              )
-            else
-              {:error, "Invalid resource_type. Use 'test', 'rule', or 'settings'."}
+        if version_history_licensed?() do
+          version_module =
+            case input.arguments.resource_type do
+              "test" -> ReactiveProxy.Testing.Test.Version
+              "rule" -> ReactiveProxy.RoutingRules.RoutingRule.Version
+              "settings" -> ReactiveProxy.Accounts.Tenant.Version
+              _ -> nil
             end
+
+          if version_module do
+            compare_versions(
+              version_module,
+              input.arguments.version_a_id,
+              input.arguments.version_b_id,
+              context.tenant
+            )
+          else
+            {:error, "Invalid resource_type. Use 'test', 'rule', or 'settings'."}
+          end
+        else
+          version_history_unlicensed()
         end
       end
     end

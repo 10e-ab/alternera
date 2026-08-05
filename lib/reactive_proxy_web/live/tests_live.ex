@@ -282,9 +282,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   defp apply_action(socket, :history, %{"id" => id} = _params) do
-    if not ReactiveProxy.Licensing.feature_enabled?(:version_history) do
-      push_navigate(socket, to: ~p"/tests")
-    else
+    if ReactiveProxy.Licensing.feature_enabled?(:version_history) do
       case Ash.get(Test, id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
         {:ok, test} ->
           url_params = socket.assigns.url_params || %{}
@@ -308,6 +306,8 @@ defmodule ReactiveProxyWeb.TestsLive do
           |> put_flash(:error, "Test not found")
           |> push_navigate(to: ~p"/tests")
       end
+    else
+      push_navigate(socket, to: ~p"/tests")
     end
   end
 
