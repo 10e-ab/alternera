@@ -22,17 +22,11 @@ defmodule ReactiveProxyWeb.SetupLive do
   def mount(_params, _session, socket) do
     case ReactiveProxy.Admin.super_admin() do
       {:ok, %User{setup_pending: true} = admin} ->
-        login_hint =
-          if ReactiveProxy.Licensing.pro?() do
-            to_string(admin.email)
-          else
-            "admin"
-          end
-
         {:ok,
          socket
          |> assign(:error_message, nil)
-         |> assign(:login_hint, login_hint)
+         |> assign(:free_mode?, not ReactiveProxy.Licensing.pro?())
+         |> assign(:seeded_email, to_string(admin.email))
          |> assign(:client_ip, client_ip(socket))}
 
       _claimed_or_error ->
@@ -123,7 +117,7 @@ defmodule ReactiveProxyWeb.SetupLive do
             <h2 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">First-run setup</h2>
 
             <form id="setup-form" phx-submit="submit" class="space-y-4">
-              <div class="mb-4">
+              <div :if={@free_mode?} class="mb-4">
                 <label
                   for="setup_form_username"
                   class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-2"
@@ -134,13 +128,34 @@ defmodule ReactiveProxyWeb.SetupLive do
                   type="text"
                   name="username"
                   id="setup_form_username"
-                  value={@login_hint}
+                  value="admin"
                   readonly
                   autocomplete="username"
                   class="w-full px-4 py-3 bg-gray-100 dark:bg-slate-600 border border-gray-300 dark:border-slate-600 rounded-lg text-gray-900 dark:text-white font-mono cursor-not-allowed"
                 />
                 <p class="mt-1 text-xs text-gray-500 dark:text-slate-400">
                   You will sign in with this username — it is fixed and cannot be changed.
+                </p>
+              </div>
+
+              <div :if={not @free_mode?} class="mb-4">
+                <label
+                  for="setup_form_email"
+                  class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-2"
+                >
+                  Email (your login)
+                </label>
+                <input
+                  type="email"
+                  name="setup_form[email]"
+                  id="setup_form_email"
+                  value={@seeded_email}
+                  required
+                  autocomplete="username"
+                  class="w-full px-4 py-3 bg-gray-50 dark:bg-slate-700 border border-gray-300 dark:border-slate-600 rounded-lg text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+                />
+                <p class="mt-1 text-xs text-gray-500 dark:text-slate-400">
+                  Replace the placeholder with your own address — this becomes your sign-in login.
                 </p>
               </div>
 
@@ -178,10 +193,16 @@ defmodule ReactiveProxyWeb.SetupLive do
             </form>
           </div>
 
-          <p class="mt-4 text-sm text-center text-gray-600 dark:text-slate-400">
+          <p :if={@free_mode?} class="mt-4 text-sm text-center text-gray-600 dark:text-slate-400">
             Afterwards, sign in as
-            <span class="font-mono text-gray-800 dark:text-slate-200">{@login_hint}</span>
+            <span class="font-mono text-gray-800 dark:text-slate-200">admin</span>
             with this password.
+          </p>
+          <p
+            :if={not @free_mode?}
+            class="mt-4 text-sm text-center text-gray-600 dark:text-slate-400"
+          >
+            Afterwards, sign in with this email and password.
           </p>
         </div>
       </div>

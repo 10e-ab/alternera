@@ -1,10 +1,17 @@
 defmodule ReactiveProxyWeb.SetupLiveTest do
-  use ReactiveProxyWeb.ConnCase, async: true
+  # async: false — the Free-mode tests toggle the global :pro flag.
+  use ReactiveProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.User
+
+  setup do
+    original = Application.get_env(:reactive_proxy, :pro)
+    on_exit(fn -> Application.put_env(:reactive_proxy, :pro, original) end)
+    :ok
+  end
 
   defp create_pending_admin do
     user = create_user(%{is_super_admin: true})
@@ -25,15 +32,47 @@ defmodule ReactiveProxyWeb.SetupLiveTest do
     assert {:error, {:redirect, %{to: "/setup"}}} = live(conn, "/sign-in")
   end
 
-  test "claims the install by setting a password, one shot", %{conn: conn} do
+  test "PRO setup claims the install with a chosen email and password", %{conn: conn} do
     admin = create_pending_admin()
 
     {:ok, view, html} = live(conn, "/setup")
     assert html =~ "First-run setup"
 
-    # The sign-in username is shown explicitly (the admin email in PRO mode,
-    # the literal "admin" in Free mode).
-    assert has_element?(view, "#setup_form_username[value='#{admin.email}'][readonly]")
+    # The login email is editable in PRO, prefilled with the seeded placeholder.
+    assert has_element?(view, "#setup_form_email[value='#{admin.email}']")
+    refute has_element?(view, "#setup_form_username")
+
+    view
+    |> form("#setup-form",
+      setup_form: %{
+        email: "operator@example.org",
+        password: "brand-new-password",
+        password_confirmation: "brand-new-password"
+      }
+    )
+    |> render_submit()
+
+    {path, _flash} = assert_redirect(view)
+    assert path == "/sign-in"
+
+    # The chosen email is the login now; the window is closed.
+    assert {:ok, %User{setup_pending: false, must_change_password: false} = signed_in} =
+             sign_in("operator@example.org", "brand-new-password")
+
+    assert signed_in.id == admin.id
+
+    # A second visit cannot claim again.
+    assert {:error, {:redirect, %{to: "/sign-in"}}} = live(conn, "/setup")
+  end
+
+  test "Free-mode setup shows the fixed admin username", %{conn: conn} do
+    Application.put_env(:reactive_proxy, :pro, false)
+    admin = create_pending_admin()
+
+    {:ok, view, _html} = live(conn, "/setup")
+
+    assert has_element?(view, "#setup_form_username[value='admin'][readonly]")
+    refute has_element?(view, "#setup_form_email")
 
     view
     |> form("#setup-form",
@@ -41,17 +80,10 @@ defmodule ReactiveProxyWeb.SetupLiveTest do
     )
     |> render_submit()
 
-    {path, _flash} = assert_redirect(view)
-    assert path == "/sign-in"
+    assert_redirect(view, "/sign-in")
 
-    # The password works, the window is closed, no forced change pending.
-    assert {:ok, %User{setup_pending: false, must_change_password: false} = signed_in} =
-             sign_in(to_string(admin.email), "brand-new-password")
-
+    assert {:ok, %User{} = signed_in} = sign_in("admin", "brand-new-password")
     assert signed_in.id == admin.id
-
-    # A second visit cannot claim again.
-    assert {:error, {:redirect, %{to: "/sign-in"}}} = live(conn, "/setup")
   end
 
   test "shows validation errors without claiming", %{conn: conn} do

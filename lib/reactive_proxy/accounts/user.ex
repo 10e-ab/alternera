@@ -148,6 +148,16 @@ defmodule ReactiveProxy.Accounts.User do
 
       argument :password_confirmation, :string, sensitive?: true, allow_nil?: false
 
+      argument :email, :ci_string do
+        description """
+        Optional login email. PRO setup lets the operator replace the seeded
+        placeholder address; Free mode doesn't send it (the login there is
+        the fixed username "admin", independent of the stored email).
+        """
+
+        allow_nil? true
+      end
+
       validate confirm(:password, :password_confirmation)
 
       validate fn changeset, _context ->
@@ -156,6 +166,19 @@ defmodule ReactiveProxy.Accounts.User do
         else
           Logger.warning("Refused claim_initial_setup: installation is already set up")
           {:error, message: "this installation is already set up"}
+        end
+      end
+
+      change fn changeset, _context ->
+        case Ash.Changeset.get_argument(changeset, :email) do
+          nil ->
+            changeset
+
+          email ->
+            case email |> to_string() |> String.trim() do
+              "" -> changeset
+              value -> Ash.Changeset.change_attribute(changeset, :email, value)
+            end
         end
       end
 
