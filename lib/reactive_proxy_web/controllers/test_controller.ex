@@ -603,18 +603,63 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def list_exchanges(conn, params) do
-    # Always scope to the authenticated tenant. NOTE: conn.assigns.current_tenant
-    # was never assigned by the :tenant_api pipeline (the moduledoc's claim was
-    # aspirational) — the API key's tenant is the real identity, same source
-    # verify_tenant_access uses. This endpoint 500ed for its entire life.
-    case actor_tenant_and_role(conn) do
-      {tenant_id, _role} when is_binary(tenant_id) ->
+    # NOTE: conn.assigns.current_tenant was never assigned by the :tenant_api
+    # pipeline (the moduledoc's claim was aspirational) — the API key's tenant
+    # is the real identity, same source verify_tenant_access uses.
+    case resolve_exchange_tenant(conn, params) do
+      {:ok, tenant_id} ->
         do_list_exchanges(conn, params, tenant_id)
 
-      _ ->
+      {:error, status, message} ->
         conn
-        |> put_status(:forbidden)
-        |> json(%{error: "Tenant-scoped API key required"})
+        |> put_status(status)
+        |> json(%{error: message})
+    end
+  end
+
+  # Resolves which tenant an exchange read is scoped to. An explicit
+  # ?tenant_id=... overrides the key's tenant: the suite records traffic under
+  # ephemeral per-test tenants, so the runner's key (bound to the System Test
+  # tenant) must be able to read them. This controller is only mounted when
+  # :test_mode_enabled, and /api/system/tenants/:id already grants any tenant
+  # API key cross-tenant WRITES, so the override is no wider than the existing
+  # trust model — except log_viewer keys, which keep their own-tenant-only
+  # scope (mirrors verify_tenant_access role semantics).
+  defp resolve_exchange_tenant(conn, params) do
+    {key_tenant_id, role} = actor_tenant_and_role(conn)
+
+    cond do
+      is_nil(role) ->
+        {:error, :forbidden, "Tenant-scoped API key required"}
+
+      is_nil(params["tenant_id"]) and is_binary(key_tenant_id) ->
+        {:ok, key_tenant_id}
+
+      is_nil(params["tenant_id"]) ->
+        {:error, :bad_request, "tenant_id required for keys without a tenant"}
+
+      true ->
+        validate_tenant_override(params["tenant_id"], key_tenant_id, role)
+    end
+  end
+
+  defp validate_tenant_override(override, key_tenant_id, role) do
+    with true <- is_binary(override),
+         {:ok, tenant_id} <- Ecto.UUID.cast(override) do
+      if role == :log_viewer and tenant_id != key_tenant_id do
+        Logger.warning(
+          "Test API cross-tenant read denied: log_viewer key for tenant " <>
+            "#{inspect(key_tenant_id)} requested tenant #{tenant_id}"
+        )
+
+        {:error, :forbidden, "log_viewer keys cannot read other tenants"}
+      else
+        {:ok, tenant_id}
+      end
+    else
+      _not_a_uuid ->
+        Logger.warning("Test API exchange query with invalid tenant_id: #{inspect(override)}")
+        {:error, :bad_request, "tenant_id must be a UUID"}
     end
   end
 
@@ -638,9 +683,19 @@ defmodule ReactiveProxyWeb.TestController do
       )
 
     query =
-      if test_id do
+      if is_binary(test_id) and test_id != "" do
+        # Substring, not equality: make_proxy_request always adds a generated
+        # x-test-request-id, so a caller-supplied one records as a
+        # comma-joined multi-value header. Mirrors the suite's DB fallback
+        # (SystemTestHelper.database_get_exchanges). The guard matters:
+        # position('' in x) is 1, so an empty test_id would match every row.
         from e in query,
-          where: fragment("?->>'x-test-request-id' = ?", e.request_headers, ^test_id)
+          where:
+            fragment(
+              "position(? in coalesce(?->>'x-test-request-id', '')) > 0",
+              ^test_id,
+              e.request_headers
+            )
       else
         query
       end
@@ -665,36 +720,7 @@ defmodule ReactiveProxyWeb.TestController do
         offset: ^offset
 
     exchanges = ReactiveProxy.TrafficRepo.all(query)
-
-    # Convert to JSON-friendly format
-    exchanges_json =
-      Enum.map(exchanges, fn ex ->
-        %{
-          id: ex.id,
-          tenant_id: ex.tenant_id,
-          proxy_user_id: ex.proxy_user_id,
-          method: ex.method,
-          url: ex.url,
-          # Use status_code from DB, return as 'status' for API
-          status: ex.status_code,
-          request_headers: ex.request_headers,
-          response_headers: ex.response_headers,
-          request_trailing_headers: ex.request_trailing_headers,
-          response_trailing_headers: ex.response_trailing_headers,
-          request_body: ex.request_text_body || ex.request_binary_body,
-          response_body: ex.response_text_body || ex.response_binary_body,
-          request_body_truncated: ex.request_is_truncated,
-          response_body_truncated: ex.response_is_truncated,
-          rule_evaluation_mode: ex.rule_evaluation_mode,
-          inserted_at: ex.created_at,
-          client_protocol: ex.client_protocol,
-          protocol_version: ex.protocol_version,
-          protocol_negotiated: ex.protocol_negotiated,
-          alpn_protocol: ex.alpn_protocol,
-          http2_stream_id: ex.http2_stream_id,
-          http2_multiplexed: ex.http2_multiplexed
-        }
-      end)
+    exchanges_json = Enum.map(exchanges, &exchange_json/1)
 
     conn
     |> put_status(:ok)
@@ -703,6 +729,94 @@ defmodule ReactiveProxyWeb.TestController do
       exchanges: exchanges_json,
       count: length(exchanges_json)
     })
+  end
+
+  # Full JSON projection of an exchange row. The system-test suite rebuilds
+  # HttpExchange structs from this payload (SystemTestHelper.struct_from_map)
+  # and asserts on recording metadata — every field it can reach must be here,
+  # or the struct default (nil/false/0) silently fails the assertion.
+  defp exchange_json(ex) do
+    {request_body, request_binary_b64} = body_json(ex.request_text_body, ex.request_binary_body)
+
+    {response_body, response_binary_b64} =
+      body_json(ex.response_text_body, ex.response_binary_body)
+
+    %{
+      id: ex.id,
+      tenant_id: ex.tenant_id,
+      proxy_user_id: ex.proxy_user_id,
+      method: ex.method,
+      url: ex.url,
+      query_params: ex.query_params,
+      # Use status_code from DB, return as 'status' for API
+      status: ex.status_code,
+      request_headers: ex.request_headers,
+      response_headers: ex.response_headers,
+      request_trailing_headers: ex.request_trailing_headers,
+      response_trailing_headers: ex.response_trailing_headers,
+      request_body: request_body,
+      response_body: response_body,
+      request_binary_body_base64: request_binary_b64,
+      response_binary_body_base64: response_binary_b64,
+      request_content_type: ex.request_content_type,
+      response_content_type: ex.response_content_type,
+      request_body_size: ex.request_body_size,
+      response_body_size: ex.response_body_size,
+      request_storage_type: ex.request_storage_type,
+      response_storage_type: ex.response_storage_type,
+      request_body_truncated: ex.request_is_truncated,
+      response_body_truncated: ex.response_is_truncated,
+      request_body_decompressed: ex.request_body_decompressed,
+      response_body_decompressed: ex.response_body_decompressed,
+      request_body_file_path: ex.request_body_file_path,
+      response_body_file_path: ex.response_body_file_path,
+      client_ip: ex.client_ip,
+      user_agent: ex.user_agent,
+      auth_method: ex.auth_method,
+      auth_ip: ex.auth_ip,
+      requested_at: ex.requested_at,
+      responded_at: ex.responded_at,
+      response_time_us: ex.response_time_us,
+      outbound_time_us: ex.outbound_time_us,
+      proxy_overhead_us: ex.proxy_overhead_us,
+      retry_count: ex.retry_count,
+      rules_applied: ex.rules_applied,
+      applied_rule_ids: ex.applied_rule_ids,
+      compiled_rules_version: ex.compiled_rules_version,
+      rule_evaluation_time_us: ex.rule_evaluation_time_us,
+      rule_evaluation_mode: ex.rule_evaluation_mode,
+      test_executed: ex.test_executed,
+      executed_test_id: ex.executed_test_id,
+      test_execution_id: ex.test_execution_id,
+      test_assertion_failed: ex.test_assertion_failed,
+      inbound_connection_id: ex.inbound_connection_id,
+      outbound_connection_id: ex.outbound_connection_id,
+      direction: ex.direction,
+      reverse_site_id: ex.reverse_site_id,
+      inserted_at: ex.created_at,
+      client_protocol: ex.client_protocol,
+      protocol_version: ex.protocol_version,
+      protocol_negotiated: ex.protocol_negotiated,
+      alpn_protocol: ex.alpn_protocol,
+      http2_stream_id: ex.http2_stream_id,
+      http2_multiplexed: ex.http2_multiplexed
+    }
+  end
+
+  # Raw bytes must never reach Jason.encode — a non-UTF-8 body 500ed this
+  # endpoint (Jason.EncodeError). Text ships verbatim; anything binary ships
+  # as base64 in the *_binary_body_base64 field.
+  defp body_json(text_body, binary_body) do
+    text = if is_binary(text_body) and String.valid?(text_body), do: text_body
+
+    binary =
+      cond do
+        is_binary(binary_body) -> Base.encode64(binary_body)
+        is_binary(text_body) and is_nil(text) -> Base.encode64(text_body)
+        true -> nil
+      end
+
+    {text, binary}
   end
 
   @doc """
@@ -718,49 +832,29 @@ defmodule ReactiveProxyWeb.TestController do
   }
   ```
   """
-  def get_exchange(conn, %{"id" => id}) do
-    # See list_exchanges — current_tenant was never assigned by the pipeline
-    {tenant_id, _role} = actor_tenant_and_role(conn)
+  def get_exchange(conn, %{"id" => id} = params) do
+    # Same tenant resolution as list_exchanges (?tenant_id= override,
+    # log_viewer scoping, UUID validation).
+    case resolve_exchange_tenant(conn, params) do
+      {:ok, tenant_id} ->
+        do_get_exchange(conn, id, tenant_id)
 
-    case ReactiveProxy.TrafficRepo.get(HttpExchange, id) do
-      nil ->
+      {:error, status, message} ->
         conn
-        |> put_status(:not_found)
-        |> json(%{error: "Exchange not found"})
+        |> put_status(status)
+        |> json(%{error: message})
+    end
+  end
 
+  defp do_get_exchange(conn, id, tenant_id) do
+    case ReactiveProxy.TrafficRepo.get(HttpExchange, id) do
       %{tenant_id: ^tenant_id} = exchange ->
         conn
         |> put_status(:ok)
-        |> json(%{
-          success: true,
-          exchange: %{
-            id: exchange.id,
-            tenant_id: exchange.tenant_id,
-            proxy_user_id: exchange.proxy_user_id,
-            method: exchange.method,
-            url: exchange.url,
-            status: exchange.status_code,
-            request_headers: exchange.request_headers,
-            response_headers: exchange.response_headers,
-            request_trailing_headers: exchange.request_trailing_headers,
-            response_trailing_headers: exchange.response_trailing_headers,
-            request_body: exchange.request_text_body || exchange.request_binary_body,
-            response_body: exchange.response_text_body || exchange.response_binary_body,
-            request_body_truncated: exchange.request_is_truncated,
-            response_body_truncated: exchange.response_is_truncated,
-            inserted_at: exchange.created_at,
-            client_protocol: exchange.client_protocol,
-            protocol_version: exchange.protocol_version,
-            protocol_negotiated: exchange.protocol_negotiated,
-            alpn_protocol: exchange.alpn_protocol,
-            http2_stream_id: exchange.http2_stream_id,
-            http2_multiplexed: exchange.http2_multiplexed,
-            rule_evaluation_mode: exchange.rule_evaluation_mode
-          }
-        })
+        |> json(%{success: true, exchange: exchange_json(exchange)})
 
-      _other_tenant ->
-        # Exchange exists but belongs to a different tenant - return 404
+      _nil_or_other_tenant ->
+        # Missing, or belongs to a different tenant — return 404 either way
         # to avoid leaking existence of other tenants' data
         conn
         |> put_status(:not_found)
