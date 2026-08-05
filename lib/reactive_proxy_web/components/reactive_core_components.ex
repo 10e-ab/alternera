@@ -940,7 +940,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           phx-click={@prev_event}
           phx-target={@target}
           phx-value-page={if @use_page_value, do: @prev_page, else: nil}
-          class="px-3 py-1.5 rounded-md bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600"
+          class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600"
         >
           Previous
         </button>
@@ -951,7 +951,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
           phx-click={@next_event}
           phx-target={@target}
           phx-value-page={if @use_page_value, do: @next_page, else: nil}
-          class="px-3 py-1.5 rounded-md bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600"
+          class="px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600"
         >
           Next
         </button>
