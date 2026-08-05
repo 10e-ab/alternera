@@ -49,10 +49,9 @@ defmodule ReactiveProxy.Accounts.Preparations.FreeModeAdminSignIn do
               "Free-mode sign-in: could not resolve the super-admin user for the \"admin\" login: #{inspect(reason)}"
             )
 
-            # Leave the query untouched: the identity "admin" matches no
-            # user's email, so the attempt fails with the generic
-            # authentication error.
-            query
+            # Fail closed: never fall through to a literal email match on
+            # "admin" — deny explicitly, same as the non-admin branch.
+            Ash.Query.filter(query, false)
         end
 
       _other ->
