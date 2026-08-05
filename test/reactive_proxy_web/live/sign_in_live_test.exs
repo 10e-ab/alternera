@@ -57,6 +57,17 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
       refute html =~ to_string(admin.email)
     end
 
+    test "survives a hand-crafted non-string email payload", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/sign-in")
+
+      view
+      |> element("#free-mode-sign-in-form")
+      |> render_submit(%{user: %{email: %{"x" => "1"}, password: "whatever"}})
+
+      assert has_element?(view, "#sign-in-error")
+      assert has_element?(view, "input[name='user[email]']")
+    end
+
     test "shows the same generic error when the email is used as login", %{
       conn: conn,
       admin: admin

@@ -128,10 +128,17 @@ defmodule ReactiveProxyWeb.SignInLive do
     # Keep the username as the user typed it. Never render the form's own
     # :email value here — the FreeModeAdminSignIn preparation rewrites that
     # argument to the super admin's real email, which must not leak into the
-    # page.
+    # page. Raw phx-submit payloads are not limited to what the form can
+    # produce, so only accept a binary.
+    username =
+      case params["email"] do
+        value when is_binary(value) -> value
+        _other -> ""
+      end
+
     socket
     |> assign(:auth_failed?, true)
-    |> assign(:username, params["email"] || "")
+    |> assign(:username, username)
     |> assign_free_mode_form()
   end
 

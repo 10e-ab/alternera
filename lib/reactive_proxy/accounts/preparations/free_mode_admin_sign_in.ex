@@ -31,12 +31,15 @@ defmodule ReactiveProxy.Accounts.Preparations.FreeModeAdminSignIn do
   end
 
   defp handle_free_mode(query) do
+    # Preparations run before argument casting is settled, so the raw value
+    # can be anything a client managed to submit (e.g. a map from a
+    # hand-crafted `user[email][x]=1` payload) — never assume a string.
     input =
-      query
-      |> Ash.Query.get_argument(:email)
-      |> to_string()
-      |> String.trim()
-      |> String.downcase()
+      case Ash.Query.get_argument(query, :email) do
+        %Ash.CiString{} = value -> value |> to_string() |> String.trim() |> String.downcase()
+        value when is_binary(value) -> value |> String.trim() |> String.downcase()
+        _other -> nil
+      end
 
     case input do
       "admin" ->
