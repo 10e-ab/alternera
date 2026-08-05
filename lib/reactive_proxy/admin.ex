@@ -78,16 +78,53 @@ defmodule ReactiveProxy.Admin do
         do_reset(user)
 
       {:error, :no_super_admin} ->
-        Logger.error("Admin password reset failed: no enabled super-admin user exists")
+        rescue_disabled_super_admin()
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  # Escape hatch: sign-in and the normal reset path only consider ENABLED
+  # super admins, so a disabled sole admin (e.g. self-disabled through an
+  # API integration) would otherwise be a permanent lockout. Shell access
+  # already owns the installation, so the console may re-enable.
+  defp rescue_disabled_super_admin do
+    User
+    |> Ash.Query.filter(is_super_admin == true)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.Query.limit(1)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, [user]} ->
+        Logger.warning("Console reset: re-enabling disabled super admin #{user.id}")
+
+        user
+        |> Ash.Changeset.for_update(:update_admin_status, %{disabled: false}, authorize?: false)
+        |> Ash.update()
+        |> case do
+          {:ok, user} ->
+            IO.puts("NOTE: the super-admin account was disabled; it has been re-enabled.")
+            do_reset(user)
+
+          {:error, error} ->
+            Logger.error("Failed to re-enable disabled super admin #{user.id}: #{inspect(error)}")
+            IO.puts("Failed to re-enable the disabled super-admin account: #{inspect(error)}")
+            {:error, error}
+        end
+
+      {:ok, []} ->
+        Logger.error("Admin password reset failed: no super-admin user exists")
 
         IO.puts(
-          "No enabled super-admin user exists. Run the seeds to create one (mix run priv/repo/seeds.exs)."
+          "No super-admin user exists. Run the seeds to create one (mix run priv/repo/seeds.exs)."
         )
 
         {:error, :no_super_admin}
 
-      {:error, _reason} = error ->
-        error
+      {:error, error} ->
+        Logger.error("Failed to look up a disabled super-admin user: #{inspect(error)}")
+        {:error, error}
     end
   end
 

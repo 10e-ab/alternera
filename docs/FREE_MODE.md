@@ -87,8 +87,11 @@ completes the forced change (and each new reset invalidates the previous
 print).
 
 The command also works on PRO installations — it resets the primary (oldest
-enabled) super admin and prints their email as the login. It never targets a
-disabled account; if no enabled super admin exists it fails with an error.
+enabled) super admin and prints their email as the login. If **no enabled**
+super admin exists (e.g. the sole admin's account was disabled through an
+API integration), the command re-enables the oldest disabled super admin as
+a documented escape hatch before resetting — shell access already owns the
+installation, and a disabled sole admin must never be a permanent lockout.
 
 The Free-mode sign-in page shows a short hint pointing at
 `mix reactive_proxy.reset_admin_password` in place of the "Forgot your

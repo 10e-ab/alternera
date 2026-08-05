@@ -54,15 +54,19 @@ defmodule ReactiveProxy.AdminTest do
     assert user.id == enabled.id
   end
 
-  test "errors when the only super admin is disabled" do
-    _disabled = create_user(%{is_super_admin: true, disabled: true})
+  test "re-enables and resets a disabled sole super admin (lockout escape hatch)" do
+    disabled = create_user(%{is_super_admin: true, disabled: true})
 
     output =
       capture_io(fn ->
-        assert {:error, :no_super_admin} = ReactiveProxy.Admin.reset_admin_password()
+        assert {:ok, %User{disabled: false}} = ReactiveProxy.Admin.reset_admin_password()
       end)
 
-    assert output =~ "No enabled super-admin user exists"
+    assert output =~ "was disabled; it has been re-enabled"
+    [_, new_password] = Regex.run(~r/Password: (\S+)/, output)
+
+    assert {:ok, %User{} = user} = sign_in(to_string(disabled.email), new_password)
+    assert user.id == disabled.id
   end
 
   test "console_reset_password refuses invocations that carry an actor" do
@@ -87,6 +91,6 @@ defmodule ReactiveProxy.AdminTest do
         assert {:error, :no_super_admin} = ReactiveProxy.Admin.reset_admin_password()
       end)
 
-    assert output =~ "No enabled super-admin user exists"
+    assert output =~ "No super-admin user exists"
   end
 end
