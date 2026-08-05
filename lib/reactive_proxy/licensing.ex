@@ -26,6 +26,15 @@ defmodule ReactiveProxy.Licensing do
     auth_profiles
   )a
 
+  # Features enabled by default even on the free tier. They keep their flag —
+  # the atom, every `feature_enabled?/1` call site, and the config override — so
+  # they can be re-gated later by simply removing them from this list. Absent an
+  # explicit `config :reactive_proxy, :features` override, they are always on
+  # (their fallback is `true` instead of `pro?()`).
+  @free_features ~w(
+    test_staleness
+  )a
+
   @doc """
   Returns `true` if the current installation has a PRO license.
   """
@@ -37,8 +46,9 @@ defmodule ReactiveProxy.Licensing do
   @doc """
   Check if a specific feature is enabled.
 
-  Defaults to `pro?()` for all features, but can be overridden
-  individually via config for future mid-tier or per-feature licensing.
+  Defaults to `pro?()`, except for `@free_features` which default to `true`
+  (enabled on the free tier). Either default can be overridden individually via
+  config for mid-tier or per-feature licensing.
 
       config :reactive_proxy, :features, %{compiled_rules: true}
 
@@ -63,7 +73,7 @@ defmodule ReactiveProxy.Licensing do
       end
 
     case value do
-      nil -> pro?()
+      nil -> feature in @free_features or pro?()
       val -> val == true
     end
   end

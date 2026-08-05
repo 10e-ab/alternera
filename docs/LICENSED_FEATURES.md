@@ -13,9 +13,14 @@ per-feature; verify against code before relying on any status here.
 
 - **Central check:** `ReactiveProxy.Licensing.feature_enabled?/1`
   (`lib/reactive_proxy/licensing.ex`). Each feature reads
-  `config :reactive_proxy, :features` per-feature and falls back to the global
-  `pro?()` flag (`config :reactive_proxy, :pro`, default `false`). On the free
-  tier every feature returns `false` unless individually overridden.
+  `config :reactive_proxy, :features` per-feature and falls back to a default. On
+  the free tier every feature returns `false` unless individually overridden —
+  **except** `@free_features`, which fall back to `true` (enabled on free).
+- **Free-by-default features:** `@free_features` in `lib/reactive_proxy/licensing.ex`
+  (currently `test_staleness`). These keep their flag — the atom, every
+  `feature_enabled?/1` call site, and the config override — so they can be re-gated
+  later by removing them from that list; a `%{feature => false}` override still
+  forces them off.
 - **Boot-safe variant:** `feature_enabled_at_boot?/1` reads a `persistent_term`
   snapshot taken at app start; used only in supervisor `init/1` (must not call
   `feature_enabled?/1` there).
@@ -54,7 +59,7 @@ Every feature falls into one of three categories:
 | `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
 | `scheduled_probes` | Automation only | The cron worker; manual runs are free | Run probes manually; no cron scheduling |
 | `scheduled_scenarios` | Automation only | The cron worker; manual/webhook/API runs are free | Run scenarios manually/webhook/MCP; no cron |
-| `test_staleness` | Fully gated | Both cron worker and manual "check for updates" | No staleness detection at all |
+| `test_staleness` | Free (flag retained) | Nothing — free by default; flag kept for re-gating | Full staleness detection (cron + manual) works on free |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
 | `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
 | `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
@@ -231,19 +236,24 @@ scenario execution are **not** gated.
   `lib/reactive_proxy_web/controllers/webhook_controller.ex:34` (webhook),
   `lib/reactive_proxy/mcp/testing_tools.ex:1001` (MCP)
 
-### `test_staleness` — Fully gated
+### `test_staleness` — Free (flag retained)
 
-Gates the `TestStalenessChecker` Oban worker (compares mock tests against newer
-exchanges, creates `TestUpdateCandidate` records). **Both** the cron run and the
-manual "Check for updates" button funnel through the same gated `perform/1` — the
-manual path builds a fake `Oban.Job` and calls `perform/1`, which returns bare
-`:ok` on free tier and produces no candidates. So the entire detection engine is
-off for free users.
+**Now free by default** — `test_staleness` is listed in `@free_features`, so
+`feature_enabled?(:test_staleness)` returns `true` even without a PRO license. The
+gate machinery below is intentionally kept intact (the flag, the call sites, the
+`TestUpdateCandidate` policy) so the feature can be re-gated later by removing it
+from `@free_features`; an explicit `config :reactive_proxy, :features,
+%{test_staleness: false}` override still forces it off.
 
-**Free tier:** No automatic staleness detection; manual "check for updates"
-produces nothing; tests never get `update_available` flags.
+The feature controls the `TestStalenessChecker` Oban worker (compares mock tests
+against newer exchanges, creates `TestUpdateCandidate` records) plus the manual
+"Check for updates" button — both funnel through the same `perform/1`, which now
+runs the real detection on the free tier.
 
-**Enforcement:**
+**Free tier:** Full staleness detection — the cron worker runs, "check for
+updates" produces candidates, and tests get `update_available` flags.
+
+**Enforcement (retained but currently open):**
 - `lib/reactive_proxy/workers/test_staleness_checker.ex:72` — worker `perform/1` gate
 - Manual path routes through the same gate:
   `lib/reactive_proxy_web/live/tests/tests_list_tab.ex:1080`
