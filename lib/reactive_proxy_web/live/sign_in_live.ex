@@ -78,6 +78,7 @@ defmodule ReactiveProxyWeb.SignInLive do
     |> assign(:subject_name, subject_name)
     |> assign(:auth_failed?, false)
     |> assign(:username, "")
+    |> assign(:reset_command, console_reset_command())
     # auth_path only needs the socket when no auth_routes_prefix is
     # configured; the router always passes one, so nil is safe here.
     |> assign(:fallback_action, auth_path(nil, subject_name, prefix, strategy, :sign_in))
@@ -127,6 +128,16 @@ defmodule ReactiveProxyWeb.SignInLive do
 
       {:error, _form} ->
         {:noreply, fail_sign_in(socket, params)}
+    end
+  end
+
+  # Source checkouts have Mix at runtime; compiled releases (Docker) don't —
+  # show the reset command that actually exists on this install.
+  defp console_reset_command do
+    if Code.ensure_loaded?(Mix) do
+      "mix reactive_proxy.reset_admin_password"
+    else
+      ~s(bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_password()")
     end
   end
 
@@ -234,8 +245,8 @@ defmodule ReactiveProxyWeb.SignInLive do
 
             <p class="mt-4 text-sm text-center text-gray-600 dark:text-slate-400">
               Forgot the password? Reset it from the server console:
-              <code class="font-mono text-gray-800 dark:text-slate-200">
-                mix reactive_proxy.reset_admin_password
+              <code class="font-mono break-all text-gray-800 dark:text-slate-200">
+                {@reset_command}
               </code>
             </p>
           </div>
