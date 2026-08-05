@@ -31,6 +31,11 @@ defmodule ReactiveProxy.AdminTest do
     assert {:ok, %User{} = user} = sign_in(to_string(admin.email), new_password)
     assert user.id == admin.id
     assert {:error, _} = sign_in(to_string(admin.email), @password)
+
+    # The printed password is temporary (forced change at next sign-in), and
+    # a reset closes any unclaimed first-run setup window.
+    assert user.must_change_password
+    refute user.setup_pending
   end
 
   test "picks the oldest enabled super admin" do

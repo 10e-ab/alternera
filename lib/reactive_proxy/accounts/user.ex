@@ -123,6 +123,45 @@ defmodule ReactiveProxy.Accounts.User do
                 strategy_name: :password, password_argument: :current_password}
 
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
+
+      # The user picked this password themselves — the forced-change gate
+      # (bootstrap/console-reset passwords) no longer applies.
+      change set_attribute(:must_change_password, false)
+    end
+
+    update :claim_initial_setup do
+      description """
+      One-shot first-run setup: sets the bootstrap admin's password on the
+      first visit to the web UI. Only valid while setup_pending is true —
+      the validation below makes a second claim impossible. Invoked with
+      `authorize?: false` from SetupLive (the caller is unauthenticated by
+      design; the flag is the gate). See docs/FREE_MODE.md.
+      """
+
+      require_atomic? false
+      accept []
+
+      argument :password, :string,
+        sensitive?: true,
+        allow_nil?: false,
+        constraints: [min_length: 8]
+
+      argument :password_confirmation, :string, sensitive?: true, allow_nil?: false
+
+      validate confirm(:password, :password_confirmation)
+
+      validate fn changeset, _context ->
+        if changeset.data.setup_pending do
+          :ok
+        else
+          Logger.warning("Refused claim_initial_setup: installation is already set up")
+          {:error, message: "this installation is already set up"}
+        end
+      end
+
+      change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
+      change set_attribute(:setup_pending, false)
+      change set_attribute(:must_change_password, false)
     end
 
     update :console_reset_password do
@@ -156,6 +195,12 @@ defmodule ReactiveProxy.Accounts.User do
       end
 
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
+
+      # The new password was printed to stdout (possibly captured by log
+      # shipping) — force the user to replace it at next sign-in. A printed
+      # password also supersedes an unclaimed first-run setup window.
+      change set_attribute(:must_change_password, true)
+      change set_attribute(:setup_pending, false)
     end
 
     update :update do
@@ -407,6 +452,9 @@ defmodule ReactiveProxy.Accounts.User do
 
       # Generates an authentication token for the user
       change AshAuthentication.GenerateTokenChange
+
+      # The user picked this password themselves.
+      change set_attribute(:must_change_password, false)
     end
 
     read :sign_in_with_api_key do
@@ -587,6 +635,29 @@ defmodule ReactiveProxy.Accounts.User do
       description "Whether this user account is disabled"
       default false
       public? true
+    end
+
+    attribute :must_change_password, :boolean do
+      description """
+      Forces a password change on the next web sign-in. Set for passwords
+      that were printed in the open (console reset); cleared when the user
+      sets a password themselves.
+      """
+
+      default false
+      allow_nil? false
+    end
+
+    attribute :setup_pending, :boolean do
+      description """
+      First-run setup: the seeds create the bootstrap admin with an unusable
+      random password and this flag set; the first visit to the web UI claims
+      the installation by setting a real password (claim_initial_setup),
+      which clears it. Never true again afterwards.
+      """
+
+      default false
+      allow_nil? false
     end
 
     attribute :timezone, :string do

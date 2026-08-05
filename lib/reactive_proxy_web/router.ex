@@ -41,6 +41,7 @@ defmodule ReactiveProxyWeb.Router do
     plug :put_secure_browser_headers
     plug ReactiveProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
+    plug :require_password_changed
   end
 
   pipeline :api_public do
@@ -150,6 +151,8 @@ defmodule ReactiveProxyWeb.Router do
       # on_mount {ReactiveProxyWeb.LiveUserAuth, :live_no_user}
 
       live "/", ProxyMonitorLive, :index
+      live "/change-password", ChangePasswordLive, :index
+      live "/setup", SetupLive, :index
       live "/monitor", ProxyMonitorLive, :index
       live "/search", SearchLive, :index
       live "/settings", SettingsLive, :index
@@ -497,6 +500,27 @@ defmodule ReactiveProxyWeb.Router do
 
       live_dashboard "/dashboard", metrics: ReactiveProxyWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
+    end
+  end
+
+  # Bootstrap/console-reset passwords must be replaced before anything else
+  # is reachable (see User.must_change_password). Covers the dead render and
+  # controller routes; LiveUserAuth enforces the same gate on live mounts.
+  defp require_password_changed(conn, _opts) do
+    user = conn.assigns[:current_user]
+
+    exempt? =
+      Enum.any?(
+        ["/change-password", "/auth", "/sign-in", "/sign-out"],
+        &String.starts_with?(conn.request_path, &1)
+      )
+
+    if user && user.must_change_password && not exempt? do
+      conn
+      |> Phoenix.Controller.redirect(to: "/change-password")
+      |> Plug.Conn.halt()
+    else
+      conn
     end
   end
 

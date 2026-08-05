@@ -52,6 +52,20 @@ defmodule ReactiveProxy.Admin do
   end
 
   @doc """
+  True while the installation is unclaimed: the bootstrap super admin still
+  carries `setup_pending` (the seeds create it that way; the first visit to
+  `/setup` claims the install by setting a password). Errors count as claimed
+  — a DB hiccup must not reopen the setup window.
+  """
+  @spec setup_pending?() :: boolean()
+  def setup_pending? do
+    case super_admin() do
+      {:ok, user} -> user.setup_pending
+      {:error, _reason} -> false
+    end
+  end
+
+  @doc """
   Resets the super admin's password to a freshly generated one and prints it.
 
   All of the user's existing sessions and tokens are revoked — the
@@ -113,6 +127,7 @@ defmodule ReactiveProxy.Admin do
       Password: #{password}
 
     All existing sessions for this user have been signed out.
+    A new password must be set at first sign-in.
     =====================================
     """)
   end

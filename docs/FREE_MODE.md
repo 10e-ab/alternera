@@ -37,6 +37,20 @@ The page itself is `ReactiveProxyWeb.SignInLive`, wired via
 `sign_in_route live_view: ...` in the router. It renders the stock
 AshAuthentication component for PRO and the username form for Free mode.
 
+## First-run setup (no seeded password)
+
+The seeds create the bootstrap admin with an **unusable random password**
+(never printed anywhere) and `setup_pending: true`. While that flag is set,
+the sign-in page redirects to `/setup`, where the first visitor claims the
+installation by setting the administrator password (the one-shot
+`claim_initial_setup` action — a second claim is impossible, and a console
+password reset also closes the window). Afterwards sign in as `admin`
+(Free mode) or the admin email (PRO).
+
+**Complete setup before exposing the instance to a network**: until the
+install is claimed, the first visitor to the web UI owns it. The claim is
+logged with the client IP.
+
 ## Password recovery (no email required)
 
 Free mode has no email-based password reset — the reset actions themselves are
@@ -62,15 +76,15 @@ docker exec <container> bin/reactive_proxy rpc "ReactiveProxy.Admin.reset_admin_
 
 The command generates a fresh random password, prints it once to stdout, and
 revokes **all** of the user's existing sessions and tokens (the
-`log_out_everywhere` add-on applies on every password change). Change the
-printed password after signing in via the in-app password change (profile →
-security), which requires the current password but no email.
+`log_out_everywhere` add-on applies on every password change).
 
-Note that stdout may be captured by log shipping (`docker logs`, journald,
-etc.), so the printed password can persist in log storage and be visible to
-anyone with log access. Treat it as a temporary credential: sign in and
-change it immediately (which revokes it), or simply run the command again —
-each run invalidates the previous password.
+The printed password is explicitly temporary: the reset sets
+`must_change_password`, so the next web sign-in is forced through
+`/change-password` before anything else is reachable. That also defuses the
+stdout caveat — the output may be captured by log shipping (`docker logs`,
+journald), but a captured password stops working the moment the user
+completes the forced change (and each new reset invalidates the previous
+print).
 
 The command also works on PRO installations — it resets the primary (oldest
 enabled) super admin and prints their email as the login. It never targets a

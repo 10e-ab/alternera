@@ -29,6 +29,16 @@ defmodule ReactiveProxyWeb.SignInLive do
 
   @impl true
   def mount(_params, session, socket) do
+    if ReactiveProxy.Admin.setup_pending?() do
+      # Fresh installation: no password exists yet — first-run setup claims
+      # the install by setting one.
+      {:ok, redirect(socket, to: ~p"/setup")}
+    else
+      mount_sign_in(session, socket)
+    end
+  end
+
+  defp mount_sign_in(session, socket) do
     overrides = Map.get(session, "overrides", [AshAuthentication.Phoenix.Overrides.Default])
 
     socket =
