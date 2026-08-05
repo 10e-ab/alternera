@@ -73,4 +73,42 @@ defmodule ReactiveProxyWeb.DisabledUserSessionTest do
     # waiting for a socket reconnect.
     assert_redirect(view, "/sign-in")
   end
+
+  test "a connected LiveView is force-redirected when the password changes", %{conn: conn} do
+    user = create_user(%{})
+
+    {:ok, signed_in} =
+      User
+      |> Ash.Query.for_read(
+        :sign_in_with_password,
+        %{email: to_string(user.email), password: @password},
+        context: %{private: %{ash_authentication?: true}}
+      )
+      |> Ash.read_one(authorize?: false)
+
+    conn =
+      conn
+      |> Phoenix.ConnTest.init_test_session(%{})
+      |> AuthPlugHelpers.store_in_session(signed_in)
+
+    {:ok, view, _html} = live(conn, "/monitor")
+
+    # e.g. a console reset, or the owner rotating a compromised password in
+    # another tab — token revocation alone would leave this socket working.
+    {:ok, user_with_password} = Ash.get(User, user.id, authorize?: false)
+
+    Ash.update!(
+      user_with_password,
+      %{
+        current_password: @password,
+        password: "rotated-password-1",
+        password_confirmation: "rotated-password-1"
+      },
+      action: :change_password,
+      actor: user,
+      authorize?: false
+    )
+
+    assert_redirect(view, "/sign-in")
+  end
 end

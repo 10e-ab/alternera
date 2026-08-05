@@ -127,6 +127,7 @@ defmodule ReactiveProxy.Accounts.User do
       # The user picked this password themselves — the forced-change gate
       # (bootstrap/console-reset passwords) no longer applies.
       change set_attribute(:must_change_password, false)
+      change ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked
     end
 
     update :claim_initial_setup do
@@ -234,6 +235,7 @@ defmodule ReactiveProxy.Accounts.User do
       # password also supersedes an unclaimed first-run setup window.
       change set_attribute(:must_change_password, true)
       change set_attribute(:setup_pending, false)
+      change ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked
     end
 
     update :update do
@@ -488,6 +490,7 @@ defmodule ReactiveProxy.Accounts.User do
 
       # The user picked this password themselves.
       change set_attribute(:must_change_password, false)
+      change ReactiveProxy.Accounts.Changes.BroadcastSessionsRevoked
     end
 
     read :sign_in_with_api_key do

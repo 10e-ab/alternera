@@ -241,7 +241,8 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     end
   end
 
-  defp handle_user_status_info(:user_disabled, socket) do
+  defp handle_user_status_info(status, socket)
+       when status in [:user_disabled, :sessions_revoked] do
     {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
   end
 
