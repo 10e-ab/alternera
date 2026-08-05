@@ -92,9 +92,12 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   def parse_query_string(query_string) when is_binary(query_string) do
     query_string
-    |> String.split("&")
+    |> String.split("&", trim: true)
     |> Enum.reduce(%{}, fn param, acc ->
       case String.split(param, "=", parts: 2) do
+        ["", _value] ->
+          acc
+
         [key, value] ->
           Map.put(acc, URI.decode_www_form(key), URI.decode_www_form(value))
 

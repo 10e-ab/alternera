@@ -284,6 +284,10 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
     attribute :close_reason, :atom do
       description "Why the connection closed"
 
+      # Must cover every reason ConnectionRecorder.record_inbound_close/3 is
+      # called with — the recorder writes the column via schemaless Ecto, so
+      # this constraint is only enforced (and can only reject) on Ash
+      # reads/writes of rows the recorder already stored.
       constraints one_of: [
                     :normal,
                     :idle_timeout,
@@ -292,7 +296,12 @@ defmodule ReactiveProxy.Proxy.InboundConnection do
                     :killed,
                     :handshake_error,
                     :upstream_connection_failed,
-                    :server_restart
+                    :server_restart,
+                    :invalid_h2_preface,
+                    :h2_preface_timeout,
+                    :closed_before_preface,
+                    :h2_preface_error,
+                    :ssrf_blocked
                   ]
     end
 

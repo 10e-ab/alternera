@@ -318,6 +318,7 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
   defp format_value({:utf8String, value}), do: value
   defp format_value({:printableString, value}), do: to_string(value)
   defp format_value(value) when is_binary(value), do: value
+  defp format_value(value) when is_list(value), do: List.to_string(value)
   defp format_value(value), do: inspect(value)
 
   # Extract validity dates

@@ -234,6 +234,7 @@ defmodule ReactiveProxy.SSL.CertificateParser do
   defp extract_string_value({:universalString, value}), do: to_string(value)
   defp extract_string_value({:bmpString, value}), do: to_string(value)
   defp extract_string_value(value) when is_binary(value), do: value
+  defp extract_string_value(value) when is_list(value), do: List.to_string(value)
   defp extract_string_value(value), do: inspect(value)
 
   # Parse time from ASN.1 time format
