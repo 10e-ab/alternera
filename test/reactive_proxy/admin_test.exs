@@ -60,6 +60,20 @@ defmodule ReactiveProxy.AdminTest do
     assert output =~ "No enabled super-admin user exists"
   end
 
+  test "console_reset_password refuses invocations that carry an actor" do
+    admin = create_user(%{is_super_admin: true})
+
+    assert {:error, error} =
+             admin
+             |> Ash.Changeset.for_update(:console_reset_password, %{password: "newpassword123"},
+               actor: admin,
+               authorize?: false
+             )
+             |> Ash.update()
+
+    assert inspect(error) =~ "server console"
+  end
+
   test "errors when no super admin exists" do
     _regular_user = create_user(%{})
 

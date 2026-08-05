@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.DisabledUserSessionTest do
   """
   use ReactiveProxyWeb.ConnCase, async: true
 
+  import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   alias AshAuthentication.Plug.Helpers, as: AuthPlugHelpers
@@ -45,5 +46,31 @@ defmodule ReactiveProxyWeb.DisabledUserSessionTest do
 
     resp = get(conn, "/monitor")
     assert redirected_to(resp) == "/sign-in"
+  end
+
+  test "a connected LiveView is force-redirected the moment the user is disabled", %{conn: conn} do
+    user = create_user(%{})
+
+    {:ok, signed_in} =
+      User
+      |> Ash.Query.for_read(
+        :sign_in_with_password,
+        %{email: to_string(user.email), password: @password},
+        context: %{private: %{ash_authentication?: true}}
+      )
+      |> Ash.read_one(authorize?: false)
+
+    conn =
+      conn
+      |> init_test_session(%{})
+      |> AuthPlugHelpers.store_in_session(signed_in)
+
+    {:ok, view, _html} = live(conn, "/monitor")
+
+    Ash.update!(user, %{disabled: true}, action: :update_admin_status, authorize?: false)
+
+    # The disable broadcast reaches the mounted LiveView and kills it without
+    # waiting for a socket reconnect.
+    assert_redirect(view, "/sign-in")
   end
 end

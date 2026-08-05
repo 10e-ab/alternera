@@ -129,12 +129,12 @@ defmodule ReactiveProxy.Accounts.User do
       description """
       Reset a user's password from the server console (mix task, remote rpc or
       release eval) — see `ReactiveProxy.Admin.reset_admin_password/0`.
-      Intended to be called with `authorize?: false` from operator-run code.
-      No non-bypass policy authorizes it and it is not exposed via JSON:API,
-      MCP or GraphQL; note however that the super-admin and system-actor
-      BYPASSES do authorize it like any other action, so a super admin can
-      invoke it through AshAdmin (mounted in dev/test only, behind
-      dev_routes). The log_out_everywhere add-on revokes all of the user's
+      Called with `authorize?: false` and NO actor from operator-run code.
+      Console-only is enforced, not just documented: the validation below
+      refuses any invocation that carries an actor, so the super-admin and
+      system-actor policy bypasses cannot reach it through AshAdmin or any
+      other actor-carrying surface. It is also not exposed via JSON:API, MCP
+      or GraphQL. The log_out_everywhere add-on revokes all of the user's
       tokens on this change, like any other password change.
       """
 
@@ -145,6 +145,15 @@ defmodule ReactiveProxy.Accounts.User do
         sensitive?: true,
         allow_nil?: false,
         constraints: [min_length: 8]
+
+      validate fn _changeset, context ->
+        if is_nil(context.actor) do
+          :ok
+        else
+          Logger.warning("Refused console_reset_password invoked with an actor — console-only")
+          {:error, message: "this action can only be run from the server console"}
+        end
+      end
 
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
     end

@@ -75,6 +75,9 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       # Load persistent notifications and subscribe to updates
       socket = load_and_subscribe_notifications(socket)
 
+      # Kill this LiveView if the user is disabled while it is connected
+      socket = subscribe_to_user_status(socket)
+
       # Load user tenant memberships on connected mount only — the tenant_switcher
       # component already has a nil fallback that re-queries on its own if needed,
       # so there is no benefit to running this DB query on the initial HTTP render.
@@ -198,6 +201,29 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       socket
     end
   end
+
+  # An already-connected LiveView never re-runs get_by_subject, so without
+  # this a disabled user's mounted LiveViews would keep working until the
+  # socket happens to reconnect. LogOutEverywhereOnDisable broadcasts on this
+  # topic when an account is disabled.
+  defp subscribe_to_user_status(socket) do
+    if connected?(socket) do
+      Phoenix.PubSub.subscribe(
+        ReactiveProxy.PubSub,
+        "user_status:#{socket.assigns.current_user.id}"
+      )
+
+      attach_hook(socket, :user_status, :handle_info, &handle_user_status_info/2)
+    else
+      socket
+    end
+  end
+
+  defp handle_user_status_info(:user_disabled, socket) do
+    {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/sign-in")}
+  end
+
+  defp handle_user_status_info(_message, socket), do: {:cont, socket}
 
   defp load_pending_notifications(tenant_id) do
     actor = ReactiveProxy.SystemActor.new()

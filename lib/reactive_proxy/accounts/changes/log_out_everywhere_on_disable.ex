@@ -9,6 +9,11 @@ defmodule ReactiveProxy.Accounts.Changes.LogOutEverywhereOnDisable do
   before the disable can never be used again — even if the account is later
   re-enabled, old sessions stay dead and the user must sign in afresh.
 
+  Also broadcasts `:user_disabled` on the `"user_status:<id>"` PubSub topic:
+  already-connected LiveViews never re-run the session lookup, so
+  `ReactiveProxyWeb.LiveUserAuth` subscribes and force-redirects them to the
+  sign-in page immediately instead of waiting for a socket reconnect.
+
   Mirrors `AshAuthentication.AddOn.LogOutEverywhere.OnPasswordChange`, which
   does the same on password changes.
   """
@@ -30,6 +35,20 @@ defmodule ReactiveProxy.Accounts.Changes.LogOutEverywhereOnDisable do
                Ash.Context.to_opts(context)
              ) do
           :ok ->
+            # Token revocation only bites on the next request; connected
+            # LiveViews must be told to die now (LiveUserAuth subscribes).
+            case Phoenix.PubSub.broadcast(
+                   ReactiveProxy.PubSub,
+                   "user_status:#{user.id}",
+                   :user_disabled
+                 ) do
+              :ok ->
+                :ok
+
+              {:error, error} ->
+                Logger.error("Failed to broadcast disable for user #{user.id}: #{inspect(error)}")
+            end
+
             {:ok, user}
 
           {:error, error} ->
