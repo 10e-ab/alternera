@@ -47,8 +47,20 @@ defmodule ReactiveProxy.ExportImport.Archive do
         type_dir = to_string(test.type) <> "s"
         filename = "tests/#{type_dir}/#{sanitize_filename(test.name || test.id)}.yaml"
 
-        # Collect large bodies
-        {_body_val, new_bodies} = Exporter.extract_body(test.response_text_body, :text)
+        # Collect referenced bodies for both sides (file-stored bodies are read
+        # back from disk; binary bodies are always referenced, never inlined)
+        new_bodies =
+          Enum.reduce([:response, :request], %{}, fn side, acc ->
+            case Exporter.effective_body(test, side) do
+              nil ->
+                acc
+
+              {kind, body} ->
+                {_body_val, refs} = Exporter.extract_body(body, kind)
+                Map.merge(acc, refs)
+            end
+          end)
+
         acc_bodies = Map.merge(acc_bodies, new_bodies)
 
         {[{filename, Exporter.to_yaml(test_map)} | acc_files], acc_bodies}

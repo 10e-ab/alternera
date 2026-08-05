@@ -20,6 +20,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
 
       assert result["format_version"] == 1
       assert result["resource_type"] == "test"
+      assert result["id"] == test.id
       assert result["name"] == test.name
       assert result["type"] == "mock"
       assert result["priority"] == 100

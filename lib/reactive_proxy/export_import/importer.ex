@@ -5,7 +5,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   require Logger
 
-  alias ReactiveProxy.ExportImport.{Archive, Format}
+  alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.RoutingRules.RoutingRule
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -99,23 +99,32 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp resolve_body_refs(test, bodies) when is_map(test) and map_size(bodies) > 0 do
+    test
+    |> resolve_body_ref("response", bodies)
+    |> resolve_body_ref("request", bodies)
+  end
+
+  defp resolve_body_refs(test, _bodies), do: test
+
+  defp resolve_body_ref(test, section, bodies) do
     case test do
-      %{"response_text_body" => %{"body_ref" => "sha256:" <> hash}} ->
+      %{^section => %{"body" => %{"body_ref" => "sha256:" <> hash}} = section_map} ->
         case Map.get(bodies, hash) do
           nil ->
-            Logger.warning("Body reference sha256:#{hash} not found in archive for test")
+            Logger.warning(
+              "Body reference sha256:#{hash} not found in archive for test #{inspect(test["name"])} (#{section})"
+            )
+
             test
 
           body_data ->
-            Map.put(test, "response_text_body", body_data)
+            Map.put(test, section, Map.put(section_map, "body", body_data))
         end
 
       _ ->
         test
     end
   end
-
-  defp resolve_body_refs(test, _bodies), do: test
 
   defp normalize_single(%{"resource_type" => "test"} = data) do
     %{format_version: data["format_version"] || 1, settings: nil, rules: [], tests: [data]}
@@ -191,19 +200,21 @@ defmodule ReactiveProxy.ExportImport.Importer do
           []
       end
 
+    existing_by_id = Map.new(existing_tests, fn t -> {t.id, t} end)
+
     existing_by_name =
       Map.new(existing_tests, fn t -> {t.name, t} end)
 
     {summary, changes, errors} =
       Enum.reduce(tests, {summary, changes, errors}, fn test_data, {sum, ch, errs} ->
         name = test_data["name"]
+        existing = find_existing(test_data, existing_by_id, existing_by_name)
 
         cond do
           name == nil ->
             {sum, ch, ["Test missing required field: name" | errs]}
 
-          Map.has_key?(existing_by_name, name) ->
-            existing = existing_by_name[name]
+          existing != nil ->
             diff = compute_test_diff(test_data, existing)
 
             if map_size(diff) == 0 do
@@ -244,19 +255,21 @@ defmodule ReactiveProxy.ExportImport.Importer do
           []
       end
 
+    existing_by_id = Map.new(existing_rules, fn r -> {r.id, r} end)
+
     existing_by_name =
       Map.new(existing_rules, fn r -> {r.name, r} end)
 
     {summary, changes, errors} =
       Enum.reduce(rules, {summary, changes, errors}, fn rule_data, {sum, ch, errs} ->
         name = rule_data["name"]
+        existing = find_existing(rule_data, existing_by_id, existing_by_name)
 
         cond do
           name == nil ->
             {sum, ch, ["Rule missing required field: name" | errs]}
 
-          Map.has_key?(existing_by_name, name) ->
-            existing = existing_by_name[name]
+          existing != nil ->
             diff = compute_rule_diff(rule_data, existing)
 
             if map_size(diff) == 0 do
@@ -276,7 +289,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp compute_test_diff(imported_data, existing) do
+    # "name" matters for id-matched records: they can carry a rename,
+    # which update mode will apply — the preview must show it
     field_mappings = [
+      {"name", :name},
       {"priority", :priority},
       {"enabled", :enabled},
       {"description", :description},
@@ -288,7 +304,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
     response_mappings = [
       {["response", "status_code"], :status_code},
       {["response", "delay_ms"], :response_delay_ms},
-      {["response", "body"], :response_text_body},
       {["response", "content_type"], :response_content_type},
       {["response", "headers"], :response_headers}
     ]
@@ -298,14 +313,85 @@ defmodule ReactiveProxy.ExportImport.Importer do
         compare_field(acc, import_key, imported_data[import_key], Map.get(existing, existing_key))
       end)
 
-    Enum.reduce(response_mappings, diff, fn {import_path, existing_key}, acc ->
-      imported_val = get_in(imported_data, import_path)
-      compare_field(acc, List.last(import_path), imported_val, Map.get(existing, existing_key))
-    end)
+    # Distinct keys from the response side ("content_type" vs "request_content_type")
+    request_mappings = [
+      {"request_content_type", ["request", "content_type"], :request_content_type},
+      {"request_headers", ["request", "headers"], :request_headers},
+      {"query_params", ["request", "query_params"], :query_params}
+    ]
+
+    diff =
+      Enum.reduce(response_mappings, diff, fn {import_path, existing_key}, acc ->
+        imported_val = get_in(imported_data, import_path)
+        compare_field(acc, List.last(import_path), imported_val, Map.get(existing, existing_key))
+      end)
+
+    diff =
+      Enum.reduce(request_mappings, diff, fn {key, import_path, existing_key}, acc ->
+        compare_field(
+          acc,
+          key,
+          get_in(imported_data, import_path),
+          Map.get(existing, existing_key)
+        )
+      end)
+
+    diff
+    |> compare_body_field(imported_data, existing, "response")
+    |> compare_body_field(imported_data, existing, "request")
+  end
+
+  # Bodies need the storage-aware read (file-stored content lives on disk, not
+  # in the *_text_body attribute). Text bodies get a content diff; binary
+  # bodies are only compared for equality and summarized (size + hash) —
+  # rendering raw bytes as a diff is useless.
+  defp compare_body_field(diff, imported_data, existing, section) do
+    case get_in(imported_data, [section, "body"]) do
+      nil ->
+        diff
+
+      imported_body ->
+        key = if section == "response", do: "body", else: "request_body"
+        side = if section == "response", do: :response, else: :request
+
+        existing_body =
+          case Exporter.effective_body(existing, side) do
+            {_kind, body} -> body
+            nil -> nil
+          end
+
+        if binary_body?(imported_data, section, imported_body, existing_body) do
+          if imported_body == existing_body do
+            diff
+          else
+            Map.put(diff, key, %{
+              from: describe_binary(existing_body),
+              to: describe_binary(imported_body)
+            })
+          end
+        else
+          compare_field(diff, key, imported_body, existing_body)
+        end
+    end
+  end
+
+  defp binary_body?(imported_data, section, imported_body, existing_body) do
+    get_in(imported_data, [section, "body_encoding"]) == "binary" or
+      (is_binary(imported_body) and not String.valid?(imported_body)) or
+      (is_binary(existing_body) and not String.valid?(existing_body))
+  end
+
+  defp describe_binary(nil), do: "(no body)"
+  defp describe_binary(body) when is_map(body), do: "(unresolved body reference)"
+
+  defp describe_binary(body) do
+    hash = body |> Exporter.body_hash() |> binary_part(0, 12)
+    "binary body (#{byte_size(body)} bytes, sha256:#{hash}…)"
   end
 
   defp compute_rule_diff(imported_data, existing) do
     field_mappings = [
+      {"name", :name},
       {"host_pattern", :host_pattern},
       {"priority", :priority},
       {"enabled", :enabled},
@@ -320,6 +406,16 @@ defmodule ReactiveProxy.ExportImport.Importer do
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
       compare_field(acc, import_key, imported_data[import_key], Map.get(existing, existing_key))
     end)
+  end
+
+  # Match an imported entry to an existing record: by exported id when present
+  # (names are not unique — auto-created mocks/probes are named by URL), falling
+  # back to name for exports that predate the id field.
+  defp find_existing(data, existing_by_id, existing_by_name) do
+    case Map.fetch(existing_by_id, data["id"]) do
+      {:ok, existing} -> existing
+      :error -> Map.get(existing_by_name, data["name"])
+    end
   end
 
   defp compare_field(acc, _key, nil, _existing), do: acc
@@ -348,11 +444,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
           []
       end
 
+    existing_by_id = Map.new(existing_tests, fn t -> {t.id, t} end)
     existing_by_name = Map.new(existing_tests, fn t -> {t.name, t} end)
 
     Enum.reduce(tests, results, fn test_data, acc ->
       name = test_data["name"]
-      existing = Map.get(existing_by_name, name)
+      existing = find_existing(test_data, existing_by_id, existing_by_name)
 
       case {existing, mode} do
         {nil, _} ->
@@ -392,11 +489,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
           []
       end
 
+    existing_by_id = Map.new(existing_rules, fn r -> {r.id, r} end)
     existing_by_name = Map.new(existing_rules, fn r -> {r.name, r} end)
 
     Enum.reduce(rules, results, fn rule_data, acc ->
       name = rule_data["name"]
-      existing = Map.get(existing_by_name, name)
+      existing = find_existing(rule_data, existing_by_id, existing_by_name)
 
       case {existing, mode} do
         {nil, _} ->
@@ -525,6 +623,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     params =
       build_test_base_params(data)
       |> Map.merge(build_test_response_params(data))
+      |> maybe_merge_request_params(data)
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
     opts = build_ash_opts(tenant_id, actor)
@@ -533,6 +632,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
     |> Ash.Changeset.for_update(:update, params, opts)
     |> Ash.update(Keyword.take(opts, [:tenant]))
   end
+
+  # A doc without a "request" section makes no statement about the request
+  # side — merging the builder's %{} defaults would wipe existing
+  # request_headers/query_params on update.
+  defp maybe_merge_request_params(params, %{"request" => request} = data) when is_map(request) do
+    Map.merge(params, build_test_request_params(data))
+  end
+
+  defp maybe_merge_request_params(params, _data), do: params
 
   defp create_rule_from_import(data, tenant_id, actor) do
     params =
@@ -577,20 +685,67 @@ defmodule ReactiveProxy.ExportImport.Importer do
     %{
       status_code: get_in(data, ["response", "status_code"]) || 200,
       response_delay_ms: get_in(data, ["response", "delay_ms"]) || 0,
-      response_text_body: get_in(data, ["response", "body"]),
       response_content_type: get_in(data, ["response", "content_type"]),
       response_headers: get_in(data, ["response", "headers"]) || %{}
     }
+    # The resource's create/update hooks derive response_storage_type from
+    # whichever body attribute changes, so no explicit storage type here
+    |> Map.merge(
+      body_params(data, "response", %{
+        text: :response_text_body,
+        binary: :response_binary_body,
+        storage: nil
+      })
+    )
   end
 
   defp build_test_request_params(data) do
     %{
-      request_text_body: get_in(data, ["request", "body"]),
       request_content_type: get_in(data, ["request", "content_type"]),
       request_headers: get_in(data, ["request", "headers"]) || %{},
       query_params: get_in(data, ["request", "query_params"]) || %{}
     }
+    # No resource hook derives request_storage_type, so set it explicitly —
+    # otherwise an update onto a previously file-stored request body would
+    # leave readers pointed at the stale file
+    |> Map.merge(
+      body_params(data, "request", %{
+        text: :request_text_body,
+        binary: :request_binary_body,
+        storage: :request_storage_type
+      })
+    )
   end
+
+  # An unresolved body_ref map means the archive's bodies/ entry was missing (or
+  # a single-file YAML referenced an external body) — never cast it into a body
+  # attribute. Bodies marked "body_encoding": "binary" target the binary
+  # attribute; everything else is text.
+  defp body_params(data, section, keys) do
+    case get_in(data, [section, "body"]) do
+      nil ->
+        %{keys.text => nil}
+
+      %{"body_ref" => ref} ->
+        Logger.warning(
+          "Unresolved body reference #{inspect(ref)} for test #{inspect(data["name"])} — importing without #{section} body"
+        )
+
+        %{keys.text => nil}
+
+      body ->
+        if get_in(data, [section, "body_encoding"]) == "binary" do
+          %{keys.binary => body}
+          |> maybe_put_storage(keys.storage, :inline_binary)
+        else
+          %{keys.text => body}
+          |> maybe_put_storage(keys.storage, :inline_text)
+        end
+    end
+  end
+
+  defp maybe_put_storage(params, nil, _value), do: params
+  defp maybe_put_storage(params, key, value), do: Map.put(params, key, value)
 
   defp build_rule_params(data) do
     %{

@@ -85,7 +85,7 @@ defmodule ReactiveProxyWeb.ImportLive do
       current_user={@current_user}
       current_uri="/import"
     >
-      <div class="max-w-4xl mx-auto">
+      <div class="w-full">
         <div class="mb-6">
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Import</h1>
           <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-400">

@@ -76,53 +76,39 @@ defmodule ReactiveProxyWeb.Components.VersionDiff do
     diff_lines = DiffHelper.compute_diff(to_string(assigns.from), to_string(assigns.to))
     assigns = assign(assigns, :diff_lines, diff_lines)
 
-    ~H"""
-    <div class="font-mono text-xs space-y-0 overflow-x-auto">
-      <div
-        :for={{type, line} <- @diff_lines}
-        class={[
-          "px-2 py-0.5 whitespace-pre",
-          type == :added && "bg-green-50 dark:bg-green-900/20 text-green-800 dark:text-green-300",
-          type == :removed && "bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300",
-          type == :equal && "text-gray-600 dark:text-gray-400",
-          type == :separator && "text-gray-400 dark:text-gray-500 italic"
-        ]}
-      >
-        <span :if={type == :added}>+ </span>
-        <span :if={type == :removed}>- </span>
-        <span :if={type == :equal}>&nbsp; </span>
-        {line}
-      </div>
-    </div>
-    """
+    render_diff_lines(assigns)
   end
 
   defp render_map_diff(assigns) do
-    from_str = format_map(assigns.from)
-    to_str = format_map(assigns.to)
-    diff_lines = DiffHelper.compute_diff(from_str, to_str)
+    diff_lines = DiffHelper.compute_diff(format_map(assigns.from), format_map(assigns.to))
     assigns = assign(assigns, :diff_lines, diff_lines)
 
+    render_diff_lines(assigns)
+  end
+
+  # One <pre> per line: HEEx leaves <pre> content untouched, so the +/- marker
+  # and the line stay on the same rendered line with no template whitespace.
+  defp render_diff_lines(assigns) do
     ~H"""
-    <div class="font-mono text-xs space-y-0 overflow-x-auto">
-      <div
+    <div class="font-mono text-xs overflow-x-auto">
+      <pre
         :for={{type, line} <- @diff_lines}
         class={[
-          "px-2 py-0.5 whitespace-pre",
+          "px-2 py-0.5",
           type == :added && "bg-green-50 dark:bg-green-900/20 text-green-800 dark:text-green-300",
           type == :removed && "bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300",
           type == :equal && "text-gray-600 dark:text-gray-400",
           type == :separator && "text-gray-400 dark:text-gray-500 italic"
         ]}
-      >
-        <span :if={type == :added}>+ </span>
-        <span :if={type == :removed}>- </span>
-        <span :if={type == :equal}>&nbsp; </span>
-        {line}
-      </div>
+      >{line_marker(type)}{line}</pre>
     </div>
     """
   end
+
+  defp line_marker(:added), do: "+ "
+  defp line_marker(:removed), do: "- "
+  defp line_marker(:equal), do: "  "
+  defp line_marker(:separator), do: ""
 
   defp format_value(nil), do: "nil"
   defp format_value(val) when is_binary(val), do: val

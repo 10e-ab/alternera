@@ -14,6 +14,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     base = %{
       "format_version" => Format.current_version(),
       "resource_type" => "test",
+      "id" => test.id,
       "name" => test.name,
       "type" => to_string(test.type),
       "description" => test.description,
@@ -38,6 +39,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     %{
       "format_version" => Format.current_version(),
       "resource_type" => "routing_rule",
+      "id" => rule.id,
       "name" => rule.name,
       "description" => rule.description,
       "host_pattern" => rule.host_pattern,
@@ -164,6 +166,109 @@ defmodule ReactiveProxy.ExportImport.Exporter do
 
   def body_hash(data), do: :crypto.hash(:sha256, data) |> Base.encode16(case: :lower)
 
+  @doc """
+  Returns a test's effective body for one side (`:response` | `:request`) as
+  `{kind, body}` with kind `:text` or `:binary`, or nil when there is none.
+
+  Handles all storage variants: inline text, inline binary, and file-stored
+  (read back from disk; file content that is not valid UTF-8 is treated as
+  binary so it is never inlined into YAML).
+  """
+  def effective_body(test, :response) do
+    effective_body_from(
+      test.response_storage_type,
+      test.response_text_body,
+      test.response_binary_body,
+      test.response_body_file_path,
+      test
+    )
+  end
+
+  def effective_body(test, :request) do
+    effective_body_from(
+      test.request_storage_type,
+      test.request_text_body,
+      test.request_binary_body,
+      test.request_body_file_path,
+      test
+    )
+  end
+
+  @doc "The effective response body content only, regardless of kind."
+  def effective_response_body(test) do
+    case effective_body(test, :response) do
+      {_kind, body} -> body
+      nil -> nil
+    end
+  end
+
+  @doc "The effective request body content only, regardless of kind."
+  def effective_request_body(test) do
+    case effective_body(test, :request) do
+      {_kind, body} -> body
+      nil -> nil
+    end
+  end
+
+  # Prefer the stamped storage type — it is what TestExecutor serves, and the
+  # update hooks never clear the other body attributes, so a record can carry
+  # e.g. stale inline text alongside storage_type :file. Fall back to
+  # presence-based detection for unstamped/legacy records.
+  defp effective_body_from(storage_type, text, binary, path, test) do
+    stamped_body(storage_type, text, binary, path, test) ||
+      fallback_body(text, binary, path, test)
+  end
+
+  defp stamped_body(:inline_text, text, _binary, _path, _test)
+       when is_binary(text) and text != "",
+       do: {:text, text}
+
+  defp stamped_body(:inline_binary, _text, binary, _path, _test)
+       when is_binary(binary) and binary != "",
+       do: {:binary, binary}
+
+  defp stamped_body(:file, _text, _binary, path, test) when is_binary(path),
+    do: read_stored_body_kind(path, test)
+
+  defp stamped_body(_storage_type, _text, _binary, _path, _test), do: nil
+
+  defp fallback_body(text, binary, path, test) do
+    cond do
+      is_binary(text) and text != "" ->
+        {:text, text}
+
+      is_binary(binary) and binary != "" ->
+        {:binary, binary}
+
+      is_binary(path) ->
+        read_stored_body_kind(path, test)
+
+      true ->
+        nil
+    end
+  end
+
+  defp read_stored_body_kind(path, test) do
+    case read_stored_body(path, test) do
+      nil -> nil
+      body -> {if(String.valid?(body), do: :text, else: :binary), body}
+    end
+  end
+
+  defp read_stored_body(path, test) do
+    case ReactiveProxy.BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}) do
+      {:ok, body} ->
+        body
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to read file-stored body for test #{inspect(test.name)} at #{path}: #{inspect(reason)}"
+        )
+
+        nil
+    end
+  end
+
   # Private helpers
 
   defp export_map(nil), do: %{}
@@ -178,10 +283,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         do: Map.put(request, "content_type", test.request_content_type),
         else: request
 
-    request =
-      if test.request_text_body,
-        do: Map.put(request, "body", test.request_text_body),
-        else: request
+    request = put_exported_body(request, test, :request)
 
     request =
       if test.request_headers && map_size(test.request_headers) > 0,
@@ -212,14 +314,30 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         do: Map.put(response, "headers", test.response_headers),
         else: response
 
-    {body_value, _bodies} = extract_body(test.response_text_body, :text)
-
-    response =
-      if body_value,
-        do: Map.put(response, "body", body_value),
-        else: response
+    response = put_exported_body(response, test, :response)
 
     Map.put(map, "response", response)
+  end
+
+  # Text bodies inline (or body_ref above the threshold); binary bodies always
+  # go via body_ref — raw bytes cannot be embedded in YAML — and are marked
+  # with "body_encoding" so the importer targets the binary attribute.
+  defp put_exported_body(section_map, test, side) do
+    case effective_body(test, side) do
+      nil ->
+        section_map
+
+      {:text, body} ->
+        {body_value, _bodies} = extract_body(body, :text)
+        if body_value, do: Map.put(section_map, "body", body_value), else: section_map
+
+      {:binary, body} ->
+        {body_value, _bodies} = extract_body(body, :binary)
+
+        section_map
+        |> Map.put("body", body_value)
+        |> Map.put("body_encoding", "binary")
+    end
   end
 
   defp maybe_add_probe_fields(map, %{type: :probe} = test) do

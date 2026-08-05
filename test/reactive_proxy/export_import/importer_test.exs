@@ -140,6 +140,148 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     end
   end
 
+  describe "id-based matching" do
+    test "updates the id-matched record when names collide", %{tenant: tenant, user: user} do
+      {:ok, test_a} = create_test_resource(tenant, user, %{name: "Same Name", status_code: 200})
+      {:ok, test_b} = create_test_resource(tenant, user, %{name: "Same Name", status_code: 201})
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => test_a.id,
+          "name" => "Same Name",
+          "type" => "mock",
+          "response" => %{"status_code" => 418}
+        })
+
+      assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :update_existing)
+      assert results.tests.updated == 1
+
+      updated_a = Ash.get!(TestResource, test_a.id, authorize?: false, tenant: tenant.id)
+      untouched_b = Ash.get!(TestResource, test_b.id, authorize?: false, tenant: tenant.id)
+      assert updated_a.status_code == 418
+      assert untouched_b.status_code == 201
+    end
+
+    test "preview shows a rename when the id-matched record's name differs", %{
+      tenant: tenant,
+      user: user
+    } do
+      {:ok, existing} = create_test_resource(tenant, user, %{name: "Renamed Test"})
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => existing.id,
+          "name" => "Original Name",
+          "type" => "mock",
+          "response" => %{"status_code" => 200}
+        })
+
+      assert {:ok, preview} = Importer.validate(yaml, tenant.id)
+      assert preview.summary.tests.update == 1
+
+      assert [%{diff: %{"name" => %{from: "Renamed Test", to: "Original Name"}}}] =
+               preview.changes
+    end
+
+    test "falls back to name matching when the id is unknown", %{tenant: tenant, user: user} do
+      {:ok, existing} =
+        create_test_resource(tenant, user, %{name: "Named Test", status_code: 200})
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => Ash.UUID.generate(),
+          "name" => "Named Test",
+          "type" => "mock",
+          "response" => %{"status_code" => 404}
+        })
+
+      assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :update_existing)
+      assert results.tests.updated == 1
+
+      updated = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert updated.status_code == 404
+    end
+  end
+
+  describe "apply_import/4 - request fields" do
+    test "update applies request-side changes and flips storage to inline", %{
+      tenant: tenant,
+      user: user
+    } do
+      {:ok, existing} =
+        create_test_resource(tenant, user, %{
+          name: "Request Update Test",
+          request_text_body: ~s({"old": true}),
+          request_content_type: "application/json"
+        })
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => existing.id,
+          "name" => "Request Update Test",
+          "type" => "mock",
+          "request" => %{
+            "body" => ~s({"new": true}),
+            "content_type" => "application/json",
+            "headers" => %{"x-req" => "1"}
+          },
+          "response" => %{"status_code" => 200}
+        })
+
+      assert {:ok, preview} = Importer.validate(yaml, tenant.id)
+      assert preview.summary.tests.update == 1
+      assert [%{diff: diff}] = preview.changes
+      assert diff["request_body"]
+      assert diff["request_headers"]
+
+      assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :update_existing)
+      assert results.tests.updated == 1
+
+      updated = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert updated.request_text_body == ~s({"new": true})
+      assert updated.request_headers == %{"x-req" => "1"}
+      assert updated.request_storage_type == :inline_text
+    end
+
+    test "update without a request section leaves request fields untouched", %{
+      tenant: tenant,
+      user: user
+    } do
+      {:ok, existing} =
+        create_test_resource(tenant, user, %{
+          name: "Keep My Request",
+          request_headers: %{"x-keep" => "me"},
+          query_params: %{"q" => "1"}
+        })
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "id" => existing.id,
+          "name" => "Keep My Request",
+          "type" => "mock",
+          "response" => %{"status_code" => 404}
+        })
+
+      assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :update_existing)
+      assert results.tests.updated == 1
+
+      updated = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
+      assert updated.status_code == 404
+      assert updated.request_headers == %{"x-keep" => "me"}
+      assert updated.query_params == %{"q" => "1"}
+    end
+  end
+
   describe "apply_import/4 - rules" do
     test "creates a new rule from import", %{tenant: tenant} do
       yaml =
