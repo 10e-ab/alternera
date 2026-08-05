@@ -132,8 +132,16 @@
       <:tab id="proxy" label="Proxy Users" />
       <:tab id="certificates" label="Certificates" />
       <:tab id="ssl_verification" label="SSL Verification" />
-      <:tab id="reverse_sites" label="Reverse Sites" />
-      <:tab id="server_certificates" label="Server Certificates" />
+      <:tab
+        :if={ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy)}
+        id="reverse_sites"
+        label="Reverse Sites"
+      />
+      <:tab
+        :if={ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy)}
+        id="server_certificates"
+        label="Server Certificates"
+      />
       <:tab
         :if={ReactiveProxy.Licensing.feature_enabled?(:variables)}
         id="variables"
@@ -208,19 +216,23 @@
         timezone={@timezone}
       />
     <% "reverse_sites" -> %>
-      <.live_component
-        module={ReverseSitesTab}
-        id="reverse-sites-tab"
-        tenant={@tenant}
-        current_user={@current_user}
-      />
+      <%= if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do %>
+        <.live_component
+          module={ReverseSitesTab}
+          id="reverse-sites-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+        />
+      <% end %>
     <% "server_certificates" -> %>
-      <.live_component
-        module={ServerCertificatesTab}
-        id="server-certificates-tab"
-        tenant={@tenant}
-        current_user={@current_user}
-      />
+      <%= if ReactiveProxy.Licensing.feature_enabled?(:reverse_proxy) do %>
+        <.live_component
+          module={ServerCertificatesTab}
+          id="server-certificates-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+        />
+      <% end %>
     <% "variables" -> %>
       <%= if ReactiveProxy.Licensing.feature_enabled?(:variables) do %>
         <.live_component
