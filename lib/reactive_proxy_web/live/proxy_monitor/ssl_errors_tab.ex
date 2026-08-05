@@ -671,7 +671,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       :server_certificate_pem,
       :server_certificate_chain,
       :occurred_at,
-      :inbound_connection_id
+      :inbound_connection_id,
+      :http_exchange_id
     ]
   end
 

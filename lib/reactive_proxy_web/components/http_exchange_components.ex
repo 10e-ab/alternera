@@ -571,7 +571,63 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             show_filter_buttons={@show_filter_buttons}
           />
 
+          <.details_field
+            label="Body Size"
+            value={
+              body_size_value(
+                Map.get(@full_exchange, :request_body_size, 0),
+                Map.get(@full_exchange, :request_is_truncated, false),
+                Map.get(@full_exchange, :request_body_decompressed, false)
+              )
+            }
+          />
+
+          <.details_field
+            :if={Map.get(@full_exchange, :user_agent)}
+            label="User Agent"
+            value={Map.get(@full_exchange, :user_agent)}
+            break_all
+          />
+
+          <.details_field
+            :if={Map.get(@full_exchange, :auth_method)}
+            label="Auth Method"
+            value={Map.get(@full_exchange, :auth_method)}
+          />
+
+          <.details_field
+            :if={Map.get(@full_exchange, :auth_ip)}
+            label="Auth IP"
+            value={Map.get(@full_exchange, :auth_ip)}
+          />
+
           <.protocol_flow exchange={@full_exchange} />
+
+          <.details_field
+            :if={Map.get(@full_exchange, :alpn_protocol)}
+            label="ALPN Protocol"
+            value={
+              Map.get(@full_exchange, :alpn_protocol) <>
+                if(Map.get(@full_exchange, :protocol_negotiated, false),
+                  do: " (negotiated)",
+                  else: ""
+                )
+            }
+            monospace
+          />
+
+          <.details_field
+            :if={Map.get(@full_exchange, :http2_stream_id)}
+            label="HTTP/2 Stream"
+            value={
+              to_string(Map.get(@full_exchange, :http2_stream_id)) <>
+                if(Map.get(@full_exchange, :http2_multiplexed, false),
+                  do: " (multiplexed)",
+                  else: ""
+                )
+            }
+            monospace
+          />
 
           <div
             :if={SiteCache.installation_enabled?()}
@@ -587,6 +643,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </span>
             </div>
           </div>
+
+          <.details_field
+            :if={Map.get(@full_exchange, :reverse_site_id)}
+            label="Reverse Site ID"
+            value={Map.get(@full_exchange, :reverse_site_id)}
+            id={"copy-reverse-site-id-#{@full_exchange.id}"}
+            copy
+            monospace
+          />
 
           <.details_field
             :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
@@ -806,6 +871,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <.details_field
               label="Response Time"
               value={format_response_time(@response.response_time_us)}
+            />
+
+            <.details_field
+              label="Body Size"
+              value={
+                body_size_value(
+                  Map.get(@full_exchange, :response_body_size, 0),
+                  Map.get(@full_exchange, :response_is_truncated, false),
+                  Map.get(@full_exchange, :response_body_decompressed, false)
+                )
+              }
             />
 
             <.details_field
@@ -1235,6 +1311,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </span>
     </div>
     """
+  end
+
+  defp body_size_value(size, truncated, decompressed) do
+    flags =
+      Enum.filter(
+        [decompressed == true && "stored decompressed", truncated == true && "truncated"],
+        & &1
+      )
+
+    case flags do
+      [] -> format_file_size(size)
+      flags -> "#{format_file_size(size)} (#{Enum.join(flags, ", ")})"
+    end
   end
 
   defp format_file_size(bytes) when is_integer(bytes) do

@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
   use ReactiveProxyWeb.Components.MishkaComponents
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @doc """
   Renders a table of WebSocket messages with expandable rows.
@@ -92,7 +93,17 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
                 copy
               />
 
+              <.details_field
+                label={"Timestamp (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(message.timestamp, @timezone)}
+                monospace
+              />
+
               <.details_field label="Sequence" value={"##{message.sequence_number}"} />
+
+              <.details_field label="Direction">
+                {render_direction_badge(assigns, message.direction)}
+              </.details_field>
 
               <.details_field label="Message Type">
                 {render_message_type_badge(assigns, message.message_type)}

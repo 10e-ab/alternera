@@ -371,12 +371,34 @@
               copy
             />
 
+            <.details_field label="Status" value={to_string(session.status)} />
+
             <.details_field
               label="Client"
               value={"#{session.client_ip}:#{session.client_port}"}
             />
 
             <.details_field label="Protocol" value={session.protocol} />
+
+            <.details_field
+              label="Upstream"
+              value={"#{session.upstream_host}:#{session.upstream_port}"}
+            />
+
+            <.details_field
+              label={"Connected At (#{get_timezone_abbreviation(@timezone)})"}
+              value={format_timestamp(session.connected_at, @timezone)}
+              monospace
+            />
+
+            <.details_field
+              :if={session.disconnected_at}
+              label={"Disconnected At (#{get_timezone_abbreviation(@timezone)})"}
+              value={format_timestamp(session.disconnected_at, @timezone)}
+              monospace
+            />
+
+            <.details_field label="Duration" value={format_duration(session)} />
 
             <.details_field
               label="URL"
@@ -386,14 +408,6 @@
               monospace
               break_all
               copy
-            />
-
-            <.details_kv_list
-              :if={session.query_params && map_size(session.query_params) > 0}
-              items={session.query_params}
-              id={"ws-session-query-params-#{session.id}"}
-              label="Query Parameters"
-              format_for_copy={&format_query_params_for_copy/1}
             />
 
             <.details_field
@@ -407,33 +421,74 @@
               label="Close Reason"
               value={session.close_reason}
             />
+
+            <.details_field
+              :if={session.instance_id}
+              label="Instance"
+              value={session.instance_id}
+              monospace
+            />
           </.details_section>
 
-          <%!-- Right Column: Headers & Metadata --%>
-          <.details_section title="Headers & Metadata">
-            <.details_kv_list
-              :if={session.headers && map_size(session.headers) > 0}
-              items={session.headers}
-              id={"ws-session-headers-#{session.id}"}
-              label="Headers"
-              format_for_copy={&format_headers_for_copy/1}
-            />
+          <%!-- Right Column: Traffic + Headers & Metadata --%>
+          <div class="space-y-6">
+            <.details_section title="Traffic">
+              <.details_field
+                label="Messages"
+                value={"↑ #{session.messages_sent} ↓ #{session.messages_received}"}
+              />
 
-            <.details_empty
-              :if={!session.headers || map_size(session.headers) == 0}
-              message="No headers"
-              icon="hero-document"
-            />
+              <.details_field
+                label="Bytes"
+                value={"↑ #{format_bytes(session.bytes_sent)} ↓ #{format_bytes(session.bytes_received)}"}
+              />
 
-            <.details_collapsible
-              :if={session.metadata && map_size(session.metadata) > 0}
-              title="Metadata"
-              id={"ws-session-metadata-#{session.id}"}
-              copy_text={Jason.encode!(session.metadata, pretty: true)}
-            >
-              <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono">{Jason.encode!(session.metadata, pretty: true)}</pre>
-            </.details_collapsible>
-          </.details_section>
+              <.details_field
+                :if={session.messages_recording_skipped && session.messages_recording_skipped > 0}
+                label="Messages Not Recorded"
+                value={to_string(session.messages_recording_skipped)}
+              />
+
+              <.details_field
+                :if={session.recording_stopped_reason}
+                label="Recording Stopped"
+                value={to_string(session.recording_stopped_reason)}
+              />
+            </.details_section>
+
+            <.details_section title="Headers & Metadata">
+              <.details_kv_list
+                :if={session.query_params && map_size(session.query_params) > 0}
+                items={session.query_params}
+                id={"ws-session-query-params-#{session.id}"}
+                label="Query Parameters"
+                format_for_copy={&format_query_params_for_copy/1}
+              />
+
+              <.details_kv_list
+                :if={session.headers && map_size(session.headers) > 0}
+                items={session.headers}
+                id={"ws-session-headers-#{session.id}"}
+                label="Headers"
+                format_for_copy={&format_headers_for_copy/1}
+              />
+
+              <.details_empty
+                :if={!session.headers || map_size(session.headers) == 0}
+                message="No headers"
+                icon="hero-document"
+              />
+
+              <.details_collapsible
+                :if={session.metadata && map_size(session.metadata) > 0}
+                title="Metadata"
+                id={"ws-session-metadata-#{session.id}"}
+                copy_text={Jason.encode!(session.metadata, pretty: true)}
+              >
+                <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono">{Jason.encode!(session.metadata, pretty: true)}</pre>
+              </.details_collapsible>
+            </.details_section>
+          </div>
         </.details_grid>
 
         <%!-- Connection Info --%>

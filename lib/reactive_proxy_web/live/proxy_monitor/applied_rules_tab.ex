@@ -703,6 +703,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
       :tenant_id,
       :routing_rule_id,
       :exchange_id,
+      :request_id,
       :method,
       :original_url,
       :transformed_url,

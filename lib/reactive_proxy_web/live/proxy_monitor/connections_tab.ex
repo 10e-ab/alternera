@@ -832,6 +832,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         sni_hostname: c.sni_hostname,
         proxy_cert_fingerprint: c.proxy_cert_fingerprint,
         proxy_cert_subject: c.proxy_cert_subject,
+        proxy_cert_valid_until: c.proxy_cert_valid_until,
+        instance_id: c.instance_id,
         server_cert_fingerprint: c.server_cert_fingerprint,
         server_cert_subject: c.server_cert_subject,
         server_cert_issuer: c.server_cert_issuer,
@@ -883,6 +885,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         server_cert_key_type: c.server_cert_key_type,
         server_cert_key_size: c.server_cert_key_size,
         server_cert_san: c.server_cert_san,
+        server_cert_valid_from: c.server_cert_valid_from,
+        server_cert_valid_until: c.server_cert_valid_until,
+        instance_id: c.instance_id,
         handshake_duration_us: c.handshake_duration_us,
         tls_session_resumed: c.tls_session_resumed,
         max_concurrent_streams: c.max_concurrent_streams,
@@ -944,6 +949,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       sni_hostname: c.sni_hostname,
       proxy_cert_fingerprint: c.proxy_cert_fingerprint,
       proxy_cert_subject: c.proxy_cert_subject,
+      proxy_cert_valid_until: c.proxy_cert_valid_until,
+      instance_id: c.instance_id,
       server_cert_fingerprint: c.server_cert_fingerprint,
       server_cert_subject: c.server_cert_subject,
       server_cert_issuer: c.server_cert_issuer,
@@ -1002,6 +1009,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       server_cert_key_type: c.server_cert_key_type,
       server_cert_key_size: c.server_cert_key_size,
       server_cert_san: c.server_cert_san,
+      server_cert_valid_from: c.server_cert_valid_from,
+      server_cert_valid_until: c.server_cert_valid_until,
+      instance_id: c.instance_id,
       handshake_duration_us: c.handshake_duration_us,
       max_concurrent_streams: c.max_concurrent_streams,
       initial_window_size: c.initial_window_size,
@@ -1296,6 +1306,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     row
     |> maybe_to_utc_datetime(:connected_at)
     |> maybe_to_utc_datetime(:disconnected_at)
+    |> maybe_to_utc_datetime(:proxy_cert_valid_until)
+    |> maybe_to_utc_datetime(:server_cert_valid_from)
+    |> maybe_to_utc_datetime(:server_cert_valid_until)
   end
 
   defp maybe_to_utc_datetime(row, key) do

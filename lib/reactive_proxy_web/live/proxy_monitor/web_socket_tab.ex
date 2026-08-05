@@ -1001,7 +1001,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     end
   end
 
-  # Field selection - only load fields needed for display (excludes disconnected_at)
+  # Field selection - only load fields needed for display
   defp websocket_session_display_fields do
     [
       :id,
@@ -1015,6 +1015,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       :protocol,
       :status,
       :connected_at,
+      :disconnected_at,
+      :messages_recording_skipped,
+      :recording_stopped_reason,
+      :instance_id,
       :bytes_sent,
       :bytes_received,
       :messages_sent,

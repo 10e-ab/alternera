@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.ReactiveDetailsView
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   # --- Inbound connection table ---
 
@@ -72,6 +73,24 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
             <.details_section title="Connection Details">
               <.details_field label="Connection ID" value={conn.connection_id} monospace />
               <.details_field
+                label={"Connected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(conn.connected_at, @timezone)}
+                monospace
+              />
+              <.details_field
+                :if={conn.disconnected_at}
+                label={"Disconnected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(conn.disconnected_at, @timezone)}
+                monospace
+              />
+              <.details_field label="Duration">
+                <.connection_duration
+                  id={"#{conn.id}-details"}
+                  connected_at={conn.connected_at}
+                  disconnected_at={conn.disconnected_at}
+                />
+              </.details_field>
+              <.details_field
                 label="Client"
                 value={"#{conn.client_ip}:#{conn.client_port || "?"}"}
                 monospace
@@ -133,6 +152,17 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 label="Idle At Close"
                 value={format_duration_ms(conn.idle_ms_at_close)}
               />
+              <.details_field
+                :if={conn[:instance_id]}
+                label="Instance"
+                value={conn.instance_id}
+                monospace
+              />
+            </.details_section>
+          </div>
+
+          <div class="space-y-6">
+            <.details_section title="Traffic">
               <%!-- Client-advertised HTTP/2 SETTINGS. Only meaningful once the
                     client actually established an H2 session (sent its preface +
                     SETTINGS). A connection that ALPN-negotiated h2 but timed out
@@ -179,9 +209,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 value={format_bytes(conn.bytes_sent)}
               />
             </.details_section>
-          </div>
 
-          <div class="space-y-6">
             <.details_section title="TLS Details">
               <%= if conn.tls_version do %>
                 <.details_field label="TLS Version" value={conn.tls_version} />
@@ -223,6 +251,12 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                   :if={conn.proxy_cert_fingerprint}
                   label="Proxy Cert Fingerprint"
                   value={conn.proxy_cert_fingerprint}
+                  monospace
+                />
+                <.details_field
+                  :if={conn[:proxy_cert_valid_until]}
+                  label={"Proxy Cert Valid Until (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                  value={FormatHelpers.format_timestamp(conn.proxy_cert_valid_until, @timezone)}
                   monospace
                 />
                 <.details_field
@@ -352,21 +386,29 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
               <%!-- Outbound rows have no numeric per-connection id; the row
                     UUID is what the Connection ID filter searches. --%>
               <.details_field label="Connection ID" value={conn.id} monospace />
+              <.details_field
+                label={"Connected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(conn.connected_at, @timezone)}
+                monospace
+              />
+              <.details_field
+                :if={conn.disconnected_at}
+                label={"Disconnected At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(conn.disconnected_at, @timezone)}
+                monospace
+              />
+              <.details_field label="Duration">
+                <.connection_duration
+                  id={"#{conn.id}-details"}
+                  connected_at={conn.connected_at}
+                  disconnected_at={conn.disconnected_at}
+                />
+              </.details_field>
               <.details_field label="Host" value={"#{conn.host}:#{conn.port}"} monospace />
               <.details_field label="Type" value={to_string(conn.connection_type)} />
               <.details_field label="Pool Type">
                 <.pool_type_badge type={conn.pool_type} />
               </.details_field>
-              <.details_field
-                :if={conn.max_concurrent_streams}
-                label="Max Concurrent Streams"
-                value={to_string(conn.max_concurrent_streams)}
-              />
-              <.details_field
-                :if={conn[:initial_window_size]}
-                label="Initial Window Size"
-                value={format_bytes(conn.initial_window_size)}
-              />
               <.details_field
                 :if={conn.close_reason}
                 label="Close Reason"
@@ -382,6 +424,27 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 :if={conn[:tcp_connect_duration_us]}
                 label="TCP Connect"
                 value={format_microseconds(conn.tcp_connect_duration_us)}
+              />
+              <.details_field
+                :if={conn[:instance_id]}
+                label="Instance"
+                value={conn.instance_id}
+                monospace
+              />
+            </.details_section>
+          </div>
+
+          <div class="space-y-6">
+            <.details_section title="Traffic">
+              <.details_field
+                :if={conn.max_concurrent_streams}
+                label="Max Concurrent Streams"
+                value={to_string(conn.max_concurrent_streams)}
+              />
+              <.details_field
+                :if={conn[:initial_window_size]}
+                label="Initial Window Size"
+                value={format_bytes(conn.initial_window_size)}
               />
               <.details_field
                 :if={(conn[:total_request_count] || 0) > 0}
@@ -404,9 +467,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                 value={format_bytes(conn.bytes_sent)}
               />
             </.details_section>
-          </div>
 
-          <div class="space-y-6">
             <.details_section title="TLS Details">
               <%= if conn.tls_version do %>
                 <.details_field label="TLS Version" value={conn.tls_version} />
@@ -445,6 +506,18 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
                   :if={conn.server_cert_fingerprint}
                   label="Server Cert Fingerprint"
                   value={conn.server_cert_fingerprint}
+                  monospace
+                />
+                <.details_field
+                  :if={conn[:server_cert_valid_from]}
+                  label={"Cert Valid From (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                  value={FormatHelpers.format_timestamp(conn.server_cert_valid_from, @timezone)}
+                  monospace
+                />
+                <.details_field
+                  :if={conn[:server_cert_valid_until]}
+                  label={"Cert Valid Until (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                  value={FormatHelpers.format_timestamp(conn.server_cert_valid_until, @timezone)}
                   monospace
                 />
                 <.details_field

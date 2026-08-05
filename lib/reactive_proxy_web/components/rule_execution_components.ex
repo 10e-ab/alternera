@@ -522,9 +522,42 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 </span>
               </.details_field>
 
+              <.details_field :if={is_boolean(execution.success)} label="Result">
+                <span
+                  :if={execution.success}
+                  class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+                >
+                  <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Success
+                </span>
+                <span
+                  :if={execution.success == false}
+                  class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
+                >
+                  <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Failed
+                </span>
+              </.details_field>
+
+              <.details_field
+                label={"Executed At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+                value={FormatHelpers.format_timestamp(execution.inserted_at, @timezone)}
+                monospace
+              />
+
+              <.details_field :if={execution.method} label="Method">
+                <.method_badge method={execution.method} />
+              </.details_field>
+
               <.details_field
                 label="Execution Time"
                 value={FormatHelpers.format_duration_us(execution.execution_time_us)}
+              />
+
+              <.details_field
+                label="Execution ID"
+                value={execution.id}
+                id={"copy-execution-id-#{execution.id}"}
+                monospace
+                copy
               />
 
               <.details_field
@@ -532,6 +565,15 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 label="Exchange ID"
                 value={execution.exchange_id}
                 id={"copy-exchange-id-#{execution.id}"}
+                monospace
+                copy
+              />
+
+              <.details_field
+                :if={execution.request_id}
+                label="Request ID"
+                value={execution.request_id}
+                id={"copy-request-id-#{execution.id}"}
                 monospace
                 copy
               />

@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   alias Phoenix.LiveView.JS
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
@@ -71,7 +72,13 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
               role="menu"
             >
               <div class="py-1" role="none">
+                <%!-- Mirrors the resource's can_skip_verification calculation
+                      (upstream and not revoked) — a revoked cert is a security
+                      issue and must never be offered a skip-list shortcut. Kept
+                      as a template check because live-broadcast rows don't
+                      carry loaded calculations. --%>
                 <button
+                  :if={can_skip_verification?(error)}
                   type="button"
                   data-no-expand
                   phx-click="add_host_to_skip_list"
@@ -120,6 +127,20 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
         <.details_grid>
           <%!-- Left Column: Error Details --%>
           <.details_section title="Error Details">
+            <.details_field
+              label="Error ID"
+              value={error.id}
+              id={"copy-error-id-#{error.id}"}
+              monospace
+              copy
+            />
+
+            <.details_field
+              label={"Occurred At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+              value={FormatHelpers.format_timestamp(error.occurred_at, @timezone)}
+              monospace
+            />
+
             <.details_field label="Error Type">
               <.error_type_badge type={error.error_type} />
             </.details_field>
@@ -140,6 +161,15 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
               label="Full Error Message"
               value={error.error_message}
               id={"copy-error-#{error.id}"}
+            />
+
+            <.details_field
+              :if={Map.get(error, :http_exchange_id)}
+              label="HTTP Exchange ID"
+              value={error.http_exchange_id}
+              id={"copy-http-exchange-id-#{error.id}"}
+              monospace
+              copy
             />
           </.details_section>
 
@@ -279,4 +309,10 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
 
   defp format_error_type(type),
     do: type |> to_string() |> String.replace("_", " ") |> String.capitalize()
+
+  # Mirrors CertificateError's can_skip_verification calculation:
+  # upstream errors only, and never for revoked certificates.
+  defp can_skip_verification?(error) do
+    error.error_direction == :upstream and to_string(error.error_type) != "revoked"
+  end
 end
