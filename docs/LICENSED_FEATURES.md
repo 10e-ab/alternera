@@ -108,10 +108,19 @@ passes `actor: current_user` via a plain `Ash.create`, so the AshAuthentication
 bypass does not apply; `SuperAdminCheck` is itself PRO-gated, so on free tier even
 a super admin cannot create users.
 
+**UI (single-user redundancy):** the tenant-admin **API & Integration** tab
+(org-level API-key administration across users) is hidden on free tier via
+`:if feature_enabled?(:multi_user)` in `tenant_show_live.html.heex` — on a
+single-user install it is redundant with the personal **Settings → API** page
+(`UserApiTab`), which handles the full key lifecycle (create/edit/regenerate/
+revoke/delete) for the user's own keys. Hiding it removes no free capability.
+
 **Enforcement:**
 - `lib/reactive_proxy/accounts/user.ex:430` —
   `policy action_type(:create)` with `forbid_unless {FeatureEnabled, feature: :multi_user}`
-  (only `multi_user` reference in `lib/`)
+  (the data-layer gate)
+- `lib/reactive_proxy_web/live/tenant_show_live.html.heex` — API & Integration
+  tab slot + content branch (UI redundancy gate, per above)
 
 ### `multi_tenant` — Mostly controls
 
