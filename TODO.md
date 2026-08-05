@@ -1,4 +1,5 @@
 # TODO List
+- [ ] Do we have FK for connection table and exchange tables, if so can we have different retention times
 - [-] Add support for partition by day and by month
   - [ ] Test day partitioning
   - [ ] Test month partitioning
@@ -37,6 +38,7 @@
 ## Proxy/Backend
 
 ### Features
+- [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
 - [ ] (Follow-up audit to the `a76117b1` dead-flow-control cleanup) The RELATED legacy-pool-monitor machinery in `http_proxy_server.ex` may also be dead: `pool_pid` loop_state field (~8049, set but never read), `:http2_pool_pid` / `:http2_pool_monitor_ref` process-dict keys (~8034/8035), and the `{:DOWN, ...}` pool-monitor handling. Verify whether `do_http2_request_async` still sets `:http2_pool_monitor_ref` (the StreamingHttpAdapter path reportedly does not) before removing — if the monitor is never armed, the whole DOWN path is dead too.
 - [ ] (PR #63 review, low-sev — left open as tracked) `h1_connection_pool.ex:~50` — `acquire/5` returns a pool pid via `Registry.lookup`, then `transaction/3` does `NimblePool.checkout!` as a separate step. If `stop_tenant/1` tears the pool down in that window, `checkout!` exits `{:noproc,_}`. Handled gracefully today (clean 502 / RST_STREAM, no crash), so low priority. Fix if it recurs: one-shot re-acquire+retry on `:noproc` in `do_transaction`.
