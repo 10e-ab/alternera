@@ -107,6 +107,29 @@ defmodule ReactiveProxyWeb.SetupLiveTest do
     assert {:error, {:redirect, %{to: "/sign-in"}}} = live(conn, "/setup")
   end
 
+  test "a racing second claim with a stale struct cannot overwrite the winner" do
+    pending_admin = create_pending_admin()
+
+    claim = fn password ->
+      pending_admin
+      |> Ash.Changeset.for_update(
+        :claim_initial_setup,
+        %{password: password, password_confirmation: password},
+        authorize?: false
+      )
+      |> Ash.update()
+    end
+
+    assert {:ok, _} = claim.("winner-password-1")
+
+    # The second call uses the SAME stale struct (setup_pending still true in
+    # memory), so the validation passes — the conditional UPDATE must reject.
+    assert {:error, _} = claim.("attacker-password-1")
+
+    assert {:ok, %User{}} = sign_in(to_string(pending_admin.email), "winner-password-1")
+    assert {:error, _} = sign_in(to_string(pending_admin.email), "attacker-password-1")
+  end
+
   test "claim_initial_setup refuses a second claim at the action level" do
     admin = create_user(%{is_super_admin: true})
     refute admin.setup_pending

@@ -182,6 +182,16 @@ defmodule ReactiveProxy.Accounts.User do
         end
       end
 
+      # One-shot at the database level too: the validation above reads the
+      # loaded struct (TOCTOU under concurrent claims), so the UPDATE itself
+      # is conditional on setup_pending still being true — a racing second
+      # claim fails with a stale-record error instead of overwriting the
+      # winner's password.
+      change fn changeset, _context ->
+        require Ash.Expr
+        Ash.Changeset.filter(changeset, Ash.Expr.expr(setup_pending == true))
+      end
+
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
       change set_attribute(:setup_pending, false)
       change set_attribute(:must_change_password, false)

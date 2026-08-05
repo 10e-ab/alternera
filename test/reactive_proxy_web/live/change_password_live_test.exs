@@ -37,6 +37,11 @@ defmodule ReactiveProxyWeb.ChangePasswordLiveTest do
       assert redirected_to(resp) == "/change-password"
     end
 
+    test "the browser_authenticated pipeline is gated too", %{conn: conn} do
+      resp = get(conn, "/switch-tenant/#{Ecto.UUID.generate()}")
+      assert redirected_to(resp) == "/change-password"
+    end
+
     test "live mount of other pages redirects to the change page", %{conn: conn} do
       assert {:error, {:redirect, %{to: "/change-password"}}} = live(conn, "/monitor")
     end

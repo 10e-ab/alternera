@@ -80,6 +80,7 @@ defmodule ReactiveProxyWeb.Router do
     plug ReactiveProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
     plug ReactiveProxyWeb.Plugs.RequireAuthenticatedUser
+    plug :require_password_changed
   end
 
   pipeline :browser_super_admin do
@@ -92,6 +93,7 @@ defmodule ReactiveProxyWeb.Router do
     plug ReactiveProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
     plug ReactiveProxyWeb.Plugs.RequireSuperAdmin
+    plug :require_password_changed
   end
 
   # Public browser routes (no authentication required)

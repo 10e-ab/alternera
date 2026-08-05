@@ -13,8 +13,8 @@ defmodule ReactiveProxyWeb.Endpoint do
   ]
 
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [session: @session_options]],
-    longpoll: [connect_info: [session: @session_options]],
+    websocket: [connect_info: [:peer_data, session: @session_options]],
+    longpoll: [connect_info: [:peer_data, session: @session_options]],
     # Reduce the socket drainer shutdown timeout from the 30s default.
     # The drainer waits for connected LiveView/long-poll clients to
     # finish before letting the Endpoint terminate. 5s is enough for
