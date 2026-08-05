@@ -1950,6 +1950,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           filter_event="update_filters"
           filter_form={@filter_form}
           filter_errors={@filter_errors}
+          grid_class="grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5"
         >
           <:collapsed_extra>
             <form id="observatory-time-range-form" phx-change="change_time_range">
