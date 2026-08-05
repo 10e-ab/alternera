@@ -2,10 +2,8 @@
 - [-] Add support for partition by day and by month
   - [ ] Test day partitioning
   - [ ] Test month partitioning
-- [x] Suppress Sobelow false positives via `.sobelow-conf` (set threshold/exit to medium, ignore Config.CSP/HTTPS — CSP via custom `PutCspHeaders` plug, HTTPS via `force_ssl` in runtime.exs; inline `# sobelow_skip` for `CertificateController.download/2` config-driven path)
-- [x] Gate variables behind `:variables` licensing flag — Variables tab + tab content in tenant show, Environment selector in test editor, scenarios environment selector, all 5 MCP actions (`list_variables`, `get_variable`, `create_variable`, `update_variable`, `delete_variable`), and `Variable` Ash resource policies for JSON:API. New `ReactiveProxy.Policies.FeatureEnabled` reusable check.
 - [ ] When navigation to a "modal", for example show Test Execution, then the return to takes us to the correct view, but the expanded rows are no longer expanded. And in /search the result list is empty
-- [ ] Give `performance_metric_snapshots.id` a DB-level UUIDv7 default (proper migration)
+- [ ] Give `performance_metric_snapshots.id` a DB-level UUIDv7 default (proper migration) — batch with the Observatory-tables UUIDv7 migration and the `protocol_version` → `upstream_protocol` rename (see Proxy/Backend → Database) in the same codegen cycle
   - Now: column keeps its `gen_random_uuid()` (v4) default; the app supplies a `Uniq.UUID.uuid7()` id in `create_tenant_snapshot` (`uuid_primary_key :id, writable?: true`). Done migration-free to avoid altering the shared worktree dev DB.
   - Why: `for_tenant_in_range` filters `id` against UUIDv7 time bounds, so the id MUST be v7. A DB-level `uuid_generate_v7()` default hardens this against any future insert path that bypasses Ash (and lets us drop the explicit id + `writable?`), switching to `uuid_v7_primary_key :id`.
   - When: do it in a real production codegen cycle (`mix ash.codegen`), NOT `--dev` on the shared dev DB. Verify the `uuid_generate_v7()` Postgres function exists before applying.
@@ -13,32 +11,24 @@
   - Context: the Latency Metrics section has "HTTP/1.1 Pool Checkout" (NimblePool connection acquire) but no H2 equivalent, because H2 multiplexes streams over one held connection (`H2ConnectionHolder`) — there's no per-request pool checkout.
   - What: emit a telemetry duration for acquiring/establishing a holder connection (and/or opening a stream) on the streaming H2 path, aggregate it in `PerformanceMetrics`, and render a tile next to Pool Checkout. Different concept from H1 checkout — it's connection establishment + stream open, not per-request pool acquisition.
   - Note: the legacy outbound H2 connect metrics were removed with the dead Mint-pool dashboard sections, so this is net-new instrumentation on the holder path.
-- [x] In load and system test send http headers to tell the test name or load test scenario other settings
 - [ ] H2→H1 bridge request-body throughput floor (slow-drip / R.U.D.Y. hardening)
   - Context: `H2ToH1Translator.loop_request_body` now uses an idle-since-last-progress deadline (top-of-loop `remaining <= 0` check; empty-DATA no-op frames no longer advance it), closing the zero-effort empty-frame drip. This bounds the IDLE gap between progress, NOT total upload time.
   - Remaining gap: a client dripping 1 real byte just under each idle window can still hold an H1 holder stream open indefinitely. This matches nginx's baseline (`client_body_timeout` is idle-only); the recognized defense is a minimum data rate — Apache `mod_reqtimeout` `body=…,MinRate=N` (typ. ~500 B/s).
   - Decision needed (deferred): throughput floor (min bytes/sec over a window) vs. a generous absolute duration cap. Prefer the floor — Envoy leaves its total `request_timeout` OFF by default precisely because a hard cap breaks legitimate streaming/large uploads. Needs a tunable (e.g. per-tenant min-rate) + a chosen value.
   - Also mirror the fix into the H1→H1 path (`H1PoolForwarder.prebuffer_request_body`), which has a milder version of the same exposure (bounded there by Content-Length / the inspection-buffer cap).
 - [ ] Change to username instead of email login
-- [ ] Add health-check endpoint
+  - Narrowed 2026-08-05: Free mode is already username-only ("admin", PR #71); remaining scope is licensed/multi-user mode, which still uses email login
+- [ ] Add cheap load-balancer liveness probe (`/up`)
+  - Rewritten 2026-08-05: the deep health endpoint already exists — bearer-token-gated `/api/health` (`HealthController`: DB/OS/BEAM/Oban/listener/recording-buffers) plus liveness ping `/api/system/health`. Its moduledoc explicitly defers a separate cheap `/up` for LB probes; also tracked in the LB production setup plan (deploy/ha-example)
 - [ ] Cant delete tenants
 ## UI/Frontend
 - [ ] Manually test body transformers
-- [x] Unify style for hover over collapsed views — added global `button { cursor: pointer }` rule in `assets/css/app.css` (Tailwind v4 preflight leaves buttons with default cursor)
 - [ ] Improve the diff and UI for test staleness. And make this an optional feature
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
 - [ ] In the instructions regarding install cert, make the examples use the current active cert.
-### High Priority
-
-### Search & Monitoring
-
 ### Components & Code Quality
 - [ ] Clean up README 
 - [ ] Verify installation steps in README
-
-### Settings & Configuration
-
-### Test Labels & Organization
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
@@ -46,31 +36,24 @@
 
 ## Proxy/Backend
 
-### Performance & Scalability
-
 ### Features
 - [ ] Record exchange disposition for client-abandoned/aborted exchanges. `status_code` stays whatever upstream actually said (nullable — null if the head never arrived), plus new fields: `disposition` (`:delivered` | `:client_aborted` | `:upstream_aborted` | `:proxy_error`), `abort_phase` (`:request_body` | `:awaiting_response_head` | `:response_body`, nil when delivered), and delivered-bytes vs advertised (content-length). It's the only shape that would have let us read `019e9cf4-f069` (page-11 attempt 1, 2026-06-06) at a glance: "200, 7.9 MB advertised, 0 delivered, client aborted while awaiting head." Today that row records as a plain 200 with 0 bytes — indistinguishable from a real empty 200. Bonus: lets latency percentiles/UI exclude aborted exchanges (its 41 s "response time" was time-until-a-head-nobody-waited-for). Prior art: HAProxy termination flags / Envoy response flags (not nginx-style fake 499 in `status_code`, which destroys the real upstream status).
-- [x] (Cleanup) Removed dead `MintHttp2Pool` `:pool_info`/`:data_sent`/`:streaming_pool_info`/`:inline_pool_info` flow-control machinery + stale comments from `http_proxy_server.ex` (commit `a76117b1`). No-behaviour-change — branches were inert; holder does its own flow control.
-  - [ ] (Follow-up audit) The RELATED legacy-pool-monitor machinery may also be dead: `pool_pid` loop_state field (~8049, set but never read), `:http2_pool_pid` / `:http2_pool_monitor_ref` process-dict keys (~8034/8035), and the `{:DOWN, ...}` pool-monitor handling. Verify whether `do_http2_request_async` still sets `:http2_pool_monitor_ref` (the StreamingHttpAdapter path reportedly does not) before removing — if the monitor is never armed, the whole DOWN path is dead too.
+- [ ] (Follow-up audit to the `a76117b1` dead-flow-control cleanup) The RELATED legacy-pool-monitor machinery in `http_proxy_server.ex` may also be dead: `pool_pid` loop_state field (~8049, set but never read), `:http2_pool_pid` / `:http2_pool_monitor_ref` process-dict keys (~8034/8035), and the `{:DOWN, ...}` pool-monitor handling. Verify whether `do_http2_request_async` still sets `:http2_pool_monitor_ref` (the StreamingHttpAdapter path reportedly does not) before removing — if the monitor is never armed, the whole DOWN path is dead too.
 - [ ] (PR #63 review, low-sev — left open as tracked) `h1_connection_pool.ex:~50` — `acquire/5` returns a pool pid via `Registry.lookup`, then `transaction/3` does `NimblePool.checkout!` as a separate step. If `stop_tenant/1` tears the pool down in that window, `checkout!` exits `{:noproc,_}`. Handled gracefully today (clean 502 / RST_STREAM, no crash), so low priority. Fix if it recurs: one-shot re-acquire+retry on `:noproc` in `do_transaction`.
 - [ ] (PR #63 review, low-sev — left open as tracked) `streaming_http_adapter.ex:~237` — the H2 response drainer is a bare `spawn/1`, not `spawn_monitor`. If it crashes before sending `{:http2_completion, ref, result}` (e.g. `H2ConnectionHolder.open_stream/3` exits), the caller in `do_realtime_streaming_loop` doesn't get a DOWN — but it IS bounded by the `read_timeout_ms` (30s) `after` clause, so it degrades fail-fast to a 30s timeout rather than hanging. Optional fix: `spawn_monitor` + a `{:DOWN, ...}` branch that synthesizes `{:error, {:drainer_down, reason}}`.
 - [ ] (PR #63 review, low-sev — left open as tracked) `h2_to_h1_translator.ex:~86` — `start/4` runs synchronously on the H2HolderCodec receive loop and waits `receive … after 1_000` for the spawned child's `:ready`. Normal-case window is sub-ms (child's first act is to reply), but under severe scheduler starvation it can stall the codec (head-of-line block for other streams) up to 1s. Optional fix: async startup — child sends a stream-id-tagged `{:bridge_ready, sid, handle}` handled in the codec's main loop, dropping the synchronous `receive/after`.
 ### Database
-- [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables.
+- [ ] Migrate Observatory tables (test_runs, test_results, performance_metrics) to UUIDv7 — currently use random UUIDs so `LimitDefaultDateRange` can't apply time-based filtering. Need UUIDv7 IDs to enable partition pruning and time-range queries like the traffic tables. Batch with the `performance_metric_snapshots.id` default and the `upstream_protocol` rename in the same codegen cycle.
 - [ ] Fix misleading `http_exchanges` protocol column naming. `protocol_version` is NOT a generic "request/response version" (as its description in `http_exchange.ex:712` claims) — on the streaming path it's assigned the **upstream** protocol (`streaming/recording.ex:430,451` → `protocol_version: upstream_protocol`), paired with `client_protocol` (the inbound side, `recording.ex:394`). The Observatory "Protocol Flow" line reads them as exactly that Client→Upstream pair. Rename the column to `upstream_protocol` to mirror `client_protocol`, and fix the schema description. Before relying on it, verify the legacy `http_proxy_server.ex` recording path stamps it with the same "upstream" meaning (not the request's HTTP version) — possible cross-path inconsistency.
   - ~~Related: remove the redundant/incoherent `forwarding_mode` field~~ **DONE (2026-05-29)** — attribute + Postgres column dropped (`20260529093008_drop_forwarding_mode`), all writers removed, Observatory now derives topology in `protocol_flow/1`, ~13 system tests + 1 unit test updated. Mock is NOT derivable from protocols (records `protocol_version "HTTP/1.1"` like a real forward) — the reliable mock signal is `test_executed`/`executed_test_id`. See `docs/FORWARDING_MODE_CLEANUP_PLAN.md`. The `protocol_version → upstream_protocol` rename above is the remaining (held) follow-up.
 
 ## Testing Infrastructure
-- [ ] Fix pre-existing `mix test --only integration` failures (40 failures / 193 tests as of 2026-05-31, HEAD `8b2f6701`). None relate to feature 024 — all are stale tests / DB-partition infra in the shared dev DB. `port_routing_test.exs` (the only 024-touched integration test) passes 8/8.
+- [ ] Fix pre-existing `mix test --only integration` failures. **Baseline is stale** (40 failures / 193 tests measured 2026-05-31 at HEAD `8b2f6701`; two of the four causes fixed since) — re-run `--only integration` to re-baseline before working the leftovers below. None related to feature 024.
   - **Stale schema reference:** `connection_partition_test.exs:314` inserts `scheme: "https"` into `outbound_connections`, but migration `20260208075139` renamed the column `scheme` → `connection_type`. Update the test to `connection_type`.
-  - ~~**Orphaned legacy-retirement tests:**~~ **DONE (2026-05-31)** — commit `41b82e89` (Phase E, T072+T077) deleted `MintPoolHttpClient` and `HttpClientAdapter` but left their test files behind (caused all 12 `--only network` failures + 9 integration failures). Deleted `mint_pool_http_client_test.exs`, `mint_basic_test.exs`, `ssl_verification_test.exs` (cert-verifier behavior stays covered by `test/unit/ssl/certificate_verifier_test.exs` + `certificate_error_test.exs`); fixed the stale `MintPoolHttpClient` comment in `pool_recreation_test.exs`. `--only network` now 0 failures.
-  - **DONE (2026-05-31):** Renamed the 36 `byte_faithful_*` system tests → `streaming_*` (folded into the existing `streaming_*` convention; `:byte_faithful`/`:byte_faithful_h2` moduletags → `:streaming`; helper `ByteFaithfulHelper` → `StreamingRawUpstreamHelper` in `streaming_raw_upstream_helper.ex`). These are living byte-fidelity tests, not orphans. Awkward case `byte_faithful_streaming_test` → `streaming_large_upload_test`. NOT touched: load_test `byte_faithful` mode/helper, `scripts/tag_byte_faithful_incompatible.exs`, `docs/BYTE_FAITHFUL_FORWARDING.md`, and historical `*_forward.ex` comments.
   - **Partition setup:** ~20 MatchError + many `check_violation` (`no partition of relation "..._tenant_X" found for row`) — ad-hoc test tenants don't get their sub-partitions created. Investigate the test helper that should pre-create tenant partitions.
 
 ## Code Quality & Refactoring
-- [ ] Can we start fresh with one migration?
-
-## Database
+- [ ] Can we start fresh with one migration? (If yes, natural umbrella for the UUIDv7/rename migration batch above)
 
 ## Maybe/Future Ideas
 Ideas and features that might be worth exploring but aren't committed yet:
@@ -85,9 +68,8 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - If we do this we also need to change the query's for the tables to only select the columns we need to display, otherwise we are fetching a lot of data we dont need
 - [ ] Should spies have request assertions?
 - [ ] Move Applied rules to "Rules" tab?
-- [-] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3) - see docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md
-  - In progress on branch `feature/http2-connect`
-  - Authentication, intercept/passthrough modes, and traffic recording implemented
+- [ ] Implement HTTP/2 CONNECT method support (RFC 7540 Section 8.3)
+  - STALE (verified 2026-08-05): the claimed in-progress branch `feature/http2-connect` no longer exists locally or on the remote, and `docs/HTTP2_CONNECT_IMPLEMENTATION_PLAN.md` is gone too. If still wanted, re-scope from scratch against the streaming codecs (H2HolderCodec), not the legacy handler the old plan targeted.
 - [ ] Add support for "sampling" during high load - e.g. only record 1 in N requests when load is high
 
 - [ ] Add auth info to each exchange and save it in the database. The idea is that we should see the auth and then "connection" path. Did we originate from CONNECT or CONNECT h/2
@@ -100,7 +82,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
   - 8886 http only
   - 8885 https/2 only
 - [ ] Add "Simulator" feature to /tests. The idea is to have a way to simulate traffic based on recorded exchanges. So you can replay traffic to a target system based on recorded exchanges. Or maybe we have to use use Probes
-- [x] **XPath Namespace Wildcard Support**: Auto-convert `/*:element` and `//*:element` to `/*[local-name()='element']` in `ReactiveProxy.XPathUtils.normalize_namespace_wildcards/1`, wired into `TestMatcher` and tests editor
 - [ ] Should we combine the search and monitor page?
 - [ ] Add support for mTLS authentication?
 - [ ] Create a local proxy forwarder app that can be used to forward and authenticate and encrypt http requests to the proxy in the cloud. This app should be easy to deploy and use. Maybe we should write it in go or rust?
@@ -112,11 +93,16 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Support for large file uploads/downloads in Probes and Tests (streaming, multipart/form-data)
 - [ ] Should we support http/2 for our outbound connections in Probes and Tests?
 
-## Known Issues
-
-
 # Completed Items
 
+- [x] Suppress Sobelow false positives via `.sobelow-conf` (set threshold/exit to medium, ignore Config.CSP/HTTPS — CSP via custom `PutCspHeaders` plug, HTTPS via `force_ssl` in runtime.exs; inline `# sobelow_skip` for `CertificateController.download/2` config-driven path)
+- [x] Gate variables behind `:variables` licensing flag — Variables tab + tab content in tenant show, Environment selector in test editor, scenarios environment selector, all 5 MCP actions (`list_variables`, `get_variable`, `create_variable`, `update_variable`, `delete_variable`), and `Variable` Ash resource policies for JSON:API. New `ReactiveProxy.Policies.FeatureEnabled` reusable check.
+- [x] In load and system test send http headers to tell the test name or load test scenario other settings
+- [x] Unify style for hover over collapsed views — added global `button { cursor: pointer }` rule in `assets/css/app.css` (Tailwind v4 preflight leaves buttons with default cursor)
+- [x] (Cleanup) Removed dead `MintHttp2Pool` `:pool_info`/`:data_sent`/`:streaming_pool_info`/`:inline_pool_info` flow-control machinery + stale comments from `http_proxy_server.ex` (commit `a76117b1`). No-behaviour-change — branches were inert; holder does its own flow control. (Follow-up audit still open under Proxy/Backend → Features.)
+- [x] Deleted orphaned legacy-retirement test files (2026-05-31) — commit `41b82e89` (Phase E, T072+T077) deleted `MintPoolHttpClient` and `HttpClientAdapter` but left their test files behind (caused all 12 `--only network` failures + 9 integration failures). Deleted `mint_pool_http_client_test.exs`, `mint_basic_test.exs`, `ssl_verification_test.exs` (cert-verifier behavior stays covered by `test/unit/ssl/certificate_verifier_test.exs` + `certificate_error_test.exs`); fixed the stale `MintPoolHttpClient` comment in `pool_recreation_test.exs`. `--only network` now 0 failures.
+- [x] Renamed the 36 `byte_faithful_*` system tests → `streaming_*` (2026-05-31; folded into the existing `streaming_*` convention; `:byte_faithful`/`:byte_faithful_h2` moduletags → `:streaming`; helper `ByteFaithfulHelper` → `StreamingRawUpstreamHelper` in `streaming_raw_upstream_helper.ex`). These are living byte-fidelity tests, not orphans. Awkward case `byte_faithful_streaming_test` → `streaming_large_upload_test`. NOT touched: load_test `byte_faithful` mode/helper, `scripts/tag_byte_faithful_incompatible.exs`, `docs/BYTE_FAITHFUL_FORWARDING.md`, and historical `*_forward.ex` comments.
+- [x] **XPath Namespace Wildcard Support**: Auto-convert `/*:element` and `//*:element` to `/*[local-name()='element']` in `ReactiveProxy.XPathUtils.normalize_namespace_wildcards/1`, wired into `TestMatcher` and tests editor
 - [x] HTTP trailer forwarding — proxy currently drops trailers silently. See `docs/HTTP_TRAILER_SUPPORT.md` for full implementation plan
 - [x] Graceful proxy shutdown — currently `spawn`ed connection handler processes are orphaned on shutdown (no close frames sent to WebSocket clients, no drain period for in-flight HTTP requests). `HttpProxyServer.terminate/2` should signal active connections via `ConnectionTracker`, wait up to N seconds for them to finish, then force-close.
 - [x] Add tenant settings to enable/disable auto-mock headers (CREATE, UPDATE, DELETE separately)
