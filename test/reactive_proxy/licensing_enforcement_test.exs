@@ -325,4 +325,73 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
       end)
     end
   end
+
+  describe "version_history" do
+    test "reading version history is forbidden at the data layer when disabled", %{
+      tenant: tenant
+    } do
+      user = TestHelpers.create_user(%{current_tenant_id: tenant.id})
+      {:ok, test} = create_versioned_test(tenant, user)
+
+      require Ash.Query
+
+      query =
+        ReactiveProxy.Testing.Test.Version
+        |> Ash.Query.filter(version_source_id == ^test.id)
+
+      # Positive control: readable through the authorized (JSON:API) path when on.
+      assert {:ok, [_ | _]} = Ash.read(query, actor: user, tenant: tenant.id, authorize?: true)
+
+      # Disabled: Ash filters unauthorized reads to an empty set (same "blocked"
+      # shape as the `variables` / `TestUpdateCandidate` read gates). No version
+      # rows reach the JSON:API caller.
+      with_feature_disabled(:version_history, fn ->
+        assert {:ok, []} = Ash.read(query, actor: user, tenant: tenant.id, authorize?: true)
+      end)
+    end
+
+    test "paper-trail writes still succeed when version_history is disabled", %{tenant: tenant} do
+      user = TestHelpers.create_user(%{current_tenant_id: tenant.id})
+
+      with_feature_disabled(:version_history, fn ->
+        # The version READ gate must never block the internal version WRITE that
+        # AshPaperTrail performs on every parent change — otherwise every parent
+        # create/update would fail on the free tier.
+        assert {:ok, test} = create_versioned_test(tenant, user)
+
+        assert {:ok, _} =
+                 test
+                 |> Ash.Changeset.for_update(:update, %{status_code: 404},
+                   tenant: tenant.id,
+                   actor: user
+                 )
+                 |> Ash.update(tenant: tenant.id)
+
+        require Ash.Query
+
+        versions =
+          ReactiveProxy.Testing.Test.Version
+          |> Ash.Query.filter(version_source_id == ^test.id)
+          |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+        assert length(versions) == 2
+      end)
+    end
+  end
+
+  defp create_versioned_test(tenant, user) do
+    ReactiveProxy.Testing.Test
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "Version Gate #{System.unique_integer([:positive])}",
+        type: :mock,
+        status_code: 200
+      },
+      tenant: tenant.id,
+      actor: user
+    )
+    |> Ash.create(tenant: tenant.id)
+  end
 end

@@ -408,6 +408,7 @@
             </button>
           <% end %>
           <button
+            :if={ReactiveProxy.Licensing.feature_enabled?(:version_history)}
             phx-click="show_history"
             phx-target={@myself}
             phx-value-test-id={test.id}

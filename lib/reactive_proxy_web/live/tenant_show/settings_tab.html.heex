@@ -1,4 +1,26 @@
 <div class="space-y-6">
+  <%!-- Export / Import (configuration portability) --%>
+  <div class="flex items-center justify-end gap-2">
+    <a
+      href={"/export/all?tenant_id=#{@tenant.id}"}
+      class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+    >
+      <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export All
+    </a>
+    <a
+      href={"/export/settings?tenant_id=#{@tenant.id}"}
+      class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+    >
+      <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export Settings
+    </a>
+    <.link
+      navigate={~p"/import?tenant_id=#{@tenant.id}"}
+      class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+    >
+      <span class="hero-arrow-up-tray w-3.5 h-3.5 mr-1" /> Import
+    </.link>
+  </div>
+
   <%!-- Basic Information --%>
   <div
     data-palette-section="Basic Information"

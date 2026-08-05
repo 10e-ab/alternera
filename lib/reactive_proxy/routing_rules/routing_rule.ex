@@ -40,6 +40,17 @@ defmodule ReactiveProxy.RoutingRules.RoutingRule do
     store_action_name?(true)
     reference_source?(false)
     attributes_as_attributes([:tenant_id])
+    public_timestamps?(true)
+
+    version_extensions(
+      extensions: [AshJsonApi.Resource],
+      authorizers: [Ash.Policy.Authorizer]
+    )
+
+    mixin(
+      {ReactiveProxy.PaperTrail.VersionJsonApi, :build,
+       [[type: "rule-version", base: "/tenants/:tenant_id/rule-versions"]]}
+    )
 
     belongs_to_actor(:user, ReactiveProxy.Accounts.User,
       domain: ReactiveProxy.Accounts,

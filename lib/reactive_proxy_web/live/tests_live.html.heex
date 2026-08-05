@@ -276,7 +276,7 @@
     size="2xl"
   >
     <:body>
-      <%= if @show_history_modal && @selected_test do %>
+      <%= if @show_history_modal && @selected_test && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
         <.live_component
           module={ReactiveProxyWeb.Components.VersionHistory}
           id={"test-history-#{@selected_test.id}"}

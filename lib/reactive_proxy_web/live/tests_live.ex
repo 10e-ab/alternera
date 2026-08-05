@@ -282,28 +282,32 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   defp apply_action(socket, :history, %{"id" => id} = _params) do
-    case Ash.get(Test, id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
-      {:ok, test} ->
-        url_params = socket.assigns.url_params || %{}
-        filter_params = Map.delete(url_params, "id")
+    if not ReactiveProxy.Licensing.feature_enabled?(:version_history) do
+      push_navigate(socket, to: ~p"/tests")
+    else
+      case Ash.get(Test, id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
+        {:ok, test} ->
+          url_params = socket.assigns.url_params || %{}
+          filter_params = Map.delete(url_params, "id")
 
-        return_to =
-          if map_size(filter_params) > 0,
-            do: "/tests?" <> SafeParams.encode_query(filter_params),
-            else: "/tests"
+          return_to =
+            if map_size(filter_params) > 0,
+              do: "/tests?" <> SafeParams.encode_query(filter_params),
+              else: "/tests"
 
-        socket
-        |> assign(:page_title, "Test History")
-        |> assign(:selected_test, test)
-        |> assign(:show_history_modal, true)
-        |> assign(:return_to, return_to)
+          socket
+          |> assign(:page_title, "Test History")
+          |> assign(:selected_test, test)
+          |> assign(:show_history_modal, true)
+          |> assign(:return_to, return_to)
 
-      {:error, error} ->
-        Logger.warning("Test not found for history #{id}: #{inspect(error)}")
+        {:error, error} ->
+          Logger.warning("Test not found for history #{id}: #{inspect(error)}")
 
-        socket
-        |> put_flash(:error, "Test not found")
-        |> push_navigate(to: ~p"/tests")
+          socket
+          |> put_flash(:error, "Test not found")
+          |> push_navigate(to: ~p"/tests")
+      end
     end
   end
 

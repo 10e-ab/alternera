@@ -57,6 +57,8 @@ Every feature falls into one of three categories:
 | `test_staleness` | Fully gated | Both cron worker and manual "check for updates" | No staleness detection at all |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
 | `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
+| `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
+| `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and rules across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
 
 ## Per-feature detail
 
@@ -288,6 +290,113 @@ for normal actors.
   `lib/reactive_proxy_web/live/tests_live/editor.ex:704,3498`,
   `lib/reactive_proxy_web/live/tests/scenarios_tab.ex:995`
 
+### `reverse_proxy` — Fully gated
+
+Gates the entire Reverse Proxy feature (inbound traffic recording). This is the
+second of **four** independent gate layers, all of which must hold for a reverse
+site to be served: (1) installation flag `config :reactive_proxy, :reverse_proxy,
+enabled:` (boot-time), (2) this Licensing gate, (3) tenant `reverse_proxy_enabled`
+(+ `max_reverse_sites`), (4) site `enabled`. `SiteCache.effective?/1` materializes
+a vhost row only when all four are true.
+
+Enforced at two layers, both below the UI: the **data layer** (an Ash *validation*
+that runs during changeset build, before authorization, so it holds for
+super-admin/system actors and under `authorize?: false`) and at **runtime ingress**
+(the reverse-proxy supervisor and both listeners are omitted from the app tree at
+boot when unlicensed; even if running, the SiteCache loader refuses to populate
+vhost rows). Reverting toward the free-tier shape is *not* exempted here — even
+`disable`/`destroy` of a reverse site are gated (a downgraded install can't touch
+existing sites; nothing serves them anyway because the listeners are gone).
+
+**Free tier:** No reverse sites can be created/updated/enabled/disabled/destroyed;
+no server certificates can be created/updated/destroyed; the tenant-level
+`reverse_proxy_enabled` flag cannot be turned on; the listener ports never open and
+no inbound traffic is recorded.
+
+**Enforcement:**
+- `lib/reactive_proxy/proxy/reverse_site/validations/feature_licensed.ex:24` —
+  data-layer validation on `ReverseSite` `create`/`update`/`enable`/`disable`/
+  `destroy` (raises `ReverseSite.Errors.FeatureNotLicensed`, JSON:API 403); plus a
+  redundant `forbid_unless {FeatureEnabled, feature: :reverse_proxy}` policy at
+  `lib/reactive_proxy/proxy/reverse_site.ex:206`
+- `lib/reactive_proxy/ssl/server_certificate.ex:164` — `ServerCertificate`
+  create/update/destroy policy `forbid_unless {FeatureEnabled, feature: :reverse_proxy}`,
+  error overridden to `SSL.Errors.FeatureNotLicensed` (`:167`)
+- `lib/reactive_proxy/accounts/tenant.ex:1636` — `update_reverse_proxy` blocks
+  turning `reverse_proxy_enabled` on (turning off stays allowed)
+- `lib/reactive_proxy/reverse_proxy/supervisor.ex:43` —
+  `feature_enabled_at_boot?`; supervisor + both listeners not started when unlicensed
+- `lib/reactive_proxy/reverse_proxy/site_cache.ex:288,153` — loader skips the DB
+  and `effective?/1` ANDs the license into every materialized vhost row
+- MCP: `lib/reactive_proxy/mcp/reverse_proxy_tools.ex:570`
+  (`require_reverse_proxy_license/0` for cert writes; site writes gated via the
+  resource validation), `lib/reactive_proxy/mcp/settings_tools.ex:468`
+  (`update_tenant_reverse_proxy` routes through the gated tenant action)
+- UI (on top of the data gate):
+  `lib/reactive_proxy_web/live/tenant_show/reverse_sites_tab.ex:53,237`,
+  `lib/reactive_proxy_web/live/tenant_show/server_certificates_tab.ex:58`
+
+### `version_history` — Read-gated (UI + MCP + JSON:API)
+
+Gates **reading** the paper-trail version history for tenant settings, tests, and
+routing rules (all three are AshPaperTrail `*.Version` resources). Recording is
+never gated — the paper trail keeps writing on free tier, and moving to free
+never destroys history — but *viewing* it is licensed across every read surface:
+the UI viewers, the MCP version tools, and the JSON:API version endpoints.
+
+Only **reads** are gated. The version *writes* AshPaperTrail performs on every
+parent change are explicitly bypassed in the resource policy — otherwise gating
+would make every Test/Rule/Tenant create/update fail on the free tier (the parent
+change can't persist its version row). See
+`ReactiveProxy.PaperTrail.VersionJsonApi` (the `bypass action_type([:create,
+:update, :destroy])` before the read policy).
+
+**Free tier:**
+- **UI:** the Tenant admin **History** tab is hidden; the "Version history"
+  buttons/panels in the test editor, the tests list (tree + table + row menu), and
+  the routing-rule editor are hidden; the standalone `/tests/:id/history` route
+  redirects to `/tests`. Config **Export/Import** stays free — it lives on the
+  Configuration tab, not behind this gate.
+- **MCP:** `list_test_versions`, `list_rule_versions`, `list_settings_versions`,
+  and `compare_versions` return `feature_not_licensed`. The export/import MCP tools
+  stay free.
+- **JSON:API:** the version endpoints filter to an empty result set (Ash filters
+  unauthorized reads — the same "blocked" shape as the `variables` /
+  `TestUpdateCandidate` read gates); a get-by-id 404s.
+
+**JSON:API surface (pro only, added with this gate):**
+`Test.Version` and `RoutingRule.Version` are exposed as
+`GET /api/tenants/:tenant_id/test-versions[/:id]` and `…/rule-versions[/:id]`.
+These are **multitenant** version resources, so tenancy scopes reads to the
+request tenant automatically. `Tenant.Version` (settings history) is deliberately
+**not** exposed over JSON:API — it is a global resource and would need an explicit
+per-tenant filter to avoid cross-tenant reads; settings history remains available
+via the UI and the (gated) MCP tool only.
+
+**Enforcement:**
+- Data/tool layer (covers MCP + JSON:API):
+  - `lib/reactive_proxy/paper_trail/version_json_api.ex` — mixin injecting the
+    `json_api` routes + the `version_history` read policy (`authorize_if
+    {FeatureEnabled, feature: :version_history}`) and the write bypass; wired via
+    `version_extensions`/`mixin` in the `paper_trail` blocks of
+    `lib/reactive_proxy/testing/test.ex` and
+    `lib/reactive_proxy/routing_rules/routing_rule.ex`
+  - `lib/reactive_proxy/mcp/version_tools.ex` — the four version-read tools gate on
+    `version_history_licensed?/0`
+- UI (defense in depth):
+  - `lib/reactive_proxy_web/live/tenant_show_live.html.heex` — History `<:tab>` slot
+    + content branch
+  - `lib/reactive_proxy_web/live/tests/tests_list_tab.{html.heex,ex}` — all three
+    per-test history buttons
+  - `lib/reactive_proxy_web/live/tests_live.{ex,html.heex}` — the `:history` route
+    handler (redirects) + the history modal render
+  - `lib/reactive_proxy_web/live/tests_live/editor.html.heex` and
+    `lib/reactive_proxy_web/live/routing_rules_live/editor.ex` — editor toggles +
+    panels
+- Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
+  (`describe "version_history"`) — read blocked when off, readable when on, and
+  paper-trail writes still succeed when off
+
 ## Enforcement audit — is each feature actually blocked?
 
 A gate is only real if it blocks the functionality at the action/data layer.
@@ -303,6 +412,18 @@ blocked and 6 with bypass routes. **All 6 leaks were fixed the same day** (see
 covered by `test/reactive_proxy/licensing_enforcement_test.exs`. Verify against
 code before relying on this — enforcement drifts.
 
+> **`reverse_proxy` postdates this audit.** It landed with feature 026 (merged
+> 2026-07-25) and was designed with data-layer + boot-ingress enforcement from the
+> start, so it was never one of the 12 audited features. It is listed as properly
+> blocked below; verify against code as with the rest.
+
+> **`version_history` is read-gated at the data/tool layer.** Version-history
+> *reads* are blocked across UI, MCP, and JSON:API (resource read policy + MCP
+> tool guards); version *writes* (paper-trail) are intentionally bypassed so
+> parent changes still persist on free tier. Covered by
+> `licensing_enforcement_test.exs`. `Tenant.Version` is not exposed over JSON:API
+> (global resource; UI + MCP only).
+
 ### Properly blocked (defense in depth — no leak)
 
 | Feature | Enforcement layer that covers all paths |
@@ -313,6 +434,7 @@ code before relying on this — enforcement drifts.
 | `variables` | Top-level `forbid_unless` Ash policy on `Variable` blocks all actions incl. read |
 | `scheduled_probes` | Oban worker gate blocks cron cleanly (manual execution intentionally free) |
 | `scheduled_scenarios` | Oban worker gate blocks cron cleanly (manual/webhook/API intentionally free) |
+| `reverse_proxy` | Data-layer validation on all `ReverseSite` writes (runs pre-auth, under `authorize?: false`) + `ServerCertificate` policy; listeners omitted at boot / SiteCache refuses vhost rows |
 
 ### Leaks found by the audit (now fixed)
 

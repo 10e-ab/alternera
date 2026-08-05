@@ -142,7 +142,11 @@
       <:tab id="authorization" label="Authorization" />
       <:tab id="notifications" label="Notifications" />
       <:tab id="storage" label="Storage" />
-      <:tab id="history" label="History" />
+      <:tab
+        :if={ReactiveProxy.Licensing.feature_enabled?(:version_history)}
+        id="history"
+        label="History"
+      />
     </.reactive_tabs>
   </div>
 
@@ -256,39 +260,21 @@
         interval_transition={@interval_transition}
       />
     <% "history" -> %>
-      <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
-        <div class="flex items-center justify-between mb-4">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">Settings History</h2>
-          <div class="flex items-center gap-2">
-            <a
-              href={"/export/all?tenant_id=#{@tenant.id}"}
-              class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
-            >
-              <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export All
-            </a>
-            <a
-              href={"/export/settings?tenant_id=#{@tenant.id}"}
-              class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
-            >
-              <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export Settings
-            </a>
-            <.link
-              navigate={~p"/import?tenant_id=#{@tenant.id}"}
-              class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
-            >
-              <span class="hero-arrow-up-tray w-3.5 h-3.5 mr-1" /> Import
-            </.link>
-          </div>
+      <%= if ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
+        <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
+          <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
+            Settings History
+          </h2>
+          <.live_component
+            module={ReactiveProxyWeb.Components.VersionHistory}
+            id="tenant-settings-history"
+            version_module={ReactiveProxy.Accounts.Tenant.Version}
+            resource_id={@tenant.id}
+            resource_label="Settings"
+            current_user={@current_user}
+          />
         </div>
-        <.live_component
-          module={ReactiveProxyWeb.Components.VersionHistory}
-          id="tenant-settings-history"
-          version_module={ReactiveProxy.Accounts.Tenant.Version}
-          resource_id={@tenant.id}
-          resource_label="Settings"
-          current_user={@current_user}
-        />
-      </div>
+      <% end %>
     <% _ -> %>
       <div class="text-gray-500 dark:text-gray-400 text-center py-8">
         Unknown tab

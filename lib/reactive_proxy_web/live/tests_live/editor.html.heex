@@ -27,7 +27,7 @@
               end}
             <% end %>
           </h2>
-          <%= if Map.get(@test, :id) do %>
+          <%= if Map.get(@test, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
             <button
               type="button"
               phx-click="toggle_history"
@@ -1258,7 +1258,7 @@
   </form>
 
   <%!-- Version History Panel --%>
-  <%= if @show_history && Map.get(@test, :id) do %>
+  <%= if @show_history && Map.get(@test, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
     <div class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
       <.live_component
         module={ReactiveProxyWeb.Components.VersionHistory}

@@ -826,7 +826,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
         <h3 class="text-lg font-bold text-gray-900 dark:text-white">
           {if @rule.id, do: "Edit Routing Rule", else: "Create New Routing Rule"}
         </h3>
-        <%= if @rule.id do %>
+        <%= if @rule.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
           <button
             type="button"
             phx-click="toggle_history"
@@ -2332,7 +2332,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Editor do
       </form>
 
       <%!-- Version History Panel --%>
-      <%= if @show_history && Map.get(@rule, :id) do %>
+      <%= if @show_history && Map.get(@rule, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
         <div class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
           <.live_component
             module={ReactiveProxyWeb.Components.VersionHistory}

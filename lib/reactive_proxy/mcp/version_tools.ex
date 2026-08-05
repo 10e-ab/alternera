@@ -26,12 +26,16 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       end
 
       run fn input, context ->
-        list_versions(
-          ReactiveProxy.Testing.Test.Version,
-          input.arguments.test_id,
-          context.tenant,
-          input.arguments.limit
-        )
+        if version_history_licensed?() do
+          list_versions(
+            ReactiveProxy.Testing.Test.Version,
+            input.arguments.test_id,
+            context.tenant,
+            input.arguments.limit
+          )
+        else
+          version_history_unlicensed()
+        end
       end
     end
 
@@ -49,12 +53,16 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       end
 
       run fn input, context ->
-        list_versions(
-          ReactiveProxy.RoutingRules.RoutingRule.Version,
-          input.arguments.rule_id,
-          context.tenant,
-          input.arguments.limit
-        )
+        if version_history_licensed?() do
+          list_versions(
+            ReactiveProxy.RoutingRules.RoutingRule.Version,
+            input.arguments.rule_id,
+            context.tenant,
+            input.arguments.limit
+          )
+        else
+          version_history_unlicensed()
+        end
       end
     end
 
@@ -67,14 +75,16 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       end
 
       run fn input, context ->
-        tenant_id = context.tenant
-
-        list_versions(
-          ReactiveProxy.Accounts.Tenant.Version,
-          tenant_id,
-          nil,
-          input.arguments.limit
-        )
+        if version_history_licensed?() do
+          list_versions(
+            ReactiveProxy.Accounts.Tenant.Version,
+            context.tenant,
+            nil,
+            input.arguments.limit
+          )
+        else
+          version_history_unlicensed()
+        end
       end
     end
 
@@ -97,23 +107,29 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       end
 
       run fn input, context ->
-        version_module =
-          case input.arguments.resource_type do
-            "test" -> ReactiveProxy.Testing.Test.Version
-            "rule" -> ReactiveProxy.RoutingRules.RoutingRule.Version
-            "settings" -> ReactiveProxy.Accounts.Tenant.Version
-            _ -> nil
-          end
+        cond do
+          not version_history_licensed?() ->
+            version_history_unlicensed()
 
-        if version_module do
-          compare_versions(
-            version_module,
-            input.arguments.version_a_id,
-            input.arguments.version_b_id,
-            context.tenant
-          )
-        else
-          {:error, "Invalid resource_type. Use 'test', 'rule', or 'settings'."}
+          true ->
+            version_module =
+              case input.arguments.resource_type do
+                "test" -> ReactiveProxy.Testing.Test.Version
+                "rule" -> ReactiveProxy.RoutingRules.RoutingRule.Version
+                "settings" -> ReactiveProxy.Accounts.Tenant.Version
+                _ -> nil
+              end
+
+            if version_module do
+              compare_versions(
+                version_module,
+                input.arguments.version_a_id,
+                input.arguments.version_b_id,
+                context.tenant
+              )
+            else
+              {:error, "Invalid resource_type. Use 'test', 'rule', or 'settings'."}
+            end
         end
       end
     end
@@ -277,6 +293,14 @@ defmodule ReactiveProxy.Mcp.VersionTools do
   end
 
   # Helpers
+
+  defp version_history_licensed? do
+    ReactiveProxy.Licensing.feature_enabled?(:version_history)
+  end
+
+  defp version_history_unlicensed do
+    {:error, "feature_not_licensed: version history requires a PRO license"}
+  end
 
   defp list_versions(version_module, source_id, tenant_id, limit) do
     query =

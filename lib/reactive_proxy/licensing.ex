@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Licensing do
     metrics
     variables
     reverse_proxy
+    version_history
   )a
 
   @doc """
