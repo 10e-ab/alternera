@@ -1544,6 +1544,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
   def valid_protocol_bridges, do: @valid_protocol_bridges
 
   @doc """
+  Fields gated behind the `:advanced_retention` license (per-table retention
+  values, partition interval, cleanup cadence). Exposed so other gating surfaces
+  (e.g. the MCP `update_retention` tool) can derive their field lists from the
+  single source of truth instead of hand-duplicating it.
+  """
+  @spec advanced_retention_fields() :: [atom()]
+  def advanced_retention_fields, do: @advanced_retention_fields
+
+  @doc """
   The partition interval actually in force for a tenant.
 
   `partition_interval` is part of the licensed `:advanced_retention` feature.

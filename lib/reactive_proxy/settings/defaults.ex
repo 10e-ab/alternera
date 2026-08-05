@@ -235,7 +235,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   # ---- Interval-aware accessors ----
 
   @doc "Get min/max/default retention for a given interval."
-  @spec retention_bounds(atom()) :: {pos_integer(), pos_integer()}
+  @spec retention_bounds(atom()) :: {non_neg_integer(), pos_integer()}
   def retention_bounds(:day), do: {retention_min_days(), retention_max_days()}
   def retention_bounds(:month), do: {retention_min_months(), retention_max_months()}
   def retention_bounds(_week), do: {retention_min(), retention_max()}
