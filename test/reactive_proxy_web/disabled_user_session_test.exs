@@ -31,11 +31,14 @@ defmodule ReactiveProxyWeb.DisabledUserSessionTest do
       |> AuthPlugHelpers.store_in_session(signed_in)
 
     # Session works before the disable: whatever /monitor does for this user,
-    # it does not bounce them to the sign-in page.
+    # it does not bounce them to the sign-in page. Any other status would
+    # mean the session never worked, making the post-disable assertion moot.
     resp = get(conn, "/monitor")
 
-    if resp.status == 302 do
-      refute redirected_to(resp) == "/sign-in"
+    case resp.status do
+      200 -> :ok
+      302 -> refute redirected_to(resp) == "/sign-in"
+      other -> flunk("expected a working session before disable, got status #{other}")
     end
 
     Ash.update!(user, %{disabled: true}, action: :update_admin_status, authorize?: false)
