@@ -114,7 +114,7 @@ config :reactive_proxy,
   # path and `H2HolderCodec` + `H2ConnectionHolder` the sole H2 path; both
   # flags had zero readers in `lib/`.
   # Show LiveView process memory in the navbar (useful for debugging)
-  show_navbar_memory: true,
+  show_navbar_memory: false,
   # Delay before allowing LiveView hibernation when tab becomes hidden (milliseconds)
   # Prevents rapid hibernate/wake cycles when user quickly switches tabs
   # Set to 0 for immediate hibernation
