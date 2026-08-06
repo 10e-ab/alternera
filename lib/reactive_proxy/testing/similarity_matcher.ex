@@ -50,6 +50,13 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   import Ash.Expr
 
   @default_threshold 0.7
+  @default_limit 100
+  # Max rows fetched per check when a URL narrows the pool DB-side. The final
+  # result is a random sample of the whole window, not the newest rows.
+  @pool_limit 1000
+  # Of the sampled results, this many slots always go to the newest matches so
+  # a fresh upstream change is surfaced immediately even on busy tenants.
+  @newest_bias_slots 2
   @default_weights %{
     method: 1.0,
     path: 1.0,
@@ -77,6 +84,11 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   Returns a list of exchanges sorted by similarity score (highest first),
   along with their similarity scores.
 
+  When more exchanges match than `:limit` allows, the result is a **random
+  sample** across the whole time window (not the newest matches), with
+  #{@newest_bias_slots} slots reserved for the newest matches so fresh changes
+  are still caught immediately.
+
   ## Options
 
   - `:threshold` - Minimum similarity score (default: 0.7)
@@ -97,7 +109,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   def find_similar_exchanges(test, opts \\ []) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
     threshold = Keyword.get(opts, :threshold, @default_threshold)
-    limit = Keyword.get(opts, :limit, 100)
+    limit = Keyword.get(opts, :limit, @default_limit)
     newer_than = Keyword.get(opts, :newer_than, test.updated_at)
     weights = Keyword.get(opts, :weights, @default_weights)
 
@@ -120,7 +132,8 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
           test_url_without_query,
           test,
           weights,
-          threshold
+          threshold,
+          limit
         )
 
       {:error, error} ->
@@ -137,20 +150,93 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   end
 
   defp build_similarity_query(tenant_id, test_url_without_query, test_method, newer_than, limit) do
-    # When we have a specific URL to match, use max limit (1000)
-    # since we'll filter by exact URL match in Elixir
-    query_limit = if test_url_without_query, do: 1000, else: limit
+    # With a URL to match, narrow DB-side with a LIKE prefix and fetch a larger
+    # pool (capped at @pool_limit) to random-sample from; the exact match
+    # happens in Elixir after normalization. Without a URL there is nothing to
+    # narrow on, so the caller's limit applies directly (newest first).
+    query_limit = if test_url_without_query, do: @pool_limit, else: limit
+
+    # `newer_than` must ALSO go in as the `date_from` argument: the search
+    # action's LimitDefaultDateRange preparation runs before the filters below
+    # are appended and would otherwise stack its own 24h id-cutoff on top,
+    # silently clamping any staleness window wider than 24 hours. The explicit
+    # argument both suppresses that default and adds the equivalent
+    # partition-pruning id-range filter for the requested window.
+    args = %{tenant_id: tenant_id, limit: query_limit}
+
+    args =
+      case newer_than do
+        %DateTime{} = dt -> Map.put(args, :date_from, DateTime.to_iso8601(dt))
+        _ -> args
+      end
 
     query =
       ReactiveProxy.Proxy.HttpExchange
-      |> Ash.Query.for_read(:search, %{tenant_id: tenant_id, limit: query_limit})
+      |> Ash.Query.for_read(:search, args)
       |> Ash.Query.sort(created_at: :desc)
 
+    query = apply_url_prefix_filter(query, test_url_without_query)
     query = apply_time_filter(query, newer_than)
     query = apply_method_filter(query, test_method)
 
     # Exclude exchanges that were responded to by a test/mock
     Ash.Query.filter(query, test_executed == false or is_nil(test_executed))
+  end
+
+  # Narrows the candidate pool in the database with a LIKE prefix on the URL.
+  # Deliberately over-inclusive (the prefix also matches longer paths, and the
+  # trailing % catches query strings/fragments) — `filter_by_url/2` still does
+  # the exact normalized comparison in Elixir afterwards.
+  defp apply_url_prefix_filter(query, nil), do: query
+
+  defp apply_url_prefix_filter(query, test_url_without_query) do
+    case url_prefix_variants(test_url_without_query) do
+      [p1] ->
+        Ash.Query.filter(query, expr(like(url, ^p1)))
+
+      [p1, p2] ->
+        Ash.Query.filter(query, expr(like(url, ^p1) or like(url, ^p2)))
+
+      [] ->
+        query
+    end
+  end
+
+  # The normalized URL never carries a default port, but stored exchange URLs
+  # might ("https://host:443/path"), so match both spellings.
+  defp url_prefix_variants(test_url_without_query) do
+    normalized = normalize_url_for_comparison(test_url_without_query)
+    uri = URI.parse(normalized)
+
+    if is_binary(uri.host) and uri.host != "" do
+      default_port = URI.default_port(uri.scheme || "")
+
+      # normalize_url_for_comparison strips default ports, so when the parsed
+      # port equals the scheme default (URI.parse back-fills it) the port is
+      # implicit in `normalized` and the explicit ":port" spelling needs its
+      # own variant. A non-default port survives normalization as-is.
+      with_default_port =
+        if is_integer(default_port) and uri.port == default_port do
+          ["#{uri.scheme}://#{uri.host}:#{default_port}#{uri.path || ""}"]
+        else
+          []
+        end
+
+      Enum.map([normalized | with_default_port], &(escape_like(&1) <> "%"))
+    else
+      # Relative/unparseable test URLs can't be prefix-narrowed safely;
+      # fall back to the unnarrowed pool + Elixir filtering.
+      []
+    end
+  end
+
+  # LIKE metacharacters are legal URL characters (%-encoding, underscores), so
+  # escape them; Postgres' default LIKE escape character is backslash.
+  defp escape_like(string) do
+    string
+    |> String.replace("\\", "\\\\")
+    |> String.replace("%", "\\%")
+    |> String.replace("_", "\\_")
   end
 
   defp apply_time_filter(query, nil), do: query
@@ -172,7 +258,8 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
          test_url_without_query,
          test,
          weights,
-         threshold
+         threshold,
+         limit
        ) do
     Logger.info("[SimilarityMatcher] Query returned #{length(exchanges)} total exchanges")
 
@@ -191,7 +278,26 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
 
     log_top_scores_if_empty(above_threshold, scored_exchanges, exchanges)
 
-    Enum.sort_by(above_threshold, fn %{score: score} -> score end, :desc)
+    above_threshold
+    |> sample_with_recency_bias(limit)
+    |> Enum.sort_by(fn %{score: score} -> score end, :desc)
+  end
+
+  # Random sample across the whole window instead of taking the newest matches,
+  # so busy tenants don't keep resurfacing the same recent traffic. A couple of
+  # slots are reserved for the newest matches so a fresh upstream change is
+  # still caught immediately.
+  defp sample_with_recency_bias(matches, limit) when length(matches) <= limit, do: matches
+
+  defp sample_with_recency_bias(matches, limit) do
+    newest_count = min(@newest_bias_slots, limit)
+
+    {newest, rest} =
+      matches
+      |> Enum.sort_by(fn %{exchange: exchange} -> exchange.created_at end, {:desc, DateTime})
+      |> Enum.split(newest_count)
+
+    newest ++ Enum.take_random(rest, limit - newest_count)
   end
 
   defp filter_by_url(exchanges, nil), do: exchanges

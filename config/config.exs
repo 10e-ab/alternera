@@ -700,55 +700,21 @@ config :phoenix, :put_secure_browser_headers, %{
 # Configure timezone database
 config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
 
-# Observatory scheduling (027): test schedules live in the DB
-# (Observatory.Schedule, edited in the UI) and are evaluated by the minutely
-# ScheduleWorker tick — the old OBSERVATORY_SYSTEM_CRON/OBSERVATORY_LOAD_CRON
-# env vars are retired (they were compile-time and never worked in releases;
-# see docs/OBSERVATORY_COMPILED_MODE.md for the migration note). Both entries
-# below are constant, so compile-time config is fine; the workers no-op when
-# the :observatory_enabled feature flag is off.
-observatory_crontab =
-  [
-    {"* * * * *", ReactiveProxy.Observatory.ScheduleWorker},
-    {"*/5 * * * *", ReactiveProxy.Observatory.StuckRunCleanupWorker}
-  ]
-
 # Disable Oban.Met auto-start so we can supervise it ourselves with tuned
 # options (reporter check_interval raised from the 1s default to 5s to cut
 # idle CPU from the job-counter loop).
 config :oban_met, auto_start: false
 
-# Configure Oban for background job processing
+# Configure Oban for background job processing.
+#
+# NOTE: the Cron plugin (and its full crontab) is configured in
+# config/runtime.exs — NOT here — so the test-staleness schedule can be
+# overridden at boot via TEST_STALENESS_CRON in releases (compile-time cron
+# env vars never worked in releases; see the Observatory 027 migration note).
 config :reactive_proxy, Oban,
   repo: ReactiveProxy.ObanRepo,
   plugins: [
     {Oban.Met, reporter: [check_interval: :timer.seconds(5)]},
-    {Oban.Plugins.Cron,
-     crontab:
-       [
-         # Run data cleanup every hour (websocket, rule executions, etc. - NOT http_exchanges)
-         {"0 * * * *", ReactiveProxy.Workers.DataCleanupWorker},
-         # Run partition maintenance every 3 hours (creates future partitions, moves misrouted rows)
-         {"0 */3 * * *", ReactiveProxy.Workers.PartitionMaintenanceWorker},
-         # Run partition cleanup every 3 hours (drops expired partitions based on http_exchanges_retention)
-         {"0 */3 * * *", ReactiveProxy.Workers.PartitionCleanupWorker},
-         # Run test staleness check 4 times per day (at 03:00, 09:00, 15:00, 21:00 UTC).
-         # The scheduled scan is PRO-only; the fan-out no-ops on free installs
-         # (manual "Check Staleness" still works — see TestStalenessChecker).
-         {"0 3,9,15,21 * * *", ReactiveProxy.Workers.TestStalenessChecker},
-         # Check for scheduled probe tests every minute
-         {"* * * * *", ReactiveProxy.Workers.ProbeScheduler},
-         # Check for scheduled scenarios every minute
-         {"* * * * *", ReactiveProxy.Workers.ScenarioScheduler},
-         # Check certificate expiry every 4 hours
-         {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker},
-         # Close connection/session rows owned by dead instances every minute
-         # (multi-instance orphan cleanup; no-op on a single-instance deploy)
-         {"* * * * *", ReactiveProxy.Workers.OrphanSweepWorker},
-         # Passthrough stats hourly/daily rollups + 30-day cleanup (runs once
-         # cluster-wide; replaced the per-node PassthroughStatsAggregator)
-         {"0 * * * *", ReactiveProxy.Workers.PassthroughStatsWorker}
-       ] ++ observatory_crontab},
     {Oban.Plugins.Pruner, max_age: 60 * 24 * 3600}
   ],
   queues: [

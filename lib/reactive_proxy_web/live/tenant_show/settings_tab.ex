@@ -196,7 +196,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp save_section(socket, tenant, current_user, section, form_params) do
-    update_params = build_section_update_params(section, form_params)
+    update_params = build_section_update_params(section, form_params, tenant)
 
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->
@@ -330,7 +330,13 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "ignored_diff_xml_elements" =>
         extract_pattern_list(patterns, ["body", "ignored_xml_element_patterns"], "path"),
       "ignored_diff_text_lines" =>
-        extract_text_line_pattern_list(patterns, ["body", "ignored_text_line_patterns"])
+        extract_text_line_pattern_list(patterns, ["body", "ignored_text_line_patterns"]),
+      "staleness_sample_size" => to_string(tenant.staleness_sample_size || 10),
+      "staleness_similarity_threshold" => to_string(tenant.staleness_similarity_threshold || 0.7),
+      "staleness_window_hours" => to_string(tenant.staleness_window_hours || 24),
+      "staleness_check_interval_hours" => to_string(tenant.staleness_check_interval_hours || 4),
+      "staleness_max_pending_candidates" =>
+        to_string(tenant.staleness_max_pending_candidates || 10)
     }
   end
 
@@ -537,7 +543,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
   end
 
-  defp build_section_update_params("testing", params) do
+  defp build_section_update_params(_section, _params), do: %{}
+
+  # 3-arity variant for sections whose params depend on the tenant's current
+  # values; other sections delegate to the 2-arity clauses above.
+  defp build_section_update_params("testing", params, tenant) do
     organize_by = parse_csv_list(params["default_test_organize_by"])
 
     headers_map = build_testing_headers_map(params)
@@ -553,11 +563,33 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       auto_mock_create_enabled: params["auto_mock_create_enabled"] == "true",
       auto_mock_update_enabled: params["auto_mock_update_enabled"] == "true",
       auto_mock_delete_enabled: params["auto_mock_delete_enabled"] == "true",
-      ignored_diff_patterns: ignored_diff_patterns
+      ignored_diff_patterns: ignored_diff_patterns,
+      # All staleness tuning is gated behind the :advanced_staleness licensed
+      # feature, so the fields are not rendered (and the params absent) on
+      # unlicensed installs. Fall back to the tenant's current value rather
+      # than the constant default so an absent/blank param never reverts a
+      # stored licensed value; the constant defaults apply only when there is
+      # no current value (the attributes are allow_nil? false).
+      staleness_sample_size:
+        parse_integer_field(params["staleness_sample_size"]) ||
+          tenant.staleness_sample_size || 10,
+      staleness_similarity_threshold:
+        parse_float_field(params["staleness_similarity_threshold"]) ||
+          tenant.staleness_similarity_threshold || 0.7,
+      staleness_window_hours:
+        parse_integer_field(params["staleness_window_hours"]) ||
+          tenant.staleness_window_hours || 24,
+      staleness_check_interval_hours:
+        parse_integer_field(params["staleness_check_interval_hours"]) ||
+          tenant.staleness_check_interval_hours || 4,
+      staleness_max_pending_candidates:
+        parse_integer_field(params["staleness_max_pending_candidates"]) ||
+          tenant.staleness_max_pending_candidates || 10
     }
   end
 
-  defp build_section_update_params(_section, _params), do: %{}
+  defp build_section_update_params(section, params, _tenant),
+    do: build_section_update_params(section, params)
 
   defp build_testing_headers_map(params) do
     ignored_headers =

@@ -59,7 +59,8 @@ Every feature falls into one of three categories:
 | `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
 | `scheduled_probes` | Automation only | The cron worker; manual runs are free | Run probes manually; no cron scheduling |
 | `scheduled_scenarios` | Automation only | The cron worker; manual/webhook/API runs are free | Run scenarios manually/webhook/MCP; no cron |
-| `test_staleness` | Free detection / PRO scheduled scan | The automated 4×/day cron fan-out (PRO-only); on-demand detection stays free | Free: manual "Check Staleness" button + candidates + `update_available`. PRO: adds the background scheduled scan |
+| `test_staleness` | Free detection | Kill switch for all staleness detection | Free: manual "Check Staleness" button + candidates + `update_available` |
+| `advanced_staleness` | Automation + tuning | The hourly cron fan-out + tuning of the five `staleness_*` tenant settings | Manual staleness checks with the default tuning only; no background scanning |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
 | `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
 | `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
@@ -255,20 +256,37 @@ dismiss workflow, and the `update_available` flags all work on the free tier. An
 explicit `config :reactive_proxy, :features, %{test_staleness: false}` override
 still forces the whole feature off (it's a kill switch, not the PRO boundary).
 
-**The automated scheduled scan is PRO** — the `TestStalenessChecker` cron
-(4×/day, `03/09/15/21:00 UTC`) fans out per-tenant jobs only on PRO installs. On
-free, the empty-args fan-out no-ops (`{:ok, %{skipped: true, reason:
-:scheduled_scan_requires_pro}}`); a free user gets staleness whenever they press
-the button, but no background scanning.
+**The automated scan and all tuning are licensed** — the `advanced_staleness`
+feature (not in `@free_features`, so it defaults to `pro?()`). It gates two
+things:
+
+1. **The scheduled scan.** The `TestStalenessChecker` cron ticks hourly
+   (`0 * * * *`, overridable via `TEST_STALENESS_CRON`) and fans out
+   per-tenant jobs only when `feature_enabled?(:advanced_staleness)`. When
+   unlicensed, the empty-args fan-out no-ops (`{:ok, %{skipped: true, reason:
+   :scheduled_scan_requires_pro}}`); a free user gets staleness whenever they
+   press the button, but no background scanning. The effective per-test
+   cadence on licensed installs is the tenant's
+   `staleness_check_interval_hours` setting (default 4h) — recently checked
+   tests are skipped each tick.
+2. **Tuning.** All five `staleness_*` tenant settings
+   (`staleness_sample_size`, `staleness_similarity_threshold`,
+   `staleness_window_hours`, `staleness_check_interval_hours`,
+   `staleness_max_pending_candidates`, riding `update_testing`) are gated:
+   free installs run detection with the attribute defaults (10 / 0.7 / 24h /
+   4h / 10) and the tuning UI is hidden. Reverting a field to its default
+   stays allowed after a license lapse (`ChangingAnyAttribute` semantics).
 
 The manual button and the cron share `TestStalenessChecker.perform/1`: the
 manual path enqueues a **per-test** job (runs on every tier), while the cron
-enqueues the **empty-args** fan-out (PRO-gated). See the worker moduledoc.
+enqueues the **empty-args** fan-out (gated). See the worker moduledoc.
 
 **Gates:**
 - `lib/reactive_proxy/workers/test_staleness_checker.ex` — `perform/1` top gate
-  (`:test_staleness` kill switch) + the fan-out clause's `pro?()` check (scheduled
-  scan)
+  (`:test_staleness` kill switch) + the fan-out clause's
+  `feature_enabled?(:advanced_staleness)` check (scheduled scan)
+- `Accounts.Tenant` policy — `ChangingAnyAttribute` over all five
+  `staleness_*` fields + `forbid_unless :advanced_staleness`
 - `TestUpdateCandidate` policy — data-layer `forbid_unless :test_staleness`
   (defense in depth for MCP/JSON:API/controller paths)
 

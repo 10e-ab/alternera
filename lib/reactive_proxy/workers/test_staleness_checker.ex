@@ -2,35 +2,57 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   @moduledoc """
   Oban worker for detecting stale tests and creating update candidates.
 
-  Runs 4 times per day (03:00, 09:00, 15:00, 21:00 UTC) to check if existing
-  tests have become outdated by comparing them with newer HTTP exchanges
-  that have similar request patterns but different responses.
+  Runs on an hourly cron tick to check if existing tests have become outdated
+  by comparing them with newer HTTP exchanges that have similar request
+  patterns but different responses. The effective per-test cadence is the
+  tenant's `staleness_check_interval_hours` setting (default 4) — the hourly
+  tick only sets the resolution, since recently checked tests are skipped.
 
   ## Licensing
 
-  Staleness detection itself is free (the `:test_staleness` feature). Only the
-  *automated scheduled scan* — the empty-args cron fan-out — is PRO-gated: it
-  no-ops on non-PRO installs. The on-demand "Check Staleness" button enqueues a
-  per-test job and runs on every tier.
+  Staleness detection itself is free (the `:test_staleness` feature), running
+  with the default tuning. The `:advanced_staleness` licensed feature (PRO by
+  default) gates the extras: the *automated scheduled scan* — the empty-args
+  cron fan-out, which no-ops when unlicensed — and tuning of the five
+  `staleness_*` tenant settings (gated on `Accounts.Tenant`). The on-demand
+  "Check Staleness" button enqueues a per-test job and runs on every tier.
 
   ## Process
 
   1. Load all enabled mock-type tests for the tenant
   2. For each test:
-     - Find similar exchanges (newer than test.updated_at)
+     - Find similar exchanges within the staleness window (default 24h),
+       narrowed DB-side by URL and randomly sampled by SimilarityMatcher
      - Calculate similarity scores
-     - Generate diffs for matches above threshold (70%)
+     - Generate diffs for matches above the similarity threshold
      - Create TestUpdateCandidate records
   3. Update test.update_available flags
   4. Broadcast LiveView updates for real-time UI
 
+  ## Tenant Settings
+
+  The knobs below are per-tenant settings on `Accounts.Tenant` (editable via
+  the tenant testing settings / `update_testing` action; tuning them away from
+  the defaults requires the `:advanced_staleness` licensed feature). The module
+  attributes only serve as fallbacks when no tenant record is available:
+
+  - `staleness_sample_size` — max candidates created per test per check (10)
+  - `staleness_similarity_threshold` — minimum similarity score (0.7)
+  - `staleness_window_hours` — how far back to look for exchanges (24)
+  - `staleness_check_interval_hours` — min hours between checks per test (4)
+  - `staleness_max_pending_candidates` — pending-candidate cap per test (10)
+
+  ## Scheduling
+
+  The scheduled scan runs via the Oban cron entry configured in
+  `config/runtime.exs`; the `TEST_STALENESS_CRON` env var overrides the default
+  hourly tick (`0 * * * *`) and is validated at boot (invalid = fail fast).
+
   ## Performance Optimization
 
   - Process tests in batches of 50
-  - Limit to 100 exchange candidates per test
   - 30-second timeout per test
-  - Skip tests checked in last 6 hours
-  - ETS caching for URL patterns (handled by SimilarityMatcher)
+  - Skip tests checked within the tenant's check interval
 
   ## Safety Features
 
@@ -40,10 +62,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   - Never modifies tests automatically
   """
 
+  # Uniqueness must fit inside the hourly cron tick: Oban counts COMPLETED
+  # jobs within the period by default, so a period longer than the tick
+  # silently swallows subsequent cron inserts (the old 23h period reduced the
+  # nominal 4x/day schedule to ~once a day). 55 minutes still dedupes
+  # duplicate inserts and same-tick pile-ups without eating the next tick.
   use Oban.Worker,
     queue: :maintenance,
     max_attempts: 3,
-    unique: [period: :timer.hours(23)]
+    unique: [period: :timer.minutes(55)]
 
   require Logger
   require Ash.Query
@@ -59,11 +86,16 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   }
 
   @batch_size 50
-  @exchange_limit 10
-  @similarity_threshold 0.7
-  @min_check_interval_hours 6
   @test_timeout_ms 30_000
-  @max_pending_candidates 10
+
+  # Fallbacks for the per-tenant staleness_* settings, used only when no
+  # tenant record is available (e.g. tenant load failure on the per-test path).
+  # These mirror the attribute defaults on Accounts.Tenant.
+  @default_sample_size 10
+  @default_similarity_threshold 0.7
+  @default_window_hours 24
+  @default_check_interval_hours 4
+  @default_max_pending_candidates 10
 
   @doc """
   Main entry point for Oban jobs.
@@ -147,15 +179,17 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   end
 
   # The scheduled fan-out (the empty-args cron job) is the AUTOMATED scanner and
-  # is PRO-only. On-demand checks stay free: the manual "Check Staleness" button
-  # enqueues a per-test job (handled by the clause above), so it never reaches
-  # here. The top-level `perform/1` gate still lets an operator kill the whole
-  # feature via `config :reactive_proxy, :features, %{test_staleness: false}`.
+  # requires the `:advanced_staleness` licensed feature (PRO by default; the
+  # same feature gates tuning of the five staleness_* tenant settings). On-demand
+  # checks stay free: the manual "Check Staleness" button enqueues a per-test
+  # job (handled by the clause above), so it never reaches here. The top-level
+  # `perform/1` gate still lets an operator kill the whole feature via
+  # `config :reactive_proxy, :features, %{test_staleness: false}`.
   defp do_perform(%Oban.Job{args: _args}) do
-    if ReactiveProxy.Licensing.pro?() do
+    if ReactiveProxy.Licensing.feature_enabled?(:advanced_staleness) do
       queue_all_tenant_jobs()
     else
-      Logger.info("Scheduled staleness scan skipped: automated scanning requires PRO")
+      Logger.info("Scheduled staleness scan skipped: automated scanning is not licensed")
       {:ok, %{skipped: true, reason: :scheduled_scan_requires_pro}}
     end
   end
@@ -188,6 +222,44 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   defp get_tenant(tenant_id) do
     Ash.get(Tenant, tenant_id, actor: ReactiveProxy.SystemActor.new())
+  end
+
+  @doc """
+  The staleness tuning actually in force for a tenant.
+
+  The `staleness_*` attributes belong to the licensed `:advanced_staleness`
+  feature. When that feature is disabled, checks run with the defaults
+  regardless of values stored while the tenant was licensed — otherwise a
+  downgraded tenant's manual checks would keep using licensed tuning the gate
+  no longer lets them see or change (same contract as
+  `Tenant.effective_partition_interval/1`). Also falls back to the defaults
+  when no tenant record is available.
+  """
+  def effective_staleness_settings(nil) do
+    %{
+      sample_size: @default_sample_size,
+      threshold: @default_similarity_threshold,
+      window_hours: @default_window_hours,
+      check_interval_hours: @default_check_interval_hours,
+      max_pending: @default_max_pending_candidates
+    }
+  end
+
+  def effective_staleness_settings(%Tenant{} = tenant) do
+    # The `||` guards only matter for structs built in tests — the attributes
+    # are NOT NULL with defaults.
+    if ReactiveProxy.Licensing.feature_enabled?(:advanced_staleness) do
+      %{
+        sample_size: tenant.staleness_sample_size || @default_sample_size,
+        threshold: tenant.staleness_similarity_threshold || @default_similarity_threshold,
+        window_hours: tenant.staleness_window_hours || @default_window_hours,
+        check_interval_hours:
+          tenant.staleness_check_interval_hours || @default_check_interval_hours,
+        max_pending: tenant.staleness_max_pending_candidates || @default_max_pending_candidates
+      }
+    else
+      effective_staleness_settings(nil)
+    end
   end
 
   defp check_single_test(test_id, tenant_id, tenant) do
@@ -223,7 +295,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
   defp check_tenant_mocks(tenant) do
     # Get all enabled mock-type tests that need checking
-    tests = get_tests_to_check(tenant.id)
+    tests = get_tests_to_check(tenant.id, effective_staleness_settings(tenant))
 
     Logger.info("Found #{length(tests)} tests to check for staleness")
 
@@ -247,8 +319,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     }
   end
 
-  defp get_tests_to_check(tenant_id) do
-    cutoff_time = DateTime.utc_now() |> DateTime.add(-@min_check_interval_hours, :hour)
+  defp get_tests_to_check(tenant_id, settings) do
+    cutoff_time = DateTime.utc_now() |> DateTime.add(-settings.check_interval_hours, :hour)
 
     query =
       Test
@@ -316,10 +388,12 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   end
 
   defp process_test(test, tenant_id, tenant) do
+    settings = effective_staleness_settings(tenant)
+
     # Skip if we already have enough pending candidates for this test
     pending_count = count_pending_candidates(test.id, tenant_id)
 
-    if pending_count >= @max_pending_candidates do
+    if pending_count >= settings.max_pending do
       Logger.debug(
         "Skipping staleness check for test #{test.id} - already has #{pending_count} pending candidates"
       )
@@ -328,23 +402,23 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       mark_update_available(test, true)
       {:ok, 0}
     else
-      do_process_test(test, tenant_id, tenant, pending_count)
+      do_process_test(test, tenant_id, tenant, pending_count, settings)
     end
   end
 
-  defp do_process_test(test, tenant_id, tenant, pending_count) do
-    # Look for exchanges from the last 24 hours
-    newer_than = DateTime.utc_now() |> DateTime.add(-24, :hour)
+  defp do_process_test(test, tenant_id, tenant, pending_count, settings) do
+    # Look for exchanges within the tenant's staleness window
+    newer_than = DateTime.utc_now() |> DateTime.add(-settings.window_hours, :hour)
 
     # Only fetch as many as we can still create
-    remaining_slots = @max_pending_candidates - pending_count
-    fetch_limit = min(@exchange_limit, remaining_slots)
+    remaining_slots = settings.max_pending - pending_count
+    fetch_limit = min(settings.sample_size, remaining_slots)
 
-    # Find similar exchanges
+    # Find similar exchanges (randomly sampled across the window by the matcher)
     similar_exchanges =
       SimilarityMatcher.find_similar_exchanges(test,
         tenant_id: tenant_id,
-        threshold: @similarity_threshold,
+        threshold: settings.threshold,
         limit: fetch_limit,
         newer_than: newer_than
       )
@@ -355,7 +429,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     if similar_exchanges != [] do
       Logger.debug("Found #{length(similar_exchanges)} similar exchanges for test #{test.id}")
 
-      # Create update candidates for all matches (already limited by fetch_limit)
+      # Create update candidates for all matches (the matcher samples down to
+      # fetch_limit, so this can never exceed the pending-candidate cap)
       results =
         Enum.map(similar_exchanges, fn %{exchange: exchange, score: score} ->
           create_update_candidate(test, exchange, score, tenant_id, tenant)

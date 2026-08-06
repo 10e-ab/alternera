@@ -177,7 +177,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :auto_mock_create_enabled,
     :auto_mock_update_enabled,
     :auto_mock_delete_enabled,
-    :ignored_diff_patterns
+    :ignored_diff_patterns,
+    :staleness_sample_size,
+    :staleness_similarity_threshold,
+    :staleness_window_hours,
+    :staleness_check_interval_hours,
+    :staleness_max_pending_candidates
   ]
 
   # Combined fields for backwards-compatible create/update actions
@@ -474,6 +479,28 @@ defmodule ReactiveProxy.Accounts.Tenant do
       {ReactiveProxy.Policies.ChangingAnyAttribute, attributes: @advanced_retention_fields}
     ] do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :advanced_retention}
+      authorize_if always()
+    end
+
+    # Staleness detection itself stays free — a Free tenant just runs with
+    # the attribute defaults. Tuning any of the five staleness_* knobs is the
+    # licensed `advanced_staleness` feature, which also gates the automated
+    # scheduled scan (enforced in the worker). Same rationale as the gates
+    # above: only engage when one of these fields is changing to a
+    # non-default value; reverting fields to their defaults stays possible
+    # after a license lapse.
+    policy [
+      action_type(:update),
+      {ReactiveProxy.Policies.ChangingAnyAttribute,
+       attributes: [
+         :staleness_sample_size,
+         :staleness_similarity_threshold,
+         :staleness_window_hours,
+         :staleness_check_interval_hours,
+         :staleness_max_pending_candidates
+       ]}
+    ] do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :advanced_staleness}
       authorize_if always()
     end
 
@@ -1199,6 +1226,46 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Tenant-wide ignore rules for staleness diff checking. Same structure as test-level ignored_diff_patterns."
       public? true
       default %{}
+    end
+
+    attribute :staleness_sample_size, :integer do
+      description "Max update candidates created per test per staleness check (random sample size)"
+      allow_nil? false
+      default 10
+      public? true
+      constraints min: 1, max: 100
+    end
+
+    attribute :staleness_similarity_threshold, :float do
+      description "Minimum similarity score (0.0-1.0) for an exchange to count as a staleness match"
+      allow_nil? false
+      default 0.7
+      public? true
+      constraints min: 0.0, max: 1.0
+    end
+
+    attribute :staleness_window_hours, :integer do
+      description "How far back (hours) the staleness check looks for similar exchanges"
+      allow_nil? false
+      default 24
+      public? true
+      constraints min: 1, max: 720
+    end
+
+    attribute :staleness_check_interval_hours, :integer do
+      description "Minimum hours between automated staleness checks of the same test"
+      allow_nil? false
+      default 4
+      public? true
+      constraints min: 1, max: 168
+    end
+
+    attribute :staleness_max_pending_candidates, :integer do
+      description "Pending update-candidate cap per test; checks are skipped above it"
+      allow_nil? false
+      default 10
+      public? true
+      constraints min: 1, max: 100
     end
 
     # Partition interval setting (immutable after creation)
