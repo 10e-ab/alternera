@@ -10,6 +10,26 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
 
+  # Fields selected for list/table rows. Includes everything the expanded
+  # details panel renders (labels, conditions, transformations) so a
+  # re-streamed row always has its data.
+  @rule_list_fields [
+    :id,
+    :name,
+    :description,
+    :host_pattern,
+    :priority,
+    :enabled,
+    :continue,
+    :metadata,
+    :labels,
+    :conditions,
+    :request_transformations,
+    :response_transformations,
+    :inserted_at,
+    :updated_at
+  ]
+
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
   alias Ecto.Adapters.SQL.Sandbox
@@ -107,6 +127,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> assign(:labels_view_rules, [])
       |> assign(:labels_expanded, MapSet.new())
       |> assign(:label_filters, %{})
+      # Table row expansion + tree node bulk-action state
+      |> assign(:expanded_ids, MapSet.new())
+      |> assign(:node_bulk_running, MapSet.new())
       |> then(fn s ->
         if tenant_id do
           s
@@ -608,6 +631,70 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, push_view_state_to_url(socket)}
   end
 
+  # Table view: server-side row expansion (reactive_expandable_table)
+  def handle_event("toggle_expand", %{"id" => id}, socket) do
+    expanded = socket.assigns.expanded_ids
+
+    expanded =
+      if MapSet.member?(expanded, id) do
+        MapSet.delete(expanded, id)
+      else
+        MapSet.put(expanded, id)
+      end
+
+    socket = assign(socket, :expanded_ids, expanded)
+
+    # Stream rows don't re-render when assigns change, so re-insert the row on
+    # BOTH expand and collapse — otherwise the expanded panel never shows/hides
+    # (same reason TestsListTab uses force_restream_test).
+    socket =
+      case fetch_rule_for_row(id, socket.assigns.tenant_id, socket.assigns.current_user) do
+        {:ok, rule} ->
+          stream_insert(socket, :rules, rule)
+
+        {:error, error} ->
+          Logger.error(
+            "[RoutingRulesLive] Failed to reload rule #{id} for row expansion: #{inspect(error)}"
+          )
+
+          notify_error(socket, "Failed to load rule details")
+      end
+
+    {:noreply, socket}
+  end
+
+  # Tree view: expand/collapse an individual rule row (shares labels_expanded
+  # with group paths — rule paths like "0.r1" are distinct strings)
+  def handle_event("toggle_tree_expand", %{"path" => path}, socket) do
+    labels_expanded = socket.assigns.labels_expanded
+
+    labels_expanded =
+      if MapSet.member?(labels_expanded, path) do
+        MapSet.delete(labels_expanded, path)
+      else
+        MapSet.put(labels_expanded, path)
+      end
+
+    socket = assign(socket, :labels_expanded, labels_expanded)
+    {:noreply, push_view_state_to_url(socket)}
+  end
+
+  # Swallows clicks on the tree-row action cluster so they don't bubble into
+  # the row's toggle_tree_expand (LiveView dispatches only the closest phx-click)
+  def handle_event("noop", _params, socket), do: {:noreply, socket}
+
+  def handle_event("node_enable_rules", %{"path" => path}, socket) do
+    start_node_bulk_update(socket, path, :enable)
+  end
+
+  def handle_event("node_disable_rules", %{"path" => path}, socket) do
+    start_node_bulk_update(socket, path, :disable)
+  end
+
+  def handle_event("node_delete_rules", %{"path" => path}, socket) do
+    start_node_bulk_update(socket, path, :delete)
+  end
+
   def handle_event("filter_by_label", %{"key" => key, "value" => value}, socket) do
     label_filters = Map.put(socket.assigns.label_filters, key, value)
 
@@ -1067,6 +1154,58 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
+  # Node-level bulk enable/disable/delete finished. Replicates the single-rule
+  # handlers' post-change bookkeeping ONCE: cache clear (delete), enabled count +
+  # rules_changed_since_compilation refresh, full view reload, one summary flash.
+  def handle_info(
+        {:rules_node_bulk_complete, path, action, %{total: total, errors: errors}},
+        socket
+      ) do
+    socket =
+      assign(
+        socket,
+        :node_bulk_running,
+        MapSet.delete(socket.assigns.node_bulk_running, node_bulk_key(path, action))
+      )
+
+    # Single-rule delete clears the cache explicitly (ClearCacheAfterChange also
+    # ran per record, but mirror the handler); update path relies on the change hook.
+    if action == :delete do
+      RoutingRules.clear_cache(socket.assigns.tenant_id)
+    end
+
+    # maybe_load_view refreshes enabled_rules_count and recomputes
+    # rules_changed_since_compilation from updated_at; deletions leave no
+    # updated_at trace, so force the flag afterwards — rules did change.
+    socket =
+      socket
+      |> maybe_load_view()
+      |> assign(:rules_changed_since_compilation, true)
+
+    socket =
+      if errors > 0 do
+        verb =
+          case action do
+            :enable -> "enable"
+            :disable -> "disable"
+            :delete -> "delete"
+          end
+
+        notify_error(socket, "#{errors} of #{total} rules failed to #{verb}")
+      else
+        past =
+          case action do
+            :enable -> "Enabled"
+            :disable -> "Disabled"
+            :delete -> "Deleted"
+          end
+
+        notify_success(socket, "#{past} #{total} rules")
+      end
+
+    {:noreply, socket}
+  end
+
   # Catch-all for unexpected messages - helps diagnose wake-up issues
   def handle_info(unexpected_msg, socket) do
     Logger.error(
@@ -1180,17 +1319,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         |> apply_query_filters(filters)
         |> maybe_filter_by_labels(label_filters)
         |> Ash.Query.sort([{sort_field, sort_direction}])
-        |> Ash.Query.select([
-          :id,
-          :name,
-          :description,
-          :host_pattern,
-          :priority,
-          :enabled,
-          :continue,
-          :metadata,
-          :labels
-        ])
+        |> Ash.Query.select(@rule_list_fields)
 
       rules =
         case Ash.read(query, actor: current_user) do
@@ -1359,9 +1488,143 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   end
 
   # Labels tree view component
+  # -- Node-level bulk actions (tree view) --
+
+  defp node_bulk_key(path, action), do: "#{path}:#{action}"
+
+  defp node_busy?(node_bulk_running, path) do
+    Enum.any?(
+      ["enable", "disable", "delete"],
+      &MapSet.member?(node_bulk_running, "#{path}:#{&1}")
+    )
+  end
+
+  # Collects the rule structs under the group node identified by target_path.
+  # Paths are positional dot-joined strings, so this snapshots at click time.
+  defp collect_subtree_rules(nodes, target_path) do
+    Enum.flat_map(nodes, fn
+      {:group, group} ->
+        cond do
+          group.path == target_path ->
+            collect_all_rules(group.children)
+
+          String.starts_with?(target_path, group.path <> ".") ->
+            collect_subtree_rules(group.children, target_path)
+
+          true ->
+            []
+        end
+
+      {:rule, _rule, _path} ->
+        []
+    end)
+  end
+
+  defp collect_all_rules(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> collect_all_rules(group.children)
+      {:rule, rule, _path} -> [rule]
+    end)
+  end
+
+  # Counts {enabled, total} rules under the given tree nodes. Computed at render
+  # time so it always reflects the currently loaded rule structs.
+  defp subtree_enabled_counts(nodes) do
+    Enum.reduce(nodes, {0, 0}, fn
+      {:group, group}, {enabled, total} ->
+        {child_enabled, child_total} = subtree_enabled_counts(group.children)
+        {enabled + child_enabled, total + child_total}
+
+      {:rule, rule, _path}, {enabled, total} ->
+        {if(rule.enabled, do: enabled + 1, else: enabled), total + 1}
+    end)
+  end
+
+  defp start_node_bulk_update(socket, path, action) when action in [:enable, :disable, :delete] do
+    if node_busy?(socket.assigns.node_bulk_running, path) do
+      {:noreply, socket}
+    else
+      rules = collect_subtree_rules(socket.assigns.labels_tree, path)
+
+      cond do
+        rules == [] ->
+          {:noreply, notify_info(socket, "No rules in this group")}
+
+        action == :enable and Enum.all?(rules, & &1.enabled) ->
+          {:noreply, notify_info(socket, "All rules already enabled")}
+
+        action == :disable and not Enum.any?(rules, & &1.enabled) ->
+          {:noreply, notify_info(socket, "All rules already disabled")}
+
+        true ->
+          current_user = socket.assigns.current_user
+          tenant_id = socket.assigns.tenant_id
+          liveview_pid = self()
+          total = length(rules)
+
+          Task.start(fn ->
+            {done_total, error_count} =
+              try do
+                result =
+                  case action do
+                    :delete ->
+                      Ash.bulk_destroy(rules, :destroy, %{},
+                        actor: current_user,
+                        tenant: tenant_id,
+                        strategy: :stream,
+                        return_errors?: true
+                      )
+
+                    _ ->
+                      Ash.bulk_update(rules, :update, %{enabled: action == :enable},
+                        actor: current_user,
+                        tenant: tenant_id,
+                        strategy: :stream,
+                        return_records?: false,
+                        return_errors?: true
+                      )
+                  end
+
+                error_count = result.error_count
+
+                if error_count > 0 do
+                  Logger.error(
+                    "[RoutingRulesLive] Node bulk #{action} failed for #{error_count} of #{total} rules (path=#{path}): #{inspect(Enum.take(result.errors || [], 3))}"
+                  )
+                end
+
+                {total, error_count}
+              rescue
+                e ->
+                  Logger.error(
+                    "[RoutingRulesLive] Node bulk #{action} crashed (path=#{path}): #{Exception.message(e)}"
+                  )
+
+                  {total, total}
+              end
+
+            send(
+              liveview_pid,
+              {:rules_node_bulk_complete, path, action, %{total: done_total, errors: error_count}}
+            )
+          end)
+
+          socket =
+            assign(
+              socket,
+              :node_bulk_running,
+              MapSet.put(socket.assigns.node_bulk_running, node_bulk_key(path, action))
+            )
+
+          {:noreply, socket}
+      end
+    end
+  end
+
   attr :nodes, :list, required: true
   attr :expanded, :any, required: true
   attr :depth, :integer, default: 0
+  attr :node_bulk_running, :any, default: MapSet.new()
 
   def labels_tree_nodes(assigns) do
     ~H"""
@@ -1369,55 +1632,147 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       <%= case node do %>
         <% {:group, group} -> %>
           <% is_expanded = MapSet.member?(@expanded, group.path) %>
+          <% node_busy = node_busy?(@node_bulk_running, group.path) %>
+          <% enable_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :enable)) %>
+          <% disable_running =
+            MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :disable)) %>
+          <% delete_running = MapSet.member?(@node_bulk_running, node_bulk_key(group.path, :delete)) %>
+          <% {enabled_count, total_count} = subtree_enabled_counts(group.children) %>
+          <% all_enabled = enabled_count == total_count and total_count > 0 %>
+          <% all_disabled = enabled_count == 0 %>
           <div class={[
             "rounded-lg",
             @depth == 0 &&
               "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm"
           ]}>
-            <button
-              type="button"
-              phx-click="toggle_labels_node"
-              phx-value-path={group.path}
-              aria-label={"Expand group: #{group.key}: #{group.value}"}
-              class={[
-                "w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
-                @depth == 0 && "text-sm font-semibold",
-                @depth > 0 && "text-sm"
-              ]}
-              style={"padding-left: #{@depth * 20 + 12}px"}
-            >
-              <.icon
-                name="hero-chevron-right"
-                class={
-                  "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
-                    if(is_expanded, do: "rotate-90", else: "")
-                }
-              />
-              <span class="inline-flex items-center gap-1.5">
-                <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
-                <span class="text-gray-900 dark:text-white">{group.value}</span>
-              </span>
-              <span class="ml-auto text-xs text-gray-400 dark:text-gray-500 tabular-nums">
+            <div class="flex items-center group/node">
+              <button
+                type="button"
+                id={"rules-tree-group-toggle-#{String.replace(group.path, ".", "-")}"}
+                phx-click="toggle_labels_node"
+                phx-value-path={group.path}
+                aria-label={"Expand group: #{group.key}: #{group.value}"}
+                class={[
+                  "flex-1 flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
+                  @depth == 0 && "text-sm font-semibold",
+                  @depth > 0 && "text-sm"
+                ]}
+                style={"padding-left: #{@depth * 20 + 12}px"}
+              >
+                <.icon
+                  name="hero-chevron-right"
+                  class={
+                    "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                      if(is_expanded, do: "rotate-90", else: "")
+                  }
+                />
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
+                  <span class="text-gray-900 dark:text-white">{group.value}</span>
+                </span>
+              </button>
+              <div class={[
+                "items-center gap-2",
+                if(node_busy, do: "flex", else: "hidden group-hover/node:flex")
+              ]}>
+                <button
+                  type="button"
+                  phx-click="node_enable_rules"
+                  phx-value-path={group.path}
+                  disabled={node_busy or all_enabled}
+                  aria-label={"Enable all rules in group #{group.key}: #{group.value}"}
+                  title={
+                    if all_enabled,
+                      do: "All rules already enabled",
+                      else: "Enable all rules in this group"
+                  }
+                  class={[
+                    "inline-flex items-center text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300",
+                    (node_busy or all_enabled) && "cursor-default opacity-60"
+                  ]}
+                >
+                  <.icon
+                    name={if enable_running, do: "hero-arrow-path", else: "hero-play-circle"}
+                    class={["h-4 w-4", enable_running && "animate-spin"]}
+                  />
+                </button>
+                <button
+                  type="button"
+                  phx-click="node_disable_rules"
+                  phx-value-path={group.path}
+                  disabled={node_busy or all_disabled}
+                  aria-label={"Disable all rules in group #{group.key}: #{group.value}"}
+                  title={
+                    if all_disabled,
+                      do: "All rules already disabled",
+                      else: "Disable all rules in this group"
+                  }
+                  class={[
+                    "inline-flex items-center text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
+                    (node_busy or all_disabled) && "cursor-default opacity-60"
+                  ]}
+                >
+                  <.icon
+                    name={if disable_running, do: "hero-arrow-path", else: "hero-pause-circle"}
+                    class={["h-4 w-4", disable_running && "animate-spin"]}
+                  />
+                </button>
+                <button
+                  type="button"
+                  phx-click="node_delete_rules"
+                  phx-value-path={group.path}
+                  disabled={node_busy}
+                  data-confirm={"Delete all #{group.count} rules under #{group.key}: #{group.value}? This cannot be undone."}
+                  aria-label={"Delete all rules in group #{group.key}: #{group.value}"}
+                  title="Delete all rules in this group"
+                  class={[
+                    "inline-flex items-center text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300",
+                    node_busy && "cursor-default opacity-60"
+                  ]}
+                >
+                  <.icon
+                    name={if delete_running, do: "hero-arrow-path", else: "hero-trash"}
+                    class={["h-4 w-4", delete_running && "animate-spin"]}
+                  />
+                </button>
+              </div>
+              <span
+                phx-click="toggle_labels_node"
+                phx-value-path={group.path}
+                class="pl-2 pr-3 text-xs text-gray-400 dark:text-gray-500 tabular-nums cursor-pointer"
+              >
                 {group.count}
               </span>
-            </button>
+            </div>
             <%= if is_expanded do %>
               <div class={[@depth == 0 && "pb-2"]}>
                 <.labels_tree_nodes
                   nodes={group.children}
                   expanded={@expanded}
                   depth={@depth + 1}
+                  node_bulk_running={@node_bulk_running}
                 />
               </div>
             <% end %>
           </div>
-        <% {:rule, rule, _rule_path} -> %>
+        <% {:rule, rule, rule_path} -> %>
+          <% is_row_expanded = MapSet.member?(@expanded, rule_path) %>
           <div>
             <div
-              class="flex items-center justify-between px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors"
+              class="flex items-center justify-between px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
               style={"padding-left: #{@depth * 20 + 12}px"}
+              phx-click="toggle_tree_expand"
+              phx-value-path={rule_path}
+              aria-label={"Expand rule: #{rule.name}"}
             >
               <div class="flex items-center gap-2 min-w-0 flex-1">
+                <.icon
+                  name="hero-chevron-right"
+                  class={
+                    "w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                      if(is_row_expanded, do: "rotate-90", else: "")
+                  }
+                />
                 <span class={[
                   "w-2 h-2 rounded-full flex-shrink-0",
                   rule.enabled && "bg-green-500",
@@ -1453,8 +1808,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                   </div>
                 </div>
               </div>
-              <div class="flex items-center gap-2">
-                <.link
+              <div class="flex items-center gap-2" phx-click="noop">
+                <button
+                  id={"rule-tree-toggle-#{rule.id}"}
                   phx-click="toggle_enabled"
                   phx-value-rule_id={rule.id}
                   aria-label={
@@ -1463,17 +1819,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                       else: "Enable rule: #{rule.name}"
                   }
                   class={[
-                    "inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full cursor-pointer transition-colors select-none",
-                    if(rule.enabled,
-                      do:
-                        "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
-                      else:
-                        "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                    )
+                    "inline-flex items-center cursor-pointer",
+                    rule.enabled &&
+                      "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
+                    !rule.enabled &&
+                      "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
                   ]}
+                  title={if rule.enabled, do: "Disable", else: "Enable"}
                 >
-                  {if rule.enabled, do: "Enabled", else: "Disabled"}
-                </.link>
+                  <.icon
+                    name={if rule.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
+                    class="h-4 w-4"
+                  />
+                </button>
                 <button
                   phx-click="test_rule"
                   phx-value-id={rule.id}
@@ -1501,11 +1859,329 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                 </button>
               </div>
             </div>
+            <%!-- Expanded details --%>
+            <div
+              :if={is_row_expanded}
+              class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
+              style={"margin-left: #{@depth * 20 + 12}px"}
+            >
+              <.rule_details rule={rule} />
+            </div>
           </div>
       <% end %>
     <% end %>
     """
   end
+
+  # Shared expanded-details panel used by BOTH the table :expanded slot and the
+  # tree expanded rule row. Read-only summary; no Recent Executions.
+  attr :rule, :any, required: true
+
+  defp rule_details(assigns) do
+    ~H"""
+    <div class="space-y-4">
+      <.details_field label="ID" value={@rule.id} id={"copy-rule-id-#{@rule.id}"} copy monospace />
+
+      <.details_field
+        :if={@rule.description && @rule.description != ""}
+        label="Description"
+        value={@rule.description}
+      />
+
+      <div>
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Settings:</span>
+        <div class="mt-1 text-sm text-gray-600 dark:text-gray-400">
+          Priority {@rule.priority} · {if Map.get(@rule, :continue, false),
+            do: "Continue",
+            else: "Terminal"} · {if @rule.enabled, do: "Enabled", else: "Disabled"}
+        </div>
+      </div>
+
+      <div :if={is_map(@rule.labels) && map_size(@rule.labels) > 0}>
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Labels:</span>
+        <div class="flex flex-wrap gap-1 mt-1">
+          <span
+            :for={{key, value} <- Enum.sort(@rule.labels)}
+            class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
+          >
+            {key}: {value}
+          </span>
+        </div>
+      </div>
+
+      <div :if={@rule.metadata && map_size(@rule.metadata) > 0}>
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Metadata:</span>
+        <.rule_metadata_badges rule={@rule} />
+      </div>
+
+      <.rule_detail_box label="Match Conditions" lines={condition_lines(@rule)} />
+      <.rule_detail_box
+        label="Request Transformations"
+        lines={transformation_lines(@rule.request_transformations)}
+      />
+      <.rule_detail_box
+        label="Response Transformations"
+        lines={transformation_lines(@rule.response_transformations)}
+      />
+
+      <div class="text-xs text-gray-400 dark:text-gray-500">
+        Created {format_rule_datetime(@rule.inserted_at)} · Updated {format_rule_datetime(
+          @rule.updated_at
+        )}
+      </div>
+    </div>
+    """
+  end
+
+  # Bordered key/value box in the style of the Tests details "Match Conditions"
+  # panel, but taking an ORDERED list of {label, text} lines (maps can't
+  # guarantee the "Host first" ordering).
+  attr :label, :string, required: true
+  attr :lines, :list, required: true
+
+  defp rule_detail_box(assigns) do
+    ~H"""
+    <div :if={@lines != []}>
+      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}:</span>
+      <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto max-h-48">
+        <dl class="text-xs space-y-1">
+          <div :for={{key, value} <- @lines} class="flex items-start gap-2">
+            <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2 whitespace-nowrap">
+              {key}:
+            </dt>
+            <dd class="break-all flex-1 text-gray-600 dark:text-gray-400" title={value}>
+              {truncate_display(value)}
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+    """
+  end
+
+  defp truncate_display(value) when is_binary(value) do
+    if String.length(value) > 120, do: String.slice(value, 0, 120) <> "…", else: value
+  end
+
+  defp truncate_display(value), do: truncate_display(to_string(value))
+
+  # Values whose associated name looks credential-like are never shown in full.
+  @sensitive_name_pattern ~r/auth|token|secret|passw|api[-_]?key|cookie/i
+
+  defp mask_sensitive(name, value) do
+    if is_binary(name) and Regex.match?(@sensitive_name_pattern, name) do
+      "•••"
+    else
+      value
+    end
+  end
+
+  # -- Condition rendering --
+
+  # First line is always the host pattern; then one readable line per condition.
+  defp condition_lines(rule) do
+    # conditions is {:array, :map} on the resource
+    conditions =
+      case rule.conditions do
+        conditions when is_list(conditions) ->
+          Enum.map(conditions, &format_condition_line/1)
+
+        _ ->
+          []
+      end
+
+    [{"Host", rule.host_pattern || "*"} | conditions]
+  end
+
+  defp format_condition_line(condition) do
+    {label, text} = format_condition(condition)
+
+    if is_map(condition) and condition["negate"] in [true, "true"] do
+      {label, "NOT #{text}"}
+    else
+      {label, text}
+    end
+  end
+
+  defp format_condition(%{"type" => "path"} = c),
+    do: {"Path", "#{c["operator"] || "matches"} #{c["pattern"] || c["value"]}"}
+
+  defp format_condition(%{"type" => "method"} = c), do: {"Method", to_string(c["value"])}
+  defp format_condition(%{"type" => "protocol"} = c), do: {"Protocol", to_string(c["value"])}
+  defp format_condition(%{"type" => "scheme"} = c), do: {"Scheme", to_string(c["value"])}
+
+  defp format_condition(%{"type" => "headers", "operator" => "contains_key"} = c),
+    do: {"Header", "exists #{c["value"]}"}
+
+  defp format_condition(%{"type" => "headers"} = c) do
+    name = c["name"] || c["field"]
+    {"Header", "#{name} = #{mask_sensitive(name, to_string(c["value"]))}"}
+  end
+
+  defp format_condition(%{"type" => "header"} = c) do
+    name = c["field"] || c["name"]
+    {"Header", "#{name} #{c["operator"] || "="} #{mask_sensitive(name, to_string(c["value"]))}"}
+  end
+
+  defp format_condition(%{"type" => "header_exists"} = c), do: {"Header", "exists #{c["value"]}"}
+
+  defp format_condition(%{"type" => "header_equals"} = c),
+    do: {"Header", "#{c["name"]} = #{mask_sensitive(c["name"], to_string(c["value"]))}"}
+
+  defp format_condition(%{"type" => type} = c) when type in ["query", "query_param"] do
+    name = c["name"] || c["field"]
+    {"Query", "#{name} #{c["operator"] || "="} #{c["value"]}"}
+  end
+
+  defp format_condition(%{"type" => "query_param_exists"} = c),
+    do: {"Query", "exists #{c["value"]}"}
+
+  defp format_condition(%{"type" => "port"} = c),
+    do: {"Port", "#{c["operator"] || "="} #{c["value"]}"}
+
+  defp format_condition(%{"type" => "client_ip"} = c),
+    do: {"Client IP", "#{c["operator"] || "matches"} #{c["pattern"] || c["value"]}"}
+
+  defp format_condition(%{"type" => "host"} = c),
+    do: {"Host", "#{c["operator"] || "matches"} #{c["pattern"] || c["value"]}"}
+
+  defp format_condition(%{"type" => "user_agent"} = c),
+    do: {"User Agent", "#{c["operator"] || "matches"} #{c["pattern"] || c["value"]}"}
+
+  defp format_condition(%{"type" => "content_type"} = c),
+    do: {"Content Type", "#{c["operator"] || "="} #{c["value"]}"}
+
+  defp format_condition(%{"type" => "request_size"} = c),
+    do: {"Request Size", "#{c["operator"] || "="} #{c["value"]}"}
+
+  defp format_condition(%{"type" => type} = c) when is_binary(type),
+    do: {humanize_type(type), compact_map(c)}
+
+  defp format_condition(other), do: {"Condition", compact_map(other)}
+
+  # -- Transformation rendering --
+
+  # request/response_transformations are {:array, :map} on the resource
+  defp transformation_lines(config) when is_list(config) do
+    Enum.flat_map(config, &format_transformation/1)
+  end
+
+  defp transformation_lines(_), do: []
+
+  defp format_transformation(%{"type" => "protocol"} = t),
+    do: [{"Protocol", "→ #{t["target_protocol"] || t["value"]}"}]
+
+  defp format_transformation(%{"type" => "rewrite_host"} = t),
+    do: [{"Rewrite host", to_string(t["target_host"] || t["value"] || "")}]
+
+  defp format_transformation(%{"type" => type} = t) when type in ["url", "rewrite_url"],
+    do: [{"Rewrite URL", to_string(t["target_url"] || t["value"] || "")}]
+
+  defp format_transformation(%{"type" => "rewrite"} = t),
+    do: [{"Rewrite path", to_string(t["new_path"] || t["value"] || "")}]
+
+  defp format_transformation(%{"type" => "headers"} = t), do: kv_group_lines(t, "header")
+  defp format_transformation(%{"type" => "query"} = t), do: kv_group_lines(t, "query param")
+
+  defp format_transformation(%{"type" => "header"} = t),
+    do: [named_action_line("Header", t["field"] || t["name"], t)]
+
+  defp format_transformation(%{"type" => "query_param"} = t),
+    do: [named_action_line("Query param", t["field"] || t["name"], t)]
+
+  defp format_transformation(%{"type" => "path"} = t), do: [action_value_line("Path", t)]
+  defp format_transformation(%{"type" => "host"} = t), do: [action_value_line("Host", t)]
+  defp format_transformation(%{"type" => "scheme"} = t), do: [action_value_line("Scheme", t)]
+  defp format_transformation(%{"type" => "port"} = t), do: [action_value_line("Port", t)]
+  defp format_transformation(%{"type" => "method"} = t), do: [action_value_line("Method", t)]
+  defp format_transformation(%{"type" => "body"} = t), do: [action_value_line("Body", t)]
+
+  defp format_transformation(%{"type" => type} = t) when is_binary(type),
+    do: [{humanize_type(type), compact_map(t)}]
+
+  defp format_transformation(other), do: [{"Transformation", compact_map(other)}]
+
+  # Editor-shaped headers/query transformations: %{"add" => %{}, "modify" => %{}, "remove" => []}
+  defp kv_group_lines(t, noun) do
+    adds =
+      for {key, value} <- sorted_map_entries(t["add"]) do
+        {"Add #{noun}", "#{key} = #{mask_sensitive(key, to_string(value))}"}
+      end
+
+    mods =
+      for {key, value} <- sorted_map_entries(t["modify"]) do
+        {"Set #{noun}", "#{key} = #{mask_sensitive(key, to_string(value))}"}
+      end
+
+    removes =
+      for key <- List.wrap(if(is_list(t["remove"]), do: t["remove"], else: [])) do
+        {"Remove #{noun}", to_string(key)}
+      end
+
+    adds ++ mods ++ removes
+  end
+
+  defp sorted_map_entries(map) when is_map(map) and not is_struct(map),
+    do: Enum.sort_by(map, fn {key, _} -> to_string(key) end)
+
+  defp sorted_map_entries(_), do: []
+
+  # Transformer-shaped single header/query_param transformation with field+action
+  defp named_action_line(label, name, t) do
+    case t["action"] do
+      "remove" ->
+        {label, "remove #{name}"}
+
+      "regex_replace" ->
+        {label, "#{name}: replace ~r/#{t["pattern"]}/ with #{t["replacement"]}"}
+
+      action ->
+        {label,
+         "#{action || "set"} #{name} = #{mask_sensitive(name, to_string(t["value"] || ""))}"}
+    end
+  end
+
+  defp action_value_line(label, t) do
+    case t["action"] do
+      "regex_replace" ->
+        {label, "replace ~r/#{t["pattern"]}/ with #{t["replacement"]}"}
+
+      action ->
+        {label, "#{action || "replace"} #{to_string(t["value"] || "")}"}
+    end
+  end
+
+  # Unknown types: compact key/value listing of the map, skipping "type",
+  # masking credential-like keys.
+  defp compact_map(map) when is_map(map) and not is_struct(map) do
+    map
+    |> Map.drop(["type"])
+    |> Enum.reject(fn {_key, value} -> value in [nil, "", %{}, []] end)
+    |> Enum.sort_by(fn {key, _} -> to_string(key) end)
+    |> Enum.map_join(", ", fn {key, value} ->
+      "#{key}: #{compact_value(to_string(key), value)}"
+    end)
+  end
+
+  defp compact_map(other), do: inspect(other, limit: 5, printable_limit: 80)
+
+  defp compact_value(key, value) when is_binary(value), do: mask_sensitive(key, value)
+
+  defp compact_value(key, value),
+    do: mask_sensitive(key, inspect(value, limit: 5, printable_limit: 80))
+
+  defp humanize_type(type) do
+    type
+    |> String.replace("_", " ")
+    |> String.capitalize()
+  end
+
+  # Index has no timezone assign (unlike Tests), so timestamps render in UTC
+  # with an explicit suffix.
+  defp format_rule_datetime(%DateTime{} = datetime),
+    do: Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S UTC")
+
+  defp format_rule_datetime(_), do: "-"
 
   defp load_rules(socket) do
     tenant_id = socket.assigns.tenant_id
@@ -1590,16 +2266,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       |> Ash.Query.sort([{sort_field, sort_direction}])
       |> Ash.Query.offset(offset)
       |> Ash.Query.limit(per_page)
-      |> Ash.Query.select([
-        :id,
-        :name,
-        :description,
-        :host_pattern,
-        :priority,
-        :enabled,
-        :continue,
-        :metadata
-      ])
+      |> Ash.Query.select(@rule_list_fields)
 
     case Ash.read(paginated_query, actor: current_user) do
       {:ok, rules} ->
@@ -1608,6 +2275,21 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       {:error, error} ->
         Logger.error("Failed to load routing rules: #{inspect(error)}")
         []
+    end
+  end
+
+  # Re-fetches a single rule with the list-row field set, scoped to the current
+  # tenant, for re-streaming its table row after an expand/collapse toggle.
+  defp fetch_rule_for_row(id, tenant_id, current_user) do
+    query =
+      RoutingRule
+      |> Ash.Query.filter(id == ^id and tenant_id == ^tenant_id)
+      |> Ash.Query.select(@rule_list_fields)
+
+    case Ash.read_one(query, actor: current_user) do
+      {:ok, %RoutingRule{} = rule} -> {:ok, rule}
+      {:ok, nil} -> {:error, :not_found}
+      {:error, error} -> {:error, error}
     end
   end
 

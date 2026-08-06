@@ -230,19 +230,24 @@
             nodes={@labels_tree}
             expanded={@labels_expanded}
             depth={0}
+            node_bulk_running={@node_bulk_running}
           />
         <% end %>
       </div>
 
       <%!-- Rules Table --%>
       <div :if={@view_mode == :table} data-palette-section="Rules">
-        <.reactive_simple_table
+        <.reactive_expandable_table
           id="rules-table"
           rows={@streams.rules}
+          row_id={fn rule -> rule.id end}
+          row_label={fn rule -> rule.name end}
           empty_message="No routing rules found. Create a new rule to get started."
           sort_field={@sort_field}
           sort_direction={@sort_direction}
           sort_event="sort"
+          expanded_ids={@expanded_ids}
+          expand_event="toggle_expand"
         >
           <:col :let={rule} label="Name / Description" field={:name} sortable={true}>
             <div class="text-sm font-medium text-gray-900 dark:text-white truncate">
@@ -323,36 +328,90 @@
               </span>
             <% end %>
           </:col>
-          <:col :let={rule} label="Actions" class="w-32 text-right">
-            <div class="flex items-center justify-end space-x-2">
-              <button
-                phx-click="test_rule"
-                phx-value-id={rule.id}
-                class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-                title="Test Rule"
-                aria-label={"Test rule: #{rule.name}"}
+          <:expanded :let={rule}>
+            <%!-- Actions Menu - top-right inside the expanded panel --%>
+            <div class="flex justify-end mb-2">
+              <div
+                class="relative actions-dropdown"
+                phx-click-away={JS.hide(to: "#rule_actions_menu_#{rule.id}")}
+                data-no-expand
               >
-                <.icon name="hero-beaker" class="h-4 w-4" />
-              </button>
-              <.link
-                patch={~p"/routing-rules/#{rule}/edit"}
-                class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
-                aria-label={"Edit rule: #{rule.name}"}
-              >
-                <.icon name="hero-pencil" class="h-4 w-4" />
-              </.link>
-              <button
-                phx-click="delete"
-                phx-value-id={rule.id}
-                data-confirm="Are you sure you want to delete this rule?"
-                class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-                aria-label={"Delete rule: #{rule.name}"}
-              >
-                <.icon name="hero-trash" class="h-4 w-4" />
-              </button>
+                <button
+                  type="button"
+                  data-no-expand
+                  phx-click={JS.toggle(to: "#rule_actions_menu_#{rule.id}")}
+                  class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+                >
+                  <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+                  <span class="ml-1">Actions</span>
+                </button>
+
+                <div
+                  id={"rule_actions_menu_#{rule.id}"}
+                  class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+                >
+                  <div class="py-1">
+                    <button
+                      type="button"
+                      data-no-expand
+                      phx-click="toggle_enabled"
+                      phx-value-rule_id={rule.id}
+                      class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                    >
+                      <.icon
+                        name={if rule.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
+                        class={[
+                          "w-4 h-4 mr-2",
+                          rule.enabled && "text-yellow-600 dark:text-yellow-400",
+                          !rule.enabled && "text-green-600 dark:text-green-400"
+                        ]}
+                      />
+                      <span>{if rule.enabled, do: "Disable", else: "Enable"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-no-expand
+                      phx-click="test_rule"
+                      phx-value-id={rule.id}
+                      class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                    >
+                      <.icon
+                        name="hero-beaker"
+                        class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
+                      />
+                      <span>Test Rule</span>
+                    </button>
+                    <.link
+                      patch={~p"/routing-rules/#{rule}/edit"}
+                      data-no-expand
+                      class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                    >
+                      <.icon
+                        name="hero-pencil"
+                        class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
+                      />
+                      <span>Edit</span>
+                    </.link>
+                    <button
+                      type="button"
+                      data-no-expand
+                      phx-click="delete"
+                      phx-value-id={rule.id}
+                      data-confirm="Are you sure you want to delete this rule?"
+                      class="w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                    >
+                      <.icon name="hero-trash" class="w-4 h-4 mr-2" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
-          </:col>
-        </.reactive_simple_table>
+
+            <%!-- Details Content --%>
+            <.rule_details rule={rule} />
+          </:expanded>
+        </.reactive_expandable_table>
       </div>
 
       <.reactive_pagination
