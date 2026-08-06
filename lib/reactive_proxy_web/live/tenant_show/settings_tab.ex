@@ -563,33 +563,38 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       auto_mock_create_enabled: params["auto_mock_create_enabled"] == "true",
       auto_mock_update_enabled: params["auto_mock_update_enabled"] == "true",
       auto_mock_delete_enabled: params["auto_mock_delete_enabled"] == "true",
-      ignored_diff_patterns: ignored_diff_patterns,
-      # All staleness tuning is gated behind the :advanced_staleness licensed
-      # feature, so the fields are not rendered (and the params absent) on
-      # unlicensed installs. Fall back to the tenant's current value rather
-      # than the constant default so an absent/blank param never reverts a
-      # stored licensed value; the constant defaults apply only when there is
-      # no current value (the attributes are allow_nil? false).
-      staleness_sample_size:
-        parse_integer_field(params["staleness_sample_size"]) ||
-          tenant.staleness_sample_size || 10,
-      staleness_similarity_threshold:
-        parse_float_field(params["staleness_similarity_threshold"]) ||
-          tenant.staleness_similarity_threshold || 0.7,
-      staleness_window_hours:
-        parse_integer_field(params["staleness_window_hours"]) ||
-          tenant.staleness_window_hours || 24,
-      staleness_check_interval_hours:
-        parse_integer_field(params["staleness_check_interval_hours"]) ||
-          tenant.staleness_check_interval_hours || 4,
-      staleness_max_pending_candidates:
-        parse_integer_field(params["staleness_max_pending_candidates"]) ||
-          tenant.staleness_max_pending_candidates || 10
+      ignored_diff_patterns: ignored_diff_patterns
     }
+    |> Map.merge(staleness_update_params(params, tenant))
   end
 
   defp build_section_update_params(section, params, _tenant),
     do: build_section_update_params(section, params)
+
+  # field, parser type, attribute default — mirrors the Tenant attributes
+  @staleness_tuning_fields [
+    {:staleness_sample_size, :integer, 10},
+    {:staleness_similarity_threshold, :float, 0.7},
+    {:staleness_window_hours, :integer, 24},
+    {:staleness_check_interval_hours, :integer, 4},
+    {:staleness_max_pending_candidates, :integer, 10}
+  ]
+
+  # All staleness tuning is gated behind the :advanced_staleness licensed
+  # feature, so the fields are not rendered (and the params absent) on
+  # unlicensed installs. Fall back to the tenant's current value rather than
+  # the constant default so an absent/blank param never reverts a stored
+  # licensed value; the constant defaults apply only when there is no current
+  # value (the attributes are allow_nil? false).
+  defp staleness_update_params(params, tenant) do
+    Map.new(@staleness_tuning_fields, fn {field, type, default} ->
+      parsed = parse_staleness_field(type, params[Atom.to_string(field)])
+      {field, parsed || Map.get(tenant, field) || default}
+    end)
+  end
+
+  defp parse_staleness_field(:integer, value), do: parse_integer_field(value)
+  defp parse_staleness_field(:float, value), do: parse_float_field(value)
 
   defp build_testing_headers_map(params) do
     ignored_headers =

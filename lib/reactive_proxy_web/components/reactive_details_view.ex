@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   use Phoenix.Component
   use ReactiveProxyWeb.Components.MishkaComponents
 
+  alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   alias ReactiveProxyWeb.HtmlFormatter
   alias ReactiveProxyWeb.JsonFormatter
@@ -168,9 +169,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   # Server mode: emit the event; client mode: JS-toggle the content + chevron
   # and flip aria-expanded on the clicked button (the default JS target).
   defp section_toggle_js(nil, content_id, chevron_id) do
-    Phoenix.LiveView.JS.toggle(to: "##{content_id}")
-    |> Phoenix.LiveView.JS.toggle_class("-rotate-90", to: "##{chevron_id}")
-    |> Phoenix.LiveView.JS.toggle_attribute({"aria-expanded", "true", "false"})
+    JS.toggle(to: "##{content_id}")
+    |> JS.toggle_class("-rotate-90", to: "##{chevron_id}")
+    |> JS.toggle_attribute({"aria-expanded", "true", "false"})
   end
 
   defp section_toggle_js(event, _content_id, _chevron_id), do: event
