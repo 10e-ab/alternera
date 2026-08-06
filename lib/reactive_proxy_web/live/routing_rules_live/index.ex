@@ -36,7 +36,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Repo
   alias ReactiveProxy.RoutingRules
+  alias ReactiveProxy.StreamTypes
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab
   alias RoutingRules.{CompilationSupervisor, RoutingRule, Runtime, Storage}
 
   @impl true
@@ -51,6 +54,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         # Subscribe to routing rule updates
         if tenant_id do
           Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "routing_rules:#{tenant_id}")
+
+          # Live rule-execution updates for the Executions tab (batched via
+          # StreamBuffer). handle_params activates/deactivates the stream
+          # based on the visible tab.
+          ReactiveProxy.StreamBuffer.subscribe([rule_executions_stream(tenant_id)], self())
         end
 
         socket
@@ -83,6 +91,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       socket
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:tenant_id, tenant_id)
+      |> assign(:timezone, (current_user && current_user.timezone) || "UTC")
+      # Tab navigation state - nil until handle_params resolves the rules_tab
+      # param, so the first handle_params always syncs the active streams
+      |> assign(:active_tab, nil)
       |> assign(:page_title, "Routing Rules")
       |> assign(:current_scope, current_user)
       |> assign(:current_uri, current_uri)
@@ -176,11 +188,69 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
       )
       |> maybe_assign_from_param(:labels_expanded, params["rules_expanded"], &parse_comma_set/1)
 
+    # Tab navigation: "rules" (default) | "executions"
+    new_tab = if params["rules_tab"] == "executions", do: "executions", else: "rules"
+    tab_changed = new_tab != socket.assigns.active_tab
+
+    socket =
+      socket
+      |> assign(:active_tab, new_tab)
+      |> assign(:exec_filters, exec_filters_from_params(params))
+      |> assign(:exec_time_range, DatetimeHelpers.parse_time_range(params["time_range"], 60))
+      |> assign(:exec_date_from, params["rules_date_from"] || "")
+      |> assign(:exec_date_to, params["rules_date_to"] || "")
+
+    socket =
+      if tab_changed do
+        sync_rule_execution_streams(socket, new_tab)
+      else
+        socket
+      end
+
     socket =
       socket
       |> apply_action(socket.assigns.live_action, params)
 
     {:noreply, socket}
+  end
+
+  @impl true
+  def terminate(_reason, socket) do
+    if connected?(socket) do
+      ReactiveProxy.StreamBuffer.unsubscribe(self())
+    end
+
+    :ok
+  end
+
+  # Initial Executions-tab filters from URL params ("rules_" prefix, matching
+  # the params the ExecutionsTab component emits via url_params_changed)
+  defp exec_filters_from_params(params) do
+    %{
+      "rule_name" => Map.get(params, "rules_rule_name", ""),
+      "host" => Map.get(params, "rules_host", ""),
+      "exchange_id" => Map.get(params, "rules_exchange_id", ""),
+      "status" => Map.get(params, "rules_status", "all"),
+      "path" => Map.get(params, "rules_path", "")
+    }
+  end
+
+  defp rule_executions_stream(tenant_id) do
+    StreamTypes.rule_executions(StreamTypes.normalize_tenant_id(tenant_id))
+  end
+
+  # Only consume the rule_executions stream while the Executions tab is visible
+  defp sync_rule_execution_streams(socket, tab) do
+    if connected?(socket) and socket.assigns.tenant_id do
+      streams =
+        if tab == "executions",
+          do: [rule_executions_stream(socket.assigns.tenant_id)],
+          else: []
+
+      ReactiveProxy.StreamBuffer.update_active_streams(self(), streams)
+    end
+
+    socket
   end
 
   # Sentinel used in `?rules_group_by=` to mean "user explicitly chose no grouping".
@@ -250,7 +320,11 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     |> assign(:selected_rule, nil)
     |> assign(:show_editor, false)
     |> assign(:return_to, nil)
-    |> maybe_load_view()
+    |> then(fn s ->
+      # The Executions tab owns its own data - skip reloading the (hidden)
+      # rules view; switching back re-enters here with active_tab == "rules"
+      if s.assigns.active_tab == "executions", do: s, else: maybe_load_view(s)
+    end)
   end
 
   @palette_events ~w[show_compile_modal clear_filters]
@@ -936,6 +1010,38 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
   end
 
+  def handle_event("select_rules_tab", %{"tab" => tab}, socket) do
+    current_uri = socket.assigns[:current_uri] || "/routing-rules"
+
+    existing_params =
+      case URI.parse(current_uri) do
+        %URI{query: nil} -> %{}
+        %URI{query: q} -> URI.decode_query(q)
+      end
+
+    updated_params =
+      put_or_remove(existing_params, "rules_tab", if(tab == "executions", do: "executions"))
+
+    {:noreply, push_patch(socket, to: rules_path_with_params(updated_params))}
+  end
+
+  # Row expand/collapse pushed by the RowExpander hook (Executions tab table)
+  def handle_event("client_expanded_row", %{"id" => row_id}, socket) do
+    if socket.assigns.active_tab == "executions" do
+      send_update(ExecutionsTab, id: "rule-executions-tab", expand_row: row_id)
+    end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
+    if socket.assigns.active_tab == "executions" do
+      send_update(ExecutionsTab, id: "rule-executions-tab", collapse_row: row_id)
+    end
+
+    {:noreply, socket}
+  end
+
   defp parse_version_param(""), do: nil
   defp parse_version_param(nil), do: nil
   defp parse_version_param(v) when is_binary(v) and v != "", do: String.to_integer(v)
@@ -1206,6 +1312,44 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, socket}
   end
 
+  # Batched rule executions from StreamBuffer - forward to the Executions tab
+  def handle_info({:stream_batch, stream_type, batch}, socket) do
+    if StreamTypes.extract_base_type(stream_type) == :rule_executions and
+         socket.assigns.active_tab == "executions" do
+      send_update(ExecutionsTab, id: "rule-executions-tab", rule_batch: batch)
+    end
+
+    {:noreply, socket}
+  end
+
+  # URL sync from the Executions tab component (filters, time range)
+  def handle_info({:rule_executions_tab, {:url_params_changed, params}}, socket) do
+    current_uri = socket.assigns[:current_uri] || "/routing-rules"
+
+    existing_params =
+      case URI.parse(current_uri) do
+        %URI{query: nil} -> %{}
+        %URI{query: q} -> URI.decode_query(q)
+      end
+
+    updated_params =
+      Enum.reduce(params, existing_params, fn {key, value}, acc ->
+        put_or_remove(acc, key, value)
+      end)
+
+    {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
+  end
+
+  # Pause/resume from the Executions tab - update StreamBuffer pause state
+  def handle_info({:rule_executions_pause_changed, paused}, socket) do
+    if socket.assigns.tenant_id do
+      stream = rule_executions_stream(socket.assigns.tenant_id)
+      ReactiveProxy.StreamBuffer.update_pause_state(self(), stream, paused)
+    end
+
+    {:noreply, socket}
+  end
+
   # Catch-all for unexpected messages - helps diagnose wake-up issues
   def handle_info(unexpected_msg, socket) do
     Logger.error(
@@ -1470,6 +1614,9 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
   defp put_or_remove(params, key, nil), do: Map.delete(params, key)
   defp put_or_remove(params, key, ""), do: Map.delete(params, key)
   defp put_or_remove(params, key, value), do: Map.put(params, key, value)
+
+  defp rules_path_with_params(params) when map_size(params) == 0, do: "/routing-rules"
+  defp rules_path_with_params(params), do: "/routing-rules?" <> URI.encode_query(params)
 
   # Persist `rules_group_by` in the URL using a `none` sentinel when the user has
   # explicitly chosen no grouping, so the choice survives URL round-trips

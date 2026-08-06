@@ -1,10 +1,10 @@
-defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
+defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
   @moduledoc """
-  LiveComponent for the Applied Rules tab in the Proxy Monitor.
+  LiveComponent for the Executions tab on the Routing Rules page.
 
   Displays rule execution history with filtering, pagination, and details view.
   This component owns its data, filters, and pagination - the parent only
-  handles routing real-time updates and URL synchronization.
+  handles routing real-time StreamBuffer batches and URL synchronization.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -17,7 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
-  import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [applied_rules_table: 1]
+  import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_executions_table: 1]
 
   @page_size 20
 
@@ -39,6 +39,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
      |> assign(:rules_active_filter_count, 0)
      |> assign(:loading, false)
      |> assign(:filter_errors, %{})
+     |> assign(:filters_collapsed, false)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:date_from, "")
      |> assign(:date_to, "")
@@ -48,14 +49,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   end
 
   @impl true
-  def update(%{rule_execution: execution}, socket) when not is_nil(execution) do
-    # Handle real-time rule execution from parent
-    socket = handle_rule_execution(socket, execution)
-    {:ok, socket}
-  end
-
   def update(%{rule_batch: batch}, socket) do
-    # Handle batched rule executions from parent
+    # Handle batched rule executions forwarded from the parent LiveView
     socket = process_rule_batch(socket, batch)
     {:ok, socket}
   end
@@ -111,11 +106,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       |> assign(:return_to, assigns[:return_to])
-      # Parent tracks paused and pending_updates globally
-      |> assign(:paused, assigns[:initial_paused] || false)
-      |> assign(:pending_updates, assigns[:pending_updates] || 0)
       |> maybe_initialize(assigns)
 
     {:ok, socket}
@@ -127,7 +118,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     else
       # Load initial values from parent (URL params)
       initial_filters = assigns[:initial_rules_filters] || default_filters()
-      initial_time_range = assigns[:initial_time_range] || 5
+      initial_time_range = assigns[:initial_time_range] || 60
       initial_date_from = assigns[:initial_date_from] || ""
       initial_date_to = assigns[:initial_date_to] || ""
 
@@ -169,15 +160,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
       end
 
     # Notify parent to update StreamBuffer pause state
-    send(self(), {:applied_rules_pause_changed, new_paused})
+    send(self(), {:rule_executions_pause_changed, new_paused})
 
     {:noreply, socket}
   end
 
   def handle_event("toggle_filters", _params, socket) do
-    # This still needs to go to parent to sync with other tabs
-    notify_parent({:toggle_filters, nil})
-    {:noreply, socket}
+    {:noreply, assign(socket, :filters_collapsed, !socket.assigns.filters_collapsed)}
   end
 
   def handle_event("update_rules_filters", params, socket) do
@@ -187,7 +176,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
     normalized_filters = %{
       "rule_name" => Map.get(filters, "rule_name", ""),
       "host" => Map.get(filters, "host", ""),
-      "method" => Map.get(filters, "method", ""),
+      "exchange_id" => Map.get(filters, "exchange_id", ""),
       "status" => Map.get(filters, "status", "all"),
       "path" => Map.get(filters, "path", "")
     }
@@ -318,7 +307,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   end
 
   defp filters_to_url_params(filters) do
-    # Use "rules_" prefix to avoid conflicts with Recorded Traffic params
+    # Use "rules_" prefix to avoid conflicts with the rules-list filter params
     %{
       "rules_rule_name" => filters["rule_name"],
       "rules_host" => filters["host"],
@@ -476,7 +465,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
   end
 
   defp notify_parent(msg) do
-    send(self(), {:applied_rules_tab, msg})
+    send(self(), {:rule_executions_tab, msg})
   end
 
   # Data loading functions
@@ -529,14 +518,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab do
           {[],
            push_event(socket, "notification", %{
              type: "error",
-             message: "Applied rules query timed out. Try a shorter time range or fewer filters."
+             message:
+               "Rule executions query timed out. Try a shorter time range or fewer filters."
            })}
 
         {:error, _reason} ->
           {[],
            push_event(socket, "notification", %{
              type: "error",
-             message: "Failed to load applied rules. Please try again."
+             message: "Failed to load rule executions. Please try again."
            })}
       end
 

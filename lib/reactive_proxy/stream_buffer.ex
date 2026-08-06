@@ -1205,7 +1205,6 @@ defmodule ReactiveProxy.StreamBuffer do
       "websocket" => ["websocket_messages"],
       "websocket_messages" => ["websocket_messages"],
       "ssl_errors" => ["certificate_errors"],
-      "applied_rules" => ["rule_executions"],
       "passthrough" => ["passthrough_stats"],
       "connections" => ["inbound_connections", "outbound_connections"],
       "metrics" => ["metrics_snapshots", "pool_stats"]

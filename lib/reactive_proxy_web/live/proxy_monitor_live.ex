@@ -65,6 +65,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
+  # The Applied Rules tab moved to the Routing Rules page (Executions tab) -
+  # redirect old deep links there, carrying over the rules_* filter params
+  def handle_params(%{"monitor_tab" => "applied_rules"} = params, _uri, socket) do
+    exec_params =
+      params
+      |> Map.take(~w(rules_rule_name rules_host rules_exchange_id rules_status rules_path
+           time_range))
+      |> Map.merge(%{
+        "rules_tab" => "executions",
+        "rules_date_from" => params["date_from"],
+        "rules_date_to" => params["date_to"]
+      })
+      |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
+      |> Map.new()
+
+    {:noreply, push_navigate(socket, to: "/routing-rules?" <> URI.encode_query(exec_params))}
+  end
+
   def handle_params(params, _uri, socket) do
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
@@ -190,18 +208,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
         new_filters_collapsed,
         url_params
       )
-
-    # Check for applied rules filter parameter changes (rules_ prefix avoids conflicts)
-    rules_filters = %{
-      "rule_name" => Map.get(params, "rules_rule_name", Map.get(params, "rule_name", "")),
-      "host" => Map.get(params, "rules_host", ""),
-      "exchange_id" => Map.get(params, "rules_exchange_id", ""),
-      "status" => Map.get(params, "rules_status", "all"),
-      "path" => Map.get(params, "rules_path", "")
-    }
-
-    rules_filters_changed = rules_filters != socket.assigns.rules_filters
-    socket = apply_rules_filters_update(socket, rules_filters_changed, rules_filters)
 
     # Check for passthrough filter parameter changes
     socket = apply_passthrough_filters_update(socket, params)
@@ -374,7 +380,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   def handle_info({tab, {:url_params_changed, params}}, socket)
       when tab in [
              :passthrough_tab,
-             :applied_rules_tab,
              :metrics_tab
            ] do
     url_params = Map.merge(socket.assigns.url_params, params)
@@ -408,7 +413,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     :http_pause_changed,
     :ssl_errors_pause_changed,
     :passthrough_pause_changed,
-    :applied_rules_pause_changed,
     :websocket_pause_changed,
     :websocket_messages_pause_changed,
     :connections_pause_changed
@@ -775,7 +779,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     "websocket_messages" =>
       {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
     "ssl_errors" => {ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab, "ssl-errors-tab"},
-    "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
     "passthrough" => {ReactiveProxyWeb.ProxyMonitor.PassthroughTab, "passthrough-tab"},
     "metrics" => {ReactiveProxyWeb.ProxyMonitor.MetricsTab, "metrics-tab"},
     "connections" => {ReactiveProxyWeb.ProxyMonitor.ConnectionsTab, "connections-tab"}
@@ -894,13 +897,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Note: Many event handlers have been moved to tab components. Each tab component
-  # (HttpTab, AppliedRulesTab, PassthroughTab, WebSocketTab, WebSocketMessagesTab, SSLErrorsTab)
+  # (HttpTab, PassthroughTab, WebSocketTab, WebSocketMessagesTab, SSLErrorsTab)
   # now handles its own filters, pagination, time ranges, and row expansion/collapse.
 
   # Tab component mapping for row expansion events
   @row_expansion_tabs %{
     "http" => {ReactiveProxyWeb.ProxyMonitor.HttpTab, "http-tab"},
-    "applied_rules" => {ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab, "applied-rules-tab"},
     "websocket" => {ReactiveProxyWeb.ProxyMonitor.WebSocketTab, "websocket-tab"},
     "websocket_messages" =>
       {ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab, "websocket-messages-tab"},
@@ -916,16 +918,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   def handle_event("client_collapsed_row", %{"id" => row_id}, socket) do
     forward_row_event(socket.assigns.active_tab, :collapse_row, row_id)
-    {:noreply, socket}
-  end
-
-  def handle_event("client_expanded_rule", %{"id" => row_id}, socket) do
-    forward_row_event("applied_rules", :expand_row, row_id)
-    {:noreply, socket}
-  end
-
-  def handle_event("client_collapsed_rule", %{"id" => row_id}, socket) do
-    forward_row_event("applied_rules", :collapse_row, row_id)
     {:noreply, socket}
   end
 
@@ -1185,15 +1177,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket
   end
 
-  defp process_stream_batch_by_type(socket, :rule_executions, batch) do
-    # Forward batch to AppliedRulesTab if active
-    if socket.assigns.active_tab == "applied_rules" do
-      send_update(ReactiveProxyWeb.ProxyMonitor.AppliedRulesTab,
-        id: "applied-rules-tab",
-        rule_batch: batch
-      )
-    end
-
+  defp process_stream_batch_by_type(socket, :rule_executions, _batch) do
+    # Rule executions are shown on the Routing Rules page (Executions tab).
+    # The monitor still subscribes to the shared tenant stream list but never
+    # activates this stream, so any stray batch is ignored.
     socket
   end
 
@@ -1450,7 +1437,6 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:filters_collapsed, mount_params.filters_collapsed)
     |> assign(:time_range, mount_params.time_range)
     |> assign(:metric_timeline_graph, mount_params.metric_timeline_graph)
-    |> assign(:rules_filters, FilterHelpers.default_rules_filters())
     |> assign(:ws_session_filters, FilterHelpers.default_ws_session_filters())
     |> assign(:ws_message_filters, FilterHelpers.default_ws_message_filters())
   end
@@ -1596,28 +1582,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   # Note: apply_error_filters_update removed - SSLErrorsTab now handles its own filters
-
-  defp apply_rules_filters_update(socket, false, _rules_filters), do: socket
-
-  defp apply_rules_filters_update(socket, true, rules_filters) do
-    # Just sync parent state for URL params
-    # AppliedRulesTab component handles its own filter state, pagination, and data loading
-    # Note: Using "rules_" prefix to avoid conflicts with Recorded Traffic params
-    url_params =
-      socket.assigns.url_params
-      |> Map.put("rules_rule_name", rules_filters["rule_name"])
-      |> Map.put("rules_host", rules_filters["host"])
-      |> Map.put("rules_exchange_id", rules_filters["exchange_id"])
-      |> Map.put("rules_status", rules_filters["status"])
-      |> Map.put("rules_path", rules_filters["path"])
-
-    current_uri = build_current_uri(url_params)
-
-    socket
-    |> assign(:rules_filters, rules_filters)
-    |> assign(:url_params, url_params)
-    |> assign(:current_uri, current_uri)
-  end
+  # Note: apply_rules_filters_update removed - Applied Rules moved to the
+  # Routing Rules page (Executions tab)
 
   defp apply_ws_session_filters_update(socket, params) do
     ws_session_filters = %{

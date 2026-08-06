@@ -14,7 +14,31 @@
     filter_form={@filter_form}
     target={@myself}
     filter_errors={@filter_errors}
+    refresh_event="refresh"
   >
+    <:action>
+      <button
+        type="button"
+        id="test-executions-refresh"
+        phx-click="refresh"
+        phx-target={@myself}
+        disabled={map_size(@filter_errors) > 0}
+        class={[
+          "h-[38px] px-3 inline-flex items-center rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 whitespace-nowrap phx-click-loading:opacity-75",
+          if(map_size(@filter_errors) > 0,
+            do:
+              "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
+            else: "bg-blue-600 text-white hover:bg-blue-700"
+          )
+        ]}
+        title={
+          if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
+        }
+      >
+        <.icon name="hero-arrow-path" class="h-4 w-4 phx-click-loading:animate-spin" />
+        <span class="hidden sm:inline ml-1">Refresh</span>
+      </button>
+    </:action>
     <:collapsed_extra>
       <form id="executions-time-range-form" phx-change="change_time_range" phx-target={@myself}>
         <select

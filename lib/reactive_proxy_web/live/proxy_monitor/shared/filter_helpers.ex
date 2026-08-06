@@ -283,16 +283,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   end
 
   @doc """
-  Default filters for rule executions.
-  """
-  def default_rules_filters do
-    %{
-      "rule_name" => "",
-      "success" => "all"
-    }
-  end
-
-  @doc """
   Time range options for filter dropdowns.
   Consistent across all monitor tabs and search.
   Returns a list of {label, value} tuples.
