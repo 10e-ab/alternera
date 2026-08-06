@@ -51,6 +51,20 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
     end
   end
 
+  # Run `fun` with the PRO flag forced to `value`, restoring the original after.
+  defp with_pro(value, fun) do
+    original = Application.get_env(:reactive_proxy, :pro)
+    Application.put_env(:reactive_proxy, :pro, value)
+
+    try do
+      fun.()
+    after
+      if is_nil(original),
+        do: Application.delete_env(:reactive_proxy, :pro),
+        else: Application.put_env(:reactive_proxy, :pro, original)
+    end
+  end
+
   # MCP tools are Ash generic actions authorized by ApiKeyRole, which only
   # inspects actor.__metadata__.api_key.role — a plain-map actor suffices.
   defp api_actor(role), do: %{__metadata__: %{api_key: %{role: role}}}
@@ -324,6 +338,28 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
 
       with_feature_disabled(:test_staleness, fn ->
         refute Ash.can?(changeset, admin, tenant: tenant.id)
+      end)
+    end
+
+    test "the scheduled fan-out (cron) is PRO-only even though staleness is free" do
+      # Empty-args job = the cron fan-out entry. `:test_staleness` is free, so the
+      # top-level gate passes, but the automated scan itself requires PRO.
+      cron_job = %Oban.Job{args: %{}}
+
+      with_pro(false, fn ->
+        assert {:ok, %{skipped: true, reason: :scheduled_scan_requires_pro}} =
+                 TestStalenessChecker.perform(cron_job)
+      end)
+    end
+
+    test "a per-test (manual) job stays free — not PRO-gated", %{tenant: tenant} do
+      # The manual "Check Staleness" button enqueues a per-test job; it must run
+      # on the free tier. A non-existent test just reports test_found: false —
+      # the point is it is NOT licensing-skipped.
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => Ecto.UUID.generate()}}
+
+      with_pro(false, fn ->
+        assert {:ok, %{test_found: false}} = TestStalenessChecker.perform(job)
       end)
     end
   end

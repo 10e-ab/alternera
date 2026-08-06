@@ -6,6 +6,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   tests have become outdated by comparing them with newer HTTP exchanges
   that have similar request patterns but different responses.
 
+  ## Licensing
+
+  Staleness detection itself is free (the `:test_staleness` feature). Only the
+  *automated scheduled scan* — the empty-args cron fan-out — is PRO-gated: it
+  no-ops on non-PRO installs. The on-demand "Check Staleness" button enqueues a
+  per-test job and runs on every tier.
+
   ## Process
 
   1. Load all enabled mock-type tests for the tenant
@@ -139,17 +146,27 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
+  # The scheduled fan-out (the empty-args cron job) is the AUTOMATED scanner and
+  # is PRO-only. On-demand checks stay free: the manual "Check Staleness" button
+  # enqueues a per-test job (handled by the clause above), so it never reaches
+  # here. The top-level `perform/1` gate still lets an operator kill the whole
+  # feature via `config :reactive_proxy, :features, %{test_staleness: false}`.
   defp do_perform(%Oban.Job{args: _args}) do
+    if ReactiveProxy.Licensing.pro?() do
+      queue_all_tenant_jobs()
+    else
+      Logger.info("Scheduled staleness scan skipped: automated scanning requires PRO")
+      {:ok, %{skipped: true, reason: :scheduled_scan_requires_pro}}
+    end
+  end
+
+  defp queue_all_tenant_jobs do
     Logger.info("Queuing mock staleness check jobs for all tenants")
 
     # Queue individual jobs for each tenant
     case Ash.read(Tenant, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, tenants} ->
-        jobs =
-          Enum.map(tenants, fn tenant ->
-            %{tenant_id: tenant.id}
-            |> __MODULE__.new()
-          end)
+        jobs = Enum.map(tenants, fn tenant -> __MODULE__.new(%{tenant_id: tenant.id}) end)
 
         case Oban.insert_all(ReactiveProxy.Oban, jobs) do
           {count, _} ->

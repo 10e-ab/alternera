@@ -59,7 +59,7 @@ Every feature falls into one of three categories:
 | `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
 | `scheduled_probes` | Automation only | The cron worker; manual runs are free | Run probes manually; no cron scheduling |
 | `scheduled_scenarios` | Automation only | The cron worker; manual/webhook/API runs are free | Run scenarios manually/webhook/MCP; no cron |
-| `test_staleness` | Free (flag retained) | Nothing — free by default; flag kept for re-gating | Full staleness detection (cron + manual) works on free |
+| `test_staleness` | Free detection / PRO scheduled scan | The automated 4×/day cron fan-out (PRO-only); on-demand detection stays free | Free: manual "Check Staleness" button + candidates + `update_available`. PRO: adds the background scheduled scan |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
 | `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
 | `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
@@ -246,27 +246,31 @@ scenario execution are **not** gated.
   `lib/reactive_proxy_web/controllers/webhook_controller.ex:34` (webhook),
   `lib/reactive_proxy/mcp/testing_tools.ex:1001` (MCP)
 
-### `test_staleness` — Free (flag retained)
+### `test_staleness` — Free detection, PRO scheduled scan
 
-**Now free by default** — `test_staleness` is listed in `@free_features`, so
-`feature_enabled?(:test_staleness)` returns `true` even without a PRO license. The
-gate machinery below is intentionally kept intact (the flag, the call sites, the
-`TestUpdateCandidate` policy) so the feature can be re-gated later by removing it
-from `@free_features`; an explicit `config :reactive_proxy, :features,
-%{test_staleness: false}` override still forces it off.
+**On-demand detection is free** — `test_staleness` is listed in `@free_features`,
+so `feature_enabled?(:test_staleness)` returns `true` even without a PRO license.
+The manual "Check Staleness" button, the `TestUpdateCandidate` create/read/apply/
+dismiss workflow, and the `update_available` flags all work on the free tier. An
+explicit `config :reactive_proxy, :features, %{test_staleness: false}` override
+still forces the whole feature off (it's a kill switch, not the PRO boundary).
 
-The feature controls the `TestStalenessChecker` Oban worker (compares mock tests
-against newer exchanges, creates `TestUpdateCandidate` records) plus the manual
-"Check for updates" button — both funnel through the same `perform/1`, which now
-runs the real detection on the free tier.
+**The automated scheduled scan is PRO** — the `TestStalenessChecker` cron
+(4×/day, `03/09/15/21:00 UTC`) fans out per-tenant jobs only on PRO installs. On
+free, the empty-args fan-out no-ops (`{:ok, %{skipped: true, reason:
+:scheduled_scan_requires_pro}}`); a free user gets staleness whenever they press
+the button, but no background scanning.
 
-**Free tier:** Full staleness detection — the cron worker runs, "check for
-updates" produces candidates, and tests get `update_available` flags.
+The manual button and the cron share `TestStalenessChecker.perform/1`: the
+manual path enqueues a **per-test** job (runs on every tier), while the cron
+enqueues the **empty-args** fan-out (PRO-gated). See the worker moduledoc.
 
-**Enforcement (retained but currently open):**
-- `lib/reactive_proxy/workers/test_staleness_checker.ex:72` — worker `perform/1` gate
-- Manual path routes through the same gate:
-  `lib/reactive_proxy_web/live/tests/tests_list_tab.ex:1080`
+**Gates:**
+- `lib/reactive_proxy/workers/test_staleness_checker.ex` — `perform/1` top gate
+  (`:test_staleness` kill switch) + the fan-out clause's `pro?()` check (scheduled
+  scan)
+- `TestUpdateCandidate` policy — data-layer `forbid_unless :test_staleness`
+  (defense in depth for MCP/JSON:API/controller paths)
 
 ### `metrics` — Fully gated
 
