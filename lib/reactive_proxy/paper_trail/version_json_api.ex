@@ -1,0 +1,73 @@
+defmodule ReactiveProxy.PaperTrail.VersionJsonApi do
+  @moduledoc """
+  Builds the JSON:API + policy DSL injected into AshPaperTrail-generated
+  `.Version` resources, exposing version history over JSON:API only when the
+  `:version_history` license feature is enabled.
+
+  Wire it from a resource's `paper_trail` block together with
+  `version_extensions` that registers the JSON:API extension and the policy
+  authorizer (the generated version resource has neither by default):
+
+      paper_trail do
+        version_extensions extensions: [AshJsonApi.Resource],
+                           authorizers: [Ash.Policy.Authorizer]
+
+        mixin {ReactiveProxy.PaperTrail.VersionJsonApi, :build,
+               [[type: "test-version", base: "/tenants/:tenant_id/test-versions"]]}
+
+        public_timestamps? true
+        # ...existing options...
+      end
+
+  Intended for **multitenant** version resources (`Test.Version`,
+  `RoutingRule.Version`) whose inherited tenancy scopes reads to the request
+  tenant automatically. The global `Tenant.Version` would need an additional
+  per-tenant filter to avoid cross-tenant reads and is intentionally not wired
+  through here.
+  """
+
+  # Public attributes on the generated version resource, mirroring the shape
+  # the MCP version tools return. `version_inserted_at` is only public when the
+  # `paper_trail` block sets `public_timestamps? true`. `user_id` is omitted —
+  # it is a belongs_to_actor attribute and not necessarily public.
+  @version_fields [
+    :version_source_id,
+    :version_action_type,
+    :version_action_name,
+    :changes,
+    :version_inserted_at
+  ]
+
+  @doc false
+  def build(opts) do
+    type = Keyword.fetch!(opts, :type)
+    base = Keyword.fetch!(opts, :base)
+
+    quote do
+      json_api do
+        type unquote(type)
+        default_fields unquote(@version_fields)
+
+        routes do
+          base unquote(base)
+          index :read
+          get :read
+        end
+      end
+
+      policies do
+        # AshPaperTrail writes a version row on every parent change; those
+        # internal writes must never be license-gated, or paper-trailing (and
+        # therefore every parent create/update/destroy) breaks on the free
+        # tier. Only reads are licensed.
+        bypass action_type([:create, :update, :destroy]) do
+          authorize_if always()
+        end
+
+        policy action_type(:read) do
+          authorize_if {ReactiveProxy.Policies.FeatureEnabled, feature: :version_history}
+        end
+      end
+    end
+  end
+end

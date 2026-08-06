@@ -21,7 +21,9 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Mcp.{AdminTools, RulesTools, SettingsTools}
   alias ReactiveProxy.RoutingRules.CompilationSupervisor
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TestHelpers
+  alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.TestUpdateCandidate
   alias ReactiveProxy.Workers.TestStalenessChecker
 
@@ -46,6 +48,20 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
       if is_nil(original),
         do: Application.delete_env(:reactive_proxy, :features),
         else: Application.put_env(:reactive_proxy, :features, original)
+    end
+  end
+
+  # Run `fun` with the PRO flag forced to `value`, restoring the original after.
+  defp with_pro(value, fun) do
+    original = Application.get_env(:reactive_proxy, :pro)
+    Application.put_env(:reactive_proxy, :pro, value)
+
+    try do
+      fun.()
+    after
+      if is_nil(original),
+        do: Application.delete_env(:reactive_proxy, :pro),
+        else: Application.put_env(:reactive_proxy, :pro, original)
     end
   end
 
@@ -324,5 +340,269 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         refute Ash.can?(changeset, admin, tenant: tenant.id)
       end)
     end
+
+    test "the scheduled fan-out (cron) is PRO-only even though staleness is free" do
+      # Empty-args job = the cron fan-out entry. `:test_staleness` is free, so the
+      # top-level gate passes, but the automated scan itself requires PRO.
+      cron_job = %Oban.Job{args: %{}}
+
+      with_pro(false, fn ->
+        assert {:ok, %{skipped: true, reason: :scheduled_scan_requires_pro}} =
+                 TestStalenessChecker.perform(cron_job)
+      end)
+    end
+
+    test "a per-test (manual) job stays free — not PRO-gated", %{tenant: tenant} do
+      # The manual "Check Staleness" button enqueues a per-test job; it must run
+      # on the free tier. A non-existent test just reports test_found: false —
+      # the point is it is NOT licensing-skipped.
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => Ecto.UUID.generate()}}
+
+      with_pro(false, fn ->
+        assert {:ok, %{test_found: false}} = TestStalenessChecker.perform(job)
+      end)
+    end
+  end
+
+  describe "version_history" do
+    test "reading version history is forbidden at the data layer when disabled", %{
+      tenant: tenant
+    } do
+      user = TestHelpers.create_user(%{current_tenant_id: tenant.id})
+      {:ok, test} = create_versioned_test(tenant, user)
+
+      require Ash.Query
+
+      query =
+        ReactiveProxy.Testing.Test.Version
+        |> Ash.Query.filter(version_source_id == ^test.id)
+
+      # Positive control: readable through the authorized (JSON:API) path when on.
+      assert {:ok, [_ | _]} = Ash.read(query, actor: user, tenant: tenant.id, authorize?: true)
+
+      # Disabled: Ash filters unauthorized reads to an empty set (same "blocked"
+      # shape as the `variables` / `TestUpdateCandidate` read gates). No version
+      # rows reach the JSON:API caller.
+      with_feature_disabled(:version_history, fn ->
+        assert {:ok, []} = Ash.read(query, actor: user, tenant: tenant.id, authorize?: true)
+      end)
+    end
+
+    test "paper-trail writes still succeed when version_history is disabled", %{tenant: tenant} do
+      user = TestHelpers.create_user(%{current_tenant_id: tenant.id})
+
+      with_feature_disabled(:version_history, fn ->
+        # The version READ gate must never block the internal version WRITE that
+        # AshPaperTrail performs on every parent change — otherwise every parent
+        # create/update would fail on the free tier.
+        assert {:ok, test} = create_versioned_test(tenant, user)
+
+        assert {:ok, _} =
+                 test
+                 |> Ash.Changeset.for_update(:update, %{status_code: 404},
+                   tenant: tenant.id,
+                   actor: user
+                 )
+                 |> Ash.update(tenant: tenant.id)
+
+        require Ash.Query
+
+        versions =
+          ReactiveProxy.Testing.Test.Version
+          |> Ash.Query.filter(version_source_id == ^test.id)
+          |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+        assert length(versions) == 2
+      end)
+    end
+  end
+
+  describe "auth_profiles" do
+    test "creating an auth profile is blocked at the data layer when disabled", %{tenant: tenant} do
+      user = TestHelpers.create_user()
+
+      {:ok, _} =
+        run_mcp(
+          AdminTools,
+          :add_tenant_member,
+          %{user_id: user.id, role: :tenant_admin},
+          tenant,
+          :tenant_admin
+        )
+
+      changeset =
+        ReactiveProxy.Testing.AuthProfile
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "P1",
+            host_pattern: "api.example.com",
+            grant_type: :static_token,
+            static_token: "tok"
+          },
+          tenant: tenant.id,
+          actor: user
+        )
+
+      # Positive control: a tenant_admin can create when the feature is on.
+      assert Ash.can?(changeset, user, tenant: tenant.id)
+
+      with_feature_disabled(:auth_profiles, fn ->
+        refute Ash.can?(changeset, user, tenant: tenant.id)
+      end)
+    end
+
+    test "MCP create_auth_profile is blocked when disabled", %{tenant: tenant} do
+      args = %{
+        name: "P-MCP-#{System.unique_integer([:positive])}",
+        host_pattern: "api.example.com",
+        grant_type: :static_token,
+        static_token: "tok"
+      }
+
+      # Positive control.
+      assert {:ok, _} = run_mcp(AdminTools, :create_auth_profile, args, tenant, :tenant_admin)
+
+      with_feature_disabled(:auth_profiles, fn ->
+        assert {:error, _} =
+                 run_mcp(AdminTools, :create_auth_profile, args, tenant, :tenant_admin)
+      end)
+    end
+
+    test "runtime host matcher applies no profile when disabled", %{tenant: tenant} do
+      {:ok, _profile} =
+        ReactiveProxy.Testing.AuthProfile
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "P-rt",
+            host_pattern: "api.example.com",
+            grant_type: :static_token,
+            static_token: "tok"
+          },
+          tenant: tenant.id
+        )
+        |> Ash.create(tenant: tenant.id, authorize?: false)
+
+      on_exit(fn -> AuthHostMatcher.invalidate(tenant.id) end)
+
+      # Positive control: matches when the feature is on.
+      assert {:ok, _} = AuthHostMatcher.match(tenant.id, "api.example.com")
+
+      # Fully gated: the runtime applies no profile at all when disabled.
+      with_feature_disabled(:auth_profiles, fn ->
+        assert :nomatch = AuthHostMatcher.match(tenant.id, "api.example.com")
+      end)
+    end
+  end
+
+  describe "advanced_retention" do
+    test "changing a per-table retention field is blocked at the data layer when disabled", %{
+      tenant: tenant
+    } do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      changeset =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention: 8},
+          actor: admin,
+          tenant: tenant.id
+        )
+
+      # Positive control: per-table retention is settable when the feature is on.
+      assert Ash.can?(changeset, admin, tenant: tenant.id)
+
+      with_feature_disabled(:advanced_retention, fn ->
+        refute Ash.can?(changeset, admin, tenant: tenant.id)
+      end)
+    end
+
+    test "reverting a per-table retention field to its (function) default stays allowed when disabled",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      default = Defaults.websocket_retention_default()
+
+      # Move it off the default while licensed, so writing the default back is a
+      # real change rather than a no-op the gate ignores.
+      {:ok, tenant} =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention: default + 1},
+          actor: admin,
+          tenant: tenant.id
+        )
+        |> Ash.update(tenant: tenant.id)
+
+      revert =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention: default},
+          actor: admin,
+          tenant: tenant.id
+        )
+
+      # Downgrade-safety: writing the current default back must stay allowed even
+      # though the default is produced by a 0-arity function (sets_non_default?/3
+      # evaluates it). Without that, these fields would be permanently frozen.
+      with_feature_disabled(:advanced_retention, fn ->
+        assert Ash.can?(revert, admin, tenant: tenant.id)
+      end)
+    end
+
+    test "the free retention value (http_exchanges_retention) stays settable when disabled, incl. 0",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      with_feature_disabled(:advanced_retention, fn ->
+        # 0 = keep forever is now a valid value (min 1 -> 0), and this field is
+        # not part of the advanced_retention gate.
+        assert {:ok, updated} =
+                 tenant
+                 |> Ash.Changeset.for_update(:update, %{http_exchanges_retention: 0},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.update(tenant: tenant.id)
+
+        assert updated.http_exchanges_retention == 0
+      end)
+    end
+
+    test "MCP update_tenant_retention strips per-table fields when disabled", %{tenant: tenant} do
+      with_feature_disabled(:advanced_retention, fn ->
+        # http_exchanges_retention (free) is applied; the gated per-table field
+        # is stripped rather than rejected.
+        assert {:ok, _} =
+                 run_mcp(
+                   SettingsTools,
+                   :update_tenant_retention,
+                   %{http_exchanges_retention: 6, websocket_sessions_retention: 9},
+                   tenant,
+                   :tenant_admin
+                 )
+
+        {:ok, reloaded} = Ash.get(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+        assert reloaded.http_exchanges_retention == 6
+        refute reloaded.websocket_sessions_retention == 9
+      end)
+    end
+  end
+
+  defp create_versioned_test(tenant, user) do
+    ReactiveProxy.Testing.Test
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "Version Gate #{System.unique_integer([:positive])}",
+        type: :mock,
+        status_code: 200
+      },
+      tenant: tenant.id,
+      actor: user
+    )
+    |> Ash.create(tenant: tenant.id)
   end
 end

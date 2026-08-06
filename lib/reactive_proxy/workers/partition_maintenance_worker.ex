@@ -164,10 +164,12 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     end
   end
 
-  # Cache tenant interval lookups per maintenance run
+  # Cache tenant interval lookups per maintenance run. The interval is fixed at
+  # :week unless the tenant is licensed for :advanced_retention, so partition
+  # creation here stays consistent with the cleanup worker.
   defp get_tenant_interval(tenant_id) do
     case Repo.get(Tenant, tenant_id) do
-      %Tenant{partition_interval: interval} when interval in [:day, :week, :month] -> interval
+      %Tenant{} = tenant -> Tenant.effective_partition_interval(tenant)
       _ -> :week
     end
   end

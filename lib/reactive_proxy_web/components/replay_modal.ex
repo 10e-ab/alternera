@@ -320,11 +320,14 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   defp manage_auth_profiles_allowed?(_user, nil), do: false
 
   defp manage_auth_profiles_allowed?(user, tenant_id) do
-    (user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)) or
-      case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
-        {:ok, [membership | _]} -> membership.role == :tenant_admin and not membership.disabled
-        _ -> false
-      end
+    # Auth profiles are a licensed feature — hide every management affordance
+    # (the "Manage" link and the no-match "add one" hint) on the free tier.
+    ReactiveProxy.Licensing.feature_enabled?(:auth_profiles) and
+      ((user.is_super_admin and ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)) or
+         case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
+           {:ok, [membership | _]} -> membership.role == :tenant_admin and not membership.disabled
+           _ -> false
+         end)
   end
 
   # Recomputes the host-bound auth-profile match (025 FR-008/FR-009/FR-023)

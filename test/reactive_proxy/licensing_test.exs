@@ -100,6 +100,34 @@ defmodule ReactiveProxy.LicensingTest do
       end
     end
 
+    test "free-by-default features are enabled without a PRO license" do
+      original_pro = Application.get_env(:reactive_proxy, :pro)
+      original_features = Application.get_env(:reactive_proxy, :features)
+
+      try do
+        Application.put_env(:reactive_proxy, :pro, false)
+        Application.delete_env(:reactive_proxy, :features)
+
+        # test_staleness is free: enabled even without PRO and without an override.
+        assert Licensing.feature_enabled?(:test_staleness)
+
+        # A still-gated feature stays off, confirming the free default doesn't leak.
+        refute Licensing.feature_enabled?(:compiled_rules)
+
+        # An explicit override can still force a free feature off (re-gate hook).
+        Application.put_env(:reactive_proxy, :features, %{test_staleness: false})
+        refute Licensing.feature_enabled?(:test_staleness)
+      after
+        if is_nil(original_pro),
+          do: Application.delete_env(:reactive_proxy, :pro),
+          else: Application.put_env(:reactive_proxy, :pro, original_pro)
+
+        if is_nil(original_features),
+          do: Application.delete_env(:reactive_proxy, :features),
+          else: Application.put_env(:reactive_proxy, :features, original_features)
+      end
+    end
+
     test "raises ArgumentError for unknown features" do
       assert_raise ArgumentError, ~r/Unknown feature: :invalid_feature_name/, fn ->
         Licensing.feature_enabled?(:invalid_feature_name)

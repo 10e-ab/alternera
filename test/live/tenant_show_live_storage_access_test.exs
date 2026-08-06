@@ -67,10 +67,16 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
   end
 
   defp component_socket(tenant, user, can_manage?) do
+    # Mirror update/2, which derives :advanced_retention from the live license.
+    # The save handler reads this assign to pick the free vs. per-table param set.
     %Phoenix.LiveView.Socket{}
     |> Phoenix.Component.assign(:can_manage_tenant_data, can_manage?)
     |> Phoenix.Component.assign(:tenant, tenant)
     |> Phoenix.Component.assign(:current_user, user)
+    |> Phoenix.Component.assign(
+      :advanced_retention,
+      ReactiveProxy.Licensing.feature_enabled?(:advanced_retention)
+    )
   end
 
   describe "storage tab as a tenant admin on Free tier" do

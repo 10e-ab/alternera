@@ -3254,6 +3254,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   {if test.enabled, do: "Enabled", else: "Disabled"}
                 </button>
                 <button
+                  :if={ReactiveProxy.Licensing.feature_enabled?(:version_history)}
                   phx-click="show_history"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
@@ -3374,6 +3375,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                 <span>Edit</span>
               </button>
               <button
+                :if={ReactiveProxy.Licensing.feature_enabled?(:version_history)}
                 type="button"
                 phx-click="show_history"
                 phx-target={@myself}

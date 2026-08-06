@@ -97,13 +97,13 @@ defmodule ReactiveProxy.Settings.Defaults do
   #   RETENTION_MIN_WEEKS, RETENTION_MAX_WEEKS, RETENTION_DEFAULT_WEEKS
 
   @doc """
-  Get minimum weekly retention allowed for any tenant.
+  Get minimum retention allowed for any tenant.
   Configured via RETENTION_MIN_WEEKS environment variable.
-  Default: 1
+  Default: 0 (0 = keep forever / automatic retention disabled).
   """
-  @spec retention_min() :: pos_integer()
+  @spec retention_min() :: non_neg_integer()
   def retention_min do
-    get_retention_config(:min_weeks, 1)
+    get_retention_config(:min_weeks, 0)
   end
 
   @doc """
@@ -206,9 +206,9 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   # ---- Daily retention ----
 
-  @doc "Get minimum retention days allowed. Default: 1"
-  @spec retention_min_days() :: pos_integer()
-  def retention_min_days, do: get_retention_config(:min_days, 1)
+  @doc "Get minimum retention days allowed. Default: 0"
+  @spec retention_min_days() :: non_neg_integer()
+  def retention_min_days, do: get_retention_config(:min_days, 0)
 
   @doc "Get maximum retention days allowed. Default: 365"
   @spec retention_max_days() :: pos_integer()
@@ -220,9 +220,9 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   # ---- Monthly retention ----
 
-  @doc "Get minimum retention months allowed. Default: 1"
-  @spec retention_min_months() :: pos_integer()
-  def retention_min_months, do: get_retention_config(:min_months, 1)
+  @doc "Get minimum retention months allowed. Default: 0"
+  @spec retention_min_months() :: non_neg_integer()
+  def retention_min_months, do: get_retention_config(:min_months, 0)
 
   @doc "Get maximum retention months allowed. Default: 24"
   @spec retention_max_months() :: pos_integer()
@@ -235,7 +235,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   # ---- Interval-aware accessors ----
 
   @doc "Get min/max/default retention for a given interval."
-  @spec retention_bounds(atom()) :: {pos_integer(), pos_integer()}
+  @spec retention_bounds(atom()) :: {non_neg_integer(), pos_integer()}
   def retention_bounds(:day), do: {retention_min_days(), retention_max_days()}
   def retention_bounds(:month), do: {retention_min_months(), retention_max_months()}
   def retention_bounds(_week), do: {retention_min(), retention_max()}

@@ -93,11 +93,19 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
       assert updated_tenant.max_websocket_messages_storage_mb == 50
     end
 
-    test "retention weeks must be >= 1", %{tenant: tenant} do
-      # 0 should be invalid (min is 1)
-      assert_raise Ash.Error.Invalid, fn ->
+    test "retention of 0 is valid (0 = keep forever)", %{tenant: tenant} do
+      updated_tenant =
         tenant
         |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention: 0})
+        |> Ash.update!(authorize?: false)
+
+      assert updated_tenant.websocket_sessions_retention == 0
+    end
+
+    test "negative retention is invalid", %{tenant: tenant} do
+      assert_raise Ash.Error.Invalid, fn ->
+        tenant
+        |> Ash.Changeset.for_update(:update, %{websocket_sessions_retention: -1})
         |> Ash.update!(authorize?: false)
       end
     end

@@ -34,8 +34,8 @@ defmodule ReactiveProxy.Contract.RetentionSettingsTest do
   end
 
   describe "retention_min/0" do
-    test "returns 1 as default when config not set" do
-      assert Defaults.retention_min() == 1
+    test "returns 0 as default when config not set (0 = keep forever)" do
+      assert Defaults.retention_min() == 0
     end
 
     test "reads :min_weeks from Application config" do
@@ -84,7 +84,8 @@ defmodule ReactiveProxy.Contract.RetentionSettingsTest do
   describe "configuration validation" do
     test "all retention functions return positive integers" do
       assert is_integer(Defaults.retention_min())
-      assert Defaults.retention_min() > 0
+      # 0 is valid: it means "keep forever" (automatic retention disabled).
+      assert Defaults.retention_min() >= 0
 
       assert is_integer(Defaults.retention_max())
       assert Defaults.retention_max() > 0

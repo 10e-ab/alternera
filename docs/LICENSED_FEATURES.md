@@ -13,9 +13,14 @@ per-feature; verify against code before relying on any status here.
 
 - **Central check:** `ReactiveProxy.Licensing.feature_enabled?/1`
   (`lib/reactive_proxy/licensing.ex`). Each feature reads
-  `config :reactive_proxy, :features` per-feature and falls back to the global
-  `pro?()` flag (`config :reactive_proxy, :pro`, default `false`). On the free
-  tier every feature returns `false` unless individually overridden.
+  `config :reactive_proxy, :features` per-feature and falls back to a default. On
+  the free tier every feature returns `false` unless individually overridden —
+  **except** `@free_features`, which fall back to `true` (enabled on free).
+- **Free-by-default features:** `@free_features` in `lib/reactive_proxy/licensing.ex`
+  (currently `test_staleness`). These keep their flag — the atom, every
+  `feature_enabled?/1` call site, and the config override — so they can be re-gated
+  later by removing them from that list; a `%{feature => false}` override still
+  forces them off.
 - **Boot-safe variant:** `feature_enabled_at_boot?/1` reads a `persistent_term`
   snapshot taken at app start; used only in supervisor `init/1` (must not call
   `feature_enabled?/1` there).
@@ -54,9 +59,13 @@ Every feature falls into one of three categories:
 | `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
 | `scheduled_probes` | Automation only | The cron worker; manual runs are free | Run probes manually; no cron scheduling |
 | `scheduled_scenarios` | Automation only | The cron worker; manual/webhook/API runs are free | Run scenarios manually/webhook/MCP; no cron |
-| `test_staleness` | Fully gated | Both cron worker and manual "check for updates" | No staleness detection at all |
+| `test_staleness` | Free detection / PRO scheduled scan | The automated 4×/day cron fan-out (PRO-only); on-demand detection stays free | Free: manual "Check Staleness" button + candidates + `update_available`. PRO: adds the background scheduled scan |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
 | `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
+| `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
+| `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and rules across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
+| `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
+| `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
 
 ## Per-feature detail
 
@@ -99,10 +108,19 @@ passes `actor: current_user` via a plain `Ash.create`, so the AshAuthentication
 bypass does not apply; `SuperAdminCheck` is itself PRO-gated, so on free tier even
 a super admin cannot create users.
 
+**UI (single-user redundancy):** the tenant-admin **API & Integration** tab
+(org-level API-key administration across users) is hidden on free tier via
+`:if feature_enabled?(:multi_user)` in `tenant_show_live.html.heex` — on a
+single-user install it is redundant with the personal **Settings → API** page
+(`UserApiTab`), which handles the full key lifecycle (create/edit/regenerate/
+revoke/delete) for the user's own keys. Hiding it removes no free capability.
+
 **Enforcement:**
 - `lib/reactive_proxy/accounts/user.ex:430` —
   `policy action_type(:create)` with `forbid_unless {FeatureEnabled, feature: :multi_user}`
-  (only `multi_user` reference in `lib/`)
+  (the data-layer gate)
+- `lib/reactive_proxy_web/live/tenant_show_live.html.heex` — API & Integration
+  tab slot + content branch (UI redundancy gate, per above)
 
 ### `multi_tenant` — Mostly controls
 
@@ -228,22 +246,31 @@ scenario execution are **not** gated.
   `lib/reactive_proxy_web/controllers/webhook_controller.ex:34` (webhook),
   `lib/reactive_proxy/mcp/testing_tools.ex:1001` (MCP)
 
-### `test_staleness` — Fully gated
+### `test_staleness` — Free detection, PRO scheduled scan
 
-Gates the `TestStalenessChecker` Oban worker (compares mock tests against newer
-exchanges, creates `TestUpdateCandidate` records). **Both** the cron run and the
-manual "Check for updates" button funnel through the same gated `perform/1` — the
-manual path builds a fake `Oban.Job` and calls `perform/1`, which returns bare
-`:ok` on free tier and produces no candidates. So the entire detection engine is
-off for free users.
+**On-demand detection is free** — `test_staleness` is listed in `@free_features`,
+so `feature_enabled?(:test_staleness)` returns `true` even without a PRO license.
+The manual "Check Staleness" button, the `TestUpdateCandidate` create/read/apply/
+dismiss workflow, and the `update_available` flags all work on the free tier. An
+explicit `config :reactive_proxy, :features, %{test_staleness: false}` override
+still forces the whole feature off (it's a kill switch, not the PRO boundary).
 
-**Free tier:** No automatic staleness detection; manual "check for updates"
-produces nothing; tests never get `update_available` flags.
+**The automated scheduled scan is PRO** — the `TestStalenessChecker` cron
+(4×/day, `03/09/15/21:00 UTC`) fans out per-tenant jobs only on PRO installs. On
+free, the empty-args fan-out no-ops (`{:ok, %{skipped: true, reason:
+:scheduled_scan_requires_pro}}`); a free user gets staleness whenever they press
+the button, but no background scanning.
 
-**Enforcement:**
-- `lib/reactive_proxy/workers/test_staleness_checker.ex:72` — worker `perform/1` gate
-- Manual path routes through the same gate:
-  `lib/reactive_proxy_web/live/tests/tests_list_tab.ex:1080`
+The manual button and the cron share `TestStalenessChecker.perform/1`: the
+manual path enqueues a **per-test** job (runs on every tier), while the cron
+enqueues the **empty-args** fan-out (PRO-gated). See the worker moduledoc.
+
+**Gates:**
+- `lib/reactive_proxy/workers/test_staleness_checker.ex` — `perform/1` top gate
+  (`:test_staleness` kill switch) + the fan-out clause's `pro?()` check (scheduled
+  scan)
+- `TestUpdateCandidate` policy — data-layer `forbid_unless :test_staleness`
+  (defense in depth for MCP/JSON:API/controller paths)
 
 ### `metrics` — Fully gated
 
@@ -288,6 +315,193 @@ for normal actors.
   `lib/reactive_proxy_web/live/tests_live/editor.ex:704,3498`,
   `lib/reactive_proxy_web/live/tests/scenarios_tab.ex:995`
 
+### `reverse_proxy` — Fully gated
+
+Gates the entire Reverse Proxy feature (inbound traffic recording). This is the
+second of **four** independent gate layers, all of which must hold for a reverse
+site to be served: (1) installation flag `config :reactive_proxy, :reverse_proxy,
+enabled:` (boot-time), (2) this Licensing gate, (3) tenant `reverse_proxy_enabled`
+(+ `max_reverse_sites`), (4) site `enabled`. `SiteCache.effective?/1` materializes
+a vhost row only when all four are true.
+
+Enforced at two layers, both below the UI: the **data layer** (an Ash *validation*
+that runs during changeset build, before authorization, so it holds for
+super-admin/system actors and under `authorize?: false`) and at **runtime ingress**
+(the reverse-proxy supervisor and both listeners are omitted from the app tree at
+boot when unlicensed; even if running, the SiteCache loader refuses to populate
+vhost rows). Reverting toward the free-tier shape is *not* exempted here — even
+`disable`/`destroy` of a reverse site are gated (a downgraded install can't touch
+existing sites; nothing serves them anyway because the listeners are gone).
+
+**Free tier:** No reverse sites can be created/updated/enabled/disabled/destroyed;
+no server certificates can be created/updated/destroyed; the tenant-level
+`reverse_proxy_enabled` flag cannot be turned on; the listener ports never open and
+no inbound traffic is recorded.
+
+**Enforcement:**
+- `lib/reactive_proxy/proxy/reverse_site/validations/feature_licensed.ex:24` —
+  data-layer validation on `ReverseSite` `create`/`update`/`enable`/`disable`/
+  `destroy` (raises `ReverseSite.Errors.FeatureNotLicensed`, JSON:API 403); plus a
+  redundant `forbid_unless {FeatureEnabled, feature: :reverse_proxy}` policy at
+  `lib/reactive_proxy/proxy/reverse_site.ex:206`
+- `lib/reactive_proxy/ssl/server_certificate.ex:164` — `ServerCertificate`
+  create/update/destroy policy `forbid_unless {FeatureEnabled, feature: :reverse_proxy}`,
+  error overridden to `SSL.Errors.FeatureNotLicensed` (`:167`)
+- `lib/reactive_proxy/accounts/tenant.ex:1636` — `update_reverse_proxy` blocks
+  turning `reverse_proxy_enabled` on (turning off stays allowed)
+- `lib/reactive_proxy/reverse_proxy/supervisor.ex:43` —
+  `feature_enabled_at_boot?`; supervisor + both listeners not started when unlicensed
+- `lib/reactive_proxy/reverse_proxy/site_cache.ex:288,153` — loader skips the DB
+  and `effective?/1` ANDs the license into every materialized vhost row
+- MCP: `lib/reactive_proxy/mcp/reverse_proxy_tools.ex:570`
+  (`require_reverse_proxy_license/0` for cert writes; site writes gated via the
+  resource validation), `lib/reactive_proxy/mcp/settings_tools.ex:468`
+  (`update_tenant_reverse_proxy` routes through the gated tenant action)
+- UI (on top of the data gate): the tenant-admin **Reverse Sites** and **Server
+  Certificates** tabs (slot + content branch) are hidden on the free tier via
+  `:if feature_enabled?(:reverse_proxy)` in
+  `lib/reactive_proxy_web/live/tenant_show_live.html.heex`; the tab bodies
+  additionally carry write-control gating in
+  `lib/reactive_proxy_web/live/tenant_show/reverse_sites_tab.ex:53,237` and
+  `lib/reactive_proxy_web/live/tenant_show/server_certificates_tab.ex:58`
+
+### `version_history` — Read-gated (UI + MCP + JSON:API)
+
+Gates **reading** the paper-trail version history for tenant settings, tests, and
+routing rules (all three are AshPaperTrail `*.Version` resources). Recording is
+never gated — the paper trail keeps writing on free tier, and moving to free
+never destroys history — but *viewing* it is licensed across every read surface:
+the UI viewers, the MCP version tools, and the JSON:API version endpoints.
+
+Only **reads** are gated. The version *writes* AshPaperTrail performs on every
+parent change are explicitly bypassed in the resource policy — otherwise gating
+would make every Test/Rule/Tenant create/update fail on the free tier (the parent
+change can't persist its version row). See
+`ReactiveProxy.PaperTrail.VersionJsonApi` (the `bypass action_type([:create,
+:update, :destroy])` before the read policy).
+
+**Free tier:**
+- **UI:** the Tenant admin **History** tab is hidden; the "Version history"
+  buttons/panels in the test editor, the tests list (tree + table + row menu), and
+  the routing-rule editor are hidden; the standalone `/tests/:id/history` route
+  redirects to `/tests`. Config **Export/Import** stays free — it lives on the
+  Configuration tab, not behind this gate.
+- **MCP:** `list_test_versions`, `list_rule_versions`, `list_settings_versions`,
+  and `compare_versions` return `feature_not_licensed`. The export/import MCP tools
+  stay free.
+- **JSON:API:** the version endpoints filter to an empty result set (Ash filters
+  unauthorized reads — the same "blocked" shape as the `variables` /
+  `TestUpdateCandidate` read gates); a get-by-id 404s.
+
+**JSON:API surface (pro only, added with this gate):**
+`Test.Version` and `RoutingRule.Version` are exposed as
+`GET /api/tenants/:tenant_id/test-versions[/:id]` and `…/rule-versions[/:id]`.
+These are **multitenant** version resources, so tenancy scopes reads to the
+request tenant automatically. `Tenant.Version` (settings history) is deliberately
+**not** exposed over JSON:API — it is a global resource and would need an explicit
+per-tenant filter to avoid cross-tenant reads; settings history remains available
+via the UI and the (gated) MCP tool only.
+
+**Enforcement:**
+- Data/tool layer (covers MCP + JSON:API):
+  - `lib/reactive_proxy/paper_trail/version_json_api.ex` — mixin injecting the
+    `json_api` routes + the `version_history` read policy (`authorize_if
+    {FeatureEnabled, feature: :version_history}`) and the write bypass; wired via
+    `version_extensions`/`mixin` in the `paper_trail` blocks of
+    `lib/reactive_proxy/testing/test.ex` and
+    `lib/reactive_proxy/routing_rules/routing_rule.ex`
+  - `lib/reactive_proxy/mcp/version_tools.ex` — the four version-read tools gate on
+    `version_history_licensed?/0`
+- UI (defense in depth):
+  - `lib/reactive_proxy_web/live/tenant_show_live.html.heex` — History `<:tab>` slot
+    + content branch
+  - `lib/reactive_proxy_web/live/tests/tests_list_tab.{html.heex,ex}` — all three
+    per-test history buttons
+  - `lib/reactive_proxy_web/live/tests_live.{ex,html.heex}` — the `:history` route
+    handler (redirects) + the history modal render
+  - `lib/reactive_proxy_web/live/tests_live/editor.html.heex` and
+    `lib/reactive_proxy_web/live/routing_rules_live/editor.ex` — editor toggles +
+    panels
+- Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
+  (`describe "version_history"`) — read blocked when off, readable when on, and
+  paper-trail writes still succeed when off
+
+### `auth_profiles` — Fully gated
+
+Gates **host-bound authorization profiles** (`Testing.AuthProfile`) — per-host
+upstream credentials (static token / OAuth2) that the proxy injects on matching
+requests. This is a **full** gate: every management surface is blocked *and* the
+runtime stops applying profiles, so on the free tier the feature does nothing.
+
+Unlike most gates, this one intentionally **does** cut the runtime path — a
+free-tier tenant that already had profiles configured stops getting the injected
+upstream token (their upstream auth will fail). That was an explicit product
+decision; it is not a revert-safe gate in the usual sense.
+
+**Free tier:**
+- **UI:** the tenant-admin **Authorization** tab is hidden (slot + content branch).
+- **MCP:** all seven tools (`list/get/create/update/delete_auth_profile`,
+  `set/fetch_auth_profile_token`) return `feature_not_licensed`.
+- **Data layer:** every authorized `AuthProfile` action is forbidden (top-level
+  `forbid_unless` policy, after the AshAuthentication/super-admin/system bypasses).
+- **Runtime:** `AuthHostMatcher.match/2` returns `:nomatch` before touching the
+  DB/cache, so the forward proxy, probes, and replay inject **no** profile token.
+
+**Enforcement:**
+- `lib/reactive_proxy/testing/auth_profile.ex` — top-level `policy always()`
+  `forbid_unless {FeatureEnabled, feature: :auth_profiles}` (+ load-bearing
+  `authorize_if always()`, per the Variable read-semantics note)
+- `lib/reactive_proxy/testing/auth_host_matcher.ex` — `match/2` short-circuits to
+  `:nomatch` when the feature is off (the runtime path runs `authorize?: false`,
+  so the resource policy above does not cover it — this does)
+- `lib/reactive_proxy/mcp/admin_tools.ex` — the two auth-profile MCP policies
+  `forbid_unless` the feature (tools run `authorize?: false`, so gate explicitly)
+- `lib/reactive_proxy_web/live/tenant_show_live.html.heex` — Authorization `<:tab>`
+  slot + content branch gated
+- Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
+  (`describe "auth_profiles"`) — data-layer create, MCP create, and runtime matcher
+
+### `advanced_retention` — Config surface
+
+Gates the *advanced* retention configuration; basic retention stays free. A
+config-surface gate like `rate_limiting` — the cleanup engine is never gated,
+only which knobs a tenant may turn.
+
+**Free tier:** one retention value — `http_exchanges_retention`, in **weeks**,
+**0–12** (0 = keep forever) — applied to **every** table. The partition interval
+is fixed at weekly and the cleanup cadence at 1h. The Storage tab shows a single
+"Retention (weeks, 0 = keep forever)" input.
+
+**Pro:** per-table retention overrides, non-week partition intervals
+(day/month), and a tunable `cleanup_interval_hours`.
+
+Uniformity is enforced by the **worker**, not by forcing all columns equal: when
+`:advanced_retention` is off, `PartitionCleanupWorker.get_retention/3` reads
+`http_exchanges_retention` for every table and ignores the per-table columns —
+so a downgraded pro tenant's leftover per-table values simply never take effect
+(nothing is clamped or dropped; non-destructive). `0` short-circuits cleanup for
+that table (keep forever); the size-based `max_*_storage_mb` caps
+(`DataCleanupWorker`) still apply as a separate backstop.
+
+**Enforcement:**
+- Data layer: `lib/reactive_proxy/accounts/tenant.ex` — `ChangingAnyAttribute +
+  FeatureEnabled(:advanced_retention)` policy over `@advanced_retention_fields`
+  (the 8 non-`http_exchanges` per-table fields + `partition_interval` +
+  `cleanup_interval_hours`); reverting a field to default stays allowed. The
+  `min: 1 → 0` change lives on the 9 retention attributes + `Defaults`/runtime
+  config (0 = keep forever; negatives still rejected).
+- MCP: `lib/reactive_proxy/mcp/settings_tools.ex` — `gate_licensed_fields(attrs,
+  :update_retention)` strips the gated per-table + cleanup fields (keeps
+  `http_exchanges_retention` + storage caps).
+- Runtime: `lib/reactive_proxy/workers/partition_cleanup_worker.ex` —
+  `get_retention/3` (canonical value when unlicensed), the `retention_value <= 0`
+  skip, and `check_cleanup_interval/2` (fixed 1h cadence when unlicensed).
+- UI: `lib/reactive_proxy_web/live/tenant_show/storage_tab.{ex,html.heex}` —
+  free single-input mode + read-only single value; the save handler writes only
+  `http_exchanges_retention` on free.
+- Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
+  (`describe "advanced_retention"`).
+
 ## Enforcement audit — is each feature actually blocked?
 
 A gate is only real if it blocks the functionality at the action/data layer.
@@ -303,6 +517,18 @@ blocked and 6 with bypass routes. **All 6 leaks were fixed the same day** (see
 covered by `test/reactive_proxy/licensing_enforcement_test.exs`. Verify against
 code before relying on this — enforcement drifts.
 
+> **`reverse_proxy` postdates this audit.** It landed with feature 026 (merged
+> 2026-07-25) and was designed with data-layer + boot-ingress enforcement from the
+> start, so it was never one of the 12 audited features. It is listed as properly
+> blocked below; verify against code as with the rest.
+
+> **`version_history` is read-gated at the data/tool layer.** Version-history
+> *reads* are blocked across UI, MCP, and JSON:API (resource read policy + MCP
+> tool guards); version *writes* (paper-trail) are intentionally bypassed so
+> parent changes still persist on free tier. Covered by
+> `licensing_enforcement_test.exs`. `Tenant.Version` is not exposed over JSON:API
+> (global resource; UI + MCP only).
+
 ### Properly blocked (defense in depth — no leak)
 
 | Feature | Enforcement layer that covers all paths |
@@ -313,6 +539,7 @@ code before relying on this — enforcement drifts.
 | `variables` | Top-level `forbid_unless` Ash policy on `Variable` blocks all actions incl. read |
 | `scheduled_probes` | Oban worker gate blocks cron cleanly (manual execution intentionally free) |
 | `scheduled_scenarios` | Oban worker gate blocks cron cleanly (manual/webhook/API intentionally free) |
+| `reverse_proxy` | Data-layer validation on all `ReverseSite` writes (runs pre-auth, under `authorize?: false`) + `ServerCertificate` policy; listeners omitted at boot / SiteCache refuses vhost rows |
 
 ### Leaks found by the audit (now fixed)
 

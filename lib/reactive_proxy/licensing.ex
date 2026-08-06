@@ -22,6 +22,18 @@ defmodule ReactiveProxy.Licensing do
     metrics
     variables
     reverse_proxy
+    version_history
+    auth_profiles
+    advanced_retention
+  )a
+
+  # Features enabled by default even on the free tier. They keep their flag —
+  # the atom, every `feature_enabled?/1` call site, and the config override — so
+  # they can be re-gated later by simply removing them from this list. Absent an
+  # explicit `config :reactive_proxy, :features` override, they are always on
+  # (their fallback is `true` instead of `pro?()`).
+  @free_features ~w(
+    test_staleness
   )a
 
   @doc """
@@ -35,8 +47,9 @@ defmodule ReactiveProxy.Licensing do
   @doc """
   Check if a specific feature is enabled.
 
-  Defaults to `pro?()` for all features, but can be overridden
-  individually via config for future mid-tier or per-feature licensing.
+  Defaults to `pro?()`, except for `@free_features` which default to `true`
+  (enabled on the free tier). Either default can be overridden individually via
+  config for mid-tier or per-feature licensing.
 
       config :reactive_proxy, :features, %{compiled_rules: true}
 
@@ -61,7 +74,7 @@ defmodule ReactiveProxy.Licensing do
       end
 
     case value do
-      nil -> pro?()
+      nil -> feature in @free_features or pro?()
       val -> val == true
     end
   end
@@ -81,12 +94,18 @@ defmodule ReactiveProxy.Licensing do
   settings it can no longer change. Every install starts at the attribute
   defaults, so "attribute default" and "free-tier default" are the same value.
 
-  Unknown fields and function defaults (which can't be compared statically)
+  Zero-arity function defaults (e.g. the config-backed per-table retention
+  defaults) are evaluated so a write that equals the *current* default still
+  counts as revert-to-default and stays allowed after a license lapse. This is
+  no weaker than the literal-default case: a non-deterministic default simply
+  never compares equal, so the gate keeps applying. Unknown fields and
+  higher-arity defaults (which can't be evaluated without a changeset context)
   conservatively count as non-default, i.e. the gate applies.
   """
   @spec sets_non_default?(module(), atom(), term()) :: boolean()
   def sets_non_default?(resource, field, value) do
     case Info.attribute(resource, field) do
+      %{default: default} when is_function(default, 0) -> value != default.()
       %{default: default} when not is_function(default) -> value != default
       _ -> true
     end

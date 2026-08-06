@@ -732,7 +732,9 @@ config :reactive_proxy, Oban,
          {"0 */3 * * *", ReactiveProxy.Workers.PartitionMaintenanceWorker},
          # Run partition cleanup every 3 hours (drops expired partitions based on http_exchanges_retention)
          {"0 */3 * * *", ReactiveProxy.Workers.PartitionCleanupWorker},
-         # Run test staleness check 4 times per day (at 03:00, 09:00, 15:00, 21:00 UTC)
+         # Run test staleness check 4 times per day (at 03:00, 09:00, 15:00, 21:00 UTC).
+         # The scheduled scan is PRO-only; the fan-out no-ops on free installs
+         # (manual "Check Staleness" still works — see TestStalenessChecker).
          {"0 3,9,15,21 * * *", ReactiveProxy.Workers.TestStalenessChecker},
          # Check for scheduled probe tests every minute
          {"* * * * *", ReactiveProxy.Workers.ProbeScheduler},

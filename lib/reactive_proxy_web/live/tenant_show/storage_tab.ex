@@ -72,6 +72,10 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
       |> assign(:data_stats_loading, data_stats_loading)
       |> assign(:default_partition_rows, default_partition_rows)
       |> assign(:current_week, PartitionNaming.current_week())
+      |> assign(
+        :advanced_retention,
+        ReactiveProxy.Licensing.feature_enabled?(:advanced_retention)
+      )
       |> assign(:interval_transition, interval_transition)
       |> assign(
         :interval_transition_banner,
@@ -355,26 +359,41 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     end
   end
 
+  # Pro (advanced_retention): per-table retention + cleanup cadence + partition
+  # interval.
+  defp build_retention_update_params(params, true = _advanced) do
+    retention_table_configs()
+    |> Enum.reduce(%{}, fn {key, _label}, acc ->
+      field = :"#{key}_retention"
+      Map.put(acc, field, parse_integer_field(params["#{key}_retention"]))
+    end)
+    |> Map.put(:cleanup_interval_hours, parse_integer_field(params["cleanup_interval_hours"]))
+    |> maybe_put_partition_interval(params)
+  end
+
+  # Free: a single retention value (weeks, 0 = keep forever) that the cleanup
+  # worker applies to every table. Only http_exchanges_retention is written;
+  # the partition interval stays weekly and cleanup cadence stays default —
+  # both are the licensed :advanced_retention feature.
+  defp build_retention_update_params(params, false = _advanced) do
+    %{http_exchanges_retention: parse_integer_field(params["http_exchanges_retention"])}
+  end
+
+  defp maybe_put_partition_interval(update_params, params) do
+    case params["partition_interval"] do
+      interval when interval in ["day", "week", "month"] ->
+        Map.put(update_params, :partition_interval, String.to_existing_atom(interval))
+
+      _ ->
+        update_params
+    end
+  end
+
   defp do_save_retention_policies(params, socket) do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
 
-    update_params =
-      retention_table_configs()
-      |> Enum.reduce(%{}, fn {key, _label}, acc ->
-        field = :"#{key}_retention"
-        Map.put(acc, field, parse_integer_field(params["#{key}_retention"]))
-      end)
-      |> Map.put(:cleanup_interval_hours, parse_integer_field(params["cleanup_interval_hours"]))
-
-    update_params =
-      case params["partition_interval"] do
-        interval when interval in ["day", "week", "month"] ->
-          Map.put(update_params, :partition_interval, String.to_existing_atom(interval))
-
-        _ ->
-          update_params
-      end
+    update_params = build_retention_update_params(params, socket.assigns.advanced_retention)
 
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->

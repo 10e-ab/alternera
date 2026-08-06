@@ -106,26 +106,32 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   defp cleanup_table_type(table_type, tenant) do
     # Only process if the parent table exists
     if Manager.parent_table_exists?(table_type) do
-      interval = tenant.partition_interval || :week
+      interval = Tenant.effective_partition_interval(tenant)
       {retention_value, retention_interval} = get_retention(table_type, tenant, interval)
 
-      case Manager.get_expired_periods(
-             table_type,
-             tenant.id,
-             retention_value,
-             retention_interval
-           ) do
-        {:ok, expired} ->
-          cleanup_partitions(table_type, tenant.id, expired)
+      # 0 = keep forever: automatic time-based cleanup is disabled for this
+      # table. Size-based caps (DataCleanupWorker) still apply separately.
+      if retention_value <= 0 do
+        0
+      else
+        case Manager.get_expired_periods(
+               table_type,
+               tenant.id,
+               retention_value,
+               retention_interval
+             ) do
+          {:ok, expired} ->
+            cleanup_partitions(table_type, tenant.id, expired)
 
-        {:error, reason} ->
-          Logger.warning("Failed to get expired partitions",
-            table_type: table_type,
-            tenant_id: tenant.id,
-            error: inspect(reason)
-          )
+          {:error, reason} ->
+            Logger.warning("Failed to get expired partitions",
+              table_type: table_type,
+              tenant_id: tenant.id,
+              error: inspect(reason)
+            )
 
-          0
+            0
+        end
       end
     else
       0
@@ -147,11 +153,22 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   }
 
   # Returns {retention_value, interval} for a table type.
-  # Reads from the single *_retention column. The value's meaning depends on the interval:
-  # :day = days, :week = weeks, :month = months.
+  # The value's meaning depends on the interval: :day = days, :week = weeks,
+  # :month = months. `0` means keep forever (handled by the caller).
+  #
+  # Per-table retention is the licensed `:advanced_retention` feature. On the
+  # free tier every table uses the single `http_exchanges_retention` value and
+  # the per-table columns are ignored — so a downgraded tenant's leftover
+  # per-table values never take effect.
   defp get_retention(table_type, tenant, interval) do
-    base = Map.fetch!(@table_type_retention_keys, table_type)
-    field = :"#{base}_retention"
+    field =
+      if ReactiveProxy.Licensing.feature_enabled?(:advanced_retention) do
+        base = Map.fetch!(@table_type_retention_keys, table_type)
+        :"#{base}_retention"
+      else
+        :http_exchanges_retention
+      end
+
     value = Map.get(tenant, field) || Defaults.retention_default_for(interval)
     {value, interval}
   end
@@ -211,7 +228,15 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   defp check_cleanup_interval(_tenant, true = _is_manual), do: :ok
 
   defp check_cleanup_interval(tenant, false = _is_manual) do
-    interval_hours = tenant.cleanup_interval_hours || Defaults.cleanup_interval_hours()
+    # Cleanup-cadence tuning is the licensed `:advanced_retention` feature. On
+    # the free tier the cadence is fixed at the default (1h), ignoring any stored
+    # per-tenant value.
+    interval_hours =
+      if ReactiveProxy.Licensing.feature_enabled?(:advanced_retention) do
+        tenant.cleanup_interval_hours || Defaults.cleanup_interval_hours()
+      else
+        Defaults.cleanup_interval_hours()
+      end
 
     case get_last_successful_cleanup(tenant.id) do
       nil ->

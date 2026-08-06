@@ -604,6 +604,27 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
     end
   end
 
+  # Advanced retention (per-table values + cleanup cadence) is licensed and
+  # shares its MCP action with the free `http_exchanges_retention` + storage-MB
+  # caps, so strip only the gated fields (mirrors :update_protocol). Derived
+  # from `Tenant.advanced_retention_fields/0` (the single source of truth) minus
+  # `:partition_interval`, which this tool doesn't accept.
+  defp gate_licensed_fields(attrs, :update_retention) do
+    gated_fields = Tenant.advanced_retention_fields() -- [:partition_interval]
+
+    gated = non_default_fields(attrs, gated_fields)
+
+    if gated != [] and not ReactiveProxy.Licensing.feature_enabled?(:advanced_retention) do
+      Logger.warning(
+        "MCP update_tenant_retention: stripping #{inspect(gated)}, :advanced_retention not enabled"
+      )
+
+      {:ok, Map.drop(attrs, gated)}
+    else
+      {:ok, attrs}
+    end
+  end
+
   defp gate_licensed_fields(attrs, _action_name), do: {:ok, attrs}
 
   # Fields present in attrs whose value differs from the Tenant attribute
