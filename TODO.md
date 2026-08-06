@@ -23,6 +23,7 @@
   - Rewritten 2026-08-05: the deep health endpoint already exists — bearer-token-gated `/api/health` (`HealthController`: DB/OS/BEAM/Oban/listener/recording-buffers) plus liveness ping `/api/system/health`. Its moduledoc explicitly defers a separate cheap `/up` for LB probes; also tracked in the LB production setup plan (deploy/ha-example)
 - [ ] Cant delete tenants
 ## UI/Frontend
+- [ ] In Tests add "Staless check button" to the rows. And add support for stalness enable/disable and delete on the node level
 - [ ] Manually test body transformers
 - [ ] Improve the diff and UI for test staleness. And make this an optional feature
 - [ ] Add Role/Flag: Allow user to see masked data. Should also control what API/MCP users can see
