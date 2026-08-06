@@ -85,8 +85,13 @@
       />
     <% end %>
 
-    <%!-- Table component --%>
-    <div data-palette-section="Tables" data-palette-table>
+    <%!-- Table component. data-collapsed-groups drives group visibility in
+          expanded rows via CSS (see app.css); it must sit outside the stream. --%>
+    <div
+      data-palette-section="Tables"
+      data-palette-table
+      data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
+    >
       <.http_exchange_table
         stream={@streams.http_exchanges}
         timezone={@timezone}
@@ -108,6 +113,7 @@
         unrestricted_sort_fields={ReactiveProxyWeb.SearchLive.unrestricted_sort_fields()}
         expanded_rows={@expanded_rows}
         return_to={@current_uri}
+        group_toggle_event="toggle_details_group"
       />
 
       <%!-- Pagination Controls --%>

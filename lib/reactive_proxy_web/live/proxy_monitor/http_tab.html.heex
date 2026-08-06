@@ -733,25 +733,31 @@
 
   <%!-- HTTP Exchange Table --%>
   <div data-palette-section="HTTP Exchanges">
-    <.http_exchange_table
-      stream={@streams.http_exchanges}
-      timezone={@timezone}
-      displayed_count={@displayed_count}
-      empty_message={@error_message || "No HTTP exchanges found"}
-      show_ignore_buttons={true}
-      show_ssl_skip_buttons={false}
-      show_file_storage_buttons={true}
-      show_filter_buttons={false}
-      recording_mode={@recording_mode}
-      masking_enabled={@masking_enabled}
-      mask_headers={@mask_headers}
-      mask_query_params={@mask_query_params}
-      tenant_id={@tenant_id}
-      return_to={@return_to}
-      probes_enabled={@probes_enabled}
-      target={@myself}
-      expanded_rows={@expanded_rows}
-    />
+    <%!-- data-collapsed-groups drives group visibility in expanded rows via CSS
+          (see app.css). It must sit OUTSIDE the stream: stream rows don't
+          re-render on assign changes, this wrapper does. --%>
+    <div data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}>
+      <.http_exchange_table
+        stream={@streams.http_exchanges}
+        timezone={@timezone}
+        displayed_count={@displayed_count}
+        empty_message={@error_message || "No HTTP exchanges found"}
+        show_ignore_buttons={true}
+        show_ssl_skip_buttons={false}
+        show_file_storage_buttons={true}
+        show_filter_buttons={false}
+        recording_mode={@recording_mode}
+        masking_enabled={@masking_enabled}
+        mask_headers={@mask_headers}
+        mask_query_params={@mask_query_params}
+        tenant_id={@tenant_id}
+        return_to={@return_to}
+        probes_enabled={@probes_enabled}
+        target={@myself}
+        expanded_rows={@expanded_rows}
+        group_toggle_event="toggle_details_group"
+      />
+    </div>
 
     <%!-- New Messages Notification --%>
     <div

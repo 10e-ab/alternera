@@ -272,6 +272,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> assign(:pending_updates, assigns[:pending_updates] || 0)
     |> assign(:auto_pause_enabled, assigns[:auto_pause_enabled] || false)
     |> assign(:current_uri, assigns[:current_uri])
+    |> assign(:details_collapsed_groups, assigns[:details_collapsed_groups] || [])
   end
 
   defp sync_optional_assigns(socket, assigns) do

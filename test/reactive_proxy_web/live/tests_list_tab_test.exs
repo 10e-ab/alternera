@@ -72,11 +72,10 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
     |> render_click()
   end
 
-  # Use the collapse button for collapse clicks
+  # Collapsing is the same row-header click as expanding (the dedicated
+  # Collapse button was removed from expanded views)
   defp collapse_test_row(view, test_id) do
-    view
-    |> element(~s(button.collapse-btn[phx-click="toggle_expand"][phx-value-id="#{test_id}"]))
-    |> render_click()
+    expand_test_row(view, test_id)
   end
 
   defp expand_executions_section(view, test_id) do

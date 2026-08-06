@@ -288,17 +288,8 @@
                 class="row-details bg-gray-50 dark:bg-gray-800 px-6 py-4 border-t border-gray-300 dark:border-gray-600"
                 style={"display: #{if MapSet.member?(@expanded_rows, to_string(scenario.id)), do: "block", else: "none"};"}
               >
-                <%!-- Collapse header --%>
+                <%!-- Details header --%>
                 <div class="flex items-center mb-4">
-                  <button
-                    type="button"
-                    class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                    title="Collapse details"
-                    aria-label="Collapse row details"
-                  >
-                    <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                    <span class="hidden sm:inline">Collapse</span>
-                  </button>
                   <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
                     Scenario Details
                   </h3>

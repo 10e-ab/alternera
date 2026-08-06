@@ -341,22 +341,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                         )
                       }
                     >
-                      <div class="flex items-center mb-4">
-                        <button
-                          type="button"
-                          class="collapse-btn flex items-center px-3 py-1.5 text-xs text-gray-600 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600 rounded-md border border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500 transition-all duration-150 mr-3"
-                          title="Collapse details"
-                          phx-click={server_side_expansion && @expand_event}
-                          phx-target={server_side_expansion && @expand_target}
-                          phx-value-id={server_side_expansion && row_unique_id}
-                        >
-                          <.icon name="hero-chevron-up" class="w-3.5 h-3.5 mr-1" />
-                          <span class="hidden sm:inline">Collapse</span>
-                        </button>
-                        <h3
-                          :if={@expanded_title}
-                          class="text-sm font-semibold text-gray-800 dark:text-gray-200"
-                        >
+                      <div :if={@expanded_title} class="flex items-center mb-4">
+                        <h3 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
                           {@expanded_title}
                         </h3>
                       </div>

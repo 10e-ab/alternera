@@ -400,3 +400,28 @@
   }
 }
 
+/* Collapsible detail groups in expanded exchange rows (details_collapsed URL
+   param). Visibility is driven by data-collapsed-groups on an ancestor that
+   sits OUTSIDE the LiveView stream — stream rows don't re-render on assign
+   changes, so classes baked into the row would go stale. The ~= selector
+   matches a word in the space-separated group list. */
+[data-collapsed-groups~="request"] [data-details-group-content="request"],
+[data-collapsed-groups~="response"] [data-details-group-content="response"],
+[data-collapsed-groups~="client"] [data-details-group-content="client"],
+[data-collapsed-groups~="transport"] [data-details-group-content="transport"],
+[data-collapsed-groups~="req_content"] [data-details-group-content="req_content"],
+[data-collapsed-groups~="timing"] [data-details-group-content="timing"],
+[data-collapsed-groups~="resp_content"] [data-details-group-content="resp_content"] {
+  display: none;
+}
+
+[data-collapsed-groups~="request"] [data-details-group-chevron="request"],
+[data-collapsed-groups~="response"] [data-details-group-chevron="response"],
+[data-collapsed-groups~="client"] [data-details-group-chevron="client"],
+[data-collapsed-groups~="transport"] [data-details-group-chevron="transport"],
+[data-collapsed-groups~="req_content"] [data-details-group-chevron="req_content"],
+[data-collapsed-groups~="timing"] [data-details-group-chevron="timing"],
+[data-collapsed-groups~="resp_content"] [data-details-group-chevron="resp_content"] {
+  transform: rotate(-90deg);
+}
+

@@ -31,6 +31,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   @telemetry_prefix [:reactive_proxy, :live_view, :proxy_monitor]
   @health_check_interval 5_000
 
+  # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
+  @details_groups ReactiveProxyWeb.Components.HttpExchangeComponents.details_groups()
+
   @impl true
   def mount(params, _session, socket) do
     # Emit telemetry event for mount
@@ -101,6 +104,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     new_filters_collapsed = parse_pause_param(Map.get(params, "monitor_filters_collapsed"))
     filters_collapsed_changed = new_filters_collapsed != socket.assigns.filters_collapsed
 
+    # Collapsed detail groups in expanded rows (e.g. "client,transport")
+    new_details_collapsed = parse_details_collapsed(Map.get(params, "details_collapsed"))
+
     # Check if filters actually changed to avoid infinite loops
     filters_changed = filters != socket.assigns.filters
 
@@ -117,6 +123,13 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       |> Map.put("paused", to_string(new_paused))
       |> Map.put("stats_collapsed", to_string(new_stats_collapsed))
       |> Map.put("monitor_filters_collapsed", to_string(new_filters_collapsed))
+      |> then(fn p ->
+        if new_details_collapsed == [] do
+          Map.delete(p, "details_collapsed")
+        else
+          Map.put(p, "details_collapsed", Enum.join(new_details_collapsed, ","))
+        end
+      end)
       |> then(fn p ->
         if new_time_range == :custom do
           p
@@ -137,6 +150,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       socket
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
+      |> assign(:details_collapsed_groups, new_details_collapsed)
 
     socket =
       apply_http_filters_update(socket, filters_changed, filters, url_params)
@@ -845,6 +859,23 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, push_patch(socket, to: path)}
   end
 
+  def handle_event("toggle_details_group", %{"group" => group}, socket)
+      when group in @details_groups do
+    groups = socket.assigns.details_collapsed_groups
+
+    groups =
+      if group in groups, do: List.delete(groups, group), else: groups ++ [group]
+
+    url_params =
+      if groups == [] do
+        Map.delete(socket.assigns.url_params, "details_collapsed")
+      else
+        Map.put(socket.assigns.url_params, "details_collapsed", Enum.join(groups, ","))
+      end
+
+    {:noreply, push_patch(socket, to: build_current_uri(url_params))}
+  end
+
   def handle_event("toggle_filters", _params, socket) do
     # Toggle the global filters collapsed state
     new_filters_collapsed = !socket.assigns.filters_collapsed
@@ -1069,6 +1100,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # SSL skip list helper functions moved to HttpTab
 
   # Parse pause param from URL params
+  defp parse_details_collapsed(str) when is_binary(str) do
+    str |> String.split(",", trim: true) |> Enum.filter(&(&1 in @details_groups))
+  end
+
+  defp parse_details_collapsed(_), do: []
+
   defp parse_pause_param(nil), do: false
   defp parse_pause_param(""), do: false
   defp parse_pause_param("true"), do: true

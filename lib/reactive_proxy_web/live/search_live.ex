@@ -69,6 +69,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> Keyword.get(:sort_row_threshold, 100_000)
   end
 
+  # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
+  @details_groups ReactiveProxyWeb.Components.HttpExchangeComponents.details_groups()
+
   # Base fields needed for table display (excludes large body/header fields)
   @table_display_fields [
     :id,
@@ -178,7 +181,10 @@ defmodule ReactiveProxyWeb.SearchLive do
     changes = detect_param_changes(params, filters, socket)
     search_filters_collapsed = params["search_filters_collapsed"] == "true"
 
-    socket = maybe_update_timeline_collapsed(socket, changes.timeline_collapsed_changed, params)
+    socket =
+      socket
+      |> maybe_update_timeline_collapsed(changes.timeline_collapsed_changed, params)
+      |> assign(:details_collapsed_groups, parse_details_collapsed(params["details_collapsed"]))
 
     # Skip search execution on:
     # 1. Initial navigation (mount) — user must press Search
@@ -469,6 +475,24 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> push_patch(to: path, replace: true)
 
     {:noreply, socket}
+  end
+
+  def handle_event("toggle_details_group", %{"group" => group}, socket)
+      when group in @details_groups do
+    groups = socket.assigns.details_collapsed_groups
+
+    groups =
+      if group in groups, do: List.delete(groups, group), else: groups ++ [group]
+
+    url_params =
+      if groups == [] do
+        Map.delete(socket.assigns.url_params, "details_collapsed")
+      else
+        Map.put(socket.assigns.url_params, "details_collapsed", Enum.join(groups, ","))
+      end
+
+    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
+    {:noreply, push_patch(socket, to: path)}
   end
 
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
@@ -3647,6 +3671,12 @@ defmodule ReactiveProxyWeb.SearchLive do
       end
     end)
   end
+
+  defp parse_details_collapsed(str) when is_binary(str) do
+    str |> String.split(",", trim: true) |> Enum.filter(&(&1 in @details_groups))
+  end
+
+  defp parse_details_collapsed(_), do: []
 
   # Load filters from URL params. The scalar filter keys are derived from
   # @filter_keys; `methods` (list-valued) and the non-filter view-state

@@ -939,24 +939,6 @@ const RuleRowExpander = {
         return;
       }
 
-      // Check if we clicked on the collapse button
-      const collapseBtn = e.target.closest(".collapse-btn");
-
-      if (collapseBtn) {
-        // Handle collapse button click
-        const tr = collapseBtn.closest("tr");
-        const detailsDiv = tr.querySelector(".row-details");
-        const rowId = tr.getAttribute("data-row-id");
-
-        detailsDiv.style.display = "none";
-        tr.classList.remove("bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-l-2", "border-gray-300", "dark:border-gray-600");
-        tr.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-l-2", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
-
-        // Notify server
-        this.pushEvent("client_collapsed_rule", {id: rowId});
-        return;
-      }
-
       // Check if we clicked on the main row content
       const mainRowContent = e.target.closest(".main-row-content");
       if (!mainRowContent) return;
@@ -1004,30 +986,8 @@ const RowExpander = {
         return;
       }
 
-      // Ignore clicks inside row-details that aren't on collapse button or main-row-content
-      if (e.target.closest(".row-details") && !e.target.closest(".collapse-btn")) {
-        return;
-      }
-
-      // Check if we clicked on the collapse button
-      const collapseBtn = e.target.closest(".collapse-btn");
-
-      if (collapseBtn) {
-        // Handle collapse button click - find row by data-row-id (works with tr or div)
-        const row = collapseBtn.closest("[data-row-id]");
-        if (!row) return;
-
-        const detailsDiv = row.querySelector(".row-details");
-        const rowId = row.getAttribute("data-row-id");
-
-        detailsDiv.style.display = "none";
-        // Remove expanded styling
-        row.classList.remove("row-expanded", "bg-gray-50", "dark:bg-gray-700", "ring-1", "ring-gray-300", "dark:ring-gray-600", "border-gray-300", "dark:border-gray-600");
-        // Add collapsed/hover styling
-        row.classList.add("hover:bg-gray-50", "dark:hover:bg-gray-700/50", "border-transparent", "hover:border-gray-300", "dark:hover:border-gray-600");
-
-        // Notify server
-        this.pushEvent("client_collapsed_row", {id: rowId});
+      // Ignore clicks inside row-details - collapsing happens via the row header
+      if (e.target.closest(".row-details")) {
         return;
       }
 

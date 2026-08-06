@@ -105,6 +105,23 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :id, :string, default: nil
   attr :class, :string, default: nil
 
+  attr :collapsible, :boolean,
+    default: false,
+    doc: "Make the title toggle content on click. Requires :id."
+
+  attr :toggle_event, :string,
+    default: nil,
+    doc:
+      "Server event sent on title click (with phx-value-group). When nil, toggling is client-side (JS.toggle). In server mode the content to hide must carry data-details-group-content=<group> and be hidden via a [data-collapsed-groups] ancestor OUTSIDE any LiveView stream (stream rows don't re-render on assign changes) — see app.css."
+
+  attr :toggle_target, :any, default: nil
+  attr :group, :string, default: nil, doc: "Group key sent as phx-value-group."
+
+  attr :toggle_to, :string,
+    default: nil,
+    doc:
+      "Client mode only: DOM id the title JS-toggles instead of the section's own content wrapper."
+
   slot :actions
   slot :inner_block, required: true
 
@@ -112,15 +129,103 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     ~H"""
     <div id={@id} class={["space-y-4", @class]}>
       <div class="flex items-center justify-between">
-        <h4 class="font-semibold text-gray-900 dark:text-white border-b pb-2">
+        <h4 :if={!@collapsible} class="font-semibold text-gray-900 dark:text-white border-b pb-2">
           {@title}
+        </h4>
+        <h4 :if={@collapsible} class="font-semibold text-gray-900 dark:text-white">
+          <button
+            type="button"
+            phx-click={
+              section_toggle_js(@toggle_event, @toggle_to || "#{@id}-content", "#{@id}-chevron")
+            }
+            phx-target={@toggle_target}
+            phx-value-group={@group}
+            aria-expanded={section_aria_expanded(@toggle_event)}
+            class="inline-flex items-center gap-1.5 cursor-pointer rounded p-1 -m-1 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+            data-no-expand="true"
+          >
+            <.icon
+              id={"#{@id}-chevron"}
+              name="hero-chevron-down"
+              data-details-group-chevron={@toggle_event && @group}
+              class="w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
+            />
+            {@title}
+          </button>
         </h4>
         <div :if={@actions != []} class="pb-2">
           {render_slot(@actions)}
         </div>
       </div>
 
-      <div class="space-y-3">
+      <div id={if @collapsible && !@toggle_to, do: "#{@id}-content"} class="space-y-3">
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  # Server mode: emit the event; client mode: JS-toggle the content + chevron
+  # and flip aria-expanded on the clicked button (the default JS target).
+  defp section_toggle_js(nil, content_id, chevron_id) do
+    Phoenix.LiveView.JS.toggle(to: "##{content_id}")
+    |> Phoenix.LiveView.JS.toggle_class("-rotate-90", to: "##{chevron_id}")
+    |> Phoenix.LiveView.JS.toggle_attribute({"aria-expanded", "true", "false"})
+  end
+
+  defp section_toggle_js(event, _content_id, _chevron_id), do: event
+
+  # Server mode omits aria-expanded entirely: the button sits inside a LiveView
+  # stream row that never re-renders on assign changes, so any rendered value
+  # would go stale on the first toggle. Client mode starts expanded.
+  defp section_aria_expanded(nil = _toggle_event), do: "true"
+  defp section_aria_expanded(_event), do: nil
+
+  @doc """
+  Renders a collapsible field group inside a details_section: a sub-heading
+  (styled like the section title) that toggles its content on click.
+
+  With `toggle_event` set, the toggle is server-driven (the event receives
+  `phx-value-group`) and visibility is controlled by a `[data-collapsed-groups]`
+  ancestor that must live OUTSIDE any LiveView stream (stream rows don't
+  re-render on assign changes) — see app.css. Without it, toggling is
+  client-side (JS.toggle) and resets when the row is re-rendered from scratch.
+  """
+  attr :title, :string, required: true
+  attr :id, :string, required: true
+  attr :toggle_event, :string, default: nil
+  attr :toggle_target, :any, default: nil
+  attr :group, :string, default: nil, doc: "Group key sent as phx-value-group."
+
+  slot :inner_block, required: true
+
+  def details_subsection(assigns) do
+    ~H"""
+    <div class="mt-6">
+      <h5 class="font-semibold text-gray-900 dark:text-white">
+        <button
+          type="button"
+          phx-click={section_toggle_js(@toggle_event, "#{@id}-content", "#{@id}-chevron")}
+          phx-target={@toggle_target}
+          phx-value-group={@group}
+          aria-expanded={section_aria_expanded(@toggle_event)}
+          class="inline-flex items-center gap-1.5 cursor-pointer rounded p-1 -m-1 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+          data-no-expand="true"
+        >
+          <.icon
+            id={"#{@id}-chevron"}
+            name="hero-chevron-down"
+            data-details-group-chevron={@toggle_event && @group}
+            class="w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
+          />
+          {@title}
+        </button>
+      </h5>
+      <div
+        id={"#{@id}-content"}
+        data-details-group-content={@toggle_event && @group}
+        class="mt-3 space-y-3"
+      >
         {render_slot(@inner_block)}
       </div>
     </div>

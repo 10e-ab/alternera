@@ -26,6 +26,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # Import expandable table component
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
 
+  # Collapsible field groups in expanded exchange details, as rendered by the
+  # details_subsection calls in http_exchange_details/1. Single source of truth
+  # for the `details_collapsed` URL param and the toggle-event guards in
+  # ProxyMonitorLive/SearchLive. The CSS in app.css enumerates the same names
+  # (selectors can't be generated) and must be kept in sync by hand.
+  @details_groups ~w(request response client transport req_content timing resp_content)
+
+  @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
+  def details_groups, do: @details_groups
+
   @doc """
   Actions dropdown menu for HTTP exchanges.
   Shows available actions based on context (recording mode, response availability).
@@ -325,6 +335,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     default: nil,
     doc: "Target for action events (e.g., @myself for LiveComponent)"
 
+  attr :group_toggle_event, :string, default: nil
+  attr :group_toggle_target, :any, default: nil
+
   attr :expanded_rows, :any,
     default: nil,
     doc: "MapSet of expanded row IDs (if nil, falls back to Map.get(exchange, :expanded))"
@@ -348,7 +361,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       expand_target={@target}
-      expanded_title="Request & Response Details"
     >
       <:col
         label="Timestamp"
@@ -466,6 +478,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           return_to={@return_to}
           probes_enabled={@probes_enabled}
           target={@target}
+          group_toggle_event={@group_toggle_event}
+          group_toggle_target={@group_toggle_target}
         />
       </:expanded>
     </.reactive_expandable_table>
@@ -493,6 +507,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     default: nil,
     doc: "Target for action events (e.g., @myself for LiveComponent)"
 
+  attr :group_toggle_event, :string,
+    default: nil,
+    doc:
+      "Server event for group toggles; nil falls back to client-side JS toggling. Server mode requires a [data-collapsed-groups] ancestor outside the stream (see app.css)."
+
+  attr :group_toggle_target, :any, default: nil
+
   def http_exchange_details(assigns) do
     # Normalize the exchange data structure
     # It can come in two formats:
@@ -515,160 +536,181 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <%= if @has_full_details do %>
       <.details_grid>
         <%!-- Request Details --%>
-        <.details_section title="Request">
-          <:actions>
-            <.actions_dropdown
-              exchange={@full_exchange}
-              show_ignore_buttons={@show_ignore_buttons}
-              show_ssl_skip_buttons={@show_ssl_skip_buttons}
-              show_file_storage_buttons={@show_file_storage_buttons}
-              recording_mode={@recording_mode}
-              probes_enabled={@probes_enabled}
-              id_prefix="detail"
-              target={@target}
-            />
-          </:actions>
-
-          <.details_field
-            label="Exchange ID"
-            value={@full_exchange.id}
-            id={"copy-exchange-id-#{@full_exchange.id}"}
-            copy
-            monospace
-          />
-
-          <.details_field
-            label="URL"
-            value={display_url(@request.url)}
-            id={"copy-url-#{@request.id}"}
-            copy
-            monospace
-            break_all
-            filter_field={if @show_filter_buttons, do: "url"}
-            show_filter_buttons={@show_filter_buttons}
-          />
-
-          <.details_field
-            label="Method"
-            value={@request.method}
-            filter_field={if @show_filter_buttons, do: "method"}
-            show_filter_buttons={@show_filter_buttons}
+        <.details_section title="Request" id={"req-section-#{@full_exchange.id}"}>
+          <.details_subsection
+            title="Summary"
+            id={"req-summary-#{@full_exchange.id}"}
+            toggle_event={@group_toggle_event}
+            toggle_target={@group_toggle_target}
+            group="request"
           >
-            <.method_badge method={@request.method} />
-          </.details_field>
+            <.details_field
+              label="Exchange ID"
+              value={@full_exchange.id}
+              id={"copy-exchange-id-#{@full_exchange.id}"}
+              copy
+              monospace
+            />
 
-          <.details_field
-            label={"Requested At (#{timezone_abbrev(@timezone)})"}
-            value={format_timestamp(@request.requested_at, @timezone)}
-            monospace
-          />
+            <.details_field
+              label="URL"
+              value={display_url(@request.url)}
+              id={"copy-url-#{@request.id}"}
+              copy
+              monospace
+              break_all
+              filter_field={if @show_filter_buttons, do: "url"}
+              show_filter_buttons={@show_filter_buttons}
+            />
 
-          <.details_field
-            :if={@request.client_ip}
-            label="Client IP"
-            value={@request.client_ip}
-            filter_field={if @show_filter_buttons, do: "client_ip"}
-            show_filter_buttons={@show_filter_buttons}
-          />
+            <.details_field
+              label="Method"
+              value={@request.method}
+              filter_field={if @show_filter_buttons, do: "method"}
+              show_filter_buttons={@show_filter_buttons}
+            >
+              <.method_badge method={@request.method} />
+            </.details_field>
 
-          <.details_field
-            label="Body Size"
-            value={
-              body_size_value(
-                Map.get(@full_exchange, :request_body_size, 0),
-                Map.get(@full_exchange, :request_is_truncated, false),
-                Map.get(@full_exchange, :request_body_decompressed, false)
-              )
-            }
-          />
+            <.details_field
+              label={"Requested At (#{timezone_abbrev(@timezone)})"}
+              value={format_timestamp(@request.requested_at, @timezone)}
+              monospace
+            />
 
-          <.details_field
-            :if={Map.get(@full_exchange, :user_agent)}
-            label="User Agent"
-            value={Map.get(@full_exchange, :user_agent)}
-            break_all
-          />
+            <.details_field
+              label="Body Size"
+              value={
+                body_size_value(
+                  Map.get(@full_exchange, :request_body_size, 0),
+                  Map.get(@full_exchange, :request_is_truncated, false),
+                  Map.get(@full_exchange, :request_body_decompressed, false)
+                )
+              }
+            />
+          </.details_subsection>
 
-          <.details_field
-            :if={Map.get(@full_exchange, :auth_method)}
-            label="Auth Method"
-            value={Map.get(@full_exchange, :auth_method)}
-          />
+          <.details_subsection
+            title="Client"
+            id={"req-client-#{@full_exchange.id}"}
+            toggle_event={@group_toggle_event}
+            toggle_target={@group_toggle_target}
+            group="client"
+          >
+            <.details_field
+              :if={@request.client_ip}
+              label="Client IP"
+              value={@request.client_ip}
+              filter_field={if @show_filter_buttons, do: "client_ip"}
+              show_filter_buttons={@show_filter_buttons}
+            />
 
-          <.details_field
-            :if={Map.get(@full_exchange, :auth_ip)}
-            label="Auth IP"
-            value={Map.get(@full_exchange, :auth_ip)}
-          />
+            <.details_field
+              :if={Map.get(@full_exchange, :user_agent)}
+              label="User Agent"
+              value={Map.get(@full_exchange, :user_agent)}
+              break_all
+            />
 
-          <.protocol_flow exchange={@full_exchange} />
+            <.details_field
+              :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
+              label="Proxy User"
+              value={@request.proxy_user_name}
+              filter_field={if @show_filter_buttons, do: "proxy_user_name"}
+              show_filter_buttons={@show_filter_buttons}
+            />
 
-          <.details_field
-            :if={Map.get(@full_exchange, :alpn_protocol)}
-            label="ALPN Protocol"
-            value={
+            <.details_field
+              :if={
+                Map.has_key?(@request, :user) && @request.user &&
+                  not match?(%Ash.NotLoaded{}, @request.user)
+              }
+              label="User"
+              value={@request.user.email}
+            />
+
+            <.details_field
+              :if={Map.get(@full_exchange, :auth_method)}
+              label="Auth Method"
+              value={Map.get(@full_exchange, :auth_method)}
+            />
+
+            <.details_field
+              :if={Map.get(@full_exchange, :auth_ip)}
+              label="Auth IP"
+              value={Map.get(@full_exchange, :auth_ip)}
+            />
+          </.details_subsection>
+
+          <.details_subsection
+            title="Transport"
+            id={"req-transport-#{@full_exchange.id}"}
+            toggle_event={@group_toggle_event}
+            toggle_target={@group_toggle_target}
+            group="transport"
+          >
+            <.protocol_flow exchange={@full_exchange} />
+
+            <.details_field
+              :if={Map.get(@full_exchange, :alpn_protocol)}
+              label="ALPN Protocol"
+              value={
               Map.get(@full_exchange, :alpn_protocol) <>
                 if(Map.get(@full_exchange, :protocol_negotiated, false),
                   do: " (negotiated)",
                   else: ""
                 )
             }
-            monospace
-          />
+              monospace
+            />
 
-          <.details_field
-            :if={Map.get(@full_exchange, :http2_stream_id)}
-            label="HTTP/2 Stream"
-            value={
+            <.details_field
+              :if={Map.get(@full_exchange, :http2_stream_id)}
+              label="HTTP/2 Stream"
+              value={
               to_string(Map.get(@full_exchange, :http2_stream_id)) <>
                 if(Map.get(@full_exchange, :http2_multiplexed, false),
                   do: " (multiplexed)",
                   else: ""
                 )
             }
-            monospace
-          />
+              monospace
+            />
 
-          <div
-            :if={SiteCache.installation_enabled?()}
-            id={"exchange-direction-#{@full_exchange.id}"}
-          >
-            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Direction:</span>
-            <div class="mt-1 flex items-center gap-2">
-              <.direction_badge direction={Map.get(@full_exchange, :direction, :forward)} />
-              <span class="text-xs text-gray-500 dark:text-gray-400">
-                {if normalize_direction(Map.get(@full_exchange, :direction, :forward)) == :reverse,
-                  do: "Inbound (reverse proxy)",
-                  else: "Outbound (forward proxy)"}
-              </span>
+            <div
+              :if={SiteCache.installation_enabled?()}
+              id={"exchange-direction-#{@full_exchange.id}"}
+            >
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Direction:</span>
+              <div class="mt-1 flex items-center gap-2">
+                <.direction_badge direction={Map.get(@full_exchange, :direction, :forward)} />
+                <span class="text-xs text-gray-500 dark:text-gray-400">
+                  {if normalize_direction(Map.get(@full_exchange, :direction, :forward)) == :reverse,
+                    do: "Inbound (reverse proxy)",
+                    else: "Outbound (forward proxy)"}
+                </span>
+              </div>
             </div>
-          </div>
 
-          <.details_field
-            :if={Map.get(@full_exchange, :reverse_site_id)}
-            label="Reverse Site ID"
-            value={Map.get(@full_exchange, :reverse_site_id)}
-            id={"copy-reverse-site-id-#{@full_exchange.id}"}
-            copy
-            monospace
-          />
+            <.details_field
+              :if={Map.get(@full_exchange, :reverse_site_id)}
+              label="Reverse Site ID"
+              value={Map.get(@full_exchange, :reverse_site_id)}
+              id={"copy-reverse-site-id-#{@full_exchange.id}"}
+              copy
+              monospace
+            />
 
-          <.details_field
-            :if={Map.get(@request, :proxy_user_name) && @request.proxy_user_name != "Unknown"}
-            label="Proxy User"
-            value={@request.proxy_user_name}
-            filter_field={if @show_filter_buttons, do: "proxy_user_name"}
-            show_filter_buttons={@show_filter_buttons}
-          />
-
-          <.details_field
-            :if={
-              Map.has_key?(@request, :user) && @request.user &&
-                not match?(%Ash.NotLoaded{}, @request.user)
-            }
-            label="User"
-            value={@request.user.email}
-          />
+            <.connection_info
+              :if={
+                Map.get(@full_exchange, :inbound_connection_id) ||
+                  Map.get(@full_exchange, :outbound_connection_id)
+              }
+              inbound_connection_id={Map.get(@full_exchange, :inbound_connection_id)}
+              outbound_connection_id={Map.get(@full_exchange, :outbound_connection_id)}
+              target={@target}
+            />
+          </.details_subsection>
 
           <.test_execution_details
             test_executed={Map.get(@full_exchange, :test_executed, false)}
@@ -677,16 +719,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             exchange_id={Map.get(@full_exchange, :id)}
             tenant_id={@tenant_id}
             return_to={@return_to}
-          />
-
-          <.connection_info
-            :if={
-              Map.get(@full_exchange, :inbound_connection_id) ||
-                Map.get(@full_exchange, :outbound_connection_id)
-            }
-            inbound_connection_id={Map.get(@full_exchange, :inbound_connection_id)}
-            outbound_connection_id={Map.get(@full_exchange, :outbound_connection_id)}
-            target={@target}
           />
 
           <!-- Applied Rules Section with Metrics -->
@@ -773,203 +805,247 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </div>
           <% end %>
 
-          <.details_kv_list
-            :if={
-              Map.has_key?(@request, :headers) &&
-                not match?(%Ash.NotLoaded{}, @request.headers) &&
-                @request.headers &&
-                map_size(@request.headers) > 0
-            }
-            items={
-              mask_sensitive_data_with_list(
-                @request.headers,
-                @masking_enabled,
-                @mask_headers,
-                :headers
-              )
-            }
-            id={"request-headers-#{@request.id}"}
-            label="Headers"
-            filter_field={if @show_filter_buttons, do: "headers"}
-            show_filter_buttons={@show_filter_buttons}
-            format_for_copy={&format_headers_for_copy/1}
-            value_class_fn={&masked_value_class/1}
-          />
-
-          <.details_kv_list
-            :if={
-              Map.has_key?(@request, :trailing_headers) &&
-                @request.trailing_headers &&
-                map_size(@request.trailing_headers) > 0
-            }
-            items={
-              mask_sensitive_data_with_list(
-                @request.trailing_headers,
-                @masking_enabled,
-                @mask_headers,
-                :headers
-              )
-            }
-            id={"request-trailing-headers-#{@request.id}"}
-            label="Trailing Headers"
-            show_filter_buttons={false}
-            format_for_copy={&format_headers_for_copy/1}
-            value_class_fn={&masked_value_class/1}
-          />
-
-          <.details_kv_list
-            :if={
-              Map.has_key?(@request, :query_params) &&
-                not match?(%Ash.NotLoaded{}, @request.query_params) &&
-                @request.query_params &&
-                map_size(@request.query_params) > 0
-            }
-            items={
-              mask_sensitive_data_with_list(
-                @request.query_params,
-                @masking_enabled,
-                @mask_query_params,
-                :query_params
-              )
-            }
-            id={"query-params-#{@request.id}"}
-            label="Query Parameters"
-            filter_field={if @show_filter_buttons, do: "query_params"}
-            show_filter_buttons={@show_filter_buttons}
-            format_for_copy={&format_query_params_for_copy/1}
-            value_class_fn={&masked_value_class/1}
-          />
-
-          <.body_display
-            :if={has_request_body?(@full_exchange)}
-            record={@full_exchange}
-            tenant_id={@tenant_id}
-            body_type="probe"
-            id={"request-body-container-#{@request.id}"}
-            target={@target}
-          />
-        </.details_section>
-
-        <%!-- Response Details --%>
-        <.details_section title="Response">
-          <div :if={@response} class="space-y-3">
-            <.details_field
-              label="Status"
-              value={to_string(@response.status_code)}
-              filter_field={if @show_filter_buttons, do: "status_code"}
-              show_filter_buttons={@show_filter_buttons}
-            >
-              <.status_badge status_code={@response.status_code} />
-            </.details_field>
-
-            <.details_field
-              label={"Responded At (#{timezone_abbrev(@timezone)})"}
-              value={format_timestamp(@response.responded_at, @timezone)}
-              monospace
-            />
-
-            <.details_field
-              label="Response Time"
-              value={format_response_time(@response.response_time_us)}
-            />
-
-            <.details_field
-              label="Body Size"
-              value={
-                body_size_value(
-                  Map.get(@full_exchange, :response_body_size, 0),
-                  Map.get(@full_exchange, :response_is_truncated, false),
-                  Map.get(@full_exchange, :response_body_decompressed, false)
-                )
-              }
-            />
-
-            <.details_field
-              :if={Map.has_key?(@response, :outbound_time_us) && @response.outbound_time_us}
-              label="Outbound Time"
-              value={format_response_time(@response.outbound_time_us)}
-            />
-
-            <div :if={Map.has_key?(@response, :proxy_overhead_us) && @response.proxy_overhead_us}>
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Proxy Overhead:
-                <span
-                  class="inline-flex align-text-bottom ml-0.5 cursor-help"
-                  title="Proxy processing time: response_time minus outbound_time. Includes auth, routing, test matching, response processing. Excludes async recording and network time."
-                >
-                  <.icon name="hero-information-circle" class="w-4 h-4 text-gray-400" />
-                </span>
-              </span>
-              <div class="mt-1">
-                <p class="text-sm text-gray-600 dark:text-gray-400">
-                  {format_overhead_us(@response.proxy_overhead_us)}
-                </p>
-              </div>
-            </div>
-
-            <.details_field
-              :if={
-                Map.has_key?(@response, :retry_count) &&
-                  not match?(%Ash.NotLoaded{}, @response.retry_count) &&
-                  @response.retry_count > 0
-              }
-              label="Retries"
-              value={to_string(@response.retry_count)}
-              id={"copy-retry-count-#{@response.id || @request.id}"}
-              copy
-            />
-
+          <.details_subsection
+            title="Content"
+            id={"req-content-#{@full_exchange.id}"}
+            toggle_event={@group_toggle_event}
+            toggle_target={@group_toggle_target}
+            group="req_content"
+          >
             <.details_kv_list
               :if={
-                Map.has_key?(@response, :headers) &&
-                  not match?(%Ash.NotLoaded{}, @response.headers) &&
-                  @response.headers &&
-                  map_size(@response.headers) > 0
+                Map.has_key?(@request, :headers) &&
+                  not match?(%Ash.NotLoaded{}, @request.headers) &&
+                  @request.headers &&
+                  map_size(@request.headers) > 0
               }
               items={
                 mask_sensitive_data_with_list(
-                  @response.headers,
+                  @request.headers,
                   @masking_enabled,
                   @mask_headers,
                   :headers
                 )
               }
-              id={"response-headers-#{@response.id || @request.id}"}
+              id={"request-headers-#{@request.id}"}
               label="Headers"
-              show_filter_buttons={false}
+              filter_field={if @show_filter_buttons, do: "headers"}
+              show_filter_buttons={@show_filter_buttons}
               format_for_copy={&format_headers_for_copy/1}
               value_class_fn={&masked_value_class/1}
             />
 
             <.details_kv_list
               :if={
-                Map.has_key?(@response, :trailing_headers) &&
-                  @response.trailing_headers &&
-                  map_size(@response.trailing_headers) > 0
+                Map.has_key?(@request, :trailing_headers) &&
+                  @request.trailing_headers &&
+                  map_size(@request.trailing_headers) > 0
               }
               items={
                 mask_sensitive_data_with_list(
-                  @response.trailing_headers,
+                  @request.trailing_headers,
                   @masking_enabled,
                   @mask_headers,
                   :headers
                 )
               }
-              id={"response-trailing-headers-#{@response.id || @request.id}"}
+              id={"request-trailing-headers-#{@request.id}"}
               label="Trailing Headers"
               show_filter_buttons={false}
               format_for_copy={&format_headers_for_copy/1}
               value_class_fn={&masked_value_class/1}
             />
 
+            <.details_kv_list
+              :if={
+                Map.has_key?(@request, :query_params) &&
+                  not match?(%Ash.NotLoaded{}, @request.query_params) &&
+                  @request.query_params &&
+                  map_size(@request.query_params) > 0
+              }
+              items={
+                mask_sensitive_data_with_list(
+                  @request.query_params,
+                  @masking_enabled,
+                  @mask_query_params,
+                  :query_params
+                )
+              }
+              id={"query-params-#{@request.id}"}
+              label="Query Parameters"
+              filter_field={if @show_filter_buttons, do: "query_params"}
+              show_filter_buttons={@show_filter_buttons}
+              format_for_copy={&format_query_params_for_copy/1}
+              value_class_fn={&masked_value_class/1}
+            />
+
             <.body_display
-              :if={has_response_body?(@full_exchange)}
+              :if={has_request_body?(@full_exchange)}
               record={@full_exchange}
               tenant_id={@tenant_id}
-              body_type="response"
-              id={"response-body-container-#{@response.id || @request.id}"}
+              body_type="probe"
+              id={"request-body-container-#{@request.id}"}
               target={@target}
             />
+          </.details_subsection>
+        </.details_section>
+
+        <%!-- Response Details --%>
+        <.details_section title="Response" id={"resp-section-#{@full_exchange.id}"}>
+          <:actions>
+            <.actions_dropdown
+              exchange={@full_exchange}
+              show_ignore_buttons={@show_ignore_buttons}
+              show_ssl_skip_buttons={@show_ssl_skip_buttons}
+              show_file_storage_buttons={@show_file_storage_buttons}
+              recording_mode={@recording_mode}
+              probes_enabled={@probes_enabled}
+              id_prefix="detail"
+              target={@target}
+            />
+          </:actions>
+          <div :if={@response} class="space-y-3">
+            <.details_subsection
+              title="Summary"
+              id={"resp-summary-#{@full_exchange.id}"}
+              toggle_event={@group_toggle_event}
+              toggle_target={@group_toggle_target}
+              group="response"
+            >
+              <.details_field
+                label="Status"
+                value={to_string(@response.status_code)}
+                filter_field={if @show_filter_buttons, do: "status_code"}
+                show_filter_buttons={@show_filter_buttons}
+              >
+                <.status_badge status_code={@response.status_code} />
+              </.details_field>
+
+              <.details_field
+                label={"Responded At (#{timezone_abbrev(@timezone)})"}
+                value={format_timestamp(@response.responded_at, @timezone)}
+                monospace
+              />
+
+              <.details_field
+                label="Body Size"
+                value={
+                  body_size_value(
+                    Map.get(@full_exchange, :response_body_size, 0),
+                    Map.get(@full_exchange, :response_is_truncated, false),
+                    Map.get(@full_exchange, :response_body_decompressed, false)
+                  )
+                }
+              />
+            </.details_subsection>
+
+            <.details_subsection
+              title="Timing"
+              id={"resp-timing-#{@response.id || @request.id}"}
+              toggle_event={@group_toggle_event}
+              toggle_target={@group_toggle_target}
+              group="timing"
+            >
+              <.details_field
+                label="Response Time"
+                value={format_response_time(@response.response_time_us)}
+              />
+
+              <.details_field
+                :if={Map.has_key?(@response, :outbound_time_us) && @response.outbound_time_us}
+                label="Outbound Time"
+                value={format_response_time(@response.outbound_time_us)}
+              />
+
+              <div :if={Map.has_key?(@response, :proxy_overhead_us) && @response.proxy_overhead_us}>
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Proxy Overhead:
+                  <span
+                    class="inline-flex align-text-bottom ml-0.5 cursor-help"
+                    title="Proxy processing time: response_time minus outbound_time. Includes auth, routing, test matching, response processing. Excludes async recording and network time."
+                  >
+                    <.icon name="hero-information-circle" class="w-4 h-4 text-gray-400" />
+                  </span>
+                </span>
+                <div class="mt-1">
+                  <p class="text-sm text-gray-600 dark:text-gray-400">
+                    {format_overhead_us(@response.proxy_overhead_us)}
+                  </p>
+                </div>
+              </div>
+
+              <.details_field
+                :if={
+                  Map.has_key?(@response, :retry_count) &&
+                    not match?(%Ash.NotLoaded{}, @response.retry_count) &&
+                    @response.retry_count > 0
+                }
+                label="Retries"
+                value={to_string(@response.retry_count)}
+                id={"copy-retry-count-#{@response.id || @request.id}"}
+                copy
+              />
+            </.details_subsection>
+
+            <.details_subsection
+              title="Content"
+              id={"resp-content-#{@response.id || @request.id}"}
+              toggle_event={@group_toggle_event}
+              toggle_target={@group_toggle_target}
+              group="resp_content"
+            >
+              <.details_kv_list
+                :if={
+                  Map.has_key?(@response, :headers) &&
+                    not match?(%Ash.NotLoaded{}, @response.headers) &&
+                    @response.headers &&
+                    map_size(@response.headers) > 0
+                }
+                items={
+                  mask_sensitive_data_with_list(
+                    @response.headers,
+                    @masking_enabled,
+                    @mask_headers,
+                    :headers
+                  )
+                }
+                id={"response-headers-#{@response.id || @request.id}"}
+                label="Headers"
+                show_filter_buttons={false}
+                format_for_copy={&format_headers_for_copy/1}
+                value_class_fn={&masked_value_class/1}
+              />
+
+              <.details_kv_list
+                :if={
+                  Map.has_key?(@response, :trailing_headers) &&
+                    @response.trailing_headers &&
+                    map_size(@response.trailing_headers) > 0
+                }
+                items={
+                  mask_sensitive_data_with_list(
+                    @response.trailing_headers,
+                    @masking_enabled,
+                    @mask_headers,
+                    :headers
+                  )
+                }
+                id={"response-trailing-headers-#{@response.id || @request.id}"}
+                label="Trailing Headers"
+                show_filter_buttons={false}
+                format_for_copy={&format_headers_for_copy/1}
+                value_class_fn={&masked_value_class/1}
+              />
+
+              <.body_display
+                :if={has_response_body?(@full_exchange)}
+                record={@full_exchange}
+                tenant_id={@tenant_id}
+                body_type="response"
+                id={"response-body-container-#{@response.id || @request.id}"}
+                target={@target}
+              />
+            </.details_subsection>
           </div>
 
           <.details_loading :if={!@response} message="Waiting for response..." />
@@ -1998,55 +2074,51 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   def connection_info(assigns) do
     ~H"""
-    <div class="border-t border-gray-200 dark:border-gray-700 pt-3 mt-3">
-      <span class="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center mb-2">
-        <.icon name="hero-link" class="w-4 h-4 mr-1 text-cyan-600 dark:text-cyan-400" /> Connections
-      </span>
-      <div class="bg-cyan-50 dark:bg-cyan-900/20 rounded-lg p-3 space-y-2">
-        <div :if={@inbound_connection_id} class="flex items-center justify-between">
-          <div>
-            <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Inbound:</span>
-            <code class="ml-1 text-xs text-gray-700 dark:text-gray-300 font-mono">
-              {String.slice(@inbound_connection_id, 0, 8)}...
-            </code>
-          </div>
-          <button
-            type="button"
-            aria-label="Show inbound connection"
-            phx-click={
-              push_event_with_target(
-                "show_connection",
-                %{"connection-id": @inbound_connection_id, type: "inbound"},
-                @target
-              )
-            }
-            class="text-xs text-cyan-600 hover:text-cyan-800 dark:text-cyan-400 dark:hover:text-cyan-300"
-          >
-            Show →
-          </button>
-        </div>
-        <div :if={@outbound_connection_id} class="flex items-center justify-between">
-          <div>
-            <span class="text-xs font-medium text-gray-600 dark:text-gray-400">Outbound:</span>
-            <code class="ml-1 text-xs text-gray-700 dark:text-gray-300 font-mono">
-              {String.slice(@outbound_connection_id, 0, 8)}...
-            </code>
-          </div>
-          <button
-            type="button"
-            aria-label="Show outbound connection"
-            phx-click={
-              push_event_with_target(
-                "show_connection",
-                %{"connection-id": @outbound_connection_id, type: "outbound"},
-                @target
-              )
-            }
-            class="text-xs text-cyan-600 hover:text-cyan-800 dark:text-cyan-400 dark:hover:text-cyan-300"
-          >
-            Show →
-          </button>
-        </div>
+    <div class="mt-4">
+      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        Connection
+      </h4>
+      <div :if={@inbound_connection_id} class="flex items-center gap-2">
+        <span class="text-xs text-gray-500 dark:text-gray-400">Inbound:</span>
+        <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+          {@inbound_connection_id}
+        </code>
+        <button
+          type="button"
+          data-no-expand
+          aria-label="Show inbound connection"
+          phx-click={
+            push_event_with_target(
+              "show_connection",
+              %{"connection-id": @inbound_connection_id, type: "inbound"},
+              @target
+            )
+          }
+          class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+        >
+          Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />
+        </button>
+      </div>
+      <div :if={@outbound_connection_id} class="flex items-center gap-2">
+        <span class="text-xs text-gray-500 dark:text-gray-400">Outbound:</span>
+        <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
+          {@outbound_connection_id}
+        </code>
+        <button
+          type="button"
+          data-no-expand
+          aria-label="Show outbound connection"
+          phx-click={
+            push_event_with_target(
+              "show_connection",
+              %{"connection-id": @outbound_connection_id, type: "outbound"},
+              @target
+            )
+          }
+          class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+        >
+          Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />
+        </button>
       </div>
     </div>
     """
