@@ -196,7 +196,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   defp save_section(socket, tenant, current_user, section, form_params) do
-    update_params = build_section_update_params(section, form_params, tenant)
+    update_params = build_section_update_params(section, form_params)
 
     case Tenant.update(tenant, update_params, actor: current_user) do
       {:ok, updated_tenant} ->
@@ -543,11 +543,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
   end
 
-  defp build_section_update_params(_section, _params), do: %{}
-
-  # 3-arity variant for sections whose params depend on the tenant's current
-  # values; other sections delegate to the 2-arity clauses above.
-  defp build_section_update_params("testing", params, tenant) do
+  defp build_section_update_params("testing", params) do
     organize_by = parse_csv_list(params["default_test_organize_by"])
 
     headers_map = build_testing_headers_map(params)
@@ -565,31 +561,32 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       auto_mock_delete_enabled: params["auto_mock_delete_enabled"] == "true",
       ignored_diff_patterns: ignored_diff_patterns
     }
-    |> Map.merge(staleness_update_params(params, tenant))
+    |> Map.merge(staleness_update_params(params))
   end
 
-  defp build_section_update_params(section, params, _tenant),
-    do: build_section_update_params(section, params)
+  defp build_section_update_params(_section, _params), do: %{}
 
-  # field, parser type, attribute default — mirrors the Tenant attributes
   @staleness_tuning_fields [
-    {:staleness_sample_size, :integer, 10},
-    {:staleness_similarity_threshold, :float, 0.7},
-    {:staleness_window_hours, :integer, 24},
-    {:staleness_check_interval_hours, :integer, 4},
-    {:staleness_max_pending_candidates, :integer, 10}
+    staleness_sample_size: :integer,
+    staleness_similarity_threshold: :float,
+    staleness_window_hours: :integer,
+    staleness_check_interval_hours: :integer,
+    staleness_max_pending_candidates: :integer
   ]
 
   # All staleness tuning is gated behind the :advanced_staleness licensed
   # feature, so the fields are not rendered (and the params absent) on
-  # unlicensed installs. Fall back to the tenant's current value rather than
-  # the constant default so an absent/blank param never reverts a stored
-  # licensed value; the constant defaults apply only when there is no current
-  # value (the attributes are allow_nil? false).
-  defp staleness_update_params(params, tenant) do
-    Map.new(@staleness_tuning_fields, fn {field, type, default} ->
-      parsed = parse_staleness_field(type, params[Atom.to_string(field)])
-      {field, parsed || Map.get(tenant, field) || default}
+  # unlicensed installs. Only fields the form actually submitted go into the
+  # update — casting an absent field (even as its current value) would trip
+  # the ChangingAnyAttribute license gate for a downgraded tenant and block
+  # the unrelated testing settings in the same save. Absent or blank fields
+  # simply keep their stored value (the attributes are NOT NULL).
+  defp staleness_update_params(params) do
+    Enum.reduce(@staleness_tuning_fields, %{}, fn {field, type}, acc ->
+      case parse_staleness_field(type, params[Atom.to_string(field)]) do
+        nil -> acc
+        value -> Map.put(acc, field, value)
+      end
     end)
   end
 

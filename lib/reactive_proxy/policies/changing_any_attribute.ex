@@ -49,12 +49,25 @@ defmodule ReactiveProxy.Policies.ChangingAnyAttribute do
           true
 
         {:ok, value} ->
-          ReactiveProxy.Licensing.sets_non_default?(changeset.resource, attr, value)
+          not noop_write?(changeset, attr, value) and
+            ReactiveProxy.Licensing.sets_non_default?(changeset.resource, attr, value)
       end
     end)
   end
 
   def match?(_actor, _context, _opts), do: false
+
+  # A cast that re-writes the record's CURRENT value is not a change. Ash
+  # keeps same-value casts in changeset.attributes, so without this a form
+  # that round-trips existing values (every section save does) would trip the
+  # gate for a downgraded tenant whose licensed-era value differs from the
+  # attribute default — locking them out of unrelated fields in the same
+  # action. Update-only: on creates there is no meaningful current value.
+  defp noop_write?(%Ash.Changeset{action_type: :update, data: data}, attr, value) do
+    Map.get(data, attr) == value
+  end
+
+  defp noop_write?(_changeset, _attr, _value), do: false
 
   # The new value being written for `attr`, or :not_changing / :unknown.
   # On atomic updates (Ash 3 default) the value lives in changeset.atomics —

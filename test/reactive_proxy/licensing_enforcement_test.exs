@@ -471,6 +471,47 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
       end)
     end
 
+    test "re-casting the CURRENT licensed value alongside an unrelated change stays allowed when disabled",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      # Tune away from the default while licensed.
+      {:ok, tenant} =
+        tenant
+        |> Ash.Changeset.for_update(:update_testing, %{staleness_sample_size: 20},
+          actor: admin,
+          tenant: tenant.id
+        )
+        |> Ash.update(tenant: tenant.id)
+
+      # Regression (claude-review on PR #74): a form save that round-trips the
+      # stored value while flipping an unrelated field must not be forbidden
+      # after a downgrade — a no-op write is not a change.
+      with_feature_disabled(:advanced_staleness, fn ->
+        assert {:ok, updated} =
+                 tenant
+                 |> Ash.Changeset.for_update(
+                   :update_testing,
+                   %{staleness_sample_size: 20, auto_mock_create_enabled: false},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.update(tenant: tenant.id)
+
+        assert updated.auto_mock_create_enabled == false
+        assert updated.staleness_sample_size == 20
+
+        # ...while actually CHANGING the licensed value stays forbidden.
+        refute tenant
+               |> Ash.Changeset.for_update(:update_testing, %{staleness_sample_size: 21},
+                 actor: admin,
+                 tenant: tenant.id
+               )
+               |> Ash.can?(admin, tenant: tenant.id)
+      end)
+    end
+
     test "the non-staleness testing settings stay settable when disabled", %{tenant: tenant} do
       admin = TestHelpers.create_user()
       TestHelpers.create_membership(admin, tenant, "tenant_admin")
