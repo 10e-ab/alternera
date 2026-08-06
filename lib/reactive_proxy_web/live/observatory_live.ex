@@ -2364,7 +2364,6 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             empty_message="No test runs found"
             expanded_ids={@expanded_ids}
             expand_event="toggle_expand"
-            expanded_title="Run Details"
             resizable={true}
           >
             <:col

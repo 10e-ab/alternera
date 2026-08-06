@@ -154,7 +154,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       # Expand the group node - path is "0" (first group)
       view
-      |> element(~s([phx-click="toggle_labels_node"][phx-value-path="0"]))
+      |> element("#tree-group-toggle-0")
       |> render_click()
 
       html = render(view)
@@ -187,7 +187,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       # Expand the group to see the test
       view
-      |> element(~s([phx-click="toggle_labels_node"][phx-value-path="0"]))
+      |> element("#tree-group-toggle-0")
       |> render_click()
 
       html = render(view)
@@ -327,9 +327,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       assert html =~ "Test A"
       assert html =~ "Test B"
 
-      # Disable test_a via toggle_enabled
+      # Disable test_a via toggle_enabled (status pill in the Status column)
       view
-      |> element(~s(button[phx-click="toggle_enabled"][phx-value-test-id="#{test_a.id}"]))
+      |> element("#test-status-toggle-#{test_a.id}")
       |> render_click()
 
       html = render(view)
@@ -347,9 +347,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       html = render(view)
       assert html =~ "Enable test: Toggle Test"
 
-      # Enable the test
+      # Enable the test (status pill in the Status column)
       view
-      |> element(~s(button[phx-click="toggle_enabled"][phx-value-test-id="#{test_record.id}"]))
+      |> element("#test-status-toggle-#{test_record.id}")
       |> render_click()
 
       html = render(view)
@@ -461,7 +461,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       # Expand group
       view
-      |> element(~s([phx-click="toggle_labels_node"][phx-value-path="0"]))
+      |> element("#tree-group-toggle-0")
       |> render_click()
 
       # Expand test
@@ -536,7 +536,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       # Expand group
       view
-      |> element(~s([phx-click="toggle_labels_node"][phx-value-path="0"]))
+      |> element("#tree-group-toggle-0")
       |> render_click()
 
       # Click the failed badge

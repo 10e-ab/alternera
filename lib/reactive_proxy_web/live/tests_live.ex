@@ -1967,7 +1967,77 @@ defmodule ReactiveProxyWeb.TestsLive do
           notify_success(socket, "Found #{result.candidates_created} update(s) for this test")
 
         true ->
-          notify_info(socket, "No updates found - your test is up to date")
+          notify_info(socket, "No updates found")
+      end
+
+    {:noreply, socket}
+  end
+
+  # Node-level (tree group) staleness batch: per-test progress — update the row,
+  # but do NOT flash per test (the batch completion flashes once).
+  def handle_info({:tests_list_node_staleness_progress, component_id, test_id, result}, socket) do
+    send_update(TestsListTab,
+      id: component_id,
+      staleness_check_complete: %{test_id: test_id, result: result}
+    )
+
+    {:noreply, socket}
+  end
+
+  # Node-level staleness batch finished: clear the node spinner and flash one summary.
+  def handle_info({:tests_list_node_staleness_complete, component_id, path, summary}, socket) do
+    send_update(TestsListTab,
+      id: component_id,
+      node_staleness_complete: %{path: path, summary: summary}
+    )
+
+    %{checked: checked, updates_found: updates, errors: errors} = summary
+
+    socket =
+      cond do
+        errors > 0 ->
+          notify_error(socket, "Checked #{checked} tests, #{updates} update(s), #{errors} failed")
+
+        updates > 0 ->
+          notify_success(socket, "Checked #{checked} tests, found #{updates} update(s)")
+
+        true ->
+          notify_info(socket, "Checked #{checked} tests - no updates found")
+      end
+
+    {:noreply, socket}
+  end
+
+  # Node-level bulk enable/disable/delete finished.
+  def handle_info(
+        {:tests_list_node_bulk_complete, component_id, path, action,
+         %{total: total, errors: errors}},
+        socket
+      ) do
+    send_update(TestsListTab,
+      id: component_id,
+      node_bulk_complete: %{path: path, action: action, total: total, errors: errors}
+    )
+
+    socket =
+      if errors > 0 do
+        verb =
+          case action do
+            :enable -> "enable"
+            :disable -> "disable"
+            :delete -> "delete"
+          end
+
+        notify_error(socket, "#{errors} of #{total} tests failed to #{verb}")
+      else
+        past =
+          case action do
+            :enable -> "Enabled"
+            :disable -> "Disabled"
+            :delete -> "Deleted"
+          end
+
+        notify_success(socket, "#{past} #{total} tests")
       end
 
     {:noreply, socket}
