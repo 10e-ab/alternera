@@ -61,6 +61,12 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
+  defp update_tenant_staleness!(tenant, attrs) do
+    tenant
+    |> Ash.Changeset.for_update(:update_testing, attrs)
+    |> Ash.update!(authorize?: false)
+  end
+
   describe "perform/1 - tenant dispatch" do
     test "queues individual jobs for each tenant when no tenant_id given" do
       job = %Oban.Job{args: %{}}
@@ -244,6 +250,71 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
           assert count == 1,
                  "Expected 1 candidate (deduped), got #{count}"
       end
+    end
+
+    test "one run never creates more candidates than the sample size (regression)", %{
+      tenant: tenant
+    } do
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Alice","version":0})
+        })
+
+      # 15 distinct diffs (distinct body-size deltas — the diff_summary dedup
+      # keys on change counts + size delta); the default sample size is 10, so
+      # a single run must stop there (the limit used to be unapplied and one
+      # run could create far more candidates than the pending cap).
+      for i <- 1..15 do
+        create_exchange(tenant, %{
+          response_text_body: ~s({"name":"#{String.duplicate("x", i)}","version":1}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
+
+      assert {:ok, %{candidates_created: count}} = TestStalenessChecker.perform(job)
+      assert count == 10, "Expected the default sample size of 10, got #{count}"
+    end
+
+    test "respects the tenant's staleness_sample_size setting", %{tenant: tenant} do
+      update_tenant_staleness!(tenant, %{staleness_sample_size: 3})
+
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Alice","version":0})
+        })
+
+      # Distinct body-size deltas so each exchange yields a distinct diff
+      # (the diff_summary dedup would otherwise collapse them)
+      for i <- 1..6 do
+        create_exchange(tenant, %{
+          response_text_body: ~s({"name":"#{String.duplicate("x", i)}","version":1}),
+          requested_at: DateTime.utc_now()
+        })
+      end
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
+
+      assert {:ok, %{candidates_created: count}} = TestStalenessChecker.perform(job)
+      assert count == 3, "Expected the tenant sample size of 3, got #{count}"
+    end
+
+    test "respects the tenant's staleness_similarity_threshold setting", %{tenant: tenant} do
+      # The exchanges match on URL/method/status but not headers, scoring
+      # ~0.93 — above the 0.7 default, below a 0.99 threshold.
+      update_tenant_staleness!(tenant, %{staleness_similarity_threshold: 0.99})
+
+      mock = create_mock_test(tenant, %{response_text_body: ~s({"name":"Alice"})})
+
+      create_exchange(tenant, %{
+        response_text_body: ~s({"name":"Bob"}),
+        requested_at: DateTime.utc_now()
+      })
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
+
+      assert {:ok, %{candidates_created: 0}} = TestStalenessChecker.perform(job)
     end
 
     test "creates separate candidates when diffs are different", %{tenant: tenant} do

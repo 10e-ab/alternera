@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange do
     tenant_id = query.tenant
 
     query =
-      if has_explicit_filter?(query) do
+      if has_explicit_filter?(query) or has_explicit_date_args?(query) do
         query
       else
         # No explicit filter — default to last 24 hours
@@ -32,6 +32,17 @@ defmodule ReactiveProxy.Proxy.Preparations.LimitDefaultDateRange do
 
     # Always apply scan cap to prevent unbounded queries
     apply_scan_cap(query, tenant_id)
+  end
+
+  # Explicit date_from/date_to ARGUMENTS are user intent too, but they are not
+  # visible in query.filter yet: this preparation runs inside for_read BEFORE
+  # the per-resource search-filter preparation turns them into id-range
+  # filters. Without this check the 24h default stacks on top of the caller's
+  # range and silently clamps any range wider than 24h (AND semantics).
+  # Actions without these arguments return nil here and are unaffected.
+  defp has_explicit_date_args?(query) do
+    Ash.Query.get_argument(query, :date_from) != nil or
+      Ash.Query.get_argument(query, :date_to) != nil
   end
 
   # Check if the query has explicit user-supplied filters beyond just tenant_id.

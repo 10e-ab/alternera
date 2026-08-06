@@ -330,7 +330,13 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "ignored_diff_xml_elements" =>
         extract_pattern_list(patterns, ["body", "ignored_xml_element_patterns"], "path"),
       "ignored_diff_text_lines" =>
-        extract_text_line_pattern_list(patterns, ["body", "ignored_text_line_patterns"])
+        extract_text_line_pattern_list(patterns, ["body", "ignored_text_line_patterns"]),
+      "staleness_sample_size" => to_string(tenant.staleness_sample_size || 10),
+      "staleness_similarity_threshold" => to_string(tenant.staleness_similarity_threshold || 0.7),
+      "staleness_window_hours" => to_string(tenant.staleness_window_hours || 24),
+      "staleness_check_interval_hours" => to_string(tenant.staleness_check_interval_hours || 4),
+      "staleness_max_pending_candidates" =>
+        to_string(tenant.staleness_max_pending_candidates || 10)
     }
   end
 
@@ -555,9 +561,37 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       auto_mock_delete_enabled: params["auto_mock_delete_enabled"] == "true",
       ignored_diff_patterns: ignored_diff_patterns
     }
+    |> Map.merge(staleness_update_params(params))
   end
 
   defp build_section_update_params(_section, _params), do: %{}
+
+  @staleness_tuning_fields [
+    staleness_sample_size: :integer,
+    staleness_similarity_threshold: :float,
+    staleness_window_hours: :integer,
+    staleness_check_interval_hours: :integer,
+    staleness_max_pending_candidates: :integer
+  ]
+
+  # All staleness tuning is gated behind the :advanced_staleness licensed
+  # feature, so the fields are not rendered (and the params absent) on
+  # unlicensed installs. Only fields the form actually submitted go into the
+  # update — casting an absent field (even as its current value) would trip
+  # the ChangingAnyAttribute license gate for a downgraded tenant and block
+  # the unrelated testing settings in the same save. Absent or blank fields
+  # simply keep their stored value (the attributes are NOT NULL).
+  defp staleness_update_params(params) do
+    Enum.reduce(@staleness_tuning_fields, %{}, fn {field, type}, acc ->
+      case parse_staleness_field(type, params[Atom.to_string(field)]) do
+        nil -> acc
+        value -> Map.put(acc, field, value)
+      end
+    end)
+  end
+
+  defp parse_staleness_field(:integer, value), do: parse_integer_field(value)
+  defp parse_staleness_field(:float, value), do: parse_float_field(value)
 
   defp build_testing_headers_map(params) do
     ignored_headers =

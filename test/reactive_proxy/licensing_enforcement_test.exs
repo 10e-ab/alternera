@@ -364,6 +364,174 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
     end
   end
 
+  describe "advanced_staleness" do
+    test "the fan-out skips when the feature is disabled even on PRO" do
+      cron_job = %Oban.Job{args: %{}}
+
+      # `pro` stays true (test config), only the feature flag is off.
+      with_feature_disabled(:advanced_staleness, fn ->
+        assert {:ok, %{skipped: true, reason: :scheduled_scan_requires_pro}} =
+                 TestStalenessChecker.perform(cron_job)
+      end)
+    end
+
+    test "changing any staleness_* tuning field is blocked at the data layer when disabled",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      non_default_changes = [
+        %{staleness_sample_size: 5},
+        %{staleness_similarity_threshold: 0.9},
+        %{staleness_window_hours: 48},
+        %{staleness_check_interval_hours: 12},
+        %{staleness_max_pending_candidates: 20}
+      ]
+
+      changesets =
+        for changes <- non_default_changes do
+          changeset =
+            tenant
+            |> Ash.Changeset.for_update(:update_testing, changes,
+              actor: admin,
+              tenant: tenant.id
+            )
+
+          # Positive control: settable when the feature is on.
+          assert Ash.can?(changeset, admin, tenant: tenant.id),
+                 "expected #{inspect(changes)} to be allowed while licensed"
+
+          {changes, changeset}
+        end
+
+      with_feature_disabled(:advanced_staleness, fn ->
+        for {changes, changeset} <- changesets do
+          refute Ash.can?(changeset, admin, tenant: tenant.id),
+                 "expected #{inspect(changes)} to be forbidden while unlicensed"
+        end
+      end)
+    end
+
+    test "reverting a staleness field to its default stays allowed when disabled",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      # Move it off the default while licensed, so writing the default back is a
+      # real change rather than a no-op the gate ignores.
+      {:ok, tenant} =
+        tenant
+        |> Ash.Changeset.for_update(:update_testing, %{staleness_check_interval_hours: 12},
+          actor: admin,
+          tenant: tenant.id
+        )
+        |> Ash.update(tenant: tenant.id)
+
+      revert =
+        tenant
+        |> Ash.Changeset.for_update(:update_testing, %{staleness_check_interval_hours: 4},
+          actor: admin,
+          tenant: tenant.id
+        )
+
+      with_feature_disabled(:advanced_staleness, fn ->
+        assert Ash.can?(revert, admin, tenant: tenant.id)
+      end)
+    end
+
+    test "a downgraded tenant runs with default tuning, not stored licensed values",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      # Tune while licensed.
+      {:ok, tenant} =
+        tenant
+        |> Ash.Changeset.for_update(
+          :update_testing,
+          %{staleness_sample_size: 99, staleness_similarity_threshold: 0.99},
+          actor: admin,
+          tenant: tenant.id
+        )
+        |> Ash.update(tenant: tenant.id)
+
+      licensed = TestStalenessChecker.effective_staleness_settings(tenant)
+      assert licensed.sample_size == 99
+      assert licensed.threshold == 0.99
+
+      # After a license lapse the stored values must not leak into (manual)
+      # checks — same contract as Tenant.effective_partition_interval/1.
+      with_feature_disabled(:advanced_staleness, fn ->
+        downgraded = TestStalenessChecker.effective_staleness_settings(tenant)
+        assert downgraded.sample_size == 10
+        assert downgraded.threshold == 0.7
+        assert downgraded.window_hours == 24
+        assert downgraded.check_interval_hours == 4
+        assert downgraded.max_pending == 10
+      end)
+    end
+
+    test "re-casting the CURRENT licensed value alongside an unrelated change stays allowed when disabled",
+         %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      # Tune away from the default while licensed.
+      {:ok, tenant} =
+        tenant
+        |> Ash.Changeset.for_update(:update_testing, %{staleness_sample_size: 20},
+          actor: admin,
+          tenant: tenant.id
+        )
+        |> Ash.update(tenant: tenant.id)
+
+      # Regression (claude-review on PR #74): a form save that round-trips the
+      # stored value while flipping an unrelated field must not be forbidden
+      # after a downgrade — a no-op write is not a change.
+      with_feature_disabled(:advanced_staleness, fn ->
+        assert {:ok, updated} =
+                 tenant
+                 |> Ash.Changeset.for_update(
+                   :update_testing,
+                   %{staleness_sample_size: 20, auto_mock_create_enabled: false},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.update(tenant: tenant.id)
+
+        assert updated.auto_mock_create_enabled == false
+        assert updated.staleness_sample_size == 20
+
+        # ...while actually CHANGING the licensed value stays forbidden.
+        refute tenant
+               |> Ash.Changeset.for_update(:update_testing, %{staleness_sample_size: 21},
+                 actor: admin,
+                 tenant: tenant.id
+               )
+               |> Ash.can?(admin, tenant: tenant.id)
+      end)
+    end
+
+    test "the non-staleness testing settings stay settable when disabled", %{tenant: tenant} do
+      admin = TestHelpers.create_user()
+      TestHelpers.create_membership(admin, tenant, "tenant_admin")
+
+      # The gate must not over-match the rest of update_testing (auto-mock
+      # toggles, ignore rules stay free).
+      with_feature_disabled(:advanced_staleness, fn ->
+        assert {:ok, updated} =
+                 tenant
+                 |> Ash.Changeset.for_update(:update_testing, %{auto_mock_create_enabled: false},
+                   actor: admin,
+                   tenant: tenant.id
+                 )
+                 |> Ash.update(tenant: tenant.id)
+
+        assert updated.auto_mock_create_enabled == false
+      end)
+    end
+  end
+
   describe "version_history" do
     test "reading version history is forbidden at the data layer when disabled", %{
       tenant: tenant

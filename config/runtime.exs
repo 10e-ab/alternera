@@ -181,6 +181,68 @@ if runner_root =
   config :reactive_proxy, observatory_runner_root: runner_root
 end
 
+# Oban cron schedule. Lives here (not config.exs) so entries can be overridden
+# by env vars at boot in releases — compile-time cron env vars never worked
+# there (see the Observatory 027 migration note). The rest of the Oban config
+# (repo, queues, Met/Pruner plugins) stays in config.exs; the Config merge
+# adds the Cron plugin alongside them. Skipped in test, which runs Oban with
+# `plugins: false` (config/test.exs).
+if config_env() != :test do
+  # Test staleness scheduled scan: an hourly tick. The tick is deliberately
+  # frequent — the per-tenant `staleness_check_interval_hours` setting is the
+  # real cadence knob (tests checked more recently than that are skipped), so
+  # the cron just sets the resolution. The scheduled scan is PRO-only; the
+  # fan-out no-ops on free installs (manual "Check Staleness" still works —
+  # see TestStalenessChecker).
+  # TEST_STALENESS_CRON overrides the schedule; invalid expressions fail boot.
+  test_staleness_cron =
+    case System.get_env("TEST_STALENESS_CRON") do
+      nil ->
+        "0 * * * *"
+
+      cron ->
+        case Crontab.CronExpression.Parser.parse(cron) do
+          {:ok, _expression} ->
+            cron
+
+          {:error, reason} ->
+            raise ArgumentError,
+                  "invalid TEST_STALENESS_CRON #{inspect(cron)}: #{inspect(reason)}"
+        end
+    end
+
+  config :reactive_proxy, Oban,
+    plugins: [
+      {Oban.Plugins.Cron,
+       crontab: [
+         # Run data cleanup every hour (websocket, rule executions, etc. - NOT http_exchanges)
+         {"0 * * * *", ReactiveProxy.Workers.DataCleanupWorker},
+         # Run partition maintenance every 3 hours (creates future partitions, moves misrouted rows)
+         {"0 */3 * * *", ReactiveProxy.Workers.PartitionMaintenanceWorker},
+         # Run partition cleanup every 3 hours (drops expired partitions based on http_exchanges_retention)
+         {"0 */3 * * *", ReactiveProxy.Workers.PartitionCleanupWorker},
+         {test_staleness_cron, ReactiveProxy.Workers.TestStalenessChecker},
+         # Check for scheduled probe tests every minute
+         {"* * * * *", ReactiveProxy.Workers.ProbeScheduler},
+         # Check for scheduled scenarios every minute
+         {"* * * * *", ReactiveProxy.Workers.ScenarioScheduler},
+         # Check certificate expiry every 4 hours
+         {"0 */4 * * *", ReactiveProxy.Workers.CertificateExpiryChecker},
+         # Close connection/session rows owned by dead instances every minute
+         # (multi-instance orphan cleanup; no-op on a single-instance deploy)
+         {"* * * * *", ReactiveProxy.Workers.OrphanSweepWorker},
+         # Passthrough stats hourly/daily rollups + 30-day cleanup (runs once
+         # cluster-wide; replaced the per-node PassthroughStatsAggregator)
+         {"0 * * * *", ReactiveProxy.Workers.PassthroughStatsWorker},
+         # Observatory scheduling (027): test schedules live in the DB and are
+         # evaluated by the minutely ScheduleWorker tick; the workers no-op
+         # when the :observatory_enabled feature flag is off.
+         {"* * * * *", ReactiveProxy.Observatory.ScheduleWorker},
+         {"*/5 * * * *", ReactiveProxy.Observatory.StuckRunCleanupWorker}
+       ]}
+    ]
+end
+
 # Proxy server configuration (client -> proxy)
 # Only set when environment variables are explicitly provided.
 # Defaults are in config.exs under :proxy_defaults.

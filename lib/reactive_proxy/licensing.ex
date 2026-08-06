@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Licensing do
     rate_limiting
     scheduled_probes
     scheduled_scenarios
+    advanced_staleness
     test_staleness
     metrics
     variables
