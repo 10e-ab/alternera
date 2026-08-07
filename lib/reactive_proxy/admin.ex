@@ -35,7 +35,7 @@ defmodule ReactiveProxy.Admin do
   def super_admin do
     User
     |> Ash.Query.filter(is_super_admin == true and disabled != true)
-    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.Query.sort(inserted_at: :asc, id: :asc)
     |> Ash.Query.limit(1)
     |> Ash.read(authorize?: false)
     |> case do
@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Admin do
   defp rescue_disabled_super_admin do
     User
     |> Ash.Query.filter(is_super_admin == true)
-    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.Query.sort(inserted_at: :asc, id: :asc)
     |> Ash.Query.limit(1)
     |> Ash.read(authorize?: false)
     |> case do
@@ -147,20 +147,16 @@ defmodule ReactiveProxy.Admin do
   end
 
   defp print_success(user, password) do
-    login =
-      if ReactiveProxy.Licensing.pro?() do
-        "Email:    #{user.email}"
-      else
-        "Username: admin"
-      end
-
+    # A console task cannot know which mode the SERVER runs in (its own env
+    # may differ, e.g. dev defaults REACTIVE_PROXY_PRO=true while the server
+    # was started free) — print both login identifiers instead of guessing.
     IO.puts("""
 
     =====================================
     Admin password reset!
 
     Sign in at /sign-in with:
-      #{login}
+      Username: admin (Free mode) — or Email: #{user.email} (Pro)
       Password: #{password}
 
     All existing sessions for this user have been signed out.
