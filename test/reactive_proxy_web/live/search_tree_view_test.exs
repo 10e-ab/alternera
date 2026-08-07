@@ -155,6 +155,40 @@ defmodule ReactiveProxyWeb.SearchTreeViewTest do
       assert has_element?(view, "#search-tree-exchange-#{exchange.id}")
     end
 
+    test "organize by url groups query-stripped URLs", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      # Same URL with different query strings → one url group; distinct URL → another
+      create_http_exchange(tenant, %{url: "https://urls.example.test/api/items?page=1"})
+      create_http_exchange(tenant, %{url: "https://urls.example.test/api/items?page=2"})
+      create_http_exchange(tenant, %{url: "https://urls.example.test/api/other?x=1"})
+
+      view = mount_tree(conn, user)
+
+      # Replace host+path grouping with url only
+      view |> element("#search-remove-group-key-host") |> render_click()
+      assert_patch(view)
+      view |> element("#search-remove-group-key-path") |> render_click()
+      assert_patch(view)
+      view |> element("#search-add-group-key-form") |> render_change(%{"key" => "url"})
+      path = assert_patch(view)
+      assert path =~ "search_group_by=url"
+
+      items_toggle =
+        group_toggle_selector([{"url", "https://urls.example.test/api/items"}])
+
+      assert has_element?(view, items_toggle)
+      assert group_count(view, items_toggle) == "2"
+
+      # The distinct URL has one exchange → single-exchange collapse, no group
+      refute has_element?(
+               view,
+               group_toggle_selector([{"url", "https://urls.example.test/api/other"}])
+             )
+    end
+
     test "removing all group keys renders a flat leaf list", %{
       conn: conn,
       user: user,
@@ -266,6 +300,34 @@ defmodule ReactiveProxyWeb.SearchTreeViewTest do
       view |> element("#search-remove-group-key-host") |> render_click()
       assert_patch(view)
       view |> element("#search-remove-group-key-path") |> render_click()
+      assert_patch(view)
+      assert leaf_order(view, [ex1, ex3, ex2])
+    end
+
+    test "host and path sorts order leaves by URL parts", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      # Same path on different hosts + differing paths: host order and path
+      # order disagree with each other and with time order.
+      ex1 = create_http_exchange(tenant, %{url: "https://zeta.example.test/aaa"})
+      ex2 = create_http_exchange(tenant, %{url: "https://mid.example.test/zzz"})
+      ex3 = create_http_exchange(tenant, %{url: "https://alpha.example.test/mmm"})
+
+      view = mount_tree(conn, user)
+
+      # Flat list so leaf sorting is isolated from grouping
+      view |> element("#search-remove-group-key-host") |> render_click()
+      assert_patch(view)
+      view |> element("#search-remove-group-key-path") |> render_click()
+      assert_patch(view)
+
+      view |> element("#search-tree-sort-form") |> render_change(%{"sort" => "host"})
+      assert_patch(view)
+      assert leaf_order(view, [ex3, ex2, ex1])
+
+      view |> element("#search-tree-sort-form") |> render_change(%{"sort" => "path"})
       assert_patch(view)
       assert leaf_order(view, [ex1, ex3, ex2])
     end

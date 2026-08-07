@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   @tree_page_size 1000
 
   # Fixed grouping dimensions for the search tree view
-  @tree_dimensions ~w(host path method status)
+  @tree_dimensions ~w(host path url method status)
   @default_tree_group_keys ~w(host path)
 
   # Sentinel used in `?search_group_by=` to mean "user explicitly chose no grouping".
@@ -4759,6 +4759,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp parse_view_mode(_), do: :table
 
   defp parse_tree_sort("url"), do: :url
+  defp parse_tree_sort("host"), do: :host
+  defp parse_tree_sort("path"), do: :path
   defp parse_tree_sort("method"), do: :method
   defp parse_tree_sort("status"), do: :status
   defp parse_tree_sort(_), do: :time
@@ -4767,7 +4769,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp parse_tree_sort_dir("desc", _sort), do: :desc
   defp parse_tree_sort_dir(_, sort), do: default_tree_sort_dir(sort)
 
-  # Time reads naturally newest-first; the field sorts read naturally ascending.
+  # Time reads naturally newest-first; field sorts read naturally ascending.
   defp default_tree_sort_dir(:time), do: :desc
   defp default_tree_sort_dir(_sort), do: :asc
 
@@ -4916,6 +4918,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp tree_leaf_sort_key(:url, exchange), do: String.downcase(exchange.url || "")
 
+  defp tree_leaf_sort_key(:host, exchange),
+    do: String.downcase(tree_group_value("host", exchange))
+
+  defp tree_leaf_sort_key(:path, exchange),
+    do: String.downcase(tree_group_value("path", exchange))
+
   defp tree_leaf_sort_key(:method, exchange),
     do: String.upcase(to_string(exchange.method || ""))
 
@@ -4944,6 +4952,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     case URI.parse(exchange.url || "") do
       %URI{path: path} when is_binary(path) and path != "" -> path
       _ -> "/"
+    end
+  end
+
+  defp tree_group_value("url", exchange) do
+    case tree_display_url(exchange.url) do
+      "" -> "(no url)"
+      url -> url
     end
   end
 
