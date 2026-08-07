@@ -5165,11 +5165,12 @@ defmodule ReactiveProxyWeb.SearchLive do
                   Map.has_key?(@exchange_details, exchange.id)
               }
               id={"search-tree-exchange-details-#{exchange.id}"}
-              class="border-l-2 border-blue-200 dark:border-blue-800 mb-2"
+              class="mb-2"
               style={"margin-left: #{@depth * 20 + 20}px"}
             >
               <.http_exchange_details
                 exchange={Map.fetch!(@exchange_details, exchange.id)}
+                group_toggle_event="toggle_details_group"
                 timezone={@timezone}
                 masking_enabled={@masking_enabled}
                 mask_headers={@mask_headers}

@@ -208,7 +208,14 @@
     </div>
 
     <%!-- Tree view --%>
-    <div :if={@view_mode == :tree} id="search-tree-view" data-palette-section="Tree View">
+    <%!-- data-collapsed-groups drives detail sub-group visibility via CSS,
+          same as on the table container below --%>
+    <div
+      :if={@view_mode == :tree}
+      id="search-tree-view"
+      data-palette-section="Tree View"
+      data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
+    >
       <div id="search-tree" class="space-y-1">
         <%= if @tree_nodes == [] do %>
           <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
