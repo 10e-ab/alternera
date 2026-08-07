@@ -454,176 +454,11 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
           <span :if={!execution.execution_time_us} class="text-gray-400">-</span>
         </:col>
         <:expanded :let={execution}>
-          <.details_grid>
-            <%!-- Left Column: URL Transformation --%>
-            <.details_section title="URL Transformation">
-              <.details_field
-                label="Original URL"
-                value={execution.original_url}
-                id={"copy-original-url-#{execution.id}"}
-                monospace
-                break_all
-                copy
-              />
-
-              <.details_field
-                label="Transformed URL"
-                id={"copy-transformed-url-#{execution.id}"}
-                monospace
-                break_all
-                copy
-                copy_value={execution.transformed_url}
-              >
-                <code class={[
-                  "text-sm break-all",
-                  if(execution.transformed_url != execution.original_url,
-                    do: "text-blue-600 dark:text-blue-400",
-                    else: "text-gray-500 dark:text-gray-400 italic"
-                  )
-                ]}>
-                  {if execution.transformed_url != execution.original_url,
-                    do: execution.transformed_url,
-                    else: "No URL transformation"}
-                </code>
-              </.details_field>
-
-              <.details_collapsible
-                :if={
-                  execution.transformations_applied &&
-                    map_size(execution.transformations_applied) > 0
-                }
-                title={"Transformations Applied (#{map_size(execution.transformations_applied)})"}
-                id={"transformations-#{execution.id}"}
-              >
-                <div class="divide-y divide-gray-200 dark:divide-gray-700">
-                  <%= for {type, details} <- execution.transformations_applied do %>
-                    <div class="py-2 first:pt-0 last:pb-0">
-                      {render_transformation(type, details)}
-                    </div>
-                  <% end %>
-                </div>
-              </.details_collapsible>
-            </.details_section>
-
-            <%!-- Right Column: Execution Info & Rule --%>
-            <.details_section title="Execution Details">
-              <.details_field label="Status">
-                <span
-                  :if={execution.conditions_matched}
-                  class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
-                >
-                  <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Conditions Matched
-                </span>
-                <span
-                  :if={!execution.conditions_matched}
-                  class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
-                >
-                  <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> No Match
-                </span>
-              </.details_field>
-
-              <.details_field :if={is_boolean(execution.success)} label="Result">
-                <span
-                  :if={execution.success}
-                  class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
-                >
-                  <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Success
-                </span>
-                <span
-                  :if={execution.success == false}
-                  class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
-                >
-                  <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Failed
-                </span>
-              </.details_field>
-
-              <.details_field
-                label={"Executed At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-                value={FormatHelpers.format_timestamp(execution.inserted_at, @timezone)}
-                monospace
-              />
-
-              <.details_field :if={execution.method} label="Method">
-                <.method_badge method={execution.method} />
-              </.details_field>
-
-              <.details_field
-                label="Execution Time"
-                value={FormatHelpers.format_duration_us(execution.execution_time_us)}
-              />
-
-              <.details_field
-                label="Execution ID"
-                value={execution.id}
-                id={"copy-execution-id-#{execution.id}"}
-                monospace
-                copy
-              />
-
-              <.details_field
-                :if={execution.exchange_id}
-                label="Exchange ID"
-                value={execution.exchange_id}
-                id={"copy-exchange-id-#{execution.id}"}
-                monospace
-                copy
-              />
-
-              <.details_field
-                :if={execution.request_id}
-                label="Request ID"
-                value={execution.request_id}
-                id={"copy-request-id-#{execution.id}"}
-                monospace
-                copy
-              />
-
-              <.details_field
-                :if={loaded?(execution.routing_rule)}
-                label="Priority"
-                value={to_string(execution.routing_rule.priority)}
-              />
-
-              <.details_field :if={loaded?(execution.routing_rule)} label="Rule Name">
-                <.link
-                  navigate={
-                    build_edit_link("/routing-rules/#{execution.routing_rule.id}/edit", @return_to)
-                  }
-                  class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
-                  data-no-expand
-                >
-                  {execution.routing_rule.name}
-                </.link>
-              </.details_field>
-
-              <.details_field
-                :if={loaded?(execution.routing_rule) && execution.routing_rule.description}
-                label="Rule Description"
-                value={execution.routing_rule.description}
-              />
-
-              <%!-- Error Message --%>
-              <div
-                :if={execution.error_message}
-                class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
-              >
-                <div class="flex">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5"
-                  />
-                  <div class="ml-3">
-                    <h3 class="text-sm font-medium text-red-800 dark:text-red-200">
-                      Execution Error
-                    </h3>
-                    <div class="mt-1 text-sm text-red-700 dark:text-red-300">
-                      {execution.error_message}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </.details_section>
-          </.details_grid>
+          <.rule_execution_details
+            execution={execution}
+            timezone={@timezone}
+            return_to={@return_to}
+          />
         </:expanded>
       </.reactive_expandable_table>
 
@@ -665,6 +500,220 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
         page_event="rules_page_change"
         target={@target}
       />
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the expanded detail view for a single rule execution.
+
+  Shared by the Executions tab on the Routing Rules page (expanded table rows)
+  and the rule-executions modal opened from an HTTP exchange's details.
+  """
+  attr :execution, :map, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :return_to, :string, default: nil
+
+  attr :show_action_buttons, :boolean,
+    default: true,
+    doc:
+      "View Exchange / Edit Rule action row. Hidden in the rule-executions modal, which is opened FROM the exchange and whose footer carries its own Edit Rule action"
+
+  def rule_execution_details(assigns) do
+    ~H"""
+    <div>
+      <.details_grid>
+        <%!-- Left Column: URL Transformation --%>
+        <.details_section title="URL Transformation">
+          <.details_field
+            label="Original URL"
+            value={@execution.original_url}
+            id={"copy-original-url-#{@execution.id}"}
+            monospace
+            break_all
+            copy
+          />
+
+          <.details_field
+            label="Transformed URL"
+            id={"copy-transformed-url-#{@execution.id}"}
+            monospace
+            break_all
+            copy
+            copy_value={@execution.transformed_url}
+          >
+            <code class={[
+              "text-sm break-all",
+              if(@execution.transformed_url != @execution.original_url,
+                do: "text-blue-600 dark:text-blue-400",
+                else: "text-gray-500 dark:text-gray-400 italic"
+              )
+            ]}>
+              {if @execution.transformed_url != @execution.original_url,
+                do: @execution.transformed_url,
+                else: "No URL transformation"}
+            </code>
+          </.details_field>
+
+          <.details_collapsible
+            :if={
+              @execution.transformations_applied &&
+                map_size(@execution.transformations_applied) > 0
+            }
+            title={"Transformations Applied (#{map_size(@execution.transformations_applied)})"}
+            id={"transformations-#{@execution.id}"}
+          >
+            <div class="divide-y divide-gray-200 dark:divide-gray-700">
+              <%= for {type, details} <- @execution.transformations_applied do %>
+                <div class="py-2 first:pt-0 last:pb-0">
+                  {render_transformation(type, details)}
+                </div>
+              <% end %>
+            </div>
+          </.details_collapsible>
+        </.details_section>
+
+        <%!-- Right Column: Execution Info & Rule --%>
+        <.details_section title="Execution Details">
+          <.details_field label="Status">
+            <span
+              :if={@execution.conditions_matched}
+              class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+            >
+              <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Conditions Matched
+            </span>
+            <span
+              :if={!@execution.conditions_matched}
+              class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
+            >
+              <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> No Match
+            </span>
+          </.details_field>
+
+          <.details_field :if={is_boolean(@execution.success)} label="Result">
+            <span
+              :if={@execution.success}
+              class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+            >
+              <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Success
+            </span>
+            <span
+              :if={@execution.success == false}
+              class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
+            >
+              <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Failed
+            </span>
+          </.details_field>
+
+          <.details_field
+            label={"Executed At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+            value={FormatHelpers.format_timestamp(@execution.inserted_at, @timezone)}
+            monospace
+          />
+
+          <.details_field :if={@execution.method} label="Method">
+            <.method_badge method={@execution.method} />
+          </.details_field>
+
+          <.details_field
+            label="Execution Time"
+            value={FormatHelpers.format_duration_us(@execution.execution_time_us)}
+          />
+
+          <.details_field
+            label="Execution ID"
+            value={@execution.id}
+            id={"copy-execution-id-#{@execution.id}"}
+            monospace
+            copy
+          />
+
+          <.details_field
+            :if={@execution.exchange_id}
+            label="Exchange ID"
+            value={@execution.exchange_id}
+            id={"copy-exchange-id-#{@execution.id}"}
+            monospace
+            copy
+          />
+
+          <.details_field
+            :if={@execution.request_id}
+            label="Request ID"
+            value={@execution.request_id}
+            id={"copy-request-id-#{@execution.id}"}
+            monospace
+            copy
+          />
+
+          <.details_field
+            :if={loaded?(@execution.routing_rule)}
+            label="Priority"
+            value={to_string(@execution.routing_rule.priority)}
+          />
+
+          <.details_field :if={loaded?(@execution.routing_rule)} label="Rule Name">
+            <.link
+              navigate={
+                build_edit_link("/routing-rules/#{@execution.routing_rule.id}/edit", @return_to)
+              }
+              class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+              data-no-expand
+            >
+              {@execution.routing_rule.name}
+            </.link>
+          </.details_field>
+
+          <.details_field
+            :if={loaded?(@execution.routing_rule) && @execution.routing_rule.description}
+            label="Rule Description"
+            value={@execution.routing_rule.description}
+          />
+
+          <%!-- Error Message --%>
+          <div
+            :if={@execution.error_message}
+            class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
+          >
+            <div class="flex">
+              <.icon
+                name="hero-exclamation-triangle"
+                class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5"
+              />
+              <div class="ml-3">
+                <h3 class="text-sm font-medium text-red-800 dark:text-red-200">
+                  Execution Error
+                </h3>
+                <div class="mt-1 text-sm text-red-700 dark:text-red-300">
+                  {@execution.error_message}
+                </div>
+              </div>
+            </div>
+          </div>
+        </.details_section>
+      </.details_grid>
+
+      <div
+        :if={@show_action_buttons && (loaded?(@execution.routing_rule) || @execution.exchange_id)}
+        class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 flex items-center gap-3"
+      >
+        <.link
+          :if={@execution.exchange_id}
+          navigate={"/search?exchange_id=#{@execution.exchange_id}"}
+          data-no-expand
+          class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+        >
+          <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-2" /> View Exchange
+        </.link>
+        <.link
+          :if={loaded?(@execution.routing_rule)}
+          navigate={build_edit_link("/routing-rules/#{@execution.routing_rule.id}/edit", @return_to)}
+          data-no-expand
+          class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+        >
+          <.icon name="hero-pencil" class="w-4 h-4 mr-2" /> Edit Rule
+        </.link>
+      </div>
     </div>
     """
   end

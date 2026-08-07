@@ -452,6 +452,13 @@ config :reactive_proxy,
         max_buffer_size: 100,
         max_message_age: 10
       },
+      # Test (mock/spy) executions - low volume stream
+      test_executions: %{
+        enabled: true,
+        batch_interval: 200,
+        max_buffer_size: 100,
+        max_message_age: 10
+      },
       # Passthrough statistics - low volume periodic updates
       passthrough_stats: %{
         enabled: true,

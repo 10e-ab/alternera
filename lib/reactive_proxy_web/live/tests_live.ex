@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Features
+  alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Testing.ProbeExecutor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
@@ -57,6 +58,13 @@ defmodule ReactiveProxyWeb.TestsLive do
     socket =
       if connected?(socket) do
         Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:tests")
+
+        # Live test-execution updates for the Executions tab (batched via
+        # StreamBuffer). handle_params activates/deactivates the stream
+        # based on the visible tab.
+        if tenant_id do
+          ReactiveProxy.StreamBuffer.subscribe([test_executions_stream(tenant_id)], self())
+        end
 
         socket
         |> VisibilityHook.attach(
@@ -111,8 +119,9 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:show_history_modal, false)
       |> assign(:selected_test, nil)
       |> assign(:timezone, current_user.timezone || "UTC")
-      # Tab navigation state
-      |> assign(:active_tab, "mocks_spies")
+      # Tab navigation state - nil until handle_params resolves the tests_tab
+      # param, so the first handle_params always syncs the active streams
+      |> assign(:active_tab, nil)
       |> assign(:tabs, enabled_tabs())
       # Feature flags
       |> assign(:probes_enabled, Features.probes_enabled?())
@@ -188,6 +197,8 @@ defmodule ReactiveProxyWeb.TestsLive do
         _ -> :index
       end
 
+    tab_changed = active_tab != socket.assigns.active_tab
+
     # Store the URL params so we can use them for navigation links
     socket =
       socket
@@ -204,9 +215,73 @@ defmodule ReactiveProxyWeb.TestsLive do
         if active_tab in ["mocks", "spies"], do: load_compilation_status(s), else: s
       end)
 
+    socket =
+      if tab_changed do
+        sync_test_execution_streams(socket, active_tab)
+      else
+        socket
+      end
+
+    # Shared `paused` URL param (same key the monitor uses) is the source of
+    # truth for the Executions tab pause state.
+    socket = sync_executions_pause(socket, params["paused"] == "true")
+
     # Note: Tests are loaded by TestsListTab component, not here (avoids duplicate loading)
 
     {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  end
+
+  # Apply a `paused` URL-param change: update StreamBuffer delivery and inform
+  # the Executions tab component. On the very first handle_params the component
+  # is not rendered yet — it initializes from the `initial_paused` prop instead
+  # (hence the `previous != nil` guard).
+  defp sync_executions_pause(socket, new_paused) do
+    previous = socket.assigns[:executions_paused]
+
+    if previous == new_paused do
+      socket
+    else
+      if connected?(socket) and socket.assigns.tenant_id do
+        ReactiveProxy.StreamBuffer.update_pause_state(
+          self(),
+          test_executions_stream(socket.assigns.tenant_id),
+          new_paused
+        )
+      end
+
+      if previous != nil and socket.assigns.active_tab == "executions" do
+        send_update(ExecutionsTab, id: "executions-tab", set_paused: new_paused)
+      end
+
+      assign(socket, :executions_paused, new_paused)
+    end
+  end
+
+  @impl true
+  def terminate(_reason, socket) do
+    if connected?(socket) do
+      ReactiveProxy.StreamBuffer.unsubscribe(self())
+    end
+
+    :ok
+  end
+
+  defp test_executions_stream(tenant_id) do
+    StreamTypes.test_executions(StreamTypes.normalize_tenant_id(tenant_id))
+  end
+
+  # Only consume the test_executions stream while the Executions tab is visible
+  defp sync_test_execution_streams(socket, tab) do
+    if connected?(socket) and socket.assigns.tenant_id do
+      streams =
+        if tab == "executions",
+          do: [test_executions_stream(socket.assigns.tenant_id)],
+          else: []
+
+      ReactiveProxy.StreamBuffer.update_active_streams(self(), streams)
+    end
+
+    socket
   end
 
   defp load_filters_from_params(params) do
@@ -2083,6 +2158,24 @@ defmodule ReactiveProxyWeb.TestsLive do
       end
 
     {:noreply, socket}
+  end
+
+  # Batched test executions from StreamBuffer - forward to the Executions tab
+  def handle_info({:stream_batch, stream_type, batch}, socket) do
+    if StreamTypes.extract_base_type(stream_type) == :test_executions and
+         socket.assigns.active_tab == "executions" do
+      send_update(ExecutionsTab, id: "executions-tab", execution_batch: batch)
+    end
+
+    {:noreply, socket}
+  end
+
+  # Pause/resume from the Executions tab - sync the shared `paused` URL param;
+  # handle_params then applies the StreamBuffer pause state.
+  def handle_info({:test_executions_pause_changed, paused}, socket) do
+    url_params = Map.put(socket.assigns.url_params, "paused", to_string(paused))
+
+    {:noreply, push_patch(socket, to: build_current_uri(url_params), replace: true)}
   end
 
   # Catch-all for unexpected messages - helps diagnose wake-up issues

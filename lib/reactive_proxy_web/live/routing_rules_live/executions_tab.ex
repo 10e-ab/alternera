@@ -69,6 +69,26 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
     {:ok, do_clear_rules_filters(socket)}
   end
 
+  # Pause state pushed down from the parent when the shared `paused` URL param
+  # changes (e.g. back/forward navigation). Idempotent — toggle_pause already
+  # applied the flip locally for the common button-click case.
+  def update(%{set_paused: paused}, socket) do
+    cond do
+      paused == socket.assigns.paused ->
+        {:ok, socket}
+
+      paused ->
+        {:ok, assign(socket, :paused, true)}
+
+      true ->
+        {:ok,
+         socket
+         |> assign(:paused, false)
+         |> assign(:pending_updates, 0)
+         |> load_rule_executions()}
+    end
+  end
+
   def update(%{set_time_range: :custom}, socket) do
     {:ok,
      socket
@@ -139,6 +159,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.ExecutionsTab do
       |> assign(:rules_custom_range, initial_time_range == :custom)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
+      |> assign(:paused, assigns[:initial_paused] || false)
       |> load_rule_executions()
     end
   end

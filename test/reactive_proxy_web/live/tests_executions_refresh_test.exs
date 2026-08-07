@@ -34,6 +34,6 @@ defmodule ReactiveProxyWeb.TestsExecutionsRefreshTest do
     |> element("#test-executions-refresh")
     |> render_click()
 
-    assert has_element?(view, "#executions-list")
+    assert has_element?(view, "#test-executions-table")
   end
 end

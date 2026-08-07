@@ -49,6 +49,7 @@ defmodule ReactiveProxy.StreamBuffer do
   - `:websocket_messages` - WebSocket message events
   - `:certificate_errors` - SSL certificate errors
   - `:rule_executions` - Routing rule applications
+  - `:test_executions` - Test (mock/spy) executions
   - `:passthrough_stats` - Statistics updates
   - `:rate_limit_stats` - Rate limiting statistics and mode changes
 
@@ -181,6 +182,7 @@ defmodule ReactiveProxy.StreamBuffer do
     :websocket_messages,
     :certificate_errors,
     :rule_executions,
+    :test_executions,
     :passthrough_stats,
     :rate_limit_stats,
     :metrics_snapshots,

@@ -784,12 +784,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Match on the ORIGINAL client-facing request (pre-rewrite), the same
     # identity recording and auto-mock creation use — see
     # `with_original_identity/2`.
-    rule_request = with_original_identity(build_rule_request(state, parsed), parsed)
+    #
+    # Pre-generate the exchange record id and expose it as `request[:id]` so a
+    # mock execution recorded inside TestExecutor links to the exchange row
+    # (`test_executions.http_exchange_id`). On a mock match the SAME id becomes
+    # the recording record_id (see `start_mock_recording/2`); for spy/no-match
+    # it is unused. Mirrors `H2HolderCodec.run_test_executor/4`.
+    exchange_record_id = Uniq.UUID.uuid7()
+
+    rule_request =
+      state
+      |> build_rule_request(parsed)
+      |> with_original_identity(parsed)
+      |> Map.put(:id, exchange_record_id)
 
     try do
       case TestExecutor.execute(rule_request, state.tenant_id) do
         {:ok, mock_response} ->
-          serve_url_header_mock(state, parsed, mock_response)
+          serve_url_header_mock(
+            state,
+            Map.put(parsed, :mock_exchange_record_id, exchange_record_id),
+            mock_response
+          )
 
         {:spy_and_continue, spy_info} ->
           # T103: spy match at HEADERS time (URL/header-only assertions).
@@ -1074,7 +1090,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     Recording.start_stream(
       request_headers: pseudo ++ recorded_request_headers(parsed),
-      record_id: Uniq.UUID.uuid7(),
+      # Reuse the id pre-generated before TestExecutor ran (when present) so
+      # the mock's test_executions row links to this exchange.
+      record_id: Map.get(parsed, :mock_exchange_record_id) || Uniq.UUID.uuid7(),
       url: url,
       on_overflow: overflow_strategy_for(state.tenant_id, url),
       threshold: BodyStorage.inline_threshold(),
@@ -4281,18 +4299,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           <<>>
       end
 
+    # Pre-generated exchange id — see `maybe_serve_url_header_mock/2` for why.
+    exchange_record_id = Uniq.UUID.uuid7()
+
     rule_request =
       state
       |> build_rule_request(parsed)
       |> with_original_identity(parsed)
       |> Map.put(:body, body)
+      |> Map.put(:id, exchange_record_id)
 
     try do
       case TestExecutor.execute(rule_request, state.tenant_id) do
         {:ok, mock_response} ->
           # Body-matcher mock fired. Stash on parsed for
           # `inspect_body_then_forward/2` to serve pre-upstream.
-          Map.put(parsed, :body_mock, mock_response)
+          parsed
+          |> Map.put(:body_mock, mock_response)
+          |> Map.put(:mock_exchange_record_id, exchange_record_id)
 
         {:spy_and_continue, spy_info} ->
           # Body-matcher spy: upgrade spy_info (or replace the HEADERS-

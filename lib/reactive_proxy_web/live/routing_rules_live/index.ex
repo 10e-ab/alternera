@@ -207,11 +207,41 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
         socket
       end
 
+    # Shared `paused` URL param (same key the monitor uses) is the source of
+    # truth for the Executions tab pause state.
+    socket = sync_executions_pause(socket, params["paused"] == "true")
+
     socket =
       socket
       |> apply_action(socket.assigns.live_action, params)
 
     {:noreply, socket}
+  end
+
+  # Apply a `paused` URL-param change: update StreamBuffer delivery and inform
+  # the Executions tab component. On the very first handle_params the component
+  # is not rendered yet — it initializes from the `initial_paused` prop instead
+  # (hence the `previous != nil` guard).
+  defp sync_executions_pause(socket, new_paused) do
+    previous = socket.assigns[:executions_paused]
+
+    if previous == new_paused do
+      socket
+    else
+      if connected?(socket) and socket.assigns.tenant_id do
+        ReactiveProxy.StreamBuffer.update_pause_state(
+          self(),
+          rule_executions_stream(socket.assigns.tenant_id),
+          new_paused
+        )
+      end
+
+      if previous != nil and socket.assigns.active_tab == "executions" do
+        send_update(ExecutionsTab, id: "rule-executions-tab", set_paused: new_paused)
+      end
+
+      assign(socket, :executions_paused, new_paused)
+    end
   end
 
   @impl true
@@ -1340,14 +1370,20 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
     {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
   end
 
-  # Pause/resume from the Executions tab - update StreamBuffer pause state
+  # Pause/resume from the Executions tab - sync the shared `paused` URL param;
+  # handle_params then applies the StreamBuffer pause state.
   def handle_info({:rule_executions_pause_changed, paused}, socket) do
-    if socket.assigns.tenant_id do
-      stream = rule_executions_stream(socket.assigns.tenant_id)
-      ReactiveProxy.StreamBuffer.update_pause_state(self(), stream, paused)
-    end
+    current_uri = socket.assigns[:current_uri] || "/routing-rules"
 
-    {:noreply, socket}
+    existing_params =
+      case URI.parse(current_uri) do
+        %URI{query: nil} -> %{}
+        %URI{query: q} -> URI.decode_query(q)
+      end
+
+    updated_params = Map.put(existing_params, "paused", to_string(paused))
+
+    {:noreply, push_patch(socket, to: rules_path_with_params(updated_params), replace: true)}
   end
 
   # Catch-all for unexpected messages - helps diagnose wake-up issues

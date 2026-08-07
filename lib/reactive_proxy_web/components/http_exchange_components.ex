@@ -779,25 +779,65 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     <% end %>
                   </div>
                 <% end %>
+                <button
+                  type="button"
+                  id={"show-rule-executions-#{@full_exchange.id}"}
+                  phx-click="show_rule_executions"
+                  phx-value-exchange-id={@full_exchange.id}
+                  phx-target={@target}
+                  data-no-expand
+                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+                >
+                  <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
+                </button>
               </div>
               <div class="mt-1">
-                <ul class="space-y-1">
+                <ul class="space-y-2">
                   <%= for rule_info <- applied_rules_info do %>
-                    <li class="flex items-center gap-2">
-                      <.icon
-                        name="hero-cog-8-tooth"
-                        class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
-                      />
-                      <.link
-                        :if={rule_info.id}
-                        navigate={build_edit_link("/routing-rules/#{rule_info.id}/edit", @return_to)}
-                        class="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
-                      >
-                        {rule_info.name}
-                      </.link>
-                      <span :if={!rule_info.id} class="text-sm text-gray-600 dark:text-gray-400">
-                        {rule_info.name}
-                      </span>
+                    <li>
+                      <div class="flex items-center gap-2">
+                        <.icon
+                          name="hero-cog-8-tooth"
+                          class="w-3.5 h-3.5 text-gray-400 dark:text-gray-500 flex-shrink-0"
+                        />
+                        <span class={[
+                          "text-sm",
+                          if(rule_info.id,
+                            do: "text-gray-700 dark:text-gray-300",
+                            else: "text-gray-600 dark:text-gray-400"
+                          )
+                        ]}>
+                          {rule_info.name}
+                        </span>
+                      </div>
+                      <div :if={rule_info.id} class="mt-0.5 ml-5">
+                        <span class="text-xs font-medium text-gray-600 dark:text-gray-400">
+                          Rule ID:
+                        </span>
+                        <div class="mt-0.5 flex items-center gap-2">
+                          <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">
+                            {rule_info.id}
+                          </code>
+                          <button
+                            type="button"
+                            phx-hook="CopyContent"
+                            id={"copy-rule-id-expanded-#{rule_info.id}-#{@full_exchange.id}"}
+                            data-copy-text={rule_info.id}
+                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                            title="Copy rule ID to clipboard"
+                          >
+                            <.icon name="hero-clipboard-document" class="w-3 h-3" />
+                          </button>
+                          <.link
+                            navigate={
+                              build_edit_link("/routing-rules/#{rule_info.id}/edit", @return_to)
+                            }
+                            class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+                          >
+                            <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
+                          </.link>
+                        </div>
+                      </div>
                     </li>
                   <% end %>
                 </ul>

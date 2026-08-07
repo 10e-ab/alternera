@@ -31,10 +31,21 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     test_id = get_field(execution, :test_id)
     execution_result = get_field(execution, :execution_result)
 
+    # Lightweight badge update for the tests list tab
     Phoenix.PubSub.broadcast(
       ReactiveProxy.PubSub,
       "tenant:#{tenant_id}:tests",
       {:test_execution, test_id, execution_result}
+    )
+
+    # Full execution for the live-updating Executions tab (batched via StreamBuffer)
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.test_executions(tenant_id_str)
+
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:test_execution, execution},
+      %{tenant_id: tenant_id_str}
     )
   end
 

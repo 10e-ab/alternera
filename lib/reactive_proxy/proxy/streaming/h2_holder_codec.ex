@@ -828,7 +828,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:mock, mock_response} ->
         test_response = TestExecutor.create_response(mock_response)
         payload = response_to_mock_payload(test_response)
-        serve_mock_stream(state, sid, decoded, payload, end_stream?)
+
+        serve_mock_stream(
+          state,
+          sid,
+          decoded,
+          payload,
+          end_stream?,
+          mock_test_meta_from(mock_response)
+        )
 
       {:spy, spy_info} ->
         state = put_spy_info(state, sid, spy_info)
@@ -1114,7 +1122,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # Drop the deferred entry; serve_mock_stream rebuilds it.
             state = %{state | streams: Map.delete(state.streams, sid)}
             state = %{state | streams_total: state.streams_total - 1}
-            serve_mock_stream(state, sid, headers, payload, true)
+
+            serve_mock_stream(
+              state,
+              sid,
+              headers,
+              payload,
+              true,
+              mock_test_meta_from(mock_response)
+            )
 
           {:spy, spy_info} ->
             # Body-matched spy on a deferred stream: stash the spy info (the
@@ -1832,16 +1848,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   def run_test_executor(%{tenant_id: nil}, _headers, _body, _original_decoded), do: :no_mock
 
   def run_test_executor(state, headers, body, original_decoded) do
+    # Pre-generate the exchange record id and expose it as `request[:id]` so a
+    # mock execution recorded inside TestExecutor links to the exchange row
+    # (`test_executions.http_exchange_id`). On a mock match the SAME id must be
+    # used as the recording `record_id` (see `serve_mock_stream/6`); for
+    # spy/no-match it is simply unused. Without this, mock executions record
+    # `http_exchange_id: nil` and the UI can't cross-link them.
+    exchange_record_id = Uniq.UUID.uuid7()
+
     rule_request =
       state
       |> build_rule_request(headers)
       |> with_original_identity(original_decoded)
       |> Map.put(:body, body)
+      |> Map.put(:id, exchange_record_id)
 
     try do
       case TestExecutor.execute(rule_request, state.tenant_id) do
         {:ok, mock_response} ->
-          {:mock, mock_response}
+          {:mock, Map.put(mock_response, :exchange_record_id, exchange_record_id)}
 
         {:spy_and_continue, spy_info} ->
           {:spy, Map.put(spy_info, :rule_request, rule_request)}
@@ -1996,7 +2021,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # payload while continuing to ack flow control. Releases (emitting the
   # synthetic exchange recording) when the inbound side reaches end_stream.
 
-  defp serve_mock_stream(state, sid, request_headers, mock_payload, inbound_end_stream?) do
+  defp serve_mock_stream(
+         state,
+         sid,
+         request_headers,
+         mock_payload,
+         inbound_end_stream?,
+         mock_test_meta \\ nil
+       ) do
     %{status: status, headers: mock_headers, body: body} =
       Map.merge(%{headers: %{}, body: <<>>}, mock_payload)
 
@@ -2040,10 +2072,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         request_content_type = h2_header_value(request_headers, "content-type")
 
+        # Reuse the id pre-generated in `run_test_executor/4` (threaded via
+        # mock_test_meta) so the mock's test_executions row links here.
+        record_id =
+          (mock_test_meta && Map.get(mock_test_meta, :exchange_record_id)) || Uniq.UUID.uuid7()
+
         rec =
           Recording.start_stream(
             request_headers: recorded_headers,
-            record_id: Uniq.UUID.uuid7(),
+            record_id: record_id,
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
             threshold: BodyStorage.inline_threshold(),
@@ -2064,7 +2101,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           rec: rec,
           rule_meta: rule_meta,
           spy_info: spy_info,
-          original_decoded: original_decoded
+          original_decoded: original_decoded,
+          mock_test_meta: mock_test_meta
         }
 
         state = %{
@@ -5110,10 +5148,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # `upstream_protocol` unset would do: Recording defaults it to HTTP/2).
         # Parity with H1PoolForwarder.emit_mock_recording/3.
         Map.get(stream, :mock_served?, false) ->
+          # T103 parity with H1PoolForwarder.emit_mock_recording/3: thread the
+          # matched mock test's id so the exchange records `test_executed:
+          # true` + `executed_test_id` (mocks have no `spy_test_info`).
+          mock_meta = Map.get(stream, :mock_test_meta) || %{}
+
           base
           |> Map.put(:upstream_protocol, nil)
           |> Map.put(:alpn_protocol, nil)
           |> Map.put(:outbound_connection_id, nil)
+          |> Map.put(:executed_test_id, Map.get(mock_meta, :test_id))
+          |> Map.put(:test_execution_id, Map.get(mock_meta, :test_execution_id))
 
         Map.get(stream, :bridge_translator) ->
           Map.put(base, :upstream_protocol, "HTTP/1.1")
@@ -5154,6 +5199,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp build_spy_test_info(_), do: nil
+
+  # Extract the matched test's id + execution id from a TestExecutor mock
+  # response so the mock-serve recording can stamp `executed_test_id`.
+  # Mirrors `H1PoolForwarder.stash_mock_test_meta/2`; tolerant of a missing
+  # `:metadata` map (e.g. rule-defined mocks, which have no test).
+  defp mock_test_meta_from(mock_response) do
+    meta = Map.get(mock_response, :metadata) || %{}
+
+    %{
+      test_id: Map.get(meta, :test_id),
+      test_execution_id: Map.get(meta, :test_execution_id),
+      # Stamped by `run_test_executor/4` — must become the recording record_id
+      # so the execution row's `http_exchange_id` points at a real exchange.
+      exchange_record_id: Map.get(mock_response, :exchange_record_id)
+    }
+  end
 
   defp alpn_for_entry(:h2_alpn), do: "h2"
   defp alpn_for_entry(:h2c), do: nil

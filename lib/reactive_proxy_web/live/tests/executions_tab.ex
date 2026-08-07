@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   require Logger
   require Ash.Query
   import ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxy.StreamTypes
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
@@ -26,7 +27,10 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
      |> assign(:current_page, 1)
      |> assign(:per_page, @page_size)
      |> assign(:total_pages, 0)
-     |> assign(:selected_execution, nil)
+     |> assign(:paused, false)
+     |> assign(:pending_updates, 0)
+     |> assign(:new_executions_count, 0)
+     |> assign(:expanded_rows, MapSet.new())
      |> assign(:filters, %{
        "result" => "all",
        "type" => "all",
@@ -47,6 +51,41 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> stream(:executions, [], reset: true)}
+  end
+
+  def update(%{execution_batch: batch}, socket) do
+    # Handle batched test executions forwarded from the parent LiveView
+    {:ok, process_execution_batch(socket, batch)}
+  end
+
+  # Pause state pushed down from the parent when the shared `paused` URL param
+  # changes (e.g. back/forward navigation). Idempotent — toggle_pause already
+  # applied the flip locally for the common button-click case.
+  def update(%{set_paused: paused}, socket) do
+    cond do
+      paused == socket.assigns.paused ->
+        {:ok, socket}
+
+      paused ->
+        {:ok, assign(socket, :paused, true)}
+
+      true ->
+        {:ok,
+         socket
+         |> assign(:paused, false)
+         |> assign(:pending_updates, 0)
+         |> load_executions()}
+    end
+  end
+
+  def update(%{expand_row: row_id}, socket) do
+    expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  def update(%{collapse_row: row_id}, socket) do
+    expanded_rows = MapSet.delete(socket.assigns.expanded_rows, row_id)
+    {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
   def update(%{set_time_range: :custom}, socket) do
@@ -101,8 +140,8 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
         socket =
           socket
           |> assign(:initialized, true)
+          |> assign(:paused, assigns[:initial_paused] || false)
           |> apply_url_params(assigns[:url_params] || %{})
-          |> subscribe_to_updates()
 
         if map_size(socket.assigns.filter_errors) == 0 do
           load_executions(socket)
@@ -197,16 +236,6 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   end
 
   defp maybe_put_param(params, key, value, _default), do: Map.put(params, key, value)
-
-  defp subscribe_to_updates(socket) do
-    tenant_id = socket.assigns.tenant_id
-
-    if Phoenix.LiveView.connected?(socket) do
-      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:test_executions")
-    end
-
-    socket
-  end
 
   defp load_executions(socket) do
     tenant_id = socket.assigns.tenant_id
@@ -396,95 +425,130 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     {:noreply, assign(socket, :filters_collapsed, !socket.assigns.filters_collapsed)}
   end
 
-  def handle_event("show_details", %{"id" => id}, socket) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+  def handle_event("toggle_pause", _params, socket) do
+    new_paused = !socket.assigns.paused
 
-    case Ash.get(TestExecution, id,
-           load: [:test_name, :test_type, :test],
-           actor: current_user,
-           tenant: tenant_id
-         ) do
-      {:ok, execution} ->
-        execution = enrich_assertion_results(execution)
-        {:noreply, assign(socket, :selected_execution, execution)}
-
-      {:error, error} ->
-        Logger.error("Failed to load execution #{id}: #{inspect(error)}")
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("close_modal", _params, socket) do
-    {:noreply, assign(socket, :selected_execution, nil)}
-  end
-
-  def handle_event("enable_normalize_json", %{"assertion-id" => assertion_id}, socket) do
-    execution = socket.assigns.selected_execution
-    test = execution.test
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-
-    if is_nil(test) do
-      Logger.error("[ExecutionsTab] Cannot enable normalize_json: test not loaded")
-      {:noreply, notify_error(socket, "Could not load test")}
-    else
-      updated_assertions =
-        enable_normalize_json_on_assertion(test.assertions, assertion_id)
-
-      if updated_assertions == test.assertions do
-        {:noreply, notify_error(socket, "Assertion not found in test")}
+    socket =
+      if new_paused do
+        assign(socket, :paused, true)
       else
-        case Test.update(test, %{assertions: updated_assertions},
-               tenant: tenant_id,
-               actor: current_user
-             ) do
-          {:ok, _updated_test} ->
-            {:noreply, notify_success(socket, "JSON normalization enabled on assertion")}
-
-          {:error, error} ->
-            Logger.error("[ExecutionsTab] Failed to enable normalize_json: #{inspect(error)}")
-            {:noreply, notify_error(socket, "Failed to update assertion")}
-        end
+        socket
+        |> assign(:paused, false)
+        |> assign(:pending_updates, 0)
+        |> load_executions()
       end
+
+    # Notify parent to update StreamBuffer pause state
+    send(self(), {:test_executions_pause_changed, new_paused})
+
+    {:noreply, socket}
+  end
+
+  # Server-side row expansion (reactive_expandable_table)
+  def handle_event("toggle_expand", %{"id" => id}, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, id) do
+        MapSet.delete(expanded_rows, id)
+      else
+        MapSet.put(expanded_rows, id)
+      end
+
+    socket = assign(socket, :expanded_rows, expanded_rows)
+
+    # Stream rows don't re-render when assigns change, so re-insert the row on
+    # BOTH expand and collapse - otherwise the expanded panel never shows/hides.
+    # The refetch also loads the :test relationship and enriches assertion
+    # results (the data the old details modal loaded on demand).
+    socket =
+      case Ash.get(TestExecution, id,
+             load: [:test_name, :test_type, :test],
+             actor: socket.assigns.current_user,
+             tenant: socket.assigns.tenant_id
+           ) do
+        {:ok, execution} ->
+          stream_insert(socket, :executions, enrich_assertion_results(execution))
+
+        {:error, error} ->
+          Logger.error(
+            "[ExecutionsTab] Failed to load execution #{id} for row expansion: #{inspect(error)}"
+          )
+
+          notify_error(socket, "Failed to load execution details")
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event(
+        "enable_normalize_json",
+        %{"assertion-id" => assertion_id, "execution-id" => execution_id},
+        socket
+      ) do
+    current_user = socket.assigns.current_user
+    tenant_id = socket.assigns.tenant_id
+
+    case load_test_for_execution(execution_id, socket) do
+      {:ok, test} ->
+        updated_assertions =
+          enable_normalize_json_on_assertion(test.assertions, assertion_id)
+
+        if updated_assertions == test.assertions do
+          {:noreply, notify_error(socket, "Assertion not found in test")}
+        else
+          case Test.update(test, %{assertions: updated_assertions},
+                 tenant: tenant_id,
+                 actor: current_user
+               ) do
+            {:ok, _updated_test} ->
+              {:noreply, notify_success(socket, "JSON normalization enabled on assertion")}
+
+            {:error, error} ->
+              Logger.error("[ExecutionsTab] Failed to enable normalize_json: #{inspect(error)}")
+              {:noreply, notify_error(socket, "Failed to update assertion")}
+          end
+        end
+
+      {:error, _reason} ->
+        {:noreply, notify_error(socket, "Could not load test")}
     end
   end
 
   def handle_event(
         "update_assertion",
-        %{"assertion-id" => assertion_id, "actual" => actual},
+        %{"assertion-id" => assertion_id, "execution-id" => execution_id, "actual" => actual},
         socket
       ) do
-    execution = socket.assigns.selected_execution
-    test = execution.test
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
-    if is_nil(test) do
-      Logger.error("[ExecutionsTab] Cannot update assertion: test not loaded")
-      {:noreply, notify_error(socket, "Could not load test")}
-    else
-      # Parse actual value (it may be a JSON string)
-      parsed_actual = parse_actual_value(actual)
+    case load_test_for_execution(execution_id, socket) do
+      {:ok, test} ->
+        # Parse actual value (it may be a JSON string)
+        parsed_actual = parse_actual_value(actual)
 
-      # Update the assertion's value in the test's assertions structure
-      updated_assertions = update_assertion_value(test.assertions, assertion_id, parsed_actual)
+        # Update the assertion's value in the test's assertions structure
+        updated_assertions = update_assertion_value(test.assertions, assertion_id, parsed_actual)
 
-      if updated_assertions == test.assertions do
-        {:noreply, notify_error(socket, "Assertion not found in test")}
-      else
-        case Test.update(test, %{assertions: updated_assertions},
-               tenant: tenant_id,
-               actor: current_user
-             ) do
-          {:ok, _updated_test} ->
-            {:noreply, notify_success(socket, "Assertion updated to match actual value")}
+        if updated_assertions == test.assertions do
+          {:noreply, notify_error(socket, "Assertion not found in test")}
+        else
+          case Test.update(test, %{assertions: updated_assertions},
+                 tenant: tenant_id,
+                 actor: current_user
+               ) do
+            {:ok, _updated_test} ->
+              {:noreply, notify_success(socket, "Assertion updated to match actual value")}
 
-          {:error, error} ->
-            Logger.error("[ExecutionsTab] Failed to update assertion: #{inspect(error)}")
-            {:noreply, notify_error(socket, "Failed to update assertion")}
+            {:error, error} ->
+              Logger.error("[ExecutionsTab] Failed to update assertion: #{inspect(error)}")
+              {:noreply, notify_error(socket, "Failed to update assertion")}
+          end
         end
-      end
+
+      {:error, _reason} ->
+        {:noreply, notify_error(socket, "Could not load test")}
     end
   end
 
@@ -495,6 +559,14 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       socket
       |> assign(:current_page, page)
       |> load_executions()
+      # Reset counter when navigating to page 1
+      |> then(fn socket ->
+        if page == 1 do
+          assign(socket, :new_executions_count, 0)
+        else
+          socket
+        end
+      end)
 
     {:noreply, socket}
   end
@@ -503,15 +575,136 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     {:noreply, load_executions(socket)}
   end
 
-  # Handle PubSub updates
-  def handle_info({:new_test_execution, _execution}, socket) do
-    # Reload to get latest executions
-    {:noreply, load_executions(socket)}
+  # Helper functions
+
+  # Batched real-time execution handling (StreamBuffer, forwarded by parent)
+
+  defp process_execution_batch(socket, batch) do
+    tenant_id = socket.assigns.tenant_id
+
+    # Process each message in the batch
+    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
+      case message do
+        {:test_execution, execution} ->
+          # Verify tenant isolation (tenant_id may arrive as a 16-byte binary UUID)
+          execution_tenant_id = StreamTypes.normalize_tenant_id(execution.tenant_id)
+          current_tenant_id = StreamTypes.normalize_tenant_id(tenant_id)
+
+          if not is_nil(current_tenant_id) and execution_tenant_id == current_tenant_id do
+            case load_execution_for_stream(execution.id, acc_socket) do
+              {:ok, loaded_execution} -> handle_live_execution(acc_socket, loaded_execution)
+              {:error, _reason} -> acc_socket
+            end
+          else
+            acc_socket
+          end
+
+        _ ->
+          acc_socket
+      end
+    end)
   end
 
-  def handle_info(_msg, socket), do: {:noreply, socket}
+  # Refetch the record so the :test_name/:test_type display calculations are
+  # loaded (the broadcast payload is a plain map without them). The DB row is
+  # written by a batched buffer, so a rare not-yet-visible race is possible -
+  # log and skip the message; the row still appears on the next manual refresh.
+  defp load_execution_for_stream(execution_id, socket) do
+    case Ash.get(TestExecution, execution_id,
+           load: [:test_name, :test_type],
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.tenant_id
+         ) do
+      {:ok, execution} ->
+        {:ok, execution}
 
-  # Helper functions
+      {:error, error} ->
+        Logger.warning(
+          "[ExecutionsTab] Failed to load live test execution #{execution_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp handle_live_execution(socket, execution) do
+    cond do
+      socket.assigns.paused ->
+        assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
+
+      socket.assigns.current_page == 1 ->
+        # Check if the execution passes current filters before inserting
+        if execution_passes_filters?(execution, socket.assigns.filters) do
+          socket
+          |> stream_insert(:executions, execution, at: 0, limit: @page_size)
+          |> increment_execution_counts()
+        else
+          socket
+        end
+
+      true ->
+        # Not on page 1 - just increment the new executions counter
+        assign(socket, :new_executions_count, socket.assigns.new_executions_count + 1)
+    end
+  end
+
+  defp increment_execution_counts(socket) do
+    total_count = socket.assigns.total_count + 1
+
+    socket
+    |> assign(:total_count, total_count)
+    |> assign(:displayed_count, min(socket.assigns.displayed_count + 1, socket.assigns.per_page))
+    |> assign(:total_pages, max(1, ceil(total_count / socket.assigns.per_page)))
+  end
+
+  # Check if a test execution passes all current filters (for real-time updates)
+  defp execution_passes_filters?(execution, filters) do
+    result_filter_match?(execution, filters["result"]) and
+      type_filter_match?(execution, filters["type"]) and
+      test_name_filter_match?(execution, filters["test_name"])
+  end
+
+  defp result_filter_match?(_execution, result) when result in [nil, "", "all"], do: true
+
+  defp result_filter_match?(execution, result),
+    do: to_string(execution.execution_result) == result
+
+  defp type_filter_match?(_execution, type) when type in [nil, "", "all"], do: true
+
+  defp type_filter_match?(execution, type), do: to_string(execution.execution_type) == type
+
+  defp test_name_filter_match?(_execution, name) when name in [nil, ""], do: true
+
+  defp test_name_filter_match?(execution, name) do
+    value = String.downcase(execution.test_name || "")
+    String.contains?(value, String.downcase(name))
+  end
+
+  # Load the test behind an execution (for assertion updates from expanded rows)
+  defp load_test_for_execution(execution_id, socket) do
+    case Ash.get(TestExecution, execution_id,
+           load: [:test],
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.tenant_id
+         ) do
+      {:ok, %TestExecution{test: nil}} ->
+        Logger.error(
+          "[ExecutionsTab] Test not loaded for execution #{execution_id} (deleted test?)"
+        )
+
+        {:error, :test_not_found}
+
+      {:ok, execution} ->
+        {:ok, execution.test}
+
+      {:error, error} ->
+        Logger.error(
+          "[ExecutionsTab] Failed to load execution #{execution_id} for assertion update: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
 
   defp handle_date_range_change(socket, date_from, date_to) do
     filter_errors =

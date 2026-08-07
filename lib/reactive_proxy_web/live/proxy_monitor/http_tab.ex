@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_table: 1]
+  import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
   import ReactiveProxyWeb.NotificationHelpers
 
   @page_size 20
@@ -92,6 +93,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:rate_limit_stats, default_rate_limit_stats())
      |> assign(:loading, false)
      |> assign(:error_message, nil)
+     |> assign(:rule_executions_modal, nil)
      |> stream_configure(:http_exchanges,
        dom_id: &"http_exchanges-#{&1.id}"
      )
@@ -505,6 +507,35 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     notify_parent({:refresh_data})
 
     {:noreply, socket}
+  end
+
+  def handle_event("show_rule_executions", %{"exchange-id" => exchange_id}, socket) do
+    current_user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:tenant_id]
+
+    if current_user && tenant_id do
+      case load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
+        {:ok, executions} ->
+          {:noreply,
+           assign(socket, :rule_executions_modal, %{
+             exchange_id: exchange_id,
+             executions: executions
+           })}
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to load rule executions for exchange #{exchange_id}: #{inspect(error)}"
+          )
+
+          {:noreply, notify_error(socket, "Failed to load rule executions")}
+      end
+    else
+      {:noreply, notify_error(socket, "No tenant assigned")}
+    end
+  end
+
+  def handle_event("close_rule_executions_modal", _params, socket) do
+    {:noreply, assign(socket, :rule_executions_modal, nil)}
   end
 
   # HTTP exchange table events - forward to parent for now since they involve
@@ -2859,5 +2890,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
             error
         end
     end
+  end
+
+  # Loads all rule executions recorded for a given HTTP exchange (typically 1-3),
+  # with the routing rule loaded for display in the rule-executions modal.
+  defp load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
+    ReactiveProxy.RoutingRules.RuleExecution
+    |> Ash.Query.filter(exchange_id == ^exchange_id)
+    |> Ash.Query.load(:routing_rule)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.read(actor: current_user, tenant: tenant_id)
   end
 end

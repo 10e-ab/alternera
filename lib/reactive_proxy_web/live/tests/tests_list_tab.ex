@@ -55,6 +55,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:labels_expanded, MapSet.new())
      |> assign(:selected_execution, nil)
      |> assign(:execution_return_to, nil)
+     |> assign(:execution_from_exchange, false)
      |> assign(:running_probes, MapSet.new())
      |> assign(:staleness_checking, MapSet.new())
      |> assign(:node_bulk_running, MapSet.new())
@@ -219,6 +220,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         socket
         |> assign(:selected_execution, execution)
         |> assign(:execution_return_to, return_to)
+        # Deep links come from an exchange's details — hide the circular
+        # "View Exchange" action in the modal for this case.
+        |> assign(:execution_from_exchange, true)
 
       {:error, error} ->
         Logger.error(
@@ -962,7 +966,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          |> Ash.read_one(actor: current_user, tenant: tenant_id) do
       {:ok, execution} when not is_nil(execution) ->
         execution = enrich_assertion_results(execution)
-        {:noreply, assign(socket, :selected_execution, execution)}
+
+        {:noreply,
+         socket
+         |> assign(:selected_execution, execution)
+         |> assign(:execution_from_exchange, false)}
 
       {:ok, nil} ->
         send(self(), {:tests_list_tab_notify, :error, "No executions found"})
@@ -989,7 +997,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          ) do
       {:ok, execution} ->
         execution = enrich_assertion_results(execution)
-        {:noreply, assign(socket, :selected_execution, execution)}
+
+        {:noreply,
+         socket
+         |> assign(:selected_execution, execution)
+         |> assign(:execution_from_exchange, false)}
 
       {:error, error} ->
         Logger.error("[TestsListTab] Failed to load execution #{execution_id}: #{inspect(error)}")

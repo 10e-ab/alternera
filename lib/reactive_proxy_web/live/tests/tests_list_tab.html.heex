@@ -1058,9 +1058,11 @@
           phx-value-test-id={@selected_execution.test_id}
           class="w-full inline-flex justify-center items-center rounded-md border border-blue-500 shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm"
         >
-          <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> View Test
+          <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
         </button>
-        <%= if @selected_execution.http_exchange_id do %>
+        <%!-- Opened FROM an exchange (deep link) — a View Exchange action
+              would just navigate back where the user came from. --%>
+        <%= if @selected_execution.http_exchange_id && !@execution_from_exchange do %>
           <.link
             navigate={"/search?exchange_id=#{@selected_execution.http_exchange_id}"}
             class="w-full inline-flex justify-center items-center rounded-md border border-blue-500 shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm"

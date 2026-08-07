@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   import ReactiveProxyWeb.NotificationHelpers
+  import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
   import ReactiveProxyWeb.Components.TimelineChart
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -163,6 +164,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
       |> assign(:memory_usage, format_memory(get_memory()))
+      |> assign(:rule_executions_modal, nil)
       |> assign_search_state(initial_filters, params, active_count)
       |> assign_pagination_state()
       |> assign_timeline_state(params)
@@ -174,6 +176,10 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   @impl true
   def handle_params(params, _uri, socket) do
+    # Deep links from exchange details use `?exchange_id=`; the filter itself
+    # is keyed "id". Normalize so those links populate the field + auto-search.
+    params = normalize_exchange_id_param(params)
+
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
 
@@ -790,6 +796,36 @@ defmodule ReactiveProxyWeb.SearchLive do
     )
 
     {:noreply, socket}
+  end
+
+  # Opens the rule-executions modal for an exchange (Applied Routing Rules "Show")
+  def handle_event("show_rule_executions", %{"exchange-id" => exchange_id}, socket) do
+    current_user = socket.assigns[:current_user]
+    tenant_id = socket.assigns[:current_tenant_id]
+
+    if current_user && tenant_id do
+      case load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
+        {:ok, executions} ->
+          {:noreply,
+           assign(socket, :rule_executions_modal, %{
+             exchange_id: exchange_id,
+             executions: executions
+           })}
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to load rule executions for exchange #{exchange_id}: #{inspect(error)}"
+          )
+
+          {:noreply, notify_error(socket, "Failed to load rule executions")}
+      end
+    else
+      {:noreply, notify_error(socket, "No tenant associated with current user")}
+    end
+  end
+
+  def handle_event("close_rule_executions_modal", _params, socket) do
+    {:noreply, assign(socket, :rule_executions_modal, nil)}
   end
 
   # Handle create_mock - creates a test with type :mock
@@ -3662,6 +3698,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   # a string. Treated as a filter for both purposes below.
   @deep_link_keys ["advanced_query", "methods" | @filter_keys]
 
+  defp normalize_exchange_id_param(%{"exchange_id" => exchange_id} = params)
+       when is_binary(exchange_id) and exchange_id != "" do
+    Map.put_new(params, "id", exchange_id)
+  end
+
+  defp normalize_exchange_id_param(params), do: params
+
   defp deep_link_params?(params) do
     Enum.any?(@deep_link_keys, fn key ->
       case Map.get(params, key) do
@@ -4041,12 +4084,15 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     query
     |> apply_if(filters["id"], fn q, id ->
-      # Support OR filter with | separator; validate UUIDs to prevent Postgrex errors
+      # Support OR filter with | separator; validate UUIDs to prevent Postgrex errors.
+      # This is a SCHEMALESS query ("http_exchanges"), so string uuids must be
+      # dumped to their 16-byte binary form or Postgrex raises EncodeError.
       ids =
         id
         |> String.split("|")
         |> Enum.map(&String.trim/1)
         |> Enum.filter(&valid_uuid?/1)
+        |> Enum.map(&Ecto.UUID.dump!/1)
 
       if ids == [], do: q, else: where(q, [e], e.id in ^ids)
     end)
@@ -4514,4 +4560,14 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
   defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
   defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
+
+  # Loads all rule executions recorded for a given HTTP exchange (typically 1-3),
+  # with the routing rule loaded for display in the rule-executions modal.
+  defp load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
+    ReactiveProxy.RoutingRules.RuleExecution
+    |> Ash.Query.filter(exchange_id == ^exchange_id)
+    |> Ash.Query.load(:routing_rule)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.read(actor: current_user, tenant: tenant_id)
+  end
 end
