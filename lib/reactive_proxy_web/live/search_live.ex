@@ -751,10 +751,10 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   def handle_event("reorder_group_keys", %{"from" => from, "to" => to}, socket) do
     keys = socket.assigns.tree_group_keys
-    from_idx = if is_integer(from), do: from, else: String.to_integer(from)
-    to_idx = if is_integer(to), do: to, else: String.to_integer(to)
+    from_idx = parse_reorder_index(from)
+    to_idx = parse_reorder_index(to)
 
-    case Enum.at(keys, from_idx) do
+    case from_idx && to_idx && Enum.at(keys, from_idx) do
       nil ->
         {:noreply, socket}
 
@@ -813,7 +813,16 @@ defmodule ReactiveProxyWeb.SearchLive do
     expanded = socket.assigns.tree_expanded_exchanges
 
     if MapSet.member?(expanded, id) do
-      {:noreply, assign(socket, :tree_expanded_exchanges, MapSet.delete(expanded, id))}
+      # Drop the cached record on collapse so a later re-expand re-fetches —
+      # matches the table view, and an exchange expanded while still pending
+      # won't be stuck showing its "Pending" snapshot forever.
+      {:noreply,
+       socket
+       |> assign(:tree_expanded_exchanges, MapSet.delete(expanded, id))
+       |> assign(
+         :tree_exchange_details,
+         Map.delete(socket.assigns.tree_exchange_details, id)
+       )}
     else
       socket =
         socket
@@ -4758,6 +4767,19 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp parse_view_mode("tree"), do: :tree
   defp parse_view_mode(_), do: :table
 
+  # Reorder indices come from the SortableGroupBy hook and are client-
+  # controlled; unparsable or negative values are a no-op, never a crash.
+  defp parse_reorder_index(value) when is_integer(value) and value >= 0, do: value
+
+  defp parse_reorder_index(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {idx, ""} when idx >= 0 -> idx
+      _ -> nil
+    end
+  end
+
+  defp parse_reorder_index(_value), do: nil
+
   defp parse_tree_sort("url"), do: :url
   defp parse_tree_sort("host"), do: :host
   defp parse_tree_sort("path"), do: :path
@@ -4830,9 +4852,27 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> Enum.filter(&MapSet.member?(live_paths, &1))
       |> MapSet.new()
 
+    # Prune the leaf-detail cache the same way: entries for exchanges no
+    # longer on the current page (pagination) would otherwise accumulate
+    # full records (headers/bodies) for the life of the LiveView process.
+    live_ids = MapSet.new(socket.assigns.tree_exchanges, & &1.id)
+
+    pruned_expanded_exchanges =
+      socket.assigns.tree_expanded_exchanges
+      |> Enum.filter(&MapSet.member?(live_ids, &1))
+      |> MapSet.new()
+
+    pruned_details =
+      Map.take(
+        socket.assigns.tree_exchange_details,
+        MapSet.to_list(pruned_expanded_exchanges)
+      )
+
     socket
     |> assign(:tree_nodes, nodes)
     |> assign(:tree_expanded, pruned_expanded)
+    |> assign(:tree_expanded_exchanges, pruned_expanded_exchanges)
+    |> assign(:tree_exchange_details, pruned_details)
   end
 
   # No (remaining) grouping keys: flat leaf list

@@ -373,6 +373,25 @@ defmodule ReactiveProxyWeb.SearchTreeViewTest do
       assert group_count(view, get_toggle) == "1"
       assert group_count(view, post_toggle) == "1"
     end
+
+    test "reorder_group_keys ignores malformed client payloads", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      create_http_exchange(tenant, %{url: "https://robust.example.test/a"})
+
+      view = mount_tree(conn, user)
+
+      # Client-controlled payloads must never crash the LiveView
+      render_click(view, "reorder_group_keys", %{"from" => "x", "to" => "0"})
+      render_click(view, "reorder_group_keys", %{"from" => "-1", "to" => "0"})
+      render_click(view, "reorder_group_keys", %{"from" => "0", "to" => "junk"})
+
+      # Still alive, grouping unchanged
+      assert has_element?(view, "#search-remove-group-key-host")
+      assert has_element?(view, "#search-remove-group-key-path")
+    end
   end
 
   describe "error counts" do
