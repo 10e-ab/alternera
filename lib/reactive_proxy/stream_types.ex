@@ -125,7 +125,6 @@ defmodule ReactiveProxy.StreamTypes do
       "websocket" -> [:websocket_messages]
       "websocket_messages" -> [:websocket_messages]
       "ssl_errors" -> [:certificate_errors]
-      "applied_rules" -> [:rule_executions]
       "passthrough" -> [:passthrough_stats]
       "metrics" -> [:metrics_snapshots, :pool_stats]
       "connections" -> [:inbound_connections, :outbound_connections]

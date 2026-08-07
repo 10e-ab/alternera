@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   @moduledoc """
   Components for displaying routing rule executions.
-  Used by the Applied Rules tab in the Proxy Monitor.
+  Used by the Executions tab on the Routing Rules page.
   """
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
@@ -49,7 +49,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
   attr :scan_capped_from, :any, default: nil
   attr :scan_cap_limit, :any, default: nil
 
-  def applied_rules_table(assigns) do
+  def rule_executions_table(assigns) do
     ~H"""
     <div class="space-y-6">
       <%!-- Filter Panel --%>
@@ -165,7 +165,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
           phx-change="update_rules_filters"
           phx-debounce="300"
           phx-target={@target}
-          id="rules-filter-form"
+          id="rule-executions-filter-form"
         >
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
             <%!-- Rule Name Search --%>
@@ -349,6 +349,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               </button>
               <button
                 type="button"
+                id="rule-executions-refresh"
                 phx-click="refresh"
                 phx-target={@target}
                 disabled={map_size(@filter_errors) > 0}
@@ -403,12 +404,11 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
 
       <%!-- Rules Table --%>
       <.reactive_expandable_table
-        id="applied-rules-stream"
+        id="rule-executions-stream"
         rows={@stream}
         row_id={fn execution -> execution.id end}
         empty_message="No routing rule executions to display"
         timezone={@timezone}
-        expanded_title="Rule Execution Details"
       >
         <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:inserted_at}>
         </:col>

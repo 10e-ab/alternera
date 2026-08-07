@@ -1693,7 +1693,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <%= if @rules_applied do %>
       <div class="flex items-center gap-1 text-xs">
         <.link
-          navigate={"/monitor?monitor_tab=applied_rules&rules_exchange_id=#{@exchange_id}"}
+          navigate={"/routing-rules?rules_tab=executions&rules_exchange_id=#{@exchange_id}"}
           class={[
             "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-medium transition-colors",
             @rule_mode == :compiled &&
