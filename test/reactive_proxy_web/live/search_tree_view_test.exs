@@ -397,11 +397,9 @@ defmodule ReactiveProxyWeb.SearchTreeViewTest do
   # Mirrors SearchLive's content-keyed path segments so tests can address
   # group toggles by their logical {key, value} chain.
   defp tree_path(key_values) do
-    key_values
-    |> Enum.map(fn {key, value} ->
+    Enum.map_join(key_values, "-", fn {key, value} ->
       "g" <> Integer.to_string(:erlang.phash2({key, value}, 1_000_000_000), 36)
     end)
-    |> Enum.join("-")
   end
 
   defp group_toggle_selector(key_values) do
