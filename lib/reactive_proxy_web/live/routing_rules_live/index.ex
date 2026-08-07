@@ -1639,11 +1639,19 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp node_bulk_key(path, action), do: "#{path}:#{action}"
 
+  # Busy while a bulk action runs on this node, an ancestor, or a descendant -
+  # their rule sets overlap, so concurrent actions would race on the same rows
   defp node_busy?(node_bulk_running, path) do
-    Enum.any?(
-      ["enable", "disable", "delete"],
-      &MapSet.member?(node_bulk_running, "#{path}:#{&1}")
-    )
+    Enum.any?(node_bulk_running, fn key ->
+      case String.split(key, ":", parts: 2) do
+        [running_path, _action] -> node_paths_overlap?(running_path, path)
+        _ -> false
+      end
+    end)
+  end
+
+  defp node_paths_overlap?(p1, p2) do
+    p1 == p2 or String.starts_with?(p1, p2 <> ".") or String.starts_with?(p2, p1 <> ".")
   end
 
   # Collects the rule structs under the group node identified by target_path.

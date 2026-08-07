@@ -71,7 +71,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     exec_params =
       params
       |> Map.take(~w(rules_rule_name rules_host rules_exchange_id rules_status rules_path
-           time_range))
+           time_range tenant_id))
       |> Map.merge(%{
         "rules_tab" => "executions",
         "rules_date_from" => params["date_from"],

@@ -314,6 +314,7 @@
               <.link
                 phx-click="toggle_enabled"
                 phx-value-rule_id={rule.id}
+                data-no-expand
                 aria-label={
                   if rule.enabled,
                     do: "Disable rule: #{rule.name}",
