@@ -2177,7 +2177,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
 
   defp format_condition(%{"type" => type} = c) when type in ["query", "query_param"] do
     name = c["name"] || c["field"]
-    {"Query", "#{name} #{c["operator"] || "="} #{c["value"]}"}
+    {"Query", "#{name} #{c["operator"] || "="} #{mask_sensitive(name, to_string(c["value"]))}"}
   end
 
   defp format_condition(%{"type" => "query_param_exists"} = c),
