@@ -9,10 +9,11 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
     disabled names are refused; a resolved target lands in PullWorker args).
 
   Plain-map actor with an api-key role, same approach as
-  `ReverseProxyToolsTest`. `async: false` — feature-flag app env is global,
-  and Oban assertions use manual testing mode.
+  `ReverseProxyToolsTest`. The feature-flag override is scoped to the test
+  process (`Licensing.put_test_override/2`), and the Oban assertions read the
+  sandboxed ObanRepo, so this can stay async.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
   use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
   alias ReactiveProxy.Mcp.ObservatoryTools
@@ -25,9 +26,11 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
 
   setup do
     features = Application.get_env(:reactive_proxy, :features, %{})
-    Application.put_env(:reactive_proxy, :features, Map.put(features, :observatory_enabled, true))
-    on_exit(fn -> Application.put_env(:reactive_proxy, :features, features) end)
-    :ok
+
+    ReactiveProxy.Licensing.put_test_override(
+      :features,
+      Map.put(features, :observatory_enabled, true)
+    )
   end
 
   defp actor(role), do: %{__metadata__: %{api_key: %{role: role}}}

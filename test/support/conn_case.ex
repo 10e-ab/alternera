@@ -42,7 +42,12 @@ defmodule ReactiveProxyWeb.ConnCase do
 
     # For async tests, start isolated instances of singletons
     if tags[:async] do
-      {:ok, cache_pid} = SettingsCache.start_test_instance(self())
+      # `:settings_cache_db` (module tag) lets the isolated cache reach the DB
+      # for reads it performs itself — e.g. the tenant's active certificate id.
+      # Off by default: see SettingsCache.start_test_instance/2.
+      {:ok, cache_pid} =
+        SettingsCache.start_test_instance(self(), db_access: tags[:settings_cache_db] == true)
+
       Authenticator.start_test_instance(self())
 
       {:ok, rate_limit_pid} =

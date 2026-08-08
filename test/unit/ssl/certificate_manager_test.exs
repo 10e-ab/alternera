@@ -10,75 +10,49 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   CONNECT ingress falls back to a blind passthrough tunnel.
   """
 
-  # async: false — three sources of shared global state make parallel execution unsafe:
-  # 1. Application.put_env(:reactive_proxy, :storage_paths, ...) in setup mutates global app env;
-  #    concurrent tests would race on each other's path configuration.
-  # 2. CertificateManager.start_link/0 registers under the atom name `CertificateManager`
-  #    (hardcoded `name: __MODULE__` in the module); only one instance can exist at a time.
-  # 3. The GenServer creates a named ETS table `:ssl_cert_path_cache`; a second concurrent
-  #    test trying to start a new manager would crash with a table-already-exists error.
-  # To make this async-safe, CertificateManager.start_link/1 would need to accept an optional
-  # :name and :ets_table option, and tests would need unique temp dirs instead of test/tmp/ssl.
-  use ReactiveProxy.DataCase, async: false
+  # Each test gets its own manager instance (unique GenServer name + ETS table)
+  # rooted at its own temp directory, via
+  # `CertificateManager.start_test_instance/1` — so nothing here touches the
+  # global singleton, the global `:ssl_cert_path_cache` table, or the
+  # `:storage_paths` application env, and the file can run async.
+  use ReactiveProxy.DataCase, async: true
+  # The active-CA lookup is a DB read performed inside SettingsCache itself, so
+  # this module's isolated cache needs a sandbox connection.
+  @moduletag :settings_cache_db
   import ReactiveProxy.TestHelpers
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.TenantCaProvisioner
 
-  @test_ca_dir "test/tmp/ssl"
-  @test_ca_cert Path.join(@test_ca_dir, "ca-cert.pem")
-  @test_certs_dir Path.join(@test_ca_dir, "certs")
+  @test_ca_root "test/tmp/ssl"
 
   setup do
-    # Clean up test directory
-    File.rm_rf!(@test_ca_dir)
-    File.mkdir_p!(@test_ca_dir)
-    File.mkdir_p!(@test_certs_dir)
+    # Per-test directory: two tests running concurrently must not share a CA
+    # file, a leaf dir, or a serial file.
+    ca_dir = Path.join(@test_ca_root, "cm-#{System.unique_integer([:positive])}")
+    certs_dir = Path.join(ca_dir, "certs")
+    File.mkdir_p!(certs_dir)
 
-    # Configure test paths
-    Application.put_env(:reactive_proxy, :storage_paths,
-      ca_cert_file: @test_ca_cert,
-      ssl_certs_dir: @test_certs_dir,
-      ca_serial_file: Path.join(@test_ca_dir, "ca-cert.srl"),
-      ca_serial_backup_file: Path.join(@test_ca_dir, "ca-cert.srl.backup")
-    )
+    storage_paths = [
+      ca_cert_file: Path.join(ca_dir, "ca-cert.pem"),
+      ssl_certs_dir: certs_dir,
+      ca_serial_file: Path.join(ca_dir, "ca-cert.srl"),
+      ca_serial_backup_file: Path.join(ca_dir, "ca-cert.srl.backup")
+    ]
 
-    # Stop existing GenServer if running
-    if pid = GenServer.whereis(CertificateManager) do
-      ref = Process.monitor(pid)
-      GenServer.stop(pid, :normal)
+    on_exit(fn -> File.rm_rf!(ca_dir) end)
 
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _} -> :ok
-      after
-        1000 -> :ok
-      end
-    end
-
-    on_exit(fn ->
-      # Clean up - safely stop if running
-      if pid = GenServer.whereis(CertificateManager) do
-        try do
-          GenServer.stop(pid, :normal)
-        catch
-          :exit, _ -> :ok
-        end
-      end
-
-      File.rm_rf!(@test_ca_dir)
-      # Reset configuration
-      Application.delete_env(:reactive_proxy, :storage_paths)
-    end)
-
-    :ok
+    # The manager instance is started per test (see start_test_instance/1) and
+    # is linked to the test process, so it dies with it — no explicit stop.
+    %{ca_dir: ca_dir, storage_paths: storage_paths}
   end
 
   # Named setup: start the manager and give the tenant its own active CA, so leaf
   # generation has something to sign with. Exposes the tenant id, the tenant's CA
   # cert path (for openssl verify), and the tenant's leaf/domains dir.
-  defp start_manager_with_ca(_context) do
-    {:ok, _pid} = CertificateManager.start_link()
+  defp start_manager_with_ca(%{ca_dir: ca_dir, storage_paths: storage_paths}) do
+    {:ok, _pid} = CertificateManager.start_test_instance(storage_paths)
 
     tenant = create_tenant()
     assert {:ok, _cert} = TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
@@ -87,7 +61,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
     cert_id = Settings.get_active_certificate_id(tenant.id)
-    cert_base = Path.join([@test_ca_dir, "tenants", tenant.id, "certificates", "cert-#{cert_id}"])
+    cert_base = Path.join([ca_dir, "tenants", tenant.id, "certificates", "cert-#{cert_id}"])
 
     %{
       tenant_id: tenant.id,
@@ -157,7 +131,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       # Make multiple concurrent requests for different domains
       tasks =
         for i <- 1..10 do
-          Task.async(fn ->
+          isolated_task(fn ->
             CertificateManager.get_certificate_for_domain("domain#{i}.com", tenant_id)
           end)
         end
@@ -175,7 +149,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       # Multiple requests for same domain
       tasks =
         for _ <- 1..5 do
-          Task.async(fn ->
+          isolated_task(fn ->
             CertificateManager.get_certificate_for_domain("shared.com", tenant_id)
           end)
         end
@@ -300,8 +274,8 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   end
 
   describe "error handling" do
-    test "handles invalid domain names" do
-      {:ok, _pid} = CertificateManager.start_link()
+    test "handles invalid domain names", %{storage_paths: storage_paths} do
+      {:ok, _pid} = CertificateManager.start_test_instance(storage_paths)
 
       # Empty domain
       assert {:error, _} = CertificateManager.get_certificate_for_domain("")
@@ -316,7 +290,8 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
     test "signs leaves with unique random serials and writes no serial file", %{
       tenant_id: tenant_id,
-      ca_cert: ca_cert
+      ca_cert: ca_cert,
+      ca_dir: ca_dir
     } do
       {:ok, cert1, _} =
         CertificateManager.get_certificate_for_domain("rand-serial-1.com", tenant_id)
@@ -334,7 +309,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert String.length(s2) >= 16
 
       # No shared serial file is created anymore.
-      refute File.exists?(Path.join(@test_ca_dir, "ca-cert.srl"))
+      refute File.exists?(Path.join(ca_dir, "ca-cert.srl"))
 
       # The leaf must actually verify against the CA that signed it — the whole
       # point of signing. (Confirms -set_serial didn't break the chain.)
@@ -344,8 +319,10 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   end
 
   describe "tenant CA invariant (CA-removal)" do
-    test "a real tenant with no active CA gets :no_active_ca, not a system CA" do
-      {:ok, _pid} = CertificateManager.start_link()
+    test "a real tenant with no active CA gets :no_active_ca, not a system CA", %{
+      storage_paths: storage_paths
+    } do
+      {:ok, _pid} = CertificateManager.start_test_instance(storage_paths)
 
       # A tenant with no active CA must NOT be MITM'd with any shared CA (there
       # is none). The signing path refuses so the CONNECT ingress falls back to a
@@ -357,8 +334,8 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
                CertificateManager.get_certificate_for_domain("no-ca.example.com", no_ca_tenant)
     end
 
-    test "the tenant-less (nil) path is refused" do
-      {:ok, _pid} = CertificateManager.start_link()
+    test "the tenant-less (nil) path is refused", %{storage_paths: storage_paths} do
+      {:ok, _pid} = CertificateManager.start_test_instance(storage_paths)
 
       # There is no installation-wide system CA anymore, so the tenant-less path
       # (mix tasks / bundle tooling) can no longer sign a leaf — it is refused
@@ -367,6 +344,19 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
       assert {:error, :no_active_ca} =
                CertificateManager.get_certificate_for_domain("nil-tenant.example.com", nil)
     end
+  end
+
+  # Task.async/1 propagates $callers (so the sandbox works) but NOT the process
+  # dictionary, so a plain task would resolve back to the GLOBAL manager and
+  # settings cache and see no active CA. Re-point it at this test's instances.
+  defp isolated_task(fun) do
+    entries =
+      CertificateManager.instance_pdict_entries() ++ SettingsCache.instance_pdict_entries()
+
+    Task.async(fn ->
+      for {key, value} <- entries, do: Process.put(key, value)
+      fun.()
+    end)
   end
 
   defp read_serial(cert_file) do

@@ -61,9 +61,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
       # Slow enough that the inbound stream is still open (entry in
       # `state.streams`, StreamBudget claim held) when the test fires
       # GOAWAY + RST_STREAM at the codec. The racing sends are local and
-      # sub-millisecond, so a 500ms hold is an ample margin — the extra
-      # second was pure dead time paid by every test that uses this plug.
-      Process.sleep(500)
+      # sub-millisecond, so 200ms is still a ~200x margin — and every test
+      # using this plug pays the hold in full, on the serial async:false tail.
+      Process.sleep(200)
 
       conn
       |> Plug.Conn.put_resp_content_type("text/plain")

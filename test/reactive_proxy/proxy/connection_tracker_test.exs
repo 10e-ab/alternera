@@ -165,6 +165,9 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
 
       # Drain budget 1000ms → soft window is ~500ms, so the socket nudge
       # happens around t=500ms. The handler should wake between 500–1000ms.
+      # Do NOT shrink this budget to speed the test up: below ~1000ms the
+      # phase timings collapse and the parked handler is never nudged at all
+      # (tried 500ms — the recv assertion below times out).
       started_at = System.monotonic_time(:millisecond)
       result = ConnectionTracker.shutdown_all(1_000)
       total_duration = System.monotonic_time(:millisecond) - started_at
@@ -199,15 +202,18 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
       ConnectionTracker.set_type(conn_id, :websocket)
       ConnectionTracker.set_shutdown_target(conn_id, {:websocket, stuck_pid})
 
-      result = ConnectionTracker.shutdown_all(300)
+      result = ConnectionTracker.shutdown_all(200)
 
       assert result.total == 1
       assert result.drained == 0
       assert result.killed == 1
       assert result.killed_by_type == %{websocket: 1}
 
-      Process.sleep(50)
-      refute Process.alive?(stuck_pid)
+      # The kill has already been issued by the time shutdown_all/1 returns;
+      # poll for the exit instead of sleeping out a fixed grace period.
+      ReactiveProxy.TestHelpers.assert_eventually(fn ->
+        refute Process.alive?(stuck_pid)
+      end)
     end
 
     test "is safe to call when there are no tracked connections" do

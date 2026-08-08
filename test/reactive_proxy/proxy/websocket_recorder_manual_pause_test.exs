@@ -37,8 +37,10 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorderManualPauseTest do
 
     # record_message hands off async work — sync on the recorder, then give
     # a persist that (wrongly) slipped through time to land before asserting.
+    # The :sys.get_state above is the real synchronization; the sleep only
+    # covers a further async hop, so it does not need to be long.
     _ = :sys.get_state(WebSocketRecorder)
-    Process.sleep(500)
+    Process.sleep(150)
 
     assert message_count(db_id) == 0,
            "a message arriving under a manual WS pause must not be recorded"

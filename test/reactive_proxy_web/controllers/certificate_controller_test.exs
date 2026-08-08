@@ -1,5 +1,11 @@
 defmodule ReactiveProxyWeb.CertificateControllerTest do
-  use ReactiveProxyWeb.ConnCase, async: false
+  # Runs against its own CertificateManager instance in its own temp directory
+  # (`start_test_instance/1`) instead of the global singleton writing into the
+  # real priv/ssl tree, so this can be async.
+  use ReactiveProxyWeb.ConnCase, async: true
+  # The active-CA lookup is a DB read performed inside SettingsCache itself, so
+  # this module's isolated cache needs a sandbox connection.
+  @moduletag :settings_cache_db
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Tenant
@@ -24,11 +30,18 @@ defmodule ReactiveProxyWeb.CertificateControllerTest do
   end
 
   setup do
-    # Ensure CertificateManager is running (creates ETS tables)
-    case GenServer.whereis(CertificateManager) do
-      nil -> CertificateManager.start_link()
-      _pid -> :ok
-    end
+    ca_dir = Path.join("test/tmp/ssl_controller_test", "cc-#{System.unique_integer([:positive])}")
+    certs_dir = Path.join(ca_dir, "certs")
+    File.mkdir_p!(certs_dir)
+    on_exit(fn -> File.rm_rf!(ca_dir) end)
+
+    {:ok, _pid} =
+      CertificateManager.start_test_instance(
+        ca_cert_file: Path.join(ca_dir, "ca-cert.pem"),
+        ssl_certs_dir: certs_dir,
+        ca_serial_file: Path.join(ca_dir, "ca-cert.srl"),
+        ca_serial_backup_file: Path.join(ca_dir, "ca-cert.srl.backup")
+      )
 
     # Create a test user and tenant using TestHelpers
     user = create_user()

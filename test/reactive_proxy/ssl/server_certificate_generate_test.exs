@@ -18,9 +18,7 @@ defmodule ReactiveProxy.SSL.ServerCertificateGenerateTest do
   writes files under `priv/ssl/tenants/<tenant_id>/`, which the setup removes
   on exit.
   """
-  # async: false — the licensing test mutates the global :features
-  # application env (same pattern as server_certificates_api_test.exs).
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import ReactiveProxy.TestHelpers
 
@@ -312,20 +310,14 @@ defmodule ReactiveProxy.SSL.ServerCertificateGenerateTest do
            "expected an error with code #{inspect(code)}, got: #{inspect(errors)}"
   end
 
+  # Scoped to this test process (and anything it spawns) rather than the global
+  # app env, so the module can stay async. Dies with the test process.
   defp put_reverse_proxy_feature(enabled) do
-    original = Application.get_env(:reactive_proxy, :features)
+    global = Application.get_env(:reactive_proxy, :features, %{})
 
-    Application.put_env(
-      :reactive_proxy,
+    ReactiveProxy.Licensing.put_test_override(
       :features,
-      Map.put(original || %{}, :reverse_proxy, enabled)
+      Map.put(global, :reverse_proxy, enabled)
     )
-
-    on_exit(fn ->
-      case original do
-        nil -> Application.delete_env(:reactive_proxy, :features)
-        value -> Application.put_env(:reactive_proxy, :features, value)
-      end
-    end)
   end
 end

@@ -1,6 +1,7 @@
 defmodule ReactiveProxy.AdminTest do
-  # async: false — reads the global :pro flag when printing.
-  use ReactiveProxy.DataCase, async: false
+  # Only *reads* the :pro flag; the modules that flip it either scope the
+  # override to their own process tree or stay sync.
+  use ReactiveProxy.DataCase, async: true
 
   import ExUnit.CaptureIO
   import ReactiveProxy.TestHelpers

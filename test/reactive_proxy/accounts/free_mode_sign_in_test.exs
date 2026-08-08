@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Accounts.FreeModeSignInTest do
-  # async: false — toggles the global :pro flag.
-  use ReactiveProxy.DataCase, async: false
+  # The :pro flag is scoped to the test process tree, not the global app env.
+  use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers
   import Swoosh.TestAssertions
@@ -10,14 +10,11 @@ defmodule ReactiveProxy.Accounts.FreeModeSignInTest do
   @password "password123"
 
   setup do
-    original = Application.get_env(:reactive_proxy, :pro)
-    on_exit(fn -> Application.put_env(:reactive_proxy, :pro, original) end)
-
     admin = create_user(%{is_super_admin: true})
     %{admin: admin}
   end
 
-  defp set_pro(value), do: Application.put_env(:reactive_proxy, :pro, value)
+  defp set_pro(value), do: ReactiveProxy.Licensing.put_test_override(:pro, value)
 
   # User creation in setup sends a confirmation email; drain it so the
   # reset-flow assertions only see emails from the action under test.

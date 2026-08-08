@@ -3,25 +3,19 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
   Verifies the :variables licensing feature gates UI navigation, tab content,
   and Ash policy authorization end-to-end.
 
-  Runs synchronously because it mutates the global :features application env.
+  The :features overrides are scoped to the test process (and the LiveView it
+  spawns) via `Licensing.put_test_override/2`, so this stays `async: true`.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Testing.Variable
   require Ash.Query
 
   setup do
-    original_features = Application.get_env(:reactive_proxy, :features)
-
-    on_exit(fn ->
-      if is_nil(original_features),
-        do: Application.delete_env(:reactive_proxy, :features),
-        else: Application.put_env(:reactive_proxy, :features, original_features)
-    end)
-
     unique_id = System.unique_integer([:positive])
     tenant = create_tenant()
 
@@ -37,8 +31,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
 
   describe "with :variables feature disabled" do
     setup do
-      Application.put_env(:reactive_proxy, :features, %{variables: false})
-      :ok
+      Licensing.put_test_override(:features, %{variables: false})
     end
 
     test "Variables tab is hidden in tenant navigation", %{
@@ -100,8 +93,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
 
   describe "with :variables feature enabled" do
     setup do
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
-      :ok
+      Licensing.put_test_override(:features, %{variables: true})
     end
 
     test "Variables tab is visible", %{conn: conn, user: user, tenant: tenant} do
@@ -147,8 +139,8 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
   end
 
   # Each test in this block is responsible for setting :variables to the
-  # required state via Application.put_env before calling Ash actions.
-  # (The outer setup's on_exit restores the original env after every test.)
+  # required state via Licensing.put_test_override before calling Ash actions.
+  # (The override is process-scoped and dies with the test process.)
   describe "MCP actions" do
     setup %{user: user} do
       # Build an actor that satisfies ApiKeyRole — the MCP policies look up
@@ -163,7 +155,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
       tenant: tenant,
       tenant_admin_actor: actor
     } do
-      Application.put_env(:reactive_proxy, :features, %{variables: false})
+      Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                ReactiveProxy.Mcp.AdminTools
@@ -177,7 +169,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       {:ok, var} = create_variable(tenant, "TO_GET", "v")
 
-      Application.put_env(:reactive_proxy, :features, %{variables: false})
+      Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                ReactiveProxy.Mcp.AdminTools
@@ -189,7 +181,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
       tenant: tenant,
       tenant_admin_actor: actor
     } do
-      Application.put_env(:reactive_proxy, :features, %{variables: false})
+      Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                ReactiveProxy.Mcp.AdminTools
@@ -206,7 +198,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       {:ok, var} = create_variable(tenant, "TO_UPDATE", "v")
 
-      Application.put_env(:reactive_proxy, :features, %{variables: false})
+      Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                ReactiveProxy.Mcp.AdminTools
@@ -223,7 +215,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       {:ok, var} = create_variable(tenant, "TO_DELETE", "v")
 
-      Application.put_env(:reactive_proxy, :features, %{variables: false})
+      Licensing.put_test_override(:features, %{variables: false})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                ReactiveProxy.Mcp.AdminTools
@@ -235,7 +227,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
       tenant: tenant,
       tenant_admin_actor: actor
     } do
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      Licensing.put_test_override(:features, %{variables: true})
 
       {:ok, _var} = create_variable(tenant, "VISIBLE", "v")
 
@@ -249,7 +241,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
       tenant: tenant,
       log_viewer_actor: actor
     } do
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                ReactiveProxy.Mcp.AdminTools
@@ -266,7 +258,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       {:ok, var} = create_variable(tenant, "VIEWER_NO_UPDATE", "v")
 
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                ReactiveProxy.Mcp.AdminTools
@@ -283,7 +275,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       {:ok, var} = create_variable(tenant, "VIEWER_NO_DELETE", "v")
 
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:error, %Ash.Error.Forbidden{}} =
                ReactiveProxy.Mcp.AdminTools
@@ -297,7 +289,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       {:ok, var} = create_variable(tenant, "GETTABLE", "v")
 
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{key: "GETTABLE"}} =
                ReactiveProxy.Mcp.AdminTools
@@ -309,7 +301,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
       tenant: tenant,
       tenant_admin_actor: actor
     } do
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{key: "NEW_VAR", value: "v"}} =
                ReactiveProxy.Mcp.AdminTools
@@ -327,7 +319,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       {:ok, var} = create_variable(tenant, "BEFORE_UPDATE", "old")
 
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{value: "new"}} =
                ReactiveProxy.Mcp.AdminTools
@@ -344,7 +336,7 @@ defmodule ReactiveProxyWeb.VariablesFeatureGateTest do
     } do
       {:ok, var} = create_variable(tenant, "BEFORE_DELETE", "v")
 
-      Application.put_env(:reactive_proxy, :features, %{variables: true})
+      Licensing.put_test_override(:features, %{variables: true})
 
       assert {:ok, %{deleted: true}} =
                ReactiveProxy.Mcp.AdminTools

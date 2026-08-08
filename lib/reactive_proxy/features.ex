@@ -46,12 +46,19 @@ defmodule ReactiveProxy.Features do
   """
   @spec all() :: map()
   def all do
-    Application.get_env(:reactive_proxy, :features, %{})
+    ReactiveProxy.Licensing.configured_features()
   end
 
-  # Private helper to get a specific feature flag
+  # Private helper to get a specific feature flag.
+  #
+  # Reads through `Licensing.configured_features/0` rather than the app env
+  # directly so both flag surfaces see the same value — including a test's
+  # process-scoped override.
   defp get_feature(key, default) do
-    features = Application.get_env(:reactive_proxy, :features, %{})
-    Map.get(features, key, default)
+    case all() do
+      map when is_map(map) -> Map.get(map, key, default)
+      list when is_list(list) -> Keyword.get(list, key, default)
+      _ -> default
+    end
   end
 end

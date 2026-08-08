@@ -1,17 +1,12 @@
 defmodule ReactiveProxyWeb.SetupLiveTest do
-  # async: false — the Free-mode tests toggle the global :pro flag.
-  use ReactiveProxyWeb.ConnCase, async: false
+  # The Free-mode tests scope the :pro flag to their own process tree
+  # (`Licensing.put_test_override/2`) rather than the global app env.
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.User
-
-  setup do
-    original = Application.get_env(:reactive_proxy, :pro)
-    on_exit(fn -> Application.put_env(:reactive_proxy, :pro, original) end)
-    :ok
-  end
 
   defp create_pending_admin do
     user = create_user(%{is_super_admin: true})
@@ -66,7 +61,7 @@ defmodule ReactiveProxyWeb.SetupLiveTest do
   end
 
   test "Free-mode setup shows the fixed admin username", %{conn: conn} do
-    Application.put_env(:reactive_proxy, :pro, false)
+    ReactiveProxy.Licensing.put_test_override(:pro, false)
     admin = create_pending_admin()
 
     {:ok, view, _html} = live(conn, "/setup")

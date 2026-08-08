@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Proxy.InternalAuthTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.InternalAuth
 

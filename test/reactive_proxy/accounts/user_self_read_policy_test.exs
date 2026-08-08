@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Accounts.UserSelfReadPolicyTest do
 
   These tests pin the fixed behaviour and the Free-tier access rules around it.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers,
     only: [create_user: 1, create_tenant: 1, create_membership: 3]
@@ -47,16 +47,10 @@ defmodule ReactiveProxy.Accounts.UserSelfReadPolicyTest do
     |> Ash.create(actor: actor)
   end
 
+  # Scoped to this test process rather than the global app env, so the module
+  # can stay async. Dies with the test process.
   defp set_features(features) do
-    previous = Application.get_env(:reactive_proxy, :features)
-    Application.put_env(:reactive_proxy, :features, features)
-
-    on_exit(fn ->
-      case previous do
-        nil -> Application.delete_env(:reactive_proxy, :features)
-        value -> Application.put_env(:reactive_proxy, :features, value)
-      end
-    end)
+    ReactiveProxy.Licensing.put_test_override(:features, features)
   end
 
   describe "Free tier (super-admin bypass disabled)" do

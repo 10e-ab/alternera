@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Mcp.AuthProfileToolsTest do
   real ApiKey/User/membership records) is sufficient here, exactly like
   `ReactiveProxy.Checks.ApiKeyRoleTest`.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Mcp.AdminTools
   alias ReactiveProxy.TestHelpers

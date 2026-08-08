@@ -10,7 +10,7 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
   refuses anyone who is neither a super admin nor a tenant admin of that tenant,
   so they are now gated on `can_manage_tenant_data` instead.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
@@ -22,15 +22,7 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
   setup do
     # Free tier: the super-admin bypass is off, so is_super_admin is false for
     # everyone and only the tenant-admin path can reach these sections.
-    previous = Application.get_env(:reactive_proxy, :features)
-    Application.put_env(:reactive_proxy, :features, %{super_admin_bypass: false})
-
-    on_exit(fn ->
-      case previous do
-        nil -> Application.delete_env(:reactive_proxy, :features)
-        value -> Application.put_env(:reactive_proxy, :features, value)
-      end
-    end)
+    ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: false})
 
     unique_id = System.unique_integer([:positive])
     tenant = create_tenant(%{})

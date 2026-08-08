@@ -5,6 +5,9 @@ defmodule ReactiveProxy.TestHelpers do
 
   alias Ecto.Adapters.SQL.Sandbox
 
+  # Defined before the @doc below, which interpolates it.
+  @initial_interval 2
+
   @doc """
   Repeatedly evaluates an assertion function until it passes or times out.
 
@@ -16,8 +19,10 @@ defmodule ReactiveProxy.TestHelpers do
 
   ## Options
 
-  - `timeout` - Maximum time to wait in milliseconds (default: 50)
-  - `interval` - Time between retries in milliseconds (default: 2)
+  - `timeout` - Maximum total time to wait in milliseconds (default: 3000)
+  - `interval` - Ceiling for the retry interval in milliseconds (default: 100).
+    Polling starts at #{@initial_interval}ms and doubles up to this value, so a
+    condition that becomes true quickly is not charged a full interval.
 
   ## Examples
 
@@ -43,18 +48,27 @@ defmodule ReactiveProxy.TestHelpers do
   def assert_eventually(fun, opts \\ [])
 
   def assert_eventually(fun, opts) when is_function(fun, 0) do
-    # Defaults: a 2ms poll loop monopolizes the shared sandbox DB
-    # connection — async writers (Task.start inserts via $callers, e.g.
+    # The wait backs off exponentially: @initial_interval doubling up to
+    # :interval (the CEILING, not a fixed step). Most awaited writes land in a
+    # few ms, and a flat 100ms poll charged every one of them a full 100ms even
+    # though the second poll always succeeded — measurably the largest fixed
+    # cost in the suite.
+    #
+    # Backing off rather than polling flat-out is what matters here: a tight
+    # 2ms loop monopolizes the shared sandbox DB connection, and async writers
+    # (spawned inserts resolving the owner via $callers, e.g.
     # ConnectionRecorder) get their checkout dropped from the DBConnection
-    # queue and the awaited row never appears. 100ms leaves the connection
-    # idle between polls; 3s covers writer checkout + retries under
-    # contention.
+    # queue, so the awaited row never appears. With backoff there are only a
+    # handful of fast polls before the interval reaches 100ms and leaves the
+    # connection idle between attempts. 3s covers writer checkout + retries
+    # under contention.
     timeout = Keyword.get(opts, :timeout, 3_000)
-    interval = Keyword.get(opts, :interval, 100)
-    do_assert_eventually(fun, timeout, interval, nil)
+    max_interval = Keyword.get(opts, :interval, 100)
+    do_assert_eventually(fun, timeout, min(@initial_interval, max_interval), max_interval, nil)
   end
 
-  defp do_assert_eventually(_fun, timeout, _interval, last_error) when timeout <= 0 do
+  defp do_assert_eventually(_fun, timeout, _interval, _max_interval, last_error)
+       when timeout <= 0 do
     message =
       case last_error do
         nil -> "assert_eventually timed out waiting for assertion to pass"
@@ -64,7 +78,7 @@ defmodule ReactiveProxy.TestHelpers do
     raise ExUnit.AssertionError, message: message
   end
 
-  defp do_assert_eventually(fun, timeout, interval, _last_error) do
+  defp do_assert_eventually(fun, timeout, interval, max_interval, _last_error) do
     fun.()
   rescue
     # MatchError is retried too: `assert pattern = value, "message"` compiles
@@ -74,7 +88,14 @@ defmodule ReactiveProxy.TestHelpers do
     # poll would fail the test instantly instead of polling until timeout.
     e in [ExUnit.AssertionError, MatchError] ->
       Process.sleep(interval)
-      do_assert_eventually(fun, timeout - interval, interval, e)
+
+      do_assert_eventually(
+        fun,
+        timeout - interval,
+        min(interval * 2, max_interval),
+        max_interval,
+        e
+      )
   end
 
   @doc """

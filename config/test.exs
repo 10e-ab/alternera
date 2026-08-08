@@ -27,6 +27,11 @@ config :reactive_proxy,
 # sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
 config :reactive_proxy, observatory_seed_local_target: false
 
+# Lets tests scope :features / :pro overrides to their own process tree
+# (`Licensing.put_test_override/2`) instead of mutating the global app env,
+# so feature-gate tests can run `async: true`. Compiled out in every other env.
+config :reactive_proxy, :licensing_test_overrides, true
+
 config :bcrypt_elixir, log_rounds: 1
 config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
 

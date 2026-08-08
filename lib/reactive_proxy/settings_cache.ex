@@ -51,7 +51,7 @@ defmodule ReactiveProxy.SettingsCache do
   The instance is linked to the test process and will be cleaned up automatically.
   Sets up process dictionary so all calls from this process use the isolated instance.
   """
-  def start_test_instance(test_pid) when is_pid(test_pid) do
+  def start_test_instance(test_pid, opts \\ []) when is_pid(test_pid) do
     # Generate unique names for this test
     unique_id = :erlang.phash2({test_pid, System.monotonic_time()})
     server_name = :"settings_cache_test_#{unique_id}"
@@ -61,9 +61,37 @@ defmodule ReactiveProxy.SettingsCache do
     Process.put(@pdict_server_key, server_name)
     Process.put(@pdict_table_key, table_name)
 
-    # Start the GenServer with custom names, skip initial DB load for tests
-    opts = [name: server_name, table_name: table_name, skip_initial_load: true]
-    GenServer.start_link(__MODULE__, opts, name: server_name)
+    # Start the GenServer with custom names, skip initial DB load for tests.
+    #
+    # `:db_access` (opt-in, via the `@moduletag :settings_cache_db` that
+    # DataCase/ConnCase read) hands the instance the `$callers` chain so its
+    # own DB reads resolve a sandbox connection. Some cache updates — notably
+    # the tenant's active certificate id — query inside this GenServer, and
+    # `GenServer.start_link/3` does not propagate `$callers`, so without it
+    # `get_active_certificate_id/1` comes back `:no_active_cert` for every
+    # tenant.
+    #
+    # It is opt-in rather than the default because the cache also updates via
+    # `GenServer.cast`: a casting instance can query the test's sandbox
+    # connection *concurrently with the test itself*, or after the test's owner
+    # has stopped. Enabling it for every async test made the suite hang
+    # intermittently on DBConnection queue timeouts (~10x wall time, hundreds
+    # of cascading failures) — the same cross-process sandbox contention as the
+    # Ash `after_action` incident.
+    start_opts = [
+      name: server_name,
+      table_name: table_name,
+      skip_initial_load: true
+    ]
+
+    start_opts =
+      if Keyword.get(opts, :db_access, false) do
+        Keyword.put(start_opts, :callers, [test_pid | Process.get(:"$callers", [])])
+      else
+        start_opts
+      end
+
+    GenServer.start_link(__MODULE__, start_opts, name: server_name)
   end
 
   @doc """
@@ -78,6 +106,25 @@ defmodule ReactiveProxy.SettingsCache do
   """
   def table_name do
     Process.get(@pdict_table_key, @default_table)
+  end
+
+  @doc """
+  The process-dictionary entries that point a process at whichever instance the
+  *calling* process is using, as `[{key, value}]`.
+
+  A process started by a test (rather than by the test's `setup`) inherits
+  nothing, so it would resolve `server_name/0` and `table_name/0` to the global
+  singleton and read an empty cache. Handing it these entries points it at the
+  test's isolated instance instead. Returns `[]` outside tests, where the
+  defaults are already correct.
+
+  See `ReactiveProxy.SSL.CertificateManager.start_test_instance/1` for a
+  consumer.
+  """
+  def instance_pdict_entries do
+    for key <- [@pdict_server_key, @pdict_table_key],
+        value = Process.get(key),
+        do: {key, value}
   end
 
   @doc """
@@ -278,6 +325,12 @@ defmodule ReactiveProxy.SettingsCache do
   def init(opts) do
     table = Keyword.get(opts, :table_name, @default_table)
     skip_initial_load = Keyword.get(opts, :skip_initial_load, false)
+
+    # Set by start_test_instance/1 only; see the note there.
+    case Keyword.get(opts, :callers) do
+      nil -> :ok
+      callers -> Process.put(:"$callers", callers)
+    end
 
     # In the application tree the default table already exists (created by
     # init_cache/0 from Application.start, so cached settings survive a

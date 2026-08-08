@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Testing.AuthHostMatcherTest do
   profile patterns: exact beats wildcard; among wildcards the longest suffix
   wins; disabled profiles never participate.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.AuthProfile

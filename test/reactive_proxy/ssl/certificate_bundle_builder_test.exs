@@ -1,69 +1,40 @@
 defmodule ReactiveProxy.SSL.CertificateBundleBuilderTest do
-  # async: false — three sources of shared global state make parallel execution unsafe:
-  # 1. Application.put_env(:reactive_proxy, :storage_paths, ...) in setup mutates global app env;
-  #    concurrent tests would race on each other's path configuration.
-  # 2. CertificateManager.start_link/0 registers under the atom name `CertificateManager`
-  #    (hardcoded `name: __MODULE__`); setup stops the singleton and starts a fresh one —
-  #    concurrent tests would conflict on that single registered name.
-  # 3. CertificateManager.init/1 creates a named ETS table :ssl_cert_path_cache; a second
-  #    concurrent test trying to (re)start the manager would crash with a table-exists error.
-  use ReactiveProxy.DataCase, async: false
+  # Each test gets its own CertificateManager instance (unique GenServer name +
+  # ETS table) rooted at its own temp directory, via
+  # `CertificateManager.start_test_instance/1` — nothing here touches the global
+  # singleton or the `:storage_paths` application env.
+  use ReactiveProxy.DataCase, async: true
+  # The active-CA lookup is a DB read performed inside SettingsCache itself, so
+  # this module's isolated cache needs a sandbox connection.
+  @moduletag :settings_cache_db
   import ReactiveProxy.TestHelpers
 
   # Note: Settings is imported but used via the CertificateManager module
   # alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.{CertificateBundleBuilder, CertificateManager, TenantCaProvisioner}
 
-  @test_ca_dir "test/tmp/ssl_bundle_test"
-  @test_ca_cert Path.join(@test_ca_dir, "ca-cert.pem")
-  # @test_ca_key Path.join(@test_ca_dir, "ca-key.pem")
-  @test_certs_dir Path.join(@test_ca_dir, "certs")
+  @test_ca_root "test/tmp/ssl_bundle_test"
 
   setup do
-    # Clean up test directory
-    File.rm_rf!(@test_ca_dir)
-    File.mkdir_p!(@test_ca_dir)
-    File.mkdir_p!(@test_certs_dir)
+    # Per-test directory: concurrent tests must not share a CA file, a leaf dir,
+    # or a serial file.
+    ca_dir = Path.join(@test_ca_root, "bundle-#{System.unique_integer([:positive])}")
+    certs_dir = Path.join(ca_dir, "certs")
+    File.mkdir_p!(certs_dir)
 
-    # Configure test paths
-    Application.put_env(:reactive_proxy, :storage_paths,
-      ca_cert_file: @test_ca_cert,
-      ssl_certs_dir: @test_certs_dir,
-      ca_serial_file: Path.join(@test_ca_dir, "ca-cert.srl"),
-      ca_serial_backup_file: Path.join(@test_ca_dir, "ca-cert.srl.backup")
-    )
+    storage_paths = [
+      ca_cert_file: Path.join(ca_dir, "ca-cert.pem"),
+      ssl_certs_dir: certs_dir,
+      ca_serial_file: Path.join(ca_dir, "ca-cert.srl"),
+      ca_serial_backup_file: Path.join(ca_dir, "ca-cert.srl.backup")
+    ]
 
-    # Stop existing GenServer if running
-    if pid = GenServer.whereis(CertificateManager) do
-      ref = Process.monitor(pid)
-      GenServer.stop(pid, :normal)
+    # Linked to the test process, so it dies with it — no explicit stop.
+    {:ok, _pid} = CertificateManager.start_test_instance(storage_paths)
 
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _} -> :ok
-      after
-        1000 -> :ok
-      end
-    end
+    on_exit(fn -> File.rm_rf!(ca_dir) end)
 
-    # Start the CertificateManager for tests
-    {:ok, _pid} = CertificateManager.start_link()
-
-    on_exit(fn ->
-      # Clean up - safely stop if running
-      if pid = GenServer.whereis(CertificateManager) do
-        try do
-          GenServer.stop(pid, :normal)
-        catch
-          :exit, _ -> :ok
-        end
-      end
-
-      File.rm_rf!(@test_ca_dir)
-      # Reset configuration
-      Application.delete_env(:reactive_proxy, :storage_paths)
-    end)
-
-    :ok
+    %{ca_dir: ca_dir, storage_paths: storage_paths}
   end
 
   # Helper function to update recorded hosts and refresh the cache

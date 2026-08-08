@@ -8,6 +8,16 @@ defmodule ReactiveProxy.Licensing do
 
   alias Ash.Resource.Info
 
+  # Test-only, compile-time gated. Lets a test scope a `:features` / `:pro`
+  # override to its own process tree (process dictionary + `$callers`, so
+  # LiveView and Task children inherit it) instead of mutating the global
+  # application env — mutating the global env is what forces those modules to
+  # `async: false`, and the serial tail of `mix test` is dominated by them.
+  # Enabled by `config :reactive_proxy, :licensing_test_overrides, true` in
+  # config/test.exs; everywhere else the lookup compiles down to `nil` and the
+  # setters raise, so there is no runtime cost and no way to reach it in prod.
+  @test_overrides Application.compile_env(:reactive_proxy, :licensing_test_overrides, false)
+
   @valid_features ~w(
     super_admin_bypass
     multi_user
@@ -42,7 +52,7 @@ defmodule ReactiveProxy.Licensing do
   """
   @spec pro?() :: boolean()
   def pro? do
-    Application.get_env(:reactive_proxy, :pro, false)
+    pro_config()
   end
 
   @doc """
@@ -65,7 +75,7 @@ defmodule ReactiveProxy.Licensing do
     # The guard inlines @valid_features as a literal list at compile time,
     # but the check itself runs at runtime. For dynamic/unknown atoms,
     # the fallback clause below provides a clear error.
-    features = Application.get_env(:reactive_proxy, :features, %{})
+    features = features_config()
 
     value =
       case features do
@@ -136,5 +146,103 @@ defmodule ReactiveProxy.Licensing do
       nil -> feature_enabled?(feature)
       snapshot -> Map.fetch!(snapshot, feature)
     end
+  end
+
+  @doc """
+  The effective `:features` configuration, honouring a test's process-scoped
+  override. `ReactiveProxy.Features` reads through this so both flag surfaces
+  agree.
+  """
+  @spec configured_features() :: map() | keyword()
+  def configured_features, do: features_config()
+
+  if @test_overrides do
+    @features_pdict_key :reactive_proxy_features_override
+    @pro_pdict_key :reactive_proxy_pro_override
+
+    @doc """
+    Test-only. Scopes a licensing override to the calling process and to every
+    process that lists it in `$callers` (LiveView processes, `Task`s, Ash's
+    async work). Use it from a test's `setup` instead of
+    `Application.put_env(:reactive_proxy, :features | :pro, …)` so the module
+    can stay `async: true`.
+
+        Licensing.put_test_override(:features, %{reverse_proxy: true})
+        Licensing.put_test_override(:pro, false)
+
+    No teardown is needed: the override lives in the test process's dictionary
+    and dies with it. Only compiled when
+    `config :reactive_proxy, :licensing_test_overrides, true` (config/test.exs).
+    """
+    @spec put_test_override(:features | :pro, map() | boolean()) :: :ok
+    def put_test_override(:features, features) when is_map(features) or is_list(features) do
+      Process.put(@features_pdict_key, features)
+      :ok
+    end
+
+    def put_test_override(:pro, value) when is_boolean(value) do
+      Process.put(@pro_pdict_key, value)
+      :ok
+    end
+
+    @doc """
+    Test-only. Drops an override placed by `put_test_override/2`, restoring the
+    global application-env value for the calling process.
+    """
+    @spec delete_test_override(:features | :pro) :: :ok
+    def delete_test_override(:features), do: drop(@features_pdict_key)
+    def delete_test_override(:pro), do: drop(@pro_pdict_key)
+
+    defp drop(key) do
+      Process.delete(key)
+      :ok
+    end
+
+    defp features_config do
+      case test_override(@features_pdict_key) do
+        {:ok, value} -> value
+        nil -> Application.get_env(:reactive_proxy, :features, %{})
+      end
+    end
+
+    defp pro_config do
+      case test_override(@pro_pdict_key) do
+        {:ok, value} -> value
+        nil -> Application.get_env(:reactive_proxy, :pro, false)
+      end
+    end
+
+    # `nil` means "no override in this process tree" — distinct from an
+    # override whose value is `false`, hence the `{:ok, value}` wrapper.
+    defp test_override(key) do
+      case Process.get(key, :__no_override__) do
+        :__no_override__ -> caller_override(key, Process.get(:"$callers", []))
+        value -> {:ok, value}
+      end
+    end
+
+    defp caller_override(_key, []), do: nil
+
+    defp caller_override(key, [pid | rest]) do
+      with {:dictionary, dict} <- Process.info(pid, :dictionary),
+           {^key, value} <- List.keyfind(dict, key, 0) do
+        {:ok, value}
+      else
+        _ -> caller_override(key, rest)
+      end
+    end
+  else
+    @spec put_test_override(:features | :pro, map() | boolean()) :: no_return()
+    def put_test_override(_kind, _value) do
+      raise "Licensing test overrides are only available when :licensing_test_overrides is set"
+    end
+
+    @spec delete_test_override(:features | :pro) :: no_return()
+    def delete_test_override(_kind) do
+      raise "Licensing test overrides are only available when :licensing_test_overrides is set"
+    end
+
+    defp features_config, do: Application.get_env(:reactive_proxy, :features, %{})
+    defp pro_config, do: Application.get_env(:reactive_proxy, :pro, false)
   end
 end

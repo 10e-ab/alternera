@@ -7,11 +7,12 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
   target selection are admin-only, and target/schedule mutation events are
   refused server-side for non-admins.
 
-  async: false because the observatory feature flag lives in global
-  Application env and is toggled for the duration of each test.
+  The observatory feature flag is scoped to the test process (and the LiveView
+  it spawns) via `Licensing.put_test_override/2` rather than the global
+  application env, so this can stay async.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
@@ -22,13 +23,10 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
   setup %{conn: conn} do
     features = Application.get_env(:reactive_proxy, :features, %{})
 
-    Application.put_env(
-      :reactive_proxy,
+    ReactiveProxy.Licensing.put_test_override(
       :features,
       Map.put(features, :observatory_enabled, true)
     )
-
-    on_exit(fn -> Application.put_env(:reactive_proxy, :features, features) end)
 
     tenant = create_tenant(%{name: "Obs Tenant #{System.unique_integer([:positive])}"})
 

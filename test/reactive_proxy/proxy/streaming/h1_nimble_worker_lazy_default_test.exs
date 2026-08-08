@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorkerLazyDefaultTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool}
 

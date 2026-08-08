@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTest do
     * upstream returns 200 (refuses upgrade) → 502 inbound
     * upstream connect fails → 502 inbound
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.WebSocketUpgrade
 

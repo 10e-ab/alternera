@@ -11,9 +11,51 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   alias ReactiveProxy.SSL.CertificateHelper
   alias ReactiveProxy.SSL.TenantCertificate
 
+  # Isolation knobs (see `start_test_instance/1`). Everything global about this
+  # manager — its registered name, its ETS table, and the on-disk locations it
+  # reads/writes — is resolved through these, so a test can run its own instance
+  # against its own temp directory instead of stopping and restarting the
+  # singleton. Same pattern as `ReactiveProxy.SettingsCache.start_test_instance/1`.
+  #
+  # The process dictionary is the right scope here: the fast-path ETS reads and
+  # the on-demand materialization helpers run in the *caller*, while
+  # `get_or_generate_certificate/3` runs inside the GenServer — so both the
+  # caller and the server keep their own copy (the server's is seeded from
+  # `init/1` opts). Outside tests nothing writes these keys and every lookup
+  # falls through to the module default / application env.
+  @default_server __MODULE__
+  @default_cert_cache_table :ssl_cert_path_cache
+  @pdict_server_key :certificate_manager_server
+  @pdict_table_key :certificate_manager_table
+  @pdict_paths_key :certificate_manager_storage_paths
+
+  @doc "Registered name of the manager this process should talk to."
+  def server_name, do: Process.get(@pdict_server_key, @default_server)
+
+  @doc "ETS table this process should use for cert-path lookups."
+  def cache_table, do: Process.get(@pdict_table_key, @default_cert_cache_table)
+
+  @doc """
+  The process-dictionary entries that point a process at whichever instance the
+  *calling* process is using, as `[{key, value}]`.
+
+  `Task.async/1` and friends propagate `$callers` but not the process
+  dictionary, so a task spawned by a test would resolve back to the global
+  manager. Copying these entries into the task re-points it at the test's
+  instance. Returns `[]` outside tests.
+  """
+  def instance_pdict_entries do
+    for key <- [@pdict_server_key, @pdict_table_key, @pdict_paths_key],
+        value = Process.get(key),
+        do: {key, value}
+  end
+
   # Storage path helper functions
   defp storage_paths do
-    Application.get_env(:reactive_proxy, :storage_paths, [])
+    case Process.get(@pdict_paths_key) do
+      nil -> Application.get_env(:reactive_proxy, :storage_paths, [])
+      paths -> paths
+    end
   end
 
   defp ca_cert_file do
@@ -28,14 +70,60 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   # 1 year
   @cert_validity_days 365
 
-  # ETS table for concurrent cert path lookups
-  @cert_cache_table :ssl_cert_path_cache
-
   @doc """
-  Start the certificate manager GenServer
+  Start the certificate manager GenServer.
+
+  ## Options
+
+  - `:name` - registered name (default `#{inspect(__MODULE__)}`)
+  - `:table_name` - ETS table for cert-path lookups (default
+    `#{inspect(@default_cert_cache_table)}`)
+  - `:storage_paths` - overrides the `:storage_paths` application env for this
+    instance
+  - `:callers` - `$callers` chain to adopt. `GenServer.start_link/3` does not
+    propagate it, and this server reads the tenant's active CA from the DB, so
+    under the ExUnit SQL sandbox it must carry the owner chain to resolve a
+    connection (same mechanism as `ConnectionRecorder`'s spawned writers).
+    Set by `start_test_instance/1`; unused in production.
+  - `:inherit_pdict` - `[{key, value}]` process-dictionary entries to adopt.
+    The server resolves the active tenant CA through `SettingsCache`, which is
+    itself per-process-resolvable, so an isolated instance must be pointed at
+    the test's isolated cache. Set by `start_test_instance/1`; unused in
+    production.
   """
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, @default_server))
+  end
+
+  @doc """
+  Starts an isolated manager for the calling test: a uniquely named GenServer
+  and ETS table, rooted at `storage_paths` (a keyword list in the same shape as
+  the `:storage_paths` application env).
+
+  The calling process is pointed at that instance via its process dictionary, so
+  the whole public API works unchanged. Returns `{:ok, pid}`; the instance is
+  linked to the caller and dies with it.
+
+  Lets certificate tests run `async: true` — they used to stop and restart the
+  global singleton and share one `test/tmp/ssl` directory, which forced the
+  entire file to be serial.
+  """
+  def start_test_instance(storage_paths) when is_list(storage_paths) do
+    unique_id = :erlang.phash2({self(), System.monotonic_time()})
+    name = :"certificate_manager_test_#{unique_id}"
+    table_name = :"ssl_cert_path_cache_test_#{unique_id}"
+
+    Process.put(@pdict_server_key, name)
+    Process.put(@pdict_table_key, table_name)
+    Process.put(@pdict_paths_key, storage_paths)
+
+    start_link(
+      name: name,
+      table_name: table_name,
+      storage_paths: storage_paths,
+      callers: [self() | Process.get(:"$callers", [])],
+      inherit_pdict: ReactiveProxy.SettingsCache.instance_pdict_entries()
+    )
   end
 
   @doc """
@@ -48,11 +136,31 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   the tenant-less (nil) signing path is refused outright.
   """
   @impl true
-  def init(_opts) do
+  def init(opts) do
+    # Mirror the caller-side isolation inside the server process: the
+    # generation helpers below run here, not in the caller, so they need their
+    # own view of the table name and storage paths.
+    table_name = Keyword.get(opts, :table_name, @default_cert_cache_table)
+    Process.put(@pdict_table_key, table_name)
+
+    case Keyword.get(opts, :storage_paths) do
+      nil -> :ok
+      paths -> Process.put(@pdict_paths_key, paths)
+    end
+
+    case Keyword.get(opts, :callers) do
+      nil -> :ok
+      callers -> Process.put(:"$callers", callers)
+    end
+
+    for {key, value} <- Keyword.get(opts, :inherit_pdict, []) do
+      Process.put(key, value)
+    end
+
     # Create ETS table for concurrent cert path lookups
     # Using :set for unique keys, :public for access from any process,
     # :named_table for global access, :read_concurrency for fast concurrent reads
-    :ets.new(@cert_cache_table, [
+    :ets.new(table_name, [
       :set,
       :public,
       :named_table,
@@ -72,7 +180,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   """
   def init do
     # Start the GenServer if not already started
-    case GenServer.whereis(__MODULE__) do
+    case GenServer.whereis(server_name()) do
       nil ->
         {:ok, _pid} = start_link()
         :ok
@@ -95,7 +203,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
     # Trust the cache - files won't disappear during normal operation
     # If SSL handshake fails due to missing file, the error handling will recover
     {result, ets_hit} =
-      case :ets.lookup(@cert_cache_table, cache_key) do
+      case :ets.lookup(cache_table(), cache_key) do
         [{^cache_key, cert_file, key_file}] ->
           # Cache hit - return immediately without file system checks
           {{:ok, cert_file, key_file}, true}
@@ -125,7 +233,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   Clear the ETS certificate cache. Useful when certificates are regenerated.
   """
   def clear_cache do
-    :ets.delete_all_objects(@cert_cache_table)
+    :ets.delete_all_objects(cache_table())
     :ok
   end
 
@@ -138,9 +246,9 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   """
   @spec invalidate_cert_file(String.t()) :: :ok
   def invalidate_cert_file(cert_file) when is_binary(cert_file) do
-    case :ets.whereis(@cert_cache_table) do
+    case :ets.whereis(cache_table()) do
       :undefined -> :ok
-      _ -> :ets.match_delete(@cert_cache_table, {:_, cert_file, :_})
+      _ -> :ets.match_delete(cache_table(), {:_, cert_file, :_})
     end
 
     :ok
@@ -151,18 +259,18 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   """
   def cache_stats do
     %{
-      size: :ets.info(@cert_cache_table, :size),
-      memory: :ets.info(@cert_cache_table, :memory)
+      size: :ets.info(cache_table(), :size),
+      memory: :ets.info(cache_table(), :memory)
     }
   end
 
   defp generate_and_cache_cert(hostname, tenant_id, cache_key) do
-    result = GenServer.call(__MODULE__, {:get_certificate, hostname, tenant_id}, 30_000)
+    result = GenServer.call(server_name(), {:get_certificate, hostname, tenant_id}, 30_000)
 
     # Cache successful results in ETS for future fast lookups
     case result do
       {:ok, cert_file, key_file} ->
-        :ets.insert(@cert_cache_table, {cache_key, cert_file, key_file})
+        :ets.insert(cache_table(), {cache_key, cert_file, key_file})
         result
 
       error ->
@@ -591,7 +699,7 @@ defmodule ReactiveProxy.SSL.CertificateManager do
       File.rm(key_file)
 
       # Clear ETS cache entries that reference this cert file
-      :ets.match_delete(@cert_cache_table, {:_, cert_file, :_})
+      :ets.match_delete(cache_table(), {:_, cert_file, :_})
 
       :ok
     else
@@ -604,7 +712,11 @@ defmodule ReactiveProxy.SSL.CertificateManager do
   Unlike `get_certificate_for_domain/2`, this does not require the CA to be active.
   """
   def get_certificate_for_domain_with_cert(hostname, tenant_id, cert_id) do
-    GenServer.call(__MODULE__, {:get_certificate_for_cert, hostname, tenant_id, cert_id}, 30_000)
+    GenServer.call(
+      server_name(),
+      {:get_certificate_for_cert, hostname, tenant_id, cert_id},
+      30_000
+    )
   end
 
   @doc """

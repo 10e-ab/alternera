@@ -11,6 +11,8 @@ defmodule ReactiveProxy.RoutingRules.CompilationVersionConflictTest do
     2. the loser can detect the taken version (`get_module`) and recover with the
        next version (`get_latest_version` advances).
   """
+  # async: false — CompilationSupervisor does its work off the test process, so
+  # the sandbox has to be in shared mode for the compile to reach the DB.
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
 

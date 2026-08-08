@@ -11,7 +11,7 @@ defmodule ReactiveProxy.SystemTest.RequestHeadersTest do
   expected shape with a test is valuable.
   """
 
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   # The module under test is loaded dynamically in setup_all via
   # Code.require_file, so the compiler won't find it at compile time.

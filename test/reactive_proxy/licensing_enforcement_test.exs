@@ -16,9 +16,10 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
   member, deactivate compiled rules) must stay allowed with the feature off, so
   a downgraded install is never locked into licensed settings.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Mcp.{AdminTools, RulesTools, SettingsTools}
   alias ReactiveProxy.RoutingRules.CompilationSupervisor
   alias ReactiveProxy.Settings.Defaults
@@ -28,8 +29,9 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
   alias ReactiveProxy.Workers.TestStalenessChecker
 
   # Run `fun` with a single licensing feature forced off. Preserves any other
-  # keys already in the `:features` config (e.g. probes_enabled) and restores the
-  # original value afterward.
+  # keys already in the `:features` config (e.g. probes_enabled) and drops the
+  # override afterward. The override is scoped to this process, not global, so
+  # the module can stay async.
   defp with_feature_disabled(feature, fun) do
     original = Application.get_env(:reactive_proxy, :features)
 
@@ -40,28 +42,23 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
         _ -> %{}
       end
 
-    Application.put_env(:reactive_proxy, :features, Map.put(base, feature, false))
+    Licensing.put_test_override(:features, Map.put(base, feature, false))
 
     try do
       fun.()
     after
-      if is_nil(original),
-        do: Application.delete_env(:reactive_proxy, :features),
-        else: Application.put_env(:reactive_proxy, :features, original)
+      Licensing.delete_test_override(:features)
     end
   end
 
   # Run `fun` with the PRO flag forced to `value`, restoring the original after.
   defp with_pro(value, fun) do
-    original = Application.get_env(:reactive_proxy, :pro)
-    Application.put_env(:reactive_proxy, :pro, value)
+    Licensing.put_test_override(:pro, value)
 
     try do
       fun.()
     after
-      if is_nil(original),
-        do: Application.delete_env(:reactive_proxy, :pro),
-        else: Application.put_env(:reactive_proxy, :pro, original)
+      Licensing.delete_test_override(:pro)
     end
   end
 

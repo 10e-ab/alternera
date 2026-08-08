@@ -62,7 +62,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionGateTest do
     holder =
       Task.async(fn ->
         H1Connection.with_tls_connect_gate(fn ->
-          Process.sleep(500)
+          # Only has to outlast the shed call, which starts at t=50ms and
+          # returns at t=150ms (the 100ms gate deadline above). 250ms keeps a
+          # wide margin without the test paying for the rest of the hold.
+          Process.sleep(250)
           {:ok, :held}
         end)
       end)

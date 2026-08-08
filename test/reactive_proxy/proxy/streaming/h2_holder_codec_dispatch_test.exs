@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
   for the porting expectations.
   """
 
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
 

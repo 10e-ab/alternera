@@ -10,9 +10,7 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
   (same approach as server_certificates_api_test.exs), no external fixtures.
   """
 
-  # async: false — the license-gating test mutates the global :features
-  # application env (same pattern as server_certificates_api_test.exs).
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
@@ -56,21 +54,15 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
+  # Scoped to this test process (and anything it spawns) rather than the global
+  # app env, so the module can stay async. Dies with the test process.
   defp put_reverse_proxy_feature(enabled) do
-    original = Application.get_env(:reactive_proxy, :features)
+    global = Application.get_env(:reactive_proxy, :features, %{})
 
-    Application.put_env(
-      :reactive_proxy,
+    ReactiveProxy.Licensing.put_test_override(
       :features,
-      Map.put(original || %{}, :reverse_proxy, enabled)
+      Map.put(global, :reverse_proxy, enabled)
     )
-
-    on_exit(fn ->
-      case original do
-        nil -> Application.delete_env(:reactive_proxy, :features)
-        value -> Application.put_env(:reactive_proxy, :features, value)
-      end
-    end)
   end
 
   describe "rendering" do

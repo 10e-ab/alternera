@@ -19,7 +19,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     * half-close support (one side FIN'd, other still sending)
     * NO proxy-injected ping frames during idle
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
 

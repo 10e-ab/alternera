@@ -1,21 +1,15 @@
 defmodule ReactiveProxyWeb.SignInLiveTest do
-  # async: false — toggles the global :pro flag.
-  use ReactiveProxyWeb.ConnCase, async: false
+  # The :pro flag is scoped to the test process tree, not the global app env.
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   @password "password123"
 
-  setup do
-    original = Application.get_env(:reactive_proxy, :pro)
-    on_exit(fn -> Application.put_env(:reactive_proxy, :pro, original) end)
-    :ok
-  end
-
   describe "free mode" do
     setup do
-      Application.put_env(:reactive_proxy, :pro, false)
+      ReactiveProxy.Licensing.put_test_override(:pro, false)
       admin = create_user(%{is_super_admin: true})
       %{admin: admin}
     end
@@ -86,7 +80,7 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
 
   describe "pro mode" do
     setup do
-      Application.put_env(:reactive_proxy, :pro, true)
+      ReactiveProxy.Licensing.put_test_override(:pro, true)
       admin = create_user(%{is_super_admin: true})
       %{admin: admin}
     end

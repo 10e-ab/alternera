@@ -17,8 +17,7 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
   These tests are written TDD-first: they fail (404 on unregistered routes)
   until the ReverseSite resource and its JSON:API routes are implemented.
   """
-  # async: false — tests mutate the global :features application env.
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   setup %{conn: conn} do
     enable_reverse_proxy_feature()
@@ -508,15 +507,9 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
     put_features(%{reverse_proxy: true})
   end
 
+  # Scoped to this test process (and anything it spawns) rather than the global
+  # app env, so the module can stay async. Dies with the test process.
   defp put_features(features) do
-    original = Application.get_env(:reactive_proxy, :features)
-    Application.put_env(:reactive_proxy, :features, features)
-
-    on_exit(fn ->
-      case original do
-        nil -> Application.delete_env(:reactive_proxy, :features)
-        value -> Application.put_env(:reactive_proxy, :features, value)
-      end
-    end)
+    ReactiveProxy.Licensing.put_test_override(:features, features)
   end
 end
