@@ -4958,8 +4958,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp tree_leaf_sort_key(:url, exchange), do: String.downcase(exchange.url || "")
 
-  defp tree_leaf_sort_key(:host, exchange),
-    do: String.downcase(tree_group_value("host", exchange))
+  defp tree_leaf_sort_key(:host, exchange), do: tree_group_value("host", exchange)
 
   defp tree_leaf_sort_key(:path, exchange),
     do: String.downcase(tree_group_value("path", exchange))
@@ -4983,8 +4982,10 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Group value extraction per grouping dimension
   defp tree_group_value("host", exchange) do
+    # Hostnames are case-insensitive — normalize so grouping identity and
+    # sort order agree.
     case URI.parse(exchange.url || "") do
-      %URI{host: host} when is_binary(host) and host != "" -> host
+      %URI{host: host} when is_binary(host) and host != "" -> String.downcase(host)
       _ -> "(no host)"
     end
   end

@@ -155,6 +155,21 @@ defmodule ReactiveProxyWeb.SearchTreeViewTest do
       assert has_element?(view, "#search-tree-exchange-#{exchange.id}")
     end
 
+    test "host grouping is case-insensitive", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      create_http_exchange(tenant, %{url: "https://API.Example.test/a"})
+      create_http_exchange(tenant, %{url: "https://api.example.test/b"})
+
+      view = mount_tree(conn, user)
+
+      host_toggle = group_toggle_selector([{"host", "api.example.test"}])
+      assert has_element?(view, host_toggle)
+      assert group_count(view, host_toggle) == "2"
+    end
+
     test "organize by url groups query-stripped URLs", %{
       conn: conn,
       user: user,
