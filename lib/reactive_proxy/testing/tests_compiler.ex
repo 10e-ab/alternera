@@ -70,58 +70,56 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
          options,
          start_time
        ) do
-    try do
-      module_name = module_name_for_tenant(tenant_id, version, test_type)
-      source_code = generate_optimized_module(module_name, tests, test_type)
+    module_name = module_name_for_tenant(tenant_id, version, test_type)
+    source_code = generate_optimized_module(module_name, tests, test_type)
 
-      case compile_source(source_code, module_name) do
-        [{^module_name, bytecode}] ->
-          compilation_time = System.monotonic_time(:microsecond) - start_time
+    case compile_source(source_code, module_name) do
+      [{^module_name, bytecode}] ->
+        compilation_time = System.monotonic_time(:microsecond) - start_time
 
-          metadata = %{
-            tenant_id: tenant_id,
-            version: version,
-            test_type: test_type,
-            tests_count: length(tests),
-            tests_hash: TestsStorage.calculate_tests_hash(tests),
-            name: options.name,
-            include_disabled: options.include_disabled,
-            test_ids: options.test_ids,
-            compilation_time_us: compilation_time,
-            compiled_at: DateTime.utc_now(),
-            optimized: true
-          }
+        metadata = %{
+          tenant_id: tenant_id,
+          version: version,
+          test_type: test_type,
+          tests_count: length(tests),
+          tests_hash: TestsStorage.calculate_tests_hash(tests),
+          name: options.name,
+          include_disabled: options.include_disabled,
+          test_ids: options.test_ids,
+          compilation_time_us: compilation_time,
+          compiled_at: DateTime.utc_now(),
+          optimized: true
+        }
 
-          result = %{
-            module_name: module_name,
-            bytecode: bytecode,
-            metadata: metadata
-          }
+        result = %{
+          module_name: module_name,
+          bytecode: bytecode,
+          metadata: metadata
+        }
 
-          result =
-            if include_source do
-              Map.put(result, :source, source_code)
-            else
-              result
-            end
+        result =
+          if include_source do
+            Map.put(result, :source, source_code)
+          else
+            result
+          end
 
-          Logger.info(
-            "Compiled optimized tests for tenant #{tenant_id} v#{version} in #{compilation_time}ms"
-          )
+        Logger.info(
+          "Compiled optimized tests for tenant #{tenant_id} v#{version} in #{compilation_time}ms"
+        )
 
-          {:ok, result}
+        {:ok, result}
 
-        [] ->
-          {:error, "No modules generated during compilation"}
+      [] ->
+        {:error, "No modules generated during compilation"}
 
-        _multiple ->
-          {:error, "Multiple modules generated during compilation"}
-      end
-    rescue
-      error ->
-        Logger.error("Compilation failed for tenant #{tenant_id}: #{inspect(error)}")
-        {:error, "Compilation error: #{inspect(error)}"}
+      _multiple ->
+        {:error, "Multiple modules generated during compilation"}
     end
+  rescue
+    error ->
+      Logger.error("Compilation failed for tenant #{tenant_id}: #{inspect(error)}")
+      {:error, "Compilation error: #{inspect(error)}"}
   end
 
   @doc """
@@ -231,33 +229,47 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     end
   end
 
+  @doc """
+  Whether a test passes the `:include_disabled` / `:test_ids` compile options
+  (type filtering aside). `selected_ids` is a MapSet of test id strings, or
+  nil for "all tests". Shared with callers that need to predict which tests a
+  compile pass will cover (e.g. the MCP compile_tests action).
+  """
+  @spec selectable?(map(), boolean(), MapSet.t() | nil) :: boolean()
+  def selectable?(test, include_disabled, selected_ids) do
+    (include_disabled or test_enabled?(test)) and
+      (selected_ids == nil or MapSet.member?(selected_ids, to_string(get_field(test, "id"))))
+  end
+
+  @doc """
+  Normalizes the `:test_ids` compile option into the MapSet `selectable?/3`
+  expects: nil stays nil ("all tests"), a list becomes a set of id strings.
+  """
+  @spec selected_id_set([binary()] | nil) :: MapSet.t() | nil
+  def selected_id_set(nil), do: nil
+  def selected_id_set(ids) when is_list(ids), do: MapSet.new(ids, &to_string/1)
+
   # Narrow the input to the tests this module should contain: the requested
   # type, optionally only enabled tests, optionally only an explicit selection.
   defp select_tests(tests, test_type, include_disabled, test_ids) do
+    selected_ids = selected_id_set(test_ids)
+
     selected =
-      tests
-      |> Enum.filter(fn test ->
-        case test_type do
-          :mock -> mock_test?(test)
-          :spy -> spy_test?(test)
-          _ -> false
-        end
+      Enum.filter(tests, fn test ->
+        type_matches? =
+          case test_type do
+            :mock -> mock_test?(test)
+            :spy -> spy_test?(test)
+            _ -> false
+          end
+
+        type_matches? and selectable?(test, include_disabled, selected_ids)
       end)
-      |> then(fn selected ->
-        if include_disabled, do: selected, else: Enum.filter(selected, &test_enabled?/1)
-      end)
 
-    case test_ids do
-      nil ->
-        {:ok, selected}
-
-      ids when is_list(ids) ->
-        id_set = MapSet.new(ids, &to_string/1)
-
-        case Enum.filter(selected, &MapSet.member?(id_set, to_string(get_field(&1, "id")))) do
-          [] -> {:error, "Test selection matched no #{test_type} tests"}
-          picked -> {:ok, picked}
-        end
+    if test_ids != nil and selected == [] do
+      {:error, "Test selection matched no #{test_type} tests"}
+    else
+      {:ok, selected}
     end
   end
 

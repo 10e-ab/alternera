@@ -1137,16 +1137,15 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
           # Only compile the types that still have tests after applying the
           # selection options, so e.g. mock-only test_ids don't fail the spy pass
-          selected_ids = compile_opts[:test_ids] && MapSet.new(compile_opts[:test_ids])
-
-          selectable? = fn test ->
-            (compile_opts[:include_disabled] or test["enabled"] != false) and
-              (selected_ids == nil or MapSet.member?(selected_ids, to_string(test["id"])))
-          end
+          selected_ids = TestsCompiler.selected_id_set(compile_opts[:test_ids])
 
           candidate_types =
             Enum.filter([:mock, :spy], fn test_type ->
-              Enum.any?(tests, &(&1["type"] == to_string(test_type) and selectable?.(&1)))
+              Enum.any?(
+                tests,
+                &(&1["type"] == to_string(test_type) and
+                    TestsCompiler.selectable?(&1, compile_opts[:include_disabled], selected_ids))
+              )
             end)
 
           if candidate_types == [] do
@@ -1310,7 +1309,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       argument :test_type, :string do
         allow_nil? false
-        description "Test type to activate the version for: \"mock\" or \"spy\""
+        description ~s(Test type to activate the version for: "mock" or "spy")
       end
 
       argument :version, :integer do
@@ -1334,9 +1333,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                 :spy
 
               other ->
-                throw(
-                  {:error, "Invalid test_type #{inspect(other)}: must be \"mock\" or \"spy\""}
-                )
+                throw({:error, ~s(Invalid test_type #{inspect(other)}: must be "mock" or "spy")})
             end
 
           version = input.arguments[:version]
