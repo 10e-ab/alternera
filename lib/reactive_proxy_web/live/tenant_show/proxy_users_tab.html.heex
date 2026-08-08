@@ -132,14 +132,14 @@
           <%= for {dom_id, user} <- @streams.proxy_users do %>
             <div
               id={dom_id}
-              class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg"
+              class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg"
             >
-              <div class="flex-1">
-                <div class="flex items-center gap-2">
+              <div class="min-w-0 grow shrink basis-full sm:basis-0">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span class="font-medium text-gray-900 dark:text-white">
                     {user.display_name}
                   </span>
-                  <code class="text-xs text-gray-600 dark:text-gray-400 font-mono">
+                  <code class="text-xs text-gray-600 dark:text-gray-400 font-mono break-all">
                     {user.username}
                   </code>
                   <%= if user.active do %>
@@ -173,7 +173,7 @@
                 <% end %>
                 <%!-- Version selectors (only show when compiled versions exist) --%>
                 <%= if has_any_versions?(@available_versions, @rule_available_versions) do %>
-                  <div class="flex items-center gap-3 mt-1.5 ml-1">
+                  <div class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1">
                     <%= if Map.get(@available_versions, "mock", []) != [] do %>
                       <div class="flex items-center gap-1">
                         <label class="text-xs text-gray-500 dark:text-gray-400">Mock:</label>
@@ -261,7 +261,7 @@
                   </div>
                 <% end %>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start">
                 <%= if user.auth_mode in [:ip, :both] do %>
                   <button
                     phx-click="manage_ip_addresses"
@@ -419,7 +419,7 @@
       <%= if @managing_ip_user do %>
         <%!-- Add new IP address --%>
         <div class="mb-4">
-          <div class="flex gap-2">
+          <div class="flex flex-wrap sm:flex-nowrap gap-2">
             <input
               type="text"
               id="new_ip_address"
@@ -492,10 +492,10 @@
           <% else %>
             <div class="space-y-2">
               <%= for ip_addr <- @managing_ip_addresses do %>
-                <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg">
-                  <div class="flex-1">
-                    <div class="flex items-center gap-2">
-                      <code class="font-mono text-sm text-gray-900 dark:text-white">
+                <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg">
+                  <div class="min-w-0 grow shrink basis-full sm:basis-0">
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <code class="font-mono text-sm text-gray-900 dark:text-white break-all">
                         {ip_addr.ip_address}
                       </code>
                       <%= if ip_addr.active do %>
@@ -520,7 +520,7 @@
                       <% end %>
                     </p>
                   </div>
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start">
                     <button
                       phx-click="toggle_ip_address"
                       phx-target={@myself}

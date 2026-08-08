@@ -309,7 +309,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 disabled={Map.get(assigns, :rules_active_filter_count, 0) == 0}
                 aria-label="Clear Filters"
                 class={[
-                  "px-3 py-2 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap text-sm flex items-center",
+                  "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap",
                   if(Map.get(assigns, :rules_active_filter_count, 0) > 0,
                     do: "bg-gray-600 text-white hover:bg-gray-700",
                     else:
@@ -317,8 +317,8 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                   )
                 ]}
               >
-                <.icon name="hero-x-mark" class="w-4 h-4" />
-                <span class="hidden sm:inline ml-1">
+                <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
+                <span class="hidden sm:inline">
                   Clear
                 </span>
               </button>
@@ -333,16 +333,16 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                 phx-click="toggle_pause"
                 phx-target={@target}
                 phx-disable-with="Processing..."
-                class={"px-3 py-2 text-white rounded-md whitespace-nowrap text-sm focus:outline-none focus:ring-2 flex items-center " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+                class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(Map.get(assigns, :paused, false), do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
               >
                 <%= if Map.get(assigns, :paused, false) do %>
-                  <.icon name="hero-play" class="w-4 h-4" />
-                  <span class="hidden sm:inline ml-1">
+                  <.icon name="hero-play" class="w-4 h-4 sm:mr-1" />
+                  <span class="hidden sm:inline">
                     Resume
                   </span>
                 <% else %>
-                  <.icon name="hero-pause" class="w-4 h-4" />
-                  <span class="hidden sm:inline ml-1">
+                  <.icon name="hero-pause" class="w-4 h-4 sm:mr-1" />
+                  <span class="hidden sm:inline">
                     Pause
                   </span>
                 <% end %>
@@ -360,7 +360,7 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
                   )
                 }
                 class={[
-                  "px-3 py-2 rounded-md focus:outline-none focus:ring-2 whitespace-nowrap text-sm flex items-center phx-click-loading:opacity-75",
+                  "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 whitespace-nowrap phx-click-loading:opacity-75",
                   if(map_size(@filter_errors) > 0,
                     do:
                       "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",
@@ -370,9 +370,9 @@ defmodule ReactiveProxyWeb.Components.RuleExecutionComponents do
               >
                 <.icon
                   name="hero-arrow-path"
-                  class={["w-4 h-4", @loading && "animate-spin"]}
+                  class={["w-4 h-4 sm:mr-1", @loading && "animate-spin"]}
                 />
-                <span class="hidden sm:inline ml-1">Refresh</span>
+                <span class="hidden sm:inline">Refresh</span>
               </button>
             </div>
           </div>

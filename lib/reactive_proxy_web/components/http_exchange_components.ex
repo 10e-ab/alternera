@@ -878,6 +878,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <.details_kv_list
               :if={
                 Map.has_key?(@request, :trailing_headers) &&
+                  not match?(%Ash.NotLoaded{}, @request.trailing_headers) &&
                   @request.trailing_headers &&
                   map_size(@request.trailing_headers) > 0
               }
@@ -1059,6 +1060,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <.details_kv_list
                 :if={
                   Map.has_key?(@response, :trailing_headers) &&
+                    not match?(%Ash.NotLoaded{}, @response.trailing_headers) &&
                     @response.trailing_headers &&
                     map_size(@response.trailing_headers) > 0
                 }

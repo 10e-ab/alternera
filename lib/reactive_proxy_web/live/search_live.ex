@@ -225,7 +225,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   def handle_params(params, _uri, socket) do
     # Deep links from exchange details use `?exchange_id=`; the filter itself
     # is keyed "id". Normalize so those links populate the field + auto-search.
-    params = normalize_exchange_id_param(params)
+    params = normalize_exchange_id_param(params, socket.assigns.timezone)
 
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
@@ -3898,12 +3898,49 @@ defmodule ReactiveProxyWeb.SearchLive do
   # a string. Treated as a filter for both purposes below.
   @deep_link_keys ["advanced_query", "methods" | @filter_keys]
 
-  defp normalize_exchange_id_param(%{"exchange_id" => exchange_id} = params)
+  defp normalize_exchange_id_param(%{"exchange_id" => exchange_id} = params, timezone)
        when is_binary(exchange_id) and exchange_id != "" do
-    Map.put_new(params, "id", exchange_id)
+    params = Map.put_new(params, "id", exchange_id)
+
+    # Deep links carry no time filter, and the session's relative time range
+    # (e.g. "Last 1 hour") would hide older exchanges. Exchange ids are UUIDv7,
+    # so derive a Custom Range (±1 hour) around the exchange's own timestamp;
+    # if the id doesn't carry a v7 timestamp, drop the date filter entirely so
+    # the exchange is still found.
+    if params["time_range"] in [nil, ""] do
+      case uuid_v7_timestamp(exchange_id) do
+        {:ok, ts} ->
+          params
+          |> Map.put("time_range", "custom")
+          |> Map.put(
+            "date_from",
+            FilterHelpers.format_datetime_local(DateTime.add(ts, -3600), timezone)
+          )
+          |> Map.put(
+            "date_to",
+            FilterHelpers.format_datetime_local(DateTime.add(ts, 3600), timezone)
+          )
+
+        :error ->
+          Map.put(params, "time_range", "")
+      end
+    else
+      params
+    end
   end
 
-  defp normalize_exchange_id_param(params), do: params
+  defp normalize_exchange_id_param(params, _timezone), do: params
+
+  # Extract the millisecond timestamp embedded in a UUIDv7 (first 48 bits).
+  defp uuid_v7_timestamp(uuid) do
+    with <<t1::binary-size(8), "-", t2::binary-size(4), "-", "7", _rest::binary>> <- uuid,
+         {ms, ""} <- Integer.parse(t1 <> t2, 16),
+         {:ok, dt} <- DateTime.from_unix(ms, :millisecond) do
+      {:ok, dt}
+    else
+      _ -> :error
+    end
+  end
 
   defp deep_link_params?(params) do
     Enum.any?(@deep_link_keys, fn key ->

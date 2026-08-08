@@ -115,15 +115,16 @@
           <:action>
             <.link
               patch={~p"/routing-rules/new"}
-              class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              class="inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm bg-blue-600 text-white rounded-md whitespace-nowrap hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Rule
+              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
+              <span class="hidden sm:inline">New Rule</span>
             </.link>
           </:action>
         </.reactive_filter_panel>
 
         <%!-- View Mode Toggle & Organize By --%>
-        <div class="flex items-center justify-between mb-3">
+        <div class="flex flex-wrap items-center justify-between gap-y-2 mb-3">
           <%!-- Group-by key selector (labels view only) --%>
           <div :if={@view_mode == :labels} class="flex items-center gap-2 flex-wrap">
             <%= cond do %>
@@ -133,10 +134,10 @@
                 </span>
               <% true -> %>
                 <span class="text-sm text-gray-500 dark:text-gray-400">Organize by:</span>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                   <div
                     :for={key <- @group_by_keys}
-                    class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white whitespace-nowrap"
                   >
                     {key}
                     <button

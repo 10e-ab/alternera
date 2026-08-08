@@ -47,7 +47,7 @@
         </div>
       </div>
     </:col>
-    <:col :let={membership} label="Role" class="w-44">
+    <:col :let={membership} label="Role" class="w-28 sm:w-44">
       <%= if @editing_member_id == membership.id do %>
         <form
           phx-submit="update_member_role"

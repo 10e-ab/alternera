@@ -22,22 +22,22 @@
       empty_message="No authorization profiles. Create one to automatically attach credentials to requests for a given host."
       resizable={false}
     >
-      <:col :let={profile} label="Name" class="w-48">
+      <:col :let={profile} label="Name" class="flex-1 min-w-[120px]">
         <span class="font-medium text-gray-900 dark:text-white">
           {profile.name}
         </span>
       </:col>
-      <:col :let={profile} label="Host Pattern" class="w-56">
+      <:col :let={profile} label="Host Pattern" class="w-56 hidden md:block">
         <code class="text-sm font-mono text-purple-600 dark:text-purple-400">
           {profile.host_pattern}
         </code>
       </:col>
-      <:col :let={profile} label="Grant Type" class="w-56">
+      <:col :let={profile} label="Grant Type" class="w-56 hidden lg:block">
         <span class="text-sm text-gray-700 dark:text-gray-300">
           {grant_type_label(profile.grant_type)}
         </span>
       </:col>
-      <:col :let={profile} label="Enabled" class="w-24">
+      <:col :let={profile} label="Enabled" class="w-24 hidden sm:block">
         <.reactive_badge :if={profile.enabled} color="green" variant="pill">
           Enabled
         </.reactive_badge>

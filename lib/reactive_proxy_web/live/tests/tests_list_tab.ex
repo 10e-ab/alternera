@@ -2882,7 +2882,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           []
       end
 
-    assign(socket, :labels_view_tests, tests)
+    socket
+    |> assign(:labels_view_tests, tests)
+    |> assign(:displayed_count, length(tests))
+    |> assign(:total_count, length(tests))
   end
 
   defp load_tree_test_with_candidates(socket, test_id) do
@@ -3085,59 +3088,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           {:noreply, socket}
 
         true ->
-          tenant_id = socket.assigns.tenant_id
-          current_user = socket.assigns.current_user
-          liveview_pid = self()
-          component_id = socket.assigns.id
-          total = length(tests)
+          opts = %{
+            tenant_id: socket.assigns.tenant_id,
+            current_user: socket.assigns.current_user,
+            liveview_pid: self(),
+            component_id: socket.assigns.id
+          }
 
-          Task.start(fn ->
-            {done_total, error_count} =
-              try do
-                result =
-                  case action do
-                    :delete ->
-                      Ash.bulk_destroy(tests, :destroy, %{},
-                        actor: current_user,
-                        tenant: tenant_id,
-                        strategy: :stream,
-                        return_errors?: true
-                      )
-
-                    _ ->
-                      Ash.bulk_update(tests, :update, %{enabled: action == :enable},
-                        actor: current_user,
-                        tenant: tenant_id,
-                        strategy: :stream,
-                        return_records?: false,
-                        return_errors?: true
-                      )
-                  end
-
-                error_count = result.error_count
-
-                if error_count > 0 do
-                  Logger.error(
-                    "[TestsListTab] Node bulk #{action} failed for #{error_count} of #{total} tests (path=#{path}): #{inspect(Enum.take(result.errors || [], 3))}"
-                  )
-                end
-
-                {total, error_count}
-              rescue
-                e ->
-                  Logger.error(
-                    "[TestsListTab] Node bulk #{action} crashed (path=#{path}): #{Exception.message(e)}"
-                  )
-
-                  {total, total}
-              end
-
-            send(
-              liveview_pid,
-              {:tests_list_node_bulk_complete, component_id, path, action,
-               %{total: done_total, errors: error_count}}
-            )
-          end)
+          Task.start(fn -> run_node_bulk_action(tests, path, action, opts) end)
 
           socket =
             assign(
@@ -3149,6 +3107,58 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           {:noreply, socket}
       end
     end
+  end
+
+  # Runs inside a Task: performs the bulk action and reports completion back
+  # to the LiveView so the component can clear its busy state.
+  defp run_node_bulk_action(tests, path, action, opts) do
+    total = length(tests)
+
+    {done_total, error_count} =
+      try do
+        result =
+          case action do
+            :delete ->
+              Ash.bulk_destroy(tests, :destroy, %{},
+                actor: opts.current_user,
+                tenant: opts.tenant_id,
+                strategy: :stream,
+                return_errors?: true
+              )
+
+            _ ->
+              Ash.bulk_update(tests, :update, %{enabled: action == :enable},
+                actor: opts.current_user,
+                tenant: opts.tenant_id,
+                strategy: :stream,
+                return_records?: false,
+                return_errors?: true
+              )
+          end
+
+        error_count = result.error_count
+
+        if error_count > 0 do
+          Logger.error(
+            "[TestsListTab] Node bulk #{action} failed for #{error_count} of #{total} tests (path=#{path}): #{inspect(Enum.take(result.errors || [], 3))}"
+          )
+        end
+
+        {total, error_count}
+      rescue
+        e ->
+          Logger.error(
+            "[TestsListTab] Node bulk #{action} crashed (path=#{path}): #{Exception.message(e)}"
+          )
+
+          {total, total}
+      end
+
+    send(
+      opts.liveview_pid,
+      {:tests_list_node_bulk_complete, opts.component_id, path, action,
+       %{total: done_total, errors: error_count}}
+    )
   end
 
   defp load_test_executions(socket, test_id) do
@@ -3442,10 +3452,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                       if(is_expanded, do: "rotate-90", else: "")
                   }
                 />
-                <span class="inline-flex items-center gap-1.5">
-                  <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
-                  <span class="text-gray-900 dark:text-white">{group.value}</span>
-                </span>
+                <span class="text-gray-900 dark:text-white">{group.value}</span>
               </button>
               <div class={[
                 "items-center gap-2",
@@ -3564,7 +3571,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           <% is_row_expanded = MapSet.member?(@expanded, test_path) %>
           <div>
             <div
-              class="flex items-center justify-between px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors group/test cursor-pointer"
+              class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors group/test cursor-pointer"
               style={"padding-left: #{@depth * 20 + 12}px"}
               phx-click="toggle_tree_expand"
               phx-target={@myself}
@@ -3572,7 +3579,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
               phx-value-test-id={test.id}
               aria-label={"Expand test: #{test.name}"}
             >
-              <div class="flex items-center gap-2 min-w-0 flex-1">
+              <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
                 <.icon
                   name="hero-chevron-right"
                   class={
@@ -3648,7 +3655,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
                   </div>
                 </div>
               </div>
-              <div class="flex items-center gap-2" phx-click="noop" phx-target={@myself}>
+              <div
+                class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start"
+                phx-click="noop"
+                phx-target={@myself}
+              >
                 <button
                   type="button"
                   id={"palette-expand-#{test.id}"}
