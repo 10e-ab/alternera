@@ -321,7 +321,7 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
               disabled={@active_filter_count == 0}
               aria-label="Clear Filters"
               class={[
-                "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 flex items-center",
+                "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-gray-500",
                 if(@active_filter_count > 0,
                   do: "bg-gray-600 text-white hover:bg-gray-700",
                   else:
@@ -329,8 +329,8 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
                 )
               ]}
             >
-              <.icon name="hero-x-mark" class="w-4 h-4" />
-              <span class="hidden sm:inline ml-1">Clear</span>
+              <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
+              <span class="hidden sm:inline">Clear</span>
             </button>
             <%= for action <- @action do %>
               {render_slot(action)}

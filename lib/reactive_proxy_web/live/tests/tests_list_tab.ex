@@ -3088,59 +3088,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           {:noreply, socket}
 
         true ->
-          tenant_id = socket.assigns.tenant_id
-          current_user = socket.assigns.current_user
-          liveview_pid = self()
-          component_id = socket.assigns.id
-          total = length(tests)
+          opts = %{
+            tenant_id: socket.assigns.tenant_id,
+            current_user: socket.assigns.current_user,
+            liveview_pid: self(),
+            component_id: socket.assigns.id
+          }
 
-          Task.start(fn ->
-            {done_total, error_count} =
-              try do
-                result =
-                  case action do
-                    :delete ->
-                      Ash.bulk_destroy(tests, :destroy, %{},
-                        actor: current_user,
-                        tenant: tenant_id,
-                        strategy: :stream,
-                        return_errors?: true
-                      )
-
-                    _ ->
-                      Ash.bulk_update(tests, :update, %{enabled: action == :enable},
-                        actor: current_user,
-                        tenant: tenant_id,
-                        strategy: :stream,
-                        return_records?: false,
-                        return_errors?: true
-                      )
-                  end
-
-                error_count = result.error_count
-
-                if error_count > 0 do
-                  Logger.error(
-                    "[TestsListTab] Node bulk #{action} failed for #{error_count} of #{total} tests (path=#{path}): #{inspect(Enum.take(result.errors || [], 3))}"
-                  )
-                end
-
-                {total, error_count}
-              rescue
-                e ->
-                  Logger.error(
-                    "[TestsListTab] Node bulk #{action} crashed (path=#{path}): #{Exception.message(e)}"
-                  )
-
-                  {total, total}
-              end
-
-            send(
-              liveview_pid,
-              {:tests_list_node_bulk_complete, component_id, path, action,
-               %{total: done_total, errors: error_count}}
-            )
-          end)
+          Task.start(fn -> run_node_bulk_action(tests, path, action, opts) end)
 
           socket =
             assign(
@@ -3152,6 +3107,58 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           {:noreply, socket}
       end
     end
+  end
+
+  # Runs inside a Task: performs the bulk action and reports completion back
+  # to the LiveView so the component can clear its busy state.
+  defp run_node_bulk_action(tests, path, action, opts) do
+    total = length(tests)
+
+    {done_total, error_count} =
+      try do
+        result =
+          case action do
+            :delete ->
+              Ash.bulk_destroy(tests, :destroy, %{},
+                actor: opts.current_user,
+                tenant: opts.tenant_id,
+                strategy: :stream,
+                return_errors?: true
+              )
+
+            _ ->
+              Ash.bulk_update(tests, :update, %{enabled: action == :enable},
+                actor: opts.current_user,
+                tenant: opts.tenant_id,
+                strategy: :stream,
+                return_records?: false,
+                return_errors?: true
+              )
+          end
+
+        error_count = result.error_count
+
+        if error_count > 0 do
+          Logger.error(
+            "[TestsListTab] Node bulk #{action} failed for #{error_count} of #{total} tests (path=#{path}): #{inspect(Enum.take(result.errors || [], 3))}"
+          )
+        end
+
+        {total, error_count}
+      rescue
+        e ->
+          Logger.error(
+            "[TestsListTab] Node bulk #{action} crashed (path=#{path}): #{Exception.message(e)}"
+          )
+
+          {total, total}
+      end
+
+    send(
+      opts.liveview_pid,
+      {:tests_list_node_bulk_complete, opts.component_id, path, action,
+       %{total: done_total, errors: error_count}}
+    )
   end
 
   defp load_test_executions(socket, test_id) do
