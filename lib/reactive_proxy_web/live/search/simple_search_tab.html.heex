@@ -313,7 +313,6 @@
               value={@filters["request_body_size"] || ""}
               placeholder=">100&<1MB"
               error={Map.get(@filter_errors, :request_body_size)}
-              class="relative"
             />
             <%!-- Response Body Size --%>
             <.reactive_filter_text_input
@@ -322,7 +321,6 @@
               value={@filters["response_body_size"] || ""}
               placeholder=">100&<1MB"
               error={Map.get(@filter_errors, :response_body_size)}
-              class="relative"
             />
             <%!-- ID Filter --%>
             <.reactive_filter_text_input
@@ -331,7 +329,6 @@
               value={@filters["id"] || ""}
               placeholder="UUID..."
               error={Map.get(@filter_errors, :id)}
-              class="relative"
             />
             <%!-- Connection ID --%>
             <.reactive_filter_text_input
@@ -340,7 +337,6 @@
               value={@filters["connection_id"] || ""}
               placeholder="UUID..."
               error={Map.get(@filter_errors, :connection_id)}
-              class="relative"
             />
             <%!-- Time Range --%>
             <.reactive_filter_select
