@@ -23,6 +23,20 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Page size for pagination and stream limits
   @page_size 20
 
+  # Tree view loads a much larger page so grouping is meaningful (grouped in memory)
+  @tree_page_size 1000
+
+  # Fixed grouping dimensions for the search tree view
+  @tree_dimensions ~w(host path url method status)
+  @default_tree_group_keys ~w(host path)
+
+  # Sentinel used in `?search_group_by=` to mean "user explicitly chose no grouping".
+  # Distinguishes from the param being absent (→ default grouping applies).
+  @no_group_sentinel "none"
+
+  @doc "Fixed grouping dimensions available in the search tree view."
+  def tree_dimensions, do: @tree_dimensions
+
   # Memory check interval (30 seconds)
   @memory_check_interval 30_000
 
@@ -62,6 +76,14 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   @doc "Fields that remain sortable even when the result set is too large for general sorting."
   def unrestricted_sort_fields, do: @unrestricted_sort_fields
+
+  # Repo used for search reads. SearchRepo (separate pool, 30s statement_timeout)
+  # in dev/prod; tests override to the sandboxed Repo via config so search queries
+  # can see rows inserted inside the test's sandbox transaction (same escape hatch
+  # as Timeline.repo/0).
+  defp search_repo do
+    Application.get_env(:reactive_proxy, :search_repo, ReactiveProxy.SearchRepo)
+  end
 
   # Row count above which non-PK sorts are restricted. Read at call time so the value
   # can be changed in config without a recompile.
@@ -166,6 +188,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:rule_executions_modal, nil)
       |> assign_search_state(initial_filters, params, active_count)
+      |> assign_tree_state(params)
       |> assign_pagination_state()
       |> assign_timeline_state(params)
       |> stream(:http_exchanges, [], reset: true)
@@ -295,6 +318,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       # and the Timestamp column indicator lights up.
       |> assign(:sort_field, :requested_at)
       |> assign(:sort_direction, :desc)
+      |> reset_tree_expansion()
       |> maybe_load_data()
       |> then(fn s ->
         if s.assigns[:focus_new_condition] do
@@ -381,6 +405,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       # Clear expanded rows and reset to page 1 on new search.
       # Reset sort to timestamp — user can re-sort after count arrives.
       |> assign(:expanded_rows, MapSet.new())
+      |> reset_tree_expansion()
       |> assign(:current_page, 1)
       |> assign(:sort_field, :requested_at)
       |> assign(:sort_direction, :desc)
@@ -670,6 +695,139 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:sort_direction, sort_direction)
         |> assign(:current_page, 1)
         |> load_and_filter_data(skip_timeline: true)
+
+      {:noreply, socket}
+    end
+  end
+
+  # -- Tree view (search_view=tree) event handlers --
+
+  def handle_event("set_view_mode", %{"mode" => mode}, socket) do
+    new_mode = if mode == "tree", do: :tree, else: :table
+
+    if new_mode == socket.assigns.view_mode do
+      {:noreply, socket}
+    else
+      # Mode switch changes the page size (20 vs 1000), so reset to page 1 and
+      # reload the current result set at the new size.
+      socket =
+        socket
+        |> assign(:view_mode, new_mode)
+        |> assign(:current_page, 1)
+        |> reset_tree_expansion()
+        |> load_and_filter_data(skip_timeline: true)
+        |> maybe_resume_chunked_search()
+        |> push_tree_view_state_to_url()
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_group_key", %{"key" => ""}, socket), do: {:noreply, socket}
+
+  def handle_event("add_group_key", %{"key" => key}, socket) do
+    if key not in @tree_dimensions or key in socket.assigns.tree_group_keys do
+      {:noreply, socket}
+    else
+      socket =
+        socket
+        |> assign(:tree_group_keys, socket.assigns.tree_group_keys ++ [key])
+        |> rebuild_tree()
+        |> push_tree_view_state_to_url()
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("remove_group_key", %{"key" => key}, socket) do
+    socket =
+      socket
+      |> assign(:tree_group_keys, List.delete(socket.assigns.tree_group_keys, key))
+      |> rebuild_tree()
+      |> push_tree_view_state_to_url()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("reorder_group_keys", %{"from" => from, "to" => to}, socket) do
+    keys = socket.assigns.tree_group_keys
+    from_idx = parse_reorder_index(from)
+    to_idx = parse_reorder_index(to)
+
+    case from_idx && to_idx && Enum.at(keys, from_idx) do
+      nil ->
+        {:noreply, socket}
+
+      item ->
+        keys = keys |> List.delete_at(from_idx) |> List.insert_at(to_idx, item)
+
+        socket =
+          socket
+          |> assign(:tree_group_keys, keys)
+          |> rebuild_tree()
+          |> push_tree_view_state_to_url()
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("set_tree_sort", %{"sort" => sort}, socket) do
+    sort = parse_tree_sort(sort)
+
+    socket =
+      socket
+      |> assign(:tree_sort, sort)
+      |> assign(:tree_sort_dir, default_tree_sort_dir(sort))
+      |> rebuild_tree()
+      |> push_tree_view_state_to_url()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_tree_sort_dir", _params, socket) do
+    dir = if socket.assigns.tree_sort_dir == :asc, do: :desc, else: :asc
+
+    socket =
+      socket
+      |> assign(:tree_sort_dir, dir)
+      |> rebuild_tree()
+      |> push_tree_view_state_to_url()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_tree_node", %{"path" => path}, socket) do
+    expanded = socket.assigns.tree_expanded
+
+    expanded =
+      if MapSet.member?(expanded, path) do
+        MapSet.delete(expanded, path)
+      else
+        MapSet.put(expanded, path)
+      end
+
+    {:noreply, assign(socket, :tree_expanded, expanded)}
+  end
+
+  def handle_event("toggle_tree_exchange", %{"id" => id}, socket) do
+    expanded = socket.assigns.tree_expanded_exchanges
+
+    if MapSet.member?(expanded, id) do
+      # Drop the cached record on collapse so a later re-expand re-fetches —
+      # matches the table view, and an exchange expanded while still pending
+      # won't be stuck showing its "Pending" snapshot forever.
+      {:noreply,
+       socket
+       |> assign(:tree_expanded_exchanges, MapSet.delete(expanded, id))
+       |> assign(
+         :tree_exchange_details,
+         Map.delete(socket.assigns.tree_exchange_details, id)
+       )}
+    else
+      socket =
+        socket
+        |> assign(:tree_expanded_exchanges, MapSet.put(expanded, id))
+        |> maybe_fetch_tree_exchange_details(id)
 
       {:noreply, socket}
     end
@@ -2231,7 +2389,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         if(is_last_chunk, do: " (last chunk)", else: "")
     )
 
-    per_page = @page_size
+    per_page = page_size(socket)
     current_page = socket.assigns.current_page
 
     # Set next_chunk_upper to this chunk's lower boundary (for the next chunk)
@@ -2252,8 +2410,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
     socket =
       socket
-      |> stream(:http_exchanges, page_results, reset: true)
-      |> assign(:displayed_count, length(page_results))
+      |> deliver_results(page_results)
 
     # Decide whether to continue scanning
     enough_for_page = length(accumulated) >= current_page * per_page + 1
@@ -2282,7 +2439,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp finish_chunked_search(socket) do
     accumulated = socket.assigns.accumulated_results
-    per_page = @page_size
+    per_page = page_size(socket)
     current_page = socket.assigns.current_page
     offset = (current_page - 1) * per_page
 
@@ -2296,8 +2453,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:scan_complete, true)
     |> assign(:search_task_pid, nil)
     |> assign(:search_timeout_ref, nil)
-    |> stream(:http_exchanges, page_results, reset: true)
-    |> assign(:displayed_count, length(page_results))
+    |> deliver_results(page_results)
     |> assign(:has_more_pages, has_more)
     |> assign(:total_count, length(accumulated))
   end
@@ -2825,7 +2981,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   defp load_and_filter_data(socket, opts \\ []) do
     skip_timeline = Keyword.get(opts, :skip_timeline, false)
-    per_page = @page_size
+    per_page = page_size(socket)
     date_range = calculate_date_range(socket.assigns.filters, socket.assigns.timezone)
     current_page = socket.assigns.current_page
     offset = (current_page - 1) * per_page
@@ -2853,7 +3009,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       if socket.assigns.chunked_search_active and socket.assigns.accumulated_results != [] do
         paginate_accumulated_results(socket)
       else
-        # Sort/page changes — always fast (LIMIT 20 with PK sort), run synchronously.
+        # Sort/page changes — fast with PK sort (LIMIT 20 in table mode, 1000 in
+        # tree mode), run synchronously.
         # Use a short timeout so pool exhaustion blocks the LiveView for at most 10 s.
         {exchanges, read_error} =
           load_exchanges(query, socket.assigns, current_user, tenant_id, per_page, offset,
@@ -3023,7 +3180,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             query
           end
 
-        case ReactiveProxy.SearchRepo.one(query, timeout: 30_000) do
+        case search_repo().one(query, timeout: 30_000) do
           nil ->
             nil
 
@@ -3105,7 +3262,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Paginate from accumulated results (used during chunked search for page changes)
   defp paginate_accumulated_results(socket) do
-    per_page = @page_size
+    per_page = page_size(socket)
     current_page = socket.assigns.current_page
     offset = (current_page - 1) * per_page
     accumulated = socket.assigns.accumulated_results
@@ -3114,8 +3271,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     has_more = length(accumulated) > offset + per_page or not socket.assigns.scan_complete
 
     socket
-    |> stream(:http_exchanges, page_results, reset: true)
-    |> assign(:displayed_count, length(page_results))
+    |> deliver_results(page_results)
     |> assign(:has_more_pages, has_more)
   end
 
@@ -3123,7 +3279,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp maybe_resume_chunked_search(socket) do
     if socket.assigns.chunked_search_active and not socket.assigns.scan_complete and
          not socket.assigns.search_loading do
-      per_page = @page_size
+      per_page = page_size(socket)
       current_page = socket.assigns.current_page
       needed = current_page * per_page + 1
       available = length(socket.assigns.accumulated_results)
@@ -3202,7 +3358,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       query
       |> build_paginated_query(assigns, per_page + 1, offset)
       # Route through SearchRepo (separate pool, 30s statement_timeout)
-      |> Ash.Query.set_context(%{data_layer: %{repo: ReactiveProxy.SearchRepo}})
+      |> Ash.Query.set_context(%{data_layer: %{repo: search_repo()}})
 
     # Ash timeout should exceed SearchRepo's 30s statement_timeout so PostgreSQL
     # cancels the query gracefully before Ash kills the Task.
@@ -3280,8 +3436,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # avoids showing "Showing 5 of 5 results" with all sort columns locked, which is
     # confusing — "Showing 5 results" (no total) is less misleading.
     socket
-    |> stream(:http_exchanges, display_exchanges, reset: true)
-    |> assign(:displayed_count, length(display_exchanges))
+    |> deliver_results(display_exchanges)
     |> assign(:has_more_pages, has_more)
     |> assign(:current_page, current_page)
     |> assign(:per_page, per_page)
@@ -3645,7 +3800,24 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Helper function to fetch full details for an expanded row
   defp maybe_fetch_row_details(socket, exchange_id) do
-    # Get tenant context from socket
+    case fetch_detailed_exchange(socket, exchange_id) do
+      {:ok, detailed_exchange} ->
+        # Update the stream item with the detailed data
+        socket
+        |> stream_insert(:http_exchanges, detailed_exchange, limit: @page_size)
+
+      {:error, error} ->
+        Logger.warning(
+          "[Search] Failed to fetch row details for #{exchange_id}: #{inspect(error)}"
+        )
+
+        socket
+    end
+  end
+
+  # Fetches the full exchange record (bodies/headers loaded) for expanded display.
+  # Shared by the table row expansion and the tree leaf expansion.
+  defp fetch_detailed_exchange(socket, exchange_id) do
     current_user = socket.assigns[:current_user]
     current_tenant = socket.assigns[:current_tenant]
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
@@ -3667,21 +3839,37 @@ defmodule ReactiveProxyWeb.SearchLive do
          ) do
       {:ok, loaded_exchange} ->
         # Pass the exchange directly, just add expanded state and proxy_user_name
-        detailed_exchange =
-          loaded_exchange
-          |> Map.put(:expanded, true)
-          |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
-
-        # Update the stream item with the detailed data
-        socket
-        |> stream_insert(:http_exchanges, detailed_exchange, limit: @page_size)
+        {:ok,
+         loaded_exchange
+         |> Map.put(:expanded, true)
+         |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))}
 
       {:error, error} ->
-        Logger.warning(
-          "[Search] Failed to fetch row details for #{exchange_id}: #{inspect(error)}"
-        )
+        {:error, error}
+    end
+  end
 
-        socket
+  # Tree leaf expansion: fetch the full record on first expand (list rows lack
+  # bodies/headers) and cache it in the tree_exchange_details assign.
+  defp maybe_fetch_tree_exchange_details(socket, exchange_id) do
+    if Map.has_key?(socket.assigns.tree_exchange_details, exchange_id) do
+      socket
+    else
+      case fetch_detailed_exchange(socket, exchange_id) do
+        {:ok, detailed_exchange} ->
+          assign(
+            socket,
+            :tree_exchange_details,
+            Map.put(socket.assigns.tree_exchange_details, exchange_id, detailed_exchange)
+          )
+
+        {:error, error} ->
+          Logger.error(
+            "[Search] Failed to fetch tree exchange details for #{exchange_id}: #{inspect(error)}"
+          )
+
+          notify_error(socket, "Failed to load exchange details")
+      end
     end
   end
 
@@ -4457,6 +4645,9 @@ defmodule ReactiveProxyWeb.SearchLive do
             |> assign(:recording_mode, recording_mode)
             |> assign(:saved_searches, saved_searches)
             |> stream(:http_exchanges, [], reset: true)
+            |> assign(:tree_exchanges, [])
+            |> assign(:tree_nodes, [])
+            |> reset_tree_expansion()
 
           {:error, _reason} ->
             socket
@@ -4550,6 +4741,492 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:accumulated_count, 0)
     |> assign(:rows_scanned, 0)
     |> assign(:scan_complete, false)
+  end
+
+  # -- Tree view (search_view=tree) state, data plumbing, and rendering --
+
+  defp assign_tree_state(socket, params) do
+    sort = parse_tree_sort(params["search_tree_sort"])
+
+    socket
+    |> assign(:view_mode, parse_view_mode(params["search_view"]))
+    |> assign(:tree_group_keys, parse_tree_group_keys(params["search_group_by"]))
+    |> assign(:tree_sort, sort)
+    |> assign(:tree_sort_dir, parse_tree_sort_dir(params["search_tree_dir"], sort))
+    |> assign(:tree_exchanges, [])
+    |> assign(:tree_nodes, [])
+    |> reset_tree_expansion()
+  end
+
+  defp reset_tree_expansion(socket) do
+    socket
+    |> assign(:tree_expanded, MapSet.new())
+    |> assign(:tree_expanded_exchanges, MapSet.new())
+    |> assign(:tree_exchange_details, %{})
+  end
+
+  defp parse_view_mode("tree"), do: :tree
+  defp parse_view_mode(_), do: :table
+
+  # Reorder indices come from the SortableGroupBy hook and are client-
+  # controlled; unparsable or negative values are a no-op, never a crash.
+  defp parse_reorder_index(value) when is_integer(value) and value >= 0, do: value
+
+  defp parse_reorder_index(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {idx, ""} when idx >= 0 -> idx
+      _ -> nil
+    end
+  end
+
+  defp parse_reorder_index(_value), do: nil
+
+  defp parse_tree_sort("url"), do: :url
+  defp parse_tree_sort("host"), do: :host
+  defp parse_tree_sort("path"), do: :path
+  defp parse_tree_sort("method"), do: :method
+  defp parse_tree_sort("status"), do: :status
+  defp parse_tree_sort(_), do: :time
+
+  defp parse_tree_sort_dir("asc", _sort), do: :asc
+  defp parse_tree_sort_dir("desc", _sort), do: :desc
+  defp parse_tree_sort_dir(_, sort), do: default_tree_sort_dir(sort)
+
+  # Time reads naturally newest-first; field sorts read naturally ascending.
+  defp default_tree_sort_dir(:time), do: :desc
+  defp default_tree_sort_dir(_sort), do: :asc
+
+  defp parse_tree_group_keys(nil), do: @default_tree_group_keys
+  defp parse_tree_group_keys(""), do: @default_tree_group_keys
+  defp parse_tree_group_keys(@no_group_sentinel), do: []
+
+  defp parse_tree_group_keys(str) when is_binary(str) do
+    str
+    |> String.split(",", trim: true)
+    |> Enum.filter(&(&1 in @tree_dimensions))
+    |> Enum.uniq()
+  end
+
+  # Page size depends on the view mode: the table paginates at 20, the tree
+  # loads a large page (1000) and groups it in memory.
+  defp page_size(%{assigns: %{view_mode: :tree}}), do: @tree_page_size
+  defp page_size(_socket), do: @page_size
+
+  # Single delivery point for every path that produces a page of results
+  # (standard async search, sync page/sort changes, chunked-search accumulation).
+  # Table mode feeds the stream; tree mode keeps the full page in an assign and
+  # rebuilds the in-memory tree.
+  defp deliver_results(socket, page_results) do
+    socket =
+      if socket.assigns.view_mode == :tree do
+        socket
+        |> stream(:http_exchanges, [], reset: true)
+        |> assign(:tree_exchanges, page_results)
+        |> rebuild_tree()
+      else
+        socket
+        |> stream(:http_exchanges, page_results, reset: true)
+        |> assign(:tree_exchanges, [])
+        |> assign(:tree_nodes, [])
+      end
+
+    assign(socket, :displayed_count, length(page_results))
+  end
+
+  # Rebuilds the tree from the loaded page (in memory, no DB reload) and prunes
+  # expand state against the set of live group paths. Paths are content-keyed
+  # (phash2 of {key, value}), so expand state survives regroup/resort rebuilds
+  # for groups that still exist.
+  defp rebuild_tree(socket) do
+    nodes =
+      build_exchange_tree_level(
+        socket.assigns.tree_exchanges,
+        socket.assigns.tree_group_keys,
+        "",
+        {socket.assigns.tree_sort, socket.assigns.tree_sort_dir}
+      )
+
+    live_paths = collect_group_paths(nodes, MapSet.new())
+
+    pruned_expanded =
+      socket.assigns.tree_expanded
+      |> Enum.filter(&MapSet.member?(live_paths, &1))
+      |> MapSet.new()
+
+    # Prune the leaf-detail cache the same way: entries for exchanges no
+    # longer on the current page (pagination) would otherwise accumulate
+    # full records (headers/bodies) for the life of the LiveView process.
+    live_ids = MapSet.new(socket.assigns.tree_exchanges, & &1.id)
+
+    pruned_expanded_exchanges =
+      socket.assigns.tree_expanded_exchanges
+      |> Enum.filter(&MapSet.member?(live_ids, &1))
+      |> MapSet.new()
+
+    pruned_details =
+      Map.take(
+        socket.assigns.tree_exchange_details,
+        MapSet.to_list(pruned_expanded_exchanges)
+      )
+
+    socket
+    |> assign(:tree_nodes, nodes)
+    |> assign(:tree_expanded, pruned_expanded)
+    |> assign(:tree_expanded_exchanges, pruned_expanded_exchanges)
+    |> assign(:tree_exchange_details, pruned_details)
+  end
+
+  # No (remaining) grouping keys: flat leaf list
+  defp build_exchange_tree_level(exchanges, [], parent_path, sort) do
+    exchanges
+    |> sort_tree_leaves(sort)
+    |> Enum.map(fn exchange ->
+      {:exchange, exchange, join_tree_path(parent_path, exchange.id)}
+    end)
+  end
+
+  defp build_exchange_tree_level(exchanges, [key | rest], parent_path, sort) do
+    exchanges
+    |> Enum.group_by(&tree_group_value(key, &1))
+    |> sort_tree_groups(sort)
+    |> Enum.map(fn {value, group_exchanges} ->
+      case {rest, group_exchanges} do
+        {[], [only_exchange]} ->
+          # Single-exchange collapse: at the last grouping level, a group with
+          # exactly one exchange renders the leaf directly (no group header).
+          {:exchange, only_exchange, join_tree_path(parent_path, only_exchange.id)}
+
+        _ ->
+          path = join_tree_path(parent_path, tree_path_segment(key, value))
+
+          {:group,
+           %{
+             key: key,
+             value: value,
+             path: path,
+             count: length(group_exchanges),
+             error_count: Enum.count(group_exchanges, &tree_error?/1),
+             children: build_exchange_tree_level(group_exchanges, rest, path, sort)
+           }}
+      end
+    end)
+  end
+
+  # Content-keyed stable path segment: keeps expand state attached to the same
+  # logical group across rebuilds (resort, add/remove keys, page changes).
+  defp tree_path_segment(key, value) do
+    "g" <> Integer.to_string(:erlang.phash2({key, value}, 1_000_000_000), 36)
+  end
+
+  defp join_tree_path("", segment), do: to_string(segment)
+  defp join_tree_path(parent, segment), do: parent <> "." <> to_string(segment)
+
+  # Groups sort by their extreme leaf value in the chosen direction: desc uses
+  # the group's max (for :time that is its newest exchange — UUIDv7 ids encode
+  # time lexicographically), asc uses its min.
+  defp sort_tree_groups(grouped, {:time, dir}) do
+    Enum.sort_by(
+      grouped,
+      fn {_value, exchanges} -> exchanges |> Enum.map(& &1.id) |> extreme_for(dir) end,
+      dir
+    )
+  end
+
+  defp sort_tree_groups(grouped, {sort, dir}) do
+    Enum.sort_by(
+      grouped,
+      fn {_value, exchanges} ->
+        exchanges |> Enum.map(&tree_leaf_sort_key(sort, &1)) |> extreme_for(dir)
+      end,
+      dir
+    )
+  end
+
+  defp extreme_for(values, :asc), do: Enum.min(values)
+  defp extreme_for(values, :desc), do: Enum.max(values)
+
+  # Leaves under :time sort by id (= time); field sorts order leaves by the
+  # field with newest-first within ties (stable sort over the time-ordered
+  # list).
+  defp sort_tree_leaves(exchanges, {:time, dir}), do: Enum.sort_by(exchanges, & &1.id, dir)
+
+  defp sort_tree_leaves(exchanges, {sort, dir}) do
+    exchanges
+    |> Enum.sort_by(& &1.id, :desc)
+    |> Enum.sort_by(&tree_leaf_sort_key(sort, &1), dir)
+  end
+
+  defp tree_leaf_sort_key(:url, exchange), do: String.downcase(exchange.url || "")
+
+  defp tree_leaf_sort_key(:host, exchange), do: tree_group_value("host", exchange)
+
+  defp tree_leaf_sort_key(:path, exchange),
+    do: String.downcase(tree_group_value("path", exchange))
+
+  defp tree_leaf_sort_key(:method, exchange),
+    do: String.upcase(to_string(exchange.method || ""))
+
+  # Pending exchanges (nil status) sort as the maximum status value: last in
+  # the default ascending direction, first when the direction is flipped.
+  defp tree_leaf_sort_key(:status, exchange), do: exchange.status_code || 1_000_000
+
+  defp tree_error?(%{status_code: code}) when is_integer(code), do: code >= 400
+  defp tree_error?(_), do: false
+
+  defp collect_group_paths(nodes, acc) do
+    Enum.reduce(nodes, acc, fn
+      {:group, group}, acc -> collect_group_paths(group.children, MapSet.put(acc, group.path))
+      {:exchange, _exchange, _path}, acc -> acc
+    end)
+  end
+
+  # Group value extraction per grouping dimension
+  defp tree_group_value("host", exchange) do
+    # Hostnames are case-insensitive — normalize so grouping identity and
+    # sort order agree.
+    case URI.parse(exchange.url || "") do
+      %URI{host: host} when is_binary(host) and host != "" -> String.downcase(host)
+      _ -> "(no host)"
+    end
+  end
+
+  defp tree_group_value("path", exchange) do
+    case URI.parse(exchange.url || "") do
+      %URI{path: path} when is_binary(path) and path != "" -> path
+      _ -> "/"
+    end
+  end
+
+  defp tree_group_value("url", exchange) do
+    case tree_display_url(exchange.url) do
+      "" -> "(no url)"
+      url -> url
+    end
+  end
+
+  defp tree_group_value("method", exchange) do
+    String.upcase(to_string(exchange.method || ""))
+  end
+
+  defp tree_group_value("status", exchange) do
+    case exchange.status_code do
+      nil -> "Pending"
+      code -> Integer.to_string(code)
+    end
+  end
+
+  # Persists tree view state (search_view / search_group_by / search_tree_sort)
+  # in the URL following SearchLive's existing conventions: update url_params +
+  # current_uri, then push_patch(replace: true).
+  defp push_tree_view_state_to_url(socket) do
+    url_params =
+      socket.assigns.url_params
+      |> put_or_drop_param("search_view", if(socket.assigns.view_mode == :tree, do: "tree"))
+      |> put_or_drop_param("search_group_by", tree_group_by_param(socket.assigns))
+      |> put_or_drop_param(
+        "search_tree_sort",
+        if(socket.assigns.tree_sort != :time, do: Atom.to_string(socket.assigns.tree_sort))
+      )
+      |> put_or_drop_param(
+        "search_tree_dir",
+        if(socket.assigns.tree_sort_dir != default_tree_sort_dir(socket.assigns.tree_sort),
+          do: Atom.to_string(socket.assigns.tree_sort_dir)
+        )
+      )
+
+    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
+
+    socket
+    |> assign(:url_params, url_params)
+    |> assign(:current_uri, path)
+    |> push_patch(to: path, replace: true)
+  end
+
+  defp put_or_drop_param(params, key, nil), do: Map.delete(params, key)
+  defp put_or_drop_param(params, key, value), do: Map.put(params, key, value)
+
+  defp tree_group_by_param(%{tree_group_keys: keys}) do
+    cond do
+      keys == @default_tree_group_keys -> nil
+      keys == [] -> @no_group_sentinel
+      true -> Enum.join(keys, ",")
+    end
+  end
+
+  # Leaf row display helpers
+
+  defp format_tree_timestamp(nil, _timezone), do: "-"
+
+  defp format_tree_timestamp(timestamp, timezone) do
+    case DateTime.shift_zone(timestamp, timezone) do
+      {:ok, shifted} -> Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
+      {:error, _} -> Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
+    end
+  end
+
+  # URL with the query string stripped for compact leaf display
+  defp tree_display_url(nil), do: ""
+
+  defp tree_display_url(url) do
+    url |> String.split("?", parts: 2) |> hd()
+  end
+
+  defp tree_response_time(nil), do: ""
+  defp tree_response_time(us) when us < 1000, do: "#{us}µs"
+  defp tree_response_time(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
+  defp tree_response_time(us), do: "#{Float.round(us / 1_000_000, 2)}s"
+
+  defp tree_dom_path(path), do: String.replace(path, ".", "-")
+
+  # Recursive tree renderer (mirrors labels_tree_nodes in TestsListTab, adapted
+  # to HTTP exchange dimensions and leaf rows).
+  attr :nodes, :list, required: true
+  attr :expanded, :any, required: true
+  attr :expanded_exchanges, :any, required: true
+  attr :exchange_details, :map, required: true
+  attr :depth, :integer, default: 0
+  attr :timezone, :string, default: "UTC"
+  attr :masking_enabled, :boolean, default: true
+  attr :mask_headers, :list, default: []
+  attr :mask_query_params, :list, default: []
+  attr :tenant_id, :string, default: nil
+  attr :recording_mode, :atom, default: :record_all
+  attr :probes_enabled, :boolean, default: false
+  attr :return_to, :string, default: nil
+  attr :search_mode, :string, default: "simple"
+
+  def search_tree_nodes(assigns) do
+    ~H"""
+    <%= for node <- @nodes do %>
+      <%= case node do %>
+        <% {:group, group} -> %>
+          <% is_expanded = MapSet.member?(@expanded, group.path) %>
+          <div class={[
+            "rounded-lg",
+            @depth == 0 &&
+              "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm"
+          ]}>
+            <button
+              type="button"
+              id={"search-tree-group-toggle-#{tree_dom_path(group.path)}"}
+              phx-click="toggle_tree_node"
+              phx-value-path={group.path}
+              aria-label={"#{if is_expanded, do: "Collapse", else: "Expand"} group: #{group.key}: #{group.value}"}
+              aria-expanded={to_string(is_expanded)}
+              class={[
+                "w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
+                @depth == 0 && "text-sm font-semibold",
+                @depth > 0 && "text-sm"
+              ]}
+              style={"padding-left: #{@depth * 20 + 12}px"}
+            >
+              <.icon
+                name="hero-chevron-right"
+                class={
+                  "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                    if(is_expanded, do: "rotate-90", else: "")
+                }
+              />
+              <span class="inline-flex items-center gap-1.5 min-w-0">
+                <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
+                <span class="text-gray-900 dark:text-white truncate font-mono">{group.value}</span>
+              </span>
+              <span class="ml-auto inline-flex items-center gap-2 flex-shrink-0">
+                <span
+                  :if={group.error_count > 0}
+                  class="search-tree-error-count inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300"
+                  title={"#{group.error_count} error response(s) (status >= 400)"}
+                >
+                  {group.error_count}
+                </span>
+                <span
+                  class="search-tree-count inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+                  title={"#{group.count} exchange(s) in this group"}
+                >
+                  {group.count}
+                </span>
+              </span>
+            </button>
+            <div :if={is_expanded} class="pb-1 space-y-0.5">
+              <.search_tree_nodes
+                nodes={group.children}
+                expanded={@expanded}
+                expanded_exchanges={@expanded_exchanges}
+                exchange_details={@exchange_details}
+                depth={@depth + 1}
+                timezone={@timezone}
+                masking_enabled={@masking_enabled}
+                mask_headers={@mask_headers}
+                mask_query_params={@mask_query_params}
+                tenant_id={@tenant_id}
+                recording_mode={@recording_mode}
+                probes_enabled={@probes_enabled}
+                return_to={@return_to}
+                search_mode={@search_mode}
+              />
+            </div>
+          </div>
+        <% {:exchange, exchange, _path} -> %>
+          <% is_exchange_expanded = MapSet.member?(@expanded_exchanges, exchange.id) %>
+          <div>
+            <button
+              type="button"
+              id={"search-tree-exchange-#{exchange.id}"}
+              phx-click="toggle_tree_exchange"
+              phx-value-id={exchange.id}
+              aria-expanded={to_string(is_exchange_expanded)}
+              class="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-md transition-colors"
+              style={"padding-left: #{@depth * 20 + 12}px"}
+            >
+              <.icon
+                name="hero-chevron-right"
+                class={
+                  "w-4 h-4 text-gray-400 flex-shrink-0 transition-transform duration-150 " <>
+                    if(is_exchange_expanded, do: "rotate-90", else: "")
+                }
+              />
+              <span class="text-xs text-gray-500 dark:text-gray-400 font-mono whitespace-nowrap flex-shrink-0">
+                {format_tree_timestamp(exchange.requested_at, @timezone)}
+              </span>
+              <.method_badge method={exchange.method} />
+              <%= if exchange.status_code do %>
+                <.status_badge status_code={exchange.status_code} />
+              <% else %>
+                <.badge color="gray" variant="solid" class="text-xs">Pending</.badge>
+              <% end %>
+              <span class="font-mono text-xs text-gray-700 dark:text-gray-300 truncate flex-1 min-w-0">
+                {tree_display_url(exchange.url)}
+              </span>
+              <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap flex-shrink-0">
+                {tree_response_time(exchange.response_time_us)}
+              </span>
+            </button>
+            <div
+              :if={is_exchange_expanded && Map.has_key?(@exchange_details, exchange.id)}
+              id={"search-tree-exchange-details-#{exchange.id}"}
+              class="mb-2"
+              style={"margin-left: #{@depth * 20 + 20}px"}
+            >
+              <.http_exchange_details
+                exchange={Map.fetch!(@exchange_details, exchange.id)}
+                group_toggle_event="toggle_details_group"
+                timezone={@timezone}
+                masking_enabled={@masking_enabled}
+                mask_headers={@mask_headers}
+                mask_query_params={@mask_query_params}
+                tenant_id={@tenant_id}
+                recording_mode={@recording_mode}
+                probes_enabled={@probes_enabled}
+                show_ignore_buttons={@recording_mode == :record_all}
+                show_file_storage_buttons={true}
+                show_filter_buttons={@search_mode == "advanced"}
+                return_to={@return_to}
+              />
+            </div>
+          </div>
+      <% end %>
+    <% end %>
+    """
   end
 
   defp get_memory do
