@@ -18,6 +18,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
 
   # Drain the registry between tests.
   setup do
+    # Real upstream dials get recorded; give the recorder's writers an owner.
+    ReactiveProxy.TestHelpers.checkout_traffic_repo!()
+
     H2HolderRegistry
     |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
     |> Enum.each(fn pid ->

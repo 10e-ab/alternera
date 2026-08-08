@@ -11,6 +11,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
 
   alias ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator
 
+  setup do
+    # Real upstream dials get recorded; give the recorder's writers an owner.
+    ReactiveProxy.TestHelpers.checkout_traffic_repo!()
+  end
+
   defmodule EchoPlug do
     @behaviour Plug
 
@@ -97,7 +102,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: true
         )
 
@@ -143,7 +148,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
             self(),
             decoded,
             {"127.0.0.1", port, :http},
-            tenant_id: "tenant-bridge",
+            tenant_id: Ecto.UUID.generate(),
             request_end_stream?: true
           )
 
@@ -176,7 +181,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false
         )
 
@@ -219,7 +224,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false
         )
 
@@ -250,7 +255,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false
         )
 
@@ -288,7 +293,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false
         )
 
@@ -337,7 +342,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false
         )
 
@@ -363,7 +368,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: true
         )
 
@@ -398,7 +403,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false
         )
 
@@ -430,7 +435,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false
         )
 
@@ -464,7 +469,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false
         )
 
@@ -500,7 +505,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
           self(),
           decoded,
           {"127.0.0.1", port, :http},
-          tenant_id: "tenant-bridge-drip",
+          tenant_id: Ecto.UUID.generate(),
           request_end_stream?: false,
           recv_timeout_ms: 400
         )

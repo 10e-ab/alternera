@@ -18,12 +18,6 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
   @actor ReactiveProxy.SystemActor.new()
 
   setup do
-    # Test env runs with logger level :none; raise it so capture_log sees
-    # the skip notice (partition_maintenance_worker_test pattern).
-    previous = Logger.level()
-    Logger.configure(level: :info)
-    on_exit(fn -> Logger.configure(level: previous) end)
-
     features = Application.get_env(:reactive_proxy, :features, %{})
     Application.put_env(:reactive_proxy, :features, Map.put(features, :observatory_enabled, true))
     source_root = Application.get_env(:reactive_proxy, :observatory_source_root)
@@ -99,6 +93,14 @@ defmodule ReactiveProxy.Observatory.PullWorkerProbeTest do
   describe "compiled-mode skip path" do
     test "manual run skips self-update, enqueues TestWorker, records self_update_ran: false",
          %{target: target} do
+      # Test env runs with logger level :none; raise it so capture_log sees
+      # the skip notice. Scoped to this test on purpose — `Logger.configure`
+      # is global, so doing it in `setup` spills every other test's info
+      # logs into the suite output.
+      previous = Logger.level()
+      Logger.configure(level: :info)
+      on_exit(fn -> Logger.configure(level: previous) end)
+
       Application.put_env(:reactive_proxy, :observatory_source_root, tmp_root())
 
       log =

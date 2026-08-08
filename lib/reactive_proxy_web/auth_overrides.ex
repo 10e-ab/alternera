@@ -70,6 +70,11 @@ defmodule ReactiveProxyWeb.AuthOverrides do
     set :sign_in_toggle_text, "Already have an account?"
     set :register_toggle_text, "Need an account?"
     set :reset_toggle_text, "Forgot your password?"
+
+    # The stock ResetForm renders its <form> without a DOM id, which breaks
+    # LiveView form recovery. See ReactiveProxyWeb.AuthResetForm — drop this
+    # once we're on ash_authentication_phoenix 3.x.
+    set :reset_form_module, ReactiveProxyWeb.AuthResetForm
   end
 
   override Components.Password.SignInForm do

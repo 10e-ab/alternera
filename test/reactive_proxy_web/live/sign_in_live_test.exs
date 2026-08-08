@@ -98,5 +98,26 @@ defmodule ReactiveProxyWeb.SignInLiveTest do
       assert html =~ "Forgot your password?"
       refute has_element?(view, "#free-mode-sign-in-form")
     end
+
+    # ReactiveProxyWeb.AuthResetForm exists only to give this form an id (the
+    # library's own component omits it, so LiveView can't recover the form
+    # after a reconnect). Assert the id and drive both of its events, so the
+    # replacement can't silently rot against the library component.
+    test "the password-reset request form has a DOM id and handles its events", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/sign-in")
+
+      reset_form = "form#user-password-request-password-reset-token"
+      assert has_element?(view, reset_form)
+
+      assert view
+             |> form(reset_form, user: %{email: "nobody@example.com"})
+             |> render_change() =~ "nobody@example.com"
+
+      view
+      |> form(reset_form, user: %{email: "nobody@example.com"})
+      |> render_submit()
+
+      assert render(view) =~ "Forgot your password?"
+    end
   end
 end

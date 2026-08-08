@@ -22,6 +22,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
   }
 
   setup do
+    # Real upstream dials get recorded; give the recorder's writers an owner.
+    ReactiveProxy.TestHelpers.checkout_traffic_repo!()
+
     # Clear holder registry between tests (we use bridge, not holder, but
     # the codec also instantiates registry state in some code paths).
     H2HolderRegistry
@@ -211,7 +214,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-h2-h1",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 10_000
@@ -274,7 +277,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-post",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 10_000
@@ -343,7 +346,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-refusal",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 10_000,
@@ -459,7 +462,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-cookies",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 10_000
@@ -595,7 +598,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-large-body",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 10_000
@@ -662,7 +665,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
             :start ->
               result =
                 H2HolderCodec.handle_connection(codec_sock,
-                  tenant_id: "tenant-bridge-larger-frame",
+                  tenant_id: Ecto.UUID.generate(),
                   client_ip: "127.0.0.1",
                   upstream_scheme: :http,
                   idle_timeout_ms: 10_000
@@ -752,7 +755,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-fc-stall",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 30_000
@@ -838,7 +841,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-w2-pause",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 30_000
@@ -1021,7 +1024,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-chunked",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 10_000
@@ -1082,7 +1085,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-expect",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 10_000
@@ -1164,7 +1167,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
 
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
-          tenant_id: "tenant-bridge-103",
+          tenant_id: Ecto.UUID.generate(),
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
           idle_timeout_ms: 10_000

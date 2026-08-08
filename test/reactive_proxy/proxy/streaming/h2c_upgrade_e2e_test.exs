@@ -20,6 +20,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
   }
 
   setup do
+    # Real upstream dials get recorded; give the recorder's writers an owner.
+    ReactiveProxy.TestHelpers.checkout_traffic_repo!()
+
     H2HolderRegistry
     |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
     |> Enum.each(fn pid ->
@@ -197,7 +200,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2cUpgradeE2ETest do
                 server_sock,
                 parsed,
                 <<>>,
-                "tenant-h2c-upgrade-test",
+                Ecto.UUID.generate(),
                 upstream_scheme: :http,
                 client_ip: "127.0.0.1"
               )
