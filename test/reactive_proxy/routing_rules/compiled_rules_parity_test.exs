@@ -1,0 +1,666 @@
+defmodule ReactiveProxy.RoutingRules.CompiledRulesParityTest do
+  @moduledoc """
+  Semantic-parity regression net for compiled routing-rule matching.
+
+  Every condition type × operator the interpreted matcher
+  (`ReactiveProxy.Proxy.RoutingRuleMatcher`) supports is compiled via
+  `RulesCompiler` and the compiled module's cascade result (matched rule ids
+  AND the transformed request) is asserted equal to interpreted evaluation
+  (`RuleEvaluator.evaluate/4` with `rule_version_override: 0`) — in both the
+  matching and the non-matching direction.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.RoutingRules.{RuleEvaluator, RulesCompiler}
+
+  # ---------------------------------------------------------------------------
+  # Harness
+  # ---------------------------------------------------------------------------
+
+  defp rule(attrs) do
+    Map.merge(
+      %{
+        "id" => Ecto.UUID.generate(),
+        "name" => "parity rule",
+        "enabled" => true,
+        "priority" => 100,
+        "continue" => false,
+        "host_pattern" => "*",
+        "conditions" => [],
+        "request_transformations" => [],
+        "response_transformations" => []
+      },
+      attrs
+    )
+  end
+
+  # The struct-like shape interpreted evaluation consumes.
+  defp rule_struct(rule) do
+    %{
+      id: rule["id"],
+      name: rule["name"],
+      priority: rule["priority"] || 100,
+      continue: rule["continue"] == true,
+      host_pattern: rule["host_pattern"],
+      conditions: rule["conditions"] || [],
+      request_transformations: rule["request_transformations"] || [],
+      response_transformations: rule["response_transformations"] || []
+    }
+  end
+
+  @tenant "00000000-0000-0000-0000-000000000000"
+
+  defp interpreted(rules, request) do
+    structs =
+      rules
+      |> Enum.filter(&(&1["enabled"] != false))
+      |> Enum.map(&rule_struct/1)
+
+    {:ok, tracked_request, applied} =
+      RuleEvaluator.evaluate(request, @tenant, structs, rule_version_override: 0)
+
+    {tracked_request, Enum.map(applied, & &1.id)}
+  end
+
+  defp compiled(rules, request) do
+    tenant = Ecto.UUID.generate()
+    {:ok, result} = RulesCompiler.compile_rules(tenant, rules, version: 1)
+
+    case result.module_name.evaluate_cascade(request) do
+      nil -> {request, []}
+      {transformed, matched} -> {transformed, Enum.map(matched, & &1.rule_id)}
+    end
+  end
+
+  @compared_keys [:path, :host, :port, :scheme, :url, :query_string, :headers, :method]
+
+  defp assert_parity(rules, request_expectations) do
+    for {request, expected_ids} <- request_expectations do
+      {i_request, i_ids} = interpreted(rules, request)
+      {c_request, c_ids} = compiled(rules, request)
+
+      assert c_ids == i_ids,
+             "matched rules diverged for #{inspect(request)}: " <>
+               "compiled=#{inspect(c_ids)} interpreted=#{inspect(i_ids)}"
+
+      for key <- @compared_keys do
+        assert Map.get(c_request, key) == Map.get(i_request, key),
+               "transformed request field #{key} diverged: " <>
+                 "compiled=#{inspect(Map.get(c_request, key))} " <>
+                 "interpreted=#{inspect(Map.get(i_request, key))}"
+      end
+
+      case expected_ids do
+        :match -> assert i_ids != [], "expected a match for #{inspect(request)}"
+        :no_match -> assert i_ids == [], "expected no match for #{inspect(request)}"
+        ids when is_list(ids) -> assert i_ids == ids
+      end
+    end
+  end
+
+  # Single-rule convenience: matching + non-matching request.
+  defp condition_parity(condition, matching_request, non_matching_request) do
+    rules = [rule(%{"conditions" => [condition]})]
+
+    assert_parity(rules, [
+      {matching_request, :match},
+      {non_matching_request, :no_match}
+    ])
+  end
+
+  defp base_request(overrides \\ %{}) do
+    Map.merge(
+      %{
+        method: "GET",
+        path: "/api/users",
+        host: "example.com",
+        headers: %{"host" => "example.com", "x-token" => "secret"},
+        query_string: "a=1&b=2",
+        scheme: "https",
+        port: 443,
+        client_ip: "10.0.0.1",
+        body: nil
+      },
+      overrides
+    )
+  end
+
+  # ---------------------------------------------------------------------------
+  # host_pattern
+  # ---------------------------------------------------------------------------
+
+  describe "host_pattern parity" do
+    test "exact pattern is case-insensitive" do
+      rules = [rule(%{"host_pattern" => "EXAMPLE.com"})]
+
+      assert_parity(rules, [
+        {base_request(), :match},
+        {base_request(%{host: "other.org", headers: %{"host" => "other.org"}}), :no_match}
+      ])
+    end
+
+    test "wildcard subdomain pattern" do
+      rules = [rule(%{"host_pattern" => "*.example.com"})]
+
+      assert_parity(rules, [
+        {base_request(%{host: "api.example.com", headers: %{"host" => "api.example.com"}}),
+         :match},
+        {base_request(), :no_match}
+      ])
+    end
+
+    test "regex pattern" do
+      rules = [rule(%{"host_pattern" => "^api\\..*"})]
+
+      assert_parity(rules, [
+        {base_request(%{host: "api.example.com", headers: %{"host" => "api.example.com"}}),
+         :match},
+        {base_request(), :no_match}
+      ])
+    end
+
+    test "pattern with explicit port also checks the request port" do
+      rules = [rule(%{"host_pattern" => "example.com:8443"})]
+
+      assert_parity(rules, [
+        {base_request(%{port: 8443}), :match},
+        {base_request(), :no_match}
+      ])
+    end
+
+    test "nil host_pattern never matches" do
+      rules = [rule(%{"host_pattern" => nil})]
+      assert_parity(rules, [{base_request(), :no_match}])
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # conditions
+  # ---------------------------------------------------------------------------
+
+  describe "method condition parity" do
+    test "single value, case-insensitive" do
+      condition_parity(
+        %{"type" => "method", "value" => "get"},
+        base_request(),
+        base_request(%{method: "POST"})
+      )
+    end
+
+    test "list of methods" do
+      condition_parity(
+        %{"type" => "method", "value" => ["POST", "GET"]},
+        base_request(),
+        base_request(%{method: "PUT"})
+      )
+    end
+  end
+
+  describe "path condition parity" do
+    test "equals normalizes leading slashes (rules-specific behavior)" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "api/users"},
+        base_request(),
+        base_request(%{path: "/api/other"})
+      )
+    end
+
+    test "starts_with with slash normalization" do
+      condition_parity(
+        %{"type" => "path", "operator" => "starts_with", "pattern" => "api"},
+        base_request(),
+        base_request(%{path: "/other"})
+      )
+    end
+
+    test "contains" do
+      condition_parity(
+        %{"type" => "path", "operator" => "contains", "pattern" => "users"},
+        base_request(),
+        base_request(%{path: "/api/things"})
+      )
+    end
+
+    test "regex is case-sensitive (RegexCache without flags)" do
+      condition_parity(
+        %{"type" => "path", "operator" => "regex", "pattern" => "^/api/[a-z]+$"},
+        base_request(),
+        base_request(%{path: "/API/users"})
+      )
+    end
+
+    test "matches operator (wildcard/regex hybrid)" do
+      condition_parity(
+        %{"type" => "path", "operator" => "matches", "pattern" => "/api/*"},
+        base_request(),
+        base_request(%{path: "/other/users"})
+      )
+    end
+
+    test "ends_with is unsupported and falls back to path equality" do
+      rules = [
+        rule(%{
+          "conditions" => [
+            %{"type" => "path", "operator" => "ends_with", "pattern" => "/users"}
+          ]
+        })
+      ]
+
+      # a true suffix does not equal the whole path — must not match
+      assert_parity(rules, [{base_request(), :no_match}])
+    end
+
+    test "pattern via value key" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "value" => "/api/users"},
+        base_request(),
+        base_request(%{path: "/api/other"})
+      )
+    end
+  end
+
+  describe "header condition parity" do
+    test "exists" do
+      condition_parity(
+        %{"type" => "header", "operator" => "exists", "field" => "x-token"},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com"}})
+      )
+    end
+
+    test "contains_key puts the header name in value" do
+      condition_parity(
+        %{"type" => "headers", "operator" => "contains_key", "value" => "x-token"},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com"}})
+      )
+    end
+
+    test "equals" do
+      condition_parity(
+        %{"type" => "header", "operator" => "equals", "field" => "x-token", "value" => "secret"},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com", "x-token" => "wrong"}})
+      )
+    end
+
+    test "wildcard header name prefix" do
+      condition_parity(
+        %{"type" => "header", "operator" => "equals", "field" => "x-*", "value" => "secret"},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com"}})
+      )
+    end
+
+    test "contains operator falls back to equals (rules do not support value contains)" do
+      rules = [
+        rule(%{
+          "conditions" => [
+            %{
+              "type" => "header",
+              "operator" => "contains",
+              "field" => "x-token",
+              "value" => "sec"
+            }
+          ]
+        })
+      ]
+
+      # substring must NOT match; the full value must
+      assert_parity(rules, [{base_request(), :no_match}])
+
+      rules_exact = [
+        rule(%{
+          "conditions" => [
+            %{
+              "type" => "header",
+              "operator" => "contains",
+              "field" => "x-token",
+              "value" => "secret"
+            }
+          ]
+        })
+      ]
+
+      assert_parity(rules_exact, [{base_request(), :match}])
+    end
+
+    test "headers plural type behaves like header" do
+      condition_parity(
+        %{"type" => "headers", "operator" => "equals", "field" => "x-token", "value" => "secret"},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com", "x-token" => "wrong"}})
+      )
+    end
+  end
+
+  describe "query condition parity" do
+    test "equals" do
+      condition_parity(
+        %{"type" => "query", "name" => "a", "operator" => "equals", "value" => "1"},
+        base_request(),
+        base_request(%{query_string: "a=2"})
+      )
+    end
+
+    test "exists" do
+      condition_parity(
+        %{"type" => "query", "pattern" => "b", "operator" => "exists"},
+        base_request(),
+        base_request(%{query_string: "a=1"})
+      )
+    end
+
+    test "default comparison with nil value checks existence" do
+      condition_parity(
+        %{"type" => "query", "name" => "b", "operator" => "whatever"},
+        base_request(),
+        base_request(%{query_string: "a=1"})
+      )
+
+      # rules read the param name from pattern/name — a "field" key is ignored
+      # and the condition can then never find a param
+      rules = [
+        rule(%{
+          "conditions" => [%{"type" => "query", "field" => "a", "operator" => "exists"}]
+        })
+      ]
+
+      assert_parity(rules, [{base_request(), :no_match}])
+    end
+  end
+
+  describe "protocol condition parity" do
+    test "equals" do
+      condition_parity(
+        %{"type" => "protocol", "value" => "https"},
+        base_request(),
+        base_request(%{scheme: "http", port: 80})
+      )
+    end
+
+    test "scheme derived from url when scheme is absent" do
+      rules = [rule(%{"conditions" => [%{"type" => "protocol", "value" => "https"}]})]
+
+      request =
+        base_request(%{url: "https://example.com/api/users"})
+        |> Map.delete(:scheme)
+        |> Map.delete(:port)
+
+      assert_parity(rules, [{request, :match}])
+    end
+  end
+
+  describe "port condition parity" do
+    test "integer value" do
+      condition_parity(
+        %{"type" => "port", "value" => 443},
+        base_request(),
+        base_request(%{port: 8443})
+      )
+    end
+
+    test "string value" do
+      condition_parity(
+        %{"type" => "port", "value" => "443"},
+        base_request(),
+        base_request(%{port: 8443})
+      )
+    end
+  end
+
+  describe "client_ip condition parity" do
+    test "equals" do
+      condition_parity(
+        %{"type" => "client_ip", "operator" => "equals", "value" => "10.0.0.1"},
+        base_request(),
+        base_request(%{client_ip: "9.9.9.9"})
+      )
+    end
+
+    test "starts_with" do
+      condition_parity(
+        %{"type" => "client_ip", "operator" => "starts_with", "value" => "10.0."},
+        base_request(),
+        base_request(%{client_ip: "192.168.0.1"})
+      )
+    end
+
+    test "contains" do
+      condition_parity(
+        %{"type" => "client_ip", "operator" => "contains", "pattern" => "0.0"},
+        base_request(),
+        base_request(%{client_ip: "192.168.11.11"})
+      )
+    end
+
+    test "regex" do
+      condition_parity(
+        %{"type" => "client_ip", "operator" => "regex", "value" => "^10\\."},
+        base_request(),
+        base_request(%{client_ip: "192.168.0.1"})
+      )
+    end
+
+    test "in_list" do
+      condition_parity(
+        %{"type" => "client_ip", "operator" => "in_list", "value" => "10.0.0.1, 10.0.0.2"},
+        base_request(%{client_ip: "10.0.0.2"}),
+        base_request(%{client_ip: "10.0.0.3"})
+      )
+    end
+
+    test "wildcard is unsupported for rules and falls back to equals" do
+      rules = [
+        rule(%{
+          "conditions" => [
+            %{"type" => "client_ip", "operator" => "wildcard", "value" => "10.*"}
+          ]
+        })
+      ]
+
+      assert_parity(rules, [{base_request(), :no_match}])
+    end
+  end
+
+  describe "boolean condition parity" do
+    test "ssl" do
+      condition_parity(
+        %{"type" => "boolean", "field" => "ssl", "value" => true},
+        base_request(),
+        base_request(%{scheme: "http", port: 80})
+      )
+    end
+
+    test "has_query_params" do
+      condition_parity(
+        %{"type" => "boolean", "field" => "has_query_params", "value" => "true"},
+        base_request(),
+        base_request(%{query_string: ""})
+      )
+    end
+  end
+
+  describe "url condition parity" do
+    test "equals" do
+      condition_parity(
+        %{
+          "type" => "url",
+          "operator" => "equals",
+          "pattern" => "https://example.com/api/users?a=1&b=2"
+        },
+        base_request(),
+        base_request(%{query_string: "a=9"})
+      )
+    end
+
+    test "starts_with" do
+      condition_parity(
+        %{"type" => "url", "operator" => "starts_with", "pattern" => "https://example.com/api"},
+        base_request(),
+        base_request(%{path: "/other"})
+      )
+    end
+
+    test "contains (previously always-true in compiled modules)" do
+      condition_parity(
+        %{"type" => "url", "operator" => "contains", "pattern" => "example.com/api"},
+        base_request(),
+        base_request(%{path: "/nope", host: "other.org", headers: %{"host" => "other.org"}})
+      )
+    end
+
+    test "regex" do
+      condition_parity(
+        %{"type" => "url", "operator" => "regex", "pattern" => "^https://example\\.com/api/.*$"},
+        base_request(),
+        base_request(%{scheme: "http", port: 80})
+      )
+    end
+
+    test "wildcard" do
+      condition_parity(
+        %{"type" => "url", "operator" => "wildcard", "pattern" => "https://*.com/api/*"},
+        base_request(),
+        base_request(%{host: "example.org", headers: %{"host" => "example.org"}})
+      )
+    end
+
+    test "equals_without_query" do
+      condition_parity(
+        %{
+          "type" => "url",
+          "operator" => "equals_without_query",
+          "pattern" => "https://example.com/api/users?zzz=1"
+        },
+        base_request(%{query_string: "totally=different"}),
+        base_request(%{path: "/api/other"})
+      )
+    end
+
+    test "url contains + client_ip together (the original over-match probe)" do
+      rules = [
+        rule(%{
+          "conditions" => [
+            %{"type" => "url", "operator" => "contains", "pattern" => "example.com/api"},
+            %{"type" => "client_ip", "operator" => "equals", "value" => "10.0.0.1"}
+          ]
+        })
+      ]
+
+      assert_parity(rules, [
+        {base_request(), :match},
+        {base_request(%{client_ip: "9.9.9.9"}), :no_match},
+        {base_request(%{path: "/nope", host: "other.org", headers: %{"host" => "other.org"}}),
+         :no_match}
+      ])
+    end
+  end
+
+  describe "unknown condition parity" do
+    test "unknown condition type does not block rule matching (rules-specific)" do
+      rules = [rule(%{"conditions" => [%{"type" => "quantum", "value" => "?"}]})]
+      assert_parity(rules, [{base_request(), :match}])
+    end
+
+    test "condition without a type does not block matching" do
+      rules = [rule(%{"conditions" => [%{"value" => "?"}]})]
+      assert_parity(rules, [{base_request(), :match}])
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # cascade behavior
+  # ---------------------------------------------------------------------------
+
+  describe "cascade parity" do
+    test "continue=true collects rules and interleaves transformations" do
+      prefixer =
+        rule(%{
+          "name" => "prefixer",
+          "priority" => 10,
+          "continue" => true,
+          "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
+          "request_transformations" => [
+            %{"type" => "path", "action" => "prefix", "value" => "/v2"}
+          ]
+        })
+
+      dependent =
+        rule(%{
+          "name" => "dependent",
+          "priority" => 20,
+          "conditions" => [
+            %{"type" => "path", "operator" => "starts_with", "pattern" => "/v2/api"}
+          ]
+        })
+
+      rules = [prefixer, dependent]
+
+      assert_parity(rules, [
+        {base_request(), [prefixer["id"], dependent["id"]]},
+        {base_request(%{path: "/other"}), []}
+      ])
+    end
+
+    test "continue=false stops the cascade" do
+      first = rule(%{"name" => "first", "priority" => 10, "continue" => false})
+      second = rule(%{"name" => "second", "priority" => 20})
+
+      assert_parity([first, second], [{base_request(), [first["id"]]}])
+    end
+
+    test "priority order beats list order" do
+      low_prio = rule(%{"name" => "low", "priority" => 90})
+      high_prio = rule(%{"name" => "high", "priority" => 5})
+
+      assert_parity([low_prio, high_prio], [{base_request(), [high_prio["id"]]}])
+    end
+
+    test "disabled rules are ignored" do
+      disabled = rule(%{"name" => "disabled", "priority" => 1, "enabled" => false})
+      active = rule(%{"name" => "active", "priority" => 2})
+
+      assert_parity([disabled, active], [{base_request(), [active["id"]]}])
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # has_rules_for_host?
+  # ---------------------------------------------------------------------------
+
+  describe "has_rules_for_host? soundness" do
+    test "exact patterns are case-insensitive like interpreted host matching" do
+      {:ok, result} =
+        RulesCompiler.compile_rules(
+          Ecto.UUID.generate(),
+          [rule(%{"host_pattern" => "API.Example.com"})],
+          version: 1
+        )
+
+      assert result.module_name.has_rules_for_host?("api.example.com")
+      assert result.module_name.has_rules_for_host?("API.EXAMPLE.COM")
+      refute result.module_name.has_rules_for_host?("other.org")
+    end
+
+    test "wildcard patterns match via regex" do
+      {:ok, result} =
+        RulesCompiler.compile_rules(
+          Ecto.UUID.generate(),
+          [rule(%{"host_pattern" => "*.example.com"})],
+          version: 1
+        )
+
+      assert result.module_name.has_rules_for_host?("api.example.com")
+      refute result.module_name.has_rules_for_host?("other.org")
+    end
+
+    test "catch-all pattern returns true for everything" do
+      {:ok, result} =
+        RulesCompiler.compile_rules(Ecto.UUID.generate(), [rule(%{})], version: 1)
+
+      assert result.module_name.has_rules_for_host?("anything.at.all")
+    end
+  end
+end

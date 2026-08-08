@@ -19,7 +19,9 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
         "type" => "mock",
         "enabled" => true,
         "priority" => 100,
-        "conditions" => [],
+        # A test without conditions never matches (interpreted parity), so
+        # fixtures that assert a match need at least one condition.
+        "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/"}],
         "status_code" => 200,
         "response_headers" => %{},
         "response_text_body" => "ok"
@@ -50,7 +52,7 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
         "type" => "spy",
         "enabled" => true,
         "priority" => 100,
-        "conditions" => [],
+        "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/"}],
         "assertions" => %{"body" => %{"expected" => @long_string}}
       }
 
@@ -165,13 +167,23 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
       assert [%{"name" => "on"}] = result.module_name.tests_metadata()
     end
 
-    test "disabled tests are included by default with their enabled flag baked in" do
-      tests = [mock_test(%{"name" => "off", "enabled" => false})]
+    test "disabled tests are included by default and honor the runtime enabled state" do
+      test = mock_test(%{"name" => "off", "enabled" => false})
 
       assert {:ok, result} =
-               TestsCompiler.compile_tests(@tenant_id, tests, version: 13, test_type: :mock)
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 13, test_type: :mock)
 
       assert result.metadata.tests_count == 1
+
+      # Compile-time disabled: the test is skipped at match time (it must not
+      # match — and must not block other tests either).
+      assert result.module_name.match_mock("GET", "/", "example.com", %{}, %{}, nil, "https") ==
+               nil
+
+      # Re-enabling via the runtime ETS state takes effect without recompiling.
+      alias ReactiveProxy.Testing.TestsRuntime
+      TestsRuntime.set_test_enabled(@tenant_id, test["id"], true)
+      on_exit(fn -> :ets.delete(:tests_enabled_state, {@tenant_id, test["id"]}) end)
 
       assert {:match, %{enabled: false}, _} =
                result.module_name.match_mock("GET", "/", "example.com", %{}, %{}, nil, "https")

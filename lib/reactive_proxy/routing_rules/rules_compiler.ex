@@ -168,13 +168,16 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     """
     defmodule #{module_name} do
       @moduledoc \"\"\"
-      Optimized compiled routing rules using pattern matching.
+      Optimized compiled routing rules.
       Generated at: #{DateTime.utc_now() |> DateTime.to_iso8601()}
       Rules count: #{length(rules)}
 
-      Note: This module returns matched rules WITHOUT applying transformations.
-      The caller (RuleEvaluator) is responsible for applying transformations
-      using RoutingRuleTransformer for full feature parity with interpreted mode.
+      Matching delegates to ReactiveProxy.Proxy.RoutingRuleMatcher — the
+      interpreted matcher — so compiled and interpreted evaluation agree by
+      construction; the compiled win is skipping rule fetching and the baked
+      has_rules_for_host?/1 fast path. The cascade applies each matched
+      rule's request transformations before evaluating later rules, exactly
+      like interpreted cascade evaluation.
       \"\"\"
 
       @rules_metadata #{code_literal(extract_rules_metadata(rules))}
@@ -188,10 +191,6 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
       #{generate_host_check_function(sorted_rules)}
 
       #{generate_evaluate_function()}
-
-      #{generate_cascade_functions()}
-
-      #{generate_helper_functions()}
     end
     """
   end
@@ -241,8 +240,7 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     ~S'''
     @doc """
     Evaluates a request against compiled routing rules.
-    Returns a list of matching rules (without applying transformations).
-    The caller is responsible for applying transformations.
+    Returns a list of matching rules (without the transformed request).
 
     Returns:
     - nil if no rules match
@@ -250,37 +248,39 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     - [rule1, rule2, ...] for cascade (multiple matches with continue=true)
     """
     def evaluate(request) do
-      method = request[:method] || "GET"
-      path = request[:path] || "/"
-      headers = request[:headers] || %{}
-      scheme = request[:scheme] || "https"
-
-      host = request[:host] || get_header(headers, "host") || "localhost"
-      port = request[:port]
-
-      host_with_port = if port do
-        "#{host}:#{port}"
-      else
-        host
-      end
-
-      # Use cascade matching to collect all applicable rules
-      case collect_matching_rules(method, path, host_with_port, headers, scheme) do
-        [] -> nil
-        rules -> rules
+      case do_cascade(request) do
+        {_request, []} -> nil
+        {_request, rules} -> rules
       end
     end
-    '''
-  end
 
-  defp generate_cascade_functions do
-    ~S'''
+    @doc """
+    Evaluates a request against compiled routing rules, interleaving request
+    transformations between matches like the interpreted cascade does.
+
+    Returns nil if no rules match, or `{transformed_request, rules}` — the
+    caller must NOT re-apply request transformations.
+    """
+    def evaluate_cascade(request) do
+      case do_cascade(request) do
+        {_request, []} -> nil
+        {transformed_request, rules} -> {transformed_request, rules}
+      end
+    end
+
     # Collects all matching rules, respecting the continue flag.
-    # Rules are evaluated in priority order (lower priority = higher precedence).
-    # When a rule with continue=false matches, cascade stops.
-    defp collect_matching_rules(method, path, host, headers, scheme) do
-      Enum.reduce_while(@sorted_rules_for_cascade, [], fn rule, acc ->
-        if rule_matches?(rule, method, path, host, headers, scheme) do
+    # Rules are evaluated in priority order (lower priority = higher
+    # precedence); when a rule with continue=false matches, the cascade
+    # stops. Matching delegates to the interpreted RoutingRuleMatcher, and
+    # each matched rule's request transformations are applied before later
+    # rules are evaluated — both exactly like interpreted evaluation.
+    defp do_cascade(request) do
+      Enum.reduce_while(@sorted_rules_for_cascade, {request, []}, fn rule, {req, acc} ->
+        if ReactiveProxy.Proxy.RoutingRuleMatcher.compiled_rule_matches?(
+             rule["host_pattern"],
+             rule["conditions"],
+             req
+           ) do
           matched_rule = %{
             rule_id: rule["id"],
             rule_name: rule["name"] || "",
@@ -291,178 +291,24 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
             metadata: %{}
           }
 
+          next_req =
+            ReactiveProxy.Proxy.RoutingRuleTransformer.apply_request_transformations(req, [
+              %{request_transformations: matched_rule.request_transformations}
+            ])
+
           new_acc = acc ++ [matched_rule]
 
-          if rule["continue"] == true do
-            {:cont, new_acc}
+          if matched_rule.continue do
+            {:cont, {next_req, new_acc}}
           else
-            {:halt, new_acc}
+            {:halt, {next_req, new_acc}}
           end
         else
-          {:cont, acc}
+          {:cont, {req, acc}}
         end
       end)
     end
-
-    defp rule_matches?(rule, method, path, host, headers, scheme) do
-      host_pattern = rule["host_pattern"] || "*"
-      host_matches = case host_pattern do
-        "*" -> true
-        ".*" -> true
-        "^.*$" -> true
-        pattern -> host_pattern_matches?(host, pattern)
-      end
-
-      if host_matches do
-        conditions = rule["conditions"] || []
-        Enum.all?(conditions, fn condition ->
-          evaluate_condition(condition, method, path, host, headers, scheme)
-        end)
-      else
-        false
-      end
-    end
-
-    defp evaluate_condition(%{"type" => "method", "value" => expected}, method, _path, _host, _headers, _scheme) do
-      String.upcase(method) == String.upcase(expected)
-    end
-
-    defp evaluate_condition(%{"type" => "path", "operator" => op} = condition, _method, path, _host, _headers, _scheme) do
-      # Support both "pattern" and "value" keys for path conditions
-      pattern = condition["pattern"] || condition["value"]
-      case op do
-        "equals" -> path == pattern
-        "starts_with" -> String.starts_with?(path, pattern || "")
-        "ends_with" -> String.ends_with?(path, pattern || "")
-        "contains" -> String.contains?(path, pattern || "")
-        "regex" -> regex_matches?(path, pattern || "")
-        "matches" -> regex_matches?(path, pattern || "")
-        _ -> true
-      end
-    end
-
-    defp evaluate_condition(%{"type" => "protocol", "value" => expected}, _method, _path, _host, _headers, scheme) do
-      scheme == expected
-    end
-
-    defp evaluate_condition(%{"type" => "header_exists", "value" => header_name}, _method, _path, _host, headers, _scheme) do
-      header_exists?(headers, header_name)
-    end
-
-    defp evaluate_condition(%{"type" => "header_equals", "name" => name, "value" => value}, _method, _path, _host, headers, _scheme) do
-      get_header(headers, name) == value
-    end
-
-    # Support both "field", "name", "key" keys for header conditions (for compatibility with different formats)
-    defp evaluate_condition(%{"type" => "header", "operator" => op} = condition, _method, _path, _host, headers, _scheme) do
-      # Support multiple key formats: field, name, key, pattern (for compatibility)
-      header_name = condition["field"] || condition["name"] || condition["key"] || condition["pattern"]
-      value = condition["value"]
-      header_value = get_header(headers, header_name)
-      case op do
-        "exists" -> header_value != nil
-        "contains_key" -> header_value != nil  # header name is in "value" field for contains_key
-        "equals" -> header_value == value
-        "contains" -> header_value != nil and String.contains?(header_value, value || "")
-        "starts_with" -> header_value != nil and String.starts_with?(header_value, value || "")
-        "ends_with" -> header_value != nil and String.ends_with?(header_value, value || "")
-        "regex" -> header_value != nil and regex_matches?(header_value, value || "")
-        _ -> true
-      end
-    end
-
-    # Handle "headers" (plural) with "contains_key" operator - header name is in the "value" field
-    defp evaluate_condition(%{"type" => "headers", "operator" => "contains_key", "value" => header_name}, _method, _path, _host, headers, _scheme) do
-      get_header(headers, header_name) != nil
-    end
-
-    # Also support "headers" type (plural) which some conditions use - convert to singular
-    defp evaluate_condition(%{"type" => "headers"} = condition, method, path, host, headers, scheme) do
-      evaluate_condition(Map.put(condition, "type", "header"), method, path, host, headers, scheme)
-    end
-
-    defp evaluate_condition(%{"type" => "query_param_exists", "value" => param_name}, _method, path, _host, _headers, _scheme) do
-      query_param_exists?(path, param_name)
-    end
-
-    defp evaluate_condition(%{"type" => "query", "field" => field, "operator" => op} = condition, _method, path, _host, _headers, _scheme) do
-      value = condition["value"] || condition["pattern"]
-      query_params = parse_query_params(path)
-      param_value = Map.get(query_params, field)
-
-      case op do
-        "exists" -> param_value != nil
-        "equals" -> param_value == value
-        "contains" -> param_value != nil and String.contains?(param_value, value)
-        _ -> true
-      end
-    end
-
-    defp evaluate_condition(_condition, _method, _path, _host, _headers, _scheme), do: true
-
-    defp regex_matches?(string, pattern) do
-      case Regex.compile(pattern, "i") do
-        {:ok, regex} -> Regex.match?(regex, string)
-        {:error, _} -> false
-      end
-    end
-
-    defp parse_query_params(path) do
-      case URI.parse(path) do
-        %URI{query: nil} -> %{}
-        %URI{query: query} -> URI.decode_query(query)
-      end
-    end
     '''
-  end
-
-  defp generate_helper_functions do
-    """
-    # Helper functions for guards and conditions
-
-    defp host_pattern_matches?(host, pattern) when is_binary(host) and is_binary(pattern) do
-      case Regex.compile(pattern, "i") do
-        {:ok, regex} -> Regex.match?(regex, host)
-        {:error, _} -> false
-      end
-    end
-
-    defp host_pattern_matches?(_, _), do: false
-
-    defp header_exists?(headers, name) do
-      get_header(headers, name) != nil
-    end
-
-    defp get_header(headers, name) when is_list(headers) do
-      name_lower = String.downcase(name)
-      case Enum.find(headers, fn {key, _value} ->
-        String.downcase(key) == name_lower
-      end) do
-        {_key, value} -> value
-        nil -> nil
-      end
-    end
-
-    defp get_header(headers, name) when is_map(headers) do
-      name_lower = String.downcase(name)
-      Enum.find_value(headers, fn {key, value} ->
-        if String.downcase(to_string(key)) == name_lower, do: value
-      end)
-    end
-
-    defp get_header(_headers, _name), do: nil
-
-    defp query_param_exists?(path, param_name) do
-      case URI.parse(path) do
-        %URI{query: nil} -> false
-        %URI{query: query} ->
-          case URI.decode_query(query) do
-            %{^param_name => _value} -> true
-            _ -> false
-          end
-      end
-    end
-    """
   end
 
   # Generates the has_rules_for_host?/1 function that checks if ANY rule's
@@ -500,50 +346,34 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
   defp catch_all_pattern?("^.*$"), do: true
   defp catch_all_pattern?(_), do: false
 
-  # Generate the has_rules_for_host? function with pattern checks
+  # Generate the has_rules_for_host? function with pattern checks.
+  #
+  # The interpreted matcher compiles exact host patterns into anchored
+  # case-INSENSITIVE regexes, so the baked exact check must also be
+  # case-insensitive — a case-sensitive literal clause would report "no
+  # rules" for a host an actual rule matches, and that false negative gets
+  # cached upstream.
   defp generate_host_pattern_checks(host_patterns) do
     # Separate patterns into exact matches and wildcards/regex
     {exact_patterns, wildcard_patterns} =
       Enum.split_with(host_patterns, &exact_pattern?/1)
 
-    # Build the function clauses
-    exact_clauses =
-      Enum.map(exact_patterns, fn pattern ->
-        # Remove port from pattern for host-only matching
-        host_only = extract_host_from_pattern(pattern)
-        "  def has_rules_for_host?(#{code_literal(host_only)}), do: true"
-      end)
+    exact_hosts =
+      exact_patterns
+      # Remove port from pattern for host-only matching
+      |> Enum.map(&extract_host_from_pattern/1)
+      |> Enum.map(&String.downcase/1)
+      |> Enum.uniq()
 
-    # For wildcard/regex patterns, we need runtime regex matching
-    wildcard_check =
-      if Enum.empty?(wildcard_patterns) do
-        ""
-      else
-        regex_patterns =
-          wildcard_patterns
-          |> Enum.map(&pattern_to_regex/1)
-          |> Enum.reject(&is_nil/1)
+    regex_patterns =
+      wildcard_patterns
+      |> Enum.map(&pattern_to_regex/1)
+      |> Enum.reject(&is_nil/1)
 
-        if Enum.empty?(regex_patterns) do
-          ""
-        else
-          # Store compiled regexes as a module attribute
-          """
-            @host_pattern_regexes #{code_literal(regex_patterns)}
+    checks =
+      [exact_host_check(exact_hosts), regex_host_check(regex_patterns)]
+      |> Enum.reject(&is_nil/1)
 
-            def has_rules_for_host?(host) when is_binary(host) do
-              Enum.any?(@host_pattern_regexes, fn pattern ->
-                case Regex.compile(pattern, "i") do
-                  {:ok, regex} -> Regex.match?(regex, host)
-                  _ -> false
-                end
-              end)
-            end
-          """
-        end
-      end
-
-    # Combine all clauses
     doc = ~s'''
     @doc """
     Checks if any rule's host_pattern could match the given host.
@@ -551,16 +381,39 @@ defmodule ReactiveProxy.RoutingRules.RulesCompiler do
     """
     '''
 
-    clauses = Enum.join(exact_clauses, "\n")
+    case checks do
+      [] ->
+        doc <> "def has_rules_for_host?(_host), do: false"
 
-    catch_all =
-      if wildcard_check == "" do
-        "  def has_rules_for_host?(_), do: false"
-      else
-        ""
-      end
+      parts ->
+        doc <>
+          """
+          def has_rules_for_host?(host) when is_binary(host) do
+            #{Enum.join(parts, " or\n    ")}
+          end
 
-    doc <> clauses <> "\n" <> wildcard_check <> "\n" <> catch_all
+          def has_rules_for_host?(_), do: false
+          """
+    end
+  end
+
+  defp exact_host_check([]), do: nil
+
+  defp exact_host_check(exact_hosts) do
+    "String.downcase(host) in #{code_literal(exact_hosts)}"
+  end
+
+  defp regex_host_check([]), do: nil
+
+  defp regex_host_check(regex_patterns) do
+    """
+    Enum.any?(#{code_literal(regex_patterns)}, fn pattern ->
+        case Regex.compile(pattern, "i") do
+          {:ok, regex} -> Regex.match?(regex, host)
+          _ -> false
+        end
+      end)\
+    """
   end
 
   # Check if a pattern is an exact match (no wildcards or regex)

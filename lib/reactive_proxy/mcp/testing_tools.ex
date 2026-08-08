@@ -1491,6 +1491,10 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       "response_binary_body" => test.response_binary_body,
       "response_delay_ms" => test.response_delay_ms || 0,
       "response_content_type" => test.response_content_type,
+      # environment_id drives runtime {{VARIABLE}} loading; inserted_at
+      # drives interpreted-order tie-breaking (see TestsCompiler).
+      "environment_id" => test.environment_id,
+      "inserted_at" => test.inserted_at,
       "updated_at" => test.updated_at
     }
   end

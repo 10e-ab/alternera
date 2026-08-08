@@ -28,6 +28,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   require Logger
 
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.TestsCompiler
   alias ReactiveProxy.Testing.TestsStorage
 
@@ -211,7 +212,13 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   @doc """
   Executes compiled test matching for both mocks and spies.
 
-  Tries mocks first, then spies. Falls back to interpreted if neither has compiled modules.
+  Interpreted matching scans mocks and spies as one priority-ordered list, so
+  a spy can outrank a matching mock. When both compiled modules carry
+  comparable `:sort_key` data (priority + inserted_at, present in modules
+  compiled since the parity rework), the globally best match wins, mirroring
+  interpreted order. Modules compiled before sort keys existed — or
+  deployments where only one test type is compiled — keep the historical
+  mock-first behavior.
 
   ## Parameters
   - `tenant_id` - Tenant UUID
@@ -231,7 +238,8 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
     case execute_mock_match(tenant_id, request, mock_override) do
       {:ok, mock_data, match_info} ->
-        {:ok, mock_data, Map.put(match_info, :test_type, :mock)}
+        mock_result = {:ok, mock_data, Map.put(match_info, :test_type, :mock)}
+        maybe_prefer_spy(mock_result, tenant_id, request, spy_override)
 
       {:error, :no_host_tests} ->
         try_spy_after_no_host_tests(tenant_id, request, spy_override)
@@ -244,9 +252,31 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     end
   end
 
+  # A compiled mock matched. If the compiled spy module also matches this
+  # request with a strictly better interpreted-order rank, the spy wins —
+  # that is what the interpreted single-list scan would have returned.
+  defp maybe_prefer_spy(
+         {:ok, %{sort_key: mock_key}, _} = mock_result,
+         tenant_id,
+         request,
+         spy_override
+       ) do
+    case execute_spy_match(tenant_id, request, spy_override) do
+      {:ok, %{sort_key: spy_key} = spy_data, spy_info} when spy_key < mock_key ->
+        {:ok, spy_data, Map.put(spy_info, :test_type, :spy)}
+
+      _ ->
+        mock_result
+    end
+  end
+
+  defp maybe_prefer_spy(mock_result, _tenant_id, _request, _spy_override), do: mock_result
+
   # Mock compiled module confirmed no tests for this host. Spies get one more
-  # chance; if they also have no host tests (or no compiled module at all),
-  # propagate :no_host_tests so the caller can safely cache the miss.
+  # chance; if they also have no host tests, propagate :no_host_tests so the
+  # caller can safely cache the miss. If spies have no compiled module at all,
+  # fall back to interpreted matching — interpreted-only spies must still get
+  # evaluated (and the interpreted path does its own host-miss caching).
   defp try_spy_after_no_host_tests(tenant_id, request, spy_override) do
     case execute_spy_match(tenant_id, request, spy_override) do
       {:ok, spy_data, match_info} ->
@@ -256,7 +286,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
         {:error, :no_host_tests}
 
       {:fallback, :interpreted} ->
-        {:error, :no_host_tests}
+        {:fallback, :interpreted}
 
       other ->
         other
@@ -294,9 +324,17 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   """
   @spec test_enabled?(binary(), binary(), boolean()) :: boolean()
   def test_enabled?(tenant_id, test_id, default \\ true) do
-    case :ets.lookup(:tests_enabled_state, {tenant_id, test_id}) do
-      [{_, enabled}] -> enabled
-      [] -> default
+    case :ets.whereis(:tests_enabled_state) do
+      :undefined ->
+        # Compiled modules call this on the hot path; if the runtime is
+        # restarting (table owner died) fall back to the compile-time state.
+        default
+
+      table ->
+        case :ets.lookup(table, {tenant_id, test_id}) do
+          [{_, enabled}] -> enabled
+          [] -> default
+        end
     end
   end
 
@@ -545,6 +583,13 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     _, _ -> :ok
   end
 
+  @doc false
+  # Test/diagnostic entry point: run a specific loaded module against a
+  # request through the exact production extraction + dispatch path.
+  def match_against_module(module_name, test_type, tenant_id, request) do
+    execute_compiled_match(tenant_id, module_name, test_type, request)
+  end
+
   defp execute_compiled_match(tenant_id, module_name, test_type, request) do
     {method, path, host, headers, query_params, body, scheme} =
       extract_request_components(request)
@@ -557,8 +602,18 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     else
       function_name = if test_type == :mock, do: :match_mock, else: :match_spy
 
+      # Modules compiled since the parity rework take the raw request map as
+      # an 8th argument (client_ip, port, query_string, bodies, ...); older
+      # stored modules only understand the positional interface.
+      args =
+        if function_exported?(module_name, function_name, 8) do
+          [method, path, host, headers, query_params, body, scheme, request]
+        else
+          [method, path, host, headers, query_params, body, scheme]
+        end
+
       module_name
-      |> apply(function_name, [method, path, host, headers, query_params, body, scheme])
+      |> apply(function_name, args)
       |> handle_match_result(tenant_id, test_type)
     end
   rescue
@@ -575,12 +630,17 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
       {:fallback, :interpreted}
   end
 
+  # Extracts the positional match arguments. Each component mirrors what the
+  # interpreted matcher derives from the request map, so head patterns baked
+  # by the compiler reject exactly the requests the ConditionEvaluator would:
+  # the path handles legacy :uri requests, and query params come from
+  # query_string (the only source interpreted query conditions consult).
   defp extract_request_components(request) do
-    method = String.upcase(to_string(request[:method] || "GET"))
-    path = request[:path] || "/"
+    method = String.upcase(to_string(request[:method] || ""))
+    path = ConditionEvaluator.extract_path_from_request(request)
     host = HttpUtils.get_host_from_request(request)
     headers = normalize_header_keys(request[:headers] || %{})
-    query_params = request[:query_params] || %{}
+    query_params = HttpUtils.parse_query_string(request[:query_string] || "")
     body = request[:body] || request[:request_body]
     scheme = to_string(request[:scheme] || "https")
     {method, path, host, headers, query_params, body, scheme}

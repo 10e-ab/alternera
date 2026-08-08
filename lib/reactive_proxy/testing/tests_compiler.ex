@@ -2,23 +2,29 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   @moduledoc """
   Compiler that generates optimized pattern-matching based tests for mocks and spies.
 
-  This compiler generates multiple function clauses with pattern matching
-  and guards instead of evaluating conditions at runtime, resulting in much faster
-  test matching due to BEAM's optimized pattern matching.
+  ## Matching strategy (semantic parity with interpreted matching)
 
-  ## Pattern Matching Strategy
+  The generated module evaluates tests strictly in the interpreted matcher's
+  order (priority ascending, then inserted_at ascending) via a chain of
+  per-test functions. Each per-test function has a pattern-matched head that
+  acts as a *sound prefilter* — it only encodes facts that are provably
+  necessary for the test to match (exact method, exact host, path
+  equals/starts_with, header/query equals). Every condition the head cannot
+  fully prove is re-evaluated in the body through
+  `ReactiveProxy.Testing.ConditionEvaluator` — the same implementation the
+  interpreted matcher uses — so compiled and interpreted matching agree by
+  construction, including client_ip, url, protocol, port, boolean, regex
+  operators, body conditions and `{{VARIABLE}}` substitution.
 
-  Tests are grouped by:
-  1. Method (GET, POST, etc.) - exact pattern match in function head
-  2. Host pattern - exact pattern match or wildcard
-  3. Path pattern - binary prefix match for starts_with, exact for equals
-
-  This mirrors the approach used by the RulesCompiler for maximum performance.
+  A test whose head rejects a request is skipped in nanoseconds; the chain
+  then continues with the next test, exactly like the interpreted first-match
+  scan (including runtime enabled-state checks per test).
   """
 
   require Logger
 
   alias ReactiveProxy.Settings.TenantFlags
+  alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.TestsStorage
 
   @doc """
@@ -71,7 +77,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
          start_time
        ) do
     module_name = module_name_for_tenant(tenant_id, version, test_type)
-    source_code = generate_optimized_module(module_name, tests, test_type)
+    source_code = generate_optimized_module(module_name, tenant_id, tests, test_type)
 
     case compile_source(source_code, module_name) do
       [{^module_name, bytecode}] ->
@@ -170,13 +176,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   """
   @spec module_name_for_tenant(binary(), integer(), atom()) :: atom()
   def module_name_for_tenant(tenant_id, version, test_type) do
-    tenant_id_string =
-      case tenant_id do
-        <<_::binary-16>> -> Ecto.UUID.load!(tenant_id)
-        str when is_binary(str) -> str
-      end
-
-    clean_tenant_id = String.replace(tenant_id_string, "-", "")
+    clean_tenant_id = String.replace(tenant_id_string(tenant_id), "-", "")
 
     # Separate namespaces for mocks and spies
     namespace =
@@ -187,6 +187,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       end
 
     Module.concat([namespace, :"Tenant#{clean_tenant_id}_v#{version}"])
+  end
+
+  defp tenant_id_string(tenant_id) do
+    case tenant_id do
+      <<_::binary-16>> -> Ecto.UUID.load!(tenant_id)
+      str when is_binary(str) -> str
+    end
   end
 
   # Private functions
@@ -302,9 +309,15 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     )
   end
 
-  defp generate_optimized_module(module_name, tests, test_type) do
-    # Filter to tests of the specified type, sorted by priority
-    # Note: We compile ALL tests (enabled and disabled) - enabled state is checked at runtime
+  # ---------------------------------------------------------------------------
+  # Module generation
+  # ---------------------------------------------------------------------------
+
+  defp generate_optimized_module(module_name, tenant_id, tests, test_type) do
+    # Filter to tests of the specified type, sorted exactly like the
+    # interpreted matcher's :list_enabled read (priority asc, inserted_at asc).
+    # Note: We compile ALL tests (enabled and disabled) - enabled state is
+    # checked at runtime.
     filtered_tests =
       tests
       |> Enum.filter(fn test ->
@@ -316,8 +329,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       end)
       |> sort_tests_for_matching()
 
-    # Group by host pattern for optimization (like RulesCompiler)
-    tests_by_host = group_tests_by_host(filtered_tests)
+    tenant = tenant_id_string(tenant_id)
+
+    entries =
+      filtered_tests
+      |> Enum.map(&build_entry(&1, tenant, test_type))
+      |> Enum.reject(&(&1 == :never_matches))
+      |> Enum.with_index()
 
     # Count enabled for display
     enabled_count = Enum.count(filtered_tests, &test_enabled?/1)
@@ -329,369 +347,304 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       Optimized compiled #{type_label} using pattern matching.
       Generated at: #{DateTime.utc_now() |> DateTime.to_iso8601()}
       #{type_label}: #{length(filtered_tests)} (#{enabled_count} enabled)
-      \"\"\"
 
-      require Logger
+      Tests are evaluated in interpreted-matcher order (priority asc,
+      inserted_at asc); conditions not proven by the function heads are
+      delegated to ReactiveProxy.Testing.ConditionEvaluator for exact
+      semantic parity with interpreted matching.
+      \"\"\"
 
       @tests_metadata #{code_literal(extract_tests_metadata(filtered_tests))}
 
       def tests_metadata, do: @tests_metadata
       def test_type, do: #{inspect(test_type)}
 
-      #{generate_match_function(test_type, tests_by_host)}
+      #{generate_match_function(test_type, entries)}
 
-      #{generate_has_tests_for_host_function(tests_by_host)}
+      #{generate_has_tests_for_host_function(entries)}
 
-      #{generate_helper_functions()}
+      #{generate_module_helpers()}
     end
     """
   end
 
-  # Group tests by host pattern extracted from URL or host condition
-  defp group_tests_by_host(tests) do
-    tests
-    |> Enum.group_by(&extract_host_from_test/1)
-    |> Enum.sort_by(fn {pattern, _} ->
-      # Sort specific hosts first, wildcards last
-      case pattern do
-        :any -> 2
-        _ -> 1
+  # Build the per-test codegen entry: head patterns (sound prefilters) and the
+  # conditions that must be (re-)evaluated in the body via ConditionEvaluator.
+  # Returns :never_matches for tests the interpreted matcher can never match
+  # by conditions (no conditions at all).
+  defp build_entry(test, tenant, test_type) do
+    raw_conditions = get_in_map(test, ["conditions"]) || get_in_map(test, [:conditions]) || %{}
+
+    if raw_conditions == %{} or raw_conditions == [] do
+      # Interpreted semantics: a test without conditions never matches by
+      # conditions (only via explicit test-id headers) — skip it entirely.
+      :never_matches
+    else
+      enabled_conditions = ConditionEvaluator.enabled_conditions(raw_conditions)
+      indexed = Enum.with_index(enabled_conditions)
+
+      {head, covered_indexes} = build_head(indexed)
+
+      body_conditions =
+        indexed
+        |> Enum.reject(fn {_condition, index} -> index in covered_indexes end)
+        |> Enum.map(fn {condition, _index} -> condition end)
+
+      var_scope =
+        if ConditionEvaluator.needs_variables?(enabled_conditions) do
+          {tenant, get_field(test, "environment_id")}
+        else
+          nil
+        end
+
+      %{
+        test: test,
+        tenant: tenant,
+        head: head,
+        body_conditions: body_conditions,
+        var_scope: var_scope,
+        host_scope: host_scope(head),
+        data: build_inline_test_data(test, test_type)
+      }
+    end
+  end
+
+  # -- Head extraction --------------------------------------------------------
+  #
+  # A condition may be baked into the function head only when the head check
+  # is NECESSARY for the condition to match (a head reject implies the
+  # interpreted matcher would reject). Conditions whose head check is also
+  # SUFFICIENT are removed from the body; prefilter-only conditions (url) stay
+  # in the body for full evaluation.
+
+  defp build_head(indexed_conditions) do
+    url_info = url_head_info(indexed_conditions)
+
+    {method_pattern, method_covered} = method_head(indexed_conditions)
+    {host_pattern, host_covered} = host_head(indexed_conditions, url_info)
+    {path_pattern, path_covered} = path_head(indexed_conditions, url_info)
+    {headers_pattern, headers_covered} = map_equals_head(indexed_conditions, :header)
+    {query_pattern, query_covered} = map_equals_head(indexed_conditions, :query)
+
+    head = %{
+      method: method_pattern,
+      host: host_pattern,
+      path: path_pattern,
+      headers: headers_pattern,
+      query: query_pattern
+    }
+
+    covered =
+      method_covered ++ host_covered ++ path_covered ++ headers_covered ++ query_covered
+
+    {head, MapSet.new(covered)}
+  end
+
+  # Head-bakeable condition: enabled map condition without {{VARIABLE}}
+  # references in the fields the head would rely on.
+  defp bakeable?(condition, fields) do
+    not Enum.any?(fields, fn field ->
+      case Map.get(condition, field) do
+        value when is_binary(value) -> String.contains?(value, "{{")
+        _ -> false
       end
     end)
   end
 
-  defp extract_host_from_test(test) do
-    conditions =
-      test
-      |> get_conditions()
-      |> Enum.filter(fn c -> is_map(c) and Map.get(c, "enabled", true) end)
-
-    # Try to get host from URL condition first
-    url_condition = find_condition_by_type(conditions, "url")
-    host_condition = find_condition_by_type(conditions, "host")
-
-    cond do
-      url_condition && url_condition["pattern"] ->
-        extract_host_from_url(url_condition["pattern"])
-
-      host_condition && host_condition["value"] ->
-        host_condition["value"]
-
-      true ->
-        :any
-    end
-  end
-
-  defp extract_host_from_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{host: host} when is_binary(host) and host != "" -> host
-      _ -> :any
-    end
-  end
-
-  defp extract_host_from_url(_), do: :any
-
-  # Generates has_tests_for_host?/1 — returns true if this host has any compiled tests.
-  # Used to distinguish "host has no tests" (safe to cache) from "request didn't match"
-  # (unsafe to cache, since a different request could still match).
-  defp generate_has_tests_for_host_function(tests_by_host) do
-    has_any = Enum.any?(tests_by_host, fn {pattern, _} -> pattern == :any end)
-
-    if has_any do
-      # A test with :any host matches all hosts — always return true
-      """
-      def has_tests_for_host?(_host), do: true
-      """
-    else
-      specific_hosts =
-        tests_by_host
-        |> Enum.reject(fn {pattern, _} -> pattern == :any end)
-        |> Enum.map_join("\n", fn {host, _} ->
-          "  def has_tests_for_host?(#{code_literal(host)}), do: true"
-        end)
-
-      if specific_hosts == "" do
-        "def has_tests_for_host?(_host), do: false"
-      else
-        specific_hosts <> "\n  def has_tests_for_host?(_host), do: false"
+  defp find_bakeable(indexed_conditions, type, fields, fun) do
+    Enum.find_value(indexed_conditions, fn {condition, index} ->
+      if Map.get(condition, "type") == type and bakeable?(condition, fields) do
+        fun.(condition, index)
       end
+    end)
+  end
+
+  # Exact single-method conditions are fully proven by the head (the runtime
+  # passes the upcased method). Method lists stay in the body.
+  defp method_head(indexed_conditions) do
+    result =
+      find_bakeable(indexed_conditions, "method", ["value"], fn condition, index ->
+        case Map.get(condition, "value") do
+          method when is_binary(method) -> {String.upcase(method), index}
+          _ -> nil
+        end
+      end)
+
+    case result do
+      {method, index} -> {{:exact, method}, [index]}
+      nil -> {:any, []}
     end
   end
 
-  # credo:disable-for-this-file Credo.Check.Readability.TrailingWhiteSpace
-  defp generate_match_function(test_type, tests_by_host) do
+  # host equals is fully proven by the head (runtime passes the same
+  # HttpUtils.get_host_from_request value the evaluator compares against).
+  # For url conditions the pattern's host is a necessary-only prefilter.
+  defp host_head(indexed_conditions, url_info) do
+    result =
+      find_bakeable(indexed_conditions, "host", ["value"], fn condition, index ->
+        operator = Map.get(condition, "operator", "equals")
+        value = Map.get(condition, "value")
+
+        if operator == "equals" and is_binary(value) do
+          {value, index}
+        end
+      end)
+
+    case {result, url_info} do
+      {{value, index}, _} -> {{:exact, value}, [index]}
+      {nil, %{host: host}} when is_binary(host) -> {{:prefilter, host}, []}
+      _ -> {:any, []}
+    end
+  end
+
+  # path equals / starts_with conditions are fully proven by the head (the
+  # evaluator uses plain ==/String.starts_with? on the same extracted path).
+  # A path derived from a url condition is a necessary-only prefilter.
+  defp path_head(indexed_conditions, url_info) do
+    result =
+      find_bakeable(indexed_conditions, "path", ["pattern", "value"], fn condition, index ->
+        pattern = Map.get(condition, "pattern") || Map.get(condition, "value")
+        operator = Map.get(condition, "operator", "equals")
+
+        if is_binary(pattern) and operator in ["equals", "starts_with"] do
+          {String.to_atom(operator), pattern, index}
+        end
+      end)
+
+    case {result, url_info} do
+      {{op, pattern, index}, _} -> {{op, pattern}, [index]}
+      {nil, %{path: {op, path}}} -> {{:"prefilter_#{op}", path}, []}
+      _ -> {:any, []}
+    end
+  end
+
+  # Derive necessary host/path facts from the first url condition with a
+  # prefix-establishing operator. Sound derivations only:
+  #   equals / equals_without_query — URL equality pins host and path exactly
+  #   starts_with — pins the path prefix; pins the host only when the pattern
+  #     continues past the host (a path is present), otherwise a longer
+  #     hostname could still prefix-match.
+  defp url_head_info(indexed_conditions) do
+    find_bakeable(indexed_conditions, "url", ["pattern"], fn condition, _index ->
+      pattern = Map.get(condition, "pattern")
+      operator = Map.get(condition, "operator", "equals")
+
+      with true <- is_binary(pattern),
+           true <- operator in ["equals", "equals_without_query", "starts_with"],
+           %URI{host: host, path: path} when is_binary(host) and host != "" <-
+             URI.parse(String.trim(pattern)) do
+        has_path? = is_binary(path) and path != ""
+
+        %{
+          host: if(operator != "starts_with" or has_path?, do: host),
+          path: url_path_info(operator, path, has_path?)
+        }
+      else
+        _ -> nil
+      end
+    end) || %{}
+  end
+
+  defp url_path_info(_operator, _path, false), do: nil
+
+  # An empty-string request path normalizes to "/" during url evaluation but
+  # would fail a literal "/" head match — don't bake the root path.
+  defp url_path_info(_operator, "/", _has_path), do: nil
+
+  defp url_path_info(operator, path, _has_path) do
+    case operator do
+      "equals" -> {:equals, path}
+      "equals_without_query" -> {:equals, path}
+      "starts_with" -> {:starts_with, path}
+    end
+  end
+
+  # header/query equals conditions with a concrete non-empty value are fully
+  # proven by a map pattern on the (normalized) headers / parsed query params.
+  # An empty-string expected value also matches an ABSENT field in the
+  # evaluator (actual || "" == "") so it cannot be baked.
+  defp map_equals_head(indexed_conditions, kind) do
+    type = if kind == :header, do: "header", else: "query"
+
+    {pairs, covered} =
+      indexed_conditions
+      |> Enum.filter(fn {condition, _index} ->
+        Map.get(condition, "type") == type and
+          Map.get(condition, "operator", "equals") == "equals" and
+          is_binary(field_name(condition)) and
+          is_binary(Map.get(condition, "value")) and
+          Map.get(condition, "value") != "" and
+          bakeable?(condition, ["value"])
+      end)
+      |> Enum.map(fn {condition, index} ->
+        field =
+          case kind do
+            :header -> String.downcase(field_name(condition))
+            :query -> field_name(condition)
+          end
+
+        {{field, Map.get(condition, "value")}, index}
+      end)
+      # A duplicated field can't be expressed twice in one map pattern; bake
+      # the first occurrence and leave the rest to the body evaluator.
+      |> Enum.uniq_by(fn {{field, _value}, _index} -> field end)
+      |> Enum.unzip()
+
+    {Enum.sort(pairs), covered}
+  end
+
+  defp field_name(condition) do
+    Map.get(condition, "field") || Map.get(condition, "name")
+  end
+
+  defp host_scope(%{host: {:exact, host}}), do: {:exact, host}
+  defp host_scope(%{host: {:prefilter, host}}), do: {:exact, host}
+  defp host_scope(_), do: :any
+
+  # -- Match function generation ----------------------------------------------
+
+  defp generate_match_function(test_type, entries) do
     function_name = if test_type == :mock, do: "match_mock", else: "match_spy"
 
     main_function = """
     @doc \"\"\"
     Matches incoming requests against compiled #{test_type} tests.
     Returns {:match, data, match_info} or nil if no match.
+
+    The optional `request` argument is the raw request map; it is consulted
+    for conditions that need more context than the positional arguments
+    (client_ip, port, query_string, url building, bodies, ...).
     \"\"\"
-    def #{function_name}(method, path, host, headers \\\\ %{}, query_params \\\\ %{}, body \\\\ nil, scheme \\\\ "https")
+    def #{function_name}(method, path, host, headers \\\\ %{}, query_params \\\\ %{}, body \\\\ nil, scheme \\\\ "https", request \\\\ %{})
+
+    def #{function_name}(method, path, host, headers, query_params, body, scheme, request) do
+      request = ensure_request(request, method, path, host, headers, query_params, body, scheme)
+
+      #{generate_dispatch_body(entries)}
+    end
     """
 
-    # Generate function clauses for each host group
-    clauses =
-      Enum.flat_map(tests_by_host, fn {host_pattern, tests} ->
-        generate_host_group_clauses(host_pattern, tests, test_type)
+    try_functions =
+      Enum.map_join(entries, "\n", fn {entry, index} ->
+        generate_try_function(entry, index)
       end)
 
-    # Add the catch-all clause
-    catch_all = """
-    def #{function_name}(_method, _path, _host, _headers, _query_params, _body, _scheme), do: nil
-    """
-
-    main_function <> "\n" <> Enum.join(clauses, "\n") <> "\n" <> catch_all
+    main_function <> "\n" <> try_functions
   end
 
-  defp generate_host_group_clauses(host_pattern, tests, test_type) do
-    # Group tests by path pattern for even better optimization
-    tests_by_path = group_tests_by_path(tests)
+  defp generate_dispatch_body([]), do: "nil"
 
-    Enum.flat_map(tests_by_path, fn {path_info, path_tests} ->
-      generate_path_group_clauses(host_pattern, path_info, path_tests, test_type)
-    end)
-  end
-
-  defp group_tests_by_path(tests) do
-    tests
-    |> Enum.group_by(&extract_path_pattern/1)
-    |> Enum.sort_by(&path_pattern_priority/1)
-  end
-
-  defp extract_path_pattern(test) do
-    conditions = get_conditions(test)
-    url_condition = find_condition_by_type(conditions, "url")
-    path_condition = find_condition_by_type(conditions, "path")
-
-    cond do
-      url_condition && url_condition["pattern"] ->
-        extract_path_info_from_url(url_condition)
-
-      path_condition ->
-        extract_path_info_from_condition(path_condition)
-
-      true ->
-        {:any, nil}
-    end
-  end
-
-  defp extract_path_info_from_condition(condition) do
-    case condition do
-      %{"operator" => "starts_with", "pattern" => pattern} -> {:starts_with, pattern}
-      %{"operator" => "equals", "pattern" => pattern} -> {:equals, pattern}
-      _ -> {:any, nil}
-    end
-  end
-
-  defp path_pattern_priority({key, _tests}) do
-    case key do
-      {:equals, _} -> 0
-      {:starts_with, _} -> 1
-      {:any, _} -> 2
-    end
-  end
-
-  defp extract_path_info_from_url(url_condition) do
-    pattern = url_condition["pattern"] || ""
-    operator = url_condition["operator"] || "equals"
-
-    case URI.parse(pattern) do
-      %URI{path: path} when is_binary(path) and path != "" ->
-        case operator do
-          "equals" -> {:equals, path}
-          "equals_without_query" -> {:equals, path}
-          "starts_with" -> {:starts_with, path}
-          _ -> {:any, nil}
-        end
-
-      _ ->
-        {:any, nil}
-    end
-  end
-
-  defp generate_path_group_clauses(host_pattern, path_info, tests, test_type) do
-    # Further group by method to generate separate function clauses
-    tests_by_method = group_tests_by_method(tests)
-
-    Enum.flat_map(tests_by_method, fn {method_info, method_tests} ->
-      generate_method_clause(host_pattern, path_info, method_info, method_tests, test_type)
-    end)
-  end
-
-  defp group_tests_by_method(tests) do
-    tests
-    |> Enum.group_by(fn test ->
-      conditions = get_conditions(test)
-      method_condition = find_condition_by_type(conditions, "method")
-
-      case method_condition do
-        %{"value" => method} when is_binary(method) ->
-          {:exact, String.upcase(method)}
-
-        %{"value" => methods} when is_list(methods) ->
-          {:list, Enum.map(methods, &String.upcase/1)}
-
-        _ ->
-          {:any, nil}
-      end
-    end)
-    |> Enum.sort_by(fn {key, _} ->
-      # Specific methods first, then lists, then any
-      case key do
-        {:exact, _} -> 0
-        {:list, _} -> 1
-        {:any, _} -> 2
-      end
-    end)
-  end
-
-  defp generate_method_clause(host_pattern, path_info, method_info, tests, test_type) do
-    function_name = if test_type == :mock, do: "match_mock", else: "match_spy"
-    host_pat = build_host_pattern(host_pattern)
-    path_pat = build_path_pattern(path_info)
-    method_pat = build_method_pattern(method_info)
-
-    # Group tests by header and query param equals conditions to generate separate function clauses
-    tests
-    |> group_by_pattern_equals()
-    |> Enum.flat_map(fn {{header_pattern, query_pattern}, grouped_tests} ->
-      headers_pat = build_map_pattern_string(header_pattern, "headers")
-      query_pat = build_map_pattern_string(query_pattern, "query_params")
-      body = generate_method_group_body(grouped_tests, test_type)
-
-      [
-        """
-        def #{function_name}(#{method_pat}, #{path_pat}, #{host_pat}, #{headers_pat}, #{query_pat}, body, scheme) do
-          #{body}
-        end
-        """
-      ]
-    end)
-  end
-
-  # Group tests by their header and query param equals conditions
-  # Returns list of {{header_pattern, query_pattern}, tests_with_remaining_conditions}
-  defp group_by_pattern_equals(tests) do
-    tests
-    |> Enum.map(&extract_pattern_equals/1)
-    |> Enum.group_by(fn {pattern, _test} -> pattern end, fn {_, test} -> test end)
-    |> Enum.sort_by(fn {{headers, queries}, _} ->
-      # More specific patterns first (more conditions = more specific)
-      -(length(headers) + length(queries))
-    end)
-  end
-
-  defp extract_pattern_equals(test) do
-    conditions = get_conditions(test)
-    header_equals = extract_header_equals(conditions)
-    query_equals = extract_query_equals(conditions)
-    remaining_conditions = reject_pattern_equals(conditions)
-    updated_test = set_conditions(test, remaining_conditions)
-    {{header_equals, query_equals}, updated_test}
-  end
-
-  defp extract_header_equals(conditions) do
-    conditions
-    |> Enum.filter(&header_equals_condition?/1)
-    |> Enum.map(fn c ->
-      field = (get_in_map(c, ["field"]) || "") |> String.downcase()
-      value = get_in_map(c, ["value"])
-      {field, value}
-    end)
-    |> Enum.sort()
-  end
-
-  defp extract_query_equals(conditions) do
-    conditions
-    |> Enum.filter(&query_equals_condition?/1)
-    |> Enum.map(fn c ->
-      field = get_in_map(c, ["field"]) || ""
-      value = get_in_map(c, ["value"])
-      {field, value}
-    end)
-    |> Enum.sort()
-  end
-
-  defp reject_pattern_equals(conditions) do
-    Enum.reject(conditions, fn c ->
-      header_equals_condition?(c) or query_equals_condition?(c)
-    end)
-  end
-
-  defp header_equals_condition?(condition) do
-    get_in_map(condition, ["type"]) == "header" and
-      (get_in_map(condition, ["operator"]) || "equals") == "equals"
-  end
-
-  defp query_equals_condition?(condition) do
-    get_in_map(condition, ["type"]) == "query" and
-      (get_in_map(condition, ["operator"]) || "equals") == "equals"
-  end
-
-  # Build pattern string from equals list
-  defp build_map_pattern_string([], var_name), do: var_name
-
-  defp build_map_pattern_string(equals_list, var_name) do
-    matches =
-      Enum.map_join(equals_list, ", ", fn {field, value} ->
-        "#{code_literal(field)} => #{code_literal(value)}"
+  defp generate_dispatch_body(entries) do
+    calls =
+      Enum.map(entries, fn {_entry, index} ->
+        "try_test_#{index}(method, path, host, headers, query_params, request)"
       end)
 
-    "%{#{matches}} = #{var_name}"
+    Enum.join(calls ++ ["nil"], " ||\n        ")
   end
 
-  defp set_conditions(test, conditions) when is_map(test) do
-    cond do
-      Map.has_key?(test, "conditions") -> Map.put(test, "conditions", conditions)
-      Map.has_key?(test, :conditions) -> Map.put(test, :conditions, conditions)
-      true -> Map.put(test, "conditions", conditions)
-    end
-  end
-
-  defp build_path_pattern({:starts_with, prefix}) do
-    "<<#{code_literal(prefix)}::binary, _rest::binary>> = path"
-  end
-
-  defp build_path_pattern({:equals, exact_path}) do
-    "#{code_literal(exact_path)} = path"
-  end
-
-  defp build_path_pattern({:any, _}) do
-    "path"
-  end
-
-  defp build_method_pattern({:exact, method}) do
-    "#{code_literal(method)} = method"
-  end
-
-  defp build_method_pattern({:list, _methods}) do
-    "method"
-  end
-
-  defp build_method_pattern({:any, _}) do
-    "method"
-  end
-
-  # Generate body for tests with same host+path+method
-  # Only uses cond if there are multiple tests or if method is a list that needs checking
-  defp generate_method_group_body(tests, test_type) do
-    if length(tests) == 1 do
-      # Single test - direct match with any remaining conditions
-      [test] = tests
-      generate_single_test_body(test, test_type)
-    else
-      # Multiple tests - use cond for remaining conditions (headers, query, body, etc.)
-      generate_cond_body(tests, test_type)
-    end
-  end
-
-  defp generate_single_test_body(test, test_type) do
-    test_data = build_inline_test_data(test, test_type)
-    conditions = get_conditions(test)
-
-    # Get non-method conditions that need checking
-    runtime_checks = build_runtime_condition_checks(conditions)
+  defp generate_try_function(entry, index) do
+    test = entry.test
 
     # Build comment with test info (sanitized to prevent code injection)
     test_name = get_in_map(test, ["name"]) || get_in_map(test, [:name]) || "Unnamed"
@@ -699,148 +652,164 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     priority = get_priority(test)
     enabled = if test_enabled?(test), do: "enabled", else: "disabled"
     safe_name = sanitize_for_comment(test_name)
-    safe_id = sanitize_for_comment(test_id)
-    comment = "# Test: #{safe_name}\n  # ID: #{safe_id} | Priority: #{priority} | #{enabled}"
+    safe_id = sanitize_for_comment(to_string(test_id))
 
-    if runtime_checks == [] do
-      "#{comment}\n  {:match, #{code_literal(test_data)}, %{match_type: :compiled}}"
-    else
-      check_code = Enum.join(runtime_checks, " and ")
+    method_pat = head_method_pattern(entry.head.method)
+    path_pat = head_path_pattern(entry.head.path)
+    host_pat = head_host_pattern(entry.head.host)
+    headers_pat = head_map_pattern(entry.head.headers, "_headers")
+    query_pat = head_map_pattern(entry.head.query, "_query_params")
 
-      """
-      #{comment}
-        if #{check_code} do
-          {:match, #{code_literal(test_data)}, %{match_type: :compiled}}
-        else
-          nil
-        end
-      """
+    check_code = generate_body_checks(entry)
+
+    """
+    # Test: #{safe_name}
+    # ID: #{safe_id} | Priority: #{priority} | #{enabled}
+    defp try_test_#{index}(#{method_pat}, #{path_pat}, #{host_pat}, #{headers_pat}, #{query_pat}, request) do
+      _ = request
+
+      if #{check_code} do
+        {:match, #{code_literal(entry.data)}, %{match_type: :compiled}}
+      end
+    end
+
+    defp try_test_#{index}(_, _, _, _, _, _), do: nil
+    """
+  end
+
+  defp generate_body_checks(entry) do
+    test = entry.test
+    test_id = get_field(test, "id")
+
+    enabled_check =
+      "ReactiveProxy.Testing.TestsRuntime.test_enabled?(#{code_literal(entry.tenant)}, " <>
+        "#{code_literal(test_id)}, #{test_enabled?(test)})"
+
+    condition_check =
+      if entry.body_conditions == [] do
+        nil
+      else
+        "ReactiveProxy.Testing.ConditionEvaluator.conditions_match?(" <>
+          "#{code_literal(entry.body_conditions)}, request, #{code_literal(entry.var_scope)})"
+      end
+
+    [enabled_check, condition_check]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" and\n           ")
+  end
+
+  defp head_method_pattern({:exact, method}), do: code_literal(method)
+  defp head_method_pattern(:any), do: "_method"
+
+  defp head_path_pattern({:equals, path}), do: code_literal(path)
+  defp head_path_pattern({:prefilter_equals, path}), do: code_literal(path)
+
+  defp head_path_pattern({:starts_with, prefix}),
+    do: "<<#{code_literal(prefix)}::binary, _::binary>>"
+
+  defp head_path_pattern({:prefilter_starts_with, prefix}),
+    do: "<<#{code_literal(prefix)}::binary, _::binary>>"
+
+  defp head_path_pattern(:any), do: "_path"
+
+  defp head_host_pattern({:exact, host}), do: code_literal(host)
+  defp head_host_pattern({:prefilter, host}), do: code_literal(host)
+  defp head_host_pattern(:any), do: "_host"
+
+  defp head_map_pattern([], var_name), do: var_name
+
+  defp head_map_pattern(pairs, _var_name) do
+    matches =
+      Enum.map_join(pairs, ", ", fn {field, value} ->
+        "#{code_literal(field)} => #{code_literal(value)}"
+      end)
+
+    "%{#{matches}}"
+  end
+
+  # Generates has_tests_for_host?/1 — returns true if this host has any
+  # compiled tests. Used to distinguish "host has no tests" (safe to cache)
+  # from "request didn't match" (unsafe to cache, since a different request
+  # could still match). Only tests whose host is pinned to an exact value
+  # contribute a specific clause; any test that could match multiple hosts
+  # (no host/url condition, or a non-equals operator) makes every host "true".
+  defp generate_has_tests_for_host_function(entries) do
+    scopes = Enum.map(entries, fn {entry, _index} -> entry.host_scope end)
+
+    cond do
+      scopes == [] ->
+        "def has_tests_for_host?(_host), do: false"
+
+      Enum.any?(scopes, &(&1 == :any)) ->
+        "def has_tests_for_host?(_host), do: true"
+
+      true ->
+        clauses =
+          scopes
+          |> Enum.map(fn {:exact, host} -> host end)
+          |> Enum.uniq()
+          |> Enum.map_join("\n", fn host ->
+            "  def has_tests_for_host?(#{code_literal(host)}), do: true"
+          end)
+
+        clauses <> "\n  def has_tests_for_host?(_host), do: false"
     end
   end
 
-  defp generate_cond_body(tests, test_type) do
-    sorted_tests = sort_tests_for_matching(tests)
+  # Helper functions compiled into the generated module.
+  defp generate_module_helpers do
+    ~S'''
+    # Callers using the positional-only interface (no request map) get a
+    # synthesized request so ConditionEvaluator still sees a coherent shape.
+    defp ensure_request(request, method, path, host, headers, query_params, body, scheme)
+         when map_size(request) == 0 do
+      %{
+        method: method,
+        path: path,
+        host: host,
+        headers: headers,
+        query_params: query_params,
+        query_string: ReactiveProxy.Proxy.HttpUtils.build_query_string(query_params),
+        body: body,
+        scheme: scheme
+      }
+    end
 
-    branches =
-      Enum.map(sorted_tests, fn test ->
-        test_data = build_inline_test_data(test, test_type)
-        conditions = get_conditions(test)
-
-        # Build non-method condition checks (method already matched in function head)
-        runtime_checks = build_runtime_condition_checks(conditions)
-
-        condition_code =
-          if runtime_checks == [] do
-            "true"
-          else
-            Enum.join(runtime_checks, " and ")
-          end
-
-        # Add comment with test info (sanitized to prevent code injection)
-        test_name = get_in_map(test, ["name"]) || get_in_map(test, [:name]) || "Unnamed"
-        test_id = get_in_map(test, ["id"]) || get_in_map(test, [:id]) || "?"
-        priority = get_priority(test)
-        enabled = if test_enabled?(test), do: "enabled", else: "disabled"
-        safe_name = sanitize_for_comment(test_name)
-        safe_id = sanitize_for_comment(test_id)
-
-        """
-            # Test: #{safe_name}
-            # ID: #{safe_id} | Priority: #{priority} | #{enabled}
-            #{condition_code} ->
-              {:match, #{code_literal(test_data)}, %{match_type: :compiled}}
-        """
-      end)
-
-    branches_with_catchall = branches ++ ["      # No match\n      true ->\n        nil\n"]
-
-    """
-    cond do
-    #{Enum.join(branches_with_catchall, "\n")}
-        end
-    """
+    defp ensure_request(request, _method, _path, _host, _headers, _query_params, _body, _scheme) do
+      request
+    end
+    '''
   end
 
-  # Build checks for non-method conditions (headers, query, body, etc.)
-  defp build_runtime_condition_checks(conditions) do
-    conditions
-    |> Enum.map(&build_runtime_condition_check/1)
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp build_runtime_condition_check(%{"type" => "header"} = condition) do
-    # Downcase the field to match normalized headers (runtime normalizes all header keys to lowercase)
-    field = (get_in_map(condition, ["field"]) || "") |> String.downcase()
-    value = get_in_map(condition, ["value"])
-    operator = get_in_map(condition, ["operator"]) || "equals"
-
-    "match_header?(headers, #{code_literal(field)}, #{code_literal(value)}, #{code_literal(operator)})"
-  end
-
-  defp build_runtime_condition_check(%{"type" => "query"} = condition) do
-    field = get_in_map(condition, ["field"]) || ""
-    value = get_in_map(condition, ["value"])
-    operator = get_in_map(condition, ["operator"]) || "equals"
-
-    "match_query?(query_params, #{code_literal(field)}, #{code_literal(value)}, #{code_literal(operator)})"
-  end
-
-  defp build_runtime_condition_check(%{"type" => "request_body"} = condition) do
-    value = get_in_map(condition, ["value"]) || ""
-    operator = get_in_map(condition, ["operator"]) || "contains"
-    "match_body?(body, #{code_literal(value)}, #{code_literal(operator)})"
-  end
-
-  defp build_runtime_condition_check(%{"type" => "method", "value" => methods})
-       when is_list(methods) do
-    # Method is a list - need to check in runtime
-    methods_str = Enum.map_join(methods, ", ", &code_literal(String.upcase(&1)))
-    "method in [#{methods_str}]"
-  end
-
-  defp build_runtime_condition_check(%{"type" => "client_ip"}) do
-    # client_ip requires request context we don't have here
-    nil
-  end
-
-  # Skip conditions handled by pattern matching
-  defp build_runtime_condition_check(%{"type" => type})
-       when type in ["host", "path", "url", "protocol", "method"] do
-    nil
-  end
-
-  defp build_runtime_condition_check(_), do: nil
-
-  # Sort tests by priority (lower = higher priority), then by created_at (latest first)
+  # Sort tests exactly like the interpreted matcher's :list_enabled read:
+  # priority ascending, inserted_at ascending.
   defp sort_tests_for_matching(tests) do
     Enum.sort_by(tests, fn test ->
-      priority = get_priority(test)
-      # Use negative timestamp so latest comes first (descending order)
-      created_at = get_created_at(test)
-      {priority, created_at}
+      {get_priority(test), get_inserted_at_us(test)}
     end)
   end
 
-  defp get_created_at(test) do
+  defp get_inserted_at_us(test) do
     case get_in_map(test, ["inserted_at"]) || get_in_map(test, [:inserted_at]) ||
            get_in_map(test, ["created_at"]) || get_in_map(test, [:created_at]) do
       nil -> 0
-      %DateTime{} = dt -> -DateTime.to_unix(dt, :microsecond)
-      %NaiveDateTime{} = ndt -> -(ndt |> NaiveDateTime.to_gregorian_seconds() |> elem(0))
-      ts when is_integer(ts) -> -ts
+      %DateTime{} = dt -> DateTime.to_unix(dt, :microsecond)
+      %NaiveDateTime{} = ndt -> ndt |> NaiveDateTime.to_gregorian_seconds() |> elem(0)
+      ts when is_integer(ts) -> ts
       _ -> 0
     end
   end
-
-  defp build_host_pattern(:any), do: "host"
-  defp build_host_pattern(host) when is_binary(host), do: "#{code_literal(host)} = host"
 
   defp build_inline_test_data(test, test_type) do
     base_data = %{
       id: get_field(test, "id"),
       name: get_field(test, "name"),
       type: test_type,
-      enabled: test_enabled?(test)
+      enabled: test_enabled?(test),
+      priority: get_priority(test),
+      # Interpreted-order rank, comparable across the mock and spy modules of
+      # the same compile generation — used to pick the globally best match.
+      sort_key: {get_priority(test), get_inserted_at_us(test)}
     }
 
     type_specific_data = build_type_specific_data(test, test_type)
@@ -860,8 +829,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   defp build_type_specific_data(test, :spy) do
     %{
-      assertions: get_field(test, "assertions") || %{},
-      priority: get_priority(test)
+      assertions: get_field(test, "assertions") || %{}
     }
   end
 
@@ -912,23 +880,6 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     get_in_map(test, ["priority"]) || get_in_map(test, [:priority]) || 100
   end
 
-  defp get_conditions(test) do
-    conditions = get_in_map(test, ["conditions"]) || get_in_map(test, [:conditions]) || %{}
-
-    cond do
-      is_map(conditions) -> Map.values(conditions)
-      is_list(conditions) -> conditions
-      true -> []
-    end
-  end
-
-  defp find_condition_by_type(conditions, type) do
-    Enum.find(conditions, fn c ->
-      c_type = get_in_map(c, ["type"]) || get_in_map(c, [:type])
-      c_type == type
-    end)
-  end
-
   defp get_in_map(map, key) when is_list(key) do
     Enum.reduce_while(key, nil, fn k, _acc ->
       case Map.get(map, k) do
@@ -948,106 +899,5 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
         "enabled" => test_enabled?(test)
       }
     end)
-  end
-
-  defp generate_helper_functions do
-    ~S'''
-    # Header matching helper
-    defp match_header?(headers, field, expected_value, operator) do
-      normalized = normalize_headers(headers)
-      actual = Map.get(normalized, String.downcase(field))
-
-      case expected_value do
-        nil -> actual != nil
-        value -> match_pattern?(actual || "", value, operator)
-      end
-    end
-
-    # Query parameter matching helper
-    defp match_query?(query_params, field, expected_value, operator) do
-      actual = Map.get(query_params, field)
-
-      case expected_value do
-        nil -> actual != nil
-        value -> match_pattern?(actual || "", value, operator)
-      end
-    end
-
-    # Body matching helper
-    defp match_body?(body, expected, operator) do
-      body_str = ensure_string(body)
-
-      case operator do
-        "equals" -> body_str == expected
-        "contains" -> String.contains?(body_str, expected)
-        "regex" ->
-          case Regex.compile(expected) do
-            {:ok, regex} -> Regex.match?(regex, body_str)
-            _ -> false
-          end
-        _ -> false
-      end
-    end
-
-    # JSON body matching helper
-    defp match_json_body?(body, json_path, expected) do
-      with body_str when is_binary(body_str) <- ensure_string(body),
-           {:ok, parsed} <- Jason.decode(body_str) do
-        actual = get_json_path(parsed, json_path)
-        actual == expected
-      else
-        _ -> false
-      end
-    end
-
-    # XML body matching helper
-    defp match_xml_body?(_body, _xpath, _expected) do
-      # Simplified - would need proper XPath implementation
-      false
-    end
-
-    defp get_json_path(data, "$") do
-      data
-    end
-
-    defp get_json_path(data, path) when is_binary(path) do
-      path
-      |> String.replace_prefix("$.", "")
-      |> String.split(".")
-      |> Enum.reduce(data, fn key, acc ->
-        case acc do
-          %{} = map -> Map.get(map, key)
-          _ -> nil
-        end
-      end)
-    end
-
-    # Pattern matching helper
-    defp match_pattern?(actual, pattern, operator) do
-      case operator do
-        "equals" -> actual == pattern
-        "contains" -> is_binary(actual) && String.contains?(actual, pattern)
-        "starts_with" -> is_binary(actual) && String.starts_with?(actual, pattern)
-        "ends_with" -> is_binary(actual) && String.ends_with?(actual, pattern)
-        "regex" ->
-          case Regex.compile(pattern) do
-            {:ok, regex} -> is_binary(actual) && Regex.match?(regex, actual)
-            _ -> false
-          end
-        _ -> actual == pattern
-      end
-    end
-
-    # Normalize headers to lowercase keys
-    defp normalize_headers(headers) when is_map(headers) do
-      Map.new(headers, fn {k, v} -> {String.downcase(to_string(k)), v} end)
-    end
-
-    defp normalize_headers(_), do: %{}
-
-    defp ensure_string(nil), do: ""
-    defp ensure_string(binary) when is_binary(binary), do: binary
-    defp ensure_string(other), do: inspect(other)
-    '''
   end
 end

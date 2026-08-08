@@ -16,9 +16,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   require Logger
   alias ReactiveProxy.Proxy.HttpUtils
-  alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Settings.TenantFlags
-  alias ReactiveProxy.Testing.{TestsRuntime, VariableSubstitutor}
+  alias ReactiveProxy.Testing.{ConditionEvaluator, TestsRuntime, VariableSubstitutor}
 
   # Header names for test identification (normalized to uppercase for comparison)
   @test_header "REACTIVE-PROXY-TEST-ID"
@@ -591,25 +590,14 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @doc """
   Checks if a test matches the given request.
   Evaluates all conditions - ALL must match.
+
+  Uses the same evaluation path as runtime matching (enabled/shape filtering,
+  variable substitution, shared `ConditionEvaluator`).
   """
   def matches?(test, request) do
-    conditions = test.conditions || %{}
-
-    if conditions == %{} do
-      # No conditions means it doesn't match (unless matched by header)
-      false
-    else
-      # All enabled conditions must match
-      # Filter out disabled conditions before evaluating
-      conditions
-      |> Map.values()
-      |> Enum.filter(fn condition -> Map.get(condition, "enabled", true) end)
-      |> Enum.all?(fn condition ->
-        case evaluate_condition(condition, request) do
-          {:match, _details} -> true
-          :no_match -> false
-        end
-      end)
+    case evaluate_test_conditions(test, request) do
+      {:match, _details} -> true
+      :no_match -> false
     end
   end
 
@@ -621,7 +609,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   def evaluate_condition_with_details(condition, request) do
     # Guard against invalid condition structures
     if is_map(condition) and Map.has_key?(condition, "type") do
-      case evaluate_condition(condition, request) do
+      case ConditionEvaluator.evaluate_condition(condition, request) do
         {:match, details} ->
           {:match, details}
 
@@ -683,7 +671,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     %{
       type: "request_body",
       expected: Map.get(condition, "value"),
-      actual: get_request_body_as_string(request)
+      actual: ConditionEvaluator.get_request_body_as_string(request)
     }
   end
 
@@ -726,12 +714,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       "  Raw pattern: #{inspect(pattern)}, Raw actual: #{inspect(raw_actual)}, Operator: #{inspect(operator)}"
     )
 
-    normalized_actual = normalize_url(raw_actual)
-    normalized_pattern = normalize_url(pattern)
+    normalized_actual = ConditionEvaluator.normalize_url(raw_actual)
+    normalized_pattern = ConditionEvaluator.normalize_url(pattern)
 
     {final_actual, final_pattern} =
       if operator == "equals_without_query" do
-        {strip_query_params(normalized_actual), strip_query_params(normalized_pattern)}
+        {ConditionEvaluator.strip_query_params(normalized_actual),
+         ConditionEvaluator.strip_query_params(normalized_pattern)}
       else
         {normalized_actual, normalized_pattern}
       end
@@ -746,10 +735,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   defp extract_json_body_details(condition, request) do
     json_path = Map.get(condition, "json_path", "$")
     expected = Map.get(condition, "expected_value")
-    body = get_request_body_as_string(request)
+    body = ConditionEvaluator.get_request_body_as_string(request)
 
     actual =
-      with {:ok, json_data} <- parse_json_body(body),
+      with {:ok, json_data} <- ConditionEvaluator.parse_json_body(body),
            {:ok, value} <- Warpath.query(json_data, json_path) do
         value
       else
@@ -762,7 +751,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   defp extract_xml_body_details(condition, request) do
     xpath = Map.get(condition, "xpath", "//root")
     expected = Map.get(condition, "expected_value")
-    body = get_request_body_as_string(request)
+    body = ConditionEvaluator.get_request_body_as_string(request)
 
     actual = extract_xml_value(body, xpath, expected)
 
@@ -770,7 +759,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp extract_xml_value(body, xpath, expected) do
-    case parse_xml_body(body) do
+    case ConditionEvaluator.parse_xml_body(body) do
       {:ok, xml_doc} -> query_xml_value(xml_doc, xpath, expected)
       {:error, _} -> nil
     end
@@ -785,10 +774,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
 
     if String.starts_with?(expected || "", ["<?xml", "<"]) do
-      raw_result |> Enum.map(&serialize_xml_element/1) |> Enum.reject(&is_nil/1) |> List.first()
+      raw_result
+      |> Enum.map(&ConditionEvaluator.serialize_xml_element/1)
+      |> Enum.reject(&is_nil/1)
+      |> List.first()
     else
       raw_result
-      |> Enum.map(&extract_xml_node_value/1)
+      |> Enum.map(&ConditionEvaluator.extract_xml_node_value/1)
       |> Enum.reject(&(&1 == nil || &1 == ""))
       |> List.first()
     end
@@ -895,59 +887,26 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end
   end
 
+  # Evaluates a test's conditions against a request via the shared
+  # ConditionEvaluator — the same implementation compiled test modules use.
   defp evaluate_test_conditions(test, request) do
-    conditions = test.conditions || %{}
+    conditions = Map.get(test, :conditions) || %{}
 
-    Logger.debug("[TestMatcher] Evaluating test: #{test.name || test.id}")
-    Logger.debug("[TestMatcher] Number of conditions: #{map_size(conditions)}")
-
-    if conditions == %{} do
+    if conditions == %{} or conditions == [] do
+      # No conditions means it doesn't match (unless matched by header)
       :no_match
     else
       # Load variables for this test's environment (if configured)
       variables = load_test_variables(test)
-
-      # Conditions are stored as a map, so we need to get the values
-      # Filter out disabled conditions and invalid (non-map) entries before evaluating
-      matched =
-        conditions
-        |> Map.values()
-        |> Enum.filter(fn condition ->
-          is_map(condition) and Map.get(condition, "enabled", true)
-        end)
-        |> Enum.reduce_while(%{}, fn condition, acc ->
-          # Substitute variables in condition values
-          substituted_condition = substitute_condition_variables(condition, variables)
-
-          Logger.debug(
-            "[TestMatcher] Evaluating condition type: #{substituted_condition["type"]}"
-          )
-
-          case evaluate_condition(substituted_condition, request) do
-            {:match, details} ->
-              Logger.debug("[TestMatcher] Condition matched: #{inspect(substituted_condition)}")
-              {:cont, Map.merge(acc, details)}
-
-            :no_match ->
-              Logger.debug(
-                "[TestMatcher] Condition did not match: #{inspect(substituted_condition)}"
-              )
-
-              {:halt, :no_match}
-          end
-        end)
-
-      case matched do
-        :no_match -> :no_match
-        details -> {:match, details}
-      end
+      enabled = ConditionEvaluator.enabled_conditions(conditions)
+      ConditionEvaluator.evaluate_conditions_with_details(enabled, request, variables)
     end
   end
 
   # Load variables for a test based on its environment_id
   defp load_test_variables(test) do
-    tenant_id = test.tenant_id
-    environment_id = test.environment_id
+    tenant_id = Map.get(test, :tenant_id)
+    environment_id = Map.get(test, :environment_id)
 
     if tenant_id do
       VariableSubstitutor.load_variables(tenant_id, environment_id)
@@ -956,533 +915,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end
   end
 
-  # Substitute variables in condition values
-  defp substitute_condition_variables(condition, variables) when map_size(variables) == 0 do
-    condition
-  end
-
-  defp substitute_condition_variables(condition, variables) do
-    condition
-    |> maybe_substitute_field("value", variables)
-    |> maybe_substitute_field("pattern", variables)
-    |> maybe_substitute_field("expected_value", variables)
-  end
-
-  defp maybe_substitute_field(condition, field, variables) do
-    case Map.get(condition, field) do
-      nil ->
-        condition
-
-      value when is_binary(value) ->
-        Map.put(condition, field, VariableSubstitutor.substitute(value, variables))
-
-      _ ->
-        condition
-    end
-  end
-
   defp compile_condition(condition) do
     # Cache compiled patterns if needed
     # For now, just return the condition as-is
     condition
   end
-
-  defp evaluate_condition(%{"type" => "url"} = condition, request) do
-    operator = Map.get(condition, "operator", "equals")
-    pattern = String.trim(Map.get(condition, "pattern", ""))
-    request_url = build_request_url(request)
-
-    normalized_request = normalize_url(request_url)
-    normalized_pattern = normalize_url(pattern)
-
-    {final_request, final_pattern} =
-      apply_url_operator_normalization(operator, normalized_request, normalized_pattern)
-
-    match_result = match_pattern?(final_request, final_pattern, operator)
-
-    if match_result do
-      {:match, %{url: %{pattern: pattern, actual: request_url, operator: operator}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "host"} = condition, request) do
-    operator = Map.get(condition, "operator", "equals")
-    value = Map.get(condition, "value", "")
-    request_host = HttpUtils.get_host_from_request(request)
-
-    if match_pattern?(request_host, value, operator) do
-      {:match, %{host: %{pattern: value, actual: request_host, operator: operator}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "path"} = condition, request) do
-    # Support both "pattern" and "value" keys for path conditions
-    pattern = Map.get(condition, "pattern") || Map.get(condition, "value", "")
-    operator = Map.get(condition, "operator", "equals")
-    # Use extract_path_from_request to handle both :path and :uri fields
-    request_path = extract_path_from_request(request)
-
-    if match_pattern?(request_path, pattern, operator) do
-      {:match, %{path: %{pattern: pattern, actual: request_path, operator: operator}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "method", "value" => allowed_methods}, request) do
-    request_method = String.upcase(to_string(request[:method] || ""))
-    methods = if is_list(allowed_methods), do: allowed_methods, else: [allowed_methods]
-
-    if request_method in Enum.map(methods, &String.upcase/1) do
-      {:match, %{method: %{allowed: methods, actual: request_method}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "header"} = condition, request) do
-    # Support both "field" and "name" for backward compatibility
-    header_name = Map.get(condition, "field") || Map.get(condition, "name", "")
-    expected_value = Map.get(condition, "value")
-    operator = Map.get(condition, "operator", "equals")
-
-    request_headers = normalize_headers(request[:headers] || %{})
-    normalized_name = String.downcase(header_name)
-    actual_value = Map.get(request_headers, normalized_name)
-
-    matched =
-      case expected_value do
-        nil -> Map.has_key?(request_headers, normalized_name)
-        value -> match_pattern?(actual_value || "", value, operator)
-      end
-
-    if matched do
-      {:match, %{header: %{name: header_name, expected: expected_value, actual: actual_value}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "query"} = condition, request) do
-    # Support both "field" and "name" for backward compatibility
-    param_name = Map.get(condition, "field") || Map.get(condition, "name", "")
-    expected_value = Map.get(condition, "value")
-    operator = Map.get(condition, "operator", "equals")
-
-    query_params = HttpUtils.parse_query_string(request[:query_string] || "")
-    actual_value = Map.get(query_params, param_name)
-
-    matched =
-      case expected_value do
-        nil -> Map.has_key?(query_params, param_name)
-        value -> match_pattern?(actual_value || "", value, operator)
-      end
-
-    if matched do
-      {:match, %{query: %{name: param_name, expected: expected_value, actual: actual_value}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "protocol", "value" => expected_protocol}, request) do
-    request_scheme = String.downcase(to_string(request[:scheme] || "http"))
-
-    if String.downcase(expected_protocol) == request_scheme do
-      {:match, %{protocol: %{expected: expected_protocol, actual: request_scheme}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "port", "value" => expected_port}, request) do
-    request_port = HttpUtils.extract_port_from_request(request)
-
-    matched =
-      case {expected_port, request_port} do
-        {port, port} when is_integer(port) ->
-          true
-
-        {port_str, port} when is_binary(port_str) and is_integer(port) ->
-          case Integer.parse(port_str) do
-            {parsed, ""} -> parsed == port
-            _ -> false
-          end
-
-        _ ->
-          false
-      end
-
-    if matched do
-      {:match, %{port: %{expected: expected_port, actual: request_port}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "client_ip"} = condition, request) do
-    pattern = Map.get(condition, "pattern") || Map.get(condition, "value", "")
-    operator = Map.get(condition, "operator", "equals")
-    request_ip = request[:client_ip] || ""
-
-    if match_ip_pattern?(request_ip, pattern, operator) do
-      {:match, %{client_ip: %{pattern: pattern, actual: request_ip, operator: operator}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(
-         %{"type" => "boolean", "field" => field, "value" => expected_value},
-         request
-       ) do
-    actual_value = get_boolean_field(field, request)
-    expected_bool = parse_boolean(expected_value)
-
-    if actual_value == expected_bool do
-      {:match, %{boolean: %{field: field, expected: expected_bool, actual: actual_value}}}
-    else
-      :no_match
-    end
-  end
-
-  defp evaluate_condition(%{"type" => "request_body"} = condition, request) do
-    operator = Map.get(condition, "operator", "contains")
-    expected_value = Map.get(condition, "value", "")
-
-    # Get request body as string
-    body = get_request_body_as_string(request)
-
-    Logger.debug("[TestMatcher] Request body condition:")
-    Logger.debug("  Operator: #{operator}")
-    Logger.debug("  Expected: #{inspect(expected_value)}")
-    Logger.debug("  Body length: #{byte_size(body)}")
-
-    matched = match_body_text?(body, expected_value, operator)
-
-    if matched do
-      {:match, %{request_body: %{operator: operator, expected: expected_value, matched: true}}}
-    else
-      :no_match
-    end
-  rescue
-    error ->
-      Logger.error("[TestMatcher] Error evaluating request_body condition: #{inspect(error)}")
-      :no_match
-  end
-
-  defp evaluate_condition(%{"type" => "request_body_json"} = condition, request) do
-    operator = Map.get(condition, "operator", "json_path")
-    json_path = Map.get(condition, "json_path", "$")
-    # Normalize empty string to nil for existence checks
-    expected_value =
-      case Map.get(condition, "expected_value") do
-        "" -> nil
-        val -> val
-      end
-
-    # Get request body as string
-    body = get_request_body_as_string(request)
-
-    Logger.debug("[TestMatcher] Request body JSON condition:")
-    Logger.debug("  JSON path: #{json_path}")
-
-    Logger.debug(
-      "  Expected: #{inspect(expected_value)} (existence check: #{expected_value == nil})"
-    )
-
-    case parse_json_body(body) do
-      {:ok, json_data} ->
-        case evaluate_json_path(json_data, json_path, expected_value, operator) do
-          {:match, details} ->
-            {:match, %{request_body_json: details}}
-
-          :no_match ->
-            :no_match
-        end
-
-      {:error, reason} ->
-        Logger.warning("[TestMatcher] Failed to parse JSON body: #{reason}")
-        :no_match
-    end
-  rescue
-    error ->
-      Logger.error(
-        "[TestMatcher] Error evaluating request_body_json condition: #{inspect(error)}"
-      )
-
-      :no_match
-  end
-
-  defp evaluate_condition(%{"type" => "request_body_xml"} = condition, request) do
-    operator = Map.get(condition, "operator", "xpath")
-    xpath = Map.get(condition, "xpath", "//root")
-    # Normalize empty string to nil for existence checks
-    expected_value =
-      case Map.get(condition, "expected_value") do
-        "" -> nil
-        val -> val
-      end
-
-    # Get request body as string
-    body = get_request_body_as_string(request)
-
-    Logger.debug("[TestMatcher] Request body XML condition:")
-    Logger.debug("  XPath: #{xpath}")
-
-    Logger.debug(
-      "  Expected: #{inspect(expected_value)} (existence check: #{expected_value == nil})"
-    )
-
-    case parse_xml_body(body) do
-      {:ok, xml_doc} ->
-        case evaluate_xpath(xml_doc, xpath, expected_value, operator) do
-          {:match, details} ->
-            {:match, %{request_body_xml: details}}
-
-          :no_match ->
-            :no_match
-        end
-
-      {:error, reason} ->
-        Logger.warning("[TestMatcher] Failed to parse XML body: #{reason}")
-        :no_match
-    end
-  rescue
-    error ->
-      Logger.error("[TestMatcher] Error evaluating request_body_xml condition: #{inspect(error)}")
-      :no_match
-  end
-
-  defp evaluate_condition(condition, _request) do
-    Logger.debug("Unknown condition type: #{inspect(condition)}")
-    # Unknown conditions don't match
-    :no_match
-  end
-
-  defp build_request_url(request) do
-    scheme = request[:scheme] || "http"
-    host = request[:host] || HttpUtils.get_host_from_request(request)
-    # For HTTP requests, path might be in :uri field, not :path
-    path = extract_path_from_request(request)
-    query_string = request[:query_string] || ""
-    port = request[:port]
-
-    base_url = build_url_with_port(scheme, host, port, path)
-    if query_string != "", do: "#{base_url}?#{query_string}", else: base_url
-  end
-
-  # Extract path from request, handling both :path and :uri fields
-  defp extract_path_from_request(request) do
-    cond do
-      # Prefer explicit :path field
-      path = request[:path] ->
-        path
-
-      # Fall back to :uri field (used by HTTP/1.1 requests)
-      uri = request[:uri] ->
-        extract_path_from_uri(uri)
-
-      true ->
-        "/"
-    end
-  end
-
-  # Extract path from various URI formats
-  defp extract_path_from_uri({:abs_path, path}), do: path
-  defp extract_path_from_uri({:absoluteURI, _scheme, _host, _port, path}), do: path
-
-  defp extract_path_from_uri(uri) when is_binary(uri) do
-    # Check if it's a full URL or just a path
-    if String.starts_with?(uri, "/") do
-      uri
-    else
-      case URI.parse(uri) do
-        %URI{path: path} when is_binary(path) -> path
-        _ -> "/"
-      end
-    end
-  end
-
-  defp extract_path_from_uri(_), do: "/"
-
-  defp build_url_with_port(scheme, host, port, path) when port in [nil, 80] and scheme == "http",
-    do: "#{scheme}://#{host}#{path}"
-
-  defp build_url_with_port(scheme, host, port, path)
-       when port in [nil, 443] and scheme == "https", do: "#{scheme}://#{host}#{path}"
-
-  defp build_url_with_port(scheme, host, nil, path), do: "#{scheme}://#{host}#{path}"
-  defp build_url_with_port(scheme, host, port, path), do: "#{scheme}://#{host}:#{port}#{path}"
-
-  defp apply_url_operator_normalization("equals_without_query", request, pattern) do
-    {strip_query_params(request), strip_query_params(pattern)}
-  end
-
-  defp apply_url_operator_normalization(_operator, request, pattern), do: {request, pattern}
-
-  defp normalize_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{host: nil} -> url
-      uri -> build_normalized_url(uri)
-    end
-  end
-
-  defp normalize_url(url), do: url
-
-  defp build_normalized_url(%URI{
-         scheme: scheme,
-         host: host,
-         port: port,
-         path: path,
-         query: query
-       }) do
-    normalized_path = path || "/"
-    base = build_url_base(scheme, host, port)
-    if query, do: "#{base}#{normalized_path}?#{query}", else: "#{base}#{normalized_path}"
-  end
-
-  defp build_url_base("https", host, 443), do: "https://#{host}"
-  defp build_url_base("http", host, 80), do: "http://#{host}"
-  defp build_url_base(scheme, host, nil), do: "#{scheme}://#{host}"
-  defp build_url_base(scheme, host, port), do: "#{scheme}://#{host}:#{port}"
-
-  defp strip_query_params(url) when is_binary(url) do
-    # Remove query string from URL
-    case String.split(url, "?", parts: 2) do
-      [base, _query] -> base
-      [base] -> base
-    end
-  end
-
-  defp strip_query_params(url), do: url
-
-  defp match_pattern?(value, pattern, operator) do
-    case operator do
-      "equals" ->
-        value == pattern
-
-      "equals_without_query" ->
-        # Query params already stripped before calling this function
-        value == pattern
-
-      "starts_with" ->
-        String.starts_with?(value, pattern)
-
-      "contains" ->
-        String.contains?(value, pattern)
-
-      "regex" ->
-        case compile_regex(pattern) do
-          {:ok, regex} -> Regex.match?(regex, value)
-          {:error, _} -> false
-        end
-
-      "wildcard" ->
-        match_wildcard?(value, pattern)
-
-      _ ->
-        # Default to equals
-        value == pattern
-    end
-  end
-
-  defp match_wildcard?(value, pattern) do
-    # Convert wildcard pattern to regex
-    regex_pattern =
-      pattern
-      # Escape special chars
-      |> String.replace(~r/([.+?^${}()|[\]\\])/, "\\\\\\1")
-      # Convert * to .*
-      |> String.replace("*", ".*")
-
-    regex_pattern = "^#{regex_pattern}$"
-
-    # Use cached regex compilation
-    RegexCache.match_case_insensitive?(regex_pattern, value)
-  end
-
-  # Helper function for IP address pattern matching
-  defp match_ip_pattern?(ip, pattern, operator) do
-    case operator do
-      "equals" ->
-        ip == pattern
-
-      "starts_with" ->
-        String.starts_with?(ip, pattern)
-
-      "contains" ->
-        String.contains?(ip, pattern)
-
-      "regex" ->
-        case compile_regex(pattern) do
-          {:ok, regex} -> Regex.match?(regex, ip)
-          {:error, _} -> false
-        end
-
-      "wildcard" ->
-        match_wildcard?(ip, pattern)
-
-      "in_list" ->
-        # Pattern is a comma-separated list of IPs
-        pattern
-        |> String.split(",")
-        |> Enum.map(&String.trim/1)
-        |> Enum.member?(ip)
-
-      _ ->
-        # Default to equals
-        ip == pattern
-    end
-  end
-
-  defp compile_regex(pattern) do
-    # Delegate to centralized regex cache
-    RegexCache.compile(pattern)
-  end
-
-  defp normalize_headers(headers) do
-    HttpUtils.normalize_headers(headers)
-  end
-
-  # Helper function to get boolean field value from request
-  defp get_boolean_field("ssl", request) do
-    # Check if request is over HTTPS/SSL
-    scheme = request[:scheme] || "http"
-    String.downcase(to_string(scheme)) == "https"
-  end
-
-  defp get_boolean_field("has_request_body", request) do
-    # Check if request has a body
-    body = request[:body] || request[:request_body]
-    body != nil and body != ""
-  end
-
-  defp get_boolean_field("has_query_params", request) do
-    # Check if request has query parameters
-    query_string = request[:query_string]
-    query_string != nil and query_string != ""
-  end
-
-  defp get_boolean_field(_field, _request) do
-    # Unknown field defaults to false
-    false
-  end
-
-  # Helper function to parse boolean value
-  defp parse_boolean(true), do: true
-  defp parse_boolean(false), do: false
-  defp parse_boolean("true"), do: true
-  defp parse_boolean("false"), do: false
-  defp parse_boolean(1), do: true
-  defp parse_boolean(0), do: false
-  defp parse_boolean("1"), do: true
-  defp parse_boolean("0"), do: false
-  defp parse_boolean(_), do: false
 
   @doc """
   Initializes the ETS cache for compiled patterns.
@@ -1511,326 +948,6 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       _ ->
         :ets.delete_all_objects(:test_pattern_cache)
         :ok
-    end
-  end
-
-  # Body condition helpers
-
-  defp get_request_body_as_string(request) do
-    cond do
-      # Check for body key (standard)
-      Map.has_key?(request, :body) && request.body != nil ->
-        ensure_string(request.body)
-
-      # Check for request_body key (alternative)
-      Map.has_key?(request, :request_body) && request.request_body != nil ->
-        ensure_string(request.request_body)
-
-      # No body found
-      true ->
-        ""
-    end
-  end
-
-  defp ensure_string(body) when is_binary(body), do: body
-  defp ensure_string(body) when is_list(body), do: IO.iodata_to_binary(body)
-  defp ensure_string(_body), do: ""
-
-  defp match_body_text?(body, expected, operator) do
-    case operator do
-      "equals" ->
-        body == expected
-
-      "contains" ->
-        String.contains?(body, expected)
-
-      "regex" ->
-        case compile_regex(expected) do
-          {:ok, regex} -> Regex.match?(regex, body)
-          {:error, _} -> false
-        end
-
-      _ ->
-        # Default to contains
-        String.contains?(body, expected)
-    end
-  end
-
-  defp parse_json_body(body) when body == "" or body == nil do
-    {:error, "Empty body"}
-  end
-
-  defp parse_json_body(body) when is_binary(body) do
-    case Jason.decode(body) do
-      {:ok, data} -> {:ok, data}
-      {:error, error} -> {:error, "JSON parse error: #{inspect(error)}"}
-    end
-  end
-
-  defp parse_json_body(_body) do
-    {:error, "Invalid body type"}
-  end
-
-  defp evaluate_json_path(json_data, json_path, expected_value, operator) do
-    case Warpath.query(json_data, json_path) do
-      {:ok, nil} ->
-        Logger.debug("[TestMatcher] JSON path returned no results")
-        :no_match
-
-      {:ok, actual_value} ->
-        Logger.debug("[TestMatcher] JSON path result: #{inspect(actual_value)}")
-
-        # Check if result matches the expected value
-        matched =
-          case operator do
-            "json_path" when expected_value == nil ->
-              # Path exists with a non-nil value ({:ok, nil} is handled above)
-              true
-
-            "json_path" ->
-              # Check if value matches expected value
-              # Handle both single values and arrays
-              if is_list(actual_value) do
-                Enum.any?(actual_value, fn item ->
-                  match_json_value?(item, expected_value)
-                end)
-              else
-                match_json_value?(actual_value, expected_value)
-              end
-
-            _ ->
-              false
-          end
-
-        if matched do
-          {:match,
-           %{
-             json_path: json_path,
-             expected: expected_value,
-             actual: actual_value,
-             operator: operator
-           }}
-        else
-          :no_match
-        end
-
-      {:error, error} ->
-        Logger.warning("[TestMatcher] JSON path query failed: #{inspect(error)}")
-        :no_match
-    end
-  end
-
-  defp match_json_value?(actual, expected) when actual == expected, do: true
-
-  defp match_json_value?(actual, expected)
-       when (is_map(actual) or is_list(actual)) and is_binary(expected) do
-    if String.starts_with?(expected, ["{", "["]) do
-      match_json_structure(actual, expected)
-    else
-      serialize_json_value(actual) == expected
-    end
-  end
-
-  defp match_json_value?(actual, expected) when is_binary(actual) and is_binary(expected) do
-    String.downcase(actual) == String.downcase(expected)
-  end
-
-  defp match_json_value?(actual, expected) when is_number(actual) or is_number(expected) do
-    to_string(actual) == to_string(expected)
-  end
-
-  defp match_json_value?(actual, expected), do: actual == expected
-
-  defp match_json_structure(actual, expected) do
-    case Jason.decode(expected) do
-      {:ok, expected_structure} -> actual == expected_structure
-      {:error, _} -> serialize_json_value(actual) == expected
-    end
-  end
-
-  # Serialize a JSON value (map or list) to a JSON string
-  defp serialize_json_value(value) when is_map(value) or is_list(value) do
-    case Jason.encode(value) do
-      {:ok, json_string} -> json_string
-      {:error, _} -> inspect(value)
-    end
-  end
-
-  defp serialize_json_value(value), do: to_string(value)
-
-  # XML/XPath helpers
-
-  defp parse_xml_body(body) when body == "" or body == nil do
-    {:error, "Empty body"}
-  end
-
-  defp parse_xml_body(body) when is_binary(body) do
-    # SweetXml.parse can throw or exit on invalid XML
-    import SweetXml, only: [parse: 1]
-    doc = parse(body)
-    {:ok, doc}
-  rescue
-    error ->
-      {:error, "XML parse error: #{inspect(error)}"}
-  catch
-    :exit, reason ->
-      {:error, "XML parse error: #{inspect(reason)}"}
-
-    :throw, reason ->
-      {:error, "XML parse error: #{inspect(reason)}"}
-  end
-
-  defp parse_xml_body(_body) do
-    {:error, "Invalid body type"}
-  end
-
-  defp evaluate_xpath(xml_doc, xpath, expected_value, operator) do
-    xpath_charlist =
-      xpath
-      |> ReactiveProxy.XPathUtils.normalize_namespace_wildcards()
-      |> String.to_charlist()
-
-    raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
-
-    Logger.debug("[TestMatcher] Raw XPath result: #{inspect(raw_result)}")
-
-    # For existence checks (no expected value), just check if XPath returned anything
-    # For value checks, determine if we need to compare serialized XML or text values
-    {matched, actual_value} =
-      case expected_value do
-        nil ->
-          # Existence check - element exists if XPath returned any nodes
-          element_exists = raw_result != []
-          Logger.debug("[TestMatcher] XPath existence check: #{element_exists}")
-          {element_exists, "exists"}
-
-        expected when is_binary(expected) ->
-          # Value check - determine comparison method based on expected value
-          # If expected value looks like XML, serialize and compare XML
-          # Otherwise extract text and compare text values
-          is_xml_comparison = String.starts_with?(expected, ["<?xml", "<"])
-
-          if is_xml_comparison do
-            Logger.debug("[TestMatcher] XPath XML comparison mode")
-
-            # Serialize matched elements and compare
-            serialized_results =
-              raw_result
-              |> Enum.map(&serialize_xml_element/1)
-              |> Enum.reject(&is_nil/1)
-
-            Logger.debug("[TestMatcher] Serialized #{length(serialized_results)} elements")
-
-            is_match =
-              Enum.any?(serialized_results, fn serialized ->
-                match_xml_value?(serialized, expected)
-              end)
-
-            {is_match, List.first(serialized_results)}
-          else
-            # Text comparison mode
-            normalized_result =
-              raw_result
-              |> Enum.map(&extract_xml_node_value/1)
-              |> Enum.reject(&(&1 == nil || &1 == ""))
-
-            Logger.debug("[TestMatcher] XPath extracted values: #{inspect(normalized_result)}")
-
-            is_match =
-              case normalized_result do
-                [] ->
-                  false
-
-                results ->
-                  Enum.any?(results, fn actual ->
-                    match_xml_value?(actual, expected)
-                  end)
-              end
-
-            {is_match, normalized_result}
-          end
-      end
-
-    if matched do
-      {:match,
-       %{
-         xpath: xpath,
-         expected: expected_value,
-         actual: actual_value,
-         operator: operator
-       }}
-    else
-      :no_match
-    end
-  rescue
-    error ->
-      Logger.warning("[TestMatcher] XPath evaluation failed: #{inspect(error)}")
-      :no_match
-  catch
-    :exit, error ->
-      Logger.warning("[TestMatcher] XPath evaluation failed: #{inspect(error)}")
-      :no_match
-  end
-
-  # Extract value from different XML node types returned by :xmerl_xpath
-  defp extract_xml_node_value({:xmlElement, _, _, _, _, _, _, _, text_nodes, _, _, _}) do
-    # Element with text content - extract all text nodes
-    text_nodes
-    |> Enum.filter(fn
-      {:xmlText, _, _, _, _, _} -> true
-      _ -> false
-    end)
-    |> Enum.map_join("", fn {:xmlText, _, _, _, value, _} ->
-      if is_list(value), do: List.to_string(value), else: ""
-    end)
-    |> case do
-      "" -> nil
-      text -> text
-    end
-  end
-
-  defp extract_xml_node_value({:xmlAttribute, _, _, _, _, _, _, _, value, _})
-       when is_list(value) do
-    # Attribute value
-    List.to_string(value)
-  end
-
-  defp extract_xml_node_value({:xmlText, _, _, _, value, _}) when is_list(value) do
-    # Text node
-    List.to_string(value)
-  end
-
-  defp extract_xml_node_value(_), do: nil
-
-  # Serialize an XML element to a string for comparison
-  defp serialize_xml_element({:xmlElement, _, _, _, _, _, _, _, _, _, _, _} = element) do
-    [element]
-    |> :xmerl.export_simple(:xmerl_xml)
-    |> IO.iodata_to_binary()
-  rescue
-    _error -> nil
-  end
-
-  defp serialize_xml_element(_), do: nil
-
-  defp match_xml_value?(actual, expected) do
-    # Similar to JSON value matching
-    cond do
-      # Exact match
-      actual == expected ->
-        true
-
-      # String comparison (case-insensitive if both strings)
-      is_binary(actual) && is_binary(expected) ->
-        String.downcase(String.trim(actual)) == String.downcase(String.trim(expected))
-
-      # Numeric comparison
-      is_number(actual) || is_number(expected) ->
-        to_string(actual) == to_string(expected)
-
-      # Default to strict equality
-      true ->
-        actual == expected
     end
   end
 end

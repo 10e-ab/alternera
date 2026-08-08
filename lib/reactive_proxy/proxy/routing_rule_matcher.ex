@@ -41,6 +41,23 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   end
 
   @doc """
+  Matching entry point for compiled rule modules
+  (`ReactiveProxy.RoutingRules.RulesCompiler`). Takes the rule's baked
+  `host_pattern` and `conditions` and evaluates them against the request with
+  exactly the interpreted matcher's semantics — compiled and interpreted rule
+  matching agree by construction because this IS the interpreted matcher.
+
+  ## API stability
+
+  Compiled rule modules are stored as bytecode in the database and loaded
+  across releases. Do not rename or change the signature of this function —
+  extend additively instead.
+  """
+  def compiled_rule_matches?(host_pattern, conditions, request) do
+    matches?(%{host_pattern: host_pattern, conditions: conditions || []}, request)
+  end
+
+  @doc """
   Checks if a host pattern matches a given host string.
   Used for determining if any rule could potentially match a host.
   Does NOT check other conditions (path, headers, etc.).
