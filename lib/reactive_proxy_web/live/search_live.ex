@@ -3912,8 +3912,14 @@ defmodule ReactiveProxyWeb.SearchLive do
         {:ok, ts} ->
           params
           |> Map.put("time_range", "custom")
-          |> Map.put("date_from", format_datetime_local(DateTime.add(ts, -3600), timezone))
-          |> Map.put("date_to", format_datetime_local(DateTime.add(ts, 3600), timezone))
+          |> Map.put(
+            "date_from",
+            FilterHelpers.format_datetime_local(DateTime.add(ts, -3600), timezone)
+          )
+          |> Map.put(
+            "date_to",
+            FilterHelpers.format_datetime_local(DateTime.add(ts, 3600), timezone)
+          )
 
         :error ->
           Map.put(params, "time_range", "")
@@ -3933,15 +3939,6 @@ defmodule ReactiveProxyWeb.SearchLive do
       {:ok, dt}
     else
       _ -> :error
-    end
-  end
-
-  # Inverse of parse_datetime/2: UTC datetime -> "YYYY-MM-DDTHH:MM" in the
-  # viewer's timezone (the datetime-local format the custom-range inputs use).
-  defp format_datetime_local(dt_utc, timezone) do
-    case DateTime.shift_zone(dt_utc, timezone) do
-      {:ok, local} -> Calendar.strftime(local, "%Y-%m-%dT%H:%M")
-      {:error, _} -> Calendar.strftime(dt_utc, "%Y-%m-%dT%H:%M")
     end
   end
 
