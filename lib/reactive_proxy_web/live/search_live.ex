@@ -3009,7 +3009,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       if socket.assigns.chunked_search_active and socket.assigns.accumulated_results != [] do
         paginate_accumulated_results(socket)
       else
-        # Sort/page changes — always fast (LIMIT 20 with PK sort), run synchronously.
+        # Sort/page changes — fast with PK sort (LIMIT 20 in table mode, 1000 in
+        # tree mode), run synchronously.
         # Use a short timeout so pool exhaustion blocks the LiveView for at most 10 s.
         {exchanges, read_error} =
           load_exchanges(query, socket.assigns, current_user, tenant_id, per_page, offset,
@@ -5109,7 +5110,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               id={"search-tree-group-toggle-#{tree_dom_path(group.path)}"}
               phx-click="toggle_tree_node"
               phx-value-path={group.path}
-              aria-label={"Expand group: #{group.key}: #{group.value}"}
+              aria-label={"#{if is_expanded, do: "Collapse", else: "Expand"} group: #{group.key}: #{group.value}"}
               aria-expanded={to_string(is_expanded)}
               class={[
                 "w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
@@ -5200,10 +5201,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               </span>
             </button>
             <div
-              :if={
-                MapSet.member?(@expanded_exchanges, exchange.id) &&
-                  Map.has_key?(@exchange_details, exchange.id)
-              }
+              :if={is_exchange_expanded && Map.has_key?(@exchange_details, exchange.id)}
               id={"search-tree-exchange-details-#{exchange.id}"}
               class="mb-2"
               style={"margin-left: #{@depth * 20 + 20}px"}
