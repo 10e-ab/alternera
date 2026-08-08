@@ -3,6 +3,8 @@ defmodule ReactiveProxy.TestHelpers do
   Helper functions for creating test resources using Ash.
   """
 
+  alias Ecto.Adapters.SQL.Sandbox
+
   @doc """
   Repeatedly evaluates an assertion function until it passes or times out.
 
@@ -327,8 +329,8 @@ defmodule ReactiveProxy.TestHelpers do
   tests have the equivalent via the `:use_traffic_repo` tag.
   """
   def checkout_traffic_repo! do
-    owner = Ecto.Adapters.SQL.Sandbox.start_owner!(ReactiveProxy.TrafficRepo, shared: true)
-    ExUnit.Callbacks.on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(owner) end)
+    owner = Sandbox.start_owner!(ReactiveProxy.TrafficRepo, shared: true)
+    ExUnit.Callbacks.on_exit(fn -> Sandbox.stop_owner(owner) end)
     :ok
   end
 
