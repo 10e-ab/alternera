@@ -65,7 +65,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
     >
       <%!-- Header with collapse toggle, tabs, and clickable area --%>
       <div class={[
-        "flex items-center gap-1.5",
+        "flex flex-wrap items-center gap-1.5",
         if(@collapsed,
           do: "px-3 py-2 rounded-lg",
           else: "px-4 py-2 border-b border-gray-200 dark:border-gray-700 rounded-t-lg"

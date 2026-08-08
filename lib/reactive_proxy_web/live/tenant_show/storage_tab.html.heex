@@ -510,22 +510,22 @@
             <table class="min-w-full text-sm">
               <thead>
                 <tr class="border-b border-gray-200 dark:border-gray-600">
-                  <th class="text-left py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="text-left py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
                     Table
                   </th>
-                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="text-right py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
                     Rows (est.)
                   </th>
-                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="text-right py-2 px-2 sm:px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
                     Disk Size
                   </th>
-                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
                     Retention
                   </th>
-                  <th class="text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <th class="hidden sm:table-cell text-right py-2 px-3 text-xs font-medium text-gray-500 dark:text-gray-400">
                     Beyond Retention
                   </th>
-                  <th class="w-8 py-2 px-3"></th>
+                  <th class="w-8 py-2 px-2 sm:px-3"></th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
@@ -543,7 +543,7 @@
                     phx-value-table={has_partitions && key}
                     phx-target={has_partitions && @myself}
                   >
-                    <td class="py-2 px-3 text-gray-900 dark:text-white">
+                    <td class="py-2 px-2 sm:px-3 text-gray-900 dark:text-white">
                       <div class="flex items-center gap-1.5">
                         <%= if has_partitions do %>
                           <span class="text-gray-400">
@@ -561,44 +561,44 @@
                         {label}
                       </div>
                     </td>
-                    <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
+                    <td class="py-2 px-2 sm:px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums whitespace-nowrap">
                       ~{format_number(stats.total)}
                     </td>
-                    <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
+                    <td class="py-2 px-2 sm:px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums whitespace-nowrap">
                       {format_disk_size(Map.get(stats, :total_bytes, 0))}
                     </td>
-                    <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300">
+                    <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300">
                       <%= if stats[:retention] && stats.retention > 0 do %>
                         {stats.retention} {retention_unit(@tenant.partition_interval)}
                       <% else %>
                         <span class="text-gray-400">—</span>
                       <% end %>
                     </td>
-                    <td class="py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
+                    <td class="hidden sm:table-cell py-2 px-3 text-right text-gray-700 dark:text-gray-300 tabular-nums">
                       <%= if stats[:retention] && stats.retention > 0 do %>
                         {format_number(stats.old)}
                       <% else %>
                         <span class="text-gray-400">—</span>
                       <% end %>
                     </td>
-                    <td class="py-2 px-3"></td>
+                    <td class="py-2 px-2 sm:px-3"></td>
                   </tr>
                   <%!-- Expanded partition rows --%>
                   <%= if expanded do %>
                     <%= for part <- partitions do %>
                       <tr class="bg-gray-50 dark:bg-gray-700/50">
-                        <td class="py-1.5 px-3 pl-10 text-gray-500 dark:text-gray-400 text-xs font-mono">
+                        <td class="py-1.5 px-2 sm:px-3 pl-6 sm:pl-10 text-gray-500 dark:text-gray-400 text-xs font-mono">
                           {format_partition_label(part.name)}
                         </td>
-                        <td class="py-1.5 px-3 text-right text-gray-500 dark:text-gray-400 tabular-nums text-xs">
+                        <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-400 tabular-nums text-xs whitespace-nowrap">
                           ~{format_number(part.rows)}
                         </td>
-                        <td class="py-1.5 px-3 text-right text-gray-500 dark:text-gray-400 tabular-nums text-xs">
+                        <td class="py-1.5 px-2 sm:px-3 text-right text-gray-500 dark:text-gray-400 tabular-nums text-xs whitespace-nowrap">
                           {format_disk_size(part.bytes)}
                         </td>
-                        <td class="py-1.5 px-3"></td>
-                        <td class="py-1.5 px-3"></td>
-                        <td class="py-1.5 px-3 text-right">
+                        <td class="hidden sm:table-cell py-1.5 px-3"></td>
+                        <td class="hidden sm:table-cell py-1.5 px-3"></td>
+                        <td class="py-1.5 px-1 sm:px-3 text-right">
                           <%= if @can_manage_tenant_data do %>
                             <%= cond do %>
                               <% partition_droppable?(part.name, @current_week) -> %>
@@ -608,10 +608,10 @@
                                   phx-value-partition={part.name}
                                   phx-target={@myself}
                                   data-confirm={"Drop partition #{part.name}? This permanently deletes all data in this partition."}
-                                  class="text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                                  class="inline-flex items-center justify-center p-1.5 sm:p-0 text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
                                   title={"Drop partition #{part.name}"}
                                 >
-                                  <.icon name="hero-trash" class="w-3 h-3" />
+                                  <.icon name="hero-trash" class="w-4 h-4 sm:w-3 sm:h-3" />
                                 </button>
                               <% partition_truncatable?(part.name, @current_week) -> %>
                                 <button
@@ -620,10 +620,13 @@
                                   phx-value-partition={part.name}
                                   phx-target={@myself}
                                   data-confirm={"Truncate partition #{part.name}? This deletes all rows but keeps the partition."}
-                                  class="text-xs text-amber-500 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
+                                  class="inline-flex items-center justify-center p-1.5 sm:p-0 text-xs text-amber-500 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
                                   title={"Truncate partition #{part.name} (keeps partition structure)"}
                                 >
-                                  <.icon name="hero-archive-box-x-mark" class="w-3 h-3" />
+                                  <.icon
+                                    name="hero-archive-box-x-mark"
+                                    class="w-4 h-4 sm:w-3 sm:h-3"
+                                  />
                                 </button>
                               <% true -> %>
                             <% end %>
@@ -636,16 +639,16 @@
               </tbody>
               <tfoot>
                 <tr class="border-t border-gray-300 dark:border-gray-500 font-semibold">
-                  <td class="py-2 px-3 text-gray-900 dark:text-white">Total</td>
-                  <td class="py-2 px-3 text-right text-gray-900 dark:text-white tabular-nums">
+                  <td class="py-2 px-2 sm:px-3 text-gray-900 dark:text-white">Total</td>
+                  <td class="py-2 px-2 sm:px-3 text-right text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
                     ~{format_number(db_total_rows)}
                   </td>
-                  <td class="py-2 px-3 text-right text-gray-900 dark:text-white tabular-nums">
+                  <td class="py-2 px-2 sm:px-3 text-right text-gray-900 dark:text-white tabular-nums whitespace-nowrap">
                     {format_disk_size(db_total_bytes)}
                   </td>
-                  <td class="py-2 px-3"></td>
-                  <td class="py-2 px-3"></td>
-                  <td class="py-2 px-3"></td>
+                  <td class="hidden sm:table-cell py-2 px-3"></td>
+                  <td class="hidden sm:table-cell py-2 px-3"></td>
+                  <td class="py-2 px-2 sm:px-3"></td>
                 </tr>
               </tfoot>
             </table>

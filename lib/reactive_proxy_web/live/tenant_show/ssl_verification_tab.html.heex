@@ -127,8 +127,8 @@
 
     <%!-- CA Certificates Section --%>
     <div>
-      <div class="flex justify-between items-center mb-4">
-        <div>
+      <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+        <div class="min-w-0">
           <h3 class="text-lg font-medium text-gray-900 dark:text-white">
             Custom CA Certificates
           </h3>
@@ -139,13 +139,13 @@
         <div class="flex space-x-3">
           <button
             onclick={"document.getElementById('ca-cert-extract-form-#{@id}').classList.toggle('hidden'); document.getElementById('ca-cert-upload-form-#{@id}').classList.add('hidden')"}
-            class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+            class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
           >
             Extract from Host
           </button>
           <button
             onclick={"document.getElementById('ca-cert-upload-form-#{@id}').classList.toggle('hidden'); document.getElementById('ca-cert-extract-form-#{@id}').classList.add('hidden')"}
-            class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+            class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
           >
             Upload CA Certificate
           </button>

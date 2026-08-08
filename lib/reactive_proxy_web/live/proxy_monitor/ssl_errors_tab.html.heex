@@ -177,7 +177,7 @@
         type="button"
         phx-click="toggle_errors_pause"
         phx-target={@myself}
-        class={"h-[38px] px-3 py-2 text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 flex items-center phx-click-loading:opacity-75 " <> if(@errors_paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+        class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 phx-click-loading:opacity-75 " <> if(@errors_paused, do: "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
       >
         <svg
           class="hidden phx-click-loading:block animate-spin h-4 w-4"
@@ -220,7 +220,7 @@
           if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
         }
         class={[
-          "h-[38px] px-3 py-2 rounded-md focus:outline-none focus:ring-2 whitespace-nowrap flex items-center phx-click-loading:opacity-75",
+          "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 whitespace-nowrap phx-click-loading:opacity-75",
           if(map_size(@filter_errors) > 0,
             do:
               "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-400 cursor-not-allowed",

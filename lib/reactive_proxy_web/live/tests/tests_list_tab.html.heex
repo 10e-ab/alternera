@@ -88,25 +88,50 @@
         <span class="hidden sm:inline ml-1">Refresh</span>
       </button>
       <%= if is_list(@test_type) do %>
-        <div class="flex gap-1.5">
+        <div class="relative">
           <button
             type="button"
-            phx-click="new_test"
-            phx-target={@myself}
-            phx-value-type="mock"
-            class="h-[38px] px-3 inline-flex items-center bg-purple-600 text-white text-sm rounded-md hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-purple-500"
+            id="new-test-menu-button"
+            phx-click={JS.toggle_class("hidden", to: "#new-test-menu")}
+            class="h-[38px] px-4 inline-flex items-center bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
-            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Mock
+            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New
+            <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
           </button>
-          <button
-            type="button"
-            phx-click="new_test"
-            phx-target={@myself}
-            phx-value-type="spy"
-            class="h-[38px] px-3 inline-flex items-center bg-cyan-600 text-white text-sm rounded-md hover:bg-cyan-700 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+          <div
+            id="new-test-menu"
+            phx-click-away={JS.add_class("hidden", to: "#new-test-menu")}
+            class="hidden absolute right-0 top-full mt-1 z-50 min-w-[10rem] bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1"
           >
-            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Spy
-          </button>
+            <button
+              type="button"
+              id="new-test-menu-mock"
+              phx-click={
+                JS.add_class("hidden", to: "#new-test-menu")
+                |> JS.push("new_test", value: %{type: "mock"}, target: @myself)
+              }
+              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 inline-flex items-center gap-2"
+            >
+              <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300">
+                Mock
+              </span>
+              New Mock
+            </button>
+            <button
+              type="button"
+              id="new-test-menu-spy"
+              phx-click={
+                JS.add_class("hidden", to: "#new-test-menu")
+                |> JS.push("new_test", value: %{type: "spy"}, target: @myself)
+              }
+              class="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 inline-flex items-center gap-2"
+            >
+              <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300">
+                Spy
+              </span>
+              New Spy
+            </button>
+          </div>
         </div>
       <% else %>
         <button
@@ -126,15 +151,15 @@
   </.reactive_filter_panel>
 
   <%!-- View Mode Toggle & Organize By --%>
-  <div class="flex items-center justify-between mb-3">
+  <div class="flex flex-wrap items-center justify-between gap-y-2 mb-3">
     <%!-- Group-by key selector (labels view only) --%>
     <div :if={@view_mode == :labels} class="flex items-center gap-2 flex-wrap">
       <span class="text-sm text-gray-500 dark:text-gray-400">Organize by:</span>
-      <div id="group-by-keys" phx-hook="SortableGroupBy" class="flex items-center gap-2">
+      <div id="group-by-keys" phx-hook="SortableGroupBy" class="flex flex-wrap items-center gap-2">
         <div
           :for={key <- @group_by_keys}
           class={[
-            "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white",
+            "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white whitespace-nowrap",
             length(@group_by_keys) > 1 && "drag-handle cursor-grab"
           ]}
         >

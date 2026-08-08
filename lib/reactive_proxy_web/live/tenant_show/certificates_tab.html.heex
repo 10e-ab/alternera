@@ -1,5 +1,5 @@
 <div data-palette-section="SSL Certificates">
-  <div class="flex justify-between items-center mb-4">
+  <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
     <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100">
       SSL Certificates
     </h2>
@@ -9,7 +9,7 @@
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-action
-        class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+        class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
       >
         Generate New
       </button>
@@ -18,7 +18,7 @@
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-action
-        class="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600"
+        class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600"
       >
         Upload Existing
       </button>
@@ -136,11 +136,16 @@
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
           Pre-generate domain certificates so they're ready instantly when the proxy receives HTTPS requests.
         </p>
-        <div class="mt-4 flex items-center justify-end gap-2">
-          <form id="select-domain-cert-form" phx-change="select_domain_cert" phx-target={@myself}>
+        <div class="mt-4 flex flex-wrap items-center justify-end gap-2">
+          <form
+            id="select-domain-cert-form"
+            phx-change="select_domain_cert"
+            phx-target={@myself}
+            class="max-w-full"
+          >
             <select
               name="cert_id"
-              class="block px-3 py-2 border border-gray-300 rounded-md shadow-sm text-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="block max-w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm text-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
               <%= for cert <- @all_certificates do %>
                 <option value={cert.id} selected={cert.id == @selected_domain_cert_id}>
@@ -154,7 +159,7 @@
             href={
               ~p"/api/certificates/tenant/#{@tenant.id}/cert/#{@selected_domain_cert_id}/bundle"
             }
-            class="inline-flex items-center px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+            class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
           >
             <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-1" /> Download Bundle
           </.link>
@@ -163,7 +168,7 @@
             phx-target={@myself}
             data-palette-section="Actions"
             data-palette-action
-            class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
+            class="inline-flex items-center whitespace-nowrap px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700"
           >
             Generate Domain Cert
           </button>
@@ -233,7 +238,8 @@
         <:col :let={cert} label="Domain" class="flex-1 min-w-0">
           <span class="font-mono">{cert.domain}</span>
         </:col>
-        <:col label="Created" class="w-48" type="datetime" field={:created_at}></:col>
+        <:col label="Created" class="w-48 hidden sm:block" type="datetime" field={:created_at}>
+        </:col>
         <:col :let={cert} label="Actions" class="w-26">
           <div class="flex items-center space-x-2">
             <button

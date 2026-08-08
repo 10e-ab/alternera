@@ -1857,10 +1857,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                       if(is_expanded, do: "rotate-90", else: "")
                   }
                 />
-                <span class="inline-flex items-center gap-1.5">
-                  <span class="text-gray-500 dark:text-gray-400">{group.key}:</span>
-                  <span class="text-gray-900 dark:text-white">{group.value}</span>
-                </span>
+                <span class="text-gray-900 dark:text-white">{group.value}</span>
               </button>
               <div class={[
                 "items-center gap-2",
@@ -1950,13 +1947,13 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
           <% is_row_expanded = MapSet.member?(@expanded, rule_path) %>
           <div>
             <div
-              class="flex items-center justify-between px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
+              class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
               style={"padding-left: #{@depth * 20 + 12}px"}
               phx-click="toggle_tree_expand"
               phx-value-path={rule_path}
               aria-label={"Expand rule: #{rule.name}"}
             >
-              <div class="flex items-center gap-2 min-w-0 flex-1">
+              <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
                 <.icon
                   name="hero-chevron-right"
                   class={
@@ -1979,7 +1976,7 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                     </span>
                     <code
                       :if={rule.host_pattern}
-                      class="text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
+                      class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
                     >
                       {rule.host_pattern}
                     </code>
@@ -1999,7 +1996,10 @@ defmodule ReactiveProxyWeb.RoutingRulesLive.Index do
                   </div>
                 </div>
               </div>
-              <div class="flex items-center gap-2" phx-click="noop">
+              <div
+                class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start"
+                phx-click="noop"
+              >
                 <button
                   id={"rule-tree-toggle-#{rule.id}"}
                   phx-click="toggle_enabled"
