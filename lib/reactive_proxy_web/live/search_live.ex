@@ -77,6 +77,30 @@ defmodule ReactiveProxyWeb.SearchLive do
   @doc "Fields that remain sortable even when the result set is too large for general sorting."
   def unrestricted_sort_fields, do: @unrestricted_sort_fields
 
+  # Every filter the search form knows about, with its empty/default value. This is the
+  # single source of truth for both initial mount and "Clear" — adding a new filter field
+  # here is what makes the Clear button reset it.
+  @default_filters %{
+    "id" => "",
+    "methods" => [],
+    "status" => "",
+    "protocol" => "",
+    "client_protocol" => "",
+    "url" => "",
+    "query_params" => "",
+    "headers" => "",
+    "body" => "",
+    "response_time_min" => "",
+    "response_time_max" => "",
+    "request_body_size" => "",
+    "response_body_size" => "",
+    "connection_id" => "",
+    "row_limit" => "100",
+    "time_range" => "60",
+    "date_from" => "",
+    "date_to" => ""
+  }
+
   # Repo used for search reads. SearchRepo (separate pool, 30s statement_timeout)
   # in dev/prod; tests override to the sandboxed Repo via config so search queries
   # can see rows inserted inside the test's sandbox transaction (same escape hatch
@@ -460,25 +484,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Preserve current time range settings when clearing filters
     current_filters = socket.assigns.filters
 
-    initial_filters = %{
-      "id" => "",
-      "methods" => [],
-      "status" => "",
-      "protocol" => "",
-      "client_protocol" => "",
-      "url" => "",
-      "query_params" => "",
-      "headers" => "",
-      "body" => "",
-      "response_time_min" => "",
-      "response_time_max" => "",
-      "request_body_size" => "",
-      "response_body_size" => "",
-      "row_limit" => "100",
-      "time_range" => current_filters["time_range"] || "5",
-      "date_from" => current_filters["date_from"] || "",
-      "date_to" => current_filters["date_to"] || ""
-    }
+    initial_filters =
+      Map.merge(@default_filters, %{
+        "time_range" => current_filters["time_range"] || "5",
+        "date_from" => current_filters["date_from"] || "",
+        "date_to" => current_filters["date_to"] || ""
+      })
 
     # Preserve non-search params like tab when clearing filters
     # Ensure search_tab uses current search_mode (not potentially stale url_params)
@@ -500,6 +511,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:url_params, new_url_params)
       |> assign(:filters, initial_filters)
       |> assign(:filter_form, to_form(initial_filters))
+      |> assign(:filter_errors, %{})
       |> assign(:active_filter_count, 0)
       |> assign(:current_uri, path)
       |> assign(:skip_search, true)
@@ -4583,27 +4595,6 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp round_up_to_end_of_minute(dt), do: dt
 
   # Mount helper functions
-
-  @default_filters %{
-    "id" => "",
-    "methods" => [],
-    "status" => "",
-    "protocol" => "",
-    "client_protocol" => "",
-    "url" => "",
-    "query_params" => "",
-    "headers" => "",
-    "body" => "",
-    "response_time_min" => "",
-    "response_time_max" => "",
-    "request_body_size" => "",
-    "response_body_size" => "",
-    "connection_id" => "",
-    "row_limit" => "100",
-    "time_range" => "60",
-    "date_from" => "",
-    "date_to" => ""
-  }
 
   defp build_initial_filters(params) do
     Map.merge(@default_filters, Map.take(params, Map.keys(@default_filters)))
